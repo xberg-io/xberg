@@ -9895,6 +9895,42 @@ fn compute_paragraph_gap_ys_keeps_a_block_with_one_short_line_together() {
     assert_eq!(gaps.len(), 1, "only the space after the tight paragraph: {gaps:?}");
 }
 
+/// GH#3943's block below a ragged paragraph whose two wrapped lines end 26.3pt apart, more
+/// than two font sizes, the shorter one before a long word: neither confirms the other, so
+/// there is no edge and the block breaks at each space-after advance, as on main. The accepted
+/// cost of confirming an edge only with lines ending near it.
+#[test]
+fn compute_paragraph_gap_ys_breaks_a_block_below_wrapped_lines_more_than_two_ems_apart() {
+    let segments = vec![
+        measured(
+            "The office opens at eight in the morning and closes at noon on",
+            720.0,
+            276.3,
+        ),
+        measured("weekdays. Visitors bring a valid identity card and their", 704.0, 250.0),
+        measured("administrative letter received by post.", 688.0, 170.0),
+        measured(
+            "Waiting times are longest on Monday, so a later day is quicker.",
+            665.0,
+            274.0,
+        ),
+        measured("Appointments can be booked online or by phone.", 642.0, 243.3),
+        measured(
+            "Forms are available in the entrance hall and on the web site.",
+            619.0,
+            266.0,
+        ),
+        measured(
+            "Parking is free for the first hour and costs a small fee after.",
+            596.0,
+            270.0,
+        ),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 4, "one gap per 23pt advance: {gaps:?}");
+}
+
 /// A two-line 18pt title, 450pt and 200pt wide, above a narrow paragraph and a loose block:
 /// the title's first line runs out of room only at its own end, so the paragraph's wrapped
 /// lines set the edge and the block stays together.
@@ -9917,7 +9953,7 @@ fn compute_paragraph_gap_ys_keeps_a_block_together_below_a_two_line_wide_title()
 /// line ends too far short of the wider one to confirm it, and alone sets no edge of its own,
 /// so one-line entries ending around it have no edge to fill.
 #[test]
-fn compute_paragraph_gap_ys_measures_fill_against_the_widest_edge_two_lines_reach() {
+fn compute_paragraph_gap_ys_sets_no_edge_from_wrapped_lines_100pt_apart() {
     let segments = vec![
         sized(
             "Opening hours of the main office are listed below; for the branches",
@@ -10236,6 +10272,66 @@ fn compute_paragraph_gap_ys_keeps_a_block_together_below_a_title_wider_than_its_
 
     let gaps = compute_paragraph_gap_ys(&segments);
     assert_eq!(gaps.len(), 2, "below the title and above the loose block: {gaps:?}");
+}
+
+/// The same entries and note below a two-line 18pt title whose first line ends at 186.8, short
+/// of the note's first line by less than two of the title's font sizes: a line set at another
+/// size does not confirm the note's line as the edge, so the entries still break.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_entries_around_a_lone_wrapped_line_below_a_short_title() {
+    let title = |text: &str, y: f32, width: f32| {
+        let mut segment = seg_at(text, 56.8, y, 18.0, false);
+        segment.width = width;
+        segment
+    };
+    let segments = vec![
+        title("Visitor information", 760.0, 130.0),
+        title("for all offices", 739.0, 110.0),
+        sized("Monday from eight to twelve o'clock", 56.8, 700.0, 150.0),
+        sized("Tuesday from eight to six in the evening", 56.8, 676.9, 175.0),
+        sized("Wednesday from eight to twelve noon", 56.8, 653.8, 160.0),
+        sized("Thursday from two to six in the evening", 56.8, 630.7, 170.0),
+        sized("Friday from eight to eleven o'clock", 56.8, 607.6, 155.0),
+        sized("Closed on public holidays and between", 56.8, 584.5, 160.0),
+        sized("Christmas and New Year.", 56.8, 568.4, 100.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(
+        gaps.len(),
+        6,
+        "below the title and one gap per 23.1pt advance: {gaps:?}"
+    );
+}
+
+/// The same entries and note below a two-line 18pt title whose first line ends at 196.8, 20pt
+/// short of the note's first line and so within two of the note's font sizes: a line set at
+/// another size still does not confirm the note's line as the edge.
+#[test]
+fn compute_paragraph_gap_ys_breaks_one_line_entries_below_a_title_line_ending_near_the_note() {
+    let title = |text: &str, y: f32, width: f32| {
+        let mut segment = seg_at(text, 56.8, y, 18.0, false);
+        segment.width = width;
+        segment
+    };
+    let segments = vec![
+        title("Visitor information:", 760.0, 140.0),
+        title("for all offices", 739.0, 110.0),
+        sized("Monday from eight to twelve o'clock", 56.8, 700.0, 150.0),
+        sized("Tuesday from eight to six in the evening", 56.8, 676.9, 175.0),
+        sized("Wednesday from eight to twelve noon", 56.8, 653.8, 160.0),
+        sized("Thursday from two to six in the evening", 56.8, 630.7, 170.0),
+        sized("Friday from eight to eleven o'clock", 56.8, 607.6, 155.0),
+        sized("Closed on public holidays and between", 56.8, 584.5, 160.0),
+        sized("Christmas and New Year.", 56.8, 568.4, 100.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(
+        gaps.len(),
+        6,
+        "below the title and one gap per 23.1pt advance: {gaps:?}"
+    );
 }
 
 /// The same entries above an address set with forced line breaks: of its continued lines only

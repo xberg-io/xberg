@@ -2159,22 +2159,27 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// run's own lines: one-line paragraphs wider than everything else would otherwise fill
 /// against themselves. A paragraph's last line or a one-liner ended where its text did, not
 /// at the column edge, so it never sets the edge; the first line of a two-line title sets it
-/// only where another wrapped line of the column ran out of room there too. ~keep
+/// only where another wrapped line of the column at its size ends there too, at it or up to
+/// two font sizes before it. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
 /// Fewest lines outside a loose run, in its column and continued by the next line of their
-/// paragraph, that must end at an edge, at or up to two font sizes before it, for it to be the
-/// column edge; the edge is the widest such one. A line always ends at its own end, so one
-/// line does not show where the column ends: the first line of a two-line note may stop
-/// anywhere short of it, and one-line paragraphs ending around it would fill against it. A
-/// wider line, a title's say, ends past a narrower edge rather than at it, so it does not
-/// confirm it. A line ending further short does not confirm an edge either, even before a word
-/// too long to fit there: that word would not have fit before a narrower edge too, so it does
-/// not show which edge its line ran out of room at.
+/// paragraph and set at the size of the line whose end is the edge, that must end at that
+/// edge, at or up to two of its font sizes before it, for it to be the column edge; the edge
+/// is the widest such one. A line set at another size, a title's or one ending in a small
+/// superscript, does not confirm it. A line always ends at its own end, so one line does not
+/// show where the column ends: the first line of a two-line note may stop anywhere short of
+/// it, and one-line paragraphs ending around it would fill against it. A wider line ends past
+/// a narrower edge rather than at it, so it does not confirm it. A line ending further short
+/// does not confirm an edge either, even before a word too long to fit there: that word would
+/// not have fit before a narrower edge too, so it does not show which edge its line ran out
+/// of room at.
 ///
 /// The cost: a loose block whose only paragraph in its column has two lines has no edge, and
 /// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
-/// above a two-line note end around the note's first line alike. ~keep
+/// above a two-line note end around the note's first line alike. A block below a ragged
+/// paragraph whose wrapped lines end more than two font sizes apart has no edge either and
+/// breaks the same way, as it did before loose blocks were kept together. ~keep
 const COLUMN_EDGE_MIN_WRAPPED_LINES: usize = 2;
 
 /// How far, as a multiple of the median line height, a line's left edge may sit from a loose
@@ -2368,16 +2373,23 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                     && advances[index] <= leading + pair_height(index) * PARAGRAPH_SPACING_HEIGHT_FACTOR
             })
             .collect();
-        let mut edges: Vec<f32> = continued.iter().map(|&index| right_of(&lines[index])).collect();
-        edges.sort_by(|a, b| b.total_cmp(a));
-        let Some(column_right_edge) = edges.into_iter().find(|&edge| {
-            continued
+        let size_of = |index: usize| segments[lines[index].last].font_size;
+        let mut edge_lines = continued.clone();
+        edge_lines.sort_by(|&a, &b| right_of(&lines[b]).total_cmp(&right_of(&lines[a])));
+        let Some(column_right_edge) = edge_lines.into_iter().find_map(|edge_line| {
+            let edge = right_of(&lines[edge_line]);
+            let size = size_of(edge_line);
+            let slack = HEADING_WRAP_RIGHT_EDGE_TOLERANCE_FONT_FACTOR * size.max(1.0);
+            let confirmed = continued
                 .iter()
                 .filter(|&&index| {
-                    right_of(&lines[index]) <= edge && heading_fills_column(&segments[lines[index].last], edge)
+                    let end = right_of(&lines[index]);
+                    (size_of(index) - size).abs() <= HEADING_CONTINUATION_FONT_SIZE_TOLERANCE_PT
+                        && end <= edge
+                        && end >= edge - slack
                 })
-                .count()
-                >= COLUMN_EDGE_MIN_WRAPPED_LINES
+                .count();
+            (confirmed >= COLUMN_EDGE_MIN_WRAPPED_LINES).then_some(edge)
         }) else {
             return false;
         };
