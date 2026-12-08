@@ -143,7 +143,8 @@
 /// Invalidate cached PDFs whose bullet items placed a short first word over the next word (#3927). ~keep
 /// Invalidate cached PDFs whose tagged tables were not read from the structure tree and whose closed ruled grids were rejected as prose (#3903). ~keep
 /// Invalidate cached PDFs whose side-by-side code listings were read line by line and whose typewriter code and semicolon-closed statements got inline math (#3928, #3929). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 39;
+/// Invalidate cached PDFs whose damaged page tree failed forced OCR, logged repeated warnings or numbered recovered pages apart from the tree (#3947, #3948, #3949). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 44;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
