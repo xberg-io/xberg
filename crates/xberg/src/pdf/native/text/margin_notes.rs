@@ -646,13 +646,17 @@ impl Page<'_> {
     }
 
     /// Whether `lines[at]`, set a tab stop past `lines[at - 1]` on its baseline, and that line read
-    /// as the ends of two columns: the left part continues the line above it and the right part
-    /// runs on into the line below it.
+    /// as the ends of two columns: the left part continues the line above it, the right part runs
+    /// on into the line below it, and each part's neighbour ends left of the other part. A line
+    /// number or hanging label tabbed off its text continues the line above within the outdent
+    /// `continues_paragraph` allows, but that line reaches over the text beside it.
     fn splits_columns(&self, lines: &[OrderLine], at: usize) -> bool {
         at >= 2
             && at + 1 < lines.len()
             && self.continues_paragraph(&lines[at - 2], &lines[at - 1])
             && self.continues_paragraph(&lines[at], &lines[at + 1])
+            && lines[at - 2].right < lines[at].left
+            && lines[at - 1].right < lines[at + 1].left
     }
 
     /// Whether `below` continues the paragraph of `above`: it sits no more than `max_step` below

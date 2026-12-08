@@ -1144,3 +1144,19 @@ fn run_just_over_a_tab_stop_off_the_note_is_body_text() {
     gather(&spans, &mut order);
     assert_eq!(order, [0, 8, 9, 10, 1, 2, 12, 3, 4, 5, 6, 7, 11]);
 }
+
+/// [`page`] with the note 20pt in, the next paragraph one pitch below the body, and a line number
+/// (span 12) tabbed off the last body line, read before it.
+#[test]
+fn line_number_tabbed_off_a_body_line_keeps_the_note_where_it_is() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 20.0;
+    }
+    spans[11].bbox.y = 579.0;
+    spans.push(span("7", 115.0, 592.0, 8.0, 10.0));
+    let before = vec![0, 1, 2, 8, 3, 9, 4, 10, 5, 6, 12, 7, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
