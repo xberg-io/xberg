@@ -6934,6 +6934,108 @@ mod tests {
         }
     }
 
+    /// The matrix in force at each shown string, read from the operators a handler receives: `q` and
+    /// `Q` push and pop it, and each `cm` multiplies it in.
+    fn ctm_at_each_shown_string(ops: &[Operator]) -> Vec<[f32; 6]> {
+        use crate::content::graphics_state::Matrix;
+        let mut ctm = Matrix::identity();
+        let mut saved = Vec::new();
+        let mut shown = Vec::new();
+        for op in ops {
+            match op {
+                Operator::SaveState => saved.push(ctm),
+                Operator::RestoreState => ctm = saved.pop().unwrap_or(ctm),
+                Operator::Cm { a, b, c, d, e, f } => {
+                    ctm = Matrix {
+                        a: *a,
+                        b: *b,
+                        c: *c,
+                        d: *d,
+                        e: *e,
+                        f: *f,
+                    }
+                    .multiply(&ctm);
+                }
+                Operator::Tj { .. } => shown.push([ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f]),
+                _ => {}
+            }
+        }
+        shown
+    }
+
+    /// Asserts that the prescan of `cs` keeps its `regions` text regions with their graphics states
+    /// instead of giving up on the stream, and that every shown string sits under the matrix that the
+    /// whole-stream parse gives it.
+    fn assert_prescan_matrices_match_the_whole_parse(cs: &[u8], regions: usize) {
+        let Some(PrescanResult::RegionsWithCtm { regions: found, .. }) = prescan_text_regions(cs) else {
+            panic!("the stream did not take the prescan route with graphics states");
+        };
+        assert_eq!(found.len(), regions, "text regions: {found:?}");
+        let whole = ctm_at_each_shown_string(&parse_content_stream(cs).unwrap());
+        assert!(!whole.is_empty(), "the whole-stream parse shows no string");
+        let prescan = ctm_at_each_shown_string(&prescan_ops(cs));
+        assert_eq!(
+            prescan, whole,
+            "a shown string sits under another matrix than in the whole-stream parse"
+        );
+    }
+
+    /// A marked-content operator among the first 256 bytes of a stream has a window that starts
+    /// before the stream: the prescan keeps its tag and its text matrix, and does not overflow.
+    #[test]
+    fn test_prescan_marked_content_in_the_first_bytes_of_the_stream() {
+        let prefix = "1 0 0 1 4 4.29 cm /P <</MCID 1>> BDC";
+        for text_at in [prefix.len() + 1, 100, 255] {
+            let spaces = " ".repeat(text_at - prefix.len());
+            let head = format!("{prefix}{spaces}BT /F1 12 Tf (alpha) Tj ET EMC\n");
+            assert_eq!(head.find("BT"), Some(text_at), "the text must start at {text_at}");
+            let cs = padded_prescan_stream(head.as_bytes(), b"BT /F1 12 Tf (omega) Tj ET\n");
+            let ops = prescan_ops(&cs);
+            let first_shown = ops
+                .iter()
+                .position(|op| matches!(op, Operator::Tj { .. }))
+                .expect("the first string is shown");
+            assert!(
+                ops[..first_shown]
+                    .iter()
+                    .any(|op| matches!(op, Operator::BeginMarkedContentDict { tag, .. } if tag == "P")),
+                "BT at {text_at}: the tag was lost: {ops:?}"
+            );
+            assert_prescan_matrices_match_the_whole_parse(&cs, 2);
+        }
+    }
+
+    /// A `Q` between the marked-content operands and the BT ends the marked-content start, and
+    /// only that: the prescan keeps both text regions instead of giving up on the whole stream.
+    #[test]
+    fn test_prescan_marked_content_start_gives_way_to_a_restore_before_the_text() {
+        let cs = padded_prescan_stream(b"q 2 0 0 2 0 0 cm\n", b"/Span BMC BT (a) Tj ET EMC Q BT (b) Tj ET\n");
+        assert_prescan_matrices_match_the_whole_parse(&cs, 2);
+    }
+
+    /// A `cm` between the marked-content operator and the BT is replayed by the region, so the
+    /// region starts from the state at the operator and the matrix applies once.
+    #[test]
+    fn test_prescan_marked_content_region_starts_from_the_state_at_the_operator() {
+        for operator in ["/P <</MCID 1>> BDC", "/P BMC"] {
+            let tail = format!("{operator} 1 0 0 1 4 4.29 cm\nBT /F1 12 Tf (beta) Tj ET EMC\n");
+            let cs = padded_prescan_stream(b"", tail.as_bytes());
+            assert_prescan_matrices_match_the_whole_parse(&cs, 1);
+        }
+    }
+
+    /// Numbers that stand among the operands of a marked-content operator belong to it and to no
+    /// later operator: a `cm` without operands that follows keeps the matrix.
+    #[test]
+    fn test_prescan_marked_content_operands_do_not_reach_the_next_operator() {
+        let gap = " ".repeat(300);
+        for operator in ["BMC", "BDC"] {
+            let tail = format!("/P 1 0 0 1 4 4 {operator} cm{gap}BT /F1 12 Tf (beta) Tj ET EMC\n");
+            let cs = padded_prescan_stream(b"", tail.as_bytes());
+            assert_prescan_matrices_match_the_whole_parse(&cs, 1);
+        }
+    }
+
     #[test]
     fn test_prescan_recovers_a_form_name_glued_to_q() {
         let cs = padded_prescan_stream(b"BT (a) Tj ET\n", b"q/Fm0 Do Q\n");
