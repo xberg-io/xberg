@@ -12,13 +12,16 @@ use crate::types::{PageBoundary, PageInfo, PageStructure, PageUnitType};
 const NO_READABLE_PAGES: &str = "the page tree is damaged or empty; no pages could be read";
 
 /// Maps a failed page count: a page tree the reader rejects, such as a catalog without `/Pages`,
-/// is the same damaged-or-empty document as one whose tree yields no page (#3949).
+/// is the same damaged-or-empty document as one whose tree yields no page (#3949). Any other
+/// failure, such as a broken trailer, keeps `other`'s message.
 pub(crate) fn page_count_error(
     error: xberg_native_pdf::Error,
     other: impl FnOnce(xberg_native_pdf::Error) -> PdfError,
 ) -> PdfError {
     match error {
-        xberg_native_pdf::Error::InvalidPdf(detail) => PdfError::InvalidPdf(format!("{NO_READABLE_PAGES} ({detail})")),
+        xberg_native_pdf::Error::InvalidPageTree(detail) => {
+            PdfError::InvalidPdf(format!("{NO_READABLE_PAGES} ({detail})"))
+        }
         error => other(error),
     }
 }
@@ -611,5 +614,31 @@ mod tests {
     #[test]
     fn test_decode_pdf_string_whitespace_only() {
         assert_eq!(decode_pdf_string(b"   "), None);
+    }
+
+    #[test]
+    fn page_count_error_names_only_a_damaged_page_tree() {
+        let other =
+            |e: xberg_native_pdf::Error| PdfError::MetadataExtractionFailed(format!("Failed to get page count: {e}"));
+
+        let tree = page_count_error(
+            xberg_native_pdf::Error::InvalidPageTree("Catalog missing /Pages entry".to_string()),
+            other,
+        );
+        assert_eq!(
+            tree.to_string(),
+            "Invalid PDF: the page tree is damaged or empty; no pages could be read (Catalog missing /Pages entry)"
+        );
+
+        let trailer = page_count_error(
+            xberg_native_pdf::Error::InvalidPdf("Trailer is not a dictionary".to_string()),
+            other,
+        );
+        assert!(matches!(trailer, PdfError::MetadataExtractionFailed(_)), "{trailer:?}");
+        assert!(
+            trailer
+                .to_string()
+                .contains("Failed to get page count: Invalid PDF: Trailer is not a dictionary")
+        );
     }
 }

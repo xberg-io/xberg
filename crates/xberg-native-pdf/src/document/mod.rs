@@ -954,9 +954,10 @@ pub struct PdfDocument {
     /// is walked, recovered and reported once per document rather than once per caller (#3923).
     /// Cleared when authentication changes what the page tree decrypts to.
     page_count_cache: Mutex<Option<usize>>,
-    /// The pages a scan of every object finds when the page tree cannot be walked, built once per
-    /// document so each lookup that falls back to it neither rescans nor repeats its warnings (#3947).
-    scanned_page_refs: Mutex<Option<Arc<Vec<ObjectRef>>>>,
+    /// The pages a lookup falls back to when the page tree cannot be walked: those the tree still
+    /// reaches, then every other page a scan of the objects finds. Built once per document under
+    /// this lock, so each fallback neither rescans nor repeats its warnings (#3947).
+    recovered_page_refs: Mutex<Option<Arc<Vec<ObjectRef>>>>,
     /// The page-tree recovery warnings already logged for this document. Every page lookup walks the
     /// tree again, so a damaged node would otherwise be reported once per lookup (#3947).
     page_tree_reports: Mutex<HashSet<String>>,

@@ -2,6 +2,7 @@
 //! logged once per document (#3947), and a page recovered by scanning resolves for rendering when
 //! `/Kids` names a missing object or loops (#3948).
 
+use super::super::pages::PAGE_TREE_REPORT_CAP;
 use super::super::*;
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,8 +13,8 @@ const WORDS: [&str; 3] = [
 ];
 const PAGE_OBJECTS: [(u32, u32); 3] = [(3, 4), (5, 7), (6, 8)];
 
-/// Pages node 2 under catalog 1, pages 3 5 6 with contents 4 7 8, font 9; `pages` replaces node 2.
-fn page_tree_pdf(page_count: usize, pages: &str, raw_pages_node: bool) -> Vec<u8> {
+/// Pages 3 5 6 (parent 2) with contents 4 7 8, font 9, and catalog 1 naming Pages node 2.
+fn page_objects(page_count: usize) -> BTreeMap<u32, Vec<u8>> {
     let mut objects: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     for (index, (page, contents)) in PAGE_OBJECTS.iter().take(page_count).enumerate() {
         let stream = format!("BT /F1 18 Tf 72 700 Td ({}) Tj ET", WORDS[index]);
@@ -32,16 +33,21 @@ fn page_tree_pdf(page_count: usize, pages: &str, raw_pages_node: bool) -> Vec<u8
     }
     objects.insert(9, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
     objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
-    objects.insert(2, pages.as_bytes().to_vec());
+    objects
+}
 
+/// Writes `objects`; `cut` is written without `endobj`, and `free` objects are in the body but
+/// marked free in the xref.
+fn build_pdf(objects: &BTreeMap<u32, Vec<u8>>, cut: Option<u32>, free: &[u32]) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = HashMap::new();
-    for (number, body) in &objects {
-        offsets.insert(*number, out.len());
+    for (number, body) in objects {
+        if !free.contains(number) {
+            offsets.insert(*number, out.len());
+        }
         out.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
         out.extend_from_slice(body);
-        let cut = raw_pages_node && *number == 2;
-        out.extend_from_slice(if cut { b"\n" } else { b"\nendobj\n" });
+        out.extend_from_slice(if cut == Some(*number) { b"\n" } else { b"\nendobj\n" });
     }
     let xref_at = out.len();
     let size = objects.keys().max().unwrap() + 1;
@@ -54,6 +60,13 @@ fn page_tree_pdf(page_count: usize, pages: &str, raw_pages_node: bool) -> Vec<u8
     }
     out.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
     out
+}
+
+/// The generator's layout: `pages` is Pages node 2, written without `endobj` when `raw_pages_node`.
+fn page_tree_pdf(page_count: usize, pages: &str, raw_pages_node: bool) -> Vec<u8> {
+    let mut objects = page_objects(page_count);
+    objects.insert(2, pages.as_bytes().to_vec());
+    build_pdf(&objects, raw_pages_node.then_some(2), &[])
 }
 
 /// The generator's damaged cases: name, page count, and the PDF.
@@ -163,4 +176,141 @@ fn intact_page_tree_still_resolves_pages_in_tree_order() {
         !events.iter().any(|event| event.level <= tracing::Level::WARN),
         "an intact tree logs no warning: {events:#?}"
     );
+}
+
+fn warnings(events: &[super::common::CapturedEvent]) -> Vec<&super::common::CapturedEvent> {
+    events
+        .iter()
+        .filter(|event| event.level <= tracing::Level::WARN)
+        .collect()
+}
+
+/// Review of #3953: Pages node 10 holds pages 5 and 3 under root `/Kids [6 0 R 10 0 R]`.
+fn tree_with_subtree(node_10: Option<&[u8]>) -> Vec<u8> {
+    let mut objects = page_objects(3);
+    objects.insert(2, b"<< /Type /Pages /Kids [6 0 R 10 0 R] /Count 3 >>".to_vec());
+    if let Some(node_10) = node_10 {
+        objects.insert(10, node_10.to_vec());
+    }
+    build_pdf(&objects, None, &[10])
+}
+
+/// Every page reference and page, which must agree and name each page once.
+fn page_refs_agreeing_with_pages(doc: &PdfDocument) -> Vec<u32> {
+    assert_eq!(doc.page_count().unwrap(), 3);
+    let refs: Vec<u32> = (0..3).map(|index| doc.get_page_ref(index).unwrap().id).collect();
+    for (index, id) in refs.iter().enumerate() {
+        assert_eq!(
+            *doc.get_page_shared(index).unwrap(),
+            doc.load_object(ObjectRef::new(*id, 0)).unwrap(),
+            "get_page and get_page_ref must agree on page {index}"
+        );
+    }
+    assert!(doc.get_page_ref(3).is_err());
+    assert!(doc.get_page(3).is_err());
+    refs
+}
+
+/// Review of #3953: node 10 is marked free in the xref but still in the body, and is read from
+/// there, so the tree order survives.
+#[test]
+fn subtree_missing_from_the_xref_keeps_tree_order() {
+    let pdf = tree_with_subtree(Some(b"<< /Type /Pages /Parent 2 0 R /Kids [5 0 R 3 0 R] /Count 2 >>"));
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert_eq!(page_refs_agreeing_with_pages(&doc), [6, 5, 3]);
+}
+
+/// Review of #3953: node 10 does not exist, so the walk skips it. The pages it held follow the
+/// page the tree still reaches, in object order, each once, instead of indexing the scan by tree
+/// position (which returned 6, 5, 6).
+#[test]
+fn skipped_subtree_recovers_every_page_once_after_the_reachable_ones() {
+    let doc = PdfDocument::from_bytes(tree_with_subtree(None)).unwrap();
+    assert_eq!(page_refs_agreeing_with_pages(&doc), [6, 3, 5]);
+}
+
+/// Review of #3953: past the last page of an intact tree is an error, not a page object the tree
+/// does not hold, and it is not reported as a damaged tree.
+#[test]
+fn intact_tree_with_an_orphan_page_fails_past_its_last_page_without_a_warning() {
+    let mut objects = page_objects(3);
+    objects.insert(2, b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>".to_vec());
+    let doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+
+    let ((count, refs, past_ref, past_page), events) = super::common::capture_events(|| {
+        let count = doc.page_count().unwrap();
+        let refs: Vec<u32> = (0..count).map(|index| doc.get_page_ref(index).unwrap().id).collect();
+        (count, refs, doc.get_page_ref(count), doc.get_page(count))
+    });
+    assert_eq!(count, 2);
+    assert_eq!(refs, [3, 5]);
+    assert!(past_ref.is_err(), "the orphan page 6 is not page 2: {past_ref:?}");
+    assert!(past_page.is_err(), "the orphan page 6 is not page 2");
+    assert!(
+        warnings(&events).is_empty(),
+        "an intact tree logs no warning: {events:#?}"
+    );
+}
+
+/// Review of #3953: a catalog without `/Pages` is a page-tree error, a broken trailer is not.
+#[test]
+fn page_count_classifies_page_tree_errors_apart_from_trailer_errors() {
+    let mut objects = page_objects(1);
+    objects.insert(1, b"<< /Type /Catalog >>".to_vec());
+    let no_pages = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+    assert!(matches!(no_pages.page_count(), Err(Error::InvalidPageTree(_))));
+
+    let mut objects = page_objects(1);
+    objects.insert(1, b"<< /Type /Catalog /Pages 42 >>".to_vec());
+    let pages_int = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+    assert!(matches!(pages_int.page_count(), Err(Error::InvalidPageTree(_))));
+
+    let mut pdf = page_tree_pdf(1, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", false);
+    let root = pdf.windows(11).rposition(|window| window == b"/Root 1 0 R").unwrap();
+    pdf.splice(root..root + 11, b"/Root (1)  ".iter().copied());
+    let bad_root = PdfDocument::from_bytes(pdf).unwrap();
+    let error = bad_root.page_count().unwrap_err();
+    assert!(
+        matches!(error, Error::InvalidPdf(_)),
+        "a broken trailer is not a page-tree error: {error:?}"
+    );
+}
+
+/// Review of #3953: the per-document record of reported page-tree warnings is bounded.
+#[test]
+fn page_tree_reports_stop_after_the_cap_with_one_notice() {
+    let doc = PdfDocument::from_bytes(page_tree_pdf(1, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", false)).unwrap();
+    let (logged, events) = super::common::capture_events(|| {
+        (0..PAGE_TREE_REPORT_CAP + 10)
+            .filter(|index| doc.first_page_tree_report(format!("report {index}")))
+            .count()
+    });
+    assert_eq!(logged, PAGE_TREE_REPORT_CAP);
+    let notices = warnings(&events);
+    assert_eq!(
+        notices.len(),
+        1,
+        "one notice that further reports are suppressed: {notices:#?}"
+    );
+    assert_eq!(doc.page_tree_reports.lock_or_recover().len(), PAGE_TREE_REPORT_CAP + 1);
+}
+
+/// Review of #3953: authentication drops every page the tree yielded before it, the recovered
+/// page list and the reported warnings, since the tree may decrypt to something else.
+#[test]
+fn authentication_clears_the_page_tree_caches() {
+    let doc = PdfDocument::open("tests/fixtures/encrypted_needs_password.pdf").expect("open should succeed");
+    doc.page_cache.lock_or_recover().insert(0, Arc::new(Object::Null));
+    doc.page_cache_populated
+        .store(true, std::sync::atomic::Ordering::Release);
+    *doc.recovered_page_refs.lock_or_recover() = Some(Arc::new(vec![ObjectRef::new(1, 0)]));
+    assert!(doc.first_page_tree_report("before authentication".to_string()));
+
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+
+    assert!(doc.page_cache.lock_or_recover().is_empty());
+    assert!(!doc.page_cache_populated.load(std::sync::atomic::Ordering::Acquire));
+    assert!(doc.recovered_page_refs.lock_or_recover().is_none());
+    assert!(doc.page_tree_reports.lock_or_recover().is_empty());
+    assert_ne!(*doc.get_page_shared(0).unwrap(), Object::Null);
 }

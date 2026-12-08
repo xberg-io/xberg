@@ -299,9 +299,9 @@ impl PdfDocument {
 
         let pages_ref = catalog_dict
             .get("Pages")
-            .ok_or_else(|| Error::InvalidPdf("Catalog missing /Pages entry".to_string()))?
+            .ok_or_else(|| Error::InvalidPageTree("Catalog missing /Pages entry".to_string()))?
             .as_reference()
-            .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
+            .ok_or_else(|| Error::InvalidPageTree("/Pages is not a reference".to_string()))?;
 
         let pages_obj = self.load_object(pages_ref)?;
         let pages_dict = match pages_obj.as_dict() {
@@ -323,9 +323,9 @@ impl PdfDocument {
 
         let count = pages_dict
             .get("Count")
-            .ok_or_else(|| Error::InvalidPdf("Page tree missing /Count entry".to_string()))?
+            .ok_or_else(|| Error::InvalidPageTree("Page tree missing /Count entry".to_string()))?
             .as_integer()
-            .ok_or_else(|| Error::InvalidPdf("/Count is not an integer".to_string()))?;
+            .ok_or_else(|| Error::InvalidPageTree("/Count is not an integer".to_string()))?;
 
         // Validate /Count against PDF spec limits (Annex C.2: max 8,388,607 indirect objects) ~keep
         const MAX_PAGES: i64 = 8_388_607;
@@ -361,9 +361,9 @@ impl PdfDocument {
 
         let pages_ref = catalog_dict
             .get("Pages")
-            .ok_or_else(|| Error::InvalidPdf("Catalog missing /Pages entry".to_string()))?
+            .ok_or_else(|| Error::InvalidPageTree("Catalog missing /Pages entry".to_string()))?
             .as_reference()
-            .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
+            .ok_or_else(|| Error::InvalidPageTree("/Pages is not a reference".to_string()))?;
 
         self.count_pages_recursive(pages_ref, 0, &mut HashSet::new())
     }
@@ -553,8 +553,9 @@ impl PdfDocument {
 
         let mut inherited = HashMap::new();
 
-        let page = match self.get_page_from_tree(pages_ref, page_index, &mut 0, &mut inherited) {
-            Ok(page) => {
+        let mut skipped_branch = false;
+        let page = match self.get_page_from_tree(pages_ref, page_index, &mut inherited, &mut skipped_branch) {
+            Ok(Some(page)) => {
                 if let Some(dict) = page.as_dict() {
                     tracing::debug!(target: LOG_TARGET, "Collected page {}, keys: {:?}", page_index, dict.keys());
                     if let Some(contents) = dict.get("Contents") {
@@ -564,23 +565,14 @@ impl PdfDocument {
                         tracing::debug!(target: LOG_TARGET, "  -> /Rotate: {:?}", rotate);
                     }
                 }
-                Ok(page)
+                page
             }
-            Err(error) => {
-                if matches!(
-                    error,
-                    Error::InvalidPdf(_)
-                        | Error::InvalidObjectType { .. }
-                        | Error::CircularReference(_)
-                        | Error::ObjectNotFound(_, _)
-                ) {
-                    self.trace_page_tree_fallback(&error);
-                    self.get_page_by_scanning(page_index)
-                } else {
-                    Err(error)
-                }
+            outcome => {
+                let error = Self::page_tree_recovery_reason(outcome.map(|_| ()), skipped_branch, page_index)?;
+                self.trace_page_tree_fallback(&error);
+                self.get_page_by_recovery(page_index)?
             }
-        }?;
+        };
 
         let page = Arc::new(page);
         self.page_cache.lock_or_recover().insert(page_index, Arc::clone(&page));
@@ -778,31 +770,107 @@ impl PdfDocument {
         Ok(())
     }
 
-    /// Get a page by scanning all objects in the PDF (fallback for broken page trees)
-    /// This method is used when the standard page tree traversal fails due to malformed structure.
-    fn get_page_by_scanning(&self, target_index: usize) -> Result<Object> {
-        let page_ref = self.page_ref_by_scanning(target_index)?;
+    /// Why a page lookup leaves the page tree for the recovered page list, or the error it returns
+    /// instead. A walk that skipped no branch and ran out of pages is past the end of an intact tree,
+    /// so the page does not exist; only a fault, or a walk that skipped a broken branch, recovers.
+    fn page_tree_recovery_reason(walk: Result<()>, skipped_branch: bool, page_index: usize) -> Result<Error> {
+        match walk {
+            Ok(()) if skipped_branch => Ok(Error::InvalidPdf(format!(
+                "Page index {} not found in tree after skipping a broken branch",
+                page_index
+            ))),
+            Ok(()) => Err(Error::InvalidPdf(format!(
+                "Page index {} not found in tree",
+                page_index
+            ))),
+            Err(
+                error @ (Error::InvalidPdf(_)
+                | Error::InvalidObjectType { .. }
+                | Error::CircularReference(_)
+                | Error::ObjectNotFound(_, _)),
+            ) => Ok(error),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The page at `target_index` of the recovered page list (fallback for broken page trees).
+    fn get_page_by_recovery(&self, target_index: usize) -> Result<Object> {
+        let page_ref = self.page_ref_by_recovery(target_index)?;
         self.load_object(page_ref)
     }
 
-    /// The reference of the page [`Self::get_page_by_scanning`] returns, so a caller that needs
+    /// The reference of the page [`Self::get_page_by_recovery`] returns, so a caller that needs
     /// the page's reference finds the same page `get_page` does when the page tree is broken.
-    fn page_ref_by_scanning(&self, target_index: usize) -> Result<ObjectRef> {
-        self.scanned_page_refs()
+    fn page_ref_by_recovery(&self, target_index: usize) -> Result<ObjectRef> {
+        self.recovered_page_refs()
             .get(target_index)
             .copied()
             .ok_or_else(|| Error::InvalidPdf(format!("Page index {} not found by scanning", target_index)))
     }
 
-    /// Every page a scan of the file's objects finds, in the order [`Self::page_ref_by_scanning`]
-    /// indexes them. Built once per document (#3947).
-    fn scanned_page_refs(&self) -> Arc<Vec<ObjectRef>> {
-        if let Some(pages) = self.scanned_page_refs.lock_or_recover().as_ref() {
+    /// The pages of a broken tree: those the tree still reaches, in tree order, then every other
+    /// page a scan of the file's objects finds, in object order. One index space for every lookup
+    /// that falls back, so no page is returned twice or lost. Built once per document while holding
+    /// its lock: concurrent lookups share one scan, and `authenticate` clears it under the same
+    /// lock, so a list built before authentication is never stored after it (#3947).
+    fn recovered_page_refs(&self) -> Arc<Vec<ObjectRef>> {
+        let mut recovered = self.recovered_page_refs.lock_or_recover();
+        if let Some(pages) = recovered.as_ref() {
             return Arc::clone(pages);
         }
-        let pages = Arc::new(self.scan_for_page_refs());
-        *self.scanned_page_refs.lock_or_recover() = Some(Arc::clone(&pages));
+        let mut pages = self.tree_page_refs();
+        let reachable: HashSet<ObjectRef> = pages.iter().copied().collect();
+        pages.extend(
+            self.scan_for_page_refs()
+                .into_iter()
+                .filter(|page_ref| !reachable.contains(page_ref)),
+        );
+        let pages = Arc::new(pages);
+        *recovered = Some(Arc::clone(&pages));
         pages
+    }
+
+    /// Every leaf page the tree reaches, in tree order, skipping a branch that fails as the
+    /// per-page walks do. Silent: the walk that triggered recovery has already reported the faults.
+    fn tree_page_refs(&self) -> Vec<ObjectRef> {
+        let mut pages = Vec::new();
+        if let Ok(catalog) = self.catalog()
+            && let Some(pages_ref) = catalog
+                .as_dict()
+                .and_then(|catalog| catalog.get("Pages"))
+                .and_then(Object::as_reference)
+        {
+            self.collect_tree_page_refs(pages_ref, &mut pages, &mut HashSet::new(), 0);
+        }
+        pages
+    }
+
+    fn collect_tree_page_refs(
+        &self,
+        node_ref: ObjectRef,
+        pages: &mut Vec<ObjectRef>,
+        visited: &mut HashSet<ObjectRef>,
+        depth: u32,
+    ) {
+        if depth >= MAX_PAGE_TREE_DEPTH || !visited.insert(node_ref) {
+            return;
+        }
+        let Ok(node) = self.load_object(node_ref) else {
+            return;
+        };
+        let Some(node_dict) = node.as_dict() else {
+            return;
+        };
+        match page_tree_node_type(node_dict) {
+            Some("Page") => pages.push(node_ref),
+            Some("Pages") => {
+                let kids = node_dict.get("Kids").and_then(Object::as_array).into_iter().flatten();
+                for kid_ref in kids.filter_map(Object::as_reference) {
+                    self.collect_tree_page_refs(kid_ref, pages, visited, depth + 1);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn scan_for_page_refs(&self) -> Vec<ObjectRef> {
@@ -868,10 +936,10 @@ impl PdfDocument {
                         || dict.contains_key("Contents")
                         || (dict.contains_key("Resources") && dict.contains_key("Parent")))
                 {
-                    tracing::warn!(target: LOG_TARGET,
+                    self.warn_page_tree_once(format!(
                         "Heuristic page candidate: object {} (page-like keys without valid /Type)",
                         obj_num
-                    );
+                    ));
                     pages.push(obj_ref);
                 }
             }
@@ -901,11 +969,11 @@ impl PdfDocument {
                         if is_pages_node {
                             continue;
                         }
-                        tracing::warn!(target: LOG_TARGET,
+                        self.warn_page_tree_once(format!(
                             "Found page {} via direct /Kids resolution of object {}",
                             pages.len(),
                             kid_ref.id
-                        );
+                        ));
                         pages.push(kid_ref);
                     }
                 }
@@ -915,9 +983,23 @@ impl PdfDocument {
         pages
     }
 
-    /// Records a page-tree recovery report for this document: `true` only the first time.
-    fn first_page_tree_report(&self, report: String) -> bool {
-        self.page_tree_reports.lock_or_recover().insert(report)
+    /// Records a page-tree recovery report for this document: `true` only the first time, and
+    /// only for the first [`PAGE_TREE_REPORT_CAP`] reports; the next logs one notice instead.
+    pub(super) fn first_page_tree_report(&self, report: String) -> bool {
+        let mut reports = self.page_tree_reports.lock_or_recover();
+        if reports.contains(&report) {
+            return false;
+        }
+        if reports.len() < PAGE_TREE_REPORT_CAP {
+            return reports.insert(report);
+        }
+        if reports.insert(PAGE_TREE_REPORTS_SUPPRESSED.to_string()) {
+            tracing::warn!(target: LOG_TARGET,
+                cap = PAGE_TREE_REPORT_CAP,
+                "further page-tree warnings for this document are suppressed"
+            );
+        }
+        false
     }
 
     fn warn_page_tree_once(&self, message: String) {
@@ -941,15 +1023,23 @@ impl PdfDocument {
     /// Inheritable attributes from parent Pages nodes are collected as we traverse down
     /// the tree. When a Page is found, inherited attributes are merged in (only if the
     /// Page doesn't already have them - child values override parent values).
+    /// `Ok(None)` when the tree holds no such page; `skipped_branch` says whether the walk skipped a
+    /// broken branch on the way, which may have held it.
     fn get_page_from_tree(
         &self,
         node_ref: ObjectRef,
         target_index: usize,
-        current_index: &mut usize,
         inherited: &mut HashMap<String, Object>,
-    ) -> Result<Object> {
-        self.get_page_from_tree_inner(node_ref, target_index, current_index, inherited, &mut HashSet::new(), 0)?
-            .ok_or_else(|| Error::InvalidPdf(format!("Page index {} not found in tree", target_index)))
+        skipped_branch: &mut bool,
+    ) -> Result<Option<Object>> {
+        let mut walk = TreeWalk {
+            current_index: 0,
+            visited: HashSet::new(),
+            skipped_branch: false,
+        };
+        let page = self.get_page_from_tree_inner(node_ref, target_index, inherited, &mut walk, 0);
+        *skipped_branch = walk.skipped_branch;
+        page
     }
 
     /// `Ok(None)` means "the target page is not under this node" — an ordinary
@@ -965,9 +1055,8 @@ impl PdfDocument {
         &self,
         node_ref: ObjectRef,
         target_index: usize,
-        current_index: &mut usize,
         inherited: &mut HashMap<String, Object>,
-        visited: &mut HashSet<ObjectRef>,
+        walk: &mut TreeWalk,
         depth: u32,
     ) -> Result<Option<Object>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
@@ -980,7 +1069,7 @@ impl PdfDocument {
             }
             return Err(Error::RecursionLimitExceeded(MAX_PAGE_TREE_DEPTH));
         }
-        if !visited.insert(node_ref) {
+        if !walk.visited.insert(node_ref) {
             return Err(Error::CircularReference(node_ref));
         }
         let node = self.load_object(node_ref)?;
@@ -1003,13 +1092,13 @@ impl PdfDocument {
             .ok_or_else(|| Error::InvalidPdf("Page tree node /Type is not a name".to_string()))?;
 
         match node_type {
-            "Pages" if *current_index < target_index => {
+            "Pages" if walk.current_index < target_index => {
                 // Skip entire subtree if /Count shows target is past this node.
                 // Not found here, not a fault — the caller keeps walking siblings. ~keep
                 if let Some(count) = node_dict.get("Count").and_then(|c| c.as_integer()).filter(|&c| c > 0) {
                     let count = count as usize;
-                    if *current_index + count <= target_index {
-                        *current_index += count;
+                    if walk.current_index + count <= target_index {
+                        walk.current_index += count;
                         return Ok(None);
                     }
                 }
@@ -1019,7 +1108,7 @@ impl PdfDocument {
 
         match node_type {
             "Page" => {
-                if *current_index == target_index {
+                if walk.current_index == target_index {
                     // Apply inherited attributes to this page
                     // PDF Spec: "If not present in the page dictionary, the value is inherited
                     // from an ancestor node in the page tree" ~keep
@@ -1049,7 +1138,7 @@ impl PdfDocument {
 
                     Ok(Some(Object::Dictionary(page_dict)))
                 } else {
-                    *current_index += 1;
+                    walk.current_index += 1;
                     Ok(None)
                 }
             }
@@ -1085,20 +1174,14 @@ impl PdfDocument {
 
                     // ~keep A failed child may alter inheritance while descending; isolate siblings.
                     let mut child_inherited = inherited.clone();
-                    match self.get_page_from_tree_inner(
-                        kid_ref,
-                        target_index,
-                        current_index,
-                        &mut child_inherited,
-                        visited,
-                        depth + 1,
-                    ) {
+                    match self.get_page_from_tree_inner(kid_ref, target_index, &mut child_inherited, walk, depth + 1) {
                         Ok(Some(page)) => return Ok(Some(page)),
                         // Ordinary traversal: the target is not under this kid. GH#1798:
                         // this used to be an `Err` arm and logged here on every branch
                         // the walk passed, which is not a fault. ~keep
                         Ok(None) => continue,
                         Err(Error::CircularReference(obj_ref)) => {
+                            walk.skipped_branch = true;
                             self.warn_page_tree_once(format!(
                                 "Circular reference in page tree at object {}, skipping",
                                 obj_ref
@@ -1111,6 +1194,7 @@ impl PdfDocument {
                         // arm with the same structured logging `count_pages_recursive`
                         // uses for its equivalent catch-all. ~keep
                         Err(error) => {
+                            walk.skipped_branch = true;
                             if self.first_page_tree_report(format!(
                                 "skipped branch {} {:?}",
                                 error.telemetry_code(),
@@ -1155,21 +1239,21 @@ impl PdfDocument {
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
 
         // The same fallback `get_page_shared` takes, so a page it reads from a broken tree also has
-        // a reference to render and annotate (#3923). A walk that skips a missing or looping kid
-        // ends in "not found", which `get_page_shared` also sends to the scan (#3948). ~keep
-        let error = match self.get_page_ref_recursive(pages_ref, page_index, &mut 0, &mut HashSet::new(), 0) {
-            Ok(Some(page_ref)) => return Ok(page_ref),
-            Ok(None) => Error::InvalidPdf(format!("Page {} not found", page_index)),
-            Err(
-                error @ (Error::InvalidPdf(_)
-                | Error::InvalidObjectType { .. }
-                | Error::CircularReference(_)
-                | Error::ObjectNotFound(_, _)),
-            ) => error,
-            Err(error) => return Err(error),
+        // a reference to render and annotate (#3923), including a page under a skipped missing or
+        // looping kid (#3948). ~keep
+        let mut walk = TreeWalk {
+            current_index: 0,
+            visited: HashSet::new(),
+            skipped_branch: false,
         };
+        let outcome = match self.get_page_ref_recursive(pages_ref, page_index, &mut walk, 0) {
+            Ok(Some(page_ref)) => return Ok(page_ref),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        let error = Self::page_tree_recovery_reason(outcome, walk.skipped_branch, page_index)?;
         self.trace_page_tree_fallback(&error);
-        self.page_ref_by_scanning(page_index)
+        self.page_ref_by_recovery(page_index)
     }
 
     /// Recursively find page reference in the page tree.
@@ -1177,12 +1261,11 @@ impl PdfDocument {
     /// `Ok(None)` means the target is not under this node (an ordinary leaf mismatch
     /// or an exhausted `Kids` array); `Err` is a real fault. Same shape as
     /// [`Self::get_page_from_tree_inner`] — see GH#1798. ~keep
-    pub(crate) fn get_page_ref_recursive(
+    fn get_page_ref_recursive(
         &self,
         node_ref: ObjectRef,
         target_index: usize,
-        current_index: &mut usize,
-        visited: &mut HashSet<ObjectRef>,
+        walk: &mut TreeWalk,
         depth: u32,
     ) -> Result<Option<ObjectRef>> {
         if depth >= MAX_PAGE_TREE_DEPTH {
@@ -1195,7 +1278,7 @@ impl PdfDocument {
             }
             return Err(Error::RecursionLimitExceeded(MAX_PAGE_TREE_DEPTH));
         }
-        if !visited.insert(node_ref) {
+        if !walk.visited.insert(node_ref) {
             return Err(Error::CircularReference(node_ref));
         }
         let node = self.load_object(node_ref)?;
@@ -1219,10 +1302,10 @@ impl PdfDocument {
 
         match node_type {
             "Page" => {
-                if *current_index == target_index {
+                if walk.current_index == target_index {
                     Ok(Some(node_ref))
                 } else {
-                    *current_index += 1;
+                    walk.current_index += 1;
                     Ok(None)
                 }
             }
@@ -1234,10 +1317,10 @@ impl PdfDocument {
 
                 for kid_obj in kids {
                     if let Some(kid_ref) = kid_obj.as_reference() {
-                        match self.get_page_ref_recursive(kid_ref, target_index, current_index, visited, depth + 1) {
+                        match self.get_page_ref_recursive(kid_ref, target_index, walk, depth + 1) {
                             Ok(Some(page_ref)) => return Ok(Some(page_ref)),
                             Ok(None) => continue,
-                            Err(_) => continue,
+                            Err(_) => walk.skipped_branch = true,
                         }
                     }
                 }
@@ -1263,6 +1346,19 @@ impl PdfDocument {
             .ok_or_else(|| Error::InvalidPdf(format!("object {} is not a page in the page tree", page_ref.id)))
     }
 }
+
+/// The state one page walk carries down the tree.
+struct TreeWalk {
+    /// Leaf pages passed so far.
+    current_index: usize,
+    visited: HashSet<ObjectRef>,
+    /// Whether a branch failed and was skipped, so a page may be missing from what was walked.
+    skipped_branch: bool,
+}
+
+/// How many distinct page-tree warnings one document logs before suppressing the rest.
+pub(super) const PAGE_TREE_REPORT_CAP: usize = 256;
+const PAGE_TREE_REPORTS_SUPPRESSED: &str = "\0suppressed";
 
 /// A page-tree node's kind: its /Type name, or when /Type is absent (a common
 /// producer defect) `Pages` for a node with /Kids and `Page` otherwise.

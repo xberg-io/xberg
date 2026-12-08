@@ -335,7 +335,7 @@ impl PdfDocument {
             page_cache: Mutex::new(HashMap::new()),
             page_cache_populated: AtomicBool::new(false),
             page_count_cache: Mutex::new(None),
-            scanned_page_refs: Mutex::new(None),
+            recovered_page_refs: Mutex::new(None),
             page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
@@ -744,7 +744,10 @@ impl PdfDocument {
             }
             self.page_content_cache.lock_or_recover().clear();
             *self.page_count_cache.lock_or_recover() = None;
-            *self.scanned_page_refs.lock_or_recover() = None;
+            // The page tree itself may decrypt to something else: drop every page read from it. ~keep
+            self.page_cache.lock_or_recover().clear();
+            self.page_cache_populated.store(false, Ordering::Release);
+            *self.recovered_page_refs.lock_or_recover() = None;
             self.page_tree_reports.lock_or_recover().clear();
             // Every per-page result read before authentication came from
             // undecrypted streams or an empty encrypted-page read. Both caches
