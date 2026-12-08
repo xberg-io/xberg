@@ -469,15 +469,38 @@ fn grouped_tree(groups: &[(usize, bool)]) -> (Vec<u8>, Vec<Vec<u32>>) {
     (build_pdf(&objects, None, &[]), leaf_ids)
 }
 
-/// Review of #3953: reading one page far into a large tree walks the whole tree once into the
-/// page cache instead of walking every leaf before it on each uncached read.
+/// Review of #3953: one page far into a large tree whose `/Count`s each match their kids is
+/// reached by descending through the counts, loading only the nodes on its path and their kids.
 #[test]
-fn reading_a_high_page_first_fills_the_page_cache_in_one_walk() {
-    let (pdf, leaf_ids) = grouped_tree(&[(100, true), (100, true), (100, true)]);
+fn reading_a_high_page_of_a_consistent_tree_descends_by_its_counts() {
+    let groups = [(100, true); 10];
+    let (pdf, leaf_ids) = grouped_tree(&groups);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let page = doc.get_page(950).unwrap();
+    assert_eq!(page, doc.load_object(ObjectRef::new(leaf_ids[9][50], 0)).unwrap());
+    assert_eq!(doc.get_page_ref(950).unwrap(), ObjectRef::new(leaf_ids[9][50], 0));
+    assert_eq!(doc.page_cache.lock_or_recover().len(), 1, "no bulk walk for one read");
+    assert!(
+        doc.object_cache.lock_or_recover().len() < 200,
+        "only the path and its kids are loaded, not all 1000 leaves"
+    );
+    assert!(doc.get_page(1000).is_err());
+    assert!(doc.get_page_ref(1000).is_err());
+}
+
+/// Review of #3953: when a `/Count` on the path disagrees with its kids, one page far into the
+/// tree is found by the bulk walk, once, instead of walking every leaf before it on each read.
+#[test]
+fn reading_a_high_page_of_a_miscounted_tree_fills_the_page_cache_in_one_walk() {
+    let (mut pdf, leaf_ids) = grouped_tree(&[(100, true), (100, true), (100, true)]);
+    let first = pdf.windows(13).position(|window| window == b"/Count 100 >>").unwrap();
+    pdf.splice(first..first + 13, b"/Count 099 >>".iter().copied());
     let doc = PdfDocument::from_bytes(pdf).unwrap();
 
     let page = doc.get_page(250).unwrap();
     assert_eq!(page, doc.load_object(ObjectRef::new(leaf_ids[2][50], 0)).unwrap());
+    assert_eq!(doc.get_page_ref(250).unwrap(), ObjectRef::new(leaf_ids[2][50], 0));
     assert_eq!(
         doc.page_cache.lock_or_recover().len(),
         300,

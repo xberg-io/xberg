@@ -520,32 +520,10 @@ impl PdfDocument {
         }
         // A read that `authenticate` overtakes stores nothing. ~keep
         let generation = self.page_cache_generation();
-        // Defer the bulk page tree walk until enough pages are read, or until a page this far in
-        // is: a single walk to it would pass as many leaves as the bulk walk loads, since no
-        // subtree is skipped by its /Count. ~keep
+        // Defer the bulk page tree walk until enough pages are read. ~keep
         const LAZY_THRESHOLD: usize = 64;
-        let populate = {
-            // Check page cache first — page tree is static per §7.7.3.2 ~keep
-            let mut cache = self.page_cache.lock_or_recover();
-            if let Some(cached) = cache.get(&page_index) {
-                return Ok(Arc::clone(cached));
-            }
-            let due =
-                !cache.is_populated(generation) && (cache.len() >= LAZY_THRESHOLD || page_index >= LAZY_THRESHOLD);
-            if due {
-                cache.populated = Some(generation);
-            }
-            due
-        };
-
-        if populate {
-            if let Err(e) = self.populate_page_cache(generation) {
-                trace_recoverable_pdf_error("populate_page_cache", &e);
-            }
-            let cached = self.page_cache.lock_or_recover().get(&page_index).cloned();
-            if let Some(cached) = cached {
-                return Ok(cached);
-            }
+        if let Some(cached) = self.bulk_walk_if_due(generation, page_index, |cache| cache.len() >= LAZY_THRESHOLD) {
+            return Ok(cached);
         }
 
         let catalog = self.catalog()?;
@@ -559,6 +537,18 @@ impl PdfDocument {
             .ok_or_else(|| Error::InvalidPdf("Catalog missing /Pages entry".to_string()))?
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
+
+        if let Some((page_ref, inherited)) = self.page_by_checked_counts(pages_ref, page_index) {
+            let page = Arc::new(self.page_with_inherited(page_ref, &inherited)?);
+            self.cache_page(page_index, Arc::clone(&page), generation);
+            return Ok(page);
+        }
+
+        // The counts cannot be trusted, so a walk to this page would pass every leaf before it:
+        // past the threshold that costs as much as the bulk walk, which then serves every page. ~keep
+        if let Some(cached) = self.bulk_walk_if_due(generation, page_index, |_| page_index >= LAZY_THRESHOLD) {
+            return Ok(cached);
+        }
 
         let mut inherited = HashMap::new();
 
@@ -1047,6 +1037,127 @@ impl PdfDocument {
         pages
     }
 
+    /// Runs the bulk page-tree walk when `due` says so and no walk has been claimed under
+    /// `generation`, then returns the page at `page_index` if the cache holds it.
+    fn bulk_walk_if_due(
+        &self,
+        generation: u64,
+        page_index: usize,
+        due: impl FnOnce(&PageCache) -> bool,
+    ) -> Option<Arc<Object>> {
+        {
+            // Check page cache first — page tree is static per §7.7.3.2 ~keep
+            let mut cache = self.page_cache.lock_or_recover();
+            if let Some(cached) = cache.get(&page_index) {
+                return Some(Arc::clone(cached));
+            }
+            if cache.is_populated(generation) || !due(&cache) {
+                return None;
+            }
+            cache.populated = Some(generation);
+        }
+        if let Err(e) = self.populate_page_cache(generation) {
+            trace_recoverable_pdf_error("populate_page_cache", &e);
+        }
+        self.page_cache.lock_or_recover().get(&page_index).cloned()
+    }
+
+    /// The page at `target_index` found by descending through `/Count`s, and the attributes it
+    /// inherits on the way, or `None` when any count on the path cannot be trusted.
+    ///
+    /// Each `Pages` node on the path has its direct kids loaded: a `Page` counts 1 and a `Pages`
+    /// node its `/Count`. Only when they sum to the node's own `/Count` does the descent skip to
+    /// the one kid that holds the target. Any mismatch, missing or non-integer count, kid that
+    /// fails to load, cycle or an index past the node's count gives `None`, and the caller numbers
+    /// the whole lookup by walking the leaves instead, so one lookup never mixes the two schemes.
+    /// O(depth × fanout) instead of O(index). Silent: the full walk reports any fault. ~keep
+    fn page_by_checked_counts(
+        &self,
+        root: ObjectRef,
+        target_index: usize,
+    ) -> Option<(ObjectRef, HashMap<String, Object>)> {
+        let count_of = |dict: &HashMap<String, Object>| {
+            dict.get("Count")
+                .and_then(Object::as_integer)
+                .and_then(|count| usize::try_from(count).ok())
+        };
+        let mut node_ref = root;
+        let mut remaining = target_index;
+        let mut inherited = HashMap::new();
+        let mut path = HashSet::new();
+        for _ in 0..MAX_PAGE_TREE_DEPTH {
+            if !path.insert(node_ref) {
+                return None;
+            }
+            let node = self.load_object(node_ref).ok()?;
+            let node_dict = node.as_dict()?;
+            if page_tree_node_type(node_dict)? != "Pages" {
+                return None;
+            }
+            let declared = count_of(node_dict)?;
+            if remaining >= declared {
+                return None;
+            }
+            let mut kids = Vec::new();
+            let mut sum = 0usize;
+            for kid in node_dict.get("Kids")?.as_array()? {
+                let kid_ref = kid.as_reference()?;
+                let kid_object = self.load_object(kid_ref).ok()?;
+                let kid_dict = kid_object.as_dict()?;
+                let (count, is_page) = match page_tree_node_type(kid_dict)? {
+                    "Page" => (1, true),
+                    "Pages" => (count_of(kid_dict)?, false),
+                    _ => return None,
+                };
+                sum = sum.checked_add(count)?;
+                kids.push((kid_ref, count, is_page));
+            }
+            if sum != declared {
+                return None;
+            }
+            for attr_name in INHERITABLE_PAGE_ATTRIBUTES {
+                if let Some(value) = node_dict
+                    .get(attr_name)
+                    .filter(|value| self.inheritable_value_is_resolvable(value))
+                {
+                    inherited.insert(attr_name.to_string(), value.clone());
+                }
+            }
+            let mut next = None;
+            for (kid_ref, count, is_page) in kids {
+                if remaining < count {
+                    if is_page {
+                        return Some((kid_ref, inherited));
+                    }
+                    next = Some(kid_ref);
+                    break;
+                }
+                remaining -= count;
+            }
+            node_ref = next?;
+        }
+        None
+    }
+
+    /// The page at `page_ref` with each inheritable attribute it lacks taken from `inherited`.
+    fn page_with_inherited(&self, page_ref: ObjectRef, inherited: &HashMap<String, Object>) -> Result<Object> {
+        let page = self.load_object(page_ref)?;
+        let Some(page_dict) = page.as_dict() else {
+            return Ok(page);
+        };
+        let mut merged = page_dict.clone();
+        for attr_name in INHERITABLE_PAGE_ATTRIBUTES {
+            if !merged
+                .get(attr_name)
+                .is_some_and(|value| self.inheritable_value_is_resolvable(value))
+                && let Some(value) = inherited.get(attr_name)
+            {
+                merged.insert(attr_name.to_string(), value.clone());
+            }
+        }
+        Ok(Object::Dictionary(merged))
+    }
+
     /// The generation a page read that starts now stores under; `authenticate` moves it on.
     pub(super) fn page_cache_generation(&self) -> u64 {
         self.page_cache_generation.load(Ordering::Acquire)
@@ -1305,6 +1416,10 @@ impl PdfDocument {
             .ok_or_else(|| Error::InvalidPdf("Catalog missing /Pages entry".to_string()))?
             .as_reference()
             .ok_or_else(|| Error::InvalidPdf("/Pages is not a reference".to_string()))?;
+
+        if let Some((page_ref, _)) = self.page_by_checked_counts(pages_ref, page_index) {
+            return Ok(page_ref);
+        }
 
         // The same fallback `get_page_shared` takes, so a page it reads from a broken tree also has
         // a reference to render and annotate (#3923), including a page under a skipped missing or
