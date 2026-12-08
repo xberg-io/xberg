@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, Weak};
 
 pub(crate) use crate::cache::MutexExt;
@@ -950,6 +950,9 @@ pub struct PdfDocument {
     /// Whether the bulk page tree walk has been attempted (successful or not).
     /// Prevents re-walking the tree on every cache miss for malformed PDFs.
     page_cache_populated: AtomicBool,
+    /// Moved on by `authenticate` when it clears `page_cache`, so a page read that started before
+    /// it does not store a page decoded under the old state afterwards.
+    page_cache_generation: AtomicU64,
     /// The visible page count once [`PdfDocument::page_count`] has read it, so a damaged page tree
     /// is walked, recovered and reported once per document rather than once per caller (#3923).
     /// Cleared when authentication changes what the page tree decrypts to.

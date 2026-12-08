@@ -334,6 +334,7 @@ impl PdfDocument {
             table_elements_cache: Mutex::new(None),
             page_cache: Mutex::new(HashMap::new()),
             page_cache_populated: AtomicBool::new(false),
+            page_cache_generation: AtomicU64::new(0),
             page_count_cache: Mutex::new(None),
             recovered_page_refs: Mutex::new(None),
             page_tree_reports: Mutex::new(HashSet::new()),
@@ -745,7 +746,11 @@ impl PdfDocument {
             self.page_content_cache.lock_or_recover().clear();
             *self.page_count_cache.lock_or_recover() = None;
             // The page tree itself may decrypt to something else: drop every page read from it. ~keep
-            self.page_cache.lock_or_recover().clear();
+            {
+                let mut page_cache = self.page_cache.lock_or_recover();
+                page_cache.clear();
+                self.page_cache_generation.fetch_add(1, Ordering::AcqRel);
+            }
             self.page_cache_populated.store(false, Ordering::Release);
             *self.recovered_page_refs.lock_or_recover() = None;
             self.page_tree_reports.lock_or_recover().clear();

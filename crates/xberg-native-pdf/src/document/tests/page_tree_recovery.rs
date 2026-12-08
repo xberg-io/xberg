@@ -314,3 +314,111 @@ fn authentication_clears_the_page_tree_caches() {
     assert!(doc.page_tree_reports.lock_or_recover().is_empty());
     assert_ne!(*doc.get_page_shared(0).unwrap(), Object::Null);
 }
+
+/// Review of #3953: pages 3 and 5 under Pages node 10, page 6 after it, root `/Count 3`; `node_10`
+/// is node 10's body and `root_kids` the root's `/Kids`.
+fn tree_with_node_10(root_kids: &str, node_10: &str) -> PdfDocument {
+    let mut objects = page_objects(3);
+    objects.insert(
+        2,
+        format!("<< /Type /Pages /Kids [{root_kids}] /Count 3 >>").into_bytes(),
+    );
+    objects.insert(10, node_10.as_bytes().to_vec());
+    PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap()
+}
+
+/// Every index resolves, `get_page` and `get_page_ref` agree on it, and no page appears twice.
+fn every_page_once(doc: &PdfDocument) -> Vec<u32> {
+    let count = doc.page_count().unwrap();
+    let refs: Vec<u32> = (0..count)
+        .map(|index| {
+            let page_ref = doc.get_page_ref(index).unwrap();
+            assert_eq!(
+                *doc.get_page_shared(index).unwrap(),
+                doc.load_object(page_ref).unwrap(),
+                "get_page and get_page_ref must agree on page {index}"
+            );
+            page_ref.id
+        })
+        .collect();
+    let mut unique = refs.clone();
+    unique.sort_unstable();
+    unique.dedup();
+    assert_eq!(unique.len(), refs.len(), "a page appears twice: {refs:?}");
+    refs
+}
+
+/// Review of #3953: an intermediate `/Count` that understates its subtree must not renumber the
+/// pages for `get_page` alone: every walk numbers the leaves the tree holds.
+#[test]
+fn understated_intermediate_count_numbers_pages_the_same_for_every_lookup() {
+    let doc = tree_with_node_10(
+        "10 0 R 6 0 R",
+        "<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 0 R] /Count 1 >>",
+    );
+    assert_eq!(every_page_once(&doc), [3, 5, 6]);
+    assert!(doc.get_page(3).is_err());
+}
+
+/// The same understated `/Count` with a missing kid beside the pages: recovery keeps every page once.
+#[test]
+fn understated_intermediate_count_with_a_missing_kid_keeps_every_page_once() {
+    let doc = tree_with_node_10(
+        "10 0 R 6 0 R",
+        "<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 77 0 R 5 0 R] /Count 1 >>",
+    );
+    assert_eq!(every_page_once(&doc), [3, 5, 6]);
+}
+
+/// Review of #3953: a `/Kids` entry that is not a reference is skipped like a missing kid, not
+/// taken as the end of its node.
+#[test]
+fn non_reference_kid_is_skipped_by_every_lookup() {
+    let doc = tree_with_node_10(
+        "10 0 R 6 0 R",
+        "<< /Type /Pages /Parent 2 0 R /Kids [3 0 R 5 5 0 R] /Count 2 >>",
+    );
+    assert_eq!(every_page_once(&doc), [3, 5, 6]);
+}
+
+/// Review of #3953: a page reached only by recovery still inherits `/MediaBox` and `/Resources`
+/// from its `/Parent`, so its size and text survive. Node 10 under the root does not exist.
+#[test]
+fn recovered_page_inherits_media_box_and_resources_from_its_parent() {
+    let stream = "BT /F1 18 Tf 72 300 Td (alpha bravo charlie delta) Tj ET";
+    let mut objects: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+    objects.insert(
+        2,
+        b"<< /Type /Pages /Kids [10 0 R] /Count 1 /MediaBox [0 0 300 400] \
+          /Resources << /Font << /F1 9 0 R >> >> >>"
+            .to_vec(),
+    );
+    objects.insert(3, b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>".to_vec());
+    objects.insert(
+        4,
+        format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()).into_bytes(),
+    );
+    objects.insert(9, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+    let doc = PdfDocument::from_bytes(build_pdf(&objects, None, &[])).unwrap();
+
+    assert_eq!(doc.page_count().unwrap(), 1);
+    assert_eq!(doc.get_page_ref(0).unwrap(), ObjectRef::new(3, 0));
+    assert_eq!(doc.get_page_media_box(0).unwrap(), (0.0, 0.0, 300.0, 400.0));
+    let text = doc.extract_text(0).unwrap();
+    assert!(text.contains("alpha bravo charlie delta"), "{text:?}");
+}
+
+/// Review of #3953: a page read before `authenticate` that stores after it is dropped, not cached.
+#[test]
+fn page_read_before_authentication_is_not_cached_after_it() {
+    let doc = PdfDocument::open("tests/fixtures/encrypted_needs_password.pdf").expect("open should succeed");
+    let generation = doc.page_cache_generation();
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+
+    doc.cache_page(0, Arc::new(Object::Null), generation);
+    assert!(doc.page_cache.lock_or_recover().is_empty());
+
+    doc.cache_page(0, Arc::new(Object::Null), doc.page_cache_generation());
+    assert_eq!(doc.page_cache.lock_or_recover().len(), 1);
+}
