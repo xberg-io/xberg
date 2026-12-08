@@ -9943,6 +9943,48 @@ fn compute_paragraph_gap_ys_measures_fill_against_the_widest_edge_two_lines_reac
     assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
 }
 
+/// A paragraph whose wrapped lines end at two levels, 356.8 and about 300, the lower two
+/// before long words: the edge is the widest one two lines end at, and entries ending around
+/// the lower level, before words that would fit at the upper one, do not fill it.
+#[test]
+fn compute_paragraph_gap_ys_measures_fill_against_the_upper_of_two_wrapped_levels() {
+    let segments = vec![
+        sized(
+            "The office opens at eight in the morning and closes at noon on all",
+            56.8,
+            732.2,
+            300.0,
+        ),
+        sized(
+            "weekdays. Visitors bring a valid identity card and the letter that",
+            56.8,
+            716.1,
+            295.0,
+        ),
+        sized("they received from the town hall with their", 56.8, 700.0, 243.0),
+        sized("administrative reference number on it and", 56.8, 683.9, 235.0),
+        sized("documentation of their address.", 56.8, 667.8, 150.0),
+        sized("Monday from eight in the morning until twelve noon", 56.8, 644.7, 240.0),
+        sized(
+            "Tuesday from eight in the morning until six at night",
+            56.8,
+            621.6,
+            250.0,
+        ),
+        sized(
+            "Wednesday from eight in the morning until noon only",
+            56.8,
+            598.5,
+            245.0,
+        ),
+        sized("Thursday from two in the afternoon until six only", 56.8, 575.4, 248.0),
+        sized("Friday from eight in the morning until eleven", 56.8, 552.3, 242.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 5, "one gap per 23.1pt advance: {gaps:?}");
+}
+
 /// GH#3943's block below a two-line paragraph: the paragraph's first line is the only wrapped
 /// line of the column, as a two-line note's is below GH#3906's one-line paragraphs, so there is
 /// no edge and the block breaks at each space-after advance. The accepted cost of
@@ -10062,6 +10104,67 @@ fn compute_paragraph_gap_ys_breaks_one_line_entries_around_a_lone_wrapped_line_b
         sized("Friday from eight to eleven o'clock", 56.8, 607.6, 155.0),
         sized("Closed on public holidays and between", 56.8, 584.5, 160.0),
         sized("Christmas and New Year.", 56.8, 568.4, 100.0),
+    ];
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(
+        gaps.len(),
+        6,
+        "below the title and one gap per 23.1pt advance: {gaps:?}"
+    );
+}
+
+/// The same shape at twice the width: entries 280-310pt wide around a note whose first line
+/// ends at 356.8, below a title whose first line ends 40pt past it, within 15% of the column.
+/// A line ending past an edge did not run out of room there, so the title does not confirm
+/// the note's line as the edge, and the entries still break.
+#[test]
+fn compute_paragraph_gap_ys_breaks_wide_entries_around_a_lone_wrapped_line_below_a_title() {
+    let title = |text: &str, y: f32, width: f32| {
+        let mut segment = seg_at(text, 56.8, y, 18.0, false);
+        segment.width = width;
+        segment
+    };
+    let segments = vec![
+        title("Visitor information for the main office and", 760.0, 340.0),
+        title("its branch offices", 739.0, 200.0),
+        sized(
+            "Monday from eight in the morning until twelve noon, by appointment",
+            56.8,
+            700.0,
+            280.0,
+        ),
+        sized(
+            "Tuesday from eight in the morning until six in the evening, without",
+            56.8,
+            676.9,
+            310.0,
+        ),
+        sized(
+            "Wednesday from eight in the morning until twelve noon, by appointment",
+            56.8,
+            653.8,
+            295.0,
+        ),
+        sized(
+            "Thursday from two in the afternoon until six in the evening, without",
+            56.8,
+            630.7,
+            305.0,
+        ),
+        sized(
+            "Friday from eight in the morning until eleven, by appointment only",
+            56.8,
+            607.6,
+            285.0,
+        ),
+        sized(
+            "The office is closed on public holidays and between Christmas and",
+            56.8,
+            584.5,
+            300.0,
+        ),
+        sized("to New Year.", 56.8, 568.4, 60.0),
     ];
 
     let gaps = compute_paragraph_gap_ys(&segments);
