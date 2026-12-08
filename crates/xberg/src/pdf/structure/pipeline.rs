@@ -2155,16 +2155,22 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// wrapped block runs out of room before the line below it starts, a one-line paragraph
 /// ends short. Most lines above an advance of the run must fill: a block of whole sentences
 /// (GH#3943) can end one line short of the edge before a word that would have fit. The edge
-/// the lines fill is where the wrapped lines of other paragraphs in their column end: lines
-/// set at the paragraph's leading, never the run's own lines at its looser pitch, against which
-/// one-line paragraphs wider than everything else would fill against themselves. A paragraph's last line, a title or a one-liner ended where its text
+/// the lines fill is where wrapped lines of other paragraphs in their column end, never the
+/// run's own lines: one-line paragraphs wider than everything else would otherwise fill
+/// against themselves. A paragraph's last line, a title or a one-liner ended where its text
 /// did, not at the column edge, so it never sets the edge. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
 /// Fewest lines outside a loose run, in its column and continued by the next line of their
-/// paragraph, that must run out of room at the widest of them for it to be the column edge.
-/// One line does not show where the column ends: the first line of a two-line note may stop
-/// anywhere short of it, and one-line paragraphs ending around it would fill against it. ~keep
+/// paragraph, that must run out of room at an edge for it to be the column edge; the edge is
+/// the widest such one. A line always runs out of room at its own end, so one line does not
+/// show where the column ends: the first line of a two-line note may stop anywhere short of
+/// it, and one-line paragraphs ending around it would fill against it. A wide two-line title
+/// does not push the edge out past the paragraph below it either.
+///
+/// The cost: a loose block whose only paragraph in its column has two lines has no edge, and
+/// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
+/// above a two-line note end around the note's first line alike. ~keep
 const COLUMN_EDGE_MIN_WRAPPED_LINES: usize = 2;
 
 /// How far, as a multiple of the median line height, a line's left edge may sit from a loose
@@ -2352,22 +2358,18 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         };
         let continued: Vec<usize> = (0..advances.len())
             .filter(|&index| {
-                (left_of(&lines[index]) - run_left).abs() <= column_tolerance
-                    && right_of(&lines[index]).is_finite()
+                !(run.start..=run.end).contains(&index)
+                    && (left_of(&lines[index]) - run_left).abs() <= column_tolerance
                     && advances[index] <= leading + pair_height(index) * PARAGRAPH_SPACING_HEIGHT_FACTOR
             })
             .collect();
-        let column_right_edge = continued
-            .iter()
-            .map(|&index| right_of(&lines[index]))
-            .fold(f32::NEG_INFINITY, f32::max);
-        let wrapped = continued
-            .iter()
-            .filter(|&&index| ran_out_of_room(index, column_right_edge))
-            .count();
-        if wrapped < COLUMN_EDGE_MIN_WRAPPED_LINES {
+        let mut edges: Vec<f32> = continued.iter().map(|&index| right_of(&lines[index])).collect();
+        edges.sort_by(|a, b| b.total_cmp(a));
+        let Some(column_right_edge) = edges.into_iter().find(|&edge| {
+            continued.iter().filter(|&&index| ran_out_of_room(index, edge)).count() >= COLUMN_EDGE_MIN_WRAPPED_LINES
+        }) else {
             return false;
-        }
+        };
         let overshoot = (column_right_edge - run_left) * COLUMN_OVERSHOOT_WIDTH_FRACTION;
         let filled = run
             .clone()
