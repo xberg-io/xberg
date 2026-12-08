@@ -1,6 +1,6 @@
 {
   "schema_version": "v1",
-  "source_hash": "blake3:688a363df562038c98648f7c93637bc81493feafcfbaaeb46d21d8b1bf89fc18",
+  "source_hash": "blake3:79222f4e59c89eb0f7307041ed1a9898c31ac97abde72598ddeac46bedf7fb8f",
   "outputs": {
     ".agents/plugins/marketplace.json": {
       "content_hash": "blake3:4aa0304ff4c021c282876c972e3135524221a9d11c3a291bd8db4395f2cc1c86",
@@ -51,7 +51,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -91,7 +91,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-chunking/references/nodejs-api.md": {
@@ -131,7 +131,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -171,7 +171,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -211,7 +211,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -251,7 +251,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -291,7 +291,7 @@
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".cursor-plugin/skills/xberg/references/nodejs-api.md": {
@@ -363,7 +363,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -403,7 +403,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-chunking/references/nodejs-api.md": {
@@ -443,7 +443,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -483,7 +483,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -523,7 +523,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -563,7 +563,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -603,7 +603,7 @@
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/package/src/xberg_hermes_plugin/skills/xberg/references/nodejs-api.md": {
@@ -663,7 +663,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -703,7 +703,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-chunking/references/nodejs-api.md": {
@@ -743,7 +743,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -783,7 +783,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -823,7 +823,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -863,7 +863,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -903,7 +903,7 @@
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".hermes/plugins/xberg/skills/xberg/references/nodejs-api.md": {
@@ -967,7 +967,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -1007,7 +1007,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg-chunking/references/nodejs-api.md": {
@@ -1047,7 +1047,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -1087,7 +1087,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -1127,7 +1127,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -1167,7 +1167,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -1207,7 +1207,7 @@
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".opencode/skills/xberg/references/nodejs-api.md": {
@@ -1255,7 +1255,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -1295,7 +1295,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg-chunking/references/nodejs-api.md": {
@@ -1335,7 +1335,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -1375,7 +1375,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -1415,7 +1415,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -1455,7 +1455,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -1495,7 +1495,7 @@
       "mode": "0644"
     },
     ".pi/skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     ".pi/skills/xberg/references/nodejs-api.md": {
@@ -1583,7 +1583,7 @@
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg-batch-extraction/references/nodejs-api.md": {
@@ -1623,7 +1623,7 @@
       "mode": "0644"
     },
     "skills/xberg-chunking/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg-chunking/references/nodejs-api.md": {
@@ -1663,7 +1663,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg-extracting-keywords/references/nodejs-api.md": {
@@ -1703,7 +1703,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg-extracting-tables/references/nodejs-api.md": {
@@ -1743,7 +1743,7 @@
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg-extracting-with-ocr/references/nodejs-api.md": {
@@ -1783,7 +1783,7 @@
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg-picking-a-format/references/nodejs-api.md": {
@@ -1823,7 +1823,7 @@
       "mode": "0644"
     },
     "skills/xberg/references/configuration.md": {
-      "content_hash": "blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e",
+      "content_hash": "blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19",
       "mode": "0644"
     },
     "skills/xberg/references/nodejs-api.md": {
