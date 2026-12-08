@@ -381,7 +381,7 @@ mod tests {
             ..single
         };
         let prepared = prepare_text_classification("text", &multi).unwrap().unwrap();
-        assert_eq!(prepared.prompt(), "true|invoice, メモ|text");
+        assert_eq!(prepared.prompt(), "True|invoice, メモ|text");
         assert_eq!(prepared.schema_name(), "page_classification_multi");
         assert_eq!(
             prepared.response_schema(),
