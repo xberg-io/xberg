@@ -64,6 +64,8 @@ mod page_renderer_ops_text;
 #[path = "page_renderer_ops_xobject.rs"]
 mod page_renderer_ops_xobject;
 use page_renderer_ops_state::{OpEnv, OpLoopState};
+#[path = "page_renderer_image_mask_ccitt.rs"]
+mod page_renderer_image_mask_ccitt;
 #[path = "page_renderer_images.rs"]
 mod page_renderer_images;
 #[path = "page_renderer_overprint.rs"]
@@ -5281,15 +5283,18 @@ fn blit_rgba(
 
 /// The opaque gray (1 byte per pixel) or RGB (3) samples `to_rgba8` would widen `image`'s
 /// `to_dynamic_image` into, borrowed without that copy, or `None` for every other image. It mirrors
-/// `PdfImage::to_dynamic_image`: a 1-bit DeviceGray image takes its own unpacking path, CMYK is
-/// converted, and a buffer longer than the image is cut, so each of those is left to it.
+/// `PdfImage::to_dynamic_image`: a 1-bit DeviceGray image takes its own unpacking path, CMYK and
+/// Separation tints are converted, and a buffer longer than the image is cut, so each of those is
+/// left to it.
 fn native_samples(image: &crate::extractors::images::PdfImage) -> Option<(&[u8], u8)> {
     use crate::extractors::images::{ColorSpace, ImageData, PixelFormat};
 
     let ImageData::Raw { pixels, format } = image.data() else {
         return None;
     };
-    if image.bits_per_component() == 1 && *image.color_space() == ColorSpace::DeviceGray {
+    if image.bits_per_component() == 1 && *image.color_space() == ColorSpace::DeviceGray
+        || image.separation_tints().is_some()
+    {
         return None;
     }
     let components = match format {
