@@ -283,3 +283,56 @@ fn bandacc_a_lacking_read_keeps_every_letter_and_digit_of_the_native_row() {
     );
     assert!(!lacks_only_marks("", "***"));
 }
+
+/// The structured page drops each OCR row that the band rule paired, one for one, at its own line:
+/// two equal OCR rows that pair with two equal native rows both leave, and a third equal OCR row,
+/// with no native row to pair with, stays.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandacc_each_paired_ocr_row_leaves_the_structured_page_one_for_one() {
+    for (copies, left) in [(2, 0), (3, 1)] {
+        let rows = vec!["Page 7"; copies];
+        let mut doc = structured(&rows, Kind::Paragraph);
+        let mut text = format!("{}\n{BODY}", rows.join("\n"));
+        let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain).expect("the native rows go first");
+        super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        let in_doc = doc
+            .elements
+            .iter()
+            .filter(|element| element.text.trim() == "Page 7")
+            .count();
+        assert_eq!(lines_equal(&text, "Page 7."), 2, "both native rows print: {text:?}");
+        assert_eq!(lines_equal(&text, "Page 7"), left, "{copies} OCR rows: {text:?}");
+        assert_eq!(
+            in_doc, left,
+            "{copies} OCR rows in the structured page: {:?}",
+            doc.elements
+        );
+    }
+}
+
+/// Paired emphasis around a number in the native row is formatting, so a bold or italic number pairs
+/// with its plain OCR twin, and the twin leaves. A code span is no emphasis: its backtick stands
+/// before the digit, as `$` does in `$5`, and the OCR row stays.
+#[test]
+fn bandacc_a_bold_or_italic_number_pairs_with_its_plain_twin_and_a_code_span_number_does_not() {
+    for kind in plain_kinds() {
+        for (native, left) in [
+            ("Total **500**", 0),
+            ("Total __500__", 0),
+            ("Total *500*", 0),
+            ("Total _500_", 0),
+            ("Total ***500***", 0),
+            ("Total `500`", 1),
+        ] {
+            let text = page_text(&[native], &["Total 500"], kind);
+            assert_eq!(lines_equal(&text, native), 1, "{kind:?} {native:?}: {text:?}");
+            assert_eq!(lines_equal(&text, "Total 500"), left, "{kind:?} {native:?}: {text:?}");
+        }
+    }
+    assert!(
+        !lacks_only_marks("Total 532", "Total 5*3*2"),
+        "a star between digits is no emphasis of a number"
+    );
+}
