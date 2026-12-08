@@ -7,6 +7,8 @@
 //! lands line by line between the body lines. The dense repair's split cannot isolate the
 //! note: it models one gutter, and the table's gutter is the one with the votes.
 
+use std::ops::Range;
+
 use super::{SpanLine, span_has_ink, spans_sorted_top_to_bottom};
 use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region};
 
@@ -49,21 +51,44 @@ const MAX_NOTE_BLOCK_WIDTH_FRACTION: f32 = 0.5;
 /// measure is not evidence of a margin column.
 const MIN_NOTE_BLOCK_LINES: usize = 2;
 
+/// Fewest steps between consecutive body lines the body's line pitch is measured from. Fewer
+/// lines give no leading to tell a paragraph's next line from a paragraph space.
+const MIN_PITCH_STEPS: usize = 3;
+
+/// Widest gap between a note block and the body span it is placed by, in ems of the body's
+/// font size. A margin note sits a gutter from the text it annotates (8pt on the GH#3926
+/// page); a body span farther off is in another column.
+const MAX_NOTE_GUTTER_EM: f32 = 4.0;
+
+/// Smallest vertical overlap, as a fraction of the shorter span's height, that puts two spans
+/// read one after the other on one line. A raised footnote marker overlaps its line wholly;
+/// spans of consecutive lines overlap little or not at all.
+const MIN_SAME_LINE_OVERLAP_FRACTION: f32 = 0.5;
+
+/// Largest indent of a paragraph's line past the line above it, in ems of its largest font. A
+/// deeper indent starts a paragraph.
+const MAX_CONTINUED_LINE_INDENT_EM: f32 = 0.5;
+
+/// Largest amount a paragraph's line may end short of the line below it, as a fraction of the
+/// lower line's width. Ragged-right lines vary less; a paragraph's last line ends shorter.
+const MAX_LINE_END_SHORTFALL_FRACTION: f32 = 0.2;
+
 /// Move each margin-note block that `order` interleaves with the body to just before the
 /// body paragraph it sits beside, read top to bottom.
 ///
 /// A note is an inked span set smaller than the body (`MAX_NOTE_FONT_SIZE_FRACTION`),
-/// set horizontally left to right (a rotated margin stamp is not a note), carrying a letter (a
-/// column of line numbers is not a note), and lying wholly outside the
-/// body's measure: the extent of the lines set in the body's font size that span at least
-/// `MIN_BODY_LINE_WIDTH_FRACTION` of the page, in a block no wider than
-/// `MAX_NOTE_BLOCK_WIDTH_FRACTION` of that measure. The block is placed by the body span beside its
-/// first line nearest to it, so a note in the right margin of a two-column page goes with the
-/// right column, and only when that line's paragraph reads as running prose (`classify_region`,
-/// `has_tab_stop`): the instruction labels in the margin of irs-f1040--2024 page 2 ("If you
-/// have a / qualifying child, / attach Sch. EIC.", "Direct deposit? / See instructions.") sit
-/// beside numbered form lines and stay where they are. A block whose spans `order`
-/// already emits together (the margin column of GH#2102 and GH#2109, which the dense split
+/// set horizontally left to right (a rotated margin stamp is not a note), and lying wholly outside
+/// the body's measure: the extent of the lines set in the body's font size that span at least
+/// `MIN_BODY_LINE_WIDTH_FRACTION` of the page. A block carries a letter (a column of line numbers
+/// is not a note), is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, and has no
+/// line that runs on into the measure at its size (a caption straddling the measure's edge). The
+/// block is placed by the body span beside its first line nearest to it, so a note in the right
+/// margin of a two-column page goes with the right column, and only when no inked text lies
+/// between the two, they are no more than `MAX_NOTE_GUTTER_EM` apart, and that line's paragraph
+/// reads as running prose (`classify_region`, `has_tab_stop`): the instruction labels in the
+/// margin of irs-f1040--2024 page 2 ("If you have a / qualifying child, / attach Sch. EIC.",
+/// "Direct deposit? / See instructions.") sit beside numbered form lines and stay where they
+/// are. A block whose spans `order` already emits together (the margin column of GH#2102 and GH#2109, which the dense split
 /// itself isolates) is left where it is.
 pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f32, order: &mut Vec<usize>) {
     let Some(body_size) = body_font_size(spans) else {
@@ -92,13 +117,13 @@ pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f3
             && span.font_size.is_finite()
             && span.font_size > 0.0
             && span.font_size <= body_size * MAX_NOTE_FONT_SIZE_FRACTION
-            && span.text.chars().any(char::is_alphabetic)
             && (span.bbox.right() < body_left || span.bbox.left() > body_right)
     };
     let page = Page {
         spans,
         is_body: &is_body,
         max_step: pitch * MAX_PARAGRAPH_STEP_PITCHES,
+        max_gutter: body_size * MAX_NOTE_GUTTER_EM,
     };
     for side_is_left in [true, false] {
         let on_side = |span: &TextSpan| is_note(span) && (span.bbox.right() < body_left) == side_is_left;
@@ -107,15 +132,33 @@ pub(super) fn gather_interleaved_margin_notes(spans: &[TextSpan], page_width: f3
             .copied()
             .filter(|&index| on_side(&spans[index]))
             .collect();
-        let max_block_width = (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION;
         for block in note_blocks(spans, &notes) {
-            let (block_left, block_right) = line_extent(spans, &block);
-            if block_right - block_left > max_block_width {
-                continue;
+            if is_margin_column(spans, &block, (body_left, body_right)) {
+                page.move_block_before_its_paragraph(&block, side_is_left, order);
             }
-            page.move_block_before_its_paragraph(&block, side_is_left, order);
         }
     }
+}
+
+/// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
+/// a letter, is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, and no line of it
+/// runs on into the measure in its own size on its own baseline.
+fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right): (f32, f32)) -> bool {
+    let (block_left, block_right) = line_extent(spans, block);
+    let runs_into_measure = |note: &TextSpan| {
+        spans.iter().any(|other| {
+            span_has_ink(other)
+                && size_key(other.font_size) == size_key(note.font_size)
+                && (other.bbox.y - note.bbox.y).abs() <= super::LINE_Y_TOLERANCE_PTS
+                && other.bbox.right() >= body_left
+                && other.bbox.left() <= body_right
+        })
+    };
+    block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
+        && block
+            .iter()
+            .any(|&index| spans[index].text.chars().any(char::is_alphabetic))
+        && !block.iter().any(|&index| runs_into_measure(&spans[index]))
 }
 
 /// What placing a note block needs to know about the page.
@@ -125,6 +168,50 @@ struct Page<'a> {
     is_body: &'a [bool],
     /// The largest step from one line of a body paragraph to the next.
     max_step: f32,
+    /// The widest gap between a note block and the body span it is placed by.
+    max_gutter: f32,
+}
+
+/// A run of consecutive spans of a reading order that share a line (`same_line`).
+struct OrderLine {
+    /// The run's positions in the order.
+    range: Range<usize>,
+    /// The lower edge of the run's largest-type span: a raised marker does not move it.
+    baseline: f32,
+    /// The run's largest font size.
+    em: f32,
+    left: f32,
+    right: f32,
+}
+
+impl OrderLine {
+    fn new(slot: usize, span: &TextSpan) -> Self {
+        Self {
+            range: slot..slot + 1,
+            baseline: span.bbox.y,
+            em: span.font_size,
+            left: span.bbox.left(),
+            right: span.bbox.right(),
+        }
+    }
+
+    fn push(&mut self, slot: usize, span: &TextSpan) {
+        self.range.end = slot + 1;
+        if span.font_size > self.em {
+            self.em = span.font_size;
+            self.baseline = span.bbox.y;
+        }
+        self.left = self.left.min(span.bbox.left());
+        self.right = self.right.max(span.bbox.right());
+    }
+}
+
+/// Whether two spans read one after the other share a line: their lower edges agree, or they
+/// overlap vertically by at least `MIN_SAME_LINE_OVERLAP_FRACTION` of the shorter one.
+fn same_line(a: &TextSpan, b: &TextSpan) -> bool {
+    let overlap = upper_edge(a).min(upper_edge(b)) - a.bbox.y.max(b.bbox.y);
+    (a.bbox.y - b.bbox.y).abs() <= super::LINE_Y_TOLERANCE_PTS
+        || overlap >= MIN_SAME_LINE_OVERLAP_FRACTION * a.bbox.height.min(b.bbox.height)
 }
 
 /// A font size bucketed to `FONT_SIZE_RESOLUTION_PTS`.
@@ -152,7 +239,8 @@ fn body_font_size(spans: &[TextSpan]) -> Option<f32> {
         .map(|(_, size, _)| size)
 }
 
-/// The median step between the lower edges of consecutive body lines.
+/// The median step between the lower edges of consecutive body lines, when there are at least
+/// `MIN_PITCH_STEPS` of them.
 fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine]) -> Option<f32> {
     let lower = |line: &SpanLine| {
         line.iter()
@@ -164,7 +252,7 @@ fn body_line_pitch(spans: &[TextSpan], body_lines: &[SpanLine]) -> Option<f32> {
         .map(|pair| lower(&pair[0]) - lower(&pair[1]))
         .filter(|step| step.is_finite() && *step > 0.0)
         .collect();
-    if steps.is_empty() {
+    if steps.len() < MIN_PITCH_STEPS {
         return None;
     }
     steps.sort_by(f32::total_cmp);
@@ -234,8 +322,8 @@ fn note_blocks(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
 impl Page<'_> {
     /// Take `block` out of `order` and put it back, top to bottom, before the first line of the
     /// body paragraph beside the block's first line, when `order` does not already emit the
-    /// block in one run, a body span sits beside that first line, and the paragraph of the one
-    /// nearest the block is prose.
+    /// block in one run, a body span sits beside that first line, and the one nearest the block
+    /// is within `max_gutter` of it with no inked text between them, and its paragraph is prose.
     fn move_block_before_its_paragraph(&self, block: &[usize], side_is_left: bool, order: &mut Vec<usize>) {
         let spans = self.spans;
         let mut position = vec![None; spans.len()];
@@ -255,34 +343,22 @@ impl Page<'_> {
         if last - first + 1 == block.len() {
             return;
         }
-        let first_note = &spans[block[0]];
-        let distance = |span: &TextSpan| {
-            if side_is_left {
-                span.bbox.left() - first_note.bbox.right()
-            } else {
-                first_note.bbox.left() - span.bbox.right()
-            }
-        };
-        let Some(nearest) = (0..spans.len())
-            .filter(|&index| {
-                let span = &spans[index];
-                self.is_body[index] && span.bbox.y < upper_edge(first_note) && upper_edge(span) > first_note.bbox.y
-            })
-            .min_by(|&a, &b| distance(&spans[a]).total_cmp(&distance(&spans[b])))
-        else {
-            return;
-        };
         let mut in_block = vec![false; spans.len()];
         for &index in block {
             in_block[index] = true;
         }
+        let Some(nearest) = self.anchor(block, &in_block, side_is_left) else {
+            return;
+        };
         let rest: Vec<usize> = order.iter().copied().filter(|&index| !in_block[index]).collect();
         let Some(anchor) = rest.iter().position(|&index| index == nearest) else {
             return;
         };
-        let start = self.paragraph_start(&rest, anchor);
-        let end = self.paragraph_end(&rest, anchor);
-        let paragraph = &rest[start..end];
+        let Some(paragraph_range) = self.paragraph(&rest, anchor) else {
+            return;
+        };
+        let start = paragraph_range.start;
+        let paragraph = &rest[paragraph_range];
         if classify_region(spans, paragraph) != RegionClass::Prose || has_tab_stop(spans, paragraph) {
             return;
         }
@@ -294,33 +370,76 @@ impl Page<'_> {
             .collect();
     }
 
-    /// The position in `order` of the first span of the paragraph that holds `order[anchor]`:
-    /// walk back while each span continues the paragraph from the one before it
-    /// (`continues_paragraph`).
-    fn paragraph_start(&self, order: &[usize], anchor: usize) -> usize {
-        let mut start = anchor;
-        while start > 0 && self.continues_paragraph(order[start - 1], order[start]) {
-            start -= 1;
+    /// The body span beside the first line of `block` nearest to it, when it is within
+    /// `max_gutter` of the block and no inked text lies between the two.
+    fn anchor(&self, block: &[usize], in_block: &[bool], side_is_left: bool) -> Option<usize> {
+        let spans = self.spans;
+        let first_note = &spans[block[0]];
+        let (block_left, block_right) = line_extent(spans, block);
+        let gap = |span: &TextSpan| {
+            if side_is_left {
+                (block_right, span.bbox.left())
+            } else {
+                (span.bbox.right(), block_left)
+            }
+        };
+        let distance = |span: &TextSpan| {
+            let (near, far) = gap(span);
+            far - near
+        };
+        let beside_first_note =
+            |span: &TextSpan| span.bbox.y < upper_edge(first_note) && upper_edge(span) > first_note.bbox.y;
+        let nearest = (0..spans.len())
+            .filter(|&index| self.is_body[index] && beside_first_note(&spans[index]))
+            .min_by(|&a, &b| distance(&spans[a]).total_cmp(&distance(&spans[b])))?;
+        if distance(&spans[nearest]) > self.max_gutter {
+            return None;
         }
-        start
+        let (near, far) = gap(&spans[nearest]);
+        let text_between = spans.iter().enumerate().any(|(index, span)| {
+            !in_block[index]
+                && index != nearest
+                && span_has_ink(span)
+                && beside_first_note(span)
+                && span.bbox.right() > near
+                && span.bbox.left() < far
+        });
+        (!text_between).then_some(nearest)
     }
 
-    /// The position in `order` just past the last span of the paragraph that holds
-    /// `order[anchor]`.
-    fn paragraph_end(&self, order: &[usize], anchor: usize) -> usize {
-        let mut end = anchor + 1;
-        while end < order.len() && self.continues_paragraph(order[end - 1], order[end]) {
-            end += 1;
+    /// The positions in `order` of the paragraph that holds `order[anchor]`: the run of lines of
+    /// `order` (`OrderLine`) around the anchor's line in which each line continues the paragraph
+    /// from the one before it (`continues_paragraph`).
+    fn paragraph(&self, order: &[usize], anchor: usize) -> Option<Range<usize>> {
+        let mut lines: Vec<OrderLine> = Vec::new();
+        for (slot, &index) in order.iter().enumerate() {
+            let span = &self.spans[index];
+            match lines.last_mut() {
+                Some(line) if same_line(&self.spans[order[slot - 1]], span) => line.push(slot, span),
+                _ => lines.push(OrderLine::new(slot, span)),
+            }
         }
-        end
+        let at = lines.iter().position(|line| line.range.contains(&anchor))?;
+        let mut first = at;
+        while first > 0 && self.continues_paragraph(&lines[first - 1], &lines[first]) {
+            first -= 1;
+        }
+        let mut last = at;
+        while last + 1 < lines.len() && self.continues_paragraph(&lines[last], &lines[last + 1]) {
+            last += 1;
+        }
+        Some(lines[first].range.start..lines[last].range.end)
     }
 
-    /// Whether `current` follows `before` in one paragraph: on the same line, or on the line
-    /// below it no more than `max_step` down.
-    fn continues_paragraph(&self, before: usize, current: usize) -> bool {
-        let (before, current) = (&self.spans[before], &self.spans[current]);
-        let step = before.bbox.y - current.bbox.y;
-        step.abs() <= super::LINE_Y_TOLERANCE_PTS || (step > 0.0 && step <= self.max_step)
+    /// Whether `below` continues the paragraph of `above`: it sits no more than `max_step` below
+    /// it, starts no deeper than `MAX_CONTINUED_LINE_INDENT_EM` past it, and `above` does not end
+    /// more than `MAX_LINE_END_SHORTFALL_FRACTION` short of it.
+    fn continues_paragraph(&self, above: &OrderLine, below: &OrderLine) -> bool {
+        let step = above.baseline - below.baseline;
+        step > 0.0
+            && step <= self.max_step
+            && below.left <= above.left + MAX_CONTINUED_LINE_INDENT_EM * below.em
+            && above.right >= below.right - MAX_LINE_END_SHORTFALL_FRACTION * (below.right - below.left)
     }
 }
 
@@ -544,6 +663,168 @@ mod tests {
         for span in &mut spans[8..11] {
             span.rotation_degrees = 90.0;
         }
+        let mut order = INTERLEAVED.to_vec();
+        gather(&spans, &mut order);
+        assert_eq!(order, INTERLEAVED);
+    }
+
+    #[test]
+    fn raised_footnote_marker_inside_a_body_line_keeps_the_paragraph_whole() {
+        let mut spans = page();
+        spans.push(span("1", 300.0, 673.0, 4.0, 7.0));
+        let mut order = vec![0, 1, 12, 2, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+        gather(&spans, &mut order);
+        assert_eq!(order, [0, 8, 9, 10, 1, 12, 2, 3, 4, 5, 6, 7, 11]);
+    }
+
+    /// [`page`] with the note beside body lines 5 to 7 instead of 2 to 4.
+    fn page_with_note_beside_the_last_lines() -> (Vec<TextSpan>, Vec<usize>) {
+        let mut spans = page();
+        for (row, span) in spans[8..11].iter_mut().enumerate() {
+            span.bbox.y = 618.0 - row as f32 * 9.6;
+        }
+        (spans, vec![0, 1, 2, 3, 4, 5, 8, 6, 9, 7, 10, 11])
+    }
+
+    #[test]
+    fn indented_first_line_starts_the_paragraph_the_note_goes_before() {
+        let (mut spans, mut order) = page_with_note_beside_the_last_lines();
+        spans[4].bbox.x = 150.0;
+        spans[4].bbox.width = 368.0;
+        gather(&spans, &mut order);
+        assert_eq!(order, [0, 1, 2, 3, 8, 9, 10, 4, 5, 6, 7, 11]);
+    }
+
+    #[test]
+    fn short_last_line_ends_the_paragraph_above_the_one_the_note_goes_before() {
+        let (mut spans, mut order) = page_with_note_beside_the_last_lines();
+        spans[3].bbox.width = 200.0;
+        gather(&spans, &mut order);
+        assert_eq!(order, [0, 1, 2, 3, 8, 9, 10, 4, 5, 6, 7, 11]);
+    }
+
+    /// Two columns read column by column, the left one with no text beside the three-line
+    /// note in the left margin. Spans 0-3 are the left column, 4-10 the right, 11-13 the note.
+    #[test]
+    fn left_margin_note_beside_a_gap_in_the_left_column_stays_where_it_is() {
+        let mut spans = Vec::new();
+        for row in [0, 4, 5, 6] {
+            spans.push(span(
+                &format!("Left line {row} {BODY_LINE}"),
+                57.0,
+                670.0 - row as f32 * 13.0,
+                230.0,
+                10.0,
+            ));
+        }
+        for row in 0..7 {
+            spans.push(span(
+                &format!("Right line {row} {BODY_LINE}"),
+                307.0,
+                670.0 - row as f32 * 13.0,
+                230.0,
+                10.0,
+            ));
+        }
+        for row in 0..3 {
+            spans.push(span(
+                &format!("Note line {row}"),
+                10.0,
+                657.0 - row as f32 * 9.6,
+                40.0,
+                8.0,
+            ));
+        }
+        let before: Vec<usize> = [0, 11, 1, 12, 2, 13, 3].into_iter().chain(4..11).collect();
+        let mut order = before.clone();
+        gather(&spans, &mut order);
+        assert_eq!(order, before);
+    }
+
+    #[test]
+    fn note_with_text_between_it_and_the_body_stays_where_it_is() {
+        let mut spans = page();
+        for span in &mut spans[8..11] {
+            span.bbox.width = 60.0;
+        }
+        spans.push(span("§", 112.0, 657.0, 8.0, 12.0));
+        let mut order: Vec<usize> = INTERLEAVED.into_iter().chain([12]).collect();
+        let before = order.clone();
+        gather(&spans, &mut order);
+        assert_eq!(order, before);
+    }
+
+    #[test]
+    fn caption_running_into_the_measure_is_not_a_note() {
+        let mut spans = page();
+        spans.push(span("of the figure", 130.0, spans[10].bbox.y, 60.0, 8.0));
+        let mut order = vec![0, 1, 2, 8, 3, 9, 4, 10, 12, 5, 6, 7, 11];
+        let before = order.clone();
+        gather(&spans, &mut order);
+        assert_eq!(order, before);
+    }
+
+    #[test]
+    fn note_beside_too_few_body_lines_to_measure_their_leading_stays_where_it_is() {
+        let mut spans = vec![span("Section heading", 138.0, 700.0, 200.0, 16.0)];
+        for row in 0..3 {
+            spans.push(span(
+                &format!("Body {row} {BODY_LINE}"),
+                138.0,
+                670.0 - row as f32 * 13.0,
+                380.0,
+                10.0,
+            ));
+        }
+        for row in 0..2 {
+            spans.push(span(
+                &format!("Note line {row}"),
+                40.0,
+                657.0 - row as f32 * 9.6,
+                88.0,
+                8.0,
+            ));
+        }
+        let before = vec![0, 1, 2, 4, 3, 5];
+        let mut order = before.clone();
+        gather(&spans, &mut order);
+        assert_eq!(order, before);
+    }
+
+    #[test]
+    fn note_line_of_digits_alone_stays_in_its_block() {
+        let mut spans = page();
+        spans[9].text = "2024".to_string();
+        let mut order = INTERLEAVED.to_vec();
+        gather(&spans, &mut order);
+        assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+    }
+
+    /// [`page`] with a 300pt measure and a note `width` wide ending 10pt left of it.
+    fn page_with_note_width(width: f32) -> Vec<TextSpan> {
+        let mut spans = page();
+        for index in (1..8).chain([11]) {
+            spans[index].bbox.x = 250.0;
+            spans[index].bbox.width = 300.0;
+        }
+        for span in &mut spans[8..11] {
+            span.bbox.x = 240.0 - width;
+            span.bbox.width = width;
+        }
+        spans
+    }
+
+    #[test]
+    fn note_block_just_under_half_the_measure_moves() {
+        let spans = page_with_note_width(149.0);
+        let mut order = INTERLEAVED.to_vec();
+        gather(&spans, &mut order);
+        assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+    }
+
+    #[test]
+    fn block_wider_than_half_the_measure_stays_where_it_is() {
+        let spans = page_with_note_width(151.0);
         let mut order = INTERLEAVED.to_vec();
         gather(&spans, &mut order);
         assert_eq!(order, INTERLEAVED);
