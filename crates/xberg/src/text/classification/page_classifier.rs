@@ -297,11 +297,13 @@ impl PreparedTextClassification {
     /// # Errors
     ///
     /// Returns an error if the reply violates the schema or supplies confidence for an abstention.
+    #[cfg_attr(alef, alef(skip))]
     pub fn parse_response(&self, reply: &Value) -> crate::Result<Vec<ClassificationLabel>> {
-        let validator = jsonschema::validator_for(&self.response_schema)
-            .map_err(|_| crate::XbergError::validation("Invalid prepared classification schema"))?;
+        let validator = jsonschema::validator_for(&self.response_schema).map_err(|error| {
+            crate::XbergError::validation(format!("Invalid prepared classification schema: {error}"))
+        })?;
         if !validator.is_valid(reply)
-            || reply.get("label").is_some_and(Value::is_null) && reply.get("confidence").is_some()
+            || (reply.get("label").is_some_and(Value::is_null) && reply.get("confidence").is_some())
         {
             return Err(crate::XbergError::validation("Invalid structured classification reply"));
         }
@@ -477,8 +479,21 @@ mod tests {
             .unwrap();
         assert_eq!(abstention.schema_name(), "page_classification_single_abstention");
         assert_eq!(
-            abstention.response_schema()["properties"]["label"],
-            json!({"anyOf": [forced.response_schema()["properties"]["label"], {"type": "null"}]})
+            abstention.response_schema(),
+            &json!({
+                "type": "object",
+                "properties": {
+                    "label": {
+                        "anyOf": [{"type": "string", "enum": ["invoice", "メモ"]}, {"type": "null"}]
+                    },
+                    "confidence": {
+                        "type": "number", "minimum": 0.0, "maximum": 1.0,
+                        "description": "Omit when label is null."
+                    }
+                },
+                "required": ["label"],
+                "additionalProperties": false
+            })
         );
         assert_eq!(
             abstention.prompt(),
@@ -506,10 +521,18 @@ mod tests {
             json!({"label": "unknown"}),
             json!({"label": null, "confidence": 0.0}),
             json!({"label": "invoice", "confidence": 1.1}),
+            json!({"label": "invoice", "confidence": -0.1}),
             json!({"label": "invoice", "extra": true}),
             json!({"label": ["invoice"]}),
         ] {
-            assert!(abstention.parse_response(&invalid).is_err(), "{invalid}");
+            assert!(
+                matches!(
+                    abstention.parse_response(&invalid),
+                    Err(crate::XbergError::Validation { message, .. })
+                        if message == "Invalid structured classification reply"
+                ),
+                "{invalid}"
+            );
         }
     }
 
