@@ -684,9 +684,10 @@ fn kerning_later_in_the_run_does_not_make_a_tilde_an_accent() {
     )];
 
     assert_eq!(
-        composed(spans, &anchored(0, (0.0, 5.84), (5.84, 5.56), None)),
+        composed(spans.clone(), &anchored(0, (0.0, 5.84), (5.84, 5.56), None)),
         ["~half full"]
     );
+    assert_eq!(composed(spans, &HashMap::new()), ["~half full"]);
 }
 
 fn merged_acute_ecole() -> crate::layout::TextSpan {
@@ -858,4 +859,32 @@ fn accent_anchors_pick_the_nearest_upright_glyph_on_the_baseline() {
     assert_eq!(run.mark, Some((43.9, 3.16)));
     assert_eq!(run.next_letter, Some((47.65, 4.25)));
     assert_eq!(run.previous_letter, Some((40.0, 3.71)));
+}
+
+/// TeX's `\\^e` before a doubled letter (`lêem`): the accent sits over the first `e`, and
+/// the second `e`, nearer where the accent's own advance would put the pen, is not taken for
+/// its letter. A word-opening tilde laid out from the same chars stays.
+#[test]
+fn accent_before_a_doubled_letter_composes_with_the_letter_under_it() {
+    let spans = vec![
+        measured_span("\u{2c6}eem", &[101.2, 100.0, 105.56, 111.12], &[5.0, 5.56, 5.56, 8.33]),
+        measured_span(
+            "~half",
+            &[200.0, 205.84, 211.4, 216.96, 219.18],
+            &[5.84, 5.56, 5.56, 2.22, 2.78],
+        ),
+    ];
+    let chars = vec![
+        page_char('\u{2c6}', 101.2, 98.93, 3.33, 0.0),
+        page_char('e', 100.0, 98.93, 5.56, 0.0),
+        page_char('e', 105.56, 98.93, 5.56, 0.0),
+        page_char('m', 111.12, 98.93, 8.33, 0.0),
+        page_char('~', 200.0, 98.93, 5.84, 0.0),
+        page_char('h', 205.84, 98.93, 5.56, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(anchors[&0].next_letter, Some((100.0, 5.56)));
+    assert_eq!(composed(spans, &anchors), ["\u{ea}em", "~half"]);
 }

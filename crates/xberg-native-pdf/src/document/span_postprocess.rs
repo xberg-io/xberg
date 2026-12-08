@@ -1001,9 +1001,9 @@ impl PdfDocument {
     /// Anchors for every horizontal run that opens with a spacing accent: the accent, the
     /// run's next letter and the previous run's last letter, each looked up by its character
     /// among `chars` on the run's baseline, nearest where the run places it, whatever order
-    /// the producer drew them in. The next letter is sought where the accent's advance puts
-    /// the pen, so the previous run's copy of the same letter is not taken for it. A glyph
-    /// the chars do not place stays `None`.
+    /// the producer drew them in. The next letter is the copy right of the previous run on
+    /// the line whose box holds the accent's centre, else the leftmost copy. A glyph the
+    /// chars do not place stays `None`.
     pub(super) fn accent_anchors_from_chars(
         chars: &[crate::layout::TextChar],
         spans: &[crate::layout::TextSpan],
@@ -1028,18 +1028,19 @@ impl PdfDocument {
             let low = ys.partition_point(|&y| y < span.bbox.y - baseline_tolerance);
             let high = ys.partition_point(|&y| y <= span.bbox.y + baseline_tolerance);
             let line = &by_y[low..high];
-            let origin_of = |glyph: char, near: f32| {
+            let placed = |glyph: char, near: f32| {
                 line.iter()
                     .map(|&candidate| &chars[candidate])
-                    .filter(|candidate| {
+                    .filter(move |candidate| {
                         candidate.char == glyph
                             && candidate.rotation_degrees == 0.0
                             && (candidate.origin_x - near).abs() <= reach
                     })
                     .map(|candidate| (candidate.origin_x, candidate.bbox.width))
-                    .min_by(|a, b| (a.0 - near).abs().total_cmp(&(b.0 - near).abs()))
             };
-            let mark_advance = Self::glyph_advances(span).and_then(<[f32]>::first).copied();
+            let origin_of = |glyph: char, near: f32| {
+                placed(glyph, near).min_by(|a, b| (a.0 - near).abs().total_cmp(&(b.0 - near).abs()))
+            };
             let previous_letter = index
                 .checked_sub(1)
                 .map(|previous| &spans[previous])
@@ -1048,11 +1049,27 @@ impl PdfDocument {
                     let advance = Self::last_advance(previous)?;
                     origin_of(last, previous.bbox.x + previous.bbox.width - advance)
                 });
+            let mark_glyph = origin_of(mark, span.bbox.x);
+            let mark_x = mark_glyph.map_or(span.bbox.x, |(origin, _)| origin);
+            // The letter is not in the run before on this line, and of its copies in the
+            // run (`êem`, `créée`) the one under the accent's centre, else the first. ~keep
+            let previous_right = index
+                .checked_sub(1)
+                .map(|previous| &spans[previous])
+                .filter(|previous| (previous.bbox.y - span.bbox.y).abs() < baseline_tolerance)
+                .map_or(f32::NEG_INFINITY, |previous| {
+                    previous.bbox.x + previous.bbox.width - 0.02 * reach
+                });
+            let mark_centre = mark_glyph.map(|(origin, width)| origin + 0.5 * width);
+            let letters = || placed(letter, mark_x).filter(|&(origin, _)| origin >= previous_right);
+            let next_letter = mark_centre
+                .and_then(|centre| letters().find(|&(origin, width)| origin <= centre && centre <= origin + width))
+                .or_else(|| letters().min_by(|a, b| a.0.total_cmp(&b.0)));
             anchors.insert(
                 index,
                 AccentAnchors {
-                    mark: origin_of(mark, span.bbox.x),
-                    next_letter: origin_of(letter, span.bbox.x + mark_advance.unwrap_or(0.0)),
+                    mark: mark_glyph,
+                    next_letter,
                     previous_letter,
                 },
             );
@@ -1095,9 +1112,10 @@ impl PdfDocument {
     /// kern that takes the pen back to the letter). Otherwise the run's own geometry
     /// decides: an accent drawn over the next letter takes back its advance, so the run's
     /// advances exceed its box by at least half the accent's or the accent's advance is not
-    /// positive, while `~half` advances the pen and its advances fit its box. A run without
-    /// one advance per glyph cannot be measured: a dedicated accent (`´`, `¨`) folds as it
-    /// always did, while ASCII `~`, `^` and `` ` `` also open words and stay. A rotated or
+    /// positive, while `~half` advances the pen and its advances fit its box. ASCII `~`, `^`
+    /// and `` ` `` also open words, so without the page's chars they fold only when their own
+    /// advance is not positive, and stay when the run has no advance per glyph; a dedicated
+    /// accent (`´`, `¨`) in such a run folds as it always did. A rotated or
     /// vertical run keeps the accent.
     fn leading_glyph_overprints_next(span: &crate::layout::TextSpan, anchors: AccentAnchors) -> bool {
         if !Self::is_horizontal(span) {
@@ -1112,8 +1130,15 @@ impl PdfDocument {
         let Some(&mark_advance) = advances.first() else {
             return false;
         };
+        // Kerning anywhere in a run moves its box against its advances, so only a pen taken
+        // back by the accent itself shows that a word-opening `~` sits over a letter. A `TJ`
+        // kern equal to the accent's width leaves float noise, not a zero advance. ~keep
+        let pen_taken_back = mark_advance <= 0.02 * span.font_size.max(1.0);
+        if span.text.starts_with(|mark: char| mark.is_ascii()) {
+            return pen_taken_back;
+        }
         let total: f32 = advances.iter().sum();
-        mark_advance <= 0.0 || total - span.bbox.width >= 0.5 * mark_advance
+        pen_taken_back || total - span.bbox.width >= 0.5 * mark_advance
     }
 
     /// Whether `span`'s first glyph, a spacing accent, is drawn over the last letter of
