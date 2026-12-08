@@ -74,7 +74,12 @@ async fn selected_page(band_kept: &[u32]) -> String {
 }
 
 async fn selected_page_of(native: &str, band_kept: &[u32]) -> String {
-    register_ocr_backend(Arc::new(BandBackend(TWIN))).unwrap();
+    selected_page_read(native, TWIN, band_kept).await
+}
+
+/// The selected-page route of a page whose native text is `native` and whose OCR read starts with `rows`.
+async fn selected_page_read(native: &str, rows: &'static str, band_kept: &[u32]) -> String {
+    register_ocr_backend(Arc::new(BandBackend(rows))).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -194,6 +199,26 @@ async fn a_listed_page_whose_band_text_has_no_clean_layer_still_keeps_it_on_the_
 async fn a_page_that_is_not_listed_loses_a_band_text_with_no_clean_layer_on_the_selected_page_route() {
     let text = selected_page_of(RULE, &[]).await;
     assert!(!text.contains(RULE), "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn an_ocr_twin_in_markdown_emphasis_leaves_for_the_native_band_line_on_the_selected_page_route() {
+    let text = selected_page_read(HEADER, "**Quarterly Review 2025**", &[1]).await;
+    assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
+    assert_eq!(words_of(&text, "quarterly"), 1, "the OCR twin left: {text:?}");
+    assert!(!text.contains("**"), "{text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn two_equal_band_lines_take_two_ocr_twins_in_markdown_emphasis_on_the_selected_page_route() {
+    let text = selected_page_read("Page 7\nPage 7", "**Page 7**\n**Page 7**", &[1]).await;
+    let native = text.lines().filter(|line| line.trim() == "Page 7").count();
+    assert_eq!(native, 2, "both native band lines are kept: {text:?}");
+    assert!(!text.contains("**"), "both OCR twins left: {text:?}");
+    assert!(text.contains("committee met"), "{text:?}");
 }
 
 #[cfg(feature = "tokio-runtime")]
