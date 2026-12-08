@@ -1160,3 +1160,25 @@ fn line_number_tabbed_off_a_body_line_keeps_the_note_where_it_is() {
     gather(&spans, &mut order);
     assert_eq!(order, before);
 }
+
+/// [`page`] with a right-margin note, a short "Notes" line (span 1) over a hanging label (span 2)
+/// tabbed off its text (span 12), and the lines below set in line with that text.
+#[test]
+fn hanging_label_under_a_short_line_keeps_the_note_where_it_is() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 525.0;
+        span.bbox.width = 45.0;
+    }
+    spans[1] = span("Notes", 138.0, 670.0, 32.0, 10.0);
+    spans[2] = span("Note:", 138.0, 657.0, 25.0, 10.0);
+    spans.push(span(&format!("Labelled {BODY_LINE}"), 175.0, 657.0, 343.0, 10.0));
+    for span in &mut spans[3..8] {
+        span.bbox.x = 175.0;
+        span.bbox.width = 343.0;
+    }
+    let before = vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
