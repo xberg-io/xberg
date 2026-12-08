@@ -8,13 +8,16 @@ number in the bottom margin. Every page is a scan, so the whole document goes to
 The text layer of each scan holds the framed header, the row `Total 500*` with a footnote mark 1 point high, and the
 page number.
 
-From this directory, regenerate both with (needs `pdftoppm` from Poppler):
+`repeated.pdf` is `marked.pdf` with the row `Page 7.` in place of `Total 500*`, once in the top margin and once in the
+bottom margin, each with a period 1 point high.
+
+From this directory, regenerate all three with (needs `pdftoppm` from Poppler):
 
 ```sh
-python3 scan_only.py scan-only.pdf marked.pdf
+python3 scan_only.py scan-only.pdf marked.pdf repeated.pdf
 ```
 
 With `pdftoppm` 24.02.0, `scan-only.pdf` has the SHA-256 digest
-`bf4f05501feabda493f2fe33eaa5a8d9d817b6a5e3cf8d19bc734c31d1ea199e` and `marked.pdf` has
-`b58f720420d181bc771fafd13e70aa5e42f3f8e4a8d3a1894910990d6fa9daf4`. Another Poppler version can render the picture
-with other pixels.
+`bf4f05501feabda493f2fe33eaa5a8d9d817b6a5e3cf8d19bc734c31d1ea199e`, `marked.pdf` has
+`b58f720420d181bc771fafd13e70aa5e42f3f8e4a8d3a1894910990d6fa9daf4` and `repeated.pdf` has
+`5241374ac056893db0c6bfa05ae4305d94e4444d041ce4574d43beb007cec76a`. Another Poppler version can render the picture with other pixels.

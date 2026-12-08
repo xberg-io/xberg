@@ -12,6 +12,7 @@ use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, PageConfig};
 
 const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
 const MARKED: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/marked.pdf");
+const REPEATED: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/repeated.pdf");
 const HEADER: &str = "************************* Running header of a sample page *************************";
 const FOOTER: [&str; 5] = ["kestrelquorum", "amberlynx", "harborfinch", "copperwren", "tidewater"];
 
@@ -114,5 +115,24 @@ async fn a_scan_after_a_native_page_keeps_its_native_band_rows_whole_and_drops_t
         for twin in ["Running header of a sample page", "Total 500", "500*"] {
             assert_eq!(rows(twin), 0, "no OCR twin or cut row {twin:?}: {:?}", page.content);
         }
+    }
+}
+
+/// Two equal native band rows on a scan after a native page: each pairs with one of the two equal
+/// OCR rows of the page, and both OCR rows leave the structured page, one for one.
+#[tokio::test]
+async fn two_equal_band_rows_of_a_scan_take_their_two_equal_ocr_twins_through_extract() {
+    let document = read(REPEATED).await;
+    let pages = document.pages.as_deref().expect("page output requested");
+    assert_eq!(pages.len(), 3);
+    for page in &pages[1..] {
+        let rows = |row: &str| page.content.lines().filter(|line| line.trim() == row).count();
+        assert!(
+            count(&words(&page.content), "committee") >= 1,
+            "the scan body is read: {:?}",
+            page.content
+        );
+        assert_eq!(rows("Page 7."), 2, "both native rows print whole: {:?}", page.content);
+        assert_eq!(rows("Page 7"), 0, "both OCR twins leave: {:?}", page.content);
     }
 }

@@ -1831,7 +1831,8 @@ pub(crate) fn band_layers(
         .collect()
 }
 /// The text an OCR row reads as Markdown, keyed as `line_key` keys it: paired emphasis, a heading marker
-/// and backslash escapes leave it. A row with any other Markdown construct keeps every character. ~keep
+/// and backslash escapes leave it, and an entity reads as its character (`&amp;` as `&`). A row with
+/// any other Markdown construct keeps every character. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn markdown_text_key(key: &str) -> String {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
@@ -1846,9 +1847,37 @@ fn markdown_text_key(key: &str) -> String {
     }
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
+/// `native` without the delimiters of its paired Markdown emphasis whose span no letter or digit
+/// touches from outside, so `**2025**` reads as `2025` and the `*` of `5*3*2` stays. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn without_paired_emphasis(native: &str) -> String {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let mut dropped = vec![false; native.len()];
+    let alphanumeric_at = |at: Option<char>| at.is_some_and(char::is_alphanumeric);
+    for (event, span) in Parser::new(native).into_offset_iter() {
+        let width = match event {
+            Event::Start(Tag::Strong) => 2,
+            Event::Start(Tag::Emphasis) => 1,
+            _ => continue,
+        };
+        let delimiter = |at: usize| native.as_bytes().get(at).is_some_and(|b| matches!(b, b'*' | b'_'));
+        let touched = alphanumeric_at(native[..span.start].chars().next_back())
+            || alphanumeric_at(native[span.end..].chars().next());
+        let ends = (span.start..span.start + width).chain(span.end.saturating_sub(width)..span.end);
+        if !touched && span.end >= span.start + 2 * width && ends.clone().all(delimiter) {
+            ends.for_each(|at| dropped[at] = true);
+        }
+    }
+    native
+        .char_indices()
+        .filter(|&(at, _)| !dropped[at])
+        .map(|(_, c)| c)
+        .collect()
+}
 /// Whether `read` is `native` with only characters that are no letter or digit left out, and none
-/// of them before a digit: a mark inside or before a number is content, so `Rev 12` is no read of
-/// `Rev 1.2` and `500` is no read of `-500`. ~keep
+/// of them before a digit once paired emphasis is formatting: a mark inside or before a number is
+/// content, so `Rev 12` is no read of `Rev 1.2` and `500` is no read of `-500`, while `2025` reads
+/// `__2025__`. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn lacks_only_marks(read: &str, native: &str) -> bool {
     let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
@@ -1856,6 +1885,7 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
     if read_letters.is_empty() || read_letters != letters(native) {
         return false;
     }
+    let native = without_paired_emphasis(native);
     let mut rest = native.chars().peekable();
     read.chars().all(|c| {
         while let Some(n) = rest.next() {
@@ -2083,12 +2113,14 @@ fn misread_lines(ocr_text: &str, rows: &[MisreadOcrRow]) -> ahash::AHashSet<usiz
 type StructuredMisreadLine = (usize, usize);
 
 /// Index every candidate, including protected elements, so a duplicate cannot stand in for the
-/// selected line unless its geometry gives it a unique owner. ~keep
+/// selected line unless its geometry gives it a unique owner, or its line in `flat_keys` (the keys of
+/// the page's OCR text) gives it its occurrence. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn structured_misread_lines(
     doc: &crate::types::internal::InternalDocument,
     page: Option<u32>,
     rows: &[MisreadOcrRow],
+    flat_keys: &[String],
 ) -> Vec<Option<StructuredMisreadLine>> {
     let mut candidates: ahash::AHashMap<String, Vec<StructuredMisreadLine>> = ahash::AHashMap::new();
     for (index, element) in doc.elements.iter().enumerate() {
@@ -2099,8 +2131,43 @@ fn structured_misread_lines(
         }
     }
     rows.iter()
-        .map(|row| unique_structured_misread(doc, row, candidates.get(&row.key)?))
+        .map(|row| {
+            let found = candidates.get(&row.key)?;
+            unique_structured_misread(doc, row, found)
+                .or_else(|| occurrence_structured_misread(doc, row, found, flat_keys))
+        })
         .collect()
+}
+
+/// The structured line of an unboxed misread row whose key has more than one line on the page: the
+/// n-th line with the key in element order stands for the n-th line with the key in the OCR text, so
+/// each paired OCR row leaves one for one and an unpaired one stays. Only when both hold the key
+/// equally often and every line with it is plain OCR text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn occurrence_structured_misread(
+    doc: &crate::types::internal::InternalDocument,
+    row: &MisreadOcrRow,
+    candidates: &[StructuredMisreadLine],
+    flat_keys: &[String],
+) -> Option<StructuredMisreadLine> {
+    let line = row
+        .line
+        .filter(|&line| row.bbox.is_none() && flat_keys.get(line) == Some(&row.key))?;
+    let on_page: Vec<StructuredMisreadLine> = candidates
+        .iter()
+        .copied()
+        .filter(|&(index, _)| row.page.is_none_or(|page| doc.elements[index].page == Some(page)))
+        .collect();
+    let in_text = flat_keys.iter().filter(|key| **key == row.key).count();
+    if on_page.len() != in_text
+        || !on_page
+            .iter()
+            .all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index]))
+    {
+        return None;
+    }
+    let rank = flat_keys[..line].iter().filter(|key| **key == row.key).count();
+    on_page.get(rank).copied()
 }
 
 /// Whether an element or a table cell of `page` (of the row's page, when it names one) still
@@ -2191,7 +2258,7 @@ pub(super) fn put_layer_first_in_document(
     first: &LayerFirst,
 ) {
     if !first.misread_ocr_rows.is_empty() {
-        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows);
+        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows, &[]);
         remove_misread_rows_from_document(doc, &positions.into_iter().flatten().collect());
     }
     insert_layer_into_document(doc, page, &first.lines);
@@ -2276,7 +2343,7 @@ fn finish_layer_prepend_on_page(
     };
     if !first.misread_ocr_rows.is_empty() {
         let keys: Vec<_> = text.lines().map(line_key).collect();
-        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows);
+        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows, &keys);
         let mut pairs = Vec::new();
         let mut flat_counts = ahash::AHashMap::new();
         let mut structured_counts = ahash::AHashMap::new();

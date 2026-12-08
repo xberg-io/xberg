@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a three-page PDF in which every page is a scan with native text in its margins only.
 
-    python3 scan_only.py OUT.pdf [MARKED.pdf]
+    python3 scan_only.py OUT.pdf [MARKED.pdf [REPEATED.pdf]]
 
 Each page shows one grey picture of prose over the whole page. The text layer of each page holds a running
 header framed by asterisks in the top margin, a line of words and the page number in the bottom margin.
@@ -10,6 +10,9 @@ The picture is the prose rendered by pdftoppm at 150 dpi, so the script needs pd
 MARKED.pdf has a first page of native prose and two scans after it, so only the scans go to OCR. The text
 layer of each scan holds the framed header, the row `Total 500*` whose footnote mark is 1 point high, so
 OCR does not read it, and the page number.
+
+REPEATED.pdf is MARKED.pdf with the row `Page 7.` in place of `Total 500*`, once in the top margin and once
+in the bottom margin, each with a period 1 point high.
 """
 
 import os
@@ -59,6 +62,17 @@ def marked_ops(page):
         [
             f"BT /F1 8 Tf 72 780 Td ({escape(HEADER)}) Tj ET",
             "BT /F1 9 Tf 72 765 Td (Total 500) Tj /F1 1 Tf (*) Tj ET",
+            f"BT /F1 10 Tf 300 28 Td ({page}) Tj ET",
+        ]
+    )
+
+
+def repeated_ops(page):
+    return "\n".join(
+        [
+            f"BT /F1 8 Tf 72 780 Td ({escape(HEADER)}) Tj ET",
+            "BT /F1 9 Tf 72 765 Td (Page 7) Tj /F1 1 Tf (.) Tj ET",
+            "BT /F1 9 Tf 72 50 Td (Page 7) Tj /F1 1 Tf (.) Tj ET",
             f"BT /F1 10 Tf 300 28 Td ({page}) Tj ET",
         ]
     )
@@ -129,6 +143,8 @@ def main():
     write_pdf(sys.argv[1], [band_ops(page) for page in (1, 2, 3)], image)
     if len(sys.argv) > 2:
         write_pdf(sys.argv[2], [prose_ops(), marked_ops(2), marked_ops(3)], image, native_pages={0})
+    if len(sys.argv) > 3:
+        write_pdf(sys.argv[3], [prose_ops(), repeated_ops(2), repeated_ops(3)], image, native_pages={0})
 
 
 if __name__ == "__main__":
