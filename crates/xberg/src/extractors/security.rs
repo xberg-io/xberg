@@ -109,12 +109,12 @@ pub struct SecurityLimits {
 
     /// Maximum approximate count of markup tags in HTML input (1,000,000).
     ///
-    /// A linear pre-scan counts every `<` followed by a letter, `!`, `?` or `/` (start and end
-    /// tags, comments, declarations, processing instructions) before any DOM is built; tag-shaped
-    /// text in scripts counts too. Conversion memory grows with the element count (about 0.9 KB
-    /// each). HTML documents fail with a security error; EPUB spine documents count against one
-    /// shared total and fail the same way; an EML or MSG HTML body over it is reduced to text
-    /// by tag stripping instead of conversion, with a warning.
+    /// A linear pre-scan counts every `<` followed by a letter, `!`, `?` or `/` (tag-shaped text
+    /// in scripts too) before any parse. HTML documents over it fail with a security error. EPUB
+    /// spine members are charged to one total as each is read, navigation and empty ones
+    /// included, and fail the same way. An EML or MSG HTML body over it is never parsed: its text
+    /// comes from tag stripping (with a warning) or the plain-text body. PST bodies use the
+    /// default. Conversion memory grows with the element count (about 0.9 KB each).
     pub max_html_elements: usize,
 }
 
