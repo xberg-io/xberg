@@ -1009,7 +1009,10 @@ impl PdfDocument {
         spans: &[crate::layout::TextSpan],
     ) -> HashMap<usize, AccentAnchors> {
         let mut anchors = HashMap::new();
-        let mut by_y: Vec<usize> = (0..chars.len()).collect();
+        // A non-finite baseline cannot be bracketed and would break the sorted search. ~keep
+        let mut by_y: Vec<usize> = (0..chars.len())
+            .filter(|&index| chars[index].origin_y.is_finite())
+            .collect();
         by_y.sort_by(|&a, &b| chars[a].origin_y.total_cmp(&chars[b].origin_y));
         let ys: Vec<f32> = by_y.iter().map(|&index| chars[index].origin_y).collect();
         for (index, span) in spans.iter().enumerate() {

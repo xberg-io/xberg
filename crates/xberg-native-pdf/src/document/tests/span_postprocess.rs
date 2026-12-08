@@ -791,8 +791,8 @@ fn unmeasurable_word_opening_tilde_stays_a_character() {
     assert_eq!(composed(vec![acute], &HashMap::new()), ["\u{c9}cole"]);
 }
 
-/// The next run keeps its left edge right of the run it gave its accent to, even when the
-/// page's chars place its letter inside that run.
+/// A letter the page's chars place inside the previous run is not taken as the folded
+/// run's left edge; the edge moves by the accent's advance instead.
 #[test]
 fn folded_run_does_not_move_left_over_the_previous_run() {
     let mut spans = plos_fro_hlich();
@@ -847,6 +847,8 @@ fn accent_anchors_pick_the_nearest_upright_glyph_on_the_baseline() {
         page_char('\u{a8}', 43.71, 108.0, 3.16, 0.0),
         page_char('\u{a8}', 43.9, 98.93, 3.16, 0.0),
         page_char('h', 47.65, 98.93, 4.25, 0.0),
+        page_char('\u{a8}', 43.8, -f32::NAN, 3.16, 0.0),
+        page_char('\u{a8}', 43.8, f32::NAN, 3.16, 0.0),
     ];
 
     let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);

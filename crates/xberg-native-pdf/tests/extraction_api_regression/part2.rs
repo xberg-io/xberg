@@ -159,6 +159,11 @@ fn page_path_scan_stops_at_the_operator_cap() {
 /// equal to one synthetic-space width per inter-word boundary, so the
 /// second group ('y' here) drifts right of its actual draw position.
 fn build_pdf_with_tj_gap(content: &str) -> Vec<u8> {
+    build_pdf_with_page_entries(content, "")
+}
+
+/// [`build_pdf_with_tj_gap`] with extra page dictionary entries such as `/Rotate 180`.
+fn build_pdf_with_page_entries(content: &str, page_entries: &str) -> Vec<u8> {
     let mut pdf = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.4\n");
 
@@ -168,9 +173,12 @@ fn build_pdf_with_tj_gap(content: &str) -> Vec<u8> {
     pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\n");
     let obj3_off = pdf.len();
     pdf.extend_from_slice(
-        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]\n\
-         /Resources << /Font << /F1 4 0 R >> >>\n\
-         /Contents 5 0 R >>\nendobj\n\n",
+        format!(
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792]{page_entries}\n\
+             /Resources << /Font << /F1 4 0 R >> >>\n\
+             /Contents 5 0 R >>\nendobj\n\n"
+        )
+        .as_bytes(),
     );
     let obj4_off = pdf.len();
     pdf.extend_from_slice(
@@ -385,6 +393,25 @@ fn spacing_tilde_opening_a_word_stays_a_character() {
 
     let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
     assert_eq!(texts, ["~half full"]);
+}
+
+/// A `/Rotate 180` page mirrors its spans into the displayed frame while its chars stay in
+/// page space, so they cannot place a span's glyphs. Here the mirror of `~half full` lands
+/// where the page draws a tilde over an `h`, which must not make its tilde an accent; that
+/// overprinted run itself still composes from its own advances.
+#[test]
+fn spacing_tilde_on_a_rotated_page_stays_a_character() {
+    let _guard = GLOBAL_FLAG_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+
+    let content = "BT\n/F1 10 Tf 1 0 0 1 100 700 Tm (~half full) Tj\nET\n\
+        BT\n/F1 10 Tf 1 0 0 1 474.48 82 Tm [(~) 584 (half full)] TJ\nET";
+    let bytes = build_pdf_with_page_entries(content, " /Rotate 180");
+    let doc = xberg_native_pdf::document::PdfDocument::from_bytes(bytes).expect("synthetic PDF must parse");
+    let mut spans = doc.extract_spans(0).expect("extract_spans");
+    spans.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+
+    let texts: Vec<&str> = spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["h\u{303}alf full", "~half full"]);
 }
 
 /// TeX's `\\"u` draws a diaeresis narrower than the `u`, centred over it, so the accent's
