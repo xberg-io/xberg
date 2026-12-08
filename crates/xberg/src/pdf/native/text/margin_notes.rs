@@ -677,30 +677,53 @@ mod tests {
         assert_eq!(order, [0, 8, 9, 10, 1, 12, 2, 3, 4, 5, 6, 7, 11]);
     }
 
-    /// [`page`] with the note beside body lines 5 to 7 instead of 2 to 4.
-    fn page_with_note_beside_the_last_lines() -> (Vec<TextSpan>, Vec<usize>) {
-        let mut spans = page();
-        for (row, span) in spans[8..11].iter_mut().enumerate() {
-            span.bbox.y = 618.0 - row as f32 * 9.6;
+    /// A heading, ten body lines with nothing but an indent or a short line to set the first
+    /// three apart from the last seven (`classify_region` calls no fewer than six lines prose),
+    /// a three-line note beside the sixth to eighth, then the next paragraph. Spans 1-10 are the
+    /// body lines, 11-13 the note lines, 14 the next paragraph; the order interleaves the note.
+    fn page_with_two_paragraphs() -> (Vec<TextSpan>, Vec<usize>) {
+        let mut spans = vec![span("Section heading", 138.0, 700.0, 200.0, 16.0)];
+        for row in 0..10 {
+            spans.push(span(
+                &format!("Body {row} {BODY_LINE}"),
+                138.0,
+                670.0 - row as f32 * 13.0,
+                380.0,
+                10.0,
+            ));
         }
-        (spans, vec![0, 1, 2, 3, 4, 5, 8, 6, 9, 7, 10, 11])
+        for row in 0..3 {
+            spans.push(span(
+                &format!("Note line {row}"),
+                40.0,
+                605.0 - row as f32 * 9.6,
+                88.0,
+                8.0,
+            ));
+        }
+        spans.push(span(&format!("Next {BODY_LINE}"), 138.0, 520.5, 380.0, 10.0));
+        (spans, vec![0, 1, 2, 3, 4, 5, 6, 11, 7, 12, 8, 13, 9, 10, 14])
     }
+
+    /// The order [`page_with_two_paragraphs`] gives once the note is gathered before the
+    /// paragraph of its last seven lines.
+    const NOTE_BEFORE_THE_SECOND_PARAGRAPH: [usize; 15] = [0, 1, 2, 3, 11, 12, 13, 4, 5, 6, 7, 8, 9, 10, 14];
 
     #[test]
     fn indented_first_line_starts_the_paragraph_the_note_goes_before() {
-        let (mut spans, mut order) = page_with_note_beside_the_last_lines();
+        let (mut spans, mut order) = page_with_two_paragraphs();
         spans[4].bbox.x = 150.0;
         spans[4].bbox.width = 368.0;
         gather(&spans, &mut order);
-        assert_eq!(order, [0, 1, 2, 3, 8, 9, 10, 4, 5, 6, 7, 11]);
+        assert_eq!(order, NOTE_BEFORE_THE_SECOND_PARAGRAPH);
     }
 
     #[test]
     fn short_last_line_ends_the_paragraph_above_the_one_the_note_goes_before() {
-        let (mut spans, mut order) = page_with_note_beside_the_last_lines();
+        let (mut spans, mut order) = page_with_two_paragraphs();
         spans[3].bbox.width = 200.0;
         gather(&spans, &mut order);
-        assert_eq!(order, [0, 1, 2, 3, 8, 9, 10, 4, 5, 6, 7, 11]);
+        assert_eq!(order, NOTE_BEFORE_THE_SECOND_PARAGRAPH);
     }
 
     /// Two columns read column by column, the left one with no text beside the three-line
