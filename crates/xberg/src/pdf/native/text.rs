@@ -308,9 +308,11 @@ fn extract_page_texts_until(
     cancel_token: Option<&crate::cancellation::CancellationToken>,
     stop: impl Fn(usize) -> bool,
 ) -> Result<(Vec<String>, NativeTextEvidence)> {
-    let page_count = doc
-        .page_count()
-        .map_err(|e| PdfError::TextExtractionFailed(format!("Failed to get page count: {}", e)))?;
+    let page_count = doc.page_count().map_err(|e| {
+        super::metadata::page_count_error(e, |e| {
+            PdfError::TextExtractionFailed(format!("Failed to get page count: {}", e))
+        })
+    })?;
 
     // Issue #67: default-off optional-content (OCG/layer) groups per
     // `/OCProperties/D` (ISO 32000-1:2008 §8.11.4). Computed once per
@@ -3298,9 +3300,10 @@ pub(crate) fn reorder_dense_two_column_page(spans: &mut [xberg_native_pdf::layou
     }
 
     let bands = build_bands(spans, &lines, NO_WIDTH_FURNITURE, split_x);
-    let Some(final_order) = emit_band_order(spans, bands, split_x) else {
+    let Some(mut final_order) = emit_band_order(spans, bands, split_x) else {
         return false;
     };
+    margin_notes::gather_interleaved_margin_notes(spans, page_width, &mut final_order);
 
     tracing::debug!(
         target: "xberg::pdf::column_split",
@@ -3910,6 +3913,9 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
 
 #[path = "text/line_wrap_hyphens.rs"]
 mod line_wrap_hyphens;
+
+#[path = "text/margin_notes.rs"]
+mod margin_notes;
 
 #[cfg(test)]
 #[path = "text/span_carrier_tests.rs"]

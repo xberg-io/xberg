@@ -1,0 +1,68 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 7 0 R /F2 8 0 R >> >> /Contents 6 0 R >>
+endobj
+5 0 obj
+<< /Length 356 >>
+stream
+BT /F2 18 Tf 78 746 Td (Cells) Tj ET
+BT /F1 10 Tf 78 726 Td (A short introduction paragraph about cells.) Tj ET
+BT /F2 14 Tf 78 698 Td (Interesting Facts) Tj ET
+BT /F1 10 Tf 78 678 Td (- The body has trillions of cells.) Tj ET
+BT /F1 10 Tf 78 666 Td (- Red blood cells have no nucleus.) Tj ET
+BT /F1 10 Tf 78 654 Td (- Nerve cells can be very long.) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Length 579 >>
+stream
+BT /F2 18 Tf 78 746 Td (Kidneys) Tj ET
+q 1 0 0 1 62 666 cm
+BT /F2 9.5 Tf 6 57.5 Td (Kidneys) Tj ET
+BT /F1 9.5 Tf 162 57.5 Td (Two bean-shaped organs in the lower back) Tj ET
+BT /F2 9.5 Tf 6 32 Td (Bladder) Tj ET
+BT /F1 9.5 Tf 13 TL 162 38.5 Td (Stretchy muscular sac; holds 400-600 mL of urine; signals brain when) Tj T* (~half full) Tj ET
+BT /F2 9.5 Tf 6 6.5 Td (Urine) Tj ET
+BT /F1 9.5 Tf 162 6.5 Td (Mostly water with some waste products) Tj ET
+0.5 w
+0 70 m 471 70 l S
+0 0 m 471 0 l S
+0 0 m 0 70 l S
+471 0 m 471 70 l S
+0 51 m 471 51 l S
+0 19 m 471 19 l S
+156 0 m 156 70 l S
+Q
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+8 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000257 00000 n 
+0000000393 00000 n 
+0000000799 00000 n 
+0000001428 00000 n 
+0000001525 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+1627
+%%EOF
