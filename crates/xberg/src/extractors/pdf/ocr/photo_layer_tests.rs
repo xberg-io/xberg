@@ -760,6 +760,7 @@ fn misread_longest_word(line: &str) -> String {
 
 fn layer_first_fixture(layer: &str) -> super::document::LayerFirst {
     super::document::LayerFirst {
+        band_rule: false,
         lines: layer.to_string(),
         lost_glyphs: 0,
         misread_ocr_rows: Vec::new(),

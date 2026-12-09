@@ -1530,6 +1530,7 @@ fn a_misread_ocr_row_leaves_the_structured_page_once_and_an_emptied_element_leav
         kind: RelationshipKind::InternalLink,
     });
     let first = LayerFirst {
+        band_rule: false,
         lines: "total 12 cm3".to_string(),
         lost_glyphs: 0,
         misread_ocr_rows: vec![MisreadOcrRow {
@@ -1581,6 +1582,7 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
             doc.push_element(element);
         }
         let first = LayerFirst {
+            band_rule: false,
             lines: "total 12 cm3".to_string(),
             lost_glyphs: 0,
             misread_ocr_rows: vec![MisreadOcrRow {
@@ -1599,15 +1601,53 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
     }
 }
 
-/// On a page outside the band rule, two equal native rows that the OCR text misreads the same way
-/// take their two equal unboxed OCR rows out of the structured page one for one; a third equal OCR
-/// row, with no native row to pair with, stays.
+/// Off the band rule, a misread OCR row whose text no element or table cell holds stays in the text,
+/// boxed or not: the structured page shows the row in another form (here a list item that lost its
+/// leading dash), so nothing was taken out of it, and the text keeps what the structured page keeps.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
-fn two_equal_unboxed_misread_rows_leave_a_structured_page_one_for_one() {
+fn a_misread_row_off_the_band_rule_stays_in_the_text_when_no_structured_line_holds_it() {
+    use super::super::document::{MisreadOcrRow, finish_mixed_layer_prepend};
+    let misread = "\u{2014} Database + \u{2014}";
+    for bbox in [None, Some(super::row_box(0))] {
+        let mut doc = InternalDocument::new("pdf");
+        for row in ["Database + \u{2014}", "alpha beta gamma"] {
+            doc.push_element(InternalElement::text(ElementKind::ListItem { ordered: false }, row, 0));
+        }
+        let original = doc.elements.clone();
+        let first = LayerFirst {
+            band_rule: false,
+            lines: "Database".to_string(),
+            lost_glyphs: 0,
+            misread_ocr_rows: vec![MisreadOcrRow {
+                page: None,
+                line: Some(0),
+                bbox,
+                key: misread.to_lowercase(),
+                native_key: "database".into(),
+            }],
+        };
+        let mut text = format!("{misread}\nalpha beta gamma");
+        finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        assert_eq!(
+            text,
+            format!("Database\n\n{misread}\nalpha beta gamma"),
+            "boxed {}: the OCR row stays",
+            bbox.is_some()
+        );
+        assert_eq!(doc.elements[1..], original, "boxed {}", bbox.is_some());
+    }
+}
+
+/// On a page outside the band rule, two equal native rows that the OCR text misreads the same way
+/// keep every equal unboxed OCR row: no structured line can be told to stand for one of them, so
+/// each stays in the text and in the structured page, as before the band rule.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn two_equal_unboxed_misread_rows_off_the_band_rule_keep_every_ocr_row() {
     use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
     let misread = "total 12 cm\u{2019}";
-    for (copies, left) in [(2, 0), (3, 1)] {
+    for (copies, left) in [(2, 2), (3, 3)] {
         let mut doc = InternalDocument::new("pdf");
         for row in std::iter::repeat_n(misread, copies).chain(["alpha beta gamma"]) {
             let mut element = InternalElement::text(ElementKind::Paragraph, row, 0);

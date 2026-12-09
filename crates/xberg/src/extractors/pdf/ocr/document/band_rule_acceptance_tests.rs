@@ -421,3 +421,113 @@ fn bandacc_a_bold_or_italic_number_pairs_with_its_plain_twin_and_a_code_span_num
         "a star between digits is no emphasis of a number"
     );
 }
+
+/// A misread band row with the key of `row` on `page`, for the count of its lines in the structured page.
+#[cfg(feature = "pdf")]
+fn count_row(page: Option<u32>, row: &str) -> super::MisreadOcrRow {
+    super::MisreadOcrRow {
+        page,
+        line: Some(0),
+        bbox: None,
+        key: super::line_key(row),
+        native_key: super::line_key("Page 7."),
+    }
+}
+
+/// A structured page with paragraph elements and tables, each given with its page.
+#[cfg(feature = "pdf")]
+fn count_doc(elements: &[(u32, &str)], tables: &[(u32, &[&[&str]])]) -> InternalDocument {
+    let mut doc = InternalDocument::new("pdf");
+    for &(page, text) in elements {
+        let mut element = InternalElement::text(ElementKind::Paragraph, text, 0);
+        element.page = Some(page);
+        doc.push_element(element);
+    }
+    for &(page, rows) in tables {
+        doc.tables.push(crate::types::Table {
+            cells: rows
+                .iter()
+                .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+                .collect(),
+            page_number: page,
+            bounding_box: None,
+            ..Default::default()
+        });
+    }
+    doc
+}
+
+/// A line counts only when its key equals the row's key: a line that holds the row and more is
+/// another row.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_a_line_counts_only_when_its_key_equals_the_row_key() {
+    let doc = count_doc(&[(1, "Page 7"), (1, "Page 7 of 9")], &[]);
+    assert_eq!(
+        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
+        1
+    );
+}
+
+/// The page the caller names wins over the page the row was matched on; with no page named, the
+/// row's page decides.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_the_named_page_wins_over_the_row_page() {
+    let doc = count_doc(&[(1, "Page 7"), (2, "Page 7"), (2, "Page 7")], &[]);
+    let row = count_row(Some(1), "Page 7");
+    assert_eq!(
+        super::document_row_count(&doc, Some(2), &row),
+        2,
+        "the named page 2 counts"
+    );
+    assert_eq!(
+        super::document_row_count(&doc, None, &row),
+        1,
+        "the row's page 1 counts"
+    );
+}
+
+/// Only the elements of the page count.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_only_elements_of_the_page_count() {
+    let doc = count_doc(&[(1, "Page 7"), (2, "Page 7")], &[]);
+    assert_eq!(
+        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
+        1
+    );
+}
+
+/// Only the tables of the page count.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_only_tables_of_the_page_count() {
+    let doc = count_doc(&[], &[(1, &[&["Page 7"]]), (2, &[&["Page 7"]])]);
+    assert_eq!(
+        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
+        1
+    );
+}
+
+/// Every row of a table counts, not only the first.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_a_cell_in_a_later_table_row_counts() {
+    let doc = count_doc(&[], &[(1, &[&["Total"], &["Page 7"]])]);
+    assert_eq!(
+        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
+        1
+    );
+}
+
+/// A table cell that holds the row counts once.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_a_cell_counts_once() {
+    let doc = count_doc(&[(1, "Page 7")], &[(1, &[&["Page 7"]])]);
+    assert_eq!(
+        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
+        2
+    );
+}
