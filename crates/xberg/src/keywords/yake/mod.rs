@@ -146,10 +146,10 @@ impl<'a> Yake<'a> {
 
     #[inline]
     fn is_stopword(&self, lc_term: &str) -> bool {
+        let singular = lc_term.to_single();
         self.stopwords.contains(lc_term)
-            || self.stopwords.contains(lc_term.to_single())
-            || lc_term
-                .to_single()
+            || self.stopwords.contains(singular)
+            || singular
                 .bytes()
                 .filter(|&b| self.config.punctuation_table[b as usize] == 0)
                 .count()
