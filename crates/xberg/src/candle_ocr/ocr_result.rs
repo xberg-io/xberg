@@ -19,11 +19,11 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::Regex;
 
 use crate::core::config::OcrConfig;
-use crate::types::{ExtractedDocument, FormatMetadata, Formula, Metadata, OcrMetadata, ProcessingWarning, Table};
+use crate::extraction::ocr_markdown::extract_gfm_tables;
+use crate::types::{ExtractedDocument, FormatMetadata, Formula, Metadata, OcrMetadata, ProcessingWarning};
 
 // Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
 // gated on `feature = "ocr"` / `"ocr-wasm"` — neither of which any `candle-*` backend
@@ -223,67 +223,6 @@ fn probe_image_dimensions(image_bytes: &[u8]) -> Option<(u32, u32)> {
     crate::extraction::image_decode::probe_standard_image_with_default_security_limits(image_bytes)
         .ok()
         .map(|(width, height, _)| (width, height))
-}
-
-/// Parse every GFM table in `content` into structured [`Table`] entries.
-///
-/// GLM-OCR and PaddleOCR-VL emit GFM tables directly in their markdown output;
-/// without this, `tables[]` stayed empty even though the table data was
-/// present in `content`. The markdown rendering of each parsed table reuses
-/// [`crate::rendering::common::render_table_markdown`] (the same renderer
-/// `extractors/markdown.rs` uses for tables) rather than re-serializing ad hoc,
-/// so the round-tripped markdown matches the rest of the codebase's table
-/// formatting.
-fn extract_gfm_tables(content: &str) -> Vec<Table> {
-    let mut tables = Vec::new();
-    let mut in_table = false;
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut current_cell = String::new();
-    let mut in_cell = false;
-
-    for event in Parser::new_ext(content, Options::ENABLE_TABLES) {
-        match event {
-            Event::Start(Tag::Table(_)) => {
-                in_table = true;
-                rows.clear();
-            }
-            Event::End(TagEnd::Table) if in_table => {
-                in_table = false;
-                if !rows.is_empty() {
-                    let cells = std::mem::take(&mut rows);
-                    let markdown = crate::rendering::common::render_table_markdown(&cells);
-                    tables.push(Table {
-                        cells,
-                        markdown,
-                        page_number: 1,
-                        ..Default::default()
-                    });
-                }
-            }
-            Event::Start(Tag::TableHead | Tag::TableRow) if in_table => {
-                current_row.clear();
-            }
-            Event::End(TagEnd::TableHead | TagEnd::TableRow) if in_table && !current_row.is_empty() => {
-                rows.push(std::mem::take(&mut current_row));
-            }
-            Event::Start(Tag::TableCell) if in_table => {
-                in_cell = true;
-                current_cell.clear();
-            }
-            Event::End(TagEnd::TableCell) if in_table => {
-                in_cell = false;
-                current_row.push(current_cell.trim().to_string());
-                current_cell.clear();
-            }
-            Event::Text(text) | Event::Code(text) if in_table && in_cell => {
-                current_cell.push_str(&text);
-            }
-            _ => {}
-        }
-    }
-
-    tables
 }
 
 /// Minimum number of disallowed-script letters a line must contain before rule (a) in
@@ -565,6 +504,24 @@ mod tests {
         assert_eq!(tables.len(), 2, "expected two tables; got: {tables:?}");
         assert_eq!(tables[0].cells, vec![vec!["A".to_string()], vec!["1".to_string()]]);
         assert_eq!(tables[1].cells, vec![vec!["B".to_string()], vec!["2".to_string()]]);
+    }
+
+    #[test]
+    fn should_read_a_br_in_a_table_cell_as_a_space() {
+        let doc = build_ocr_document(
+            "| Region | Q1 |\n|---|---|\n| North<br>America | 10 |".to_string(),
+            Vec::new(),
+            &[],
+            &OcrConfig::default(),
+            OcrDocumentContext {
+                mime_type: Cow::Borrowed("text/markdown"),
+                backend_name: "candle-paddleocr-vl",
+                plain_text_task: false,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(doc.tables[0].cells[1][0], "North America");
     }
 
     #[test]
