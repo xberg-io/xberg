@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use moka::sync::Cache;
 use parking_lot::Mutex;
+use serde_json::value::RawValue;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::api::types::{JobState, JobStatus};
@@ -16,6 +17,13 @@ const JOB_TTL: Duration = Duration::from_secs(300);
 
 /// Maximum number of finished jobs held in the cache.
 const MAX_FINISHED_JOBS: u64 = 10_000;
+
+/// Byte budget for the serialised results of finished jobs.
+const FINISHED_BYTE_BUDGET: u64 = 256 * 1024 * 1024;
+
+/// Smallest weight a finished job counts for, so [`MAX_FINISHED_JOBS`] still bounds the entry
+/// count when every result is tiny.
+const MIN_ENTRY_WEIGHT: u32 = (FINISHED_BYTE_BUDGET / MAX_FINISHED_JOBS) as u32;
 
 /// Maximum number of jobs in Pending or Running state at any one time.
 pub const MAX_ACTIVE_JOBS: usize = 100;
@@ -29,11 +37,69 @@ struct ActiveJob {
     token: CancellationToken,
 }
 
+/// A job's status as `GET /jobs/{id}` reports it, with a completed job's result held as
+/// serialised JSON so a poll clones a pointer instead of a value tree.
+///
+/// Dereferences to the [`JobStatus`] without its `result`; use [`JobSnapshot::result_json`].
+#[derive(Debug, Clone)]
+pub struct JobSnapshot {
+    status: JobStatus,
+    result: Option<Arc<RawValue>>,
+}
+
+impl JobSnapshot {
+    fn without_result(status: JobStatus) -> Self {
+        Self { status, result: None }
+    }
+
+    /// The completed job's extraction result as a JSON document.
+    pub fn result_json(&self) -> Option<&str> {
+        self.result.as_deref().map(RawValue::get)
+    }
+
+    fn weight(&self) -> u32 {
+        let bytes = self.result.as_ref().map_or(0, |result| result.get().len());
+        u32::try_from(bytes).unwrap_or(u32::MAX).max(MIN_ENTRY_WEIGHT)
+    }
+
+    /// Serialise the status as `GET /jobs/{id}` returns it: the [`JobStatus`] wire shape with
+    /// the stored result spliced in verbatim.
+    pub fn to_json(&self) -> Result<String, serde_json::Error> {
+        #[derive(serde::Serialize)]
+        struct Wire<'a> {
+            job_id: &'a str,
+            state: &'a JobState,
+            created_at: &'a str,
+            updated_at: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            result: Option<&'a RawValue>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<&'a str>,
+        }
+        serde_json::to_string(&Wire {
+            job_id: &self.status.job_id,
+            state: &self.status.state,
+            created_at: &self.status.created_at,
+            updated_at: &self.status.updated_at,
+            result: self.result.as_deref(),
+            error: self.status.error.as_deref(),
+        })
+    }
+}
+
+impl std::ops::Deref for JobSnapshot {
+    type Target = JobStatus;
+
+    fn deref(&self) -> &JobStatus {
+        &self.status
+    }
+}
+
 /// Thread-safe in-memory store for async extraction jobs.
 ///
 /// Pending and running jobs live in `active`, which never expires or evicts them.
 /// A job moves to `finished` once, when it completes, fails or is cancelled; that
-/// [`moka::sync::Cache`] drops it after 5 minutes or under capacity pressure.
+/// [`moka::sync::Cache`] drops it after 5 minutes or when the stored results exceed their byte budget.
 /// Server restarts clear all jobs.
 ///
 /// Admission (`MAX_ACTIVE_JOBS`) bounds how many jobs are queued; `execution_slots` bounds
@@ -45,8 +111,9 @@ struct ActiveJob {
 /// checks the job's cancellation token, so the limit bounds running jobs, not that cleanup.
 pub struct JobStore {
     active: Mutex<HashMap<String, ActiveJob>>,
-    finished: Cache<String, JobStatus>,
+    finished: Cache<String, JobSnapshot>,
     execution_slots: Option<Arc<Semaphore>>,
+    max_result_bytes: u64,
 }
 
 /// An execution slot held by a running job; dropping it frees the slot.
@@ -69,18 +136,21 @@ impl JobStore {
     /// Create a store whose jobs each hold a permit of `execution_slots` while they extract.
     /// `None` leaves job execution unbounded.
     pub fn with_execution_slots(execution_slots: Option<Arc<Semaphore>>) -> Self {
-        Self::with_limits(JOB_TTL, MAX_FINISHED_JOBS, execution_slots)
+        Self::with_limits(JOB_TTL, FINISHED_BYTE_BUDGET, execution_slots)
     }
 
-    /// Create a store that keeps at most `finished_capacity` finished jobs for `ttl`.
+    /// Create a store that keeps finished jobs for `ttl`, up to `finished_capacity` weight
+    /// (result bytes, at least [`MIN_ENTRY_WEIGHT`] per job).
     fn with_limits(ttl: Duration, finished_capacity: u64, execution_slots: Option<Arc<Semaphore>>) -> Self {
         Self {
             active: Mutex::new(HashMap::new()),
             finished: Cache::builder()
                 .max_capacity(finished_capacity)
+                .weigher(|_id, job: &JobSnapshot| job.weight())
                 .time_to_live(ttl)
                 .build(),
             execution_slots,
+            max_result_bytes: finished_capacity,
         }
     }
 
@@ -163,11 +233,11 @@ impl JobStore {
     }
 
     /// Retrieve the current status of a job by ID.
-    pub fn get(&self, job_id: &str) -> Option<JobStatus> {
+    pub fn get(&self, job_id: &str) -> Option<JobSnapshot> {
         // `active` first: a job leaves `active` only after it is in `finished`, so this
         // order never misses a job that finishes between the two lookups. ~keep
         if let Some(job) = self.active.lock().get(job_id) {
-            return Some(job.status.clone());
+            return Some(JobSnapshot::without_result(job.status.clone()));
         }
         self.finished.get(job_id)
     }
@@ -187,12 +257,31 @@ impl JobStore {
     ///
     /// A no-op for a job that already finished, so a late-arriving result from a
     /// cancelled extraction cannot clobber the `Cancelled` state.
+    ///
+    /// The result is kept serialised. One larger than the store's byte budget cannot be
+    /// retained, so the job fails instead.
     pub fn complete(&self, job_id: &str, result: serde_json::Value, timestamp: String) {
-        self.finish(job_id, |status| {
-            status.state = JobState::Completed;
-            status.result = Some(result);
-            status.updated_at = timestamp;
-        });
+        match serde_json::value::to_raw_value(&result) {
+            Ok(raw) if raw.get().len() as u64 <= self.max_result_bytes => {
+                drop(result);
+                let raw: Arc<RawValue> = raw.into();
+                self.finish_with(job_id, false, |status| {
+                    status.state = JobState::Completed;
+                    status.updated_at = timestamp;
+                    Some(raw)
+                });
+            }
+            Ok(raw) => self.fail(
+                job_id,
+                format!(
+                    "result of {} bytes exceeds the {} byte retention limit",
+                    raw.get().len(),
+                    self.max_result_bytes
+                ),
+                timestamp,
+            ),
+            Err(e) => self.fail(job_id, format!("failed to serialize result: {e}"), timestamp),
+        }
     }
 
     /// Mark a pending or running job as `Failed` and store the error message.
@@ -203,6 +292,7 @@ impl JobStore {
             status.state = JobState::Failed;
             status.error = Some(error);
             status.updated_at = timestamp;
+            None
         });
     }
 
@@ -217,16 +307,23 @@ impl JobStore {
             status.state = JobState::Failed;
             status.error = Some(error);
             status.updated_at = timestamp;
+            None
         });
     }
 
     /// Move a live job to `finished`. A no-op once the job is no longer active.
-    fn finish(&self, job_id: &str, apply: impl FnOnce(&mut JobStatus)) {
+    fn finish(&self, job_id: &str, apply: impl FnOnce(&mut JobStatus) -> Option<Arc<RawValue>>) {
         self.finish_with(job_id, false, apply);
     }
 
     /// Move a live job to `finished`, firing its token first when `cancel_first` is set.
-    fn finish_with(&self, job_id: &str, cancel_first: bool, apply: impl FnOnce(&mut JobStatus)) {
+    /// `apply` returns the serialised result to keep with the job, if any.
+    fn finish_with(
+        &self,
+        job_id: &str,
+        cancel_first: bool,
+        apply: impl FnOnce(&mut JobStatus) -> Option<Arc<RawValue>>,
+    ) {
         let mut active = self.active.lock();
         let Some(ActiveJob { mut status, token }) = active.remove(job_id) else {
             return;
@@ -234,9 +331,9 @@ impl JobStore {
         if cancel_first {
             token.cancel();
         }
-        apply(&mut status);
+        let result = apply(&mut status);
         // Inserted while `active` is still locked; see `get`. ~keep
-        self.finished.insert(job_id.to_string(), status);
+        self.finished.insert(job_id.to_string(), JobSnapshot { status, result });
     }
 
     /// Cancel a pending or running job.
@@ -250,12 +347,13 @@ impl JobStore {
             token.cancel();
             status.state = JobState::Cancelled;
             status.updated_at = timestamp;
-            self.finished.insert(job_id.to_string(), status.clone());
+            self.finished
+                .insert(job_id.to_string(), JobSnapshot::without_result(status.clone()));
             return CancelOutcome::Cancelled(status);
         }
         drop(active);
         match self.finished.get(job_id) {
-            Some(status) => CancelOutcome::Conflict(status),
+            Some(snapshot) => CancelOutcome::Conflict(snapshot.status),
             None => CancelOutcome::NotFound,
         }
     }
@@ -359,7 +457,64 @@ mod tests {
         );
         let status = store.get("job-4").unwrap();
         assert_eq!(status.state, JobState::Completed);
-        assert!(status.result.is_some());
+        assert_eq!(status.result_json(), Some(r#"{"content":"hello"}"#));
+    }
+
+    #[test]
+    fn test_snapshot_json_splices_stored_result_into_the_job_status_shape() {
+        let store = JobStore::new();
+        store
+            .create("job-wire".to_string(), "2026-05-01T12:00:00Z".to_string())
+            .expect("slot available");
+        let result = serde_json::json!({"content": "hello", "n": [1, 2]});
+        store.complete("job-wire", result.clone(), "2026-05-01T12:00:02Z".to_string());
+
+        let json = store.get("job-wire").unwrap().to_json().expect("snapshot serialises");
+        let parsed: JobStatus = serde_json::from_str(&json).expect("wire form is a JobStatus");
+        assert_eq!(parsed.state, JobState::Completed);
+        assert_eq!(parsed.result, Some(result));
+        assert!(parsed.error.is_none());
+
+        store
+            .create("job-wire-2".to_string(), "2026-05-01T12:00:00Z".to_string())
+            .expect("slot available");
+        let pending: serde_json::Value =
+            serde_json::from_str(&store.get("job-wire-2").unwrap().to_json().unwrap()).unwrap();
+        assert!(pending.get("result").is_none() && pending.get("error").is_none());
+    }
+
+    #[test]
+    fn test_finished_results_are_bounded_by_bytes() {
+        let store = JobStore::with_limits(JOB_TTL, u64::from(MIN_ENTRY_WEIGHT) * 4, None);
+        let big = serde_json::json!({"data": "x".repeat(MIN_ENTRY_WEIGHT as usize * 3)});
+        for _ in 0..20 {
+            let job_id = store.create_job().expect("slot available");
+            store.complete(&job_id, big.clone(), "2026-05-01T12:00:02Z".to_string());
+        }
+        store.finished.run_pending_tasks();
+
+        assert!(
+            store.finished.entry_count() <= 1,
+            "{} results of 3 weight units fit a budget of 4",
+            store.finished.entry_count()
+        );
+    }
+
+    #[test]
+    fn test_result_larger_than_the_budget_fails_the_job() {
+        let store = JobStore::with_limits(JOB_TTL, u64::from(MIN_ENTRY_WEIGHT), None);
+        let job_id = store.create_job().expect("slot available");
+        store.complete(
+            &job_id,
+            serde_json::json!({"data": "x".repeat(MIN_ENTRY_WEIGHT as usize * 2)}),
+            "2026-05-01T12:00:02Z".to_string(),
+        );
+        store.finished.run_pending_tasks();
+
+        let status = store.get(&job_id).expect("the failed job is retained");
+        assert_eq!(status.state, JobState::Failed);
+        assert!(status.error.as_deref().is_some_and(|e| e.contains("retention limit")));
+        assert!(status.result_json().is_none());
     }
 
     #[test]
@@ -605,7 +760,7 @@ mod tests {
 
     #[test]
     fn test_job_ttl_counts_from_finish() {
-        let store = JobStore::with_limits(Duration::from_millis(50), MAX_FINISHED_JOBS, None);
+        let store = JobStore::with_limits(Duration::from_millis(50), FINISHED_BYTE_BUDGET, None);
         let job_id = store.create_job().expect("slot available");
         store.set_running(&job_id, "2026-05-01T12:00:01Z".to_string());
         std::thread::sleep(Duration::from_millis(150));
@@ -657,7 +812,7 @@ mod tests {
 
     #[test]
     fn test_finished_capacity_never_evicts_running_job() {
-        let store = JobStore::with_limits(JOB_TTL, 2, None);
+        let store = JobStore::with_limits(JOB_TTL, u64::from(MIN_ENTRY_WEIGHT) * 2, None);
         let running = store.create_job().expect("slot available");
         store.set_running(&running, "2026-05-01T12:00:01Z".to_string());
         let token = store.cancellation_token(&running).unwrap();

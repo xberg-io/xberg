@@ -1581,9 +1581,20 @@ impl Drop for JobAbortGuard {
 pub(crate) async fn job_status_handler(
     State(state): State<ApiState>,
     axum::extract::Path(job_id): axum::extract::Path<String>,
-) -> Result<axum::Json<JobStatusResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     match state.job_store.get(&job_id) {
-        Some(status) => Ok(axum::Json(status)),
+        Some(snapshot) => {
+            let body = snapshot.to_json().map_err(|e| ApiError {
+                status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                body: super::types::ErrorResponse {
+                    error_type: "SerializationError".to_string(),
+                    message: format!("failed to serialize job status: {e}"),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                },
+            })?;
+            Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response())
+        }
         None => Err(ApiError {
             status: axum::http::StatusCode::NOT_FOUND,
             body: super::types::ErrorResponse {
