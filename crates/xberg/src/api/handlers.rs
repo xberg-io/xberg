@@ -2011,6 +2011,7 @@ mod tests {
         assert!(matches!(&parsed.inputs[1], ApiExtractInput::Uri { uri, .. } if uri == "https://example.com/doc.pdf"));
     }
 
+    #[cfg(feature = "html")]
     #[tokio::test]
     async fn rest_preserves_omitted_per_input_html_settings() {
         use crate::core::config::{HtmlOutputConfig, HtmlTheme};
