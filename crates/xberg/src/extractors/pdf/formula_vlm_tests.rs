@@ -232,6 +232,13 @@ async fn a_cut_off_formula_answer_keeps_the_text_layer() {
     assert_eq!(element, (ElementKind::Paragraph, "a + b = c + d".to_string()));
 }
 
+/// An answer of only math delimiters says nothing, so the text layer stays.
+#[tokio::test]
+async fn a_delimiter_only_formula_answer_keeps_the_text_layer() {
+    let element = recognize_one_formula("$$$$", "stop", "x + y", &[]).await;
+    assert_eq!(element, (ElementKind::Paragraph, "x + y".to_string()));
+}
+
 /// A text layer from a font with no encoding (`=` as a Latin-1 fraction, the equation number's
 /// brackets as eth and thorn) carries little of a right answer, which still replaces it.
 #[tokio::test]

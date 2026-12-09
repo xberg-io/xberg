@@ -2789,7 +2789,7 @@ fn accept_formula_answer(
 ) -> FormulaAnswer {
     let answer = answer.map_err(|error| format!("VLM formula recognition failed: {error}"))?;
     let latex = crate::extraction::derive::strip_math_delimiters(&answer);
-    if latex.is_empty() {
+    if latex.chars().all(|c| c == '$' || c.is_whitespace()) {
         return Ok(None);
     }
     let share = job
@@ -2859,8 +2859,8 @@ fn carries_equation_number(latex: &str, number: &str) -> bool {
     ends_numbered || plain.contains(&plain_tex(number))
 }
 
-/// `latex` without whitespace, braces, `~`, script marks, spacing commands and the font wrappers
-/// a number is set in, so an equation number reads the same however it was written.
+/// `latex` without whitespace, braces, `~`, script marks, spacing commands, `\left`/`\right` and the
+/// font wrappers a number is set in, so an equation number reads the same however it was written.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn plain_tex(latex: &str) -> String {
     let mut plain = String::with_capacity(latex.len());
@@ -2879,7 +2879,17 @@ fn plain_tex(latex: &str) -> String {
                     }
                 } else if !matches!(
                     name.as_str(),
-                    "quad" | "qquad" | "mathrm" | "text" | "textrm" | "textup" | "rm" | "mbox" | "hbox"
+                    "quad"
+                        | "qquad"
+                        | "mathrm"
+                        | "text"
+                        | "textrm"
+                        | "textup"
+                        | "rm"
+                        | "mbox"
+                        | "hbox"
+                        | "left"
+                        | "right"
                 ) {
                     plain.push('\\');
                     plain.push_str(&name);

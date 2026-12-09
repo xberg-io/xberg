@@ -912,8 +912,11 @@ fn should_shift_relationship_indices_when_splicing_before_referenced_elements() 
 #[cfg(feature = "formula-recognition")]
 #[test]
 fn text_layer_share_compares_letters_and_digits_not_latex_markup() {
-    assert_eq!(text_layer_share(r"\frac{a}{b} + \alpha", "a b"), Some(1.0));
+    assert_eq!(text_layer_share(r"\frac{a}{b} + \alpha", "a b \u{3b1}"), Some(1.0));
+    assert_eq!(text_layer_share(r"\frac{a}{b} + \alpha", "a b"), Some(2.0 / 3.0));
+    assert_eq!(text_layer_share(r"\alpha+\beta", "\u{3b1} + \u{3b2}"), Some(1.0));
     assert_eq!(text_layer_share(r"\begin{array}{cc} x \end{array}", "x"), Some(1.0));
+    assert_eq!(text_layer_share(r"\begin{matrix}{x}\end{matrix}", "x"), Some(1.0));
     assert_eq!(text_layer_share("x = 2", "\u{1d465} 2"), Some(1.0));
     assert_eq!(text_layer_share("\u{3b1}\u{3b2}", "a b"), Some(0.0));
     assert_eq!(text_layer_share("a b c d", "a b c"), Some(0.75));

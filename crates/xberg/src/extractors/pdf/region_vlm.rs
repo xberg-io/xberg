@@ -144,6 +144,9 @@ pub(crate) struct RegionPlan<'a> {
 /// `None` without `ocr.vlm_config` or when nothing is selected; `vlm_regions` alone selects when
 /// both are set. Its reads are primary, so only `vlm_fallback`'s draw from the escalation budget.
 pub(crate) fn region_plan(config: &ExtractionConfig) -> Option<RegionPlan<'_>> {
+    if config.effective_disable_ocr() {
+        return None;
+    }
     let ocr = config.ocr.as_ref()?;
     let llm = ocr.vlm_config.as_ref()?;
     let regions = config.layout.as_ref().and_then(|layout| layout.vlm_regions.as_ref());
@@ -1290,35 +1293,72 @@ fn fold_math_alphanumeric(c: char) -> char {
     }
 }
 
+/// Consumes up to and including the first `closer`.
+#[cfg(feature = "formula-recognition")]
+fn skip_past(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>, closer: char) {
+    for skipped in chars.by_ref() {
+        if skipped == closer {
+            break;
+        }
+    }
+}
+
+/// Environments whose `\begin` takes a column or count argument after the name.
+#[cfg(feature = "formula-recognition")]
+const ENVIRONMENTS_WITH_SPEC: &[&str] = &["array", "subarray", "tabular", "alignat", "alignedat"];
+
+/// Consumes what follows `\begin` or `\end`: the environment name and, for an environment that
+/// takes one, its column spec (`\begin{array}{cc}`), which are markup. A group after any other
+/// environment (`\begin{matrix}{x}`) is content.
+#[cfg(feature = "formula-recognition")]
+fn skip_environment_head(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>, begins: bool) {
+    if chars.next_if_eq(&'{').is_none() {
+        return;
+    }
+    let mut environment = String::new();
+    for named in chars.by_ref() {
+        if named == '}' {
+            break;
+        }
+        environment.push(named);
+    }
+    if !begins {
+        return;
+    }
+    if chars.next_if_eq(&'[').is_some() {
+        skip_past(chars, ']');
+    }
+    if ENVIRONMENTS_WITH_SPEC.contains(&environment.trim_end_matches('*')) && chars.next_if_eq(&'{').is_some() {
+        skip_past(chars, '}');
+    }
+}
+
 /// Letters (lowercased) and digits of `text`, in any script, after dropping LaTeX command names
-/// (`\frac`, `\mathbf`, `\alpha`) so markup does not count as content. A Greek letter written as
-/// `\alpha` therefore does not count; one written as the Unicode letter must be in the text layer.
+/// (`\frac`, `\mathbf`) so markup does not count as content. A Greek letter command counts as the
+/// letter it names (`\alpha` as `α`), so an answer written in commands is compared with a text
+/// layer that holds the Unicode letters.
 #[cfg(feature = "formula-recognition")]
 fn formula_atoms(text: &str) -> ahash::AHashMap<char, usize> {
     let mut counts = ahash::AHashMap::new();
     let mut chars = text.chars().map(fold_math_alphanumeric).peekable();
+    let mut count = |c: char| *counts.entry(c.to_lowercase().next().unwrap_or(c)).or_insert(0) += 1;
     while let Some(c) = chars.next() {
         if c == '\\' {
             let mut name = String::new();
             while let Some(next) = chars.next_if(char::is_ascii_alphabetic) {
                 name.push(next);
             }
-            // `\begin{array}{cc}`: the environment name and column spec are markup too.
             if name == "begin" || name == "end" {
-                while chars.peek() == Some(&'{') {
-                    for skipped in chars.by_ref() {
-                        if skipped == '}' {
-                            break;
-                        }
-                    }
-                }
+                skip_environment_head(&mut chars, name == "begin");
+            } else if let Some(letter) = crate::pdf::native::math_latex::greek_letter(&name) {
+                count(letter);
             }
             continue;
         }
         // Every script counts, not only ASCII: a VLM that reads Latin as Greek or Cyrillic, or
         // loops on one symbol, must not pass on the digits it kept.
         if c.is_alphanumeric() {
-            *counts.entry(c.to_lowercase().next().unwrap_or(c)).or_insert(0) += 1;
+            count(c);
         }
     }
     counts

@@ -211,6 +211,7 @@ fn a_dropped_equation_number_comes_back_once() {
         r"a=b\mathrm{~(3)}",
         r"a=b_{(3)}",
         r"a=b\quad(4)\quad",
+        r"a=b\quad\left(3\right)",
     ] {
         assert_eq!(keep(numbered, "a = b (3)"), numbered);
     }
