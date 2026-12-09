@@ -345,6 +345,7 @@ async fn parse_json_extract_request(req: Request) -> Result<UnifiedExtractReques
             crate::error::XbergError::validation(format!("Invalid extraction request JSON: {e}")),
         )
     })?;
+    drop(bytes);
     if let Some(config) = raw.get("config").filter(|config| !config.is_null()) {
         validate_caller_config_value(config)?;
         check_request_config_shape(config)?;
@@ -352,7 +353,7 @@ async fn parse_json_extract_request(req: Request) -> Result<UnifiedExtractReques
     if let Some(inputs) = raw.get("inputs") {
         validate_input_config_values(inputs)?;
     }
-    let body: JsonUnifiedExtractRequest = serde_json::from_slice(&bytes).map_err(|e| {
+    let body: JsonUnifiedExtractRequest = serde_json::from_value(raw).map_err(|e| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
             crate::error::XbergError::validation(format!("Invalid extraction request JSON: {e}")),
@@ -1961,6 +1962,42 @@ mod tests {
     }
 
     #[cfg(feature = "html")]
+    #[tokio::test]
+    async fn json_extract_request_decodes_base64_and_flags() {
+        let body = serde_json::json!({
+            "inputs": [
+                {"kind": "bytes", "data": "aGVsbG8=", "mime_type": "text/plain", "filename": "a.txt"},
+                "https://example.com/doc.pdf"
+            ],
+            "include_image_data": false,
+            "format": "TOON"
+        });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let parsed = parse_json_extract_request(request).await.unwrap();
+        assert!(parsed.use_toon);
+        assert!(!parsed.include_image_data);
+        assert_eq!(parsed.inputs.len(), 2);
+        match &parsed.inputs[0] {
+            ApiExtractInput::Bytes {
+                data,
+                mime_type,
+                file_name,
+                ..
+            } => {
+                assert_eq!(&data[..], b"hello");
+                assert_eq!(mime_type, "text/plain");
+                assert_eq!(file_name.as_deref(), Some("a.txt"));
+            }
+            _ => panic!("expected bytes input"),
+        }
+        assert!(matches!(&parsed.inputs[1], ApiExtractInput::Uri { uri, .. } if uri == "https://example.com/doc.pdf"));
+    }
+
     #[tokio::test]
     async fn rest_preserves_omitted_per_input_html_settings() {
         use crate::core::config::{HtmlOutputConfig, HtmlTheme};
