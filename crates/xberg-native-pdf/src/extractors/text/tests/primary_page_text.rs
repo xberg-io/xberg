@@ -127,3 +127,22 @@ fn primary_word_gap_of_several_offsets_does_not_widen_the_glyph_before_it() {
 
     assert_eq!(boxes, [("a".to_string(), 20.0, 5.0), ("b".to_string(), 31.0, 5.0)]);
 }
+
+/// A word gap after an e-mail address or a URL still ends it: pattern protection does not join the
+/// next word on.
+#[test]
+fn primary_reads_the_word_gap_after_an_email_or_url() {
+    for (stream, text) in [
+        ("BT /F1 10 Tf [(a@b.com) -1000 (Next)] TJ ET", "a@b.com Next"),
+        ("BT /F1 10 Tf [(http://x.io) -1000 (Next)] TJ ET", "http://x.io Next"),
+        ("BT /F1 10 Tf [(Mail a@b.com) -1000 (Next)] TJ ET", "Mail a@b.com Next"),
+    ] {
+        assert_eq!(primary_text(stream), text, "{stream}");
+    }
+}
+
+/// A kern inside an e-mail address keeps it whole.
+#[test]
+fn primary_keeps_a_kerned_email_whole() {
+    assert_eq!(primary_text("BT /F1 10 Tf [(a@b) -20 (.com)] TJ ET"), "a@b.com");
+}

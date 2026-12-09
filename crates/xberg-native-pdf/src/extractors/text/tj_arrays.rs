@@ -337,7 +337,8 @@ impl<'doc> TextExtractor<'doc> {
     /// `font_name` is the font to track characters in, or `None` to judge nothing, as in the default
     /// mode. An offset before the first glyph or after the last has no verdict and is left to the
     /// threshold. Every offset between two tracked glyphs gets the detector's verdict, also in an array
-    /// in which it finds no boundary, so a gap reads the same whatever else the array holds. Of several
+    /// in which it finds no boundary, so a gap reads the same whatever else the array holds, unless
+    /// pattern protection holds a glyph beside it: the threshold judges that gap. Of several
     /// offsets between two glyphs only the last can be a word gap, so the gap adds one space. A
     /// boundary inside a string, as after a space glyph, needs no space: the string shows it. ~keep
     fn primary_tj_offset_verdicts(
@@ -374,6 +375,13 @@ impl<'doc> TextExtractor<'doc> {
         let boundaries = self.primary_tj_boundaries()?;
         let mut verdicts = vec![None; array.len()];
         for (offsets, next_glyph) in gaps {
+            // Pattern protection runs over the array as one run, where an offset adds no space, so an
+            // e-mail address or URL reaches into the word after a gap and the detector refuses every
+            // protected pair. The threshold judges such a gap, as in the default mode. ~keep
+            let chars = &self.tj_character_array;
+            if chars[next_glyph - 1].protected_from_split || chars[next_glyph].protected_from_split {
+                continue;
+            }
             let word_gap = boundaries.binary_search(&next_glyph).is_ok();
             let (earlier, last) = if word_gap {
                 (PrimaryGap::LeadsWord, PrimaryGap::Word)
