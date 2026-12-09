@@ -429,18 +429,26 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
     }
 }
 
-/// Whether a reader would not close this math at its last `$`: a closing `$` before a digit is not
-/// a closer, and a `$` run of another math span would join with this one's. A single `$` right after
-/// a backslash is not a closer either, for GitHub and for comrak, whatever the run of backslashes and
-/// whether the backslash is escaped, and a space before it is not allowed. `$$` has no such rule.
+/// Whether a reader would not close this math at its last `$`: a `$` run of another math span would
+/// join with this one's, and single-dollar math closes only where `inline_math_closes` says.
 fn closer_is_not_a_closer<'a>(node: &'a AstNode<'a>, math: &NodeMath) -> bool {
-    let backslash_tail = !math.display_math && join_tex_lines(&math.literal).ends_with('\\');
-    backslash_tail
-        || node.next_sibling().is_some_and(|next| match &next.data.borrow().value {
-            NodeValue::Math(_) => true,
-            NodeValue::Text(text) => !math.display_math && text.starts_with(|ch: char| ch.is_ascii_digit()),
-            _ => false,
-        })
+    let next = node.next_sibling();
+    if next.is_some_and(|next| matches!(next.data.borrow().value, NodeValue::Math(_))) {
+        return true;
+    }
+    let next_char = next.and_then(|next| match &next.data.borrow().value {
+        NodeValue::Text(text) => text.chars().next(),
+        _ => None,
+    });
+    !math.display_math && !inline_math_closes(&math.literal, next_char)
+}
+
+/// Whether a reader closes single-dollar math holding `tex` at its last `$`, with `next` the
+/// character written after it. A closing `$` before a digit is not a closer, and neither is one
+/// right after a backslash, for GitHub and for comrak, whatever the run of backslashes and whether
+/// the backslash is escaped; a space before it is not allowed. `$$` has no such rule.
+pub(crate) fn inline_math_closes(tex: &str, next: Option<char>) -> bool {
+    !join_tex_lines(tex).ends_with('\\') && !next.is_some_and(|next| next.is_ascii_digit())
 }
 
 /// Replace a math node by `tex` between `delimiter`s, escaped as Markdown text.
@@ -449,6 +457,18 @@ fn closer_is_not_a_closer<'a>(node: &'a AstNode<'a>, math: &NodeMath) -> bool {
 /// `\$` made there becomes `\\\$` (an odd run before the dollar), which keeps the dollar escaped for
 /// a reader that unescapes before it looks for math.
 fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
+    node.data.borrow_mut().value = NodeValue::Raw(delimited_math(delimiter, tex));
+}
+
+/// TeX on one line between `$` or `$$`, escaped as Markdown text a reader turns back into the TeX,
+/// as this writer writes math that is not alone in its paragraph. For Markdown another converter
+/// wrote; the caller asks `inline_math_closes` whether single-dollar math can close where it goes.
+#[cfg(any(feature = "office", test))]
+pub(crate) fn escaped_math_text(tex: &str, display: bool) -> String {
+    delimited_math(if display { "$$" } else { "$" }, &dollar_math_inline(tex))
+}
+
+fn delimited_math(delimiter: &str, tex: &str) -> String {
     let escaped = escape_tex_for_markdown(tex);
     // Comrak scans for two consecutive dollars even when the first one is escaped. ~keep
     let separator = if delimiter == "$$" && tex.ends_with('$') {
@@ -456,7 +476,7 @@ fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
     } else {
         ""
     };
-    node.data.borrow_mut().value = NodeValue::Raw(format!("{delimiter}{escaped}{separator}{delimiter}"));
+    format!("{delimiter}{escaped}{separator}{delimiter}")
 }
 
 /// TeX as Markdown text that a reader applying the CommonMark escapes turns back into `tex`.
@@ -4104,6 +4124,28 @@ mod tests {
         push_math_paragraph(&mut builder, r"Then $$x^2$$ holds.", &["$$x^2$$"]);
         let markdown = crate::rendering::render_markdown(&builder.build());
         assert_eq!(markdown, "Then $$x^2$$ holds.\n");
+    }
+
+    /// The equation writer for html-to-markdown's output shares this writer's escaping.
+    #[test]
+    fn escaped_math_text_is_what_the_writer_writes_for_math_in_prose() {
+        for (tex, display) in [
+            ("a<b", false),
+            (" x ", false),
+            (r"\{x\} * [y]", false),
+            ("_a ~ b&c", false),
+            (r"x * \{y\}", true),
+        ] {
+            let span = if display {
+                format!("$${tex}$$")
+            } else {
+                format!("${tex}$")
+            };
+            let mut builder = InternalDocumentBuilder::new("test");
+            push_math_paragraph(&mut builder, &format!("Let {span} hold."), &[span.as_str()]);
+            let markdown = crate::rendering::render_markdown(&builder.build());
+            assert_eq!(markdown, format!("Let {} hold.\n", escaped_math_text(tex, display)));
+        }
     }
 
     #[test]
