@@ -117,7 +117,8 @@ fn cell_line_without_an_accent_is_extracted_once() {
 }
 
 /// `Fro` and then a diaeresis drawn back over its `o`, as `(Fro)(\250hlich)`: the cell
-/// composes it with the letter before it (`Fröhlich`), the body text keeps it apart.
+/// composes it with the letter before it (`Fröhlich`), while the body holds two runs, `Fro`
+/// and `¨hlich du nord`, neither of which is a cell word on its own.
 #[test]
 fn cell_line_with_an_accent_over_the_previous_letter_is_extracted_once() {
     let content = content(&ruled_cell_pdf(
@@ -125,9 +126,8 @@ fn cell_line_with_an_accent_over_the_previous_letter_is_extracted_once() {
          BT /F1 10 Tf 1 0 0 1 194.55 576 Tm [(\\250) -112 (hlich du nord)] TJ ET",
     ));
     assert!(
-        content.contains("| North | The bus stops in front of the Fr\u{f6}hlich du nord |"),
+        content.ends_with("| North | The bus stops in front of the Fr\u{f6}hlich du nord |\n"),
         "{content}"
     );
-    assert_eq!(content.matches("Fro").count(), 1, "{content}");
-    assert_eq!(content.matches("hlich du nord").count(), 1, "{content}");
+    assert_eq!(content.matches("hlich").count(), 1, "{content}");
 }

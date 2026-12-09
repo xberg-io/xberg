@@ -42,6 +42,15 @@ pub fn without_accents(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// `text` with the spacing accent `accent` composed into its last letter, in NFC, as span
+/// extraction composes an accent drawn back over the letter before it (`Fro` and `¨` read
+/// `Frö`); `None` when `accent` is no spacing accent or `text` does not end in a letter.
+pub fn compose_onto_last_letter(text: &str, accent: char) -> Option<String> {
+    let mark = spacing_accent_combining_mark(accent)?;
+    text.ends_with(char::is_alphabetic)
+        .then(|| text.chars().chain([mark]).nfc().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +62,13 @@ mod tests {
         assert_eq!(without_accents("Fro\u{a8}hlich"), "Frohlich");
         assert_eq!(without_accents("Fr\u{f6}hlich"), "Frohlich");
         assert_eq!(without_accents("x^2 ~half `a"), "x2 half a");
+    }
+
+    #[test]
+    fn accent_composes_onto_the_last_letter_only_after_a_letter() {
+        assert_eq!(compose_onto_last_letter("Fro", '\u{a8}').as_deref(), Some("Fr\u{f6}"));
+        assert_eq!(compose_onto_last_letter("x1", '\u{a8}'), None);
+        assert_eq!(compose_onto_last_letter("Fro", 'h'), None);
     }
 
     #[test]

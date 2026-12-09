@@ -3511,11 +3511,14 @@ impl FontInfo {
         ];
         match &self.encoding {
             // The per-family tables already measure the ASCII range of a named encoding, whose
-            // lookup reads code 96 as a grave even under StandardEncoding's `quoteleft`. ~keep
-            Encoding::Standard(name) if code > 126 => standard_encoding_lookup(name, code).is_some_and(|glyph| {
-                let mut glyphs = glyph.chars();
-                matches!((glyphs.next(), glyphs.next()), (Some(accent), None) if ACCENTS.contains(&accent))
-            }),
+            // lookup reads code 96 as a grave even under StandardEncoding's `quoteleft`;
+            // MacRomanEncoding's 96 is the grave. ~keep
+            Encoding::Standard(name) if code > 126 || (code == 96 && name == "MacRomanEncoding") => {
+                standard_encoding_lookup(name, code).is_some_and(|glyph| {
+                    let mut glyphs = glyph.chars();
+                    matches!((glyphs.next(), glyphs.next()), (Some(accent), None) if ACCENTS.contains(&accent))
+                })
+            }
             Encoding::Custom(map) => map.get(&code).is_some_and(|glyph| ACCENTS.contains(glyph)),
             Encoding::Standard(_) | Encoding::Identity => false,
         }

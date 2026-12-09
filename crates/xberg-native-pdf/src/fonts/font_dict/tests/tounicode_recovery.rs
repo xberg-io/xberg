@@ -202,7 +202,7 @@ fn spacing_accents_use_their_standard_14_widths_in_every_encoding() {
                 );
             }
         }
-        for code in [171, 172, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255] {
+        for code in [96, 171, 172, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255] {
             assert_eq!(
                 width(base, standard("MacRomanEncoding"), code),
                 333.0,

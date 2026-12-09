@@ -8075,20 +8075,21 @@ fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Ve
         let [left, right] = [&segments[start], &segments[start + 1]];
         let font_size = left.font_size.max(right.font_size).max(1.0);
         let gap = right.x - (left.x + left.width);
+        let accent_over_left = accent_drawn_back_over(left, right);
         let splits_a_word = left.text.ends_with(char::is_alphabetic)
             && right.text.starts_with(char::is_alphabetic)
             && !right.text.trim().contains(char::is_whitespace);
-        if !splits_a_word
+        if !(splits_a_word || accent_over_left.is_some())
             || !left.is_unrotated()
             || !right.is_unrotated()
             || (left.baseline_y - right.baseline_y).abs() > font_size * MAX_TOUCH_GAP_EM
-            || gap < -font_size * MAX_KERN_OVERLAP_EM
+            || (accent_over_left.is_none() && gap < -font_size * MAX_KERN_OVERLAP_EM)
             || gap > font_size * MAX_TOUCH_GAP_EM
         {
             continue;
         }
         let joined = SegmentData {
-            text: format!("{}{}", left.text, right.text),
+            text: accent_over_left.unwrap_or_else(|| format!("{}{}", left.text, right.text)),
             width: right.x + right.width - left.x,
             ..left.clone()
         };
@@ -8097,6 +8098,20 @@ fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Ve
         }
     }
     carried
+}
+
+/// The text of `left` and `right` read as one, when `right` opens with a spacing accent drawn
+/// back inside `left` and `left` ends in a letter: span extraction composes the accent into that
+/// letter, so a cell holds `Fröhlich` where the body holds `Fro` and `¨hlich` (#3979). ~keep
+fn accent_drawn_back_over(left: &SegmentData, right: &SegmentData) -> Option<String> {
+    let mut glyphs = right.text.chars();
+    let accent = glyphs.next()?;
+    let starts_inside_left = right.x >= left.x && right.x < left.x + left.width;
+    if !starts_inside_left || !glyphs.next().is_some_and(char::is_alphabetic) {
+        return None;
+    }
+    let composed = xberg_native_pdf::text::compose_onto_last_letter(&left.text, accent)?;
+    Some(composed + &right.text[accent.len_utf8()..])
 }
 
 /// Segments that print one number in three font runs, `8` `.` `63%`: TeX sets a math-mode

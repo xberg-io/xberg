@@ -731,6 +731,7 @@ fn annotation_in_a_run_of_hangul_vowels_keeps_its_width_unless_the_run_is_long()
     let long = format!("x{}e\u{301}", vowels(65));
     let run_end = 1 + 3 * 65;
     assert_eq!(remapped(&long, 4, 7), (format!("x{}\u{e9}", vowels(65)), 0, run_end));
+}
 
 #[test]
 fn a_same_length_rewrite_is_not_taken_for_terminal_nfc() {
