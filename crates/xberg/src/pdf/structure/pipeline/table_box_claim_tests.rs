@@ -44,3 +44,22 @@ fn a_run_with_no_width_in_the_table_box_is_carried_by_the_row_that_holds_its_tex
         "less than half of its height is inside the box"
     );
 }
+
+#[test]
+fn a_run_with_no_width_and_no_letters_or_digits_is_kept_inside_the_table_box() {
+    let bbox = crate::types::BoundingBox {
+        x0: 10.0,
+        y0: 0.0,
+        x1: 100.0,
+        y1: 100.0,
+    };
+    let covering = TableCoverage::from_rows(bbox, [vec!["18,900", "18,950"]]);
+    let kept =
+        |segment: SegmentData| filter_segments_by_table_bboxes(vec![segment], std::slice::from_ref(&covering)).len();
+    assert_eq!(kept(run_with_no_width("*", 55.0, 10.0)), 1, "a marker with no width");
+    assert_eq!(kept(run_with_no_width("(", 55.0, 10.0)), 1, "a bracket with no width");
+    // A marker that has a width is carried as before: the grid holds the marker's cell.
+    let mut printed = seg_at("*", 55.0, 10.0, 5.0, false);
+    printed.width = 5.0;
+    assert_eq!(kept(printed), 0, "a marker with a width");
+}

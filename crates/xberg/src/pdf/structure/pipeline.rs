@@ -7903,7 +7903,8 @@ fn table_coverage(table: &crate::types::Table) -> Option<TableCoverage> {
 /// as prose (GH#1616 again, from the other side).
 ///
 /// Segments with empty text are always kept. A run with no width has no area to overlap, so the table covers
-/// it when its position lies inside the table's box, and it is carried like any other run. ~keep
+/// it when its position lies inside the table's box, and it is carried like any other run. A run with no
+/// width and no letter or digit is the exception: no cell spells it, so it is kept. ~keep
 fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCoverage]) -> Vec<SegmentData> {
     if tables.is_empty() {
         return segments;
@@ -8076,6 +8077,11 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
             && ends_in_sentence_punctuation_only(&joined)
             && table.cell_spells_spaced_apart(&joined_runs);
         return incomplete_copy || carried || joined_carried;
+    }
+    // A run with no width and no letter or digit (a marker such as `*`) has no text a cell could carry:
+    // the grid cannot have printed it, so it is kept, as every run with no width was before. ~keep
+    if seg.width == 0.0 && normalize_for_table_coverage(seg_text).is_empty() {
+        return false;
     }
     table.carries_with(seg_text, row_holds)
 }
