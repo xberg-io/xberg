@@ -1745,10 +1745,10 @@ impl PaddleOcrBackend {
         // or contributes text — the population the confidence-gate measurement on
         // `process_image` (#675) explicitly could not see, since the surviving detections' mean
         // cannot see what never survived. No page number or path reaches this function
-        // (`perform_ocr` takes only `image_bytes`, `ocr_engine`, `config`), so pages are
-        // identified by a content hash of the exact bytes OCR'd here; compute the same hash
+        // (`perform_ocr` takes only the page, `ocr_engine`, `config`), so pages are
+        // identified by a content hash of the exact pixels OCR'd here; compute the same hash
         // offline over a known page image to line these numbers up against it.
-        let page_hash = blake3::hash(image_bytes).to_hex()[..16].to_string();
+        let page_hash = blake3::hash(img.as_raw()).to_hex()[..16].to_string();
         tracing::debug!(
             target: "xberg::paddle::confidence",
             page_hash,
