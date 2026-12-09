@@ -172,6 +172,20 @@ fn winansi_apostrophe_and_grave_use_their_own_standard_14_widths() {
     assert_eq!(width("Helvetica", "StandardEncoding", 96), 222.0);
 }
 
+/// WinAnsi's spacing accents above ASCII: circumflex, tilde, dieresis, macron, acute, cedilla.
+#[test]
+fn winansi_spacing_accents_use_their_standard_14_widths() {
+    for base in ["Helvetica", "Helvetica-BoldOblique", "Times-Roman", "Times-BoldItalic"] {
+        for code in [136, 152, 168, 175, 180, 184] {
+            let font = make_font(|f| {
+                f.base_font = base.to_string();
+                f.encoding = Encoding::Standard("WinAnsiEncoding".to_string());
+            });
+            assert_eq!(font.get_glyph_width(code), 333.0, "{base} code {code}");
+        }
+    }
+}
+
 /// A four-byte code in a mixed-width embedded codespace keeps all 32 bits,
 /// so it reaches the CID lookup instead of collapsing to code 0.
 #[test]

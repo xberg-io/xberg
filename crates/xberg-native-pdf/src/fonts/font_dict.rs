@@ -3493,10 +3493,12 @@ impl FontInfo {
         self.std14_width(std14, is_times, is_bold, code)
     }
 
-    /// Standard-14 widths for the WinAnsi punctuation above ASCII.
+    /// Standard-14 widths for the WinAnsi punctuation and spacing accents above ASCII.
     ///
     /// The per-family tables in [`Self::std14_width`] stop at 126, so an en dash
-    /// (150) or em dash (151) would fall through to the generic `default_width`.
+    /// (150), an em dash (151) or an acute (180) would fall through to the generic
+    /// `default_width`, and an accent kerned back over its letter would seem to end
+    /// before the letter (#3976).
     /// Values are the Adobe Core-14 AFM advances. WinAnsiEncoding names these
     /// glyphs at these codes; StandardEncoding is admitted because Annex D.2
     /// leaves 128..=159 unused there, so a byte in that range against a
@@ -3547,6 +3549,8 @@ impl FontInfo {
             ("WinAnsiEncoding", 147 | 148) => quotedbl,
             ("WinAnsiEncoding", 39) => ascii_quotesingle,
             ("WinAnsiEncoding", 96) => 333.0,
+            // Spacing accents: circumflex, tilde, dieresis, macron, acute, cedilla. ~keep
+            ("WinAnsiEncoding", 136 | 152 | 168 | 175 | 180 | 184) => 333.0,
             ("StandardEncoding", 177) => endash,
             ("StandardEncoding", 208) => emdash,
             ("StandardEncoding", 188) => ellipsis,
