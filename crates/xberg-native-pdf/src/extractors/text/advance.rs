@@ -7,6 +7,13 @@
 
 use super::*;
 
+/// The share of the font's word space that a gap between two shown strings must reach to part two
+/// words. Measured on the public corpus and on the synthetic seams: a word a producer sets in
+/// pieces leaves a seam of up to 0.70 of the face's word space (`table_cell_word_seam.rs`, 1.75 pt
+/// at 9 pt in Helvetica), and the words of a line placed one by one leave 0.98 to 1.03 of it. 0.85
+/// sits midway and clears the rounding of a placed coordinate. ~keep
+const TM_WORD_GAP_OF_SPACE: f32 = 0.85;
+
 impl<'doc> TextExtractor<'doc> {
     /// Advance text position for a string (used in TJ array processing).
     /// Advance the text matrix position by the width of a text string.
@@ -885,6 +892,30 @@ impl<'doc> TextExtractor<'doc> {
         let end = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
         let gap = (Self::text_space_advance(start, 0, e) - end) * buffer.user_h_scale;
         gap >= super::span_merging::OCR_LAYER_MIN_WORD_GAP_EM * buffer.effective_font_size
+    }
+
+    /// Whether a `Tm` that continues a proportional run puts the next string a word space past the
+    /// run's last glyph: at least `TM_WORD_GAP_OF_SPACE` of the font's own word space, in the unit
+    /// of the run's width. The run ends there and the span merge decides the word break, as for
+    /// strings a `Td` apart. A seam under that gap stays in the run (a word set in pieces), and so
+    /// does a gap after a run that already ends in white space. A fixed-pitch run keeps its own
+    /// rule. ~keep
+    pub(super) fn tm_parts_words(buffer: &TjBuffer, e: f32, font_size: f32) -> bool {
+        let start = buffer.start_matrix;
+        if buffer.wmode != 0
+            || buffer.is_monospace
+            || start.b != 0.0
+            || start.a <= 0.0
+            || buffer.unicode.ends_with(char::is_whitespace)
+        {
+            return false;
+        }
+        let Some(font) = buffer.cached_font.as_ref() else {
+            return false;
+        };
+        let gap = Self::text_space_advance(start, 0, e) - buffer.accumulated_width;
+        let space = font.word_space_advance() * font.font_matrix_a * font_size * buffer.horizontal_scaling / 100.0;
+        gap >= TM_WORD_GAP_OF_SPACE * space
     }
 
     /// Restate the run in the unit of the new horizontal scale `a`, so that the glyphs it holds keep

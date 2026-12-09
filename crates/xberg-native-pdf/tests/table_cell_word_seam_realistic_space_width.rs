@@ -14,10 +14,10 @@
 //! `extractors/text/operators.rs` that joins these fragments does not
 //! consult the space-glyph width — or any gap magnitude — at all for
 //! proportional fonts; it concatenates decoded text purely on
-//! baseline/transform geometry. That is by design a *known*, separately
-//! tracked defect for gaps that are genuinely two tokens
-//! (`known_defect_proportional_tm_per_glyph_gap.rs` pins gluing across a
-//! 100pt gap), but it is not a defect for this seam: there is no space glyph
+//! baseline/transform geometry. That was a *known* defect for gaps that are
+//! genuinely two tokens (`proportional_tm_per_glyph_gap.rs` pins the rule that
+//! now splits them, see the note below), but it was not a defect for this
+//! seam: there is no space glyph
 //! at the seam, so blind concatenation is already the correct answer, at any
 //! font width. This test pins that finding directly (rather than only via
 //! the arithmetic in the 170/1000 em fixture), so it cannot be dismissed as
@@ -29,10 +29,16 @@
 //! check GH#1778 asked to add) turns `sub_em_fragment_seams_do_not_split`
 //! (below) red at both 170/1000 em and 278/1000 em: the seam (1.75pt) is
 //! rejected as a continuation and the word splits into "Cre d it" / "Cred it"
-//! again. That is the same outcome `known_defect_proportional_tm_per_glyph_gap.rs`
+//! again. That is the same outcome `proportional_tm_per_glyph_gap.rs`
 //! already documents as unsafe for the 170/1000 em fixture — this test shows
 //! it holds at a realistic width too, so no space-width fix closes the gap
 //! without reintroducing that regression.
+//!
+//! Since GH#3992 the continuation arm ends a run at a gap of 0.85 of the font's word space
+//! (`TM_WORD_GAP_OF_SPACE`), so words placed one by one come apart. The seams of this fixture stay
+//! in the run: 1.75 pt is 0.70 of Helvetica's 2.502 pt word space. The 170/1000 em sibling in
+//! `table_cell_word_seam.rs` stays green because the word space of a standard-14 font is never
+//! taken narrower than the face's own, whatever `/Widths` declares.
 
 use xberg_native_pdf::document::PdfDocument;
 
