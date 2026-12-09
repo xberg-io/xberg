@@ -342,7 +342,15 @@ impl Object {
                             expected_size,
                         )
                     } else {
-                        crate::decoders::decode_stream_with_params(&decrypted_data, &filters, decode_params.as_ref())
+                        // An object stream is structural: the cap replaces the ratio check. ~keep
+                        let object_stream_options = (dict.get("Type").and_then(Object::as_name) == Some("ObjStm"))
+                            .then(crate::objstm::object_stream_decode_options);
+                        crate::decoders::decode_stream_with_options(
+                            &decrypted_data,
+                            &filters,
+                            decode_params.as_ref(),
+                            object_stream_options.as_ref(),
+                        )
                     }
                 }
             }
