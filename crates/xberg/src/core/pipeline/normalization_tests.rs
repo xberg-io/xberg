@@ -650,3 +650,56 @@ fn normalize_nfc_moves_the_annotations_of_a_definition_without_a_term_with_the_d
     );
     assert_eq!(range, (3, 4));
 }
+
+/// A letter followed by `pairs` U+0F74 U+0F73. U+0F73 decomposes to two marks that NFC sorts
+/// with U+0F74, so the whole run is one stretch that NFC rewrites together.
+fn tibetan_mark_run(pairs: usize) -> String {
+    format!("\u{f40}{}", "\u{f74}\u{f73}".repeat(pairs))
+}
+
+#[test]
+fn annotation_inside_a_run_too_long_to_compose_piecewise_grows_to_the_whole_run() {
+    let text = tibetan_mark_run(100_000);
+    let middle = 3 + 6 * 50_000;
+    let (composed, start, end) = remapped(&text, middle as u32, (middle + 3) as u32);
+    assert_eq!(composed.len(), 3 + 9 * 100_000, "each U+0F73 decomposes to two marks");
+    assert_eq!((start, end), (0, composed.len() as u32));
+}
+
+/// CPU time of the calling thread, so time the scheduler gives other processes is not counted. ~keep
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn thread_clock() -> std::time::Duration {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `now` is a live, writable timespec for the whole call. ~keep
+    let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+    assert_eq!(status, 0, "the thread CPU clock must be readable");
+    std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn thread_clock() -> std::time::Duration {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// Moving an offset inside a run of marks costs a bounded amount per step, not a pass over the
+/// run. Quadratic growth makes the large run about 64x slower than the small one; linear growth
+/// about 8x. The floor keeps a fast small run from turning timer noise into a failure. ~keep
+#[test]
+fn moving_an_offset_inside_a_long_run_of_marks_scales_linearly() {
+    let time = |pairs: usize| {
+        let text = tibetan_mark_run(pairs);
+        let middle = (3 + 6 * (pairs / 2)) as u32;
+        let start = thread_clock();
+        let (composed, _, end) = remapped(&text, middle, middle + 3);
+        assert_eq!(end as usize, composed.len());
+        thread_clock() - start
+    };
+    let small = time(500).max(std::time::Duration::from_millis(20));
+    let large = time(4_000);
+    assert!(
+        large < small * 24,
+        "500 pairs took {small:?}, 4000 pairs took {large:?}"
+    );
+}
