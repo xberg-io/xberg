@@ -4,7 +4,7 @@ THE BUDGET FOR FISCAL YEAR 2012, HISTORICAL TABLES
 
 **Table 2.5—COMPOSITION OF " OTHER RECEIPTS" : 1940–2016—Continued**
 
-(in millions of dollars) Memorandum: Trust Fund Miscellaneous Receipts Amounts Included in "Other Legislative
+(in millions of dollars) Memorandum: Trust Fund Miscellaneous Receipts Amounts Included in "Other Customs Legislative
 
 | Fiscal Year | Total “Other | Estate and |  |  |  |  |  |  |  |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

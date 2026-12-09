@@ -7524,6 +7524,9 @@ struct TableCoverage {
     row_words: Vec<ahash::AHashSet<String>>,
     /// Every whitespace-separated word of every cell, normalized.
     words: ahash::AHashSet<String>,
+    /// How many times the cells print each normalized word, so the copies a page prints where the
+    /// grid holds them can be set against the cells that hold the word.
+    word_counts: ahash::AHashMap<String, usize>,
     /// Each cell's alphanumeric runs, kept apart per cell, so a piece is tested against one cell
     /// and never across the seam of two.
     cell_runs: Vec<Vec<TextRun>>,
@@ -7551,6 +7554,7 @@ impl TableCoverage {
         let mut row_texts = Vec::new();
         let mut row_words = Vec::new();
         let mut words = ahash::AHashSet::new();
+        let mut word_counts: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
         let mut cell_runs = Vec::new();
         let mut grid = Vec::new();
         for row in rows {
@@ -7565,6 +7569,14 @@ impl TableCoverage {
                     .map(|cell| normalize_for_table_coverage(cell))
                     .collect::<String>(),
             );
+            for word in row
+                .iter()
+                .flat_map(|cell| cell.split_whitespace())
+                .map(normalize_for_table_coverage)
+                .filter(|word| !word.is_empty())
+            {
+                *word_counts.entry(word).or_default() += 1;
+            }
             let this_row_words: ahash::AHashSet<String> = row
                 .iter()
                 .flat_map(|cell| cell.split_whitespace())
@@ -7595,6 +7607,7 @@ impl TableCoverage {
             rows: row_texts,
             row_words,
             words,
+            word_counts,
             cell_runs,
             word_rows,
             run_index,
@@ -7763,6 +7776,32 @@ impl TableCoverage {
         })
     }
 
+    /// Whether a row that holds a word printed `beside` a short run also holds the run: as whole
+    /// words, or as glyphs inside a cell word, as a row holds `π1` for a `π` whose subscript is
+    /// printed apart. `None` when that cannot place the run: nothing is printed beside it, or no
+    /// row holds all of its words.
+    fn row_places(&self, words: &[String], beside: &ahash::AHashSet<String>) -> Option<bool> {
+        if beside.is_empty() {
+            return None;
+        }
+        let holds_words = |row: usize| words.iter().all(|word| self.row_words[row].contains(word));
+        let rows = words
+            .iter()
+            .filter_map(|word| self.word_rows.get(word))
+            .min_by_key(|rows| rows.len())?;
+        if !rows.iter().any(|&row| holds_words(row as usize)) {
+            return None;
+        }
+        let glyphs = words.concat();
+        Some(
+            beside
+                .iter()
+                .filter_map(|word| self.word_rows.get(word))
+                .flatten()
+                .any(|&row| holds_words(row as usize) || self.rows[row as usize].contains(&glyphs)),
+        )
+    }
+
     /// Whether one row holds every word, read through the shortest list of rows that hold one.
     fn row_holds_every_word(&self, words: &[String]) -> bool {
         let mut shortest: Option<&Vec<u32>> = None;
@@ -7922,12 +7961,83 @@ fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCo
     }
     let split_numbers = carried_split_numbers(&segments, tables);
     let split_words = carried_split_words(&segments, tables);
+    let carried = carried_where_printed(&segments, tables);
     segments
         .into_iter()
         .enumerate()
-        .filter(|(index, seg)| !split_numbers[*index] && !split_words[*index] && !segment_is_carried(seg, tables))
+        .filter(|(index, _)| !split_numbers[*index] && !split_words[*index] && !carried[*index])
         .map(|(_, seg)| seg)
         .collect()
+}
+
+/// [`segment_is_carried`] for each segment, with a short run that is whole cell words placed
+/// where it is printed. Those words can occur in any cell, so a copy is placed when a row that
+/// holds them also holds a word printed beside it on its line. A copy no such row places is
+/// carried only while the copies placed in their rows leave a cell holding its words unused: a
+/// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
+/// row holds, is kept once every body `0` has its cell (#3983). A run with nothing beside it, or
+/// whose words no single row holds, is judged as before and takes a cell. ~keep
+fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
+    const SAME_LINE_EM: f32 = 0.3;
+    let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
+    by_baseline.sort_by(|&a, &b| segments[a].baseline_y.total_cmp(&segments[b].baseline_y));
+    let reach = segments.iter().map(|seg| seg.font_size).fold(1.0_f32, f32::max) * SAME_LINE_EM;
+    let beside = |index: usize, table: &TableCoverage, own: &[String]| -> ahash::AHashSet<String> {
+        let seg = &segments[index];
+        let start = by_baseline.partition_point(|&other| segments[other].baseline_y < seg.baseline_y - reach);
+        by_baseline[start..]
+            .iter()
+            .take_while(|&&other| segments[other].baseline_y <= seg.baseline_y + reach)
+            .filter(|&&other| other != index)
+            .map(|&other| &segments[other])
+            .filter(|other| {
+                other.is_unrotated()
+                    && (other.baseline_y - seg.baseline_y).abs()
+                        <= other.font_size.max(seg.font_size).max(1.0) * SAME_LINE_EM
+                    && covers(other, table)
+            })
+            .flat_map(|other| other.text.split_whitespace())
+            .map(normalize_for_table_coverage)
+            .filter(|word| !word.is_empty() && !own.contains(word))
+            .collect()
+    };
+    let mut carried = vec![false; segments.len()];
+    for table in tables {
+        let mut unplaced: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut taken: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
+        for (index, seg) in segments.iter().enumerate() {
+            if carried[index] || !covers_and_carries(seg, table) {
+                continue;
+            }
+            let text = seg.text.trim();
+            let words: Vec<String> = text
+                .split_whitespace()
+                .map(normalize_for_table_coverage)
+                .filter(|word| !word.is_empty())
+                .collect();
+            let placeable = seg.is_unrotated()
+                && normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
+                && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
+                && !words.is_empty()
+                && words.iter().all(|word| table.words.contains(word));
+            if placeable && table.row_places(&words, &beside(index, table, &words)) == Some(false) {
+                unplaced.push((index, words));
+                continue;
+            }
+            if placeable {
+                for word in &words {
+                    *taken.entry(word.clone()).or_default() += 1;
+                }
+            }
+            carried[index] = true;
+        }
+        for (index, words) in unplaced {
+            carried[index] = words
+                .iter()
+                .all(|word| taken.get(word).copied().unwrap_or(0) < table.word_counts.get(word).copied().unwrap_or(0));
+        }
+    }
+    carried
 }
 
 /// Segments that print one word in two runs because a kerning pair split it: `Body T` +
@@ -8028,11 +8138,10 @@ fn covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
     })
 }
 
-/// [`covers_and_carries`], with `row_holds` answering [`TableCoverage::carries_with`].
-fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: impl FnOnce(&str) -> bool) -> bool {
+/// Whether a table's box covers at least half of a segment that prints text.
+fn covers(seg: &SegmentData, table: &TableCoverage) -> bool {
     let seg_area = seg.width * seg.height;
-    let seg_text = seg.text.trim();
-    if seg_area <= 0.0 || seg_text.is_empty() {
+    if seg_area <= 0.0 || seg.text.trim().is_empty() {
         return false;
     }
     let bb = &table.bbox;
@@ -8044,7 +8153,13 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
         return false;
     }
     let inter_area = (inter_right - inter_left) * (inter_top - inter_bottom);
-    if inter_area / seg_area < 0.5 {
+    inter_area / seg_area >= 0.5
+}
+
+/// [`covers_and_carries`], with `row_holds` answering [`TableCoverage::carries_with`].
+fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: impl FnOnce(&str) -> bool) -> bool {
+    let seg_text = seg.text.trim();
+    if !covers(seg, table) {
         return false;
     }
     #[cfg(test)]

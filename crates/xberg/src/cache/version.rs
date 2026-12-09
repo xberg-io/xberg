@@ -159,7 +159,8 @@
 /// Invalidate cached PDFs whose `/DeviceN` or Separation-based `/Indexed` image skipped its tint transform (#3975). ~keep
 /// Invalidate cached results whose annotation or entity range sat beside a mark that joins an earlier NFC composition (#3977). ~keep
 /// Invalidate cached results whose definition item annotations kept their offsets from before NFC (#3978). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 56;
+/// Invalidate cached PDFs whose short run, a cell word printed where no row of its table holds it, was dropped (#3983). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 57;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -362,6 +363,7 @@ mod tests {
         (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
         (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
         (48, "6e84b52004cd29017c887ab32a0c53abf18f061bceb5d9dbc1300da4c9c074f6"),
+        (57, "25ed85786996e2d2ae6fb8806cdb545fd77e1d3bb5efdc79f5033456a1151b98"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
