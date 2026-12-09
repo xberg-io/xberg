@@ -324,7 +324,8 @@ impl<'doc> TextExtractor<'doc> {
     /// detector, judging the array's own characters, finds a word gap where the offset moves the pen.
     /// `font_name` is the font to track characters in, or `None` to judge nothing, as in the default
     /// mode. An offset before the first glyph or after the last has no verdict and is left to the
-    /// threshold, as is every offset of an array in which the detector finds no boundary. Of several
+    /// threshold. Every offset between two tracked glyphs gets the detector's verdict, also in an array
+    /// in which it finds no boundary, so a gap reads the same whatever else the array holds. Of several
     /// offsets between two glyphs only the last can be a word gap, so the gap adds one space. A
     /// boundary inside a string, as after a space glyph, needs no space: the string shows it. ~keep
     fn primary_tj_offset_verdicts(
@@ -360,9 +361,6 @@ impl<'doc> TextExtractor<'doc> {
         }
         let boundaries = self.primary_tj_boundaries()?;
         let mut verdicts = vec![None; array.len()];
-        if boundaries.is_empty() {
-            return Ok(verdicts);
-        }
         for (offsets, next_glyph) in gaps {
             for &idx in &offsets {
                 verdicts[idx] = Some(false);

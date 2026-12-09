@@ -83,3 +83,14 @@ fn primary_adds_one_space_for_consecutive_offsets_between_two_glyphs() {
 
     assert_eq!(primary_text(stream), "a b");
 }
+
+/// Primary judges a gap between two glyphs the same way whether or not the array has a word gap
+/// elsewhere: -130 under `-2 Tc` at 8 pt is a narrower gap than the pull, so it joins in both arrays.
+#[test]
+fn primary_judges_a_gap_the_same_whatever_else_the_array_holds() {
+    let alone = primary_text("BT /F1 8 Tf -2 Tc 72 700 Td [(Tight) -130 (words)] TJ ET");
+    let beside_a_word_gap = primary_text("BT /F1 8 Tf -2 Tc 72 700 Td [(Tight) -130 (words) -600 (more)] TJ ET");
+
+    assert_eq!(alone, "Tightwords");
+    assert_eq!(beside_a_word_gap, "Tightwords more");
+}
