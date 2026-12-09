@@ -2133,9 +2133,33 @@ fn structured_misread_lines(
     rows.iter()
         .map(|row| {
             let found = candidates.get(&row.key)?;
+            // When the OCR text holds the key more often than the page's elements, a pass took lines
+            // of it out of the structure, and no line left can be told to stand for an unboxed row. ~keep
+            if row.bbox.is_none() && key_count(flat_keys, &row.key) > rows_on_page(doc, row, found).len() {
+                return None;
+            }
             unique_structured_misread(doc, row, found)
                 .or_else(|| occurrence_structured_misread(doc, row, found, flat_keys))
         })
+        .collect()
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn key_count(keys: &[String], key: &str) -> usize {
+    keys.iter().filter(|candidate| *candidate == key).count()
+}
+
+/// The lines of `candidates` on the row's page, when it names one. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn rows_on_page(
+    doc: &crate::types::internal::InternalDocument,
+    row: &MisreadOcrRow,
+    candidates: &[StructuredMisreadLine],
+) -> Vec<StructuredMisreadLine> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|&(index, _)| row.page.is_none_or(|page| doc.elements[index].page == Some(page)))
         .collect()
 }
 
@@ -2153,13 +2177,8 @@ fn occurrence_structured_misread(
     let line = row
         .line
         .filter(|&line| row.bbox.is_none() && flat_keys.get(line) == Some(&row.key))?;
-    let on_page: Vec<StructuredMisreadLine> = candidates
-        .iter()
-        .copied()
-        .filter(|&(index, _)| row.page.is_none_or(|page| doc.elements[index].page == Some(page)))
-        .collect();
-    let in_text = flat_keys.iter().filter(|key| **key == row.key).count();
-    if on_page.len() != in_text
+    let on_page = rows_on_page(doc, row, candidates);
+    if on_page.len() != key_count(flat_keys, &row.key)
         || !on_page
             .iter()
             .all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index]))
@@ -2170,23 +2189,26 @@ fn occurrence_structured_misread(
     on_page.get(rank).copied()
 }
 
-/// Whether an element or a table cell of `page` (of the row's page, when it names one) still
-/// holds a line with the row's key. ~keep
+/// How many lines with the row's key the elements and table cells of `page` (of the row's page,
+/// when it names one) still hold. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn document_holds_row(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &MisreadOcrRow) -> bool {
+fn document_row_count(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &MisreadOcrRow) -> usize {
     let on_page = |at: Option<u32>| page.or(row.page).is_none_or(|page| at == Some(page));
-    let in_elements = doc
+    let with_key = |text: &str| text.lines().filter(|line| line_key(line) == row.key).count();
+    let in_elements: usize = doc
         .elements
         .iter()
         .filter(|element| on_page(element.page))
-        .any(|element| element.text.lines().any(|line| line_key(line) == row.key));
+        .map(|element| with_key(&element.text))
+        .sum();
     in_elements
-        || doc
+        + doc
             .tables
             .iter()
             .filter(|table| on_page(Some(table.page_number)))
             .flat_map(|table| table.cells.iter().flatten())
-            .any(|cell| cell.lines().any(|line| line_key(line) == row.key))
+            .map(|cell| with_key(cell))
+            .sum::<usize>()
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -2347,14 +2369,31 @@ fn finish_layer_prepend_on_page(
         let mut pairs = Vec::new();
         let mut flat_counts = ahash::AHashMap::new();
         let mut structured_counts = ahash::AHashMap::new();
+        // The lines of each key that the OCR text holds and the elements and table cells no longer
+        // do were taken out of the structure after the decision read them as plain OCR text (the
+        // running-header pass of a run does this): nothing is left to protect, so as many unboxed
+        // rows of the key leave on their text line alone. A boxed row with no line at its box leaves
+        // only when no line of its key is left, as the line left can be another row. ~keep
+        let mut taken_out = KeyCounts(
+            first
+                .misread_ocr_rows
+                .iter()
+                .map(|row| {
+                    let left = document_row_count(doc, page, row);
+                    (row.key.clone(), key_count(&keys, &row.key).saturating_sub(left))
+                })
+                .collect(),
+        );
         for (row, position) in first.misread_ocr_rows.iter().zip(positions) {
             let Some(flat) = flat_misread_line(&keys, row) else {
                 continue;
             };
-            // A row that no element or table cell holds any more was taken out of the structure
-            // after the decision read it as plain OCR text (the running-header pass of a run does
-            // this): nothing is left to protect, so its text line alone certifies it. ~keep
-            if position.is_none() && document_holds_row(doc, page, row) {
+            if position.is_none()
+                && !match row.bbox {
+                    Some(_) => document_row_count(doc, page, row) == 0,
+                    None => taken_out.take(&row.key),
+                }
+            {
                 continue;
             }
             *flat_counts.entry(flat).or_insert(0) += 1;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write a three-page PDF in which every page is a scan with native text in its margins only.
 
-    python3 scan_only.py OUT.pdf [MARKED.pdf [REPEATED.pdf]]
+    python3 scan_only.py OUT.pdf [MARKED.pdf [REPEATED.pdf [REPEATED_SCANS.pdf]]]
 
 Each page shows one grey picture of prose over the whole page. The text layer of each page holds a running
 header framed by asterisks in the top margin, a line of words and the page number in the bottom margin.
@@ -13,6 +13,9 @@ OCR does not read it, and the page number.
 
 REPEATED.pdf is MARKED.pdf with the row `Page 7.` in place of `Total 500*`, once in the top margin and once
 in the bottom margin, each with a period 1 point high.
+
+REPEATED_SCANS.pdf has three scans and no native page, so the whole document goes to OCR in one read. The text
+layer of each page is that of REPEATED.pdf, and its picture holds a body row `Page 7` below the prose.
 """
 
 import os
@@ -37,13 +40,15 @@ def escape(text):
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def prose_ops():
+def prose_ops(body_row=None):
     lines, y = [], 700
     for _ in range(6):
         for line in PROSE:
             lines.append(f"BT /F1 11 Tf 72 {y} Td ({escape(line)}) Tj ET")
             y -= 16
         y -= 8
+    if body_row:
+        lines.append(f"BT /F1 11 Tf 72 200 Td ({escape(body_row)}) Tj ET")
     return "\n".join(lines)
 
 
@@ -123,9 +128,9 @@ def write_pdf(path, contents, image=None, native_pages=()):
         f.write(out)
 
 
-def render_prose(tmp):
+def render_prose(tmp, body_row=None):
     pdf = os.path.join(tmp, "prose.pdf")
-    write_pdf(pdf, [prose_ops()])
+    write_pdf(pdf, [prose_ops(body_row)])
     pdftoppm = shutil.which("pdftoppm")
     if pdftoppm is None:
         sys.exit("scan_only.py needs pdftoppm from Poppler")
@@ -145,6 +150,10 @@ def main():
         write_pdf(sys.argv[2], [prose_ops(), marked_ops(2), marked_ops(3)], image, native_pages={0})
     if len(sys.argv) > 3:
         write_pdf(sys.argv[3], [prose_ops(), repeated_ops(2), repeated_ops(3)], image, native_pages={0})
+    if len(sys.argv) > 4:
+        with tempfile.TemporaryDirectory() as tmp:
+            with_body = render_prose(tmp, "Page 7")
+        write_pdf(sys.argv[4], [repeated_ops(page) for page in (1, 2, 3)], with_body)
 
 
 if __name__ == "__main__":
