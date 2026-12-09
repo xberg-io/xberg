@@ -44,6 +44,25 @@ pub(crate) fn assemble_internal_document(
     document
 }
 
+/// Assemble one page of a document as a document of its own. The page is page 1 of the result, so
+/// its tables, which carry their number in the whole document, are numbered 1 to match. A table
+/// left under another number finds no page and its text is written beside the page text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn assemble_single_page_document(
+    paragraphs: Vec<PdfParagraph>,
+    page_tables: &[crate::types::Table],
+    images: Option<&[crate::types::ExtractedImage]>,
+) -> InternalDocument {
+    let tables: Vec<crate::types::Table> = page_tables
+        .iter()
+        .map(|table| crate::types::Table {
+            page_number: 1,
+            ..table.clone()
+        })
+        .collect();
+    assemble_internal_document(vec![paragraphs], &tables, images, &[], &Default::default())
+}
+
 /// [`assemble_internal_document`] with inline math written into native paragraph text.
 ///
 /// OCR text is excluded: recognition output is checked against the native ink it
@@ -6064,6 +6083,24 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(table_coverage_tokens(text), expected, "tokens of {text:?}");
         }
+    }
+
+    /// A table that carries the page number of the whole document finds no page in a one-page
+    /// assembly, so its text is written beside the paragraph that already holds it.
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[test]
+    fn should_number_the_tables_of_a_single_page_as_that_page() {
+        let mut table = cells_table(&[&["Site", "42", "north"]]);
+        table.page_number = 3;
+        let paragraph = || make_paragraph_in_box("Site 42 north", 760.0, 40.0, 560.0);
+
+        let tables = std::slice::from_ref(&table);
+        let unnumbered = assemble_internal_document(vec![vec![paragraph()]], tables, None, &[], &Default::default());
+        assert_eq!(page_element_labels(&unnumbered), ["Site 42 north", "<table>"]);
+
+        let document = assemble_single_page_document(vec![paragraph()], tables, None);
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+        assert_eq!(table.page_number, 3, "the caller's table keeps its number");
     }
 
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {
