@@ -353,6 +353,7 @@ fn isolated_folio_header_rendering_obeys_include_headers() {
                 table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
                 acceleration: None,
                 session_thread_budget: 0,
+                split_at_formula_regions: false,
             },
         )
         .expect("native structure extraction succeeds");
