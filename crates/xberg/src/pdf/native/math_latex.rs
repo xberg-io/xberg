@@ -13,7 +13,7 @@
 
 mod binding;
 mod evidence;
-mod glyphs;
+pub(crate) mod glyphs;
 mod layout;
 #[cfg(test)]
 mod refusal_tests;
@@ -34,12 +34,6 @@ use glyphs::{
 use layout::{group_tex, split_stray_rows};
 use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, publishable_tex};
 use xberg_native_pdf::layout::TextSpan;
-
-/// The Greek letter a LaTeX command names (`alpha` is `α`).
-#[cfg(feature = "formula-recognition")]
-pub(crate) fn greek_letter(command: &str) -> Option<char> {
-    ('\u{391}'..='\u{3f5}').find(|&c| glyphs::greek_command(c) == Some(command))
-}
 
 /// A glyph below this fraction of the formula's largest size is a script or limit.
 const SCRIPT_SIZE_RATIO: f32 = 0.85;

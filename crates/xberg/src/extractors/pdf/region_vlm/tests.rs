@@ -190,6 +190,22 @@ fn region_plan_selects_by_vlm_regions_over_vlm_fallback() {
     assert!(region_plan(&plan_config(None, VlmFallbackPolicy::Disabled, vlm)).is_none());
 }
 
+/// Disabling OCR, by `disable_ocr` or `ocr.enabled = false`, skips page OCR only: region reads
+/// configured with a VLM are still planned.
+#[test]
+fn region_plan_is_built_while_ocr_is_disabled() {
+    for regions in [Some(VlmRegionConfig::default()), None] {
+        let mut config = plan_config(regions, VlmFallbackPolicy::Always, Some(LlmConfig::default()));
+        config.disable_ocr = true;
+        assert!(region_plan(&config).is_some());
+        config.disable_ocr = false;
+        if let Some(ocr) = config.ocr.as_mut() {
+            ocr.enabled = false;
+        }
+        assert!(region_plan(&config).is_some());
+    }
+}
+
 /// A `vlm_regions` block that routes neither tables nor figures plans nothing, so no raster is made
 /// for it, whatever `vlm_fallback` says: `vlm_regions` replaces its selection.
 #[test]
@@ -917,13 +933,46 @@ fn should_shift_relationship_indices_when_splicing_before_referenced_elements() 
 fn text_layer_share_compares_letters_and_digits_not_latex_markup() {
     assert_eq!(text_layer_share(r"\frac{a}{b} + \alpha", "a b \u{3b1}"), Some(1.0));
     assert_eq!(text_layer_share(r"\frac{a}{b} + \alpha", "a b"), Some(2.0 / 3.0));
-    assert_eq!(text_layer_share(r"\alpha+\beta", "\u{3b1} + \u{3b2}"), Some(1.0));
     assert_eq!(text_layer_share(r"\begin{array}{cc} x \end{array}", "x"), Some(1.0));
+    assert_eq!(
+        text_layer_share(r"\begin{array}{@{}c@{}} x \end{array}", "x"),
+        Some(1.0)
+    );
     assert_eq!(text_layer_share(r"\begin{matrix}{x}\end{matrix}", "x"), Some(1.0));
     assert_eq!(text_layer_share("x = 2", "\u{1d465} 2"), Some(1.0));
     assert_eq!(text_layer_share("\u{3b1}\u{3b2}", "a b"), Some(0.0));
     assert_eq!(text_layer_share("a b c d", "a b c"), Some(0.75));
     assert_eq!(text_layer_share("x", "= + -"), None);
+}
+
+/// A Greek letter written as its command counts as the letter, a variant form as its plain one;
+/// an answer of symbol commands alone still carries nothing.
+#[cfg(feature = "formula-recognition")]
+#[test]
+fn text_layer_share_reads_a_greek_command_as_its_letter() {
+    assert_eq!(text_layer_share(r"\alpha+\beta", "\u{3b1} + \u{3b2}"), Some(1.0));
+    assert_eq!(text_layer_share(r"\Gamma(\epsilon)", "\u{393}(\u{3b5})"), Some(1.0));
+    assert_eq!(text_layer_share(r"\varphi", "\u{3d5}"), Some(1.0));
+    assert_eq!(text_layer_share(r"\kappa", "\u{3f0}"), Some(1.0));
+    assert_eq!(text_layer_share("\u{3ba}", "\u{3f0}"), Some(1.0));
+    assert_eq!(text_layer_share(r"\Phi", r"\phi"), Some(1.0));
+    assert_eq!(text_layer_share("\u{3a6}", "\u{3d5}"), Some(1.0));
+    assert_eq!(text_layer_share(r"\to \cdot", "a b"), Some(0.0));
+}
+
+/// A bold or italic Greek letter in the text layer reads as its plain letter, a symbol form as its
+/// plain one, and a dotless i as `i`.
+#[cfg(feature = "formula-recognition")]
+#[test]
+fn text_layer_share_reads_a_math_greek_letter_as_its_letter() {
+    assert_eq!(text_layer_share(r"\alpha", "\u{1d6fc}"), Some(1.0));
+    assert_eq!(text_layer_share(r"\Omega + \beta", "\u{1d6c0} + \u{1d6c3}"), Some(1.0));
+    assert_eq!(
+        text_layer_share(r"\epsilon \phi \phi", "\u{1d716} \u{1d719} \u{1d711}"),
+        Some(1.0)
+    );
+    assert_eq!(text_layer_share(r"\kappa", "\u{1d718}"), Some(1.0));
+    assert_eq!(text_layer_share("i", "\u{1d6a4}"), Some(1.0));
 }
 
 /// A formula request is capped at the formula token limit, or the configured one when lower.
