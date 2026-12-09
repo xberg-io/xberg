@@ -1675,6 +1675,7 @@ async fn run_ocr_with_layout_pages(
                 config.images.as_ref(),
                 layout_pages,
                 pdf_page_limit(config),
+                config.cancel_token.as_ref(),
             )
             .await
             {
