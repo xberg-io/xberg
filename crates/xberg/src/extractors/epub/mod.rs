@@ -12,6 +12,7 @@
 //! - `html-to-markdown-rs` (MIT) - for converting XHTML to Markdown/Djot when requested
 
 mod content;
+pub(crate) use content::expand_named_entities;
 mod metadata;
 mod parsing;
 

@@ -1048,7 +1048,8 @@ fn recover_mathml_formulas(
             Some(formulas) => formulas.into_iter().for_each(|latex| push_formula(latex, doc)),
             None => {
                 for m in MATH_TAG_RE.find_iter(html) {
-                    if let Ok(latex) = crate::extraction::mathml::convert_mathml_str_to_latex(m.as_str(), &mut budget) {
+                    let element = crate::extractors::epub::expand_named_entities(m.as_str());
+                    if let Ok(latex) = crate::extraction::mathml::convert_mathml_str_to_latex(&element, &mut budget) {
                         push_formula(latex, doc);
                     }
                 }

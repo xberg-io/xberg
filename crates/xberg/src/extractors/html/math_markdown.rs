@@ -11,8 +11,10 @@ use html_to_markdown_rs::{ConversionOptions, ProcessingWarning as ConversionWarn
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
-static DISPLAY_BLOCK_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r#"(?i)\s(?:display\s*=\s*["']?block|mode\s*=\s*["']?display)\b"#).unwrap()
+/// One attribute of a start tag. Matches run from the tag's start, so a quoted value is taken with
+/// its attribute and never read as attributes of its own.
+static ATTRIBUTE_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r#"([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?"#).unwrap()
 });
 
 struct Equation {
@@ -41,7 +43,8 @@ pub(crate) fn convert_html_to_markdown_with_latex_math(
     let mut budget = SecurityBudget::from_config(config);
     let mut equations = Vec::new();
     let masked = MATH_TAG_RE.replace_all(html, |caps: &regex::Captures| {
-        let latex = crate::extraction::mathml::convert_mathml_str_to_latex(&caps[0], &mut budget).unwrap_or_default();
+        let element = crate::extractors::epub::expand_named_entities(&caps[0]);
+        let latex = crate::extraction::mathml::convert_mathml_str_to_latex(&element, &mut budget).unwrap_or_default();
         let latex = latex.trim();
         if tex_is_blank(latex) {
             return caps[0].to_string();
@@ -49,7 +52,7 @@ pub(crate) fn convert_html_to_markdown_with_latex_math(
         let index = equations.len();
         equations.push(Equation {
             latex: latex.to_string(),
-            display: DISPLAY_BLOCK_RE.is_match(start_tag(&caps[0])),
+            display: is_display_math(start_tag(&caps[0])),
         });
         format!("{prefix}{index}X")
     });
@@ -103,6 +106,19 @@ fn start_tag(element: &str) -> &str {
         }
     }
     element
+}
+
+/// Whether a `<math>` start tag asks for display math, as `display="block"` or the older
+/// `mode="display"`.
+fn is_display_math(start_tag: &str) -> bool {
+    ATTRIBUTE_RE.captures_iter(start_tag).any(|caps| {
+        let value = (2..=4)
+            .find_map(|group| caps.get(group))
+            .map_or("", |m| m.as_str())
+            .trim();
+        (caps[1].eq_ignore_ascii_case("display") && value.eq_ignore_ascii_case("block"))
+            || (caps[1].eq_ignore_ascii_case("mode") && value.eq_ignore_ascii_case("display"))
+    })
 }
 
 /// Replace each placeholder with its equation. A literal `$` would pair with the new delimiters,
@@ -399,7 +415,60 @@ mod tests {
     fn test_display_is_read_from_the_start_tag() {
         let element = r#"<math alttext="x>0" display="block"><mi>x</mi></math>"#;
         assert_eq!(start_tag(element), r#"<math alttext="x>0" display="block""#);
-        assert!(DISPLAY_BLOCK_RE.is_match(start_tag(element)));
+        assert!(is_display_math(start_tag(element)));
+    }
+
+    fn latex_markdown(html: &str) -> LatexMarkdown {
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        convert_html_to_markdown_with_latex_math(html, &config, None)
+            .expect("conversion failed")
+            .expect("equations converted")
+    }
+
+    #[test]
+    fn test_display_text_inside_another_attribute_is_not_the_mode() {
+        let html = concat!(
+            r#"<p>a <math alttext=" display=block" display="inline"><mi>x</mi></math> b "#,
+            r#"<math title='mode=display'><mi>y</mi></math> c <math DISPLAY = 'Block'><mi>z</mi></math> d</p>"#,
+        );
+        let markdown = latex_markdown(html).markdown;
+        assert!(markdown.contains("a $x$ b $y$ c $$z$$ d"), "got: {markdown}");
+    }
+
+    /// A backtick written bare in an equation pairs with one opening a later code span, which then
+    /// ends early and leaves the rest of the code, here a tag, outside it.
+    #[test]
+    fn test_equation_backtick_cannot_end_a_code_span() {
+        let html = concat!(
+            r#"<p>See <math><semantics><mi>x</mi><annotation encoding="application/x-tex">a`b</annotation>"#,
+            r#"</semantics></math> then <code>&lt;img src=x onerror=alert(1)&gt;</code></p>"#,
+        );
+        let markdown = latex_markdown(html).markdown;
+        let events: Vec<Event> = Parser::new(&markdown).collect();
+        assert!(
+            events.contains(&Event::Code("<img src=x onerror=alert(1)>".into())),
+            "got: {markdown}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::InlineHtml(_) | Event::Html(_))),
+            "got: {markdown}"
+        );
+    }
+
+    #[test]
+    fn test_html_named_entities_convert() {
+        let LatexMarkdown { markdown, formulas, .. } =
+            latex_markdown("<p>Let <math><mi>&alpha;</mi><mo>&le;</mo><mn>1</mn></math> hold.</p>");
+        assert_eq!(formulas.len(), 1, "got: {markdown}");
+        assert!(
+            markdown.contains(&format!("Let ${}$ hold.", formulas[0])),
+            "got: {markdown}"
+        );
     }
 
     #[test]

@@ -610,7 +610,7 @@ pub(super) fn normalize_xhtml(xml: &str) -> String {
 /// whole chapter unparseable. Each known reference becomes its character before
 /// parsing. The five XML references stay as written, and unknown references are
 /// left in place so the parser reports them.
-pub(super) fn expand_named_entities(xhtml: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn expand_named_entities(xhtml: &str) -> std::borrow::Cow<'_, str> {
     if !xhtml.contains('&') {
         return std::borrow::Cow::Borrowed(xhtml);
     }
