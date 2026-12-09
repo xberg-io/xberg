@@ -731,4 +731,67 @@ fn annotation_in_a_run_of_hangul_vowels_keeps_its_width_unless_the_run_is_long()
     let long = format!("x{}e\u{301}", vowels(65));
     let run_end = 1 + 3 * 65;
     assert_eq!(remapped(&long, 4, 7), (format!("x{}\u{e9}", vowels(65)), 0, run_end));
+
+#[test]
+fn a_same_length_rewrite_is_not_taken_for_terminal_nfc() {
+    let mut result = ExtractedDocument {
+        content: "hxlf".into(),
+        formatted_content: Some("# half\n".into()),
+        internal_document: Some(document()),
+        ..Default::default()
+    };
+    discard_diverged_internal_document(&mut result, Some("half"));
+    assert!(result.internal_document.is_none());
+
+    discard_diverged_formatted_content(&mut result, Some(&("half".to_owned(), "# half\n".to_owned())));
+    assert!(result.formatted_content.is_none());
+}
+
+#[test]
+fn normalize_nfc_composes_a_description_attribute() {
+    let mut document = document();
+    document.elements[0]
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert("description".to_owned(), "Cafe\u{301}".to_owned());
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        internal_document: Some(document),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let attributes = result.internal_document.unwrap().elements[0]
+        .attributes
+        .clone()
+        .unwrap();
+    assert_eq!(attributes["description"], "Caf\u{e9}");
+}
+
+#[test]
+fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_name() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["half".to_owned()]],
+        markdown: "| half |".to_owned(),
+        columns: Some(vec!["ha\u{303}lf".to_owned()]),
+        ..Default::default()
+    };
+    let mut page = nfc_page("Caf\u{e9}", None);
+    page.tables.push(std::sync::Arc::new(table));
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        pages: Some(vec![page]),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let table = &result.pages.unwrap()[0].tables[0];
+    assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
+}
+
+#[test]
+fn annotation_starting_inside_a_character_keeps_its_range() {
+    assert_eq!(remapped("\u{e9}e\u{301}x", 1, 4), ("\u{e9}\u{e9}x".to_owned(), 1, 4));
 }

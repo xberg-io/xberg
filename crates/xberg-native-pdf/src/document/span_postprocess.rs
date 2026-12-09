@@ -1079,7 +1079,7 @@ impl PdfDocument {
     /// NFC `text`, carrying one advance per character through: a letter composed with its
     /// marks takes their advances, and each mark left combining keeps none of its own. With
     /// no advances, or text that only composes across letters, the advances come back empty.
-    fn nfc_with_widths(text: &str, widths: &[f32]) -> (String, Vec<f32>) {
+    pub(super) fn nfc_with_widths(text: &str, widths: &[f32]) -> (String, Vec<f32>) {
         use unicode_normalization::UnicodeNormalization;
         use unicode_normalization::char::canonical_combining_class;
 
@@ -1225,7 +1225,7 @@ impl PdfDocument {
             let advance = previous.char_widths.pop();
             let (composed, widths) =
                 Self::nfc_with_widths(&format!("{letter}{combining}"), &[advance.unwrap_or(0.0), 0.0]);
-            if advance.is_some() && widths.len() == composed.chars().count() {
+            if advance.is_some() {
                 previous.char_widths.extend(widths);
             } else {
                 previous.char_widths.extend(advance);
