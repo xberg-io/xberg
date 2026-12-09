@@ -331,7 +331,8 @@ pub struct LayoutDetectionConfig {
 
     /// Route native-page layout regions to `ocr.vlm_config` with its task prompts
     /// ([`VlmRegionConfig`]) in place of `ocr.vlm_fallback`'s region selection, which then sends
-    /// nothing, unclassified (`Other`) regions included. `None` keeps that selection.
+    /// nothing, unclassified (`Other`) regions included. `None` keeps that selection. Either way a
+    /// document's region requests go as one batch of `ocr.vlm_config.max_concurrency` (default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_regions: Option<VlmRegionConfig>,
 }

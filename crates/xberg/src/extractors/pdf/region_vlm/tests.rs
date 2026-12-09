@@ -360,6 +360,211 @@ fn otsl_cells_lose_line_breaks_but_keep_latex_commands_in_math() {
     assert_eq!(clean_otsl_cell(r"\(a\(b\)c\)"), r"$a\(b$c\)");
 }
 
+/// The first request answers last, so an answer filed by completion order would land in the wrong slot.
+#[tokio::test]
+async fn ask_vlm_many_returns_answers_in_input_order_with_a_failure_in_its_own_slot() {
+    use wiremock::matchers::{body_string_contains, method};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    let delayed = ResponseTemplate::new(200)
+        .set_body_json(chat_answer("one"))
+        .set_delay(std::time::Duration::from_millis(300));
+    for (prompt, response) in [
+        ("ask-one", delayed),
+        ("ask-two", ResponseTemplate::new(500)),
+        (
+            "ask-three",
+            ResponseTemplate::new(200).set_body_json(chat_answer("three")),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(body_string_contains(prompt))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+    }
+    let png = encode_region_png(0, &image::RgbImage::new(8, 8)).expect("a blank crop encodes");
+    let requests = ["ask-one", "ask-two", "ask-three"].map(|prompt| {
+        Ok(VlmRequest::region(
+            png.clone(),
+            (0, 0),
+            RegionKind::Figure,
+            Some(prompt.to_string()),
+        ))
+    });
+
+    let llm = table_region_llm_config(server.uri());
+
+    let answers: Vec<Option<String>> = ask_vlm_many(VlmBatchKind::Region, requests.into_iter(), &llm, 3)
+        .await
+        .into_iter()
+        .map(|(answer, _ms)| answer.ok())
+        .collect();
+
+    assert_eq!(answers, [Some("one".to_string()), None, Some("three".to_string())]);
+}
+
+/// Requests in flight now and the most seen in flight at once, with a wake for each change.
+type InFlight = std::sync::Arc<(std::sync::Mutex<(usize, usize)>, std::sync::Condvar)>;
+
+/// A chat endpoint that holds each request until `until` have been in flight at once (or `hold` passes).
+fn in_flight_probe(answer: &'static str, hold: std::time::Duration, until: usize) -> (String, InFlight) {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("the probe binds");
+    let url = format!("http://{}", listener.local_addr().expect("the probe has an address"));
+    let state: InFlight = std::sync::Arc::new(Default::default());
+    let shared = std::sync::Arc::clone(&state);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let state = std::sync::Arc::clone(&shared);
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(&stream);
+                let mut length = 0usize;
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let _ = reader.read_exact(&mut vec![0; length]);
+                let (lock, wake) = &*state;
+                let mut seen = lock.lock().expect("probe state");
+                seen.0 += 1;
+                seen.1 = seen.1.max(seen.0);
+                wake.notify_all();
+                let (mut seen, _) = wake
+                    .wait_timeout_while(seen, hold, |seen| seen.1 < until)
+                    .expect("probe state");
+                seen.0 -= 1;
+                drop(seen);
+                let reply = chat_answer(answer).to_string();
+                let _ = write!(
+                    &stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            });
+        }
+    });
+    (url, state)
+}
+
+/// A document's regions go as one batch of `max_concurrency` in flight, one when it is unset, so
+/// regions on different pages are in flight together.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn regions_on_different_pages_are_asked_together_up_to_max_concurrency() {
+    let detection = DetectionResult::new(
+        1_275,
+        1_650,
+        vec![LayoutDetection::new(
+            LayoutClass::Table,
+            0.9,
+            BBox::new(100.0, 400.0, 1_100.0, 1_000.0),
+        )],
+    );
+    let regions = VlmRegionConfig::default();
+    for (max_concurrency, hold, in_flight) in [(Some(2), 5_000, 2), (None, 200, 1)] {
+        let (url, state) = in_flight_probe("<fcel>a<fcel>b<nl>", std::time::Duration::from_millis(hold), 2);
+        let llm = LlmConfig {
+            max_concurrency,
+            ..table_region_llm_config(url)
+        };
+        let reads = extract_vlm_regions(
+            &[image::RgbImage::new(1_275, 1_650), image::RgbImage::new(1_275, 1_650)],
+            &[
+                vec![make_hint(LayoutHintClass::Table, 0.9)],
+                vec![make_hint(LayoutHintClass::Table, 0.9)],
+            ],
+            &[detection.clone(), detection.clone()],
+            &RegionPlan {
+                llm: &llm,
+                regions: Some(&regions),
+                budget: None,
+            },
+        )
+        .await;
+
+        assert_eq!(reads.results.len(), 2);
+        assert_eq!(state.0.lock().expect("probe state").1, in_flight, "{max_concurrency:?}");
+    }
+}
+
+/// Task prompts go at temperature 0 on the request alone, so they share the endpoint's one
+/// client and its `max_concurrency` cap with the requests at the configured temperature.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requests_at_both_temperatures_share_one_max_concurrency_cap() {
+    let (url, state) = in_flight_probe("answer", std::time::Duration::from_millis(500), 3);
+    let llm = LlmConfig {
+        temperature: Some(0.7),
+        max_concurrency: Some(2),
+        ..table_region_llm_config(url)
+    };
+    let png = encode_region_png(0, &image::RgbImage::new(8, 8)).expect("a blank crop encodes");
+    let requests = [
+        (RegionKind::DenseTable, Some(DEFAULT_TABLE_PROMPT)),
+        (RegionKind::Figure, None),
+        (RegionKind::DenseTable, Some(DEFAULT_TABLE_PROMPT)),
+        (RegionKind::Figure, None),
+    ]
+    .map(|(kind, prompt)| {
+        Ok(VlmRequest::region(
+            png.clone(),
+            (0, 0),
+            kind,
+            prompt.map(str::to_string),
+        ))
+    });
+
+    let answers = ask_vlm_many(VlmBatchKind::Region, requests.into_iter(), &llm, 4).await;
+
+    assert!(answers.iter().all(|(answer, _ms)| answer.is_ok()));
+    assert_eq!(state.0.lock().expect("probe state").1, 2);
+}
+
+/// The batch line's message, target and fields, as the CLI's log format writes them.
+#[tokio::test]
+async fn a_batch_logs_its_kind_and_request_count() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("answer")))
+        .mount(&server)
+        .await;
+    let png = encode_region_png(0, &image::RgbImage::new(8, 8)).expect("a blank crop encodes");
+    let requests = (0..3).map(|_| Ok(VlmRequest::region(png.clone(), (0, 0), RegionKind::Figure, None)));
+    // Without a global default, a callsite another thread reached first stays cached as never.
+    crate::pdf::render::install_pdf_render_diagnostics();
+    let log = tempfile::NamedTempFile::new().expect("a log file");
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("warn,xberg::region_vlm=info")
+        .with_writer(log.reopen().expect("the log reopens"))
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    ask_vlm_many(
+        VlmBatchKind::Region,
+        requests,
+        &table_region_llm_config(server.uri()),
+        2,
+    )
+    .await;
+    drop(guard);
+
+    let log = std::fs::read_to_string(log.path()).expect("the log reads");
+    assert!(
+        log.lines()
+            .any(|line| line.contains(" INFO xberg::region_vlm: VLM batch kind=\"region\" requests=3 concurrency=2 ")),
+        "{log}"
+    );
+}
+
 #[test]
 fn test_min_pixel_area_constant() {
     const { assert!(MIN_REGION_PIXEL_AREA > 0) };
