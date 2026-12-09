@@ -114,7 +114,13 @@ async fn evaluate_auto_gate(
     let mut script = ScriptProbe {
         native_script_pages: Vec::new(),
     };
-    union_flagged_pages(route, &mut decision, &mut script.native_script_pages);
+    union_flagged_pages(
+        route,
+        &mut decision,
+        &mut script.native_script_pages,
+        native_text,
+        &thresholds,
+    );
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates
@@ -198,6 +204,8 @@ fn union_flagged_pages(
     route: &mut OcrRouteInputs<'_>,
     decision: &mut ocr::OcrFallbackDecision,
     native_script: &mut Vec<u32>,
+    native_text: &str,
+    thresholds: &crate::core::config::OcrQualityThresholds,
 ) {
     let (pdf_metadata, boundaries) = (route.pdf_metadata, route.boundaries);
     let outlined = &mut *route.outlined_ocr_pages;
@@ -239,8 +247,32 @@ fn union_flagged_pages(
         pdf_metadata.pdf_specific.page_count,
     );
 
-    let misread: Vec<u32> = fabricated.iter().chain(implausible).copied().collect();
+    let mut misread: Vec<u32> = fabricated.iter().chain(implausible).copied().collect();
+    misread.extend(garbled_script_pages(native_script, native_text, boundaries, thresholds));
     apply_outlined_pages(outlined, decision, native_script, &misread, has_boundaries);
+}
+
+/// The pages of `native_script` whose text layer fails a garble check of the OCR gate, such as repeated
+/// tokens or fragmented words: those pages fail for more than their size. A layer with no readable
+/// text counts as garbled; a page with no page boundary is not listed. ~keep
+fn garbled_script_pages(
+    native_script: &[u32],
+    native_text: &str,
+    boundaries: Option<&[crate::types::PageBoundary]>,
+    thresholds: &crate::core::config::OcrQualityThresholds,
+) -> Vec<u32> {
+    native_script
+        .iter()
+        .copied()
+        .filter(|page| {
+            boundaries
+                .unwrap_or(&[])
+                .iter()
+                .find(|boundary| boundary.page_number == *page)
+                .and_then(|boundary| native_text.get(boundary.byte_start..boundary.byte_end))
+                .is_some_and(|layer| !ocr::native_layer_is_clean(layer, thresholds))
+        })
+        .collect()
 }
 
 /// Adds the outline detector's pages to the failing pages. The margin-only pages move into the failing
