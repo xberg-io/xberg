@@ -857,7 +857,7 @@ fn gate_decision(run_layout: bool) -> crate::pdf::layout_gate::PageGateDecision 
     crate::pdf::layout_gate::PageGateDecision {
         run_layout,
         reason: if run_layout {
-            crate::pdf::layout_gate::GateReason::MultiColumn
+            crate::pdf::layout_gate::GateReason::TableText
         } else {
             crate::pdf::layout_gate::GateReason::PlainText
         },
@@ -1038,7 +1038,7 @@ fn layout_gate_metadata_reports_one_indexed_skipped_pages_and_all_reasons() {
     assert_eq!(
         reasons,
         Some(vec![
-            "multi_column".to_string(),
+            "table_text".to_string(),
             "plain_text".to_string(),
             "plain_text".to_string()
         ])
