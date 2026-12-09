@@ -2292,7 +2292,7 @@ mod tests {
         assert_eq!(
             warning.message,
             "layout: 1 page(s) could not be prepared for layout analysis and were treated as empty: \
-             page 2 failed to render: Invalid PDF: Page index 1 not found by scanning"
+             page 2 failed to render: Invalid PDF: Page index 1 not found in tree"
         );
     }
 
