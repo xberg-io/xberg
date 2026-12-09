@@ -10904,3 +10904,20 @@ async fn overstated_page_tree_count_extracts_the_listed_pages_then_the_orphan() 
         }
     }
 }
+
+/// `formula_model` is ignored without the `formula-recognition` feature, so it must not cut native
+/// paragraphs at formula regions there either.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn formula_model_counts_only_where_formula_recognition_is_compiled_in() {
+    let config = ExtractionConfig {
+        layout: Some(crate::core::config::LayoutDetectionConfig {
+            formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    assert_eq!(formula_model_configured(&config), cfg!(feature = "formula-recognition"));
+    assert!(!formula_model_configured(&ExtractionConfig::default()));
+}

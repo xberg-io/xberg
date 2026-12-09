@@ -113,6 +113,7 @@ fn table_hint_document_with(
             table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
             acceleration: None,
             session_thread_budget: 0,
+            split_at_formula_regions: false,
         },
         loaders,
     )
@@ -413,6 +414,8 @@ fn built_table_count(tables: &[crate::types::Table], page: Vec<Vec<SegmentData>>
             acceleration: None,
             #[cfg(feature = "layout-detection")]
             session_thread_budget: 1,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
         },
         #[cfg(feature = "layout-detection")]
         NO_TABLE_MODELS,
@@ -747,6 +750,8 @@ fn extract_heading_test_document(
             acceleration: None,
             #[cfg(feature = "layout-detection")]
             session_thread_budget: 0,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
         },
     )
     .expect("document structure extraction must succeed")
@@ -784,6 +789,8 @@ fn ligature_space_document(pages: Vec<Vec<SegmentData>>, ocr_text: bool) -> crat
             acceleration: None,
             #[cfg(feature = "layout-detection")]
             session_thread_budget: 0,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
         },
     )
     .expect("document structure extraction must succeed")
@@ -1661,6 +1668,8 @@ pub(super) fn issue_3650_config(include_headers: bool, include_footers: bool) ->
         acceleration: None,
         #[cfg(feature = "layout-detection")]
         session_thread_budget: 0,
+        #[cfg(feature = "layout-detection")]
+        split_at_formula_regions: false,
     }
 }
 

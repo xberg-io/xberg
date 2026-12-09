@@ -4595,6 +4595,8 @@ pub(super) fn heuristically_restructured_ocr_pages_with_furniture_strip(
             acceleration: None,
             #[cfg(feature = "layout-detection")]
             session_thread_budget: 0,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
         },
     );
 
