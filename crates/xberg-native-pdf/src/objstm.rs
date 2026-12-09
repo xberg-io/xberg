@@ -206,7 +206,7 @@ pub(crate) fn parse_object_stream_with_decryption_outcome(
     let n = n as usize;
     let first = first as usize;
 
-    let decoded_data = stream_obj.decode_stream_data_with_decryption(decryption_fn, obj_num, gen_num)?;
+    let decoded_data = stream_obj.decode_object_stream_data(decryption_fn, obj_num, gen_num)?;
 
     if decoded_data.len() < first {
         return Err(Error::InvalidPdf(format!(
