@@ -281,7 +281,7 @@ fn test_expand_named_entities_replaces_html_references_and_keeps_xml_ones() {
 fn test_expand_named_entities_escapes_decoded_markup_characters() {
     let expanded = expand_named_entities("<mo>&nvlt;</mo><mo>&nvgt;</mo>");
     assert_eq!(expanded, "<mo>&lt;\u{20d2}</mo><mo>&gt;\u{20d2}</mo>");
-    roxmltree::Document::parse(&expanded).expect("expanded entities are well-formed XML");
+    roxmltree::Document::parse(&format!("<r>{expanded}</r>")).expect("expanded entities are well-formed XML");
 }
 
 #[test]
