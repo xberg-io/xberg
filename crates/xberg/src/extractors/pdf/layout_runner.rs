@@ -283,6 +283,7 @@ async fn run_layout_for_pdf_pages_async(
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 async fn run_layout_for_pdf_pages_async_with_pages(
     content: bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
@@ -687,6 +688,7 @@ impl ChunkedLayout {
 /// The budget bounds the detect phase only: each page still renders under the full
 /// `max_content_size` while the chunk's earlier rasters are live, as every render did before.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 fn detect_layout_pages(
     engine: &mut crate::layout::LayoutEngine,
     doc: &xberg_native_pdf::PdfDocument,
@@ -1160,6 +1162,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     content: bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
@@ -1440,6 +1443,7 @@ pub(super) fn ocr_layout_run_count() -> usize {
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_layout_for_ocr_with_pages(
     content: &[u8],
     layout_config: &LayoutDetectionConfig,
