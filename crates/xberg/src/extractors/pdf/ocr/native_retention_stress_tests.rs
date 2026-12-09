@@ -1599,6 +1599,51 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
     }
 }
 
+/// On a page outside the band rule, two equal native rows that the OCR text misreads the same way
+/// take their two equal unboxed OCR rows out of the structured page one for one; a third equal OCR
+/// row, with no native row to pair with, stays.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn two_equal_unboxed_misread_rows_leave_a_structured_page_one_for_one() {
+    use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
+    let misread = "total 12 cm\u{2019}";
+    for (copies, left) in [(2, 0), (3, 1)] {
+        let mut doc = InternalDocument::new("pdf");
+        for row in std::iter::repeat_n(misread, copies).chain(["alpha beta gamma"]) {
+            let mut element = InternalElement::text(ElementKind::Paragraph, row, 0);
+            element.page = Some(1);
+            doc.push_element(element);
+        }
+        let mut text = format!("{}\nalpha beta gamma", vec![misread; copies].join("\n"));
+        let first = layer_lines_to_put_first(
+            "total 12 cm3\ntotal 12 cm3",
+            &text,
+            true,
+            &crate::core::config::OcrQualityThresholds::default(),
+            None,
+            PlainOcrRows::of_page(Some(&doc), Some(1)),
+        )
+        .expect("the native rows go first");
+        assert_eq!(first.misread_ocr_rows.len(), 2, "each native row takes one misread row");
+        assert!(first.misread_ocr_rows.iter().all(|row| row.bbox.is_none()));
+        finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        let rows = |of: &str| of.lines().filter(|line| *line == misread).count();
+        assert_eq!(
+            text.lines().filter(|line| *line == "total 12 cm3").count(),
+            2,
+            "both native rows print: {text:?}"
+        );
+        assert_eq!(rows(&text), left, "{copies} OCR rows: {text:?}");
+        let in_doc: usize = doc.elements.iter().map(|element| rows(&element.text)).sum();
+        assert_eq!(
+            in_doc, left,
+            "{copies} OCR rows in the structured page: {:?}",
+            doc.elements
+        );
+        assert!(text.contains("alpha beta gamma"));
+    }
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[test]
 fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {

@@ -312,6 +312,33 @@ fn bandacc_each_paired_ocr_row_leaves_the_structured_page_one_for_one() {
     }
 }
 
+/// When the structured page holds a row more often than the OCR text, no structured line can be told
+/// to stand for a given OCR row: every OCR row stays, in the text and in the structured page.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandacc_a_structured_page_with_more_equal_rows_than_the_ocr_text_keeps_every_ocr_row() {
+    for (reads, lines) in [(1, 2), (2, 3)] {
+        let mut doc = structured(&vec!["Page 7"; lines], Kind::Paragraph);
+        let mut text = format!("{}\n{BODY}", vec!["Page 7"; reads].join("\n"));
+        let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain).expect("the native rows go first");
+        assert_eq!(
+            first.misread_ocr_rows.len(),
+            reads,
+            "each OCR row pairs with a native row"
+        );
+        super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        let in_doc = doc
+            .elements
+            .iter()
+            .filter(|element| element.text.trim() == "Page 7")
+            .count();
+        assert_eq!(lines_equal(&text, "Page 7."), 2, "both native rows print: {text:?}");
+        assert_eq!(lines_equal(&text, "Page 7"), reads, "{reads} OCR rows stay: {text:?}");
+        assert_eq!(in_doc, lines, "{lines} structured rows stay: {:?}", doc.elements);
+    }
+}
+
 /// Paired emphasis around a number in the native row is formatting, so a bold or italic number pairs
 /// with its plain OCR twin, and the twin leaves. A code span is no emphasis: its backtick stands
 /// before the digit, as `$` does in `$5`, and the OCR row stays.

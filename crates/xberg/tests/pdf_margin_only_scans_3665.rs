@@ -13,6 +13,7 @@ use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, PageConfig};
 const SCAN_ONLY: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
 const MARKED: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/marked.pdf");
 const REPEATED: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/repeated.pdf");
+const REPEATED_SCANS: &[u8] = include_bytes!("fixtures/pdf_margin_only_scans_3665/repeated-scans.pdf");
 const HEADER: &str = "************************* Running header of a sample page *************************";
 const FOOTER: [&str; 5] = ["kestrelquorum", "amberlynx", "harborfinch", "copperwren", "tidewater"];
 
@@ -134,5 +135,30 @@ async fn two_equal_band_rows_of_a_scan_take_their_two_equal_ocr_twins_through_ex
         );
         assert_eq!(rows("Page 7."), 2, "both native rows print whole: {:?}", page.content);
         assert_eq!(rows("Page 7"), 0, "both OCR twins leave: {:?}", page.content);
+    }
+}
+
+/// Two equal native band rows and a body row of the same words on every page of a document of scans.
+/// The structured page of the whole-document read keeps only the body row, while its OCR text holds all
+/// three: the two OCR twins leave and the body row stays.
+#[tokio::test]
+async fn a_document_of_scans_drops_the_twins_of_two_equal_band_rows_and_keeps_an_equal_body_row() {
+    let document = read(REPEATED_SCANS).await;
+    let pages = document.pages.as_deref().expect("page output requested");
+    assert_eq!(pages.len(), 3);
+    for page in pages {
+        let rows = |row: &str| page.content.lines().filter(|line| line.trim() == row).count();
+        assert!(
+            count(&words(&page.content), "committee") >= 1,
+            "the scan body is read: {:?}",
+            page.content
+        );
+        assert_eq!(rows("Page 7."), 2, "both native rows print whole: {:?}", page.content);
+        assert_eq!(
+            rows("Page 7"),
+            1,
+            "the body row stays, the twins leave: {:?}",
+            page.content
+        );
     }
 }
