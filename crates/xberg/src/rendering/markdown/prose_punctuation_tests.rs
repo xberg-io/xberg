@@ -310,7 +310,13 @@ fn bang_before_a_link_stays_escaped() {
 #[test]
 fn the_pass_is_linear() {
     let started = std::time::Instant::now();
-    for source in ["a>".repeat(100_000), "<".repeat(100_000), "a`".repeat(50_000)] {
+    let underscores_after_backslash = format!("a\\{}b", "_".repeat(100_000));
+    for source in [
+        "a>".repeat(100_000),
+        "<".repeat(100_000),
+        "a`".repeat(50_000),
+        underscores_after_backslash,
+    ] {
         render(&source, vec![], false);
     }
     assert!(
