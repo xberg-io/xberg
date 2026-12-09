@@ -67,7 +67,11 @@ bench-language-labels = ["lingua-language-detector==2.2.0; python_version >= '3.
 # onnxruntime 1.32.0 publishes CPython cp311-cp314 wheels and no sdist, so the groups that need it (this one,
 # bench-markitdown through magika, bench-rapidocr and bench-unstructured through unstructured-inference) are
 # empty on PyPy and on Python 3.15. Drop the `python_version < '3.15'` half of these markers once onnxruntime ships cp315 wheels. ~keep
-bench-mineru = ["mineru==4.2.3; python_version < '3.15' and platform_python_implementation == 'CPython'", "onnxruntime; python_version < '3.15' and platform_python_implementation == 'CPython'", "transformers>=5.10.0"]
+bench-mineru = [
+  "mineru==4.2.3; python_version < '3.15' and platform_python_implementation == 'CPython'",
+  "onnxruntime; python_version < '3.15' and platform_python_implementation == 'CPython'",
+  "transformers>=5.10.0",
+]
 # paddlepaddle==3.3.1 ships no manylinux aarch64 wheel for any CPython version (checked
 # against every cp39-cp313 build on PyPI), so it carries an explicit platform exclusion
 # below rather than leaving `tool.uv.environments` to reject the whole linux/aarch64 split
