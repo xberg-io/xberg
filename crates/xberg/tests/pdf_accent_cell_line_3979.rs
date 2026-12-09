@@ -51,6 +51,13 @@ fn text(font: &str, size: u32, x: u32, y: u32, text: &str) -> String {
 /// A heading, a paragraph and a three-item list over a ruled two-column table whose `Notes`
 /// cell wraps onto a second line drawn as `[(accent) kern (Ecole du nord)] TJ`.
 fn cell_line_pdf(accent: &str, kern: u32) -> Vec<u8> {
+    ruled_cell_pdf(&format!(
+        "BT /F1 10 Tf 1 0 0 1 184 576 Tm [({accent}) {kern} (Ecole du nord)] TJ ET"
+    ))
+}
+
+/// The same page with `second_line` drawn as the cell's wrapped line.
+fn ruled_cell_pdf(second_line: &str) -> Vec<u8> {
     let mut stream = text("F2", 18, 78, 746, "Depots")
         + &text("F1", 10, 78, 726, "A short opening paragraph.")
         + &text("F2", 14, 78, 708, "Items")
@@ -68,7 +75,7 @@ fn cell_line_pdf(accent: &str, kern: u32) -> Vec<u8> {
         + &text("F2", 10, 184, 624, "Notes")
         + &text("F1", 10, 84, 584, "North")
         + &text("F1", 10, 184, 588, "The bus stops in front of the"));
-    stream += &format!("BT /F1 10 Tf 1 0 0 1 184 576 Tm [({accent}) {kern} (Ecole du nord)] TJ ET");
+    stream += second_line;
     build(&stream)
 }
 
@@ -107,4 +114,20 @@ fn cell_line_without_an_accent_is_extracted_once() {
         "{content}"
     );
     assert_eq!(content.matches("cole du nord").count(), 1, "{content}");
+}
+
+/// `Fro` and then a diaeresis drawn back over its `o`, as `(Fro)(\250hlich)`: the cell
+/// composes it with the letter before it (`Fröhlich`), the body text keeps it apart.
+#[test]
+fn cell_line_with_an_accent_over_the_previous_letter_is_extracted_once() {
+    let content = content(&ruled_cell_pdf(
+        "BT /F1 10 Tf 1 0 0 1 184 576 Tm (Fro) Tj ET\n\
+         BT /F1 10 Tf 1 0 0 1 194.55 576 Tm [(\\250) -112 (hlich du nord)] TJ ET",
+    ));
+    assert!(
+        content.contains("| North | The bus stops in front of the Fr\u{f6}hlich du nord |"),
+        "{content}"
+    );
+    assert_eq!(content.matches("Fro").count(), 1, "{content}");
+    assert_eq!(content.matches("hlich du nord").count(), 1, "{content}");
 }

@@ -448,11 +448,11 @@ const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 /// and `document.rs`'s), each over different geometry/visibility; consolidating them behind
 /// one shared home is a reasonable follow-up but out of scope for this fix. ~keep
 ///
-/// Table cells are read from spans that compose a spacing accent drawn over its letter, while
-/// body text keeps it apart (`École` against `´Ecole`), so both are compared with the accent
-/// composed (#3979). ~keep
+/// Table cells are read from spans that compose a spacing accent drawn over a letter, while
+/// body text keeps it apart (`École` against `´Ecole`, `Fröhlich` against `Fro¨hlich`), so
+/// both are compared with their accents removed (#3979). ~keep
 fn table_coverage_tokens(text: &str) -> Vec<String> {
-    let text = &*xberg_native_pdf::text::compose_spacing_accents(text);
+    let text = &*xberg_native_pdf::text::without_accents(text);
     let mut tokens = Vec::new();
     let mut start = 0;
     let mut previous = None;

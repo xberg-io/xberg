@@ -21,29 +21,24 @@ pub fn spacing_accent_combining_mark(spacing: char) -> Option<char> {
     })
 }
 
-/// `text` with every spacing accent that directly precedes a letter composed into that
-/// letter, in NFC, as span extraction composes an accent drawn over its letter. This is a
-/// comparison form for text read with and without that composition, since it ignores where
-/// the accent was drawn; text with no such pair is returned as is.
-pub fn compose_spacing_accents(text: &str) -> Cow<'_, str> {
-    let mut chars = text.chars().peekable();
-    let mut unfolded = String::new();
-    let mut changed = false;
-    while let Some(glyph) = chars.next() {
-        match (spacing_accent_combining_mark(glyph), chars.peek()) {
-            (Some(mark), Some(&letter)) if letter.is_alphabetic() => {
-                unfolded.push(letter);
-                unfolded.push(mark);
-                chars.next();
-                changed = true;
-            }
-            _ => unfolded.push(glyph),
-        }
+/// `text` without its accents: decomposed (NFD), with every spacing accent and every
+/// combining mark dropped. Span extraction composes an accent drawn over a letter into the
+/// letter after it (`´Ecole` → `École`) or the letter before it (`Fro¨hlich` → `Fröhlich`),
+/// and other reads of the same glyphs keep it apart, so text read both ways is compared
+/// in this form. Text with no accent is returned as is.
+pub fn without_accents(text: &str) -> Cow<'_, str> {
+    use unicode_normalization::char::canonical_combining_class;
+
+    let is_accent =
+        |glyph: char| spacing_accent_combining_mark(glyph).is_some() || canonical_combining_class(glyph) != 0;
+    if text.is_ascii() && !text.chars().any(is_accent) {
+        return Cow::Borrowed(text);
     }
-    if changed {
-        Cow::Owned(unfolded.nfc().collect())
-    } else {
+    let stripped: String = text.nfd().filter(|&glyph| !is_accent(glyph)).collect();
+    if stripped == text {
         Cow::Borrowed(text)
+    } else {
+        Cow::Owned(stripped)
     }
 }
 
@@ -52,15 +47,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spacing_accent_before_a_letter_composes_into_it() {
-        assert_eq!(compose_spacing_accents("\u{b4}Ecole du nord"), "\u{c9}cole du nord");
-        assert_eq!(compose_spacing_accents("na\u{a8}ive `a"), "na\u{ef}ve \u{e0}");
+    fn accents_are_dropped_on_either_side_of_their_letter() {
+        assert_eq!(without_accents("\u{b4}Ecole du nord"), "Ecole du nord");
+        assert_eq!(without_accents("\u{c9}cole du nord"), "Ecole du nord");
+        assert_eq!(without_accents("Fro\u{a8}hlich"), "Frohlich");
+        assert_eq!(without_accents("Fr\u{f6}hlich"), "Frohlich");
+        assert_eq!(without_accents("x^2 ~half `a"), "x2 half a");
     }
 
     #[test]
-    fn text_without_an_accent_before_a_letter_is_borrowed() {
-        for text in ["\u{c9}cole", "x ^2 \u{b4}", "e\u{301}"] {
-            assert!(matches!(compose_spacing_accents(text), Cow::Borrowed(same) if same == text));
+    fn text_without_an_accent_is_borrowed() {
+        for text in ["Ecole", "\u{131}stanbul \u{6771}\u{4eac}", ""] {
+            assert!(matches!(without_accents(text), Cow::Borrowed(same) if same == text));
         }
     }
 }
