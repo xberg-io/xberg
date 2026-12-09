@@ -12,6 +12,10 @@ pub enum FormulaModel {
     /// RapidLaTeXOCR (MIT, pix2tex-derived): resizer + encoder + decoder ONNX,
     /// ~180 MB total, downloaded on demand.
     LatexOcr,
+    /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
+    /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. PDF only: the image
+    /// route keeps the region's OCR text.
+    Vlm,
 }
 
 impl std::str::FromStr for FormulaModel {
@@ -20,7 +24,8 @@ impl std::str::FromStr for FormulaModel {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().replace('-', "_").as_str() {
             "latex_ocr" | "latexocr" => Ok(Self::LatexOcr),
-            other => Err(format!("unknown formula model '{other}'; expected: latex_ocr")),
+            "vlm" => Ok(Self::Vlm),
+            other => Err(format!("unknown formula model '{other}'; expected: latex_ocr, vlm")),
         }
     }
 }
@@ -221,6 +226,7 @@ impl fmt::Display for LayoutDetectionModel {
 /// `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
 /// regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
 /// native table only when it carries the native words.
+/// `formula_prompt` applies under `formula_model: vlm`, which needs no `vlm_regions` of its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VlmRegionConfig {
@@ -235,6 +241,10 @@ pub struct VlmRegionConfig {
     /// answered in OTSL, which is turned into a Markdown table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table_prompt: Option<String>,
+    /// Prompt for formula crops under `formula_model: vlm`. Default `Formula Recognition:`
+    /// (PaddleOCR-VL's task prompt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_prompt: Option<String>,
 }
 
 impl Default for VlmRegionConfig {
@@ -243,6 +253,7 @@ impl Default for VlmRegionConfig {
             tables: true,
             figures: false,
             table_prompt: None,
+            formula_prompt: None,
         }
     }
 }
@@ -296,7 +307,11 @@ pub struct LayoutDetectionConfig {
     ///
     /// `None` (the default) keeps the plain OCR text of the region. Setting a
     /// model converts each formula region crop to LaTeX. Requires the
-    /// `formula-recognition` feature; without it the setting is ignored.
+    /// `formula-recognition` feature; without it the setting is ignored. With `vlm`, a
+    /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer less than
+    /// 60% of whose letters and digits the region's text layer holds is refused: the text layer is
+    /// kept, as a paragraph. To read formulas only, set `vlm_regions.tables` to `false` and leave
+    /// `figures` off, or table crops go to the VLM too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_model: Option<FormulaModel>,
 
@@ -371,8 +386,15 @@ impl LayoutDetectionConfig {
     ///
     /// PP-DocLayout-V3 needs the ORT-backed `layout-detection` feature; without it the
     /// layout runner is compiled out, so accepting the selection would silently skip layout.
+    /// `formula_model: vlm` needs `liter-llm` to reach a VLM.
     #[cfg(feature = "layout-types")]
     pub(crate) fn validate_backend(&self) -> Result<(), crate::XbergError> {
+        #[cfg(not(feature = "liter-llm"))]
+        if self.formula_model == Some(FormulaModel::Vlm) {
+            return Err(crate::XbergError::validation(
+                "layout.formula_model = vlm requires the `liter-llm` feature",
+            ));
+        }
         #[cfg(not(feature = "layout-detection"))]
         if self.model == LayoutDetectionModel::PpDocLayoutV3 {
             return Err(crate::XbergError::validation(
@@ -391,6 +413,28 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vlm_formula_model_and_formula_prompt_deserialize() {
+        let config: LayoutDetectionConfig =
+            serde_json::from_str(r#"{"formula_model": "vlm", "vlm_regions": {"formula_prompt": "LaTeX:"}}"#).unwrap();
+        assert_eq!(config.formula_model, Some(FormulaModel::Vlm));
+        assert_eq!(
+            config.vlm_regions.and_then(|regions| regions.formula_prompt).as_deref(),
+            Some("LaTeX:")
+        );
+        assert_eq!("vlm".parse::<FormulaModel>(), Ok(FormulaModel::Vlm));
+    }
+
+    #[cfg(all(feature = "layout-types", not(feature = "liter-llm")))]
+    #[test]
+    fn vlm_formula_model_needs_liter_llm() {
+        let config = LayoutDetectionConfig {
+            formula_model: Some(FormulaModel::Vlm),
+            ..Default::default()
+        };
+        assert!(config.validate_backend().is_err());
+    }
 
     #[test]
     fn test_default_config() {

@@ -570,3 +570,72 @@ fn untyped_tag_on_an_upright_page_box_with_no_width_follows_the_bottom_band() {
         kept_with_either_setting,
     );
 }
+
+/// One page whose body holds `RP`, a raised prime and `)` drawn as three runs. The prime font maps its
+/// code to U+2032 with a ToUnicode map, which is what makes the three runs a literal prime. When `tag` is
+/// set, the three runs sit in one marked-content block with that artifact tag.
+fn prime_page(tag: Option<&str>, right_x: f32) -> Vec<u8> {
+    let (open, close) = tag.map_or((String::new(), ""), |tag| {
+        (format!("/Artifact << {tag} >> BDC\n"), "EMC\n")
+    });
+    let step = right_x - 117.2;
+    let content = format!(
+        "BT /F1 10 Tf 1 0 0 1 72 600 Tm ({BODY}) Tj ET\n{open}BT /F1 12 Tf 1 0 0 1 100 500 Tm (RP) Tj \
+         /F2 8 Tf 17.2 4.5 Td <01> Tj /F1 12 Tf {step} -4.5 Td (\\)) Tj ET\n{close}"
+    );
+    let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Adobe-Identity-UCS def \
+                /CMapType 2 def 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <01> <2032> \
+                endbfchar endcmap CMapName currentdict /CMap defineresource pop end end\n";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [6 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 1 /LastChar 1 /Widths [250] \
+         /ToUnicode 5 0 R >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{cmap}endstream", cmap.len()),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 7 0 R \
+         /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+    ];
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let xref = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for offset in offsets {
+        out.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    out.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    out.into_bytes()
+}
+
+/// An untyped pagination tag in the body is body text, so a prime inside it is a prime between two
+/// operands like any other. The reading-order passes see the tag as extracted, and the prime capture
+/// sees the tag typed by its position.
+#[test]
+fn a_prime_inside_an_untyped_tag_in_the_body_stays_with_its_operands() {
+    let plain = extract(&prime_page(None, 119.7), OFF);
+    let apart = extract(&prime_page(None, 160.0), OFF);
+    assert!(plain.contains("RP"), "the page keeps its operand: {plain}");
+    assert_ne!(
+        plain, apart,
+        "control: a right operand that is not adjacent leaves no prime witness, and the page reads differently"
+    );
+    for mode in MODES {
+        let tagged = extract(&prime_page(Some(UNTYPED), 119.7), mode);
+        let plain = extract(&prime_page(None, 119.7), mode);
+        assert_eq!(
+            tagged, plain,
+            "headers={} footers={}: the tag must not change how the prime reads",
+            mode.0, mode.1
+        );
+    }
+}

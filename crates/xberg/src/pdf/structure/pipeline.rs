@@ -5715,6 +5715,56 @@ fn document_page_band_frames(
         .collect()
 }
 
+/// Mark each formula element whose text the native math rebuild wrote, while its sentinels still
+/// show it: under `formula_model: vlm`, a formula the VLM does not answer keeps such TeX, where
+/// one holding a text layer's glyphs turns back into a paragraph.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn mark_native_math_formulas(doc: &mut crate::types::internal::InternalDocument) {
+    use crate::types::internal::{ElementKind, NATIVE_MATH_FORMULA_ATTRIBUTE};
+    for element in &mut doc.elements {
+        if element.kind == ElementKind::Formula
+            && crate::pdf::native::math_latex::sentinels::contains_sentinel(&element.text)
+        {
+            element
+                .attributes
+                .get_or_insert_with(Default::default)
+                .insert(NATIVE_MATH_FORMULA_ATTRIBUTE.to_string(), String::new());
+        }
+    }
+}
+
+#[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
+mod native_math_formula_tests {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_MATH_FORMULA_ATTRIBUTE};
+
+    /// Only a formula whose text still carries the native math rebuild's sentinels is marked.
+    #[test]
+    fn only_a_formula_the_native_math_rebuild_wrote_is_marked() {
+        let rebuilt = format!("{DISPLAY_OPEN}x^{{2}}{DISPLAY_CLOSE}");
+        let mut doc = InternalDocument::default();
+        for (kind, text) in [
+            (ElementKind::Formula, rebuilt.as_str()),
+            (ElementKind::Formula, "x 2"),
+            (ElementKind::Paragraph, rebuilt.as_str()),
+        ] {
+            doc.elements.push(InternalElement::text(kind, text, 0));
+        }
+        super::mark_native_math_formulas(&mut doc);
+        let marked: Vec<bool> = doc
+            .elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attributes| attributes.contains_key(NATIVE_MATH_FORMULA_ATTRIBUTE))
+            })
+            .collect();
+        assert_eq!(marked, [true, false, false]);
+    }
+}
+
 fn build_document_structure_with_native(
     mut all_page_segments: Vec<Vec<SegmentData>>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
@@ -6568,6 +6618,8 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
     );
+    #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+    mark_native_math_formulas(&mut doc);
     crate::pdf::native::math_latex::sentinels::strip_document(&mut doc);
     #[cfg(feature = "formula-recognition")]
     for element in &mut doc.elements {
@@ -8195,7 +8247,9 @@ fn table_coverage(table: &crate::types::Table) -> Option<TableCoverage> {
 /// grid's own whitespace instead suppressed almost nothing and re-emitted whole tables
 /// as prose (GH#1616 again, from the other side).
 ///
-/// Segments with zero area or empty text are always kept. ~keep
+/// Segments with empty text are always kept. A run with no width has no area to overlap, so the table covers
+/// it when its position lies inside the table's box, and it is carried like any other run. A run with no
+/// width and no letter or digit is the exception: no cell spells it, so it is kept. ~keep
 fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCoverage]) -> Vec<SegmentData> {
     if tables.is_empty() {
         return segments;
@@ -8394,6 +8448,31 @@ fn segment_is_carried<'t>(seg: &SegmentData, tables: impl IntoIterator<Item = &'
     tables.into_iter().any(|table| covers_and_carries(seg, table))
 }
 
+/// The share of a segment's area inside `bb`. A run with no width has no area: its share is the share of its
+/// height inside the box when its position lies between the box's left and right edges. ~keep
+fn covered_fraction(seg: &SegmentData, bb: &crate::types::BoundingBox) -> f32 {
+    if seg.height <= 0.0 {
+        return 0.0;
+    }
+    let inter_bottom = seg.y.max(bb.y0 as f32);
+    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
+    // Negative when the run lies outside the box: the half-area threshold then rejects it. ~keep
+    let height_share = (inter_top - inter_bottom) / seg.height;
+    if seg.width == 0.0 {
+        return if (bb.x0 as f32..=bb.x1 as f32).contains(&seg.x) {
+            height_share
+        } else {
+            0.0
+        };
+    }
+    let inter_left = seg.x.max(bb.x0 as f32);
+    let inter_right = (seg.x + seg.width).min(bb.x1 as f32);
+    if seg.width < 0.0 || inter_left >= inter_right {
+        return 0.0;
+    }
+    (inter_right - inter_left) / seg.width * height_share
+}
+
 /// Whether a table covers at least half of a segment and carries its text.
 fn covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
     covers_and_carries_with(seg, table, |normalized| {
@@ -8403,20 +8482,7 @@ fn covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
 
 /// Whether a table's box covers at least half of a segment that prints text.
 fn covers(seg: &SegmentData, table: &TableCoverage) -> bool {
-    let seg_area = seg.width * seg.height;
-    if seg_area <= 0.0 || seg.text.trim().is_empty() {
-        return false;
-    }
-    let bb = &table.bbox;
-    let inter_left = seg.x.max(bb.x0 as f32);
-    let inter_right = (seg.x + seg.width).min(bb.x1 as f32);
-    let inter_bottom = seg.y.max(bb.y0 as f32);
-    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
-    if inter_left >= inter_right || inter_bottom >= inter_top {
-        return false;
-    }
-    let inter_area = (inter_right - inter_left) * (inter_top - inter_bottom);
-    inter_area / seg_area >= 0.5
+    !seg.text.trim().is_empty() && covered_fraction(seg, &table.bbox) >= 0.5
 }
 
 /// [`covers_and_carries`], with `row_holds` answering [`TableCoverage::carries_with`].
@@ -8454,6 +8520,11 @@ fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: 
             && ends_in_sentence_punctuation_only(&joined)
             && table.cell_spells_spaced_apart(&joined_runs);
         return incomplete_copy || carried || joined_carried;
+    }
+    // A run with no width and no letter or digit (a marker such as `*`) has no text a cell could carry:
+    // the grid cannot have printed it, so it is kept, as every run with no width was before. ~keep
+    if seg.width == 0.0 && normalize_for_table_coverage(seg_text).is_empty() {
+        return false;
     }
     table.carries_with(seg_text, row_holds)
 }
@@ -11718,6 +11789,9 @@ mod section_sign_label_tests;
 
 #[cfg(test)]
 mod running_margin_tests;
+
+#[cfg(test)]
+mod table_box_claim_tests;
 
 #[cfg(test)]
 mod matrix_fragment_tests {

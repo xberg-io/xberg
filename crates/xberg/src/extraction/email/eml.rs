@@ -280,9 +280,7 @@ pub(super) fn build_email_attachments(
                 (data, raw_message.len())
             }
             _ => {
-                let contents = recover_base64_contents(&attachment)
-                    .map(Cow::Owned)
-                    .unwrap_or_else(|| attachment.decoded());
+                let contents = decode_attachment_contents(&attachment);
                 let size = contents.len();
                 (Some(Bytes::from(contents.into_owned())), size)
             }
@@ -316,14 +314,34 @@ const LENIENT_BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPu
 /// the nested-message limit. Recovery reads the owning part's source buffer, before charset
 /// conversion, and stops at the first padding character as RFC 2045 requires. ~keep
 pub(super) fn recover_base64_contents(part: &mail_parser::MessagePart<'_>) -> Option<Vec<u8>> {
-    use base64::Engine as _;
-
-    let declares_base64 = part
-        .content_transfer_encoding()
-        .is_some_and(|encoding| encoding.trim().eq_ignore_ascii_case("base64"));
-    if !declares_base64 || part.decoded_checked().1.is_empty() {
+    if !declares_base64(part) || part.decoded_checked().1.is_empty() {
         return None;
     }
+    recover_base64_from_source(part)
+}
+
+fn declares_base64(part: &mail_parser::MessagePart<'_>) -> bool {
+    part.content_transfer_encoding()
+        .is_some_and(|encoding| encoding.trim().eq_ignore_ascii_case("base64"))
+}
+
+/// The attachment bytes: recovered from the source when the declared base64 is malformed,
+/// else the transfer-decoded body. Decodes a base64 body once, where calling
+/// [`recover_base64_contents`] and then `decoded()` decodes it twice.
+fn decode_attachment_contents<'m>(part: &mail_parser::MessagePart<'m>) -> Cow<'m, [u8]> {
+    if !declares_base64(part) {
+        return part.decoded();
+    }
+    let (decoded, problems) = part.decoded_checked();
+    if problems.is_empty() {
+        return decoded;
+    }
+    recover_base64_from_source(part).map(Cow::Owned).unwrap_or(decoded)
+}
+
+fn recover_base64_from_source(part: &mail_parser::MessagePart<'_>) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+
     let encoded = part.raw_body();
     if encoded.split(|&byte| byte == b'\n').any(has_space_between_symbols) {
         return Some(encoded.to_vec());

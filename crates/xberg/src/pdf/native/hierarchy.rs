@@ -1165,9 +1165,8 @@ fn extract_final_spans_from_page_with_primes(
             return Ok(Vec::new());
         }
     };
-    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
     if let Some(witnesses) = prime_witnesses {
-        let captured = script_evidence::capture_literal_primes(&page_text_data.spans);
+        let captured = capture_literal_primes_as_typed(doc, page_index, &page_text_data);
         if !captured.is_empty() && matches!(doc.doc.get_page_rotation(page_index), Ok(0)) {
             *witnesses = captured;
         }
@@ -1188,11 +1187,33 @@ fn extract_final_spans_from_page_with_primes(
         }
         xberg_native_pdf::document::reorder_ltr_key_value_rows(&mut page_text_data.spans);
     }
+    // ~keep The reading-order passes read the untyped tags as extracted: a retyped span joins the flow that the
+    // stream-column test judges, and its position can split a column that the stream order reads whole.
+    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
     // Formulas are rebuilt before script rejoining folds their scripts into base text. ~keep
     let spans = math
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
         .unwrap_or(page_text_data.spans);
     Ok(rejoin_inline_scripts_inner(spans, script_geometry))
+}
+
+/// ~keep A prime is a witness only on a span that no artifact tag covers. The reading-order passes read an untyped
+/// pagination tag as extracted, so the witnesses are captured on a copy typed by position: an untyped tag in the
+/// body is then body text, as it is when the retention filter reads it.
+fn capture_literal_primes_as_typed(
+    doc: &NativeDocument,
+    page_index: usize,
+    page_text_data: &xberg_native_pdf::layout::PageText,
+) -> Vec<script_evidence::LiteralPrimeWitness> {
+    use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
+
+    let untyped = Some(ArtifactType::Pagination(PaginationSubtype::Other));
+    if !page_text_data.spans.iter().any(|span| span.artifact_type == untyped) {
+        return script_evidence::capture_literal_primes(&page_text_data.spans);
+    }
+    let mut typed = page_text_data.clone();
+    resolve_untyped_pagination(doc, page_index, &mut typed);
+    script_evidence::capture_literal_primes(&typed.spans)
 }
 
 /// ~keep A pagination tag with no recognised subtype names no region, so its position decides. Inside the
@@ -1202,7 +1223,8 @@ fn extract_final_spans_from_page_with_primes(
 /// ordinary body text. A tag that no band can place, because the visible box has no height or the span
 /// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
 /// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
-/// axis, which is the horizontal axis of a page turned by 90 or 270 degrees.
+/// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
+/// passes, which see the tag as extracted.
 fn resolve_untyped_pagination(
     doc: &NativeDocument,
     page_index: usize,

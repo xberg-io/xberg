@@ -81,7 +81,7 @@ INTEGRATED
 
 [adiab] (32a)
 
-***P*** **oo**
+**_P_** **oo**
 
 *V* 2
 
@@ -99,7 +99,7 @@ On the basis of the above results, useful relations can be
 
 derived expressing various dimensionless ratios as functions of a single parameter. These relations are given below,
 
-*a* ***2*** *y* _ *at* **2**
+*a* **_2_** *y* _ *at* **2**
 
 grouped according to which of the various parameters 3"-- 1 &#95;" 2 3"-- 1 [adiab, perf] (32b) (M, *V/a,, V/a,,* or *V/V,&#95;)* is used as the independent variable.
 
@@ -119,7 +119,7 @@ grouped according to which of the various parameters 3"-- 1 &#95;" 2 3"-- 1 [adi
 
 *T //1+3"--1* \\-t
 
-***/***
+**_/_**
 
 *M2\\-I* [adiab, perf] (43)
 
@@ -135,7 +135,7 @@ The three reference speeds *at, a,,* and *V,,* are related by
 
 .P={I+ 3"-1 *M* &#95;) &#95;'-_ */ M_\\-i "* (44) *p,* \\
 
-***2***
+**_2_**
 
 =[k 1"4----if) *a,']'* 3"+1"
 
@@ -145,7 +145,7 @@ The three reference speeds *at, a,,* and *V,,* are related by
 
 (V_\\ * &#95;+1 [isen, perf] (45) *fl£-={* l "4-3"--1M ') "-'=(1-4-&#95;-) '
 
-***p,***
+**_p,_**
 
 \\ 2 -&#95;-,} = _ [adiab, pert] (33)
 

@@ -750,7 +750,9 @@ impl HtmlExtractor {
                 // A standalone `<math>` is already recovered from the source by
                 // `recover_mathml_formulas`, which appends one `Formula` element per equation with
                 // the LaTeX it converts, so pushing this node too would report the formula twice. ~keep
+                // `NodeContent` is `#[non_exhaustive]`; a variant added later has no structure to emit. ~keep
                 HC::RawBlock { .. } | HC::MetadataBlock { .. } | HC::Formula { .. } => {}
+                _ => {}
             }
         }
 
@@ -1632,6 +1634,19 @@ impl InternalDocumentExtractor for HtmlExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
+        #[cfg(feature = "tokio-runtime")]
+        if crate::core::batch_mode::is_batch_mode() {
+            let content_owned = content.to_vec();
+            let mime_owned = mime_type.to_string();
+            let config_owned = config.clone();
+            let span = tracing::Span::current();
+            return tokio::task::spawn_blocking(move || {
+                let _guard = span.entered();
+                HtmlExtractor::new().extract_sync(&content_owned, &mime_owned, &config_owned)
+            })
+            .await
+            .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
+        }
         self.extract_sync(content, mime_type, config)
     }
 
@@ -1660,6 +1675,21 @@ impl InternalDocumentExtractor for HtmlExtractor {
 mod tests {
     use super::*;
     use crate::extractors::security::SecurityError;
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn batch_mode_extraction_matches_inline_extraction() {
+        let html = b"<html><body><h1>Title</h1><p>Body <b>text</b></p></body></html>";
+        let extractor = HtmlExtractor::new();
+        let config = ExtractionConfig::default();
+        let inline = extractor.extract_content(html, "text/html", &config).await.unwrap();
+        let batch = crate::core::batch_mode::with_batch_mode(extractor.extract_content(html, "text/html", &config))
+            .await
+            .unwrap();
+        assert!(!inline.elements.is_empty());
+        let texts = |doc: &InternalDocument| doc.elements.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&inline), texts(&batch));
+    }
 
     #[test]
     fn redaction_heading_source_requires_matching_identity_and_exact_markup() {

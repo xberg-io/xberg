@@ -590,9 +590,16 @@ const VERTICAL_COLUMN_MIN_OVERLAP_RATIO: f32 = 0.5;
 /// what tells the resulting grid apart from a fabricated one.
 const TABLE_COLUMN_ALIGNMENT_THRESHOLD_PX: u32 = 20;
 
+/// The page a worker recognizes: pixels already decoded for orientation detection, or the encoded
+/// source still to decode.
+enum PageInput {
+    Decoded(image::RgbImage),
+    Encoded(Vec<u8>),
+}
+
 #[derive(Debug)]
 struct RotationOutcome {
-    rotated_bytes: Option<Vec<u8>>,
+    rotated: bool,
     processed_width: u32,
     processed_height: u32,
     orientation: Option<crate::doc_orientation::OrientationResult>,
@@ -681,7 +688,7 @@ struct PaddlePageOcr {
 impl RotationOutcome {
     fn unrotated(width: u32, height: u32) -> Self {
         Self {
-            rotated_bytes: None,
+            rotated: false,
             processed_width: width,
             processed_height: height,
             orientation: None,
@@ -689,52 +696,37 @@ impl RotationOutcome {
     }
 
     fn auto_rotated(&self) -> bool {
-        self.rotated_bytes.is_some()
+        self.rotated
     }
 }
 
+/// Corrects `image` for the detected orientation and returns it with the outcome, so the caller
+/// recognizes the pixels it already holds instead of encoding and decoding them again.
 fn rotate_for_detected_orientation(
-    image: &image::RgbImage,
+    image: image::RgbImage,
     orientation: crate::doc_orientation::OrientationResult,
-) -> Result<RotationOutcome> {
-    if orientation.degrees == 0 || orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
-        return Ok(RotationOutcome {
-            rotated_bytes: None,
-            processed_width: image.width(),
-            processed_height: image.height(),
-            orientation: Some(orientation),
-        });
-    }
-
-    let rotated = match orientation.degrees {
-        90 => image::imageops::rotate270(image),
-        180 => image::imageops::rotate180(image),
-        270 => image::imageops::rotate90(image),
-        _ => {
-            return Ok(RotationOutcome {
-                rotated_bytes: None,
-                processed_width: image.width(),
-                processed_height: image.height(),
-                orientation: Some(orientation),
-            });
+) -> (RotationOutcome, image::RgbImage) {
+    let rotated = if orientation.confidence < crate::doc_orientation::MIN_CONFIDENCE {
+        None
+    } else {
+        match orientation.degrees {
+            90 => Some(image::imageops::rotate270(&image)),
+            180 => Some(image::imageops::rotate180(&image)),
+            270 => Some(image::imageops::rotate90(&image)),
+            _ => None,
         }
     };
-    let processed_width = rotated.width();
-    let processed_height = rotated.height();
-    let mut encoded = std::io::Cursor::new(Vec::new());
-    rotated
-        .write_to(&mut encoded, image::ImageFormat::Png)
-        .map_err(|error| crate::XbergError::Ocr {
-            message: format!("Failed to encode rotated PaddleOCR image: {error}"),
-            source: None,
-        })?;
-
-    Ok(RotationOutcome {
-        rotated_bytes: Some(encoded.into_inner()),
-        processed_width,
-        processed_height,
-        orientation: Some(orientation),
-    })
+    let rotated_page = rotated.is_some();
+    let page = rotated.unwrap_or(image);
+    (
+        RotationOutcome {
+            rotated: rotated_page,
+            processed_width: page.width(),
+            processed_height: page.height(),
+            orientation: Some(orientation),
+        },
+        page,
+    )
 }
 
 fn image_metadata(outcome: &RotationOutcome) -> AHashMap<Cow<'static, str>, serde_json::Value> {
@@ -1335,7 +1327,7 @@ impl PaddleOcrBackend {
         image: image::RgbImage,
         context: Arc<PaddleModelContext>,
         acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
-    ) -> Result<RotationOutcome> {
+    ) -> Result<(RotationOutcome, image::RgbImage)> {
         run_orientation_blocking(move || {
             let detector_cell = context
                 .doc_ori_detectors
@@ -1364,14 +1356,14 @@ impl PaddleOcrBackend {
                 confidence = orientation.confidence,
                 "Document orientation detected for PaddleOCR"
             );
-            rotate_for_detected_orientation(&image, orientation)
+            Ok(rotate_for_detected_orientation(image, orientation))
         })
         .await
     }
 
     /// Perform OCR on image bytes using the appropriate script family engine.
     async fn do_ocr(
-        image_bytes: &[u8],
+        page: PageInput,
         language: &str,
         execution: PaddleOcrExecution,
         page_rotation_degrees: u32,
@@ -1387,12 +1379,11 @@ impl PaddleOcrBackend {
         let engine =
             Self::get_or_init_engine_for_family(context, family, Arc::clone(&config), acceleration.as_ref()).await?;
 
-        let image_bytes_owned = image_bytes.to_vec();
         let security_limits = security_limits.clone();
 
         let worker = crate::core::extractor::cacheability::blocking(move || {
             catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::perform_ocr(&image_bytes_owned, &engine, &config, &security_limits, ruled_repairs)
+                Self::perform_ocr(page, &engine, &config, &security_limits, ruled_repairs)
             }))
             .map_err(|_| crate::XbergError::Plugin {
                 message: "PaddleOCR inference panicked (ONNX Runtime error)".to_string(),
@@ -1680,18 +1671,23 @@ impl PaddleOcrBackend {
     /// see `paddle_inference_thread_count` above for why that is handled by widening the
     /// session's own intra-op thread budget instead.
     fn perform_ocr(
-        image_bytes: &[u8],
+        page: PageInput,
         ocr_engine: &Arc<PaddleOcrEngine>,
         config: &PaddleOcrConfig,
         security_limits: &crate::extractors::security::SecurityLimits,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddleRasterOcr> {
-        let img = crate::extraction::image::load_image_for_ocr(image_bytes, security_limits)
-            .map_err(|e| crate::XbergError::Ocr {
-                message: e.to_string(),
-                source: None,
-            })?
-            .to_rgb8();
+        let img = match page {
+            PageInput::Decoded(img) => img,
+            PageInput::Encoded(image_bytes) => {
+                crate::extraction::image::load_image_for_ocr(&image_bytes, security_limits)
+                    .map_err(|e| crate::XbergError::Ocr {
+                        message: e.to_string(),
+                        source: None,
+                    })?
+                    .into_rgb8()
+            }
+        };
         let processed_width = img.width();
         let processed_height = img.height();
 
@@ -1749,10 +1745,10 @@ impl PaddleOcrBackend {
         // or contributes text — the population the confidence-gate measurement on
         // `process_image` (#675) explicitly could not see, since the surviving detections' mean
         // cannot see what never survived. No page number or path reaches this function
-        // (`perform_ocr` takes only `image_bytes`, `ocr_engine`, `config`), so pages are
-        // identified by a content hash of the exact bytes OCR'd here; compute the same hash
+        // (`perform_ocr` takes only the page, `ocr_engine`, `config`), so pages are
+        // identified by a content hash of the exact pixels OCR'd here; compute the same hash
         // offline over a known page image to line these numbers up against it.
-        let page_hash = blake3::hash(image_bytes).to_hex()[..16].to_string();
+        let page_hash = blake3::hash(img.as_raw()).to_hex()[..16].to_string();
         tracing::debug!(
             target: "xberg::paddle::confidence",
             page_hash,
@@ -2110,34 +2106,28 @@ impl OcrBackend for PaddleOcrBackend {
         let (paddle_lang, mut processing_warnings) = super::select_paddle_language(&languages);
 
         let mut rotation_outcome = None;
-        let ocr_image_bytes: Cow<'_, [u8]> = if config.auto_rotate == Some(true) {
+        let mut page = None;
+        if config.auto_rotate == Some(true) {
             let decoded_image = crate::extraction::image::load_image_for_ocr(image_bytes, &security_limits)
                 .map_err(|error| crate::XbergError::Ocr {
                     message: format!("Failed to decode PaddleOCR image for orientation detection: {error}"),
                     source: None,
                 })?
-                .to_rgb8();
+                .into_rgb8();
             let decoded_width = decoded_image.width();
             let decoded_height = decoded_image.height();
             match Self::detect_and_rotate(decoded_image, Arc::clone(&model_context), effective_accel.clone()).await {
-                Ok(outcome) => {
+                Ok((outcome, corrected)) => {
                     rotation_outcome = Some(outcome);
+                    page = Some(PageInput::Decoded(corrected));
                 }
                 Err(e) => {
                     tracing::warn!("Doc orientation detection failed, proceeding without rotation: {e}");
                     rotation_outcome = Some(RotationOutcome::unrotated(decoded_width, decoded_height));
                 }
             }
-            match rotation_outcome
-                .as_ref()
-                .and_then(|outcome| outcome.rotated_bytes.as_deref())
-            {
-                Some(rotated) => Cow::Borrowed(rotated),
-                None => Cow::Borrowed(image_bytes),
-            }
-        } else {
-            Cow::Borrowed(image_bytes)
-        };
+        }
+        let page = page.unwrap_or_else(|| PageInput::Encoded(image_bytes.to_vec()));
 
         let page_rotation_degrees = Self::page_rotation_degrees_from_backend_options(config);
         // `rotation_outcome` is only `Some` while `config.auto_rotate` is true (populated
@@ -2167,7 +2157,7 @@ impl OcrBackend for PaddleOcrBackend {
             processed_height,
             row_recovery,
         } = Self::do_ocr(
-            &ocr_image_bytes,
+            page,
             paddle_lang,
             PaddleOcrExecution {
                 context: model_context,
@@ -3959,16 +3949,16 @@ mod tests {
     #[test]
     fn test_unrotated_image_metadata_uses_original_dimensions() {
         let image = image::RgbImage::new(3, 2);
-        let outcome = rotate_for_detected_orientation(
-            &image,
+        let (outcome, page) = rotate_for_detected_orientation(
+            image.clone(),
             crate::doc_orientation::OrientationResult {
                 degrees: 0,
                 confidence: 1.0,
             },
-        )
-        .expect("zero-degree orientation should not require a model or fail");
+        );
 
-        assert!(outcome.rotated_bytes.is_none());
+        assert!(!outcome.rotated);
+        assert_eq!(page, image);
         assert_eq!((outcome.processed_width, outcome.processed_height), (3, 2));
 
         let metadata = image_metadata(&outcome);
@@ -3993,19 +3983,16 @@ mod tests {
         let marker = image::Rgb([17, 31, 47]);
         image.put_pixel(0, 0, marker);
 
-        let outcome = rotate_for_detected_orientation(
-            &image,
+        let (outcome, rotated) = rotate_for_detected_orientation(
+            image,
             crate::doc_orientation::OrientationResult {
                 degrees: 90,
                 confidence: 1.0,
             },
-        )
-        .expect("in-memory rotation should succeed");
+        );
 
+        assert!(outcome.rotated);
         assert_eq!((outcome.processed_width, outcome.processed_height), (2, 3));
-        let rotated = image::load_from_memory(outcome.rotated_bytes.as_deref().expect("rotation should produce bytes"))
-            .expect("rotated PNG should decode")
-            .to_rgb8();
         assert_eq!(rotated.dimensions(), (2, 3));
         assert_eq!(*rotated.get_pixel(0, 2), marker);
 
