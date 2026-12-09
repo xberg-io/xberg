@@ -99,6 +99,81 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
     }
 }
 
+/// Write the first underscore run of a paragraph line as `&#95;` when the line holds only underscores beside what a
+/// list or block quote marker could take: CommonMark reads such a line back as a thematic break and drops its text.
+/// A blank beside other text (`Name: ____`) stays literal. Run after the arXiv stamp is cut, which can leave such a line.
+pub(crate) fn keep_underscore_lines_as_text<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
+    let paragraphs: Vec<_> = root
+        .descendants()
+        .filter(|node| matches!(node.data.borrow().value, NodeValue::Paragraph))
+        .collect();
+    for paragraph in paragraphs {
+        let children: Vec<_> = paragraph.children().collect();
+        let lines =
+            children.split(|node| matches!(node.data.borrow().value, NodeValue::LineBreak | NodeValue::SoftBreak));
+        for line in lines {
+            if reads_as_underscore_rule(line) {
+                escape_first_underscore_run(arena, line);
+            }
+        }
+    }
+}
+
+fn reads_as_underscore_rule(line: &[&AstNode<'_>]) -> bool {
+    let mut text = String::new();
+    for node in line {
+        match &node.data.borrow().value {
+            NodeValue::Text(part) => text.push_str(part),
+            _ => return false,
+        }
+    }
+    let rest = without_container_markers(&text);
+    rest.chars().all(|ch| matches!(ch, '_' | ' ' | '\t')) && rest.matches('_').count() >= 3
+}
+
+/// `line` past the list item (`*`, `+`, `-`, `1.`, `1)`) and block quote markers it opens with, each followed by a
+/// space or tab, as CommonMark would read them before a thematic break.
+fn without_container_markers(mut line: &str) -> &str {
+    loop {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+        let marker = match trimmed.as_bytes().first() {
+            Some(b'*' | b'+' | b'-' | b'>') => 1,
+            _ if (1..=9).contains(&digits) && matches!(trimmed.as_bytes().get(digits), Some(b'.' | b')')) => digits + 1,
+            _ => return line,
+        };
+        match trimmed[marker..].strip_prefix([' ', '\t']) {
+            Some(after) => line = after,
+            None => return line,
+        }
+    }
+}
+
+fn escape_first_underscore_run<'a>(arena: &'a comrak::Arena<'a>, line: &[&'a AstNode<'a>]) {
+    for node in line {
+        let text = match &node.data.borrow().value {
+            NodeValue::Text(text) => text.to_string(),
+            _ => continue,
+        };
+        let Some(start) = text.find('_') else {
+            continue;
+        };
+        let end = text.len() - text[start..].trim_start_matches('_').len();
+        if start > 0 {
+            node.insert_before(mk(arena, NodeValue::Text(Cow::Owned(text[..start].to_string()))));
+        }
+        for _ in start..end {
+            node.insert_before(mk(arena, NodeValue::Raw("&#95;".to_string())));
+        }
+        if end < text.len() {
+            node.data.borrow_mut().value = NodeValue::Text(Cow::Owned(text[end..].to_string()));
+        } else {
+            node.detach();
+        }
+        return;
+    }
+}
+
 /// Collapse multiple consecutive spaces into a single space.
 fn normalize_text(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
@@ -2157,6 +2232,50 @@ mod tests {
         // comrak escapes a `_` it leaves in a text node (`P\_`); `finish_markdown` unescapes it,
         // while the opening underscore we wrote as a reference stays one.
         assert_eq!(output.trim(), "uau2--&#95;a,2=P2--P\\_ and full\\_join and &#95;x\\_");
+    }
+
+    /// A line of only underscores, alone, after list markers, after a hard line break or once the arXiv stamp
+    /// after it is cut, keeps its text instead of reading back as a thematic break; a blank beside words stays literal.
+    #[test]
+    fn a_line_of_only_underscores_is_not_written_as_a_thematic_break() {
+        for (text, hard_line_breaks, expected) in [
+            ("___", false, "&#95;&#95;&#95;"),
+            (" _ _ _ ", false, "&#95; _ _"),
+            ("* ___", false, "* &#95;&#95;&#95;"),
+            (
+                "* ___ arXiv:2312.13591v2 [hep-ph] 6 Dec 2023",
+                false,
+                "* &#95;&#95;&#95;",
+            ),
+            ("Signature\n____", true, "Signature\\\n&#95;&#95;&#95;&#95;"),
+            ("Name: ____", false, "Name: ____"),
+            ("____ EUR", false, "____ EUR"),
+            ("___ 10", false, "___ 10"),
+            ("_\u{a0}_\u{a0}_", false, "_\u{a0}_\u{a0}_"),
+            // Escaped by `append_text`, where a run can open emphasis; never read as a thematic break.
+            ("___-__-____", false, "&#95;&#95;&#95;-&#95;&#95;-____"),
+            ("_1_2_3_", false, "&#95;1_2_3_"),
+        ] {
+            let mut builder = InternalDocumentBuilder::new("pdf");
+            let index = builder.push_paragraph(text, vec![], None, None);
+            if hard_line_breaks {
+                let attributes = [(HARD_LINE_BREAKS_ATTRIBUTE.to_string(), String::new())];
+                builder.set_attributes(index, attributes.into_iter().collect());
+            }
+            let markdown = crate::rendering::render_markdown(&builder.build());
+            assert_eq!(markdown.trim_end(), expected, "{text:?}");
+        }
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_list(false);
+        builder.push_list_item("___", false, vec![], None, None);
+        let index = builder.push_list_item("foo\n___", false, vec![], None, None);
+        let attributes = [(HARD_LINE_BREAKS_ATTRIBUTE.to_string(), String::new())];
+        builder.set_attributes(index, attributes.into_iter().collect());
+        builder.end_list();
+        assert_eq!(
+            crate::rendering::render_markdown(&builder.build()),
+            "- &#95;&#95;&#95;\n- foo\\\n  &#95;&#95;&#95;\n"
+        );
     }
 
     /// Helper: build AST from doc and render to CommonMark string.

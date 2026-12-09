@@ -10,7 +10,7 @@ use crate::types::internal::InternalDocument;
 
 use super::arxiv_stamp::trailing_stamp_start;
 use super::common::{annotation_display_text, annotation_type_label};
-use super::comrak_bridge::{build_comrak_ast, keep_code_literal};
+use super::comrak_bridge::{build_comrak_ast, keep_code_literal, keep_underscore_lines_as_text};
 
 /// Single-pass replacement of multiple two-char escape sequences of the form `\X`
 /// where X is one of `_`, `[`, `]`, `(`, `)`.
@@ -129,6 +129,7 @@ pub(crate) fn render_markdown_observed(
     if !doc.include_watermarks {
         strip_arxiv_watermark_noise(root);
     }
+    keep_underscore_lines_as_text(root, &arena);
     keep_code_literal(root, &arena);
     let mut nodes = tag_budget.as_deref().is_some_and(|budget| *budget > 0).then(Vec::new);
     lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
