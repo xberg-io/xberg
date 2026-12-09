@@ -15921,6 +15921,7 @@ const _: fn() = || {
         let _: i64 = SecurityLimits.max_xml_depth;
         let _: i64 = SecurityLimits.max_table_cells;
         let _: Option<i64> = SecurityLimits.max_pages;
+        let _: i64 = SecurityLimits.max_html_elements;
     }
     {
         let ServerConfig = None::<crate::ServerConfig>.unwrap();
@@ -27126,6 +27127,7 @@ impl SseDecode for crate::SecurityLimits {
         let mut var_maxXmlDepth = <i64>::sse_decode(deserializer);
         let mut var_maxTableCells = <i64>::sse_decode(deserializer);
         let mut var_maxPages = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxHtmlElements = <i64>::sse_decode(deserializer);
         return crate::SecurityLimits {
             max_archive_size: var_maxArchiveSize,
             max_compression_ratio: var_maxCompressionRatio,
@@ -27137,6 +27139,7 @@ impl SseDecode for crate::SecurityLimits {
             max_xml_depth: var_maxXmlDepth,
             max_table_cells: var_maxTableCells,
             max_pages: var_maxPages,
+            max_html_elements: var_maxHtmlElements,
         };
     }
 }
@@ -35885,6 +35888,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::SecurityLimits> {
             self.0.max_xml_depth.into_into_dart().into_dart(),
             self.0.max_table_cells.into_into_dart().into_dart(),
             self.0.max_pages.into_into_dart().into_dart(),
+            self.0.max_html_elements.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -45271,6 +45275,7 @@ impl SseEncode for crate::SecurityLimits {
         <i64>::sse_encode(self.max_xml_depth, serializer);
         <i64>::sse_encode(self.max_table_cells, serializer);
         <Option<i64>>::sse_encode(self.max_pages, serializer);
+        <i64>::sse_encode(self.max_html_elements, serializer);
     }
 }
 

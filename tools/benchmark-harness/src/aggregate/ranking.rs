@@ -721,9 +721,9 @@ fn build_cpu_seconds_ranking(
 /// once even when its document rows span several file-type or OCR buckets. Entries are
 /// partitioned by `timing_regime` first: warm rows are ranked only against warm rows and cold
 /// rows only against cold rows, so a serious warm-server measurement is never compared with a
-/// cold one that still pays process/model startup. The warm table is the headline whenever the
-/// run contains a warm lane; the cold table stays available for the cold-start story. The flat
-/// legacy fields mirror the cold table.
+/// cold one that still pays process/model startup. The cold table is the headline whenever the
+/// run has any cold row, because xberg's release cells run cold; a warm-only run headlines its
+/// warm table. The flat legacy fields mirror the cold table.
 pub(super) fn build_comparison(
     by_framework_mode: &HashMap<String, FrameworkModeAggregation>,
     cohort: Option<crate::bench_matrix::Cohort>,
@@ -736,7 +736,7 @@ pub(super) fn build_comparison(
         .then(|| build_regime_comparison(&cold_rows, crate::types::TimingRegime::ColdProcess, cohort));
     // Both tables can be absent (every aggregation is Mixed/Unknown); advertise the same regime
     // the empty headline itself reports instead of claiming a cold table that does not exist. ~keep
-    let headline = warm.clone().or_else(|| cold.clone());
+    let headline = cold.clone().or_else(|| warm.clone());
     let headline_timing_regime = headline
         .as_ref()
         .map_or(crate::types::TimingRegime::Unknown, |table| table.timing_regime);

@@ -25,12 +25,15 @@ const ARCHIVE_WARNING_SOURCE: &str = "archive";
 /// Shared inner function — takes pre-computed children and warnings.
 fn build_archive_doc_inner(
     extraction_metadata: ExtractedMetadata,
-    text_contents: AHashMap<String, String>,
+    members: ExtractedMembers,
     format_name: &'static str,
     mime_type: &str,
-    children: Vec<crate::types::ArchiveEntry>,
-    processing_warnings: Vec<ProcessingWarning>,
 ) -> InternalDocument {
+    let ExtractedMembers {
+        text,
+        children,
+        warnings: processing_warnings,
+    } = members;
     let file_names: Vec<String> = extraction_metadata
         .file_list
         .iter()
@@ -84,24 +87,7 @@ fn build_archive_doc_inner(
     doc.push_element(InternalElement::text(ElementKind::Paragraph, &file_list, 0).with_index(idx));
     idx += 1;
 
-    // `text_contents` is an `AHashMap`, and aHash randomizes iteration order per process, so
-    // extracting the same archive twice produced the members in a different order each run.
-    // Emit them in the archive's own order instead, which also makes the bodies agree with the
-    // "Files:" listing printed just above. Members the listing does not cover sort after it by
-    // path, so the ordering stays total even if the two disagree (#121).
-    let listing_order: AHashMap<&str, usize> = extraction_metadata
-        .file_list
-        .iter()
-        .enumerate()
-        .map(|(position, entry)| (entry.path.as_str(), position))
-        .collect();
-    let mut members: Vec<(&String, &String)> = text_contents.iter().collect();
-    members.sort_by(|(left, _), (right, _)| {
-        let rank = |path: &String| listing_order.get(path.as_str()).copied().unwrap_or(usize::MAX);
-        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
-    });
-
-    for (path, content) in members {
+    for (path, content) in &text {
         let text = format!("=== {} ===\n{}", path, content);
         doc.push_element(InternalElement::text(ElementKind::Paragraph, &text, 0).with_index(idx));
         idx += 1;
@@ -158,17 +144,68 @@ fn budgeted_limits(config: &ExtractionConfig) -> (SecurityLimits, Arc<ArchiveBud
 }
 
 /// What an archive reader pulled out of the container: entry index, decoded text and raw bytes.
-struct ArchiveContents {
-    extraction_metadata: ExtractedMetadata,
-    text_contents: AHashMap<String, String>,
-    file_bytes: AHashMap<String, Vec<u8>>,
-    skipped_paths: Vec<String>,
+pub(crate) struct ArchiveContents {
+    pub(crate) extraction_metadata: ExtractedMetadata,
+    pub(crate) text_contents: AHashMap<String, String>,
+    pub(crate) file_bytes: AHashMap<String, Vec<u8>>,
+    pub(crate) skipped_paths: Vec<String>,
+}
+
+impl ArchiveContents {
+    /// Take `path` out of the contents: its listing entry, text and bytes. Returns its bytes,
+    /// or `None` when the member could not be read.
+    #[cfg(feature = "office")]
+    pub(crate) fn remove(&mut self, path: &str) -> Option<Vec<u8>> {
+        self.extraction_metadata.file_list.retain(|entry| entry.path != path);
+        self.text_contents.remove(path);
+        self.file_bytes.remove(path)
+    }
+}
+
+/// The members of an archive as a document carries them.
+pub(crate) struct ExtractedMembers {
+    /// Decoded text of each text member, in archive order.
+    pub(crate) text: Vec<(String, String)>,
+    /// Each member extracted by its own extractor.
+    pub(crate) children: Vec<crate::types::ArchiveEntry>,
+    pub(crate) warnings: Vec<ProcessingWarning>,
+}
+
+/// Read a ZIP's members under the extraction's shared decompression budget.
+pub(crate) fn read_zip_contents(
+    content: &[u8],
+    config: &ExtractionConfig,
+) -> Result<(ArchiveContents, Arc<ArchiveBudget>)> {
+    let (limits, budget) = budgeted_limits(config);
+
+    let cursor = Cursor::new(content);
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read ZIP archive: {}", e)))?;
+    let validator = ZipBombValidator::new(limits.clone());
+    validator
+        .validate(&mut archive)
+        .map_err(|e| crate::error::XbergError::validation(e.to_string()))?;
+
+    let extraction_metadata = extract_zip_metadata(content, &limits)?;
+    let mut decoder_budget = DecompressedBudget::shared(&budget);
+    let members = extract_zip_members(
+        content,
+        &limits,
+        &mut decoder_budget,
+        Some(limits.max_content_size as u64),
+    )?;
+    Ok((
+        ArchiveContents {
+            extraction_metadata,
+            text_contents: members.text,
+            file_bytes: members.bytes,
+            skipped_paths: members.skipped_paths,
+        },
+        budget,
+    ))
 }
 
 /// Async version with recursive extraction of archive children.
-///
-/// When `config.max_archive_depth > current_depth`, extracts each file in `file_bytes`
-/// by detecting its MIME type and dispatching to the appropriate extractor.
 async fn build_archive_doc(
     contents: ArchiveContents,
     format_name: &'static str,
@@ -177,6 +214,19 @@ async fn build_archive_doc(
     budget: &Arc<ArchiveBudget>,
     current_depth: usize,
 ) -> InternalDocument {
+    let (extraction_metadata, members) = extract_members(contents, config, budget, current_depth).await;
+    build_archive_doc_inner(extraction_metadata, members, format_name, mime_type)
+}
+
+/// Order the text members, name the members that could not be read, and, when
+/// `config.max_archive_depth > current_depth`, extract each member by detecting its MIME type
+/// and dispatching to the appropriate extractor.
+pub(crate) async fn extract_members(
+    contents: ArchiveContents,
+    config: &ExtractionConfig,
+    budget: &Arc<ArchiveBudget>,
+    current_depth: usize,
+) -> (ExtractedMetadata, ExtractedMembers) {
     let ArchiveContents {
         extraction_metadata,
         text_contents,
@@ -317,13 +367,30 @@ async fn build_archive_doc(
         crate::core::diagnostics::push_warning(&mut processing_warnings, ARCHIVE_WARNING_SOURCE, message);
     }
 
-    build_archive_doc_inner(
+    // `text_contents` is an `AHashMap`, and aHash randomizes iteration order per process, so
+    // extracting the same archive twice produced the members in a different order each run.
+    // Emit them in the archive's own order instead, which also makes the bodies agree with the
+    // "Files:" listing. Members the listing does not cover sort after it by path, so the
+    // ordering stays total even if the two disagree (#121).
+    let listing_order: AHashMap<&str, usize> = extraction_metadata
+        .file_list
+        .iter()
+        .enumerate()
+        .map(|(position, entry)| (entry.path.as_str(), position))
+        .collect();
+    let mut text: Vec<(String, String)> = text_contents.into_iter().collect();
+    text.sort_by(|(left, _), (right, _)| {
+        let rank = |path: &String| listing_order.get(path.as_str()).copied().unwrap_or(usize::MAX);
+        rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
+    });
+
+    (
         extraction_metadata,
-        text_contents,
-        format_name,
-        mime_type,
-        children,
-        processing_warnings,
+        ExtractedMembers {
+            text,
+            children,
+            warnings: processing_warnings,
+        },
     )
 }
 #[cfg_attr(alef, alef(skip))]
@@ -380,38 +447,8 @@ impl InternalDocumentExtractor for ZipExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (limits, budget) = budgeted_limits(config);
-
-        let cursor = Cursor::new(content);
-        let mut archive = zip::ZipArchive::new(cursor)
-            .map_err(|e| crate::error::XbergError::parsing(format!("Failed to read ZIP archive: {}", e)))?;
-        let validator = ZipBombValidator::new(limits.clone());
-        validator
-            .validate(&mut archive)
-            .map_err(|e| crate::error::XbergError::validation(e.to_string()))?;
-
-        let extraction_metadata = extract_zip_metadata(content, &limits)?;
-        let mut decoder_budget = DecompressedBudget::shared(&budget);
-        let members = extract_zip_members(
-            content,
-            &limits,
-            &mut decoder_budget,
-            Some(limits.max_content_size as u64),
-        )?;
-        Ok(build_archive_doc(
-            ArchiveContents {
-                extraction_metadata,
-                text_contents: members.text,
-                file_bytes: members.bytes,
-                skipped_paths: members.skipped_paths,
-            },
-            "ZIP",
-            mime_type,
-            config,
-            &budget,
-            0,
-        )
-        .await)
+        let (contents, budget) = read_zip_contents(content, config)?;
+        Ok(build_archive_doc(contents, "ZIP", mime_type, config, &budget, 0).await)
     }
 
     fn supported_mime_types(&self) -> &[&str] {

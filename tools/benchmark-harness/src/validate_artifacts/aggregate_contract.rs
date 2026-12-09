@@ -243,7 +243,7 @@ fn validate_record_settings(
                         .batch_partition_count(&eligible_languages, contract.batch_size)
                 })
             && framework.ocr_language_policy == declared_ocr_language_policy(&entry.framework)
-            && framework.timing_regime == crate::types::TimingRegime::ColdProcess,
+            && framework.timing_regime == declared_timing_regime(&entry.framework),
         format!(
             "{}: aggregate provenance settings mismatch for {cell}",
             context.path.display()
@@ -707,7 +707,7 @@ fn validate_aggregate_groups(
     for (key, group) in &aggregate.by_framework_mode {
         let entry = allowed_entries[key];
         require(
-            group.timing_regime == crate::types::TimingRegime::ColdProcess,
+            group.timing_regime == declared_timing_regime(&entry.framework),
             format!("{}: group {key} timing regime mismatch", context.path.display()),
         )?;
         require(
@@ -769,7 +769,7 @@ fn validate_one_aggregate_row(
         .get(&key)
         .ok_or_else(|| contract_error(format!("{}: row has no matching aggregate key", path.display())))?;
     require(
-        row.timing_regime == crate::types::TimingRegime::ColdProcess
+        row.timing_regime == declared_timing_regime(&entry.framework)
             && row.framework_capabilities.timing_regime == row.timing_regime,
         format!("{}: fixture row timing regime mismatch", path.display()),
     )?;

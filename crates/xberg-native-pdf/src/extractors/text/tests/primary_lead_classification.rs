@@ -115,14 +115,18 @@ fn tiebreaker_tracks_no_characters_for_primary_detection() {
     assert!(extractor.spans.iter().any(|span| span.text == "def"));
 }
 
+/// An array whose word gap Primary detects records its lead before classifying it, as an array
+/// without one does.
 #[test]
-fn primary_detected_boundaries_do_not_preview_an_offset_that_will_not_be_recorded() {
+fn primary_detected_boundaries_record_the_lead_before_classifying_it() {
     let mut extractor = adaptive_extractor(WordBoundaryMode::Primary, "-0.1 -0.1 (x y)");
-    let history = extractor.tj_offset_history.clone();
-    let stats = (extractor.tj_sum, extractor.tj_sum_sq, extractor.tj_stats_len);
-    finish_lead(&mut extractor, -0.5);
-    assert_eq!(extractor.tj_offset_history, history);
-    assert_eq!((extractor.tj_sum, extractor.tj_sum_sq, extractor.tj_stats_len), stats);
+    extractor.run_content_stream(b"[-0.5 (def) -500 (ghi)] TJ ET").unwrap();
+    extractor.flush_tj_span_buffer().unwrap();
+    extractor.settle_span_holds();
+    assert_eq!(extractor.tj_offset_history, [-0.1, -0.1, -0.5, -500.0]);
+    assert_eq!(extractor.primary_tj_boundaries().unwrap(), [3]);
+    let texts: Vec<&str> = extractor.spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts[texts.len() - 3..], ["def", " ", "ghi"]);
     let abc = extractor.spans.iter().find(|span| span.text == "abc").unwrap();
-    assert_eq!(abc.bbox.width, 15.0);
+    assert_eq!(abc.bbox.width, 8.0);
 }

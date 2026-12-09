@@ -147,7 +147,22 @@
 /// Invalidate cached PDFs whose damaged page tree failed forced OCR, logged repeated warnings or numbered recovered pages apart from the tree (#3947, #3948, #3949). ~keep
 /// Invalidate cached PDFs whose margin note was read line by line into the body paragraph beside it (#3926). ~keep
 /// Invalidate cached PDFs that split a loose-pitch block at every line or dropped table-region lines no row carried (#3943, #3942). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 44;
+/// Invalidate cached PDFs whose tracked words, drawn with a negative `Tc` and per-glyph `TJ` offsets, were split (#3960). ~keep
+/// Invalidate cached OCR results whose elements without a backend confidence capped the quality score at zero (#3968). ~keep
+/// Invalidate cached PDFs whose page tree root declared a `/Count` larger than the pages its `/Kids` hold (#3969). ~keep
+/// Invalidate cached PDFs whose equations in a `*Math` font glued the words of a phrase into one run (#3971). ~keep
+/// Invalidate cached PDFs whose `/Separation` page image was rendered and decoded as a negative (#3972). ~keep
+/// Invalidate cached zipped shapefiles that kept only 20 features and rows, one layer and none of the other members (#3964). ~keep
+/// Invalidate cached PDFs whose loose-pitch block edge was confirmed by lines outside its column or far from it (#3961). ~keep
+/// Invalidate cached PDFs whose margin note with a line run on into the body was moved without that line (#3965). ~keep
+/// Invalidate cached PDFs whose tracked words, broken into several `TJ` operators under a negative `Tc`, were split (#3967). ~keep
+/// Invalidate cached PDFs whose `/DeviceN` or Separation-based `/Indexed` image skipped its tint transform (#3975). ~keep
+/// Invalidate cached results whose annotation or entity range sat beside a mark that joins an earlier NFC composition (#3977). ~keep
+/// Invalidate cached results whose definition item annotations kept their offsets from before NFC (#3978). ~keep
+/// Invalidate cached PDFs whose short run, a cell word printed where no row of its table holds it, was dropped (#3983). ~keep
+/// Invalidate cached PDFs whose WinAnsi acute or dieresis kerned over its letter stayed a separate character (#3976). ~keep
+/// Invalidate cached PDFs whose table cell line opening with a composed accent was repeated as body text (#3979). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 59;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -346,11 +361,12 @@ mod tests {
 
     /// `(CACHE_SCHEMA_VERSION, golden_output_hash)` pairs, oldest first. When the golden outputs
     /// change, bump `CACHE_SCHEMA_VERSION` and append a pair; never edit an existing one.
-    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] =
-        &[
-            (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
-            (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
-        ];
+    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] = &[
+        (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
+        (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
+        (48, "6e84b52004cd29017c887ab32a0c53abf18f061bceb5d9dbc1300da4c9c074f6"),
+        (59, "61323eb80272c0a89aedc475b07a8e87d3172b4b235f1152a10fc97275a1f463"),
+    ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
     /// added several lines or none. From then on each bump adds exactly one line.

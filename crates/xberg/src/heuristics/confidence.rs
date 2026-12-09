@@ -121,17 +121,19 @@ impl ConfidenceSignals {
     /// floor-free wrapper `ocr_aggregate` itself uses. `None` when no element carries a word.
     ///
     /// Only the finest element level that carries a word is folded: a backend that reports words
-    /// together with the lines holding them would otherwise count every word twice.
+    /// together with the lines holding them would otherwise count every word twice. An element
+    /// whose backend reported no recognition confidence is skipped rather than averaged in as
+    /// zero (#3968), so a result whose elements carry none is `None` here and
+    /// `ocr_aggregate` falls back to the page route.
     pub(crate) fn ocr_confidence_from_elements(elements: &[OcrElement]) -> Option<(f64, u64)> {
         let word_count = |element: &OcrElement| element.text.split_whitespace().count() as u64;
-        let finest_rank = elements
-            .iter()
+        let measured = || elements.iter().filter(|element| element.has_recognition_confidence());
+        let finest_rank = measured()
             .filter(|element| word_count(element) > 0)
             .map(|element| element_level_rank(element.level))
             .min()?;
         Self::word_count_weighted_mean(
-            elements
-                .iter()
+            measured()
                 .filter(|element| element_level_rank(element.level) == finest_rank)
                 .map(|element| (element.confidence.recognition, word_count(element))),
         )
@@ -931,5 +933,65 @@ mod tests {
 
         assert_eq!(total_words, 3);
         assert!((mean - 0.5).abs() < 1e-9);
+    }
+
+    /// An OCR'd page whose backend reports no per-element confidence (VLM OCR, hOCR without
+    /// `x_wconf`), run through the same `build_ocr_elements` the mixed-PDF and derive routes use.
+    fn uncalibrated_ocr_elements(words: usize, page: u32) -> Vec<OcrElement> {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+        let mut doc = InternalDocument::new("pdf");
+        let mut element = InternalElement::text(
+            ElementKind::OcrText {
+                level: crate::types::OcrElementLevel::Block,
+            },
+            vec!["word"; words].join(" "),
+            0,
+        );
+        element.page = Some(page);
+        doc.push_element(element);
+        crate::extraction::derive::build_ocr_elements(&doc).expect("an OcrText element yields an OcrElement")
+    }
+
+    /// xberg#3968: elements without a recognition confidence must not average in as zeros.
+    #[test]
+    fn from_extraction_result_ignores_elements_without_recognition_confidence() {
+        let result = ExtractedDocument {
+            ocr_elements: Some(uncalibrated_ocr_elements(40, 1)),
+            ..Default::default()
+        };
+
+        let signals = ConfidenceSignals::from_extraction_result(&result, SchemaCompliance::AllValid, 1.0);
+
+        assert_eq!(signals.ocr_aggregate, None);
+    }
+
+    /// xberg#3968: with no calibrated element, the page route supplies the aggregate.
+    #[test]
+    fn from_extraction_result_uses_pages_when_no_element_has_recognition_confidence() {
+        let result = ExtractedDocument {
+            ocr_elements: Some(uncalibrated_ocr_elements(40, 1)),
+            pages: Some(vec![ocrd_page(1, None, 40), ocrd_page(2, Some(0.9), 100)]),
+            ..Default::default()
+        };
+
+        let signals = ConfidenceSignals::from_extraction_result(&result, SchemaCompliance::AllValid, 1.0);
+
+        let ocr_agg = signals.ocr_aggregate.expect("the calibrated page reports an aggregate");
+        assert!((ocr_agg - 0.9).abs() < 1e-6, "expected 0.9, got {ocr_agg}");
+    }
+
+    /// xberg#3968: calibrated elements still count when uncalibrated ones sit beside them.
+    #[test]
+    fn ocr_confidence_from_elements_skips_only_elements_without_recognition_confidence() {
+        let mut elements = uncalibrated_ocr_elements(40, 1);
+        elements.push(OcrElement {
+            level: crate::types::OcrElementLevel::Block,
+            ..make_ocr_element_with_text(0.8, "two words")
+        });
+
+        let (mean, total_words) = ConfidenceSignals::ocr_confidence_from_elements(&elements).unwrap();
+
+        assert_eq!(total_words, 2);
+        assert!((mean - 0.8).abs() < 1e-9);
     }
 }

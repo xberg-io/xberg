@@ -21,18 +21,18 @@ includes = [
 [tools]
 python = "3.15.2"
 uv = "0.13.10"
-node = "26.13.1"
-pnpm = "12.23.0"
+node = "26.14.0"
+pnpm = "12.25.1"
 go = "1.27.4"
 java = "temurin-25.0.5+8.0.LTS"
 maven = "3.10.1"
 ruby = "4.0.9"
 dotnet = "11.0.100"
 zig = "0.17.1"
-"github:Goldziher/poly" = "0.36.1"
-"github:Goldziher/adrlint" = "0.5.2"
-"github:xberg-io/alef" = "0.132.8"
-cargo-deny = "0.22.1"
+"github:Goldziher/poly" = "0.38.0"
+"github:Goldziher/adrlint" = "0.5.4"
+"github:xberg-io/alef" = "0.135.5"
+cargo-deny = "0.22.2"
 "github:taiki-e/cargo-llvm-cov" = "0.9.2"
 bats = "1.14.0"
 lychee = "0.24.2"
@@ -198,17 +198,17 @@ run = "python3 scripts/tests/test_governance_runtime.py"
 
 [tasks."governance:generate"]
 description = "Generate local AI governance files with the latest ai-rulez"
-tools = { node = "26.13.1" }
+tools = { node = "26.14.0" }
 run = "npx -y ai-rulez@latest generate"
 
 [tasks."governance:validate"]
 description = "Validate the root AI governance configuration"
-tools = { node = "26.13.1" }
+tools = { node = "26.14.0" }
 run = "npx -y ai-rulez@latest validate"
 
 [tasks."plugin:generate"]
 description = "Regenerate the plugin bundles + marketplace from plugin/.ai-rulez"
-tools = { node = "26.13.1" }
+tools = { node = "26.14.0" }
 run = [
   "npx -y ai-rulez@latest generate --plugin",
   "python3 scripts/sync_public_skills.py",
@@ -218,7 +218,7 @@ run = [
 
 [tasks."plugin:verify"]
 description = "Verify generated plugin bundles match source (byte + BLAKE3 provenance)"
-tools = { node = "26.13.1" }
+tools = { node = "26.14.0" }
 run = [
   "npx -y ai-rulez@latest -C plugin/.ai-rulez lock --check",
   "npx -y ai-rulez@latest -C .ai-rulez lock --check",

@@ -2096,8 +2096,15 @@ fn nfc_node(node: &mut crate::types::document_structure::DocumentNode) {
             title.iter_mut().for_each(nfc_in_place);
         }
         NodeContent::DefinitionItem { term, definition } => {
-            nfc_in_place(term);
-            nfc_in_place(definition);
+            // A description with no term keeps its own element's annotations, which index the
+            // definition (`extraction::derive`); otherwise they index the term. ~keep
+            let (annotated, plain) = if term.is_empty() {
+                (definition, term)
+            } else {
+                (term, definition)
+            };
+            nfc_annotated_text(annotated, &mut node.annotations);
+            nfc_in_place(plain);
         }
         NodeContent::List { .. }
         | NodeContent::Code { .. }
@@ -2131,12 +2138,13 @@ fn nfc_annotated_text(text: &mut String, annotations: &mut [crate::types::TextAn
         .iter_mut()
         .filter(|annotation| on_boundary(annotation.start) && on_boundary(annotation.end))
         .collect();
+    let segments = NfcSegments::new(&unnormalized);
     let grown: Vec<(usize, usize)> = movable
         .iter()
         .map(|annotation| {
             (
-                nfc_stable_offset(&unnormalized, annotation.start as usize, false),
-                nfc_stable_offset(&unnormalized, annotation.end as usize, true),
+                segments.stable_offset(annotation.start as usize, false),
+                segments.stable_offset(annotation.end as usize, true),
             )
         })
         .collect();
@@ -2197,12 +2205,13 @@ fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &s
         .iter_mut()
         .filter(|e| on_boundary(e.start) && on_boundary(e.end))
         .collect();
+    let segments = NfcSegments::new(unnormalized);
     let grown: Vec<(usize, usize)> = movable
         .iter()
         .map(|e| {
             (
-                nfc_stable_offset(unnormalized, e.start as usize, false),
-                nfc_stable_offset(unnormalized, e.end as usize, true),
+                segments.stable_offset(e.start as usize, false),
+                segments.stable_offset(e.end as usize, true),
             )
         })
         .collect();
@@ -2215,27 +2224,96 @@ fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &s
     }
 }
 
-/// The nearest offset to `offset` (after it when `forward`, else before it) that no NFC
-/// composition reaches across: its next character does not join the character before it.
+/// Longer than most stretches NFC rewrites as one. UAX #15 allows 30 non-starters in a row in
+/// stream-safe text, but stream-safe text can still hold a longer stretch, such as a run of Hangul
+/// vowel or final jamo or of Indic vowel signs that may join what precedes them.
 #[cfg(feature = "quality")]
-fn nfc_stable_offset(text: &str, mut offset: usize, forward: bool) -> usize {
-    use unicode_normalization::char::{canonical_combining_class, compose};
-    let joins_previous = |offset: usize| {
-        let (Some(previous), Some(next)) = (text[..offset].chars().next_back(), text[offset..].chars().next()) else {
-            return false;
-        };
-        // U+1161 to U+11FF are the Hangul vowel and final jamo, which compose with the syllable before. ~keep
-        let hangul_tail = ('\u{1161}'..='\u{11ff}').contains(&next);
-        hangul_tail || canonical_combining_class(next) != 0 || compose(previous, next).is_some()
-    };
-    while joins_previous(offset) {
-        offset = if forward {
-            offset + text[offset..].chars().next().map_or(0, char::len_utf8)
-        } else {
-            offset - text[..offset].chars().next_back().map_or(0, char::len_utf8)
-        };
+const MAX_COMPOSABLE_RUN_CHARS: usize = 64;
+
+/// The stretches of a text that NFC may rewrite as one: each starts at a character NFC never joins
+/// to the text before it (or at the text start), ends at the next such character (or the text
+/// end), and holds a character in between that NFC may join. Offsets outside them are stable.
+#[cfg(feature = "quality")]
+struct NfcSegments<'a> {
+    text: &'a str,
+    segments: Vec<std::ops::Range<usize>>,
+}
+
+#[cfg(feature = "quality")]
+impl<'a> NfcSegments<'a> {
+    /// ICU's boundary before a character: its full canonical decomposition starts with a starter,
+    /// and neither it nor that starter may combine with the character before it (NFC quick check
+    /// `Maybe`). A singleton such as U+212B or a CJK compatibility ideograph is a boundary.
+    fn boundary_before(c: char) -> bool {
+        use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
+        use unicode_normalization::{IsNormalized, is_nfc_quick};
+        let combines_backward = |c: char| is_nfc_quick(std::iter::once(c)) == IsNormalized::Maybe;
+        let mut first = None;
+        decompose_canonical(c, |d| {
+            first.get_or_insert(d);
+        });
+        let first = first.unwrap_or(c);
+        canonical_combining_class(first) == 0 && !combines_backward(c) && !combines_backward(first)
     }
-    offset
+
+    fn new(text: &'a str) -> Self {
+        let mut segments = Vec::new();
+        let (mut start, mut composable) = (0, false);
+        for (at, c) in text.char_indices() {
+            if Self::boundary_before(c) {
+                if composable {
+                    segments.push(start..at);
+                }
+                (start, composable) = (at, false);
+            } else {
+                composable = true;
+            }
+        }
+        if composable {
+            segments.push(start..text.len());
+        }
+        Self { text, segments }
+    }
+
+    /// The nearest offset to `offset` (after it when `forward`, else before it) that no NFC
+    /// composition reaches across: its next character is not a combining mark, and the NFC of the
+    /// segment on each side of it, put together, is the NFC of the whole segment, so a mark that
+    /// joins the result of an earlier composition counts as joining.
+    ///
+    /// In a segment longer than `MAX_COMPOSABLE_RUN_CHARS`, such as a long run of marks or of Hangul
+    /// vowel jamo, the offset moves to the segment's edge, so each offset costs a bounded amount.
+    fn stable_offset(&self, mut offset: usize, forward: bool) -> usize {
+        use unicode_normalization::UnicodeNormalization;
+        use unicode_normalization::char::canonical_combining_class;
+        let index = self.segments.partition_point(|segment| segment.end <= offset);
+        let Some(segment) = self.segments.get(index).filter(|segment| segment.start < offset) else {
+            return offset;
+        };
+        let (start, end) = (segment.start, segment.end);
+        let window = &self.text[start..end];
+        if window.chars().nth(MAX_COMPOSABLE_RUN_CHARS).is_some() {
+            return if forward { end } else { start };
+        }
+        let joins_previous = |offset: usize| {
+            if offset == start || offset == end {
+                return false;
+            }
+            let next = self.text[offset..].chars().next().unwrap_or_default();
+            canonical_combining_class(next) != 0
+                || !self.text[start..offset]
+                    .nfc()
+                    .chain(self.text[offset..end].nfc())
+                    .eq(window.nfc())
+        };
+        while joins_previous(offset) {
+            offset = if forward {
+                offset + self.text[offset..].chars().next().map_or(0, char::len_utf8)
+            } else {
+                offset - self.text[..offset].chars().next_back().map_or(0, char::len_utf8)
+            };
+        }
+        offset
+    }
 }
 
 /// Where each byte offset of `unnormalized` lands in its NFC form: after the NFC of the text
