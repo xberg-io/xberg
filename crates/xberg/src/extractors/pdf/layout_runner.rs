@@ -277,6 +277,7 @@ async fn run_layout_for_pdf_pages_async(
         },
         None,
         None,
+        None,
     )
     .await
 }
@@ -290,6 +291,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(test)]
     if let Some(selection) = pages
@@ -304,6 +306,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
         let owned_limits = budget.security_limits.clone();
         let owned_images_config = budget.images_config.cloned();
         let owned_pages = pages.cloned();
+        let owned_cancel = cancel.cloned();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
             let acceleration_override = rtdetr_acceleration_override(&owned_config, execution_provider_overridden);
@@ -323,6 +326,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         },
                         owned_pages.as_ref(),
                         page_limit,
+                        owned_cancel.as_ref(),
                     )
                 },
             )
@@ -691,6 +695,7 @@ fn detect_layout_pages(
     gate_decisions: Option<&[PageGateDecision]>,
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
     let security_limits = budget.security_limits;
     let mut output = ChunkedLayout::with_capacity(page_count);
@@ -702,6 +707,7 @@ fn detect_layout_pages(
     };
 
     for page_index in 0..page_count {
+        crate::cancellation::check_cancelled(cancel)?;
         let run_inference = gate_selects_page(gate_decisions, page_index);
         let renders = run_inference || gated_handling == GatedPageHandling::RenderWithoutInference;
         let predicted = if renders {
@@ -737,6 +743,7 @@ fn detect_layout_pages(
         chunk.push(page);
     }
     if !chunk.is_empty() {
+        crate::cancellation::check_cancelled(cancel)?;
         output.detect_and_assemble(engine, chunk, security_limits)?;
     }
     Ok(output)
@@ -1148,6 +1155,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
         },
         None,
         None,
+        None,
     )
 }
 
@@ -1160,7 +1168,9 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
+    crate::cancellation::check_cancelled(cancel)?;
     let doc = crate::pdf::native::open_page_prefix(content, page_limit).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
@@ -1217,6 +1227,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         gate_decisions.as_deref(),
         gated_handling,
         budget,
+        cancel,
     );
     crate::layout::return_engine(engine);
     let ChunkedLayout {
@@ -1311,6 +1322,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         },
         pages,
         super::pdf_page_limit(config),
+        config.cancel_token.as_ref(),
     )
     .await;
 
@@ -1436,6 +1448,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(all(test, paddle_ocr))]
     if WATCHED_OCR_LAYOUT_CONTENT.load(std::sync::atomic::Ordering::SeqCst) == content.as_ptr() as usize {
@@ -1454,6 +1467,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
         },
         pages,
         page_limit,
+        cancel,
     )
     .await
 }
@@ -1663,6 +1677,45 @@ mod tests {
             ))
             .to_string()
         );
+    }
+
+    #[test]
+    fn should_stop_the_layout_pass_before_opening_the_document_when_cancelled() {
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+
+        let error = super::run_layout_for_pdf_pages_with_security_limits_and_pages(
+            bytes::Bytes::from_static(b"not a pdf"),
+            &LayoutDetectionConfig::default(),
+            1,
+            GatedPageHandling::SkipRender,
+            RenderBudget {
+                security_limits: &crate::extractors::security::SecurityLimits::default(),
+                images_config: None,
+            },
+            None,
+            None,
+            Some(&token),
+        )
+        .err()
+        .expect("a cancelled token must stop the pass");
+
+        assert!(matches!(error, XbergError::Cancelled), "got {error:?}");
+    }
+
+    #[test]
+    fn should_not_retry_a_cancelled_layout_pass_on_cpu() {
+        let config = LayoutDetectionConfig::default();
+        let mut attempts = 0;
+
+        let error = run_layout_with_auto_cpu_retry(&config, false, None, |_| {
+            attempts += 1;
+            Err::<(), _>(XbergError::Cancelled)
+        })
+        .expect_err("cancellation is not a provider failure");
+
+        assert_eq!(attempts, 1);
+        assert!(matches!(error, XbergError::Cancelled), "got {error:?}");
     }
 
     #[test]
