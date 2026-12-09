@@ -140,9 +140,12 @@ pub enum LayoutStrategy {
     /// Run layout detection unconditionally on every page.
     #[default]
     Always,
-    /// Pre-screen each page with cheap geometry signals and run the model
-    /// only on pages likely to benefit (multi-column, table-bearing,
-    /// figure-heavy, form-like, or rotated pages).
+    /// Pre-screen each page and run the model only where plain text
+    /// extraction visibly falls short: numbered or displayed equations,
+    /// aligned numeric columns, heavy ruling, damaged glyphs, scanned or
+    /// outlined pages and, unless
+    /// [`LayoutDetectionConfig::auto_graphics_pages`] is `false`, pages
+    /// covered by images and drawn shapes.
     ///
     /// Pages the pre-screen skips are processed exactly like pages where the
     /// model ran and found no regions. On the OCR path only inference is
@@ -298,6 +301,13 @@ pub struct LayoutDetectionConfig {
     /// is experimental, ORT-only and bbox-only.
     #[serde(default)]
     pub model: LayoutDetectionModel,
+
+    /// With `strategy: auto`, also run the layout model on pages whose images
+    /// and drawn shapes cover at least 15 percent of the page; `false` skips
+    /// them unless their text needs layout. Ignored by
+    /// [`LayoutStrategy::Always`] and by explicit page lists. Defaults to `true`.
+    #[serde(default = "default_true")]
+    pub auto_graphics_pages: bool,
 }
 
 impl Default for LayoutDetectionConfig {
@@ -312,6 +322,7 @@ impl Default for LayoutDetectionConfig {
             acceleration: None,
             enable_chart_understanding: false,
             model: LayoutDetectionModel::default(),
+            auto_graphics_pages: true,
         }
     }
 }
@@ -403,6 +414,16 @@ mod tests {
     fn layout_strategy_defaults_to_always_when_field_absent() {
         let config: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
         assert_eq!(config.strategy, LayoutStrategy::Always);
+    }
+
+    #[test]
+    fn auto_graphics_pages_defaults_to_true_and_deserializes_false() {
+        let absent: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
+        assert!(absent.auto_graphics_pages);
+        assert!(LayoutDetectionConfig::default().auto_graphics_pages);
+        let off: LayoutDetectionConfig =
+            toml::from_str("strategy = \"auto\"\nauto_graphics_pages = false").expect("toml config must deserialize");
+        assert!(!off.auto_graphics_pages);
     }
 
     #[test]

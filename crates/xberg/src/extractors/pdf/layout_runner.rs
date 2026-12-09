@@ -435,7 +435,7 @@ fn auto_gate_decisions(
     match layout_config.strategy {
         LayoutStrategy::Always => None,
         LayoutStrategy::Auto => {
-            let decisions = crate::pdf::layout_gate::decide_pages(doc, page_count);
+            let decisions = crate::pdf::layout_gate::decide_pages(doc, page_count, layout_config.auto_graphics_pages);
             let selected = decisions.iter().filter(|decision| decision.run_layout).count();
             tracing::info!(
                 pages = page_count,
@@ -1965,16 +1965,16 @@ mod tests {
         PageGateDecision {
             run_layout,
             reason: if run_layout {
-                crate::pdf::layout_gate::GateReason::MultiColumn
+                crate::pdf::layout_gate::GateReason::TableText
             } else {
                 crate::pdf::layout_gate::GateReason::PlainText
             },
         }
     }
 
-    /// A one-page single-column prose PDF with a real text content stream:
-    /// the gate must classify it as plain text and skip the model.
-    fn prose_pdf(lines: usize) -> Vec<u8> {
+    /// A one-page single-column prose PDF with a real text content stream,
+    /// under `drawing` (content operators painted before the text).
+    fn prose_pdf(lines: usize, drawing: &str) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let mut document = Document::with_version("1.5");
@@ -1984,7 +1984,7 @@ mod tests {
             "Subtype" => "Type1",
             "BaseFont" => "Helvetica",
         });
-        let mut content = String::from("BT /F1 10 Tf 72 720 Td 14 TL\n");
+        let mut content = format!("{drawing}BT /F1 10 Tf 72 720 Td 14 TL\n");
         for line in 0..lines {
             content.push_str(&format!(
                 "(Line {line} of steady single column prose with enough characters to pass the floor.) Tj T*\n"
@@ -2030,9 +2030,9 @@ mod tests {
     fn auto_strategy_gates_prose_page_and_skips_the_layout_pass_entirely() {
         use crate::core::config::layout::LayoutStrategy;
 
-        let bytes = prose_pdf(20);
+        let bytes = prose_pdf(20, "");
         let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture PDF must open");
-        let decisions = crate::pdf::layout_gate::decide_pages(&doc, 1);
+        let decisions = crate::pdf::layout_gate::decide_pages(&doc, 1, true);
         assert_eq!(decisions.len(), 1);
         assert!(
             !decisions[0].run_layout,
@@ -2055,6 +2055,39 @@ mod tests {
         );
         let recorded = output.gate_decisions.expect("auto strategy must record decisions");
         assert_eq!(recorded, decisions);
+    }
+
+    /// A shaded panel under prose selects the page through the graphics rule;
+    /// with `auto_graphics_pages` off the page is gated and no engine loads.
+    #[test]
+    fn auto_graphics_pages_off_gates_a_shaded_prose_page() {
+        use crate::core::config::layout::LayoutStrategy;
+        use crate::pdf::layout_gate::GateReason;
+
+        let bytes = prose_pdf(20, "0.9 g 72 300 468 300 re f\n");
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture PDF must open");
+        let with_graphics = crate::pdf::layout_gate::decide_pages(&doc, 1, true);
+        assert_eq!(with_graphics[0].reason, GateReason::GraphicsHeavy);
+        assert!(with_graphics[0].run_layout);
+
+        let config = crate::core::config::layout::LayoutDetectionConfig {
+            strategy: LayoutStrategy::Auto,
+            auto_graphics_pages: false,
+            ..Default::default()
+        };
+        let (output, _) = super::run_layout_for_pdf_pages(&bytes, &config, 1, GatedPageHandling::SkipRender)
+            .expect("all-gated run must succeed without a layout engine");
+        assert!(output.data.is_none(), "a gated page must skip the layout pass");
+        let recorded = output.gate_decisions.expect("auto strategy must record decisions");
+        assert_eq!(recorded[0].reason, GateReason::PlainText);
+    }
+
+    #[test]
+    fn prose_on_a_full_page_background_fill_is_plain_text() {
+        let bytes = prose_pdf(20, "0.95 g 0 0 612 792 re f\n");
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
+        let decisions = crate::pdf::layout_gate::decide_pages(&doc, 1, true);
+        assert_eq!(decisions[0].reason, crate::pdf::layout_gate::GateReason::PlainText);
     }
 
     #[test]

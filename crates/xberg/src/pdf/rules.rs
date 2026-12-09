@@ -15,28 +15,20 @@ pub(crate) const GRID_EDGE_ALIGN_TOLERANCE_PTS: f32 = 3.0;
 /// Straight lines shorter than this are decoration, not rules, in points.
 pub(crate) const RULED_LINE_MIN_LENGTH_PTS: f32 = 20.0;
 
-/// Count horizontal and vertical rules at least [`RULED_LINE_MIN_LENGTH_PTS`]
-/// long. A rule must also be thin (minor bbox dimension within
-/// [`GRID_EDGE_ALIGN_TOLERANCE_PTS`]) so long diagonals on chart-heavy pages
-/// do not count.
-///
-/// Producers draw a rule either as a stroked segment or as a filled bar — a
-/// 1 pt-high `re` rectangle with no stroke is what SERFF rate tables and many
-/// print-era form generators emit. Counting only stroked segments makes a
-/// ruled table look rule-less to the borderless gate, which then loses it to
-/// the columnar-prose guard (xberg-io/xberg#3352).
-#[cfg_attr(not(feature = "layout-detection"), allow(dead_code))] // ~keep: the adaptive layout pre-screen is the only build that still counts page-wide
-pub(crate) fn count_rules(paths: &[xberg_native_pdf::elements::PathContent]) -> (usize, usize) {
-    let mut horizontal = 0usize;
-    let mut vertical = 0usize;
-    for path in paths {
-        match rule_orientation(path) {
-            Some(RuleOrientation::Horizontal) => horizontal += 1,
-            Some(RuleOrientation::Vertical) => vertical += 1,
-            None => {}
-        }
-    }
-    (horizontal, vertical)
+/// Thin horizontal paths of any shape, at least [`RULED_LINE_MIN_LENGTH_PTS`]
+/// long and at most [`GRID_EDGE_ALIGN_TOLERANCE_PTS`] high, for the adaptive
+/// layout pre-screen. Unlike [`rule_orientation`] it keeps compound and curved
+/// paths, since tables are also ruled with hairline shapes no producer draws as
+/// one segment or bar.
+#[cfg_attr(not(feature = "layout-detection"), allow(dead_code))] // ~keep: only the adaptive layout pre-screen counts page-wide
+pub(crate) fn count_thin_horizontal_paths(paths: &[xberg_native_pdf::elements::PathContent]) -> usize {
+    paths
+        .iter()
+        .filter(|path| {
+            path.bbox.width.abs() >= RULED_LINE_MIN_LENGTH_PTS
+                && path.bbox.height.abs() <= GRID_EDGE_ALIGN_TOLERANCE_PTS
+        })
+        .count()
 }
 
 /// Vertical centre, in PDF user space, of a horizontal rule that spans the
@@ -72,8 +64,8 @@ pub(crate) fn horizontal_rule_extent(path: &xberg_native_pdf::elements::PathCont
 
 /// The vertical rules a path draws, each as `(x, bottom, top)` in PDF user space: the path itself
 /// when it is one rule, else every straight vertical line segment of a thin stroked path. A form
-/// generator strokes several box edges as one path of `m`/`l` pairs, which [`count_rules`] and the
-/// per-path rule helpers see as one shape that is no rule. A rectangle (`re`) is left out: a
+/// generator strokes several box edges as one path of `m`/`l` pairs, which the per-path rule
+/// helpers see as one shape that is no rule. A rectangle (`re`) is left out: a
 /// chart's plot frame is drawn as one. ~keep
 pub(crate) fn vertical_rule_segments(path: &xberg_native_pdf::elements::PathContent) -> Vec<(f32, f32, f32)> {
     use xberg_native_pdf::elements::PathOperation;
@@ -246,6 +238,30 @@ mod tests {
         .with_stroke_width(0.0);
 
         assert_eq!(rule_orientation(&glyph), None);
+    }
+
+    #[test]
+    fn thin_horizontal_paths_count_any_hairline_shape() {
+        // A curved hairline is no rule to `rule_orientation`, but still rules a table.
+        let curved_hairline = PathContent::from_operations(vec![
+            PathOperation::MoveTo(60.0, 300.0),
+            PathOperation::CurveTo(160.0, 301.0, 260.0, 301.0, 360.0, 300.0),
+        ]);
+        let shortest = PathContent::from_operations(vec![PathOperation::Rectangle(60.0, 300.0, 20.0, 3.0)]);
+        let short = PathContent::from_operations(vec![PathOperation::Rectangle(60.0, 300.0, 19.0, 1.0)]);
+        let cell = PathContent::from_operations(vec![PathOperation::Rectangle(60.0, 300.0, RULE_WIDTH, 3.5)]);
+        let vertical = PathContent::from_operations(vec![PathOperation::Rectangle(60.0, 300.0, 1.0, RULE_WIDTH)]);
+        let paths = [
+            stroked_line(300.0),
+            painted_bar(280.0),
+            curved_hairline,
+            shortest,
+            short,
+            cell,
+            vertical,
+        ];
+        assert_eq!(rule_orientation(&paths[2]), None);
+        assert_eq!(super::count_thin_horizontal_paths(&paths), 4);
     }
 
     #[test]
