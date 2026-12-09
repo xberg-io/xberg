@@ -150,9 +150,11 @@ impl<'a> RegionPlan<'a> {
     }
 }
 
-/// One VLM request: a region crop as PNG and how to ask.
+/// One VLM request: a region crop as PNG, its page and index among that page's hints, and how to ask.
 pub(crate) struct VlmRequest {
     pub png: Vec<u8>,
+    pub page: usize,
+    pub region: usize,
     pub kind: RegionKind,
     pub prompt: Option<String>,
     pub reject_truncated: bool,
@@ -160,9 +162,16 @@ pub(crate) struct VlmRequest {
 
 impl VlmRequest {
     /// A table answer cut off at `max_tokens` misses the rows it never reached, so it is refused.
-    pub(crate) fn region(png: Vec<u8>, kind: RegionKind, prompt: Option<String>) -> Self {
+    pub(crate) fn region(
+        png: Vec<u8>,
+        (page, region): (usize, usize),
+        kind: RegionKind,
+        prompt: Option<String>,
+    ) -> Self {
         Self {
             png,
+            page,
+            region,
             kind,
             prompt,
             reject_truncated: kind == RegionKind::DenseTable,
@@ -192,9 +201,83 @@ pub(crate) async fn ask_vlm_one(request: &VlmRequest, llm_config: &LlmConfig) ->
     Ok(text)
 }
 
+/// Which batch an [`ask_vlm_many`] call is, as its `VLM batch` log line names it.
+#[derive(Clone, Copy)]
+pub(crate) enum VlmBatchKind {
+    Region,
+}
+
+impl VlmBatchKind {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Region => "region",
+        }
+    }
+}
+
+/// Results in input order, each with its latency in ms. A request is drawn only when a slot is
+/// free, so a lazy `requests` holds at most `concurrency` encoded crops at once.
+pub(crate) async fn ask_vlm_many(
+    kind: VlmBatchKind,
+    requests: impl ExactSizeIterator<Item = crate::Result<VlmRequest>>,
+    llm_config: &LlmConfig,
+    concurrency: usize,
+) -> Vec<(crate::Result<String>, u64)> {
+    let total = requests.len();
+    let batch_started = std::time::Instant::now();
+    let mut results: Vec<Option<(crate::Result<String>, u64)>> = (0..total).map(|_| None).collect();
+    let mut pending = requests.enumerate();
+    let mut spawned = std::collections::HashMap::new();
+    let mut set = tokio::task::JoinSet::new();
+    loop {
+        while set.len() < concurrency {
+            let Some((index, request)) = pending.next() else { break };
+            let request = match request {
+                Ok(request) => request,
+                Err(error) => {
+                    results[index] = Some((Err(error), 0));
+                    continue;
+                }
+            };
+            let origin = (request.page, request.region);
+            let llm_config = llm_config.clone();
+            let task = set.spawn(async move {
+                let started = std::time::Instant::now();
+                let answer = ask_vlm_one(&request, &llm_config).await;
+                (index, answer, started.elapsed().as_millis() as u64)
+            });
+            spawned.insert(task.id(), origin);
+        }
+        let Some(joined) = set.join_next().await else { break };
+        match joined {
+            Ok((index, answer, ms)) => results[index] = Some((answer, ms)),
+            Err(error) => {
+                let (page, region) = spawned.get(&error.id()).copied().unwrap_or_default();
+                tracing::warn!(page, region, error = %error, "VLM region task failed");
+            }
+        }
+    }
+    let results: Vec<(crate::Result<String>, u64)> = results
+        .into_iter()
+        .map(|result| result.unwrap_or_else(|| (Err(crate::XbergError::ocr("VLM region task failed".to_string())), 0)))
+        .collect();
+    if total > 0 {
+        tracing::info!(
+            target: "xberg::region_vlm",
+            kind = kind.as_str(),
+            requests = total,
+            concurrency,
+            wall_ms = batch_started.elapsed().as_millis() as u64,
+            sum_ms = results.iter().map(|(_, ms)| *ms).sum::<u64>(),
+            "VLM batch"
+        );
+    }
+    results
+}
+
 /// Extract markdown from the VLM for the regions `plan` routes, across all pages.
 ///
-/// Each routed region's crop is asked in turn ([`ask_vlm_one`]); whether an answer replaces
+/// Every page's regions are asked as one batch ([`ask_vlm_many`]); whether an answer replaces
 /// native content is decided later, by [`inject_region_results`].
 ///
 /// # Arguments
@@ -215,7 +298,7 @@ pub(crate) async fn extract_vlm_regions(
     layout_detections: &[DetectionResult],
     plan: &RegionPlan<'_>,
 ) -> RegionVlmReads {
-    let mut results: Vec<RegionVlmResult> = Vec::new();
+    let mut jobs: Vec<(usize, usize, &LayoutHint, RegionCrop<'_>)> = Vec::new();
     let mut refused_pages: Vec<usize> = Vec::new();
 
     for (page_index, ((page_image, hints), detection)) in layout_images
@@ -227,7 +310,7 @@ pub(crate) async fn extract_vlm_regions(
         let Some(detections) = paired_detections(page_index, hints, detection) else {
             continue;
         };
-        for (hint, det) in hints.iter().zip(detections) {
+        for (region_index, (hint, det)) in hints.iter().zip(detections).enumerate() {
             let Some(crop) = region_crop(page_index, page_image, hint, det, plan) else {
                 continue;
             };
@@ -239,14 +322,21 @@ pub(crate) async fn extract_vlm_regions(
                 refused_pages.push(page_index);
                 break;
             }
-            let Some(request) = region_request(page_index, page_image, hint, crop) else {
-                continue;
-            };
-            let answer = ask_vlm_one(&request, plan.llm).await;
-            results.extend(finish_region(page_index, hint, request.kind, answer));
+            jobs.push((page_index, region_index, hint, crop));
         }
     }
 
+    let requests = jobs.iter().map(|&(page_index, region_index, hint, crop)| {
+        region_request((page_index, region_index), &layout_images[page_index], hint, crop)
+    });
+    // The client queues past `max_concurrency` anyway; bounding the batch by it keeps the crops lazy.
+    let concurrency = plan.llm.max_concurrency.unwrap_or(1).max(1);
+    let answers = ask_vlm_many(VlmBatchKind::Region, requests, plan.llm, concurrency).await;
+    let results = jobs
+        .iter()
+        .zip(answers)
+        .filter_map(|(&(page_index, _, hint, (kind, ..)), (answer, _ms))| finish_region(page_index, hint, kind, answer))
+        .collect();
     RegionVlmReads { results, refused_pages }
 }
 
@@ -322,15 +412,16 @@ fn region_crop<'a>(
     Some((region_kind, prompt, (x_left, y_top, crop_w, crop_h)))
 }
 
-/// The VLM request for a single routed region, or `None` when its crop fails to encode.
+/// The VLM request for a single routed region, or an error when its crop fails to encode.
 fn region_request(
-    page_index: usize,
+    (page_index, region_index): (usize, usize),
     page_image: &image::RgbImage,
     hint: &LayoutHint,
     (region_kind, prompt, (x_left, y_top, crop_w, crop_h)): RegionCrop<'_>,
-) -> Option<VlmRequest> {
+) -> crate::Result<VlmRequest> {
     let crop = image::imageops::crop_imm(page_image, x_left, y_top, crop_w, crop_h).to_image();
-    let png = encode_region_png(page_index, &crop)?;
+    let png = encode_region_png(page_index, &crop)
+        .ok_or_else(|| crate::XbergError::ocr("region crop failed to PNG-encode".to_string()))?;
 
     tracing::debug!(
         page = page_index,
@@ -341,7 +432,12 @@ fn region_request(
         "sending region to VLM"
     );
 
-    Some(VlmRequest::region(png, region_kind, prompt.map(str::to_string)))
+    Ok(VlmRequest::region(
+        png,
+        (page_index, region_index),
+        region_kind,
+        prompt.map(str::to_string),
+    ))
 }
 
 /// A region's answer as a result, or `None` when the call failed or came back empty.
