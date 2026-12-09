@@ -3354,7 +3354,7 @@ mod tests {
         drop(running_job);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let state = job_store.get(&job_id).unwrap().state;
+            let state = job_store.get(&job_id).unwrap().state.clone();
             // The task drops its slot just after it publishes `Completed`. ~keep
             if state == JobState::Completed && slots.available_permits() == 1 {
                 break;

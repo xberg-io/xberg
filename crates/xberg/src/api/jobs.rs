@@ -996,7 +996,7 @@ fn test_concurrent_cancel_and_complete_finish_once() {
         complete_thread.join().unwrap();
 
         assert_eq!(store.active_count(), 0);
-        let final_state = store.get(&job_id).unwrap().state;
+        let final_state = store.get(&job_id).unwrap().state.clone();
         match cancel_outcome {
             CancelOutcome::Cancelled(_) => {
                 assert_eq!(final_state, JobState::Cancelled);
