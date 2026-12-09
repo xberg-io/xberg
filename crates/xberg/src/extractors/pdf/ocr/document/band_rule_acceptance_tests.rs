@@ -597,6 +597,42 @@ fn bandtable_a_table_row_without_a_structured_page_is_a_plain_row() {
     assert_eq!(lines_equal(&text, "| Page 7 |"), 0, "{text:?}");
 }
 
+/// A plain OCR paragraph that opens with a literal pipe is no table row: on a structured page it still
+/// pairs with the native row that adds a period, and the native row replaces it.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_a_plain_paragraph_with_a_leading_pipe_is_not_a_table_row() {
+    let ocr = "| Quarterly planning committee report";
+    let text = page_text(&["Quarterly planning committee report."], &[ocr], Kind::Paragraph);
+    assert_eq!(
+        lines_equal(&text, "Quarterly planning committee report."),
+        1,
+        "{text:?}"
+    );
+    assert_eq!(lines_equal(&text, ocr), 0, "the paragraph pairs and leaves: {text:?}");
+}
+
+/// A table row that reads the native row as Markdown text covers it: the native row is not printed
+/// beside the table, and the table row stays.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_a_formatted_table_row_covers_the_native_row_without_leaving() {
+    let row = "| **Quarterly planning committee report** |";
+    let mut doc = structured(&[], Kind::Paragraph);
+    doc.tables.push(crate::types::Table {
+        cells: vec![vec!["Quarterly planning committee report".to_string()]],
+        markdown: row.to_string(),
+        page_number: 1,
+        bounding_box: None,
+        ..Default::default()
+    });
+    let text = format!("{row}\n{BODY}");
+    let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+    let first = band_lines_to_put_first("Quarterly planning committee report", &text, plain);
+    let printed = first.map(|first| first.lines);
+    assert!(printed.is_none(), "the table row covers the native row: {printed:?}");
+}
+
 /// One paired copy of a row per native row: the structured page is keyed once for all of them, not
 /// once for each.
 #[cfg(feature = "pdf")]

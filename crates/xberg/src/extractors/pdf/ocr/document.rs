@@ -255,6 +255,8 @@ enum RowPairing {
     Equal,
     /// Equal once the OCR row reads as Markdown text (`markdown_text_key`). ~keep
     Formatted,
+    /// Equal once a table row of the OCR text reads as Markdown text: it covers the native row and stays. ~keep
+    Table,
     /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
     Lacking,
     /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
@@ -278,8 +280,9 @@ impl PairedRows<'_> {
 /// row at most: equal rows first, then marked rows, then (on a band page) the Markdown and lacking
 /// passes, then misreads. `band` is `None` off the band rule. On a band page it is `Some(structured)`:
 /// a native row with a literal pipe pairs by key only with an OCR row that holds a pipe, since a pipe
-/// the OCR row lacks is native content; and when `structured` is true, a table row of the OCR text is
-/// no plain row, so no pass that lets an OCR row leave takes it. ~keep
+/// the OCR row lacks is native content; and when `structured` is true, a table row of the OCR text (a
+/// row that opens and ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it,
+/// and only the table pass lets it cover a native row. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> PairedRows<'a> {
     let raw: Vec<&str> = ocr_text.lines().collect();
@@ -325,7 +328,11 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
     );
     if let Some(structured) = band {
         let text: Vec<String> = ocr.iter().map(|key| markdown_text_key(key)).collect();
-        let leaves = |at: usize| !(structured && raw[lines[at]].trim_start().starts_with('|'));
+        let table_row = |at: usize| {
+            let row = raw[lines[at]].trim();
+            structured && row.len() > 1 && row.starts_with('|') && row.ends_with('|')
+        };
+        let leaves = |at: usize| !table_row(at);
         pair_free_rows(
             &mut pairs,
             &mut used,
@@ -339,6 +346,13 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
             RowPairing::Lacking,
             |_| true,
             |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
+        );
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Table,
+            |_| structured,
+            |row, at| table_row(at) && text[at] == keys[row] && holds_pipe(row, at),
         );
         for (at, taken) in used.iter_mut().enumerate() {
             *taken |= !leaves(at);
@@ -1951,7 +1965,7 @@ pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_row
             restore.rows.push(*row);
             continue;
         };
-        if pairing == RowPairing::Equal {
+        if matches!(pairing, RowPairing::Equal | RowPairing::Table) {
             continue;
         }
         if plain_rows.take(&paired.ocr[at]) {
