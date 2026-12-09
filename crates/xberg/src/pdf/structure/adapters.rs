@@ -3820,7 +3820,7 @@ mod tests {
 
     /// #760: on a page with a PDF `/Rotate 270`, the marker/body pair measured on
     /// fixture `ordinance_2197` (marker `y=2378.0 h=65.0`, body `y=1324.0
-    /// h=933.0`, `font_size=30.0` -- see `pipeline::tests::ocr_frame_270_...`
+    /// h=933.0`, `font_size=30.0` -- see `pipeline::tests::markers_and_scripts::ocr_frame_270_...`
     /// for the derivation of the exact numbers) must be rejoined once
     /// `page_rotation_degrees` is threaded through to
     /// `pipeline::accepts_detached_list_marker` as `DetachedMarkerFrame::OcrOnPage(270)`.

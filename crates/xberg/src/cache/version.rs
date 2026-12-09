@@ -147,8 +147,9 @@
 /// Invalidate cached PDFs whose damaged page tree failed forced OCR, logged repeated warnings or numbered recovered pages apart from the tree (#3947, #3948, #3949). ~keep
 /// Invalidate cached PDFs whose margin note was read line by line into the body paragraph beside it (#3926). ~keep
 /// Invalidate cached PDFs that split a loose-pitch block at every line or dropped table-region lines no row carried (#3943, #3942). ~keep
+/// Invalidate cached PDFs whose tracked words, drawn with a negative `Tc` and per-glyph `TJ` offsets, were split (#3960). ~keep
 /// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 45;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 46;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -286,6 +286,7 @@ impl<'doc> TextExtractor<'doc> {
             .flatten();
         let char_space = self.state_stack.current().char_space;
         let word_space = self.state_stack.current().word_space;
+        let pull = self.tj_compensated_pull(array);
 
         let mut buffer = carried.unwrap_or_else(|| {
             TjBuffer::new_with_provenance_cache(
@@ -311,7 +312,7 @@ impl<'doc> TextExtractor<'doc> {
                     self.process_tj_string_element(array, idx, s, &metrics, font_name.as_deref(), &mut buffer)?;
                 }
                 TextElement::Offset(offset) => {
-                    let (next, flushed) = self.process_tj_offset_element(array, idx, *offset, buffer)?;
+                    let (next, flushed) = self.process_tj_offset_element(array, idx, *offset, pull, buffer)?;
                     buffer = next;
                     word_boundary_flushed |= flushed;
                 }
@@ -443,6 +444,7 @@ impl<'doc> TextExtractor<'doc> {
         array: &[TextElement],
         idx: usize,
         offset: f32,
+        pull: f32,
         mut buffer: TjBuffer,
     ) -> Result<(TjBuffer, bool)> {
         // Track TJ offset for statistical analysis
@@ -473,7 +475,8 @@ impl<'doc> TextExtractor<'doc> {
             Some(lead_threshold) if idx == 0 => lead_threshold,
             _ => self.calculate_adaptive_tj_threshold(),
         };
-        if offset < threshold && !self.is_monospace_letter_spacing(array, idx, offset) {
+        let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
+        if gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap) {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
         } else {

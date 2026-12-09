@@ -36,6 +36,25 @@ fn has_one_glyph_advance(font: &FontInfo) -> bool {
     count >= MIN_ONE_ADVANCE_GLYPHS
 }
 
+/// Fewest single-glyph strings followed by an offset that show an array takes back a negative `Tc`.
+const MIN_COMPENSATED_BOUNDARIES: usize = 3;
+
+/// The string drawn just before the element at `index` of `array`, when that element is a nonzero
+/// offset and only zero offsets and empty strings stand between them: the offset is the first to move
+/// the pen after the last glyph of that string.
+fn glyph_before_offset(array: &[TextElement], index: usize) -> Option<&[u8]> {
+    if !matches!(array.get(index), Some(TextElement::Offset(offset)) if *offset != 0.0) {
+        return None;
+    }
+    match array[..index].iter().rev().find(|element| match element {
+        TextElement::Offset(offset) => *offset != 0.0,
+        TextElement::String(text) => !text.is_empty(),
+    })? {
+        TextElement::String(text) => Some(text),
+        TextElement::Offset(_) => None,
+    }
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Whether the `TJ` offset at `index` of `array`, past the word-boundary threshold, is letter
     /// spacing inside a word of a monospace face: it follows a visible glyph of that face and is
@@ -74,6 +93,76 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         }
         font.flags.is_some_and(|flags| flags & 1 != 0) || traits.monospace || has_one_glyph_advance(font)
+    }
+
+    /// The pull of a negative `Tc` on each glyph, in thousandths of an em, when the offsets of `array`
+    /// take it back glyph by glyph; else 0.
+    ///
+    /// `Tc` moves the pen after every glyph (ISO 32000-1 §9.4.4), so a `TJ` offset that follows a glyph
+    /// leaves the offset plus that pull between the glyph edges. InDesign sets tracked text as `-1 Tc`
+    /// with an adjustment after every glyph, near -120, that puts the letters back together, so
+    /// `probni` read as `pr obni` when the adjustment alone was judged (#3960). Negatively tracked text
+    /// without such adjustments, a headline at -80 tracking or whole words with a word gap between them,
+    /// draws its word gaps as offsets the pull shrinks, and every letter inside a word string still
+    /// carries the full pull, so those gaps must be judged as written. The pull therefore counts only
+    /// when the array adjusts glyph by glyph: of its glyph boundaries (the boundaries inside each string,
+    /// and each glyph followed by an offset) at least [`MIN_COMPENSATED_BOUNDARIES`] and at least half
+    /// are a single-glyph string followed by an offset, and at least a third of those offsets cancel
+    /// the pull, lying within half the pull of taking it back exactly. Offsets that merely move the pen
+    /// forward, small kerns or wide word gaps, are no such evidence. The share is a third, not a
+    /// majority, because the adjustments also carry the justification and kerning: the issue's array
+    /// cancels the pull at 13 of its 20 glyphs, and a short word can show a single cancelling glyph
+    /// among small kerns, as `[(p) -20 (r) -125 (o) -13 (b)]` at `-1 Tc` does. Type0 codes span several bytes, so a composite font's array is judged as written. A
+    /// positive `Tc` spaces every letter alike, so the gap a word boundary adds to it is the offset
+    /// alone. ~keep
+    pub(super) fn tj_compensated_pull(&self, array: &[TextElement]) -> f32 {
+        let state = self.state_stack.current();
+        if state.char_space >= 0.0 || state.font_size <= 0.0 {
+            return 0.0;
+        }
+        let pull = -state.char_space * 1000.0 / state.font_size;
+        let simple_font = state
+            .font_name
+            .as_ref()
+            .and_then(|name| self.fonts.get(name))
+            .is_some_and(|font| font.subtype != "Type0");
+        if !pull.is_finite() || !simple_font {
+            return 0.0;
+        }
+        let mut boundaries = 0usize;
+        let mut compensated: Vec<f32> = Vec::new();
+        for (index, element) in array.iter().enumerate() {
+            match element {
+                TextElement::String(text) => boundaries += text.len().saturating_sub(1),
+                TextElement::Offset(offset) => {
+                    if let Some(glyph) = glyph_before_offset(array, index) {
+                        boundaries += 1;
+                        if glyph.len() == 1 && offset.is_finite() {
+                            compensated.push(*offset);
+                        }
+                    }
+                }
+            }
+        }
+        if compensated.len() < MIN_COMPENSATED_BOUNDARIES || compensated.len() * 2 < boundaries {
+            return 0.0;
+        }
+        let cancelling = compensated
+            .iter()
+            .filter(|offset| (-1.5 * pull..=-0.5 * pull).contains(*offset))
+            .count();
+        if cancelling * 3 >= compensated.len() { pull } else { 0.0 }
+    }
+
+    /// The `TJ` offset at `index` of `array` as the word-boundary threshold judges it, in thousandths of
+    /// an em: the first nonzero offset after a glyph also takes back `pull`, the
+    /// [`Self::tj_compensated_pull`] of the array, which the pen moved once after that glyph. ~keep
+    pub(super) fn tj_offset_glyph_gap(array: &[TextElement], index: usize, offset: f32, pull: f32) -> f32 {
+        if pull > 0.0 && glyph_before_offset(array, index).is_some() {
+            offset + pull
+        } else {
+            offset
+        }
     }
 
     /// Calculate adaptive TJ offset threshold based on font size and text justification.

@@ -386,6 +386,7 @@ impl<'doc> TextExtractor<'doc> {
                             self.pen_seam = Some(PenSeam::TjArrayEnd);
                         }
                     } else {
+                        let pull = self.tj_compensated_pull(&array);
                         for (index, element) in array.iter().enumerate() {
                             match element {
                                 TextElement::String(s) => {
@@ -418,8 +419,8 @@ impl<'doc> TextExtractor<'doc> {
                                     // Fallback: static threshold if font unavailable or adaptive disabled.
                                     // ~keep
                                     let threshold = self.calculate_adaptive_tj_threshold();
-                                    if *offset < threshold && !self.is_monospace_letter_spacing(&array, index, *offset)
-                                    {
+                                    let gap = Self::tj_offset_glyph_gap(&array, index, *offset, pull);
+                                    if gap < threshold && !self.is_monospace_letter_spacing(&array, index, gap) {
                                         let text_matrix = state.text_matrix;
                                         let ctm = state.ctm;
                                         let font_name = state.font_name.clone();
