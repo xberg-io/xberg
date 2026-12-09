@@ -3549,7 +3549,7 @@ extension AttributesRef {
         RustVec(ptr: __swift_bridge__$Attributes$classes(ptr))
     }
 
-    public func __alef_owned_vec_key_values() -> RustVec<RustString> {
+    public func __alef_owned_vec_key_values() -> RustVec<KeyValueAttribute> {
         RustVec(ptr: __swift_bridge__$Attributes$key_values(ptr))
     }
 }
@@ -5072,11 +5072,11 @@ extension ChunkMetadataRef {
         RustVec(ptr: __swift_bridge__$ChunkMetadata$node_ids(ptr))
     }
 
-    public func __alef_owned_vec_page_spans() -> RustVec<RustString> {
+    public func __alef_owned_vec_page_spans() -> RustVec<PageSpan> {
         RustVec(ptr: __swift_bridge__$ChunkMetadata$page_spans(ptr))
     }
 
-    public func __alef_owned_vec_classifications() -> RustVec<RustString> {
+    public func __alef_owned_vec_classifications() -> RustVec<ClassificationLabel> {
         RustVec(ptr: __swift_bridge__$ChunkMetadata$classifications(ptr))
     }
 }
@@ -5762,11 +5762,11 @@ extension CodeDataNodeRef {
         { let val = __swift_bridge__$CodeDataNode$value(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func __alef_owned_vec_attributes() -> RustVec<RustString> {
+    public func __alef_owned_vec_attributes() -> RustVec<CodeDataAttribute> {
         RustVec(ptr: __swift_bridge__$CodeDataNode$attributes(ptr))
     }
 
-    public func __alef_owned_vec_children() -> RustVec<RustString> {
+    public func __alef_owned_vec_children() -> RustVec<CodeDataNode> {
         RustVec(ptr: __swift_bridge__$CodeDataNode$children(ptr))
     }
 
@@ -5859,7 +5859,7 @@ public class CodeMetadataRef {
     }
 }
 extension CodeMetadataRef {
-    public func __alef_owned_vec_chunks() -> RustVec<RustString> {
+    public func __alef_owned_vec_chunks() -> RustVec<CodeChunkInfo> {
         RustVec(ptr: __swift_bridge__$CodeMetadata$chunks(ptr))
     }
 
@@ -7418,7 +7418,7 @@ extension DbfMetadataRef {
         __swift_bridge__$DbfMetadata$field_count(ptr)
     }
 
-    public func __alef_owned_vec_fields() -> RustVec<RustString> {
+    public func __alef_owned_vec_fields() -> RustVec<DbfFieldInfo> {
         RustVec(ptr: __swift_bridge__$DbfMetadata$fields(ptr))
     }
 }
@@ -7699,7 +7699,7 @@ extension DetectionResultRef {
         __swift_bridge__$DetectionResult$page_height(ptr)
     }
 
-    public func __alef_owned_vec_detections() -> RustVec<RustString> {
+    public func __alef_owned_vec_detections() -> RustVec<LayoutDetection> {
         RustVec(ptr: __swift_bridge__$DetectionResult$detections(ptr))
     }
 }
@@ -8442,7 +8442,7 @@ public class DoctorReportRef {
     }
 }
 extension DoctorReportRef {
-    public func __alef_owned_vec_checks() -> RustVec<RustString> {
+    public func __alef_owned_vec_checks() -> RustVec<DoctorCheck> {
         RustVec(ptr: __swift_bridge__$DoctorReport$checks(ptr))
     }
 }
@@ -8839,7 +8839,7 @@ extension DocumentNodeRef {
         { let val = __swift_bridge__$DocumentNode$bbox(ptr); if val != nil { return BoundingBox(ptr: val!) } else { return nil } }()
     }
 
-    public func __alef_owned_vec_annotations() -> RustVec<RustString> {
+    public func __alef_owned_vec_annotations() -> RustVec<TextAnnotation> {
         RustVec(ptr: __swift_bridge__$DocumentNode$annotations(ptr))
     }
 
@@ -9116,7 +9116,7 @@ public class DocumentStructureRef {
     }
 }
 extension DocumentStructureRef {
-    public func __alef_owned_vec_nodes() -> RustVec<RustString> {
+    public func __alef_owned_vec_nodes() -> RustVec<DocumentNode> {
         RustVec(ptr: __swift_bridge__$DocumentStructure$nodes(ptr))
     }
 
@@ -9124,7 +9124,7 @@ extension DocumentStructureRef {
         { let val = __swift_bridge__$DocumentStructure$source_format(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func __alef_owned_vec_relationships() -> RustVec<RustString> {
+    public func __alef_owned_vec_relationships() -> RustVec<DocumentRelationship> {
         RustVec(ptr: __swift_bridge__$DocumentStructure$relationships(ptr))
     }
 
@@ -11061,7 +11061,7 @@ public class ExcelWorkbookRef {
     }
 }
 extension ExcelWorkbookRef {
-    public func __alef_owned_vec_sheets() -> RustVec<RustString> {
+    public func __alef_owned_vec_sheets() -> RustVec<ExcelSheet> {
         RustVec(ptr: __swift_bridge__$ExcelWorkbook$sheets(ptr))
     }
 
@@ -12943,7 +12943,7 @@ extension FootnoteRef {
         RustString(ptr: __swift_bridge__$Footnote$label(ptr))
     }
 
-    public func __alef_owned_vec_content() -> RustVec<RustString> {
+    public func __alef_owned_vec_content() -> RustVec<FormattedBlock> {
         RustVec(ptr: __swift_bridge__$Footnote$content(ptr))
     }
 }
@@ -13288,7 +13288,7 @@ extension FormattedBlockRef {
         __swift_bridge__$FormattedBlock$level(ptr).intoSwiftRepr()
     }
 
-    public func __alef_owned_vec_inline_content() -> RustVec<RustString> {
+    public func __alef_owned_vec_inline_content() -> RustVec<InlineElement> {
         RustVec(ptr: __swift_bridge__$FormattedBlock$inline_content(ptr))
     }
 
@@ -13304,7 +13304,7 @@ extension FormattedBlockRef {
         { let val = __swift_bridge__$FormattedBlock$code(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func __alef_owned_vec_children() -> RustVec<RustString> {
+    public func __alef_owned_vec_children() -> RustVec<FormattedBlock> {
         RustVec(ptr: __swift_bridge__$FormattedBlock$children(ptr))
     }
 }
@@ -13866,7 +13866,7 @@ public class HeadingContextRef {
     }
 }
 extension HeadingContextRef {
-    public func __alef_owned_vec_headings() -> RustVec<RustString> {
+    public func __alef_owned_vec_headings() -> RustVec<HeadingLevel> {
         RustVec(ptr: __swift_bridge__$HeadingContext$headings(ptr))
     }
 }
@@ -14481,19 +14481,19 @@ extension HtmlMetadataRef {
         RustString(ptr: __swift_bridge__$HtmlMetadata$meta_tags(ptr))
     }
 
-    public func __alef_owned_vec_headers() -> RustVec<RustString> {
+    public func __alef_owned_vec_headers() -> RustVec<HeaderMetadata> {
         RustVec(ptr: __swift_bridge__$HtmlMetadata$headers(ptr))
     }
 
-    public func __alef_owned_vec_links() -> RustVec<RustString> {
+    public func __alef_owned_vec_links() -> RustVec<LinkMetadata> {
         RustVec(ptr: __swift_bridge__$HtmlMetadata$links(ptr))
     }
 
-    public func __alef_owned_vec_images() -> RustVec<RustString> {
+    public func __alef_owned_vec_images() -> RustVec<ImageMetadataType> {
         RustVec(ptr: __swift_bridge__$HtmlMetadata$images(ptr))
     }
 
-    public func __alef_owned_vec_structured_data() -> RustVec<RustString> {
+    public func __alef_owned_vec_structured_data() -> RustVec<StructuredData> {
         RustVec(ptr: __swift_bridge__$HtmlMetadata$structured_data(ptr))
     }
 }
@@ -15109,7 +15109,7 @@ extension ImageMetadataTypeRef {
         RustString(ptr: __swift_bridge__$ImageMetadataType$image_type(ptr))
     }
 
-    public func __alef_owned_vec_attributes() -> RustVec<RustString> {
+    public func __alef_owned_vec_attributes() -> RustVec<KeyValueAttribute> {
         RustVec(ptr: __swift_bridge__$ImageMetadataType$attributes(ptr))
     }
 }
@@ -15530,7 +15530,7 @@ extension JatsMetadataRef {
         RustString(ptr: __swift_bridge__$JatsMetadata$history_dates(ptr))
     }
 
-    public func __alef_owned_vec_contributor_roles() -> RustVec<RustString> {
+    public func __alef_owned_vec_contributor_roles() -> RustVec<ContributorRole> {
         RustVec(ptr: __swift_bridge__$JatsMetadata$contributor_roles(ptr))
     }
 }
@@ -16726,7 +16726,7 @@ extension LinkMetadataRef {
         RustVec(ptr: __swift_bridge__$LinkMetadata$rel(ptr))
     }
 
-    public func __alef_owned_vec_attributes() -> RustVec<RustString> {
+    public func __alef_owned_vec_attributes() -> RustVec<KeyValueAttribute> {
         RustVec(ptr: __swift_bridge__$LinkMetadata$attributes(ptr))
     }
 }
@@ -17478,7 +17478,7 @@ public class MapResultRef {
     }
 }
 extension MapResultRef {
-    public func __alef_owned_vec_urls() -> RustVec<RustString> {
+    public func __alef_owned_vec_urls() -> RustVec<SitemapUrl> {
         RustVec(ptr: __swift_bridge__$MapResult$urls(ptr))
     }
 }
@@ -18271,7 +18271,7 @@ extension MultidocInputRef {
         __swift_bridge__$MultidocInput$page_count(ptr)
     }
 
-    public func __alef_owned_vec_pages() -> RustVec<RustString> {
+    public func __alef_owned_vec_pages() -> RustVec<PageSignals> {
         RustVec(ptr: __swift_bridge__$MultidocInput$pages(ptr))
     }
 }
@@ -19188,7 +19188,7 @@ extension OcrExtractionResultRef {
         RustString(ptr: __swift_bridge__$OcrExtractionResult$metadata(ptr))
     }
 
-    public func __alef_owned_vec_tables() -> RustVec<RustString> {
+    public func __alef_owned_vec_tables() -> RustVec<OcrTable> {
         RustVec(ptr: __swift_bridge__$OcrExtractionResult$tables(ptr))
     }
 
@@ -20739,7 +20739,7 @@ extension PageClassificationRef {
         __swift_bridge__$PageClassification$page_number(ptr)
     }
 
-    public func __alef_owned_vec_labels() -> RustVec<RustString> {
+    public func __alef_owned_vec_labels() -> RustVec<ClassificationLabel> {
         RustVec(ptr: __swift_bridge__$PageClassification$labels(ptr))
     }
 }
@@ -21016,7 +21016,7 @@ extension PageContentRef {
         RustString(ptr: __swift_bridge__$PageContent$content(ptr))
     }
 
-    public func __alef_owned_vec_tables() -> RustVec<RustString> {
+    public func __alef_owned_vec_tables() -> RustVec<Table> {
         RustVec(ptr: __swift_bridge__$PageContent$tables(ptr))
     }
 
@@ -21238,11 +21238,11 @@ public class PageGeometryRef {
     }
 }
 extension PageGeometryRef {
-    public func __alef_owned_vec_paths() -> RustVec<RustString> {
+    public func __alef_owned_vec_paths() -> RustVec<VectorPath> {
         RustVec(ptr: __swift_bridge__$PageGeometry$paths(ptr))
     }
 
-    public func __alef_owned_vec_regions() -> RustVec<RustString> {
+    public func __alef_owned_vec_regions() -> RustVec<PlanRegion> {
         RustVec(ptr: __swift_bridge__$PageGeometry$regions(ptr))
     }
 }
@@ -21326,7 +21326,7 @@ extension PageHierarchyRef {
         __swift_bridge__$PageHierarchy$block_count(ptr)
     }
 
-    public func __alef_owned_vec_blocks() -> RustVec<RustString> {
+    public func __alef_owned_vec_blocks() -> RustVec<HierarchicalBlock> {
         RustVec(ptr: __swift_bridge__$PageHierarchy$blocks(ptr))
     }
 }
@@ -22948,7 +22948,7 @@ public class PlanRegionRef {
     }
 }
 extension PlanRegionRef {
-    public func __alef_owned_vec_polygon() -> RustVec<RustString> {
+    public func __alef_owned_vec_polygon() -> RustVec<VectorPoint> {
         RustVec(ptr: __swift_bridge__$PlanRegion$polygon(ptr))
     }
 
@@ -25138,7 +25138,7 @@ public class RedactionReportRef {
     }
 }
 extension RedactionReportRef {
-    public func __alef_owned_vec_findings() -> RustVec<RustString> {
+    public func __alef_owned_vec_findings() -> RustVec<RedactionFinding> {
         RustVec(ptr: __swift_bridge__$RedactionReport$findings(ptr))
     }
 
@@ -25703,11 +25703,11 @@ extension RevisionDeltaRef {
         RustVec(ptr: __swift_bridge__$RevisionDelta$content(ptr))
     }
 
-    public func __alef_owned_vec_table_changes() -> RustVec<RustString> {
+    public func __alef_owned_vec_table_changes() -> RustVec<CellChange> {
         RustVec(ptr: __swift_bridge__$RevisionDelta$table_changes(ptr))
     }
 
-    public func __alef_owned_vec_property_changes() -> RustVec<RustString> {
+    public func __alef_owned_vec_property_changes() -> RustVec<PropertyChange> {
         RustVec(ptr: __swift_bridge__$RevisionDelta$property_changes(ptr))
     }
 }
@@ -27260,7 +27260,7 @@ extension TableRef {
         { let val = __swift_bridge__$Table$table_id(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func __alef_owned_vec_cell_styles() -> RustVec<RustString> {
+    public func __alef_owned_vec_cell_styles() -> RustVec<TableCellStyle> {
         RustVec(ptr: __swift_bridge__$Table$cell_styles(ptr))
     }
 
@@ -27546,7 +27546,7 @@ extension TableDiffRef {
         __swift_bridge__$TableDiff$to_index(ptr)
     }
 
-    public func __alef_owned_vec_cell_changes() -> RustVec<RustString> {
+    public func __alef_owned_vec_cell_changes() -> RustVec<CellChange> {
         RustVec(ptr: __swift_bridge__$TableDiff$cell_changes(ptr))
     }
 }
@@ -27639,7 +27639,7 @@ extension TableGridRef {
         __swift_bridge__$TableGrid$cols(ptr)
     }
 
-    public func __alef_owned_vec_cells() -> RustVec<RustString> {
+    public func __alef_owned_vec_cells() -> RustVec<GridCell> {
         RustVec(ptr: __swift_bridge__$TableGrid$cells(ptr))
     }
 }
@@ -29396,7 +29396,7 @@ public class VectorPathRef {
     }
 }
 extension VectorPathRef {
-    public func __alef_owned_vec_subpaths() -> RustVec<RustString> {
+    public func __alef_owned_vec_subpaths() -> RustVec<VectorSubpath> {
         RustVec(ptr: __swift_bridge__$VectorPath$subpaths(ptr))
     }
 
