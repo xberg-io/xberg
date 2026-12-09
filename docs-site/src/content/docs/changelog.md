@@ -82,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **concurrency:** `XBERG_WORKER_PROCESSES=N` divides the automatic thread budget (the cgroup quota or default cap, not an explicit `max_threads`) by `N`, rounded down to at least one, so `N` sibling worker processes in one container no longer run about `N` times the CPU quota in Rayon, Tokio and ONNX Runtime threads. Unset, `0` or non-numeric leaves the budget unchanged (#3850).
 - **chart:** `podSecurityContext.fsGroupChangePolicy` defaults to `OnRootMismatch`, so a pod restart no longer recursively re-chowns the cache volume. The recursive `g+rw` change made the saved ONNX graph cache be refused and rebuilt on every restart after the first (#3845).
 - **classification:** Rust callers can opt in to single-label abstention with `prepare_text_classification_with_abstention`. `PreparedTextClassification::parse_response` validates the reply and returns no labels for an explicit null label (#3957).
 - **classification:** `prepare_text_classification` returns the rendered prompt, schema name and JSON response schema of a whole-document classification without creating an LLM client, so a Rust caller that owns provider dispatch can send the request and validate the reply itself. `classify_text` uses the same preparation and behaves as before (#3939).
