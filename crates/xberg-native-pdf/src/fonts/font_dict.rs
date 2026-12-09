@@ -20,6 +20,10 @@ use std::sync::Arc;
 /// Expanded `cfirst clast` entries a single font's /W or /W2 may spend. ~keep
 const MAX_CID_RANGE_INSERTS: usize = 1_000_000;
 
+/// The advance of every spacing accent in the Helvetica and Times standard-14 faces, in
+/// thousandths of an em (Adobe Core-14 AFMs).
+const SPACING_ACCENT_WIDTH: f32 = 333.0;
+
 // Entries this thread expanded from /W and /W2 `cfirst clast` ranges, so a test can bound the expansion without
 // timing it. ~keep
 #[cfg(test)]
@@ -3490,15 +3494,37 @@ impl FontInfo {
         if let Some(w) = self.winansi_punctuation_width(std14, is_times, is_bold, code) {
             return Some(w);
         }
+        if self.decodes_to_spacing_accent(code) {
+            return Some(SPACING_ACCENT_WIDTH);
+        }
         self.std14_width(std14, is_times, is_bold, code)
     }
 
-    /// Standard-14 widths for the WinAnsi punctuation and spacing accents above ASCII.
+    /// Whether `code` decodes to a spacing accent glyph in this font's encoding, whichever
+    /// code the encoding gives it: `/BaseEncoding` dictionaries, StandardEncoding (acute at
+    /// 194) and MacRomanEncoding (acute at 171) place the accents elsewhere than WinAnsi.
+    /// ASCII `^` and `~` are full-width characters, not accents, and keep their widths.
+    fn decodes_to_spacing_accent(&self, code: u8) -> bool {
+        const ACCENTS: [char; 13] = [
+            '\u{0060}', '\u{00B4}', '\u{00A8}', '\u{00AF}', '\u{00B8}', '\u{02C6}', '\u{02DC}', '\u{02DA}', '\u{02D8}',
+            '\u{02D9}', '\u{02DD}', '\u{02DB}', '\u{02C7}',
+        ];
+        match &self.encoding {
+            // The per-family tables already measure the ASCII range of a named encoding, whose
+            // lookup reads code 96 as a grave even under StandardEncoding's `quoteleft`. ~keep
+            Encoding::Standard(name) if code > 126 => standard_encoding_lookup(name, code).is_some_and(|glyph| {
+                let mut glyphs = glyph.chars();
+                matches!((glyphs.next(), glyphs.next()), (Some(accent), None) if ACCENTS.contains(&accent))
+            }),
+            Encoding::Custom(map) => map.get(&code).is_some_and(|glyph| ACCENTS.contains(glyph)),
+            Encoding::Standard(_) | Encoding::Identity => false,
+        }
+    }
+
+    /// Standard-14 widths for the WinAnsi punctuation above ASCII.
     ///
     /// The per-family tables in [`Self::std14_width`] stop at 126, so an en dash
-    /// (150), an em dash (151) or an acute (180) would fall through to the generic
-    /// `default_width`, and an accent kerned back over its letter would seem to end
-    /// before the letter (#3976).
+    /// (150) or em dash (151) would fall through to the generic `default_width`.
     /// Values are the Adobe Core-14 AFM advances. WinAnsiEncoding names these
     /// glyphs at these codes; StandardEncoding is admitted because Annex D.2
     /// leaves 128..=159 unused there, so a byte in that range against a
@@ -3549,8 +3575,6 @@ impl FontInfo {
             ("WinAnsiEncoding", 147 | 148) => quotedbl,
             ("WinAnsiEncoding", 39) => ascii_quotesingle,
             ("WinAnsiEncoding", 96) => 333.0,
-            // Spacing accents: circumflex, tilde, dieresis, macron, acute, cedilla. ~keep
-            ("WinAnsiEncoding", 136 | 152 | 168 | 175 | 180 | 184) => 333.0,
             ("StandardEncoding", 177) => endash,
             ("StandardEncoding", 208) => emdash,
             ("StandardEncoding", 188) => ellipsis,

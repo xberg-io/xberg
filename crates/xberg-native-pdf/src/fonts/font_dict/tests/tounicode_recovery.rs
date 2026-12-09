@@ -172,18 +172,51 @@ fn winansi_apostrophe_and_grave_use_their_own_standard_14_widths() {
     assert_eq!(width("Helvetica", "StandardEncoding", 96), 222.0);
 }
 
-/// WinAnsi's spacing accents above ASCII: circumflex, tilde, dieresis, macron, acute, cedilla.
+/// A spacing accent takes its standard-14 width wherever the font's encoding places it:
+/// WinAnsi, StandardEncoding, MacRoman or an encoding dictionary. ASCII `^` and `~` and the
+/// StandardEncoding `quoteleft` at 96 keep their own widths.
 #[test]
-fn winansi_spacing_accents_use_their_standard_14_widths() {
+fn spacing_accents_use_their_standard_14_widths_in_every_encoding() {
+    let width = |base: &str, encoding: Encoding, code: u16| {
+        make_font(|f| {
+            f.base_font = base.to_string();
+            f.encoding = encoding;
+        })
+        .get_glyph_width(code)
+    };
+    let standard = |name: &str| Encoding::Standard(name.to_string());
     for base in ["Helvetica", "Helvetica-BoldOblique", "Times-Roman", "Times-BoldItalic"] {
         for code in [136, 152, 168, 175, 180, 184] {
-            let font = make_font(|f| {
-                f.base_font = base.to_string();
-                f.encoding = Encoding::Standard("WinAnsiEncoding".to_string());
-            });
-            assert_eq!(font.get_glyph_width(code), 333.0, "{base} code {code}");
+            assert_eq!(
+                width(base, standard("WinAnsiEncoding"), code),
+                333.0,
+                "{base} WinAnsi {code}"
+            );
         }
+        for code in 193..=207 {
+            if code != 201 && code != 204 {
+                assert_eq!(
+                    width(base, standard("StandardEncoding"), code),
+                    333.0,
+                    "{base} Standard {code}"
+                );
+            }
+        }
+        for code in [171, 172, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255] {
+            assert_eq!(
+                width(base, standard("MacRomanEncoding"), code),
+                333.0,
+                "{base} MacRoman {code}"
+            );
+        }
+        let custom = Encoding::Custom(HashMap::from([(65, '\u{b4}'), (66, '\u{2c7}'), (96, '`')]));
+        assert_eq!(width(base, custom.clone(), 65), 333.0, "{base} custom acute");
+        assert_eq!(width(base, custom.clone(), 66), 333.0, "{base} custom caron");
+        assert_eq!(width(base, custom, 96), 333.0, "{base} custom grave");
     }
+    assert_eq!(width("Helvetica", standard("WinAnsiEncoding"), 94), 469.0);
+    assert_eq!(width("Helvetica", standard("WinAnsiEncoding"), 126), 584.0);
+    assert_eq!(width("Helvetica", standard("StandardEncoding"), 96), 222.0);
 }
 
 /// A four-byte code in a mixed-width embedded codespace keeps all 32 bits,
