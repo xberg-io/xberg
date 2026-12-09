@@ -1450,6 +1450,7 @@ pub(crate) struct DisallowLocalUriInputs;
 pub(crate) async fn extract_async_handler(
     State(state): State<ApiState>,
     #[cfg(test)] disallow_local: Option<axum::Extension<DisallowLocalUriInputs>>,
+    _capacity: JobCapacity,
     mut request: UnifiedExtractRequest,
 ) -> Result<axum::response::Response, ApiError> {
     if request.inputs.is_empty() {
@@ -1466,12 +1467,10 @@ pub(crate) async fn extract_async_handler(
     enforce_and_apply_api_uri_policy(&request.inputs, &mut effective_config, allow_local)?;
     apply_multipart_config_fields(&mut effective_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &effective_config)?;
-    // Created after the last fallible step: a rejected submission must not hold a slot. ~keep
+    // Created after the last fallible step: a rejected submission must not hold a slot. The
+    // authoritative check, since `JobCapacity` only turns away a full store before the body is read. ~keep
     let Some(job_id) = state.job_store.create_job() else {
-        return Err(ApiError::new(
-            axum::http::StatusCode::TOO_MANY_REQUESTS,
-            crate::error::XbergError::Other("too many concurrent jobs; try again later".into()),
-        ));
+        return Err(too_many_jobs_error());
     };
     effective_config.cancel_token = state.job_store.cancellation_token(&job_id);
 
@@ -1494,6 +1493,34 @@ pub(crate) async fn extract_async_handler(
         axum::Json(AsyncJobResponse { job_id }),
     )
         .into_response())
+}
+
+#[cfg(feature = "api")]
+fn too_many_jobs_error() -> ApiError {
+    ApiError::new(
+        axum::http::StatusCode::TOO_MANY_REQUESTS,
+        crate::error::XbergError::Other("too many concurrent jobs; try again later".into()),
+    )
+}
+
+/// Rejects a `POST /extract-async` with 429 while the job store is full, ahead of the body
+/// extractor, so a submission that would be refused does not first buffer and parse its body.
+#[cfg(feature = "api")]
+pub(crate) struct JobCapacity;
+
+#[cfg(feature = "api")]
+impl axum::extract::FromRequestParts<ApiState> for JobCapacity {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        _parts: &mut axum::http::request::Parts,
+        state: &ApiState,
+    ) -> Result<Self, Self::Rejection> {
+        if state.job_store.active_count() >= super::jobs::MAX_ACTIVE_JOBS {
+            return Err(too_many_jobs_error());
+        }
+        Ok(Self)
+    }
 }
 
 /// Run one async extraction job to its terminal state. `guard` fails the job if this
@@ -2797,11 +2824,12 @@ mod tests {
                 .await
                 .expect("handler responded");
 
-            assert_eq!(
-                response.status(),
-                StatusCode::BAD_REQUEST,
-                "active jobs: {active_count}"
-            );
+            let expected = if active_count == MAX_ACTIVE_JOBS {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            assert_eq!(response.status(), expected, "active jobs: {active_count}");
             assert_eq!(job_store.active_count(), active_count);
         }
     }
@@ -2830,6 +2858,30 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(job_store.active_count(), crate::api::jobs::MAX_ACTIVE_JOBS);
+    }
+
+    #[cfg(feature = "api")]
+    #[tokio::test]
+    async fn should_return_429_for_a_full_job_store_before_parsing_the_body() {
+        let job_store = Arc::new(crate::api::jobs::JobStore::new());
+        for _ in 0..crate::api::jobs::MAX_ACTIVE_JOBS {
+            job_store.create_job().expect("slot available");
+        }
+        let app = test_router_with_store(Arc::clone(&job_store));
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/extract-async")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{not json"))
+                    .expect("valid request"),
+            )
+            .await
+            .expect("handler responded");
+
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[cfg(feature = "api")]
@@ -2880,9 +2932,14 @@ mod tests {
             use_toon: false,
             include_image_data: false,
         };
-        let error = extract_async_handler(State(test_api_state(Arc::clone(&job_store))), None, request)
-            .await
-            .expect_err("admission must see the upload owner still holding the last slot");
+        let error = extract_async_handler(
+            State(test_api_state(Arc::clone(&job_store))),
+            None,
+            JobCapacity,
+            request,
+        )
+        .await
+        .expect_err("admission must see the upload owner still holding the last slot");
 
         assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(job_store.active_count(), MAX_ACTIVE_JOBS - 1);
@@ -2914,6 +2971,11 @@ mod tests {
                 .await
                 .expect("handler responded");
 
+            if active_count == MAX_ACTIVE_JOBS {
+                assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                assert_eq!(job_store.active_count(), active_count);
+                continue;
+            }
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
             let body = axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
             let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
