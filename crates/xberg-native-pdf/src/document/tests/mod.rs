@@ -45,3 +45,4 @@ mod spans_text;
 mod spans_text_rtl;
 mod tables;
 mod text_assembly;
+mod tracked_spacing;
