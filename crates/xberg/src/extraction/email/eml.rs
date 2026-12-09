@@ -283,7 +283,8 @@ pub(super) fn build_email_attachments(
                 let contents = recover_base64_contents(&attachment)
                     .map(Cow::Owned)
                     .unwrap_or_else(|| attachment.decoded());
-                (Some(Bytes::copy_from_slice(&contents)), contents.len())
+                let size = contents.len();
+                (Some(Bytes::from(contents.into_owned())), size)
             }
         };
 
