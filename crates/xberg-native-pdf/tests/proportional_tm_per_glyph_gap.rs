@@ -1,9 +1,9 @@
 //! Two glyph runs shown by separate `Tm` + `Tj` operators on one baseline in a proportional font.
 //!
 //! The `Operator::Tm` continuation in `extractors/text/operators.rs` joins runs on one baseline into
-//! one buffer. A gap of at least a word space (`TM_WORD_GAP_OF_SPACE` of the font's own space)
+//! one buffer. A gap of 0.85 of the word space (the space the font declares, never under 0.278 em)
 //! ends the run, so the span merge reads two words; a seam under it stays in the run
-//! (`table_cell_word_seam.rs` pins a seam of 0.70 of the face's word space). A jump past the
+//! (`table_cell_word_seam.rs` pins a seam of 0.70 of Helvetica's word space). A jump past the
 //! column gap ends the run on its own.
 
 use xberg_native_pdf::document::PdfDocument;

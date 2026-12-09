@@ -26,13 +26,16 @@ enum Font {
     HelveticaWidths,
     /// Standard Courier: every glyph advances 0.6 em.
     Courier,
+    /// A face that is not a standard one, with no font file: `/Widths` for `a` to `z` as in Helvetica
+    /// and the given advance for the space, in 1/1000 em.
+    Embedded { space: u32 },
 }
 
 impl Font {
-    fn advance(self, piece: &str) -> f32 {
+    fn advance(self, piece: &str, size: f32) -> f32 {
         match self {
-            Font::Courier => piece.len() as f32 * 0.6 * SIZE,
-            _ => piece.bytes().map(|c| WIDTHS[(c - b'a') as usize] as f32).sum::<f32>() / 1000.0 * SIZE,
+            Font::Courier => piece.len() as f32 * 0.6 * size,
+            _ => piece.bytes().map(|c| WIDTHS[(c - b'a') as usize] as f32).sum::<f32>() / 1000.0 * size,
         }
     }
 }
@@ -51,12 +54,19 @@ enum Pieces {
     Words,
     /// Each word is two `Tm` + `Tj`. The gap inside a word is the amount, in em; between words it is 0.278 em.
     SplitWords,
+    /// Each letter is its own `Tm` + `Tj`. The gap after each glyph is the amount, in em; between words
+    /// there is 0.278 em on top of it.
+    Letters,
 }
 
 /// `scale` is the horizontal scaling in percent (`Tz`): the glyph advances and the em gaps shrink with it.
 fn content(pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f32) -> Vec<u8> {
+    content_at(SIZE, pieces, amount_em, layout, font, scale)
+}
+
+fn content_at(size: f32, pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f32) -> Vec<u8> {
     let h = scale / 100.0;
-    let mut ops = vec!["BT".to_string(), format!("/F1 {SIZE} Tf {scale} Tz")];
+    let mut ops = vec!["BT".to_string(), format!("/F1 {size} Tf {scale} Tz")];
     for line in 0..3 {
         let y = 720.0 - line as f32 * 24.0;
         let mut x = 72.0f32;
@@ -64,22 +74,38 @@ fn content(pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f3
             let parts: Vec<&str> = match pieces {
                 Pieces::Words => vec![word],
                 Pieces::SplitWords => vec![&word[..word.len() / 2], &word[word.len() / 2..]],
+                Pieces::Letters => (0..word.len()).map(|i| &word[i..=i]).collect(),
             };
             for (j, part) in parts.iter().enumerate() {
                 if layout == Layout::TextObjectPerPiece {
-                    ops.push(format!("ET BT /F1 {SIZE} Tf {scale} Tz"));
+                    ops.push(format!("ET BT /F1 {size} Tf {scale} Tz"));
                 }
                 ops.push(format!("1 0 0 1 {x:.3} {y:.3} Tm ({part}) Tj"));
-                x += font.advance(part) * h;
+                x += font.advance(part, size) * h;
                 if j + 1 < parts.len() {
-                    x += amount_em * SIZE * h;
+                    x += amount_em * size * h;
                 }
             }
             x += h * match pieces {
-                Pieces::Words => amount_em * SIZE,
-                Pieces::SplitWords => 0.278 * SIZE,
+                Pieces::Words => amount_em * size,
+                Pieces::SplitWords => 0.278 * size,
+                Pieces::Letters => (amount_em + 0.278) * size,
             };
         }
+    }
+    ops.push("ET".to_string());
+    ops.join("\n").into_bytes()
+}
+
+/// On each of three lines, a one-letter word and then a word of the vocabulary, each its own `Tm` +
+/// `Tj`, the gap between them the amount, in em.
+fn lone_letter_content(amount_em: f32, font: Font) -> Vec<u8> {
+    let mut ops = vec!["BT".to_string(), format!("/F1 {SIZE} Tf")];
+    for (line, word) in VOCABULARY.iter().take(3).enumerate() {
+        let y = 720.0 - line as f32 * 24.0;
+        ops.push(format!("1 0 0 1 72.000 {y:.3} Tm (a) Tj"));
+        let x = 72.0 + font.advance("a", SIZE) + amount_em * SIZE;
+        ops.push(format!("1 0 0 1 {x:.3} {y:.3} Tm ({word}) Tj"));
     }
     ops.push("ET".to_string());
     ops.join("\n").into_bytes()
@@ -104,11 +130,25 @@ fn pdf(content: &[u8], font: Font) -> Vec<u8> {
                 widths.join(" ")
             )
         }
+        Font::Embedded { space } => {
+            let widths: Vec<String> = (32u32..256)
+                .map(|c| match c {
+                    32 => space.to_string(),
+                    97..=122 => WIDTHS[(c - 97) as usize].to_string(),
+                    _ => "278".to_string(),
+                })
+                .collect();
+            format!(
+                "<< /Type /Font /Subtype /TrueType /BaseFont /QWERTY+TestSans /Encoding /WinAnsiEncoding \
+                 /FirstChar 32 /LastChar 255 /Widths [{}] /FontDescriptor 6 0 R >>",
+                widths.join(" ")
+            )
+        }
     };
 
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
-    let objects = [
+    let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
@@ -117,6 +157,13 @@ fn pdf(content: &[u8], font: Font) -> Vec<u8> {
         String::new(),
         font_dict,
     ];
+    if matches!(font, Font::Embedded { .. }) {
+        objects.push(
+            "<< /Type /FontDescriptor /FontName /QWERTY+TestSans /Flags 32 /FontBBox [-200 -250 1200 950] \
+             /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 >>"
+                .to_string(),
+        );
+    }
     for (i, object) in objects.iter().enumerate() {
         offsets.push(out.len());
         if i == 3 {
@@ -146,11 +193,20 @@ fn open(pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f32) 
     PdfDocument::from_bytes(pdf(&content(pieces, amount_em, layout, font, scale), font)).expect("open")
 }
 
-fn tokens(pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f32) -> Vec<String> {
-    let text = open(pieces, amount_em, layout, font, scale)
+fn tokens_of(content: &[u8], font: Font) -> Vec<String> {
+    let text = PdfDocument::from_bytes(pdf(content, font))
+        .expect("open")
         .extract_text(0)
         .expect("extract_text");
     text.split_whitespace().map(str::to_string).collect()
+}
+
+fn tokens_at(size: f32, pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f32) -> Vec<String> {
+    tokens_of(&content_at(size, pieces, amount_em, layout, font, scale), font)
+}
+
+fn tokens(pieces: Pieces, amount_em: f32, layout: Layout, font: Font, scale: f32) -> Vec<String> {
+    tokens_at(SIZE, pieces, amount_em, layout, font, scale)
 }
 
 fn expected() -> Vec<String> {
@@ -242,7 +298,7 @@ fn fixed_pitch_words_stay_in_one_run_per_line() {
 fn a_run_that_ends_in_a_space_takes_the_next_word_into_the_run() {
     let content = format!(
         "BT /F1 {SIZE} Tf\n1 0 0 1 72 700 Tm (people ) Tj\n1 0 0 1 {x:.3} 700 Tm (market) Tj\nET",
-        x = 72.0 + Font::Helvetica.advance("people") + 0.278 * SIZE + SIZE
+        x = 72.0 + Font::Helvetica.advance("people", SIZE) + 0.278 * SIZE + SIZE
     );
     let doc = PdfDocument::from_bytes(pdf(content.as_bytes(), Font::Helvetica)).expect("open");
     let spans = doc.extract_spans(0).expect("spans");
@@ -255,7 +311,7 @@ fn a_run_that_ends_in_a_space_takes_the_next_word_into_the_run() {
 #[test]
 fn a_rotated_run_keeps_its_old_path() {
     let (c, s) = (5.0f32.to_radians().cos(), 5.0f32.to_radians().sin());
-    let along = Font::Helvetica.advance("people") + SIZE;
+    let along = Font::Helvetica.advance("people", SIZE) + SIZE;
     let content = format!(
         "BT /F1 {SIZE} Tf\n{c} {s} {ns} {c} 72 700 Tm (people) Tj\n{c} {s} {ns} {c} {x:.3} {y:.3} Tm (market) Tj\nET",
         ns = -s,
@@ -331,4 +387,85 @@ fn a_vertical_run_keeps_its_old_path() {
         "{:?}",
         spans.iter().map(|s| &s.text).collect::<Vec<_>>()
     );
+}
+
+/// Faces that declare their space in `/Widths` and carry no font file, as a subset font does.
+const EMBEDDED_FACES: [(&str, Font); 3] = [
+    ("declared space 170", Font::Embedded { space: 170 }),
+    ("declared space 250", Font::Embedded { space: 250 }),
+    ("declared space 318", Font::Embedded { space: 318 }),
+];
+
+/// A word set in pieces, with a seam of 0.15 to 0.22 em at 9 pt, stays whole in a face that declares a
+/// narrow space: the bound is the word space of any face, never less than 278 (1/1000 em).
+#[test]
+fn a_word_in_pieces_stays_whole_in_a_face_that_declares_a_narrow_space() {
+    for (name, font) in EMBEDDED_FACES {
+        for seam in [0.15f32, 0.194, 0.22] {
+            assert_eq!(
+                tokens_at(9.0, Pieces::SplitWords, seam, Layout::OneTextObject, font, 100.0),
+                expected(),
+                "{name}, seam {seam} em"
+            );
+        }
+    }
+}
+
+/// A word placed glyph by glyph, each letter with its own `Tm`, stays whole at an even gap of 0.25 em
+/// or more, and the words of the line still come apart at the word space on top of that gap.
+#[test]
+fn a_word_placed_glyph_by_glyph_stays_whole_and_the_words_part() {
+    let faces = [("Helvetica", Font::Helvetica), EMBEDDED_FACES[0], EMBEDDED_FACES[2]];
+    for (name, font) in faces {
+        for tracking in [0.25f32, 0.30, 0.40] {
+            assert_eq!(
+                tokens_at(10.0, Pieces::Letters, tracking, Layout::OneTextObject, font, 100.0),
+                expected(),
+                "{name}, tracking {tracking} em"
+            );
+        }
+    }
+}
+
+/// The bound, from both sides. Words placed one by one stay in one run 0.230 em apart and part at
+/// 0.245 em in a face whose space is 278 or narrower (0.85 of 278 is 0.236); in a face that declares
+/// 318 they stay in one run at 0.262 em and part at 0.280 em (0.85 of 318 is 0.270).
+#[test]
+fn a_gap_just_under_the_bound_keeps_the_run_and_just_over_it_parts_the_words() {
+    let joined: Vec<String> = (0..3).map(|_| VOCABULARY.concat()).collect();
+    let cases = [
+        ("Helvetica", Font::Helvetica, 0.230f32, 0.245f32),
+        ("declared space 170", EMBEDDED_FACES[0].1, 0.230, 0.245),
+        ("declared space 318", EMBEDDED_FACES[2].1, 0.262, 0.280),
+    ];
+    for (name, font, under, over) in cases {
+        assert_eq!(
+            tokens_at(10.0, Pieces::Words, under, Layout::OneTextObject, font, 100.0),
+            joined,
+            "{name}, gap {under} em"
+        );
+        assert_eq!(
+            tokens_at(10.0, Pieces::Words, over, Layout::OneTextObject, font, 100.0),
+            expected(),
+            "{name}, gap {over} em"
+        );
+    }
+}
+
+/// A one-letter word ends its run only at a gap of one and a half word spaces (0.417 em): a word
+/// placed glyph by glyph shows its first letter alone. From 0.5 em the two words come apart.
+#[test]
+fn a_one_letter_word_before_a_word_parts_at_over_one_and_a_half_word_spaces() {
+    let want: Vec<String> = VOCABULARY
+        .iter()
+        .take(3)
+        .flat_map(|word| ["a".to_string(), word.to_string()])
+        .collect();
+    for gap in [0.5f32, 0.6, 1.0, 1.67] {
+        assert_eq!(
+            tokens_of(&lone_letter_content(gap, Font::Helvetica), Font::Helvetica),
+            want,
+            "gap {gap} em"
+        );
+    }
 }
