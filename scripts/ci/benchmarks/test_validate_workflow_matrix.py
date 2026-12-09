@@ -65,14 +65,14 @@ class TestWorkflowMatrixValidation(unittest.TestCase):
     def test_expands_every_exact_contract_cell_once(self) -> None:
         cells = VALIDATOR.workflow_cells(WORKFLOW)
 
-        assert len(cells) == 159
-        assert len({VALIDATOR.cell_key(cell) for cell in cells}) == 159
+        assert len(cells) == 158
+        assert len({VALIDATOR.cell_key(cell) for cell in cells}) == 158
         assert sum(not cell["optional"] for cell in cells) == 86
 
         # OmniDocBench is bounded to markdown/single-file, and only the scan cohort's xberg cells
         # are required; the text-layer cohort's cells are best-effort. ~keep
         omni = [cell for cell in cells if cell["cohort"].startswith("omnidocbench-")]
-        assert len(omni) == 17
+        assert len(omni) == 16
         assert all(cell["mode"] == "single-file" for cell in omni)
         assert all(cell["output_format"] == "markdown" for cell in omni if cell["framework"].startswith("xberg-"))
         assert sum(not cell["optional"] for cell in omni) == 2

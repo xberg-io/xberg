@@ -590,3 +590,87 @@ fn test_content_size_guard_passes_for_normal_email() {
     let result = extractor.extract_sync(eml.as_bytes(), "message/rfc822", &config);
     assert!(result.is_ok(), "normal email must not be rejected: {:?}", result.err());
 }
+
+const OVER_CAP_HTML_EML: &[u8] =
+    b"From: a@example.com\r\nSubject: cap\r\nContent-Type: text/html\r\n\r\n<p>one</p><p>two</p>\r\n";
+
+fn config_with_html_element_cap(max_html_elements: usize) -> ExtractionConfig {
+    ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_html_elements,
+            ..SecurityLimits::default()
+        }),
+        ..ExtractionConfig::default()
+    }
+}
+
+fn paragraph_texts(doc: &InternalDocument) -> Vec<&str> {
+    doc.elements
+        .iter()
+        .filter(|element| matches!(element.kind, crate::types::internal::ElementKind::Paragraph))
+        .map(|element| element.text.as_str())
+        .collect()
+}
+
+#[test]
+fn an_html_body_over_the_element_cap_is_not_parsed_into_structure() {
+    let doc = EmailExtractor::new()
+        .extract_sync(OVER_CAP_HTML_EML, "message/rfc822", &ExtractionConfig::default())
+        .unwrap();
+    assert_eq!(
+        paragraph_texts(&doc),
+        vec!["one", "two"],
+        "under the cap the HTML structure is kept"
+    );
+
+    let doc = EmailExtractor::new()
+        .extract_sync(OVER_CAP_HTML_EML, "message/rfc822", &config_with_html_element_cap(3))
+        .unwrap();
+    assert_eq!(paragraph_texts(&doc), vec!["one two"]);
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|w| w.message.contains("security_limits.max_html_elements")),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
+#[cfg(feature = "tokio-runtime")]
+#[tokio::test]
+async fn an_html_body_over_the_element_cap_is_not_parsed_into_structure_async() {
+    let doc = EmailExtractor::new()
+        .extract_content(OVER_CAP_HTML_EML, "message/rfc822", &config_with_html_element_cap(3))
+        .await
+        .unwrap();
+    assert_eq!(paragraph_texts(&doc), vec!["one two"]);
+}
+
+/// MSG keeps an HTML body beside a plain-text one, so the cap must stop the structure parse
+/// even when `content` never went through the HTML cleaner.
+#[test]
+fn an_msg_shaped_html_body_over_the_element_cap_uses_the_plain_body() {
+    let result = crate::types::EmailExtractionResult {
+        subject: None,
+        from_email: None,
+        to_emails: vec![],
+        cc_emails: vec![],
+        bcc_emails: vec![],
+        date: None,
+        message_id: None,
+        plain_text: Some("plain body".to_string()),
+        html_content: Some("<p>one</p><p>two</p>".to_string()),
+        content: "plain body".to_string(),
+        attachments: vec![],
+        metadata: std::collections::HashMap::new(),
+    };
+    let within = EmailExtractor::build_internal_document(&result, &SecurityLimits::default(), &[]);
+    assert_eq!(paragraph_texts(&within), vec!["one", "two"]);
+
+    let limits = SecurityLimits {
+        max_html_elements: 3,
+        ..SecurityLimits::default()
+    };
+    let over = EmailExtractor::build_internal_document(&result, &limits, &[]);
+    assert_eq!(paragraph_texts(&over), vec!["plain body"]);
+}

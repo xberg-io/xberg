@@ -96,6 +96,11 @@ pub struct PdfImage {
     /// when `/SMaskInData` is 1 or 2 and the image has no `/SMask`. (GH#1902) ~keep
     #[serde(skip)]
     soft_mask_in_data: Option<JpxSoftMaskInData>,
+    /// For a `/Separation` image, what each stored sample paints. `data` keeps the tints, which
+    /// separation-plate routing reads, so every conversion to displayable pixels maps them through
+    /// this. (GH#3972) ~keep
+    #[serde(skip)]
+    separation_tints: Option<std::sync::Arc<super::separation_tints::SeparationTintLut>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +139,7 @@ impl PdfImage {
             raw_indexed_samples: None,
             color_key_samples: None,
             soft_mask_in_data: None,
+            separation_tints: None,
         }
     }
 
@@ -186,6 +192,11 @@ impl PdfImage {
         self.soft_mask_in_data.as_ref()
     }
 
+    /// What each stored sample of a `/Separation` image paints; see the field docs.
+    pub(crate) fn separation_tints(&self) -> Option<&super::separation_tints::SeparationTintLut> {
+        self.separation_tints.as_deref()
+    }
+
     /// Create a new PDF image with spatial metadata.
     pub fn with_spatial(
         width: u32,
@@ -214,6 +225,7 @@ impl PdfImage {
             raw_indexed_samples: None,
             color_key_samples: None,
             soft_mask_in_data: None,
+            separation_tints: None,
         }
     }
 
@@ -264,6 +276,7 @@ impl PdfImage {
             raw_indexed_samples: None,
             color_key_samples: None,
             soft_mask_in_data: None,
+            separation_tints: None,
         }
     }
 
@@ -394,6 +407,12 @@ impl PdfImage {
 
     /// Save the image as PNG format.
     pub fn save_as_png(&self, path: impl AsRef<Path>) -> Result<()> {
+        if self.separation_tints.is_some() {
+            return self
+                .to_dynamic_image()?
+                .save_with_format(path, image::ImageFormat::Png)
+                .map_err(|e| Error::Image(format!("Failed to save PNG: {}", e)));
+        }
         match &self.data {
             ImageData::Jpeg(jpeg_data) => {
                 if self.color_space.components() == 4 {
@@ -422,6 +441,12 @@ impl PdfImage {
 
     /// Save the image as JPEG format.
     pub fn save_as_jpeg(&self, path: impl AsRef<Path>) -> Result<()> {
+        if self.separation_tints.is_some() {
+            return self
+                .to_dynamic_image()?
+                .save_with_format(path, image::ImageFormat::Jpeg)
+                .map_err(|e| Error::Image(format!("Failed to save JPEG: {}", e)));
+        }
         match &self.data {
             // Pass-through for RGB / grayscale JPEGs — viewers handle those
             // uniformly. CMYK JPEGs (4-channel ColorSpace such as DeviceCMYK
@@ -526,11 +551,11 @@ impl PdfImage {
         use base64::{Engine, engine::general_purpose::STANDARD};
 
         match &self.data {
-            ImageData::Jpeg(jpeg_data) => {
+            ImageData::Jpeg(jpeg_data) if self.separation_tints.is_none() => {
                 let base64_str = STANDARD.encode(jpeg_data);
                 Ok(format!("data:image/jpeg;base64,{}", base64_str))
             }
-            ImageData::Raw { .. } => {
+            ImageData::Jpeg(_) | ImageData::Raw { .. } => {
                 let png_bytes = self.to_png_bytes()?;
                 let base64_str = STANDARD.encode(&png_bytes);
                 Ok(format!("data:image/png;base64,{}", base64_str))
@@ -540,9 +565,17 @@ impl PdfImage {
 
     /// Convert this PDF image to a `DynamicImage`.
     pub fn to_dynamic_image(&self) -> Result<image::DynamicImage> {
-        match &self.data {
-            ImageData::Jpeg(jpeg_data) => self.jpeg_to_dynamic_image(jpeg_data),
-            ImageData::Raw { pixels, format } => self.raw_to_dynamic_image(pixels, format),
+        match (&self.data, self.separation_tints.as_deref()) {
+            (
+                ImageData::Raw {
+                    pixels,
+                    format: PixelFormat::Grayscale,
+                },
+                Some(tints),
+            ) => tints.map_samples(self.width, self.height, pixels),
+            (ImageData::Jpeg(jpeg_data), Some(tints)) => tints.map_image(self.jpeg_to_dynamic_image(jpeg_data)?),
+            (ImageData::Jpeg(jpeg_data), _) => self.jpeg_to_dynamic_image(jpeg_data),
+            (ImageData::Raw { pixels, format }, _) => self.raw_to_dynamic_image(pixels, format),
         }
     }
 
@@ -1489,6 +1522,29 @@ pub fn extract_image_from_xobject_at(
     color_space_map: Option<&std::collections::HashMap<String, crate::object::Object>>,
     target: Option<(u32, u32)>,
 ) -> Result<PdfImage> {
+    extract_image(doc, xobject, obj_ref, color_space_map, target, true)
+}
+
+/// [`extract_image_from_xobject`] for a reader of the stored samples alone, such as
+/// separation-plate routing, which never converts them to display pixels and so has no use for a
+/// `/Separation` image's tint table.
+pub(crate) fn extract_image_samples_from_xobject(
+    doc: Option<&crate::document::PdfDocument>,
+    xobject: &crate::object::Object,
+    obj_ref: Option<ObjectRef>,
+    color_space_map: Option<&std::collections::HashMap<String, crate::object::Object>>,
+) -> Result<PdfImage> {
+    extract_image(doc, xobject, obj_ref, color_space_map, None, false)
+}
+
+fn extract_image(
+    doc: Option<&crate::document::PdfDocument>,
+    xobject: &crate::object::Object,
+    obj_ref: Option<ObjectRef>,
+    color_space_map: Option<&std::collections::HashMap<String, crate::object::Object>>,
+    target: Option<(u32, u32)>,
+    with_tints: bool,
+) -> Result<PdfImage> {
     #[cfg(test)]
     DECODE_CALL_COUNT.with(|count| count.set(count.get() + 1));
 
@@ -1855,7 +1911,20 @@ pub fn extract_image_from_xobject_at(
     // 8 whatever the dictionary declares (GH#1901). This is not a move out of
     // the raw sample space, so it does not take part in the check above. ~keep
     let effective_bpc = if is_jpx { 8 } else { stored_depth };
+    let separation_tints = match (doc, color_space) {
+        (Some(doc), ColorSpace::Separation) if with_tints => {
+            // A DCT or JPX stream, and a raw one whose unpack was refused, still owes its
+            // samples the /Decode map, so the table applies it. ~keep
+            let decode = (!decode_folded_in)
+                .then(|| decode_ranges(dict.get("Decode"), 1))
+                .flatten()
+                .and_then(|ranges| ranges.first().copied());
+            super::separation_tints::separation_tints(doc, &resolved_color_space, decode, rendering_intent)
+        }
+        _ => None,
+    };
     let mut image = PdfImage::new(width, height, color_space, effective_bpc, data);
+    image.separation_tints = separation_tints;
     image.set_samples_are_raw(samples_are_raw);
     image.set_decode_folded_in(decode_folded_in);
     if let Some(indices) = raw_indexed_samples {

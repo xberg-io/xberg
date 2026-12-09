@@ -129,16 +129,18 @@ pub(crate) fn extract_email_content(
     data: &[u8],
     mime_type: &str,
     fallback_codepage: Option<u32>,
+    security_limits: &SecurityLimits,
 ) -> Result<ParsedEmailContent> {
     if data.is_empty() {
         return Err(XbergError::validation("Email content is empty".to_string()));
     }
 
     match mime_type {
-        "message/rfc822" | "text/plain" => parse_eml_content_internal(data, false, None),
+        "message/rfc822" | "text/plain" => {
+            parse_eml_content_internal(data, false, None, security_limits.max_html_elements)
+        }
         "application/vnd.ms-outlook" => {
-            let (result, _, warnings) =
-                parse_msg_content_with_nested(data, fallback_codepage, &SecurityLimits::default())?;
+            let (result, _, warnings) = parse_msg_content_with_nested(data, fallback_codepage, security_limits)?;
             Ok(ParsedEmailContent {
                 result,
                 nested_messages: Vec::new(),
@@ -165,7 +167,9 @@ pub(crate) fn extract_email_content_with_nested(
     }
 
     match mime_type {
-        "message/rfc822" | "text/plain" => parse_eml_content_internal(data, true, max_nested_message_bytes),
+        "message/rfc822" | "text/plain" => {
+            parse_eml_content_internal(data, true, max_nested_message_bytes, security_limits.max_html_elements)
+        }
         "application/vnd.ms-outlook" => {
             let (result, nested_embedded_messages, warnings) =
                 parse_msg_content_with_nested(data, fallback_codepage, security_limits)?;
@@ -244,39 +248,56 @@ pub(crate) fn build_email_text_output(result: &EmailExtractionResult) -> String 
     text_parts.join("\n")
 }
 
-/// Plain text of an HTML body. Warnings from the HTML conversion go to `warnings` when its
-/// output is the text returned.
-pub(crate) fn clean_html_content(
+/// Plain text of an HTML body under the default `max_html_elements`. Warnings from the HTML
+/// conversion go to `warnings` when its output is the text returned.
+pub(crate) fn clean_html_content(html: &str, warnings: &mut Vec<ProcessingWarning>) -> String {
+    clean_html_content_within(html, SecurityLimits::default().max_html_elements, warnings)
+}
+
+/// Plain text of an HTML body. A body with more tags than `max_html_elements` is not converted,
+/// since conversion memory grows with the element count; it is tag-stripped instead, with a warning.
+pub(crate) fn clean_html_content_within(
     html: &str,
-    #[cfg_attr(not(feature = "html"), allow(unused_variables))] warnings: &mut Vec<ProcessingWarning>,
+    max_html_elements: usize,
+    warnings: &mut Vec<ProcessingWarning>,
 ) -> String {
     if html.is_empty() {
         return String::new();
     }
 
-    #[cfg(feature = "html")]
-    {
-        if let Ok((text, _, _, _, conversion_warnings)) = crate::extraction::html::convert_html_to_markdown_with_tables(
+    let limits = SecurityLimits {
+        max_html_elements,
+        ..SecurityLimits::default()
+    };
+    if let Err(error) = crate::extraction::html::enforce_html_element_cap(html, &limits) {
+        warnings.push(ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("email"),
+            message: std::borrow::Cow::Owned(format!(
+                "HTML body was not converted: {error}; its tags were stripped instead"
+            )),
+        });
+    } else if let Ok((text, _, _, _, conversion_warnings)) =
+        crate::extraction::html::convert_html_to_markdown_with_tables(
             html,
             None,
             Some(crate::core::config::OutputFormat::Plain),
-        ) {
-            let trimmed = text.trim().to_string();
-            if !trimmed.is_empty() {
-                crate::extraction::html::push_conversion_warnings(
-                    warnings,
-                    "email",
-                    "HTML body conversion",
-                    &conversion_warnings,
-                );
-                return trimmed;
-            }
+        )
+    {
+        let trimmed = text.trim().to_string();
+        if !trimmed.is_empty() {
+            crate::extraction::html::push_conversion_warnings(
+                warnings,
+                "email",
+                "HTML body conversion",
+                &conversion_warnings,
+            );
+            return trimmed;
         }
     }
 
     let cleaned = script_regex().replace_all(html, "");
     let cleaned = style_regex().replace_all(&cleaned, "");
-    let cleaned = html_tag_regex().replace_all(&cleaned, "");
+    let cleaned = html_tag_regex().replace_all(&cleaned, " ");
     let cleaned = whitespace_regex().replace_all(&cleaned, " ");
 
     cleaned.trim().to_string()

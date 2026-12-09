@@ -1,5 +1,7 @@
 use super::*;
-use std::io::Write;
+use crate::core::mime::SHAPEFILE_ZIP_MIME_TYPE;
+use crate::extractors::security::SecurityLimits;
+use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 
 fn shp_file(shape_type: i32, bounds: [f64; 8], records: &[Vec<u8>]) -> Vec<u8> {
@@ -109,7 +111,7 @@ fn geometry_block(doc: &InternalDocument) -> &str {
 }
 
 #[tokio::test]
-async fn point_shapefile_reports_type_count_bounds_and_sample() {
+async fn point_shapefile_reports_type_count_bounds_and_features() {
     let doc = extract_shp(&points_shp()).await.unwrap();
     let texts: Vec<&str> = doc.elements.iter().map(|element| element.text.as_str()).collect();
     assert!(
@@ -169,13 +171,11 @@ async fn z_and_m_ranges_are_reported_and_m_no_data_is_omitted() {
 }
 
 #[tokio::test]
-async fn sample_is_capped_but_every_record_is_counted() {
-    let records: Vec<Vec<u8>> = (0..MAX_SAMPLE_FEATURES + 5)
-        .map(|i| point_record(i as f64, 0.0))
-        .collect();
+async fn every_feature_is_listed_and_counted() {
+    let records: Vec<Vec<u8>> = (0..25).map(|i| point_record(i as f64, 0.0)).collect();
     let file = shp_file(1, [0.0; 8], &records);
     let doc = extract_shp(&file).await.unwrap();
-    assert_eq!(doc.tables[0].cells.len(), MAX_SAMPLE_FEATURES + 1);
+    assert_eq!(doc.tables[0].cells.len(), 26);
     assert_eq!(
         doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
         25
@@ -246,7 +246,7 @@ async fn a_record_of_the_wrong_shape_type_first_is_an_error() {
 }
 
 #[tokio::test]
-async fn bundle_reports_geometry_fields_and_sample_rows() {
+async fn bundle_reports_geometry_fields_and_rows() {
     let dbf = dbf_file(
         &[("NAME", b'C', 8), ("POP", b'N', 6)],
         &[
@@ -272,12 +272,12 @@ async fn bundle_reports_geometry_fields_and_sample_rows() {
         &[vec!["NAME", "POP"], vec!["Berlin", "3700"], vec!["Paris", "2100"]]
     );
 
-    let summary = &doc.metadata.additional["shapefile_summary"];
-    assert_eq!(summary["geometry"]["feature_count"], 2);
-    assert_eq!(summary["attributes"]["record_count"], 2);
-    assert_eq!(summary["attributes"]["deleted_record_count"], 1);
-    assert_eq!(summary["members"]["shp"], "Cities.SHP");
-    assert_eq!(summary["members"]["dbf"], "cities.dbf");
+    let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+    assert_eq!(layer["geometry"]["feature_count"], 2);
+    assert_eq!(layer["attributes"]["record_count"], 2);
+    assert_eq!(layer["attributes"]["deleted_record_count"], 1);
+    assert_eq!(layer["shp"], "Cities.SHP");
+    assert_eq!(layer["dbf"], "cities.dbf");
     assert_eq!(doc.mime_type, SHAPEFILE_ZIP_MIME_TYPE);
 }
 
@@ -285,14 +285,9 @@ async fn bundle_reports_geometry_fields_and_sample_rows() {
 async fn bundle_without_a_dbf_still_summarises_the_geometry() {
     let archive = bundle(&[("a.shp", &points_shp())]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
-        2
-    );
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["members"]["dbf"],
-        serde_json::Value::Null
-    );
+    let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+    assert_eq!(layer["geometry"]["feature_count"], 2);
+    assert_eq!(layer["dbf"], serde_json::Value::Null);
 }
 
 #[tokio::test]
@@ -304,55 +299,368 @@ async fn bundle_ignores_a_dbf_with_a_different_stem_and_nested_shp() {
         ("other.dbf", &dbf),
     ]);
     let doc = extract_bundle_doc(&archive).await.unwrap();
-    assert_eq!(doc.metadata.additional["shapefile_summary"]["members"]["shp"], "b.shp");
-    assert_eq!(
-        doc.metadata.additional["shapefile_summary"]["members"]["dbf"],
-        serde_json::Value::Null
-    );
+    let layers = doc.metadata.additional["shapefile_summary"]["layers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0]["shp"], "b.shp");
+    assert_eq!(layers[0]["dbf"], serde_json::Value::Null);
 
     let nested_only = bundle(&[("sub/a.shp", &points_shp())]);
     assert!(extract_bundle_doc(&nested_only).await.is_err());
 }
 
+#[tokio::test]
+async fn bundle_keeps_every_record() {
+    const RECORDS: usize = 300;
+    let points: Vec<Vec<u8>> = (0..RECORDS).map(|i| point_record(i as f64, 1.0)).collect();
+    let names: Vec<String> = (0..RECORDS).map(|i| format!("road {i}")).collect();
+    let records: Vec<(Vec<&str>, bool)> = names.iter().map(|name| (vec![name.as_str()], false)).collect();
+    let borrowed: Vec<(&[&str], bool)> = records
+        .iter()
+        .map(|(row, deleted)| (row.as_slice(), *deleted))
+        .collect();
+    let dbf = dbf_file(&[("NAME", b'C', 12)], &borrowed);
+    let archive = bundle(&[
+        ("roads.shp", &shp_file(1, [0.0; 8], &points)),
+        ("roads.shx", &[0, 0, 0x27, 0x0A, 0, 0, 0, 0]),
+        ("roads.dbf", &dbf),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+
+    assert_eq!(doc.tables[0].cells.len(), RECORDS + 1);
+    assert_eq!(doc.tables[0].cells[RECORDS][0], RECORDS.to_string());
+    let rows = &doc.tables[2].cells;
+    assert_eq!(rows.len(), RECORDS + 1);
+    assert_eq!(rows[RECORDS], ["road 299"]);
+    assert!(doc.processing_warnings.is_empty(), "{:?}", doc.processing_warnings);
+}
+
+#[cfg(feature = "archives")]
+#[tokio::test]
+async fn bundle_text_sidecars_are_extracted_and_index_files_skipped() {
+    let sidecar =
+        "<?xml version='1.0'?>\n<metadata><abstract>The quiet harbor road crosses the mill</abstract></metadata>\n";
+    let projection = "GEOGCS[\"GCS_WGS_1984\"]";
+    let archive = bundle(&[
+        ("roads.shp", &points_shp()),
+        ("roads.shx", &[0, 0, 0x27, 0x0A, 0, 0, 0, 0]),
+        ("roads.xml", sidecar.as_bytes()),
+        ("roads.prj", projection.as_bytes()),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+
+    let texts: Vec<&str> = doc.elements.iter().map(|element| element.text.as_str()).collect();
+    assert!(texts.contains(&"roads.xml"), "{texts:?}");
+    assert!(
+        texts
+            .iter()
+            .any(|text| text.contains("<abstract>The quiet harbor road crosses the mill</abstract>")),
+        "XML sidecar text missing: {texts:?}"
+    );
+    let children = doc.children.as_ref().expect("archive children");
+    let paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+    assert!(paths.contains(&"roads.prj"), "{paths:?}");
+    let prj = children.iter().find(|child| child.path == "roads.prj").unwrap();
+    assert!(prj.result.content.contains("GCS_WGS_1984"), "{}", prj.result.content);
+    assert!(!paths.contains(&"roads.shx") && !paths.contains(&"roads.shp"));
+    assert!(
+        !doc.processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("roads.sh")),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
+#[cfg(not(feature = "archives"))]
+#[tokio::test]
+async fn without_archives_the_other_members_are_named() {
+    let archive = bundle(&[
+        ("a.shp", &points_shp()),
+        ("a.shx", &[0, 0, 0x27, 0x0A]),
+        ("a.xml", b"<metadata/>"),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let messages: Vec<&str> = doc
+        .processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect();
+    assert_eq!(
+        messages,
+        ["1 archive member(s) not extracted, built without the `archives` feature: a.xml"]
+    );
+}
+
+fn unlimited() -> SecurityBudget {
+    SecurityBudget::from_limits(&SecurityLimits::default())
+}
+
+fn config_with_cells(max_table_cells: usize) -> ExtractionConfig {
+    ExtractionConfig {
+        security_limits: Some(SecurityLimits {
+            max_table_cells,
+            ..SecurityLimits::default()
+        }),
+        ..ExtractionConfig::default()
+    }
+}
+
+#[tokio::test]
+async fn zero_width_dbf_fields_stop_listing_at_the_table_cell_limit() {
+    let fields: Vec<(String, u8, u8)> = (0..MAX_DBF_FIELDS).map(|i| (format!("F{i}"), b'C', 0)).collect();
+    let borrowed_fields: Vec<(&str, u8, u8)> = fields
+        .iter()
+        .map(|(name, code, length)| (name.as_str(), *code, *length))
+        .collect();
+    let empty: Vec<&str> = Vec::new();
+    let records: Vec<(&[&str], bool)> = (0..100).map(|_| (empty.as_slice(), false)).collect();
+    let dbf = dbf_file(&borrowed_fields, &records);
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.dbf", &dbf)]);
+    let doc = ShapefileBundleExtractor::new()
+        .extract_content(&archive, SHAPEFILE_ZIP_MIME_TYPE, &config_with_cells(10_000))
+        .await
+        .unwrap();
+    let rows = doc.tables.last().unwrap();
+    assert_eq!(rows.cells.len(), 4, "header plus the three rows that fit");
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["layers"][0]["attributes"]["record_count"],
+        100
+    );
+    assert_eq!(
+        warning_messages(&doc),
+        ["Listed 3 of 100 attribute rows; security_limits.max_table_cells reached"]
+    );
+}
+
+fn warning_messages(doc: &InternalDocument) -> Vec<&str> {
+    doc.processing_warnings
+        .iter()
+        .map(|warning| warning.message.as_ref())
+        .collect()
+}
+
+#[tokio::test]
+async fn shp_features_stop_listing_at_the_table_cell_limit() {
+    let records: Vec<Vec<u8>> = (0..25).map(|i| point_record(i as f64, 0.0)).collect();
+    let file = shp_file(1, [0.0; 8], &records);
+    let doc = ShpExtractor::new()
+        .extract_content(&file, SHP_MIME_TYPE, &config_with_cells(100))
+        .await
+        .unwrap();
+    assert_eq!(doc.tables[0].cells.len(), 12);
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
+        25
+    );
+    assert_eq!(
+        warning_messages(&doc),
+        ["Listed 11 of 25 features; security_limits.max_table_cells reached"]
+    );
+}
+
+#[tokio::test]
+async fn a_large_ordinary_shapefile_is_summarised_with_a_truncation_warning() {
+    let records: Vec<Vec<u8>> = (0..13_000).map(|i| point_record(i as f64, 0.0)).collect();
+    let file = shp_file(1, [0.0; 8], &records);
+    let doc = extract_shp(&file).await.unwrap();
+    assert_eq!(doc.tables[0].cells.len(), 12_500);
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["geometry"]["feature_count"],
+        13_000
+    );
+    assert_eq!(
+        warning_messages(&doc),
+        ["Listed 12499 of 13000 features; security_limits.max_table_cells reached"]
+    );
+}
+
+#[tokio::test]
+async fn a_corrupt_dbf_keeps_the_layer_geometry() {
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.dbf", b"not a dbase file")]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+    assert_eq!(layer["geometry"]["feature_count"], 2);
+    assert_eq!(layer["attributes"], serde_json::Value::Null);
+    let messages = warning_messages(&doc);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(
+        messages[0].starts_with("Skipped attribute table `a.dbf`:"),
+        "{messages:?}"
+    );
+}
+
+#[tokio::test]
+async fn bundle_reads_every_root_layer() {
+    let dbf_a = dbf_file(&[("NAME", b'C', 6)], &[(&["alpha"], false)]);
+    let dbf_b = dbf_file(&[("NAME", b'C', 6)], &[(&["beta"], false), (&["gamma"], false)]);
+    let one_point = shp_file(1, [0.0; 8], &[point_record(1.0, 1.0)]);
+    let archive = bundle(&[
+        ("a.shp", &one_point),
+        ("a.dbf", &dbf_a),
+        ("b.shp", &points_shp()),
+        ("b.dbf", &dbf_b),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    assert_eq!(layers[0]["shp"], "a.shp");
+    assert_eq!(layers[0]["dbf"], "a.dbf");
+    assert_eq!(layers[0]["geometry"]["feature_count"], 1);
+    assert_eq!(layers[1]["shp"], "b.shp");
+    assert_eq!(layers[1]["attributes"]["record_count"], 2);
+    let cells: Vec<&str> = doc
+        .tables
+        .iter()
+        .flat_map(|table| table.cells.iter().flatten())
+        .map(String::as_str)
+        .collect();
+    assert!(cells.contains(&"alpha") && cells.contains(&"gamma"), "{cells:?}");
+}
+
+#[cfg(feature = "archives")]
+fn stored_bundle(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in entries {
+        writer.start_file(*name, options).unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[cfg(feature = "archives")]
+#[tokio::test]
+async fn bundle_extracts_other_members_like_a_zip_archive() {
+    let rtf = br"{\rtf1\ansi The orchard ferry joins the quarry road.}";
+    let archive = bundle(&[
+        ("a.shp", &points_shp()),
+        ("a.shx", &[0, 0, 0x27, 0x0A]),
+        ("notes.rtf", rtf),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let children = doc.children.as_ref().expect("archive children");
+    let paths: Vec<&str> = children.iter().map(|child| child.path.as_str()).collect();
+    assert_eq!(paths, ["notes.rtf"]);
+    assert!(
+        children[0]
+            .result
+            .content
+            .contains("The orchard ferry joins the quarry road."),
+        "{}",
+        children[0].result.content
+    );
+}
+
+#[cfg(feature = "archives")]
+#[tokio::test]
+async fn bundle_member_decompression_is_charged_to_the_shared_archive_budget() {
+    let limits = SecurityLimits::default();
+    let budget = std::sync::Arc::new(crate::extractors::security::ArchiveBudget::new(&limits));
+    let before = budget.remaining_decompressed();
+    let shp = points_shp();
+    let note = b"plain sidecar text";
+    let archive = bundle(&[("a.shp", &shp), ("readme.txt", note)]);
+    let config = ExtractionConfig {
+        archive_budget: Some(std::sync::Arc::clone(&budget)),
+        ..ExtractionConfig::default()
+    };
+    ShapefileBundleExtractor::new()
+        .extract_content(&archive, SHAPEFILE_ZIP_MIME_TYPE, &config)
+        .await
+        .unwrap();
+    assert_eq!(before - budget.remaining_decompressed(), shp.len() + note.len());
+}
+
+#[cfg(feature = "archives")]
+#[tokio::test]
+async fn a_layer_whose_shp_cannot_be_read_is_skipped_with_a_warning() {
+    let corrupt = shp_file(1, [0.0; 8], &[point_record(7.0, 7.0)]);
+    let mut archive = stored_bundle(&[("a.shp", &corrupt), ("b.shp", &points_shp())]);
+    let at = archive
+        .windows(corrupt.len())
+        .position(|window| window == corrupt.as_slice())
+        .expect("stored shp bytes");
+    archive[at + corrupt.len() - 1] ^= 0xFF;
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let layers = doc.metadata.additional["shapefile_summary"]["layers"]
+        .as_array()
+        .unwrap();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0]["shp"], "b.shp");
+    let messages = warning_messages(&doc);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.starts_with("Skipped shapefile layer `a.shp`:")),
+        "{messages:?}"
+    );
+}
+
+#[cfg(feature = "archives")]
+#[tokio::test]
+async fn a_corrupt_sidecar_is_a_warning_not_a_failed_bundle() {
+    let sidecar = b"<metadata>survey remark</metadata>";
+    let mut archive = stored_bundle(&[("a.shp", &points_shp()), ("a.xml", sidecar)]);
+    let at = archive
+        .windows(sidecar.len())
+        .position(|window| window == sidecar)
+        .expect("stored sidecar bytes");
+    archive[at] ^= 0xFF;
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["layers"][0]["geometry"]["feature_count"],
+        2
+    );
+    assert!(
+        doc.processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("could not be read") && warning.message.contains("a.xml")),
+        "{:?}",
+        doc.processing_warnings
+    );
+}
+
 #[test]
-fn dbf_sample_is_capped_and_declared_record_count_is_not_a_read_bound() {
-    let values: Vec<String> = (0..MAX_SAMPLE_ROWS + 3).map(|i| format!("v{i}")).collect();
+fn every_dbf_row_is_kept_and_declared_record_count_is_not_a_read_bound() {
+    let values: Vec<String> = (0..23).map(|i| format!("v{i}")).collect();
     let records: Vec<(Vec<&str>, bool)> = values.iter().map(|value| (vec![value.as_str()], false)).collect();
     let borrowed: Vec<(&[&str], bool)> = records
         .iter()
         .map(|(row, deleted)| (row.as_slice(), *deleted))
         .collect();
     let mut file = dbf_file(&[("V", b'C', 4)], &borrowed);
-    let summary = parse_dbf(&file).unwrap();
-    assert_eq!(summary.rows.len(), MAX_SAMPLE_ROWS);
-    assert_eq!(summary.available_records, MAX_SAMPLE_ROWS + 3);
+    let summary = parse_dbf(&file, &mut unlimited()).unwrap();
+    assert_eq!(summary.rows.len(), 23);
+    assert_eq!(summary.rows[22], ["v22"]);
+    assert_eq!(summary.available_records, 23);
 
     file[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-    let lying = parse_dbf(&file).unwrap();
+    let lying = parse_dbf(&file, &mut unlimited()).unwrap();
     assert_eq!(lying.declared_records, u32::MAX as usize);
-    assert_eq!(lying.available_records, MAX_SAMPLE_ROWS + 3);
+    assert_eq!(lying.available_records, 23);
 }
 
 #[test]
 fn dbf_header_defects_are_errors() {
     let good = dbf_file(&[("V", b'C', 4)], &[(&["a"], false)]);
-    assert!(parse_dbf(&good[..20]).is_err());
+    assert!(parse_dbf(&good[..20], &mut unlimited()).is_err());
 
     let mut zero_record_len = good.clone();
     zero_record_len[10..12].copy_from_slice(&0_u16.to_le_bytes());
-    assert!(parse_dbf(&zero_record_len).is_err());
+    assert!(parse_dbf(&zero_record_len, &mut unlimited()).is_err());
 
     let mut header_past_file = good.clone();
     header_past_file[8..10].copy_from_slice(&60000_u16.to_le_bytes());
-    assert!(parse_dbf(&header_past_file).is_err());
+    assert!(parse_dbf(&header_past_file, &mut unlimited()).is_err());
 
     let mut fields_too_long = good.clone();
     fields_too_long[DBF_HEADER_LEN + 16] = 200;
-    assert!(parse_dbf(&fields_too_long).is_err());
+    assert!(parse_dbf(&fields_too_long, &mut unlimited()).is_err());
 
     let mut unterminated = good.clone();
     unterminated[DBF_HEADER_LEN + DBF_FIELD_DESCRIPTOR_LEN] = 0;
-    assert!(parse_dbf(&unterminated).is_err());
+    assert!(parse_dbf(&unterminated, &mut unlimited()).is_err());
 }
 
 #[test]
@@ -360,7 +668,7 @@ fn dbf_latin1_text_is_decoded_and_flagged() {
     let mut file = dbf_file(&[("V", b'C', 4)], &[(&["abcd"], false)]);
     let record_start = file.len() - 4;
     file[record_start..].copy_from_slice(&[b'c', b'a', b'f', 0xE9]);
-    let summary = parse_dbf(&file).unwrap();
+    let summary = parse_dbf(&file, &mut unlimited()).unwrap();
     assert_eq!(summary.rows[0][0], "caf\u{e9}");
     assert!(summary.lossy_text);
 }

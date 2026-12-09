@@ -642,3 +642,20 @@ async fn warm_server_write_timeout_kills_a_child_that_stops_reading() {
         "the stalled child must be killed"
     );
 }
+
+#[test]
+fn the_declared_timing_regime_decides_whether_a_warm_server_attaches() {
+    for (name, expected) in [
+        ("docling", TimingRegime::WarmInProcess),
+        ("tika", TimingRegime::ColdProcess),
+    ] {
+        let adapter = SubprocessAdapter::new(name, "python3", vec![], vec![], vec!["pdf".to_string()])
+            .with_declared_warm_server(vec!["server".to_string()], None);
+        assert_eq!(
+            adapter.timing_regime(),
+            crate::adapter::declared_timing_regime(name),
+            "{name}"
+        );
+        assert_eq!(adapter.timing_regime(), expected, "{name}");
+    }
+}

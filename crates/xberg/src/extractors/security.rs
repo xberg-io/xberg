@@ -106,6 +106,16 @@ pub struct SecurityLimits {
     // `Option<usize>` maps cleanly to None/nil/null/undefined everywhere, so the field now
     // generates instead of being skipped.
     pub max_pages: Option<usize>,
+
+    /// Maximum approximate count of markup tags in HTML input (1,000,000).
+    ///
+    /// A linear pre-scan counts every `<` followed by a letter, `!`, `?` or `/` (tag-shaped text
+    /// in scripts too) before any parse. HTML documents over it fail with a security error. EPUB
+    /// spine members are charged to one total as each is read, navigation and empty ones
+    /// included, and fail the same way. An EML or MSG HTML body over it is never parsed: its text
+    /// comes from tag stripping (with a warning) or the plain-text body. PST bodies use the
+    /// default. Conversion memory grows with the element count (about 0.9 KB each).
+    pub max_html_elements: usize,
 }
 
 impl Default for SecurityLimits {
@@ -121,6 +131,7 @@ impl Default for SecurityLimits {
             max_xml_depth: 1024,
             max_table_cells: 100_000,
             max_pages: None,
+            max_html_elements: 1_000_000,
         }
     }
 }
@@ -211,6 +222,14 @@ pub enum SecurityError {
         max: usize,
     },
 
+    /// HTML document has too many elements
+    TooManyHtmlElements {
+        /// Approximate number of elements (start tags) in the document.
+        count: usize,
+        /// Configured maximum element count.
+        max: usize,
+    },
+
     /// An archive entry could not be read, so its declared sizes could not be
     /// counted towards the archive limits. Reported rather than skipped: an
     /// unaccounted entry makes every aggregate total untrustworthy.
@@ -271,6 +290,14 @@ impl std::fmt::Display for SecurityError {
                     f,
                     "Document has too many pages: {} (max: {}). Raise `security_limits.max_pages` \
                      if this document is legitimate, or split it before extraction.",
+                    count, max
+                )
+            }
+            SecurityError::TooManyHtmlElements { count, max } => {
+                write!(
+                    f,
+                    "HTML document has too many elements: {} (max: {}). Raise \
+                     `security_limits.max_html_elements` if this document is legitimate.",
                     count, max
                 )
             }
@@ -668,6 +695,8 @@ pub(crate) struct SecurityBudget {
     /// Cell counter for tabular extraction (CSV, XLSX, HTML tables).
     /// Threaded alongside the per-event budget but only consumed by table-emitting paths.
     pub(crate) table: TableValidator,
+    #[cfg(feature = "email")]
+    pub(crate) max_html_elements: usize,
 }
 
 impl SecurityBudget {
@@ -682,6 +711,8 @@ impl SecurityBudget {
             entity: EntityValidator::new(limits.max_entity_length),
             growth: StringGrowthValidator::new(limits.max_content_size),
             table: TableValidator::new(limits.max_table_cells),
+            #[cfg(feature = "email")]
+            max_html_elements: limits.max_html_elements,
         }
     }
 

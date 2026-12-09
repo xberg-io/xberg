@@ -182,6 +182,7 @@ impl ColorResolver {
             "DeviceGray" | "G" | "CalGray" => Ok(first_as_gray(components, alpha)),
             "DeviceRGB" | "RGB" => Ok(three_as_rgb(components, alpha)),
             "CalRGB" => Ok(resolve_calrgb(arr, components, ctx, alpha)),
+            "Lab" => Ok(resolve_lab(arr, components, ctx, alpha)),
             "DeviceCMYK" | "CMYK" => Ok(four_as_cmyk_native(components, alpha)),
             "ICCBased" => self.resolve_iccbased(arr, components, ctx, alpha),
             "Separation" | "DeviceN" => self.resolve_separation_or_devicen(arr, components, ctx, alpha, depth),
@@ -210,6 +211,16 @@ impl ColorResolver {
             return Ok(first_as_gray(components, alpha));
         };
         let n = dict.get("N").and_then(|o| o.as_integer()).unwrap_or(3);
+        let embedded_profile = |declared: u8| {
+            let parse = || {
+                let bytes = resolved_stream.decode_stream_data().ok()?;
+                crate::color::IccProfile::parse(bytes, declared)
+            };
+            match (ctx.icc_transform_cache, stream_obj.as_reference()) {
+                (Some(cache), Some(reference)) => cache.get_or_parse_profile(reference, n, parse),
+                _ => parse().map(std::sync::Arc::new),
+            }
+        };
 
         // §8.6.5.5 precedence: an ICCBased colour space carries its own
         // conversion source. The embedded profile wins over the document
@@ -233,19 +244,15 @@ impl ColorResolver {
         // monolithic Rgba would zero out every plate. ~keep
         if n == 4
             && components.len() >= 4
-            && let Ok(bytes) = resolved_stream.decode_stream_data()
-            && let Some(profile) = crate::color::IccProfile::parse(bytes, 4)
+            && let Some(profile) = embedded_profile(4)
         {
-            let profile = std::sync::Arc::new(profile);
             // Per-page transform cache keyed on profile content
-            // hash + intent (see IccTransformCache). The
-            // embedded /ICCBased profile is parsed afresh on
-            // every paint operator (the decode + parse happens
-            // above), but the qcms CMM is the heavy bit and
-            // gets reused across paints whose ICCBased stream
-            // hashes identically. Unit tests skip the cache
-            // (ctx.icc_transform_cache is None) and pay the
-            // per-call build cost. ~keep
+            // hash + intent (see IccTransformCache). The cache
+            // also keeps each referenced profile stream parsed,
+            // and the qcms CMM is reused across paints whose
+            // ICCBased stream hashes identically. Unit tests skip
+            // the cache (ctx.icc_transform_cache is None) and pay
+            // the per-call parse and build cost. ~keep
             let transform: std::sync::Arc<crate::color::Transform> = if let Some(cache) = ctx.icc_transform_cache {
                 cache.get_or_build(&profile, ctx.rendering_intent)
             } else {
@@ -295,10 +302,8 @@ impl ColorResolver {
         // the CMYK arm above does. ~keep
         if n == 3
             && components.len() >= 3
-            && let Ok(bytes) = resolved_stream.decode_stream_data()
-            && let Some(profile) = crate::color::IccProfile::parse(bytes, 3)
+            && let Some(profile) = embedded_profile(3)
         {
-            let profile = std::sync::Arc::new(profile);
             let transform: std::sync::Arc<crate::color::Transform> = if let Some(cache) = ctx.icc_transform_cache {
                 cache.get_or_build(&profile, ctx.rendering_intent)
             } else {
@@ -346,10 +351,8 @@ impl ColorResolver {
         // ICC alongside RGB and CMYK. ~keep
         if n == 1
             && !components.is_empty()
-            && let Ok(bytes) = resolved_stream.decode_stream_data()
-            && let Some(profile) = crate::color::IccProfile::parse(bytes, 1)
+            && let Some(profile) = embedded_profile(1)
         {
-            let profile = std::sync::Arc::new(profile);
             let transform: std::sync::Arc<crate::color::Transform> = if let Some(cache) = ctx.icc_transform_cache {
                 cache.get_or_build(&profile, ctx.rendering_intent)
             } else {
@@ -622,7 +625,7 @@ fn lab_palette_entry_to_rgb(base: &Object, entry: &[u8], ctx: &ResolutionContext
     if arr.first().and_then(|o| o.as_name()) != Some("Lab") || entry.len() != 3 {
         return None;
     }
-    let dict_obj = ctx.doc.resolve_object(arr.get(1)?).ok()?;
+    let dict_obj = lab_dict(arr, ctx)?;
     let range = dict_obj
         .as_dict()
         .and_then(|d| d.get("Range"))
@@ -637,6 +640,27 @@ fn lab_palette_entry_to_rgb(base: &Object, entry: &[u8], ctx: &ResolutionContext
         range[2] + frac(entry[2]) * (range[3] - range[2]),
     ];
     crate::rendering::page_renderer::project_lab_to_rgb(&dict_obj, &lab)
+}
+
+/// The dictionary of a `[/Lab dict]` colour space, resolved.
+fn lab_dict(arr: &[Object], ctx: &ResolutionContext) -> Option<Object> {
+    ctx.doc.resolve_object(arr.get(1)?).ok()
+}
+
+/// ISO 32000-1 8.6.5.4 Lab: `components` are L*, a* and b* themselves, as a Separation or
+/// DeviceN tint transform delivers them for a Lab alternate (a Pantone spot colour, typically).
+fn resolve_lab(arr: &[Object], components: &[f32], ctx: &ResolutionContext, alpha: f32) -> ResolvedColor {
+    let rgb =
+        lab_dict(arr, ctx).and_then(|dict| crate::rendering::page_renderer::project_lab_to_rgb(&dict, components));
+    match rgb {
+        Some((r, g, b)) => ResolvedColor::Rgba {
+            r: r.clamp(0.0, 1.0),
+            g: g.clamp(0.0, 1.0),
+            b: b.clamp(0.0, 1.0),
+            a: alpha,
+        },
+        None => first_as_gray(components, alpha),
+    }
 }
 
 /// ISO 32000-1 8.6.5.3 CalRGB: apply `/Gamma`, then `/Matrix`, then project

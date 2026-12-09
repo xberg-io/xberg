@@ -688,6 +688,12 @@ pub(crate) fn extracts_children(config: &ExtractionConfig, mime: &str) -> bool {
         {
             return true;
         }
+        #[cfg(feature = "office")]
+        {
+            if handles(crate::extractors::ShapefileBundleExtractor.supported_mime_types()) {
+                return true;
+            }
+        }
     }
     #[cfg(feature = "email")]
     {
@@ -1279,6 +1285,7 @@ mod tests {
             ("application/gzip", archives),
             ("application/x-gzip", archives),
             ("application/x-7z-compressed", archives),
+            ("application/vnd.shp+zip", archives && office),
             ("message/rfc822", email),
             ("application/vnd.ms-outlook", email),
             ("application/vnd.ms-outlook-pst", email),

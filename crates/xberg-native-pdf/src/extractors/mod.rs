@@ -13,6 +13,7 @@ pub mod page_labels;
 pub mod paths;
 pub mod pattern_detector;
 pub mod recovery_tally;
+pub(crate) mod separation_tints;
 pub mod structured;
 pub mod synthetic_structure;
 pub mod text;

@@ -761,6 +761,8 @@ pub fn exact_text_show_has_contrast(
 #[cfg(test)]
 mod rgb8_raster_tests;
 #[cfg(test)]
+mod separation_image_tests;
+#[cfg(test)]
 mod text_ink_tests;
 
 #[tracing::instrument(name = "pdf.render_page", skip_all, fields(page = page_num, dpi = options.dpi))]

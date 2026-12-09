@@ -18,12 +18,14 @@ packages=(
   tesseract-ocr-eng
   tesseract-ocr-tur
   tesseract-ocr-deu
-  # Korean and vertical-Japanese packs back the multilingual PNG (eng+kor) and
-  # vertical JPEG (jpn_vert) OCR benchmark fixtures. The harness OCR preflight
-  # fails fast unless these resolve on disk, so they must be installed here
-  # rather than downloaded inside the timed extraction. ~keep
+  # Korean, vertical-Japanese and Simplified Chinese packs back the multilingual
+  # PNG (eng+kor), vertical JPEG (jpn_vert) and omnidocbench-ocr-v1 (chi_sim) OCR
+  # benchmark fixtures. The harness OCR preflight fails fast unless these
+  # resolve on disk, so they must be installed here rather than downloaded
+  # inside the timed extraction. ~keep
   tesseract-ocr-kor
   tesseract-ocr-jpn-vert
+  tesseract-ocr-chi-sim
   libtesseract-dev
   libleptonica-dev
   fonts-liberation

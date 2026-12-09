@@ -25775,8 +25775,8 @@ public class SecurityLimits: SecurityLimitsRefMut {
     }
 }
 extension SecurityLimits {
-    public convenience init(_ max_archive_size: UInt, _ max_compression_ratio: UInt, _ max_files_in_archive: UInt, _ max_nesting_depth: UInt, _ max_entity_length: UInt, _ max_content_size: UInt, _ max_iterations: UInt, _ max_xml_depth: UInt, _ max_table_cells: UInt, _ max_pages: Optional<UInt>) {
-        self.init(ptr: __swift_bridge__$SecurityLimits$new(max_archive_size, max_compression_ratio, max_files_in_archive, max_nesting_depth, max_entity_length, max_content_size, max_iterations, max_xml_depth, max_table_cells, max_pages.intoFfiRepr()))
+    public convenience init(_ max_archive_size: UInt, _ max_compression_ratio: UInt, _ max_files_in_archive: UInt, _ max_nesting_depth: UInt, _ max_entity_length: UInt, _ max_content_size: UInt, _ max_iterations: UInt, _ max_xml_depth: UInt, _ max_table_cells: UInt, _ max_pages: Optional<UInt>, _ max_html_elements: UInt) {
+        self.init(ptr: __swift_bridge__$SecurityLimits$new(max_archive_size, max_compression_ratio, max_files_in_archive, max_nesting_depth, max_entity_length, max_content_size, max_iterations, max_xml_depth, max_table_cells, max_pages.intoFfiRepr(), max_html_elements))
     }
 }
 public class SecurityLimitsRefMut: SecurityLimitsRef {
@@ -25830,6 +25830,10 @@ extension SecurityLimitsRef {
 
     public func maxPages() -> Optional<UInt> {
         __swift_bridge__$SecurityLimits$max_pages(ptr).intoSwiftRepr()
+    }
+
+    public func maxHtmlElements() -> UInt {
+        __swift_bridge__$SecurityLimits$max_html_elements(ptr)
     }
 }
 extension SecurityLimits: Vectorizable {

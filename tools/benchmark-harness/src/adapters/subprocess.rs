@@ -4,7 +4,7 @@
 //! It's used by Python, Node.js, and Ruby adapters to execute extraction
 //! in separate processes while monitoring resource usage.
 
-use crate::types::{BatchCapability, OcrStatus, OutputFormat, PerformanceMetrics};
+use crate::types::{BatchCapability, OcrStatus, OutputFormat, PerformanceMetrics, TimingRegime};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
@@ -283,6 +283,16 @@ impl SubprocessAdapter {
     pub(crate) fn with_warm_server(mut self, single_args: Vec<String>, batch_args: Option<Vec<String>>) -> Self {
         self.warm_server = Some(warm_server::WarmServerSpec::new(single_args, batch_args));
         self
+    }
+
+    /// Attach the warm server only when [`crate::adapter::declared_timing_regime`] declares this
+    /// framework warm, so the runner and the artifact validator read one declaration.
+    pub(crate) fn with_declared_warm_server(self, single_args: Vec<String>, batch_args: Option<Vec<String>>) -> Self {
+        if crate::adapter::declared_timing_regime(&self.name) == TimingRegime::WarmInProcess {
+            self.with_warm_server(single_args, batch_args)
+        } else {
+            self
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:d9846749cb2b57685af6f077cfe2d16d5d7e58768437f14ee12f3c78a260106e
-Source-Hash: blake3:755373ddc28ab45f8806bf0804160418a432c5d04493d0558f247e04a156f583
+Content-Hash: blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19
+Source-Hash: blake3:79222f4e59c89eb0f7307041ed1a9898c31ac97abde72598ddeac46bedf7fb8f
 Schema-Version: v1
 -->
 
@@ -414,6 +414,7 @@ max_files_in_archive = 10000
 | `max_iterations`        | integer | `10000000`   | Max iterations per operation                        |
 | `max_xml_depth`         | integer | `1024`       | Max XML depth                                       |
 | `max_table_cells`       | integer | `100000`     | Max cells per table                                 |
+| `max_html_elements`     | integer | `1000000`    | Max approximate markup tags in HTML input           |
 
 ### URL Ingestion
 

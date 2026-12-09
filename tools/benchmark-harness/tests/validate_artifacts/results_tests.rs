@@ -203,6 +203,35 @@ fn rejects_result_timing_regime_that_disagrees_with_cold_release_contract() {
 }
 
 #[test]
+fn accepts_warm_timing_regime_for_warm_server_framework() {
+    let scenario = artifact_scenario(Cohort::Native);
+    let index = docling_index(&scenario.contract);
+    let value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(provenance_path(&scenario, index)).unwrap()).unwrap();
+    assert_eq!(value["frameworks"][0]["timing_regime"], "warm_in_process");
+    validate(&scenario.args).expect("docling's warm server artifacts must validate");
+}
+
+#[test]
+fn rejects_cold_timing_regime_for_warm_server_framework() {
+    for target_provenance in [true, false] {
+        let scenario = artifact_scenario(Cohort::Native);
+        let index = docling_index(&scenario.contract);
+        if target_provenance {
+            tamper_json(&provenance_path(&scenario, index), |value| {
+                value["frameworks"][0]["timing_regime"] = serde_json::json!("cold_process");
+            });
+            assert_err_contains(validate(&scenario.args), "timing regime mismatch");
+        } else {
+            tamper_json(&results_path(&scenario, index), |value| {
+                value[0]["framework_capabilities"]["timing_regime"] = serde_json::json!("cold_process");
+            });
+            assert_err_contains(validate(&scenario.args), "result 0 timing regime mismatch");
+        }
+    }
+}
+
+#[test]
 fn rejects_missing_timing_regime_in_release_provenance_and_results() {
     for target_provenance in [true, false] {
         let scenario = artifact_scenario(Cohort::Native);

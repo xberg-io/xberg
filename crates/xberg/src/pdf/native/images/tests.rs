@@ -523,3 +523,100 @@ fn test_extract_images_with_data_reads_tagged_pdf_alt_text() {
         page_one_images[0].description
     );
 }
+
+/// A one-page PDF painting a 16 x 8 `/Separation /Black` image over DeviceCMYK, as a black-only
+/// scan is stored: samples 0 (no ink) on the left half and 255 (full ink) on the right, raw or
+/// DCT-coded.
+pub(super) fn separation_black_pdf(dct: bool) -> Vec<u8> {
+    single_image_pdf("[/Separation /Black /DeviceCMYK 6 0 R]", dct)
+}
+
+/// [`separation_black_pdf`] with the image in `color_space`.
+pub(super) fn single_image_pdf(color_space: &str, dct: bool) -> Vec<u8> {
+    let mut samples = Vec::new();
+    for _ in 0..8 {
+        samples.extend(std::iter::repeat_n(0u8, 8));
+        samples.extend(std::iter::repeat_n(255u8, 8));
+    }
+    let (filter, data) = if dct {
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 100)
+            .encode(&samples, 16, 8, jpeg_encoder::ColorType::Luma)
+            .expect("encode JPEG");
+        (" /Filter /DCTDecode", jpeg)
+    } else {
+        ("", samples)
+    };
+    let content = b"q 16 0 0 8 0 0 cm /Im0 Do Q";
+    let mut objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 16 8] /Contents 4 0 R \
+           /Resources << /XObject << /Im0 5 0 R >> >> >>"
+            .to_vec(),
+    ];
+    let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+    stream.extend_from_slice(content);
+    stream.extend_from_slice(b"\nendstream");
+    objects.push(stream);
+    let mut image = format!(
+        "<< /Type /XObject /Subtype /Image /Width 16 /Height 8 /BitsPerComponent 8 \
+         /ColorSpace {color_space}{filter} /Length {} >>\nstream\n",
+        data.len()
+    )
+    .into_bytes();
+    image.extend_from_slice(&data);
+    image.extend_from_slice(b"\nendstream");
+    objects.push(image);
+    objects.push(
+        b"<< /FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Size [2] /BitsPerSample 8 /Length 8 >>\n\
+          stream\n\x00\x00\x00\x00\x00\x00\x00\xff\nendstream"
+            .to_vec(),
+    );
+
+    let mut bytes = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        bytes.extend_from_slice(object);
+        bytes.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    bytes
+}
+
+/// The luma at the left and right edges of an encoded image's first row.
+pub(super) fn edge_luma(encoded: &[u8]) -> (u8, u8) {
+    let gray = image::load_from_memory(encoded).expect("decode image").to_luma8();
+    (gray.get_pixel(0, 0)[0], gray.get_pixel(gray.width() - 1, 0)[0])
+}
+
+/// #3972: a Separation image's samples are tints, so an extracted image must show tint 0 as
+/// paper, not hand the tints on as gray or as the stored JPEG.
+#[test]
+fn separation_black_images_extract_with_tint_zero_as_paper() {
+    for dct in [false, true] {
+        let mut doc = crate::pdf::native::NativeDocument::open_bytes(&separation_black_pdf(dct)).expect("open PDF");
+        let (images, warnings) =
+            extract_images_with_data(&mut doc, false, None, None, &std::collections::HashMap::new())
+                .expect("extraction must not error");
+        assert!(warnings.is_empty(), "dct={dct}: {warnings:?}");
+        assert_eq!(images.len(), 1, "dct={dct}");
+        assert_eq!(images[0].format, "png", "dct={dct}");
+        let (left, right) = edge_luma(&images[0].data);
+        assert!(left >= 240, "dct={dct}: tint 0 is no ink, got {left}");
+        assert!(right <= 64, "dct={dct}: tint 1 is full ink, got {right}");
+    }
+}

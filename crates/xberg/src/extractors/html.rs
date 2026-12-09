@@ -5,7 +5,7 @@ mod encoding;
 use crate::Result;
 use crate::core::config::{ExtractionConfig, OutputFormat};
 use crate::extractors::SyncExtractor;
-use crate::extractors::security::SecurityBudget;
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::text::utf8_validation;
 #[cfg(test)]
@@ -1381,6 +1381,12 @@ impl SyncExtractor for HtmlExtractor {
             },
         };
 
+        let default_limits = SecurityLimits::default();
+        crate::extraction::html::enforce_html_element_cap(
+            &html,
+            config.security_limits.as_ref().unwrap_or(&default_limits),
+        )?;
+
         let html_options = crate::extraction::html::resolve_conversion_options(
             config.html_options.clone(),
             config.output_format.clone(),
@@ -1617,7 +1623,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extractors::security::SecurityLimits;
+    use crate::extractors::security::SecurityError;
 
     #[test]
     fn redaction_heading_source_requires_matching_identity_and_exact_markup() {
@@ -2914,5 +2920,44 @@ mod tests {
             .map(|e| e.text.as_str())
             .collect();
         assert_eq!(latex, vec!["n", "n"], "both occurrences are formulas");
+    }
+
+    fn config_with_html_element_cap(max_html_elements: usize) -> ExtractionConfig {
+        ExtractionConfig {
+            security_limits: Some(SecurityLimits {
+                max_html_elements,
+                ..SecurityLimits::default()
+            }),
+            ..ExtractionConfig::default()
+        }
+    }
+
+    #[test]
+    fn html_at_the_element_cap_is_extracted() {
+        let html = "<html><body><p>one</p><p>two</p></body></html>";
+        let doc = HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &config_with_html_element_cap(8))
+            .expect("eight tags are within an eight-tag cap");
+        let text: Vec<&str> = doc.elements.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(text, vec!["one", "two"]);
+    }
+
+    #[test]
+    fn html_over_the_element_cap_fails_before_conversion() {
+        let html = "<html><body><p>one</p><p>two</p><p>three</p></body></html>";
+        let error = HtmlExtractor::new()
+            .extract_sync(html.as_bytes(), "text/html", &config_with_html_element_cap(8))
+            .expect_err("ten tags exceed an eight-tag cap");
+        let crate::XbergError::Security { message, source } = &error else {
+            panic!("expected a security error, got {error:?}");
+        };
+        assert!(
+            matches!(
+                source.as_deref().and_then(|s| s.downcast_ref::<SecurityError>()),
+                Some(SecurityError::TooManyHtmlElements { count: 10, max: 8 })
+            ),
+            "{error:?}"
+        );
+        assert!(message.contains("security_limits.max_html_elements"), "{message}");
     }
 }

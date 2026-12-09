@@ -148,8 +148,13 @@
 /// Invalidate cached PDFs whose margin note was read line by line into the body paragraph beside it (#3926). ~keep
 /// Invalidate cached PDFs that split a loose-pitch block at every line or dropped table-region lines no row carried (#3943, #3942). ~keep
 /// Invalidate cached PDFs whose tracked words, drawn with a negative `Tc` and per-glyph `TJ` offsets, were split (#3960). ~keep
+/// Invalidate cached OCR results whose elements without a backend confidence capped the quality score at zero (#3968). ~keep
+/// Invalidate cached PDFs whose page tree root declared a `/Count` larger than the pages its `/Kids` hold (#3969). ~keep
+/// Invalidate cached PDFs whose equations in a `*Math` font glued the words of a phrase into one run (#3971). ~keep
+/// Invalidate cached PDFs whose `/Separation` page image was rendered and decoded as a negative (#3972). ~keep
+/// Invalidate cached zipped shapefiles that kept only 20 features and rows, one layer and none of the other members (#3964). ~keep
 /// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 46;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 51;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -351,6 +356,7 @@ mod tests {
     const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] = &[
         (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
         (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
+        (48, "6e84b52004cd29017c887ab32a0c53abf18f061bceb5d9dbc1300da4c9c074f6"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

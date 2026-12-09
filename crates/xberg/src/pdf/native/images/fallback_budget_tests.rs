@@ -283,3 +283,34 @@ fn stored_jpeg_admission_preserves_native_cap_fallback_and_magic_check() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// #3972: the OCR fallback must hand on a Separation image's painted pixels, not its tints, also
+/// when a stored-JPEG budget is offered.
+#[test]
+fn separation_black_fallback_images_read_tint_zero_as_paper() {
+    for dct in [false, true] {
+        let pdf = super::tests::separation_black_pdf(dct);
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).unwrap();
+        let mut budget = StoredJpegRecoveryBudget::new(1 << 20);
+        let (images, sole_failure) = page_ocr_fallback_image_bytes(&doc, 0, None, Some(&mut budget));
+        assert!(!sole_failure, "dct={dct}");
+        assert_eq!(images.len(), 1, "dct={dct}");
+        assert_eq!(images[0].format, "png", "dct={dct}");
+        let (left, right) = super::tests::edge_luma(&images[0].bytes);
+        assert!(left >= 240, "dct={dct}: tint 0 is no ink, got {left}");
+        assert!(right <= 64, "dct={dct}: tint 1 is full ink, got {right}");
+    }
+}
+
+/// #3972: the stored-stream recovery must not hand on a Separation codestream, whose samples are
+/// tints and read as a negative; a DeviceGray one still passes.
+#[test]
+fn stored_stream_recovery_skips_a_separation_codestream() {
+    let limits = crate::extractors::security::SecurityLimits::default();
+    for (color_space, expected) in [("[/Separation /Black /DeviceCMYK 6 0 R]", 0), ("/DeviceGray", 1)] {
+        let pdf = super::tests::single_image_pdf(color_space, true);
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf).unwrap();
+        let images = page_ocr_fallback_image_bytes_with_limits(&doc, 0, &limits);
+        assert_eq!(images.len(), expected, "{color_space}");
+    }
+}

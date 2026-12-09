@@ -13960,7 +13960,9 @@ class OcrConfidence {
 
   /// Recognition confidence: how confident about the text content.
   ///
-  /// Range: 0.0 to 1.0.
+  /// Range: 0.0 to 1.0. When the element's `backend_metadata` has
+  /// `recognition_confidence_unavailable: true`, the backend measured no confidence and
+  /// this 0.0 is a placeholder, not a low score.
   final double recognition;
 
   const OcrConfidence({this.detection, required this.recognition});
@@ -14350,6 +14352,12 @@ class OcrElement {
   final String? parentId;
 
   /// Backend-specific metadata that doesn't fit the unified schema.
+  ///
+  /// `recognition_confidence_unavailable: true` marks an element whose backend reported no
+  /// recognition confidence, such as VLM OCR text: `confidence.recognition` is then a 0.0
+  /// placeholder, which confidence aggregates and `min_confidence` filtering ignore. Xberg sets
+  /// it on elements it builds from OCR text without a confidence; a backend that returns
+  /// `ocr_elements` directly sets it to mark a confidence it did not measure.
   final Map<String, String> backendMetadata;
 
   const OcrElement({
@@ -14405,7 +14413,9 @@ class OcrElementConfig {
 
   /// Minimum recognition confidence threshold (0.0-1.0).
   ///
-  /// Elements with confidence below this threshold will be filtered out.
+  /// Elements with confidence below this threshold will be filtered out. Elements marked
+  /// `recognition_confidence_unavailable` in `backend_metadata` are kept, since their
+  /// confidence is unknown rather than low.
   final double minConfidence;
 
   /// Whether to build hierarchical relationships between elements.
@@ -18980,6 +18990,16 @@ class SecurityLimits {
   /// document of an unenforced format is silently a no-op, not a guarantee.
   final PlatformInt64? maxPages;
 
+  /// Maximum approximate count of markup tags in HTML input (1,000,000).
+  ///
+  /// A linear pre-scan counts every `<` followed by a letter, `!`, `?` or `/` (tag-shaped text
+  /// in scripts too) before any parse. HTML documents over it fail with a security error. EPUB
+  /// spine members are charged to one total as each is read, navigation and empty ones
+  /// included, and fail the same way. An EML or MSG HTML body over it is never parsed: its text
+  /// comes from tag stripping (with a warning) or the plain-text body. PST bodies use the
+  /// default. Conversion memory grows with the element count (about 0.9 KB each).
+  final PlatformInt64 maxHtmlElements;
+
   const SecurityLimits({
     required this.maxArchiveSize,
     required this.maxCompressionRatio,
@@ -18991,6 +19011,7 @@ class SecurityLimits {
     required this.maxXmlDepth,
     required this.maxTableCells,
     this.maxPages,
+    required this.maxHtmlElements,
   });
 
   @override
@@ -19004,7 +19025,8 @@ class SecurityLimits {
       maxIterations.hashCode ^
       maxXmlDepth.hashCode ^
       maxTableCells.hashCode ^
-      maxPages.hashCode;
+      maxPages.hashCode ^
+      maxHtmlElements.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -19020,7 +19042,8 @@ class SecurityLimits {
           maxIterations == other.maxIterations &&
           maxXmlDepth == other.maxXmlDepth &&
           maxTableCells == other.maxTableCells &&
-          maxPages == other.maxPages;
+          maxPages == other.maxPages &&
+          maxHtmlElements == other.maxHtmlElements;
 }
 
 /// API server configuration.

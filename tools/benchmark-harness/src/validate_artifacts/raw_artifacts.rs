@@ -136,7 +136,7 @@ fn validate_provenance_framework(
         format!("{}: OCR language policy mismatch", path.display()),
     )?;
     require(
-        framework.timing_regime == crate::types::TimingRegime::ColdProcess,
+        framework.timing_regime == declared_timing_regime(&expected.entry.framework),
         format!("{}: timing regime mismatch", path.display()),
     )?;
     require(
@@ -321,7 +321,7 @@ fn validate_one_result(
         format!("{}: result {index} format mismatch", path.display()),
     )?;
     require(
-        result.framework_capabilities.timing_regime == crate::types::TimingRegime::ColdProcess,
+        result.framework_capabilities.timing_regime == declared_timing_regime(&expected.entry.framework),
         format!("{}: result {index} timing regime mismatch", path.display()),
     )?;
     require(

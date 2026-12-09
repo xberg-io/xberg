@@ -150,6 +150,34 @@ fn raw_pixels_to_png(
     Ok(Bytes::from(png_bytes))
 }
 
+/// A decoded image as the bytes it is handed on as.
+enum EncodedImage {
+    /// The image's own JPEG stream, passed through.
+    Jpeg(Bytes),
+    /// The image's pixels re-encoded as PNG.
+    Png(Bytes),
+}
+
+/// Encode a decoded image: a JPEG passes through and raw pixels become PNG. A `/Separation`
+/// image stores tints, where 0 is no ink, in its JPEG and raw samples alike, so neither reads the
+/// right way round on its own; it is re-encoded from the pixels its tint transform paints (#3972).
+fn encode_decoded_image(image: xberg_native_pdf::extractors::PdfImage) -> Result<EncodedImage> {
+    if *image.color_space() == xberg_native_pdf::extractors::ColorSpace::Separation {
+        return image
+            .to_png_bytes()
+            .map(|png| EncodedImage::Png(Bytes::from(png)))
+            .map_err(|e| PdfError::ExtractionFailed(format!("PNG re-encode of Separation PDF image failed: {e}")));
+    }
+    match (image.width(), image.height(), image.into_data()) {
+        (_, _, xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes)) => {
+            Ok(EncodedImage::Jpeg(owned_bytes(jpeg_bytes)))
+        }
+        (width, height, xberg_native_pdf::extractors::ImageData::Raw { pixels, format }) => {
+            raw_pixels_to_png(width, height, &format, pixels).map(EncodedImage::Png)
+        }
+    }
+}
+
 /// Return the pixel buffer only if it holds exactly `w × h × channels` bytes.
 ///
 /// `ImageBuffer::from_raw` rejects a buffer that is too *small* and accepts one
@@ -273,6 +301,10 @@ pub(crate) fn page_ocr_fallback_image_bytes_with_limits(
     let mut remaining = limits.max_content_size;
     let mut images = Vec::new();
     for handle in handles {
+        // A Separation stream's codestream holds tints, which read as the image's negative. ~keep
+        if handle.color_space == xberg_native_pdf::extractors::ColorSpace::Separation {
+            continue;
+        }
         let (format, recovery) = match handle.filter_chain.as_slice() {
             [PdfFilter::DCTDecode] => ("jpeg", XObjectRecovery::EmbeddedJpeg),
             [PdfFilter::JPXDecode] => ("jpeg2000", XObjectRecovery::RawCompressedStream),
@@ -391,36 +423,33 @@ pub(crate) fn page_ocr_fallback_image_bytes(
             continue;
         }
         match handle.decode() {
-            Ok(img) => match (img.width(), img.height(), img.into_data()) {
-                (_, _, xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes)) => out.push(PageFallbackImage {
-                    bytes: owned_bytes(jpeg_bytes),
+            Ok(img) => match encode_decoded_image(img) {
+                Ok(EncodedImage::Jpeg(bytes)) => out.push(PageFallbackImage {
+                    bytes,
                     format: "jpeg",
                     recovery: XObjectRecovery::EmbeddedJpeg,
                     paint_order: handle.paint_order,
                     source_dpi: None,
                 }),
-                (width, height, xberg_native_pdf::extractors::ImageData::Raw { pixels, format }) => {
-                    match raw_pixels_to_png(width, height, &format, pixels) {
-                        Ok(bytes) => out.push(PageFallbackImage {
-                            bytes,
-                            format: "png",
-                            recovery: XObjectRecovery::ReencodedPixels,
-                            paint_order: handle.paint_order,
-                            source_dpi: None,
-                        }),
-                        Err(error) => {
-                            recovery_complete = false;
-                            tracing::debug!(page = page_idx, "force_ocr fallback: raw re-encode failed: {error}");
-                        }
-                    }
+                Ok(EncodedImage::Png(bytes)) => out.push(PageFallbackImage {
+                    bytes,
+                    format: "png",
+                    recovery: XObjectRecovery::ReencodedPixels,
+                    paint_order: handle.paint_order,
+                    source_dpi: None,
+                }),
+                Err(error) => {
+                    recovery_complete = false;
+                    tracing::debug!(page = page_idx, "force_ocr fallback: raw re-encode failed: {error}");
                 }
             },
             Err(decode_err) => {
                 single_enumerated_xobject_failed = handles.len() == 1 && !handle.is_inline;
+                // A Separation stream's codestream holds tints, which read as the image's negative. ~keep
                 let passthrough = matches!(
                     handle.filter_chain.last(),
                     Some(xberg_native_pdf::PdfFilter::DCTDecode) | Some(xberg_native_pdf::PdfFilter::JPXDecode)
-                );
+                ) && handle.color_space != xberg_native_pdf::extractors::ColorSpace::Separation;
                 if passthrough {
                     match recover_raw_jpeg_or_jp2(handle, page_idx) {
                         Ok(image) => out.extend(image),
@@ -435,7 +464,7 @@ pub(crate) fn page_ocr_fallback_image_bytes(
                 } else {
                     tracing::debug!(
                         page = page_idx,
-                        "force_ocr fallback: undecodable image, non-JPEG codec: {decode_err}"
+                        "force_ocr fallback: undecodable image without a pass-through codestream: {decode_err}"
                     );
                 }
             }
@@ -582,16 +611,12 @@ fn image_outcome_from_decoded(
         x1: (r.x + r.width) as f64,
         y1: (r.y + r.height) as f64,
     });
-    let (data, format) = match native_img.into_data() {
-        xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes) => {
-            let data_bytes = owned_bytes(jpeg_bytes);
+    let (data, format) = match encode_decoded_image(native_img)? {
+        EncodedImage::Jpeg(data_bytes) => {
             let actual_format = detect_image_format_from_bytes(data_bytes.as_ref());
             (data_bytes, Cow::Borrowed(actual_format))
         }
-        xberg_native_pdf::extractors::ImageData::Raw { pixels, format } => {
-            let bytes = raw_pixels_to_png(width, height, &format, pixels)?;
-            (bytes, Cow::Borrowed("png"))
-        }
+        EncodedImage::Png(bytes) => (bytes, Cow::Borrowed("png")),
     };
 
     Ok(crate::types::ExtractedImage {
