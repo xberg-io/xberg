@@ -2142,9 +2142,9 @@ fn structured_misread_lines(
         .map(|row| {
             let found = candidates.get(&row.key)?;
             // When the OCR text holds the key more often than the page's elements and table cells, a
-            // pass took lines of it out of the structure, and no line left can be told to stand for an
-            // unboxed row. ~keep
-            if row.bbox.is_none() && key_count(flat_keys, &row.key) > document_row_count(doc, page, row) {
+            // pass took lines of it out of the structure, and no line left can be told to stand for the
+            // row. Only the band rule passes `flat_keys`, and its rows carry no box. ~keep
+            if key_count(flat_keys, &row.key) > document_row_count(doc, page, row) {
                 return None;
             }
             unique_structured_misread(doc, row, found)
@@ -2172,7 +2172,7 @@ fn rows_on_page(
         .collect()
 }
 
-/// The structured line of an unboxed misread row whose key has more than one line on the page: the
+/// The structured line of a band-rule misread row whose key has more than one line on the page: the
 /// n-th line with the key in element order stands for the n-th line with the key in the OCR text, so
 /// each paired OCR row leaves one for one and an unpaired one stays. Only when both hold the key
 /// equally often and every line with it is plain OCR text. ~keep
@@ -2183,9 +2183,7 @@ fn occurrence_structured_misread(
     candidates: &[StructuredMisreadLine],
     flat_keys: &[String],
 ) -> Option<StructuredMisreadLine> {
-    let line = row
-        .line
-        .filter(|&line| row.bbox.is_none() && flat_keys.get(line) == Some(&row.key))?;
+    let line = row.line.filter(|&line| flat_keys.get(line) == Some(&row.key))?;
     let on_page = rows_on_page(doc, row, candidates);
     if on_page.len() != key_count(flat_keys, &row.key)
         || !on_page
