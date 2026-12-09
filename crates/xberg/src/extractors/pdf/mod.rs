@@ -420,7 +420,7 @@ struct NativeBlockingOutput {
     pdf_revisions: Option<Vec<crate::types::DocumentRevision>>,
     diagrams: Vec<crate::types::diagram::DiagramGraph>,
     #[cfg(feature = "layout-detection")]
-    layout_images: Option<Vec<image::RgbImage>>,
+    layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
     #[cfg(feature = "layout-detection")]
     layout_hints: Option<Vec<Vec<crate::pdf::structure::types::LayoutHint>>>,
     #[cfg(feature = "layout-detection")]
@@ -618,7 +618,7 @@ fn may_have_embedded_files(document: &xberg_native_pdf::PdfDocument) -> bool {
 fn extract_native_blocking(
     content: bytes::Bytes,
     config: ExtractionConfig,
-    #[cfg(feature = "layout-detection")] layout_images: Option<Vec<image::RgbImage>>,
+    #[cfg(feature = "layout-detection")] layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
     #[cfg(feature = "layout-detection")] layout_results: Option<Vec<crate::pdf::structure::types::PageLayoutResult>>,
     #[cfg(feature = "layout-detection")] layout_hints: Option<Vec<Vec<crate::pdf::structure::types::LayoutHint>>>,
     #[cfg(feature = "layout-detection")] layout_acceleration_override: Option<
@@ -1431,7 +1431,7 @@ fn replace_tables_with_ocr_output(tables: &mut Vec<crate::types::Table>, mut ocr
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn prepare_ocr_layout_inputs(
-    images: Vec<image::RgbImage>,
+    images: Vec<std::sync::Arc<image::RgbImage>>,
     mut detections: Vec<crate::layout::DetectionResult>,
 ) -> (Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>) {
     if detections.len() != images.len() {
@@ -1468,7 +1468,12 @@ fn prepare_ocr_layout_inputs(
         }
     }
 
-    let images = images.into_iter().map(image::DynamicImage::ImageRgb8).collect();
+    let images = images
+        .into_iter()
+        .map(|image| {
+            image::DynamicImage::ImageRgb8(std::sync::Arc::try_unwrap(image).unwrap_or_else(|shared| (*shared).clone()))
+        })
+        .collect();
     (images, detections)
 }
 
@@ -1580,7 +1585,7 @@ async fn run_ocr_with_layout(
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<ocr::PageOcrHints>,
-    #[cfg(feature = "layout-detection")] precomputed_layout_images: Option<Vec<image::RgbImage>>,
+    #[cfg(feature = "layout-detection")] precomputed_layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
     #[cfg(feature = "layout-detection")] precomputed_layout_detections: Option<Vec<crate::layout::DetectionResult>>,
     #[cfg(feature = "layout-detection")] precomputed_layout_acceleration_override: Option<
         crate::core::config::acceleration::AccelerationConfig,
@@ -1625,7 +1630,7 @@ async fn run_ocr_with_layout_pages(
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     context: PageOcrLayoutContext<'_>,
-    #[cfg(feature = "layout-detection")] precomputed_layout_images: Option<Vec<image::RgbImage>>,
+    #[cfg(feature = "layout-detection")] precomputed_layout_images: Option<Vec<std::sync::Arc<image::RgbImage>>>,
     #[cfg(feature = "layout-detection")] precomputed_layout_detections: Option<Vec<crate::layout::DetectionResult>>,
     #[cfg(feature = "layout-detection")] precomputed_layout_acceleration_override: Option<
         crate::core::config::acceleration::AccelerationConfig,
@@ -2097,6 +2102,15 @@ impl AsPageRgb for image::DynamicImage {
     }
 }
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+impl AsPageRgb for std::sync::Arc<image::RgbImage> {
+    fn page_rgb(&self) -> std::borrow::Cow<'_, image::RgbImage> {
+        std::borrow::Cow::Borrowed(self.as_ref())
+    }
+    fn page_dimensions(&self) -> (u32, u32) {
+        self.dimensions()
+    }
+}
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 impl AsPageRgb for image::RgbImage {
     fn page_rgb(&self) -> std::borrow::Cow<'_, image::RgbImage> {
         std::borrow::Cow::Borrowed(self)
@@ -2299,7 +2313,7 @@ struct FormulaPageInputs<'a> {
 // own raster. Original Markdown inputs remain untouched for VLM region extraction.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn select_formula_page_inputs<'a>(
-    native: Option<(&'a [image::RgbImage], &'a [crate::layout::DetectionResult])>,
+    native: Option<(&'a [std::sync::Arc<image::RgbImage>], &'a [crate::layout::DetectionResult])>,
     mixed: Option<(&'a [image::DynamicImage], &'a [crate::layout::DetectionResult])>,
 ) -> FormulaPageInputs<'a> {
     let page_count = native
@@ -3213,7 +3227,7 @@ fn insert_formula_document_element(doc: &mut InternalDocument, at: usize, mut el
 pub(crate) async fn recognize_formula_regions_for_test(
     doc: &mut InternalDocument,
     formulas: &mut Vec<crate::types::Formula>,
-    images: &[image::RgbImage],
+    images: &[std::sync::Arc<image::RgbImage>],
     detections: &[crate::layout::DetectionResult],
     layout: &crate::core::config::LayoutDetectionConfig,
 ) {

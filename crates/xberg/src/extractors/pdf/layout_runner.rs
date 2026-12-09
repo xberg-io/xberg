@@ -80,7 +80,7 @@ pub(super) enum GatedPageHandling {
 ///   assembly (empty for render-failed and gate-skipped pages).
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 type LayoutForMarkdownOutput = (
-    Vec<image::RgbImage>,
+    Vec<std::sync::Arc<image::RgbImage>>,
     Vec<PageLayoutResult>,
     Vec<Vec<LayoutHint>>,
     Vec<crate::layout::DetectionResult>,
@@ -383,7 +383,7 @@ fn test_selected_page_layout(
     let page = assemble_layout_page(page, Some(detection));
     let output = LayoutRunOutput {
         data: Some((
-            vec![page.image],
+            vec![std::sync::Arc::new(page.image)],
             vec![page.result],
             vec![page.hints],
             vec![page.detection],
@@ -626,7 +626,7 @@ impl ChunkFootprint {
 /// Page-aligned output of every chunk the layout pass has detected and assembled.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 struct ChunkedLayout {
-    images: Vec<image::RgbImage>,
+    images: Vec<std::sync::Arc<image::RgbImage>>,
     layout_results: Vec<PageLayoutResult>,
     hints: Vec<Vec<LayoutHint>>,
     detections: Vec<crate::layout::DetectionResult>,
@@ -670,7 +670,7 @@ impl ChunkedLayout {
         );
         let detections = detect_layout_chunk(engine, &pages, security_limits)?;
         for page in assemble_layout_chunk(pages, detections)? {
-            self.images.push(page.image);
+            self.images.push(std::sync::Arc::new(page.image));
             self.layout_results.push(page.result);
             self.hints.push(page.hints);
             self.detections.push(page.detection);
@@ -1276,7 +1276,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
 /// The ninth value records which page rasters rendered successfully.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 type LayoutForMarkdownOptional = (
-    Option<Vec<image::RgbImage>>,
+    Option<Vec<std::sync::Arc<image::RgbImage>>>,
     Option<Vec<PageLayoutResult>>,
     Option<Vec<Vec<LayoutHint>>>,
     Option<Vec<crate::layout::DetectionResult>>,

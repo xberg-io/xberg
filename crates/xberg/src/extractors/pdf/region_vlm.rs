@@ -350,7 +350,7 @@ pub(crate) async fn ask_vlm_many(
 /// Errors from individual regions are logged as warnings but do not propagate —
 /// a VLM failure on one region must not abort the whole extraction.
 pub(crate) async fn extract_vlm_regions(
-    layout_images: &[image::RgbImage],
+    layout_images: &[std::sync::Arc<image::RgbImage>],
     layout_hints: &[Vec<LayoutHint>],
     layout_detections: &[DetectionResult],
     plan: &RegionPlan<'_>,

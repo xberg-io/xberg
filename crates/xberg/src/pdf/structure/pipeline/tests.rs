@@ -79,7 +79,9 @@ fn table_hint_document_with(
         top: 300.0,
     };
     let layout_hints = vec![vec![table_hint.clone()], vec![table_hint]];
-    let layout_images = vec![image::RgbImage::new(612, 792); 2];
+    let layout_images: Vec<_> = std::iter::repeat_with(|| std::sync::Arc::new(image::RgbImage::new(612, 792)))
+        .take(2)
+        .collect();
     let layout_results = vec![
         crate::pdf::structure::types::PageLayoutResult {
             page_width_pts: 612.0,

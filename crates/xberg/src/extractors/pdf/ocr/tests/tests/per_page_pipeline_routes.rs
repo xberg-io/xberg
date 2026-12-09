@@ -238,7 +238,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
             layout: Some(Default::default()),
             ..Default::default()
         };
-        let layout_images = vec![image::RgbImage::new(1275, 1650), image::RgbImage::new(638, 1650)];
+        let layout_images = vec![std::sync::Arc::new(image::RgbImage::new(1275, 1650)), std::sync::Arc::new(image::RgbImage::new(638, 1650))];
         let layout_detections = layout_images
             .iter()
             .map(|image| crate::layout::DetectionResult {

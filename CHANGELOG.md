@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** layout page rasters are shared as `Arc<RgbImage>` through the layout pass, native formula and region-VLM readers and the OCR route, so the auto path holds them once instead of deep-cloning every page image (#3851).
 - **email,xml:** an email attachment's base64 body is decoded once instead of twice, and the XML and SVG extractor no longer allocates a name, text and trimmed-output copy per element (#3891).
 - **html:** under batch extraction the HTML extractor runs on a blocking thread instead of the async worker, so a large page no longer stalls other requests (#3862).
 - **pdf:** the global font cache also holds at most 128 MB of embedded font programs (oldest fonts leave first; a font larger than the cap is not cached), and a font's per-code Unicode memo stops growing at 65,536 entries, so a long-running server no longer accumulates full CJK fonts or adversarial CID codes. The 64-bit font identity hash is unchanged (GH#3855).
