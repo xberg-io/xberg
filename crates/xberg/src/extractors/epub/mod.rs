@@ -227,7 +227,7 @@ impl EpubExtractor {
     /// If `cover_image_path` is provided, the cover image is extracted from the
     /// archive and emitted as the first Image element.
     fn build_internal_document(
-        archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+        archive: &mut ZipArchive<Cursor<&[u8]>>,
         spine_documents: &[content::EpubSpineDocument],
         cover_image_path: Option<&str>,
         budget: &mut SecurityBudget,
@@ -745,7 +745,7 @@ impl InternalDocumentExtractor for EpubExtractor {
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "epub", size_bytes = content.len(), "extraction starting");
         let mut budget = SecurityBudget::from_config(config);
-        let cursor = Cursor::new(content.to_vec());
+        let cursor = Cursor::new(content);
 
         let mut archive = ZipArchive::new(cursor).map_err(|e| crate::XbergError::Parsing {
             message: format!("Failed to open EPUB as ZIP: {}", e),

@@ -107,7 +107,7 @@ fn resolve_spine_document(
 }
 
 fn read_spine_document(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
     resolved: ResolvedSpineDocument,
     context: &mut SpineReadContext<'_>,
 ) -> crate::Result<Option<EpubSpineDocument>> {
@@ -175,7 +175,7 @@ fn read_spine_document(
 /// Read all body documents from the EPUB archive and downgrade per-item I/O
 /// failures into processing warnings.
 pub(super) fn read_body_documents(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
     package: &EpubPackageDocument,
     encrypted_members: &std::collections::BTreeSet<String>,
     limits: &crate::extractors::security::SecurityLimits,
