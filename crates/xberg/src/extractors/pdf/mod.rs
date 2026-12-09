@@ -2821,6 +2821,78 @@ struct FormulaSplice {
     demoted: Vec<usize>,
 }
 
+/// `latex` tagged with the equation number the text it replaces ends with, when the model left it
+/// out: formula models read a display equation's number as layout, but the prose cites it. The
+/// number is taken only from the replaced text, so one left in a neighbouring paragraph is never
+/// written twice.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn keep_equation_number(latex: String, replaced: &str) -> String {
+    let Some(number) = replaced
+        .split_whitespace()
+        .next_back()
+        .filter(|token| crate::pdf::native::math_latex::is_equation_number(token))
+    else {
+        return latex;
+    };
+    if carries_equation_number(&latex, number) {
+        return latex;
+    }
+    crate::extraction::derive::tag_equation(&latex, number)
+}
+
+/// Whether `latex` numbers itself: a `\tag`, `\eqno` or `\leqno`, an equation number at its end
+/// however it is spaced or set (`\quad(3)`, `(1\mathrm{b})`, `_{(34)}`), or `number` anywhere in
+/// it, so a number is never written twice even where a formula ends in `f^{(1)}`.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn carries_equation_number(latex: &str, number: &str) -> bool {
+    if ["\\tag", "\\eqno", "\\leqno"]
+        .iter()
+        .any(|command| latex.contains(command))
+    {
+        return true;
+    }
+    let plain = plain_tex(latex);
+    let plain = plain.trim_end_matches(['.', ',', ';']);
+    let ends_numbered = plain
+        .rfind('(')
+        .is_some_and(|open| crate::pdf::native::math_latex::is_equation_number(&plain[open..]));
+    ends_numbered || plain.contains(&plain_tex(number))
+}
+
+/// `latex` without whitespace, braces, `~`, script marks, spacing commands and the font wrappers
+/// a number is set in, so an equation number reads the same however it was written.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn plain_tex(latex: &str) -> String {
+    let mut plain = String::with_capacity(latex.len());
+    let mut chars = latex.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let mut name = String::new();
+                while let Some(next) = chars.next_if(char::is_ascii_alphabetic) {
+                    name.push(next);
+                }
+                if name.is_empty() {
+                    match chars.next() {
+                        Some(',' | ';' | ':' | '!' | ' ') | None => {}
+                        Some(other) => plain.extend(['\\', other]),
+                    }
+                } else if !matches!(
+                    name.as_str(),
+                    "quad" | "qquad" | "mathrm" | "text" | "textrm" | "textup" | "rm" | "mbox" | "hbox"
+                ) {
+                    plain.push('\\');
+                    plain.push_str(&name);
+                }
+            }
+            '{' | '}' | '~' | '_' | '^' => {}
+            c if c.is_whitespace() => {}
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
 /// Whether the native math rebuild wrote this formula element's text as TeX.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn is_native_math_formula(element: &InternalElement) -> bool {
@@ -2863,6 +2935,10 @@ fn splice_formula_page(
         }
         match answer {
             Ok(Some(latex)) => {
+                let latex = match (element_slot, doc.as_deref()) {
+                    (Some(index), Some(doc)) => keep_equation_number(latex, &doc.elements[index].text),
+                    _ => latex,
+                };
                 let bbox = formula_slot
                     .and_then(|index| formulas[index].bbox)
                     .unwrap_or_else(|| plan.region_box(job));

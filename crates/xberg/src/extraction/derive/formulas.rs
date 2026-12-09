@@ -88,6 +88,22 @@ pub(crate) fn strip_math_delimiters(text: &str) -> &str {
     t
 }
 
+/// `latex` with `label` as its `\tag`, the equation number a renderer sets beside display math. A
+/// label that already carries its parentheses (`(1)`) sheds them, since `\tag` adds its own.
+#[cfg(any(feature = "xml", all(feature = "pdf", feature = "formula-recognition")))]
+pub(crate) fn tag_equation(latex: &str, label: &str) -> String {
+    let mut label = label.trim();
+    if label.len() >= 2 && label.starts_with('(') && label.ends_with(')') {
+        label = label[1..label.len() - 1].trim();
+    }
+    let label: String = label.chars().filter(|c| *c != '{' && *c != '}').collect();
+    if label.is_empty() {
+        latex.to_string()
+    } else {
+        format!("{latex} \\tag{{{label}}}")
+    }
+}
+
 /// True when `needle` occurs in `text` outside a backslash escape. `\$` is
 /// LaTeX for a literal dollar sign and does not end a math span.
 fn contains_unescaped(text: &str, needle: &str) -> bool {
