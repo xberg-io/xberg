@@ -95,7 +95,7 @@ impl OcrBackend for VlmOcrBackend {
             lang_str,
             vlm_config,
             config.vlm_prompt.as_deref(),
-            None,
+            RequestParams::default(),
         )
         .await?;
 
@@ -153,6 +153,13 @@ impl OcrBackend for VlmOcrBackend {
     }
 }
 
+/// Request parameters that take the place of `LlmConfig`'s on one request.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct RequestParams {
+    pub temperature: Option<f64>,
+    pub max_tokens: Option<u64>,
+}
+
 /// Perform OCR on an image using a vision language model.
 ///
 /// Sends the image to a VLM (e.g., GPT-4o, Claude) which extracts text.
@@ -166,8 +173,8 @@ impl OcrBackend for VlmOcrBackend {
 /// * `language` - ISO 639 language code or Tesseract language name
 ///   (e.g., `"eng"`, `"de"`, `"fra"`)
 /// * `config` - LLM provider/model configuration
-/// * `temperature` - Overrides `config.temperature` on this request only, so the request still
-///   goes through `config`'s client and its `max_concurrency` cap
+/// * `params` - Overrides `config`'s temperature and `max_tokens` on this request only, so the
+///   request still goes through `config`'s client and its `max_concurrency` cap
 ///
 /// # Returns
 ///
@@ -184,7 +191,7 @@ pub(crate) async fn vlm_ocr(
     language: &str,
     config: &LlmConfig,
     vlm_prompt: Option<&str>,
-    temperature: Option<f64>,
+    params: RequestParams,
 ) -> crate::Result<(String, Option<crate::types::LlmUsage>)> {
     // liter-llm applies its own 60s default when no timeout is set, which is too
     // short for full-page VLM transcription. Supply a VLM-appropriate default when
@@ -223,7 +230,8 @@ pub(crate) async fn vlm_ocr(
     request.model = super::client::request_model(config);
     request.messages = vec![message];
     super::client::apply_request_time_params(&mut request, config)?;
-    request.temperature = temperature.or(request.temperature);
+    request.temperature = params.temperature.or(request.temperature);
+    request.max_tokens = params.max_tokens.or(request.max_tokens);
 
     let response = client.chat(request).await.map_err(|e| {
         crate::XbergError::ocr(format!(
@@ -447,9 +455,16 @@ mod tests {
             ..Default::default()
         };
 
-        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None, None)
-            .await
-            .expect("the mock endpoint answers the request");
+        let (text, _) = super::vlm_ocr(
+            b"not-an-image",
+            "image/png",
+            "eng",
+            &config,
+            None,
+            super::RequestParams::default(),
+        )
+        .await
+        .expect("the mock endpoint answers the request");
         assert_eq!(text, "ok");
 
         let requests = server.received_requests().await.expect("wiremock records requests");
@@ -499,9 +514,16 @@ mod tests {
             ..Default::default()
         };
 
-        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None, None)
-            .await
-            .expect("the mock endpoint answers the request");
+        let (text, _) = super::vlm_ocr(
+            b"not-an-image",
+            "image/png",
+            "eng",
+            &config,
+            None,
+            super::RequestParams::default(),
+        )
+        .await
+        .expect("the mock endpoint answers the request");
         assert_eq!(text, "ok");
 
         let requests = server.received_requests().await.expect("wiremock records requests");

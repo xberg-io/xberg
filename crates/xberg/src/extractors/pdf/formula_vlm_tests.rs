@@ -1,0 +1,338 @@
+//! `formula_model: vlm` through `recognize_pdf_formula_regions`, against a stub chat endpoint.
+//! Pages are 612 x 792 rasters of a Letter page, so a pixel is a point (y down).
+
+use super::FormulaContext;
+use crate::core::config::LlmConfig;
+use crate::core::config::layout::{FormulaModel, LayoutDetectionConfig};
+use crate::layout::{BBox, DetectionResult, LayoutClass, LayoutDetection};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_MATH_FORMULA_ATTRIBUTE};
+use crate::types::{BoundingBox, Formula};
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// The region every single-region test asks about, and its element's box in PDF points.
+const REGION: (f32, f32, f32, f32) = (100.0, 100.0, 300.0, 140.0);
+const REGION_PTS: BoundingBox = BoundingBox {
+    x0: 100.0,
+    y0: 652.0,
+    x1: 300.0,
+    y1: 692.0,
+};
+
+/// A blank Letter PDF of `pages` pages, so formula regions convert to points.
+fn letter_pdf(pages: usize) -> Vec<u8> {
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let kids: Vec<Object> = (0..pages)
+        .map(|_| {
+            let content_id = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+            document
+                .add_object(dictionary! {
+                    "Type" => "Page",
+                    "Parent" => pages_id,
+                    "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                    "Resources" => dictionary! {},
+                    "Contents" => content_id,
+                })
+                .into()
+        })
+        .collect();
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Count" => pages as i64, "Kids" => kids }),
+    );
+    let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    document.trailer.set("Root", catalog_id);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("fixture PDF must serialize");
+    bytes
+}
+
+fn chat_answer(content: &str, finish_reason: &str) -> serde_json::Value {
+    serde_json::json!({
+        "id": "chatcmpl-test",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "openai/gpt-4o-mini",
+        "choices": [{
+            "index": 0,
+            "message": { "role": "assistant", "content": content },
+            "finish_reason": finish_reason
+        }],
+        "usage": { "prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20 }
+    })
+}
+
+/// A config no other test shares: the client cache would hand a matching config the client of an
+/// earlier test, with a keep-alive connection to a mock server since recycled.
+fn vlm_config(base_url: String) -> LlmConfig {
+    static CONFIGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let config = CONFIGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    LlmConfig {
+        model: format!("openai/formula-test-{config}"),
+        api_key: Some("test-key".to_string()),
+        base_url: Some(base_url),
+        timeout_secs: Some(10),
+        max_retries: Some(0),
+        ..Default::default()
+    }
+}
+
+fn formula_regions(boxes: &[(f32, f32, f32, f32)]) -> DetectionResult {
+    let detections = boxes
+        .iter()
+        .map(|&(x1, y1, x2, y2)| LayoutDetection::new(LayoutClass::Formula, 0.9, BBox::new(x1, y1, x2, y2)))
+        .collect();
+    DetectionResult::new(612, 792, detections)
+}
+
+fn element(kind: ElementKind, text: &str, bbox: BoundingBox) -> InternalElement {
+    let mut element = InternalElement::text(kind, text, 0).with_page(1);
+    element.bbox = Some(bbox);
+    element
+}
+
+/// Recognize `detections` on blank pages with `formula_model: vlm` asking `llm`.
+async fn recognize(
+    doc: Option<&mut InternalDocument>,
+    formulas: &mut Vec<Formula>,
+    pages: &[image::RgbImage],
+    detections: &[DetectionResult],
+    llm: &LlmConfig,
+) {
+    let layout = LayoutDetectionConfig {
+        formula_model: Some(FormulaModel::Vlm),
+        ..Default::default()
+    };
+    let content = letter_pdf(pages.len());
+    let context = FormulaContext {
+        layout: &layout,
+        vlm: Some(llm),
+        content: &content,
+    };
+    super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context).await;
+}
+
+/// A refused answer turns its own element back into a paragraph even when an accepted formula is
+/// inserted before it on the same page, which shifts its index.
+#[tokio::test]
+async fn a_refused_answer_demotes_its_own_element_past_an_inserted_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("x^{2}", "stop")))
+        .mount(&server)
+        .await;
+    // The upper region pairs only with a side-channel formula, so its answer is inserted as a new
+    // element above the lower region's, whose text layer the answer does not carry.
+    let mut formulas = vec![Formula {
+        latex: "x^{2}".to_string(),
+        bbox: Some(REGION_PTS),
+        page: Some(1),
+    }];
+    let mut doc = InternalDocument::default();
+    let lower = BoundingBox {
+        y0: 352.0,
+        y1: 392.0,
+        ..REGION_PTS
+    };
+    doc.elements.push(element(
+        ElementKind::Formula,
+        "Tolerance class P0 P6 bore diameter",
+        lower,
+    ));
+    let detection = formula_regions(&[REGION, (100.0, 400.0, 300.0, 440.0)]);
+    let llm = vlm_config(server.uri());
+    recognize(
+        Some(&mut doc),
+        &mut formulas,
+        &[image::RgbImage::new(612, 792)],
+        &[detection],
+        &llm,
+    )
+    .await;
+
+    let elements: Vec<(ElementKind, &str)> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+    assert_eq!(
+        elements,
+        [
+            (ElementKind::Formula, "x^{2}"),
+            (ElementKind::Paragraph, "Tolerance class P0 P6 bore diameter"),
+        ]
+    );
+}
+
+/// The one region over a formula element holding `text_layer`, beside `paragraphs`, asked of a VLM
+/// that answers `answer` and stops for `finish_reason`: the element after, as `(kind, text)`.
+async fn recognize_one_formula(
+    answer: &str,
+    finish_reason: &str,
+    text_layer: &str,
+    paragraphs: &[(BoundingBox, &str)],
+) -> (ElementKind, String) {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer(answer, finish_reason)))
+        .mount(&server)
+        .await;
+    let mut doc = InternalDocument::default();
+    doc.elements.push(element(ElementKind::Formula, text_layer, REGION_PTS));
+    for &(bbox, text) in paragraphs {
+        doc.elements.push(element(ElementKind::Paragraph, text, bbox));
+    }
+    let llm = vlm_config(server.uri());
+    let pages = [image::RgbImage::new(612, 792)];
+    recognize(
+        Some(&mut doc),
+        &mut Vec::new(),
+        &pages,
+        &[formula_regions(&[REGION])],
+        &llm,
+    )
+    .await;
+
+    let requests = server.received_requests().await.unwrap_or_default();
+    assert_eq!(requests.len(), 1);
+    // A formula crop goes with its task prompt at temperature 0, capped at the formula token limit.
+    let sent: serde_json::Value = serde_json::from_slice(&requests[0].body).expect("a JSON request");
+    assert!(sent.to_string().contains("Formula Recognition:"), "{sent}");
+    assert_eq!(
+        (&sent["temperature"], &sent["max_tokens"]),
+        (&serde_json::json!(0.0), &serde_json::json!(1024))
+    );
+    let element = doc.elements.remove(0);
+    (element.kind, element.text)
+}
+
+/// A glyph run with an inverted box (x0 > x1) inside the region is part of its text layer, so an
+/// answer that needs its text replaces the formula; outside the region, it is not.
+#[tokio::test]
+async fn an_inverted_box_inside_the_region_counts_toward_the_text_layer() {
+    let inverted = |y0, y1| BoundingBox {
+        x0: 260.0,
+        y0,
+        x1: 200.0,
+        y1,
+    };
+    let inside = [(inverted(655.0, 690.0), "x y z")];
+    let element = recognize_one_formula("S(12b) = x y z", "stop", "S (12b)", &inside).await;
+    assert_eq!(element, (ElementKind::Formula, "S(12b) = x y z".to_string()));
+
+    let outside = [(inverted(500.0, 540.0), "x y z")];
+    let element = recognize_one_formula("S(12b) = x y z", "stop", "S (12b)", &outside).await;
+    assert_eq!(element, (ElementKind::Paragraph, "S (12b)".to_string()));
+}
+
+/// An answer cut off at the formula token cap replaces nothing, however well the part it reached
+/// matches the text layer.
+#[tokio::test]
+async fn a_cut_off_formula_answer_keeps_the_text_layer() {
+    let element = recognize_one_formula("a + b", "length", "a + b = c + d", &[]).await;
+    assert_eq!(element, (ElementKind::Paragraph, "a + b = c + d".to_string()));
+}
+
+/// A text layer from a font with no encoding (`=` as a Latin-1 fraction, the equation number's
+/// brackets as eth and thorn) carries little of a right answer, which still replaces it.
+#[tokio::test]
+async fn a_formula_answer_replaces_a_garbled_text_layer() {
+    let element = recognize_one_formula(r"\[F = ma\]", "stop", "F \u{bc} ma \u{f0}1:2\u{de}", &[]).await;
+    assert_eq!(element, (ElementKind::Formula, "F = ma".to_string()));
+}
+
+/// A failed answer keeps a formula the native math rebuild wrote as TeX, and demotes one holding
+/// a text layer's glyphs.
+#[tokio::test]
+async fn a_failed_answer_keeps_a_formula_the_native_math_rebuilt() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let mut doc = InternalDocument::default();
+    let mut native = element(ElementKind::Formula, r"x^{2} + y^{2} = 1", REGION_PTS);
+    native
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(NATIVE_MATH_FORMULA_ATTRIBUTE.to_string(), String::new());
+    doc.elements.push(native);
+    let glyphs = BoundingBox {
+        y0: 352.0,
+        y1: 392.0,
+        ..REGION_PTS
+    };
+    doc.elements
+        .push(element(ElementKind::Formula, "x 2 + y 2 = 1", glyphs));
+    let detection = formula_regions(&[REGION, (100.0, 400.0, 300.0, 440.0)]);
+    let llm = vlm_config(server.uri());
+    recognize(
+        Some(&mut doc),
+        &mut Vec::new(),
+        &[image::RgbImage::new(612, 792)],
+        &[detection],
+        &llm,
+    )
+    .await;
+
+    let elements: Vec<(ElementKind, &str)> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+    assert_eq!(
+        elements,
+        [
+            (ElementKind::Formula, r"x^{2} + y^{2} = 1"),
+            (ElementKind::Paragraph, "x 2 + y 2 = 1"),
+        ]
+    );
+}
+
+/// A document's formula regions go to the VLM as one batch, and each page gets the answer to its
+/// own crop past a page with none: the stub answers by the crop it is sent.
+#[tokio::test]
+async fn a_documents_formula_regions_go_as_one_batch_and_each_answer_reaches_its_page() {
+    use base64::Engine;
+
+    let page = |colour: [u8; 3]| image::RgbImage::from_pixel(612, 792, image::Rgb(colour));
+    let pages = [page([200, 30, 30]), page([255, 255, 255]), page([30, 160, 30])];
+    let server = MockServer::start().await;
+    for (colour, answer) in [([200, 30, 30], "a^{2}"), ([30, 160, 30], "b^{2}")] {
+        let crop = image::RgbImage::from_pixel(200, 40, image::Rgb(colour));
+        let png = super::region_vlm::encode_region_png(0, &crop).expect("a crop encodes");
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::body_string_contains(
+                base64::engine::general_purpose::STANDARD.encode(png),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer(answer, "stop")))
+            .mount(&server)
+            .await;
+    }
+    let detections = [
+        formula_regions(&[REGION]),
+        DetectionResult::new(612, 792, Vec::new()),
+        formula_regions(&[REGION]),
+    ];
+    let llm = LlmConfig {
+        max_concurrency: Some(2),
+        ..vlm_config(server.uri())
+    };
+    // Without a global default, a callsite another thread reached first stays cached as never.
+    crate::pdf::render::install_pdf_render_diagnostics();
+    let log = tempfile::NamedTempFile::new().expect("a log file");
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("warn,xberg::region_vlm=info")
+        .with_writer(log.reopen().expect("the log reopens"))
+        .with_ansi(false)
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
+    let mut formulas = Vec::new();
+    recognize(None, &mut formulas, &pages, &detections, &llm).await;
+    drop(guard);
+
+    let found: Vec<(Option<u32>, &str)> = formulas.iter().map(|f| (f.page, f.latex.as_str())).collect();
+    assert_eq!(found, [(Some(1), "a^{2}"), (Some(3), "b^{2}")]);
+    let log = std::fs::read_to_string(log.path()).expect("the log reads");
+    let batches: Vec<&str> = log.lines().filter(|line| line.contains("VLM batch")).collect();
+    assert_eq!(batches.len(), 1, "{log}");
+    assert!(
+        batches[0].contains(" INFO xberg::region_vlm: VLM batch kind=\"formula\" requests=2 concurrency=2 "),
+        "{log}"
+    );
+}
