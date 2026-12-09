@@ -555,6 +555,7 @@ enum ApiCommands {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)] // parsed once per process; boxing would only reshape the clap derive
 enum CacheCommands {
     /// Show cache statistics
     Stats {
