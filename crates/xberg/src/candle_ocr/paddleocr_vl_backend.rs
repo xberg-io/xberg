@@ -9,9 +9,10 @@
 //!
 //! # Engine pool design
 //!
-//! The pool key is `(task, DevicePreference)`. Engines are expensive to initialise
-//! (~900 MB – 2 GB of safetensors weights depending on the checkpoint). The pool
-//! ensures each `(task, device)` combination is loaded at most once per process.
+//! The pool key is `(model_path, DevicePreference)`. Engines are expensive to initialise
+//! (~900 MB – 2 GB of safetensors weights depending on the checkpoint). The task only
+//! selects the prompt, so one engine serves every task and each `(model, device)`
+//! combination is loaded at most once per process.
 //!
 //! `PaddleOcrVlEngine::process_image` takes `&mut self` (the model maintains KV
 //! cache state), so the pool stores engines wrapped in `parking_lot::Mutex` for
@@ -45,12 +46,12 @@ use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::PaddleOcrVlEngine;
 use xberg_candle_ocr::models::PaddleOcrVlTask;
 
-/// Engine pool key: `(resolved_model_path, task, device_preference)`.
-type PoolKey = (String, PaddleOcrVlTask, DevicePreference);
+/// Engine pool key: `(resolved_model_path, device_preference)`.
+type PoolKey = (String, DevicePreference);
 /// Pooled engine value: mutex-wrapped engine for interior mutability.
 type PooledEngine = Arc<Mutex<PaddleOcrVlEngine>>;
 
-/// Process-wide engine cache keyed by model path, task, and device preference.
+/// Process-wide engine cache keyed by model path and device preference.
 ///
 /// `DevicePreference::Auto` keeps its own slot because it resolves to whatever
 /// is available at runtime — collapsing it onto a concrete device would be wrong.
@@ -59,7 +60,7 @@ type PooledEngine = Arc<Mutex<PaddleOcrVlEngine>>;
 /// takes `&mut self` (it manages an internal KV cache).
 static ENGINE_POOL: LazyLock<EngineCache<PoolKey, Mutex<PaddleOcrVlEngine>>> = LazyLock::new(EngineCache::unbounded);
 
-/// Return a cached engine for `(task, preference)`, initialising one on first use.
+/// Return a cached engine for `(model_path, preference)`, initialising one on first use.
 ///
 /// Delegates to [`EngineCache::get_or_try_init`], which stays locked across the
 /// load, so a second caller for the same key waits for the first engine
@@ -69,12 +70,16 @@ static ENGINE_POOL: LazyLock<EngineCache<PoolKey, Mutex<PaddleOcrVlEngine>>> = L
 ///
 /// Returns [`crate::XbergError::Ocr`] if device selection fails or the
 /// engine cannot be initialised from the model directory.
+fn pool_key(model_path: &str, preference: DevicePreference) -> PoolKey {
+    (model_path.to_string(), preference)
+}
+
 fn get_or_init_engine(
     model_path: &str,
     task: PaddleOcrVlTask,
     preference: DevicePreference,
 ) -> crate::Result<PooledEngine> {
-    let key: PoolKey = (model_path.to_string(), task, preference);
+    let key = pool_key(model_path, preference);
 
     ENGINE_POOL.get_or_try_init(key, || {
         let candle_device = preference.select().map_err(|e| crate::XbergError::Ocr {
@@ -269,7 +274,7 @@ impl PaddleOcrVlBackend {
             let mut engine_guard = engine.lock();
             let img = decode.decode().map_err(decode_error)?.into_rgb8();
             let output = engine_guard
-                .process_rgb_image(img)
+                .process_rgb_image_with_task(img, options.task)
                 .map_err(|e| crate::XbergError::Ocr {
                     message: format!("PaddleOCR-VL inference failed: {e}"),
                     source: Some(Box::new(e)),
@@ -399,6 +404,13 @@ impl OcrBackend for PaddleOcrVlBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_pool_key_does_not_depend_on_the_task() {
+        let key = pool_key("/models/paddleocr-vl", DevicePreference::Cpu);
+        assert_eq!(key, ("/models/paddleocr-vl".to_string(), DevicePreference::Cpu));
+        assert_ne!(key, pool_key("/models/paddleocr-vl", DevicePreference::Auto));
+    }
 
     fn parse_default_options(config: &OcrConfig) -> Result<PaddleOcrVlOptions> {
         PaddleOcrVlBackend::default_task().parse_options(config)
