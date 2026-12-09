@@ -32,6 +32,80 @@ fn caption_running_into_the_measure_is_not_a_note() {
     assert_eq!(order, before);
 }
 
+/// [`paragraph_with_notes`] with one note beside body lines 7 to 9 whose last line (span 13) runs on
+/// from the margin far into the measure, the GH#3965 case 18 shape, read where it sits: the note's two
+/// lines above it are no block of their own.
+#[test]
+fn note_whose_last_line_runs_into_the_measure_stays_where_it_is() {
+    let mut spans = paragraph_with_notes(&[(40.0, 88.0, 592.0)]);
+    spans[13].bbox.width = 330.0;
+    let before = vec![0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 8, 13, 9, 10, 14];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`paragraph_with_notes`] with one note beside body lines 7 to 9 whose first line (span 11) runs on
+/// from the margin far into the measure, read before the paragraph.
+#[test]
+fn note_whose_first_line_runs_into_the_measure_stays_where_it_is() {
+    let mut spans = paragraph_with_notes(&[(40.0, 88.0, 592.0)]);
+    spans[11].bbox.width = 330.0;
+    let before = vec![0, 11, 1, 2, 3, 4, 5, 6, 7, 12, 8, 13, 9, 10, 14];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`paragraph_with_notes`] with one right-margin note beside body lines 7 to 9 whose last line
+/// (span 13) runs on from the margin, ending on the note's right edge, far into the measure.
+#[test]
+fn right_margin_note_whose_last_line_runs_into_the_measure_stays_where_it_is() {
+    let mut spans = paragraph_with_notes(&[(525.0, 45.0, 592.0)]);
+    spans[13].bbox.x = 300.0;
+    spans[13].bbox.width = 270.0;
+    let before = vec![0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 8, 13, 9, 10, 14];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`paragraph_with_notes`] with one note beside body lines 7 to 9 and a caption of the note's size
+/// (span 15) 3pt under it, from 20pt left of the note to the body's right edge, read after the next
+/// paragraph: a line that does not start on the note's edge is not the note's.
+#[test]
+fn caption_under_a_note_not_aligned_with_it_does_not_hold_it_back() {
+    let mut spans = paragraph_with_notes(&[(40.0, 88.0, 592.0)]);
+    spans.push(span("Caption under the note", 20.0, 562.0, 498.0, 8.0));
+    let mut order = vec![0, 1, 2, 3, 4, 5, 6, 7, 11, 8, 12, 9, 13, 10, 14, 15];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15]);
+}
+
+/// [`caption_under_a_note_not_aligned_with_it_does_not_hold_it_back`] with a right-margin sidenote
+/// and a full-width caption (span 15) from the body's left edge to 2pt past the note's right edge, as
+/// a Tufte or KOMA layout sets text across the body and the margin column: a line that runs across
+/// the whole measure is no line of the note.
+#[test]
+fn full_width_caption_under_a_sidenote_does_not_hold_it_back() {
+    let mut spans = paragraph_with_notes(&[(525.0, 45.0, 592.0)]);
+    spans.push(span("Caption under the figure", 138.0, 562.0, 434.0, 8.0));
+    let mut order = vec![0, 1, 2, 3, 4, 5, 6, 7, 11, 8, 12, 9, 13, 10, 14, 15];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15]);
+}
+
+/// The left mirror of [`full_width_caption_under_a_sidenote_does_not_hold_it_back`]: a caption
+/// (span 15) from 2pt right of the note's left edge to the body's right edge.
+#[test]
+fn full_width_caption_under_a_left_note_does_not_hold_it_back() {
+    let mut spans = paragraph_with_notes(&[(40.0, 88.0, 592.0)]);
+    spans.push(span("Caption under the figure", 42.0, 562.0, 476.0, 8.0));
+    let mut order = vec![0, 1, 2, 3, 4, 5, 6, 7, 11, 8, 12, 9, 13, 10, 14, 15];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 11, 12, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15]);
+}
+
 #[test]
 fn note_line_of_digits_alone_stays_in_its_block() {
     let mut spans = page();

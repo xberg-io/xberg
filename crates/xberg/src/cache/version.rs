@@ -154,7 +154,8 @@
 /// Invalidate cached PDFs whose `/Separation` page image was rendered and decoded as a negative (#3972). ~keep
 /// Invalidate cached zipped shapefiles that kept only 20 features and rows, one layer and none of the other members (#3964). ~keep
 /// Invalidate cached PDFs whose loose-pitch block edge was confirmed by lines outside its column or far from it (#3961). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 51;
+/// Invalidate cached PDFs whose margin note with a line run on into the body was moved without that line (#3965). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 52;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

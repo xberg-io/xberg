@@ -255,3 +255,42 @@ fn right_margin_note_goes_before_its_column_when_the_column_above_ends_on_its_fi
     let expected: Vec<usize> = (0..7).chain(14..17).chain(7..14).collect();
     assert_eq!(order, expected);
 }
+
+/// The GH#3965 case 20 shape with the note clear of its column: a body-size two-column table on 11pt
+/// rows (spans 0-23) above a two-column body on 13pt steps whose right column (spans 50-75) is set
+/// 6pt lower than the left (spans 24-49), and a four-line note (spans 76-79) in the right margin
+/// beside the right column's ninth to eleventh lines. Each column's own steps set the leading, so the
+/// table and the offset do not keep the note apart.
+#[test]
+fn right_margin_note_beside_an_offset_column_under_a_table_moves() {
+    let mut spans = Vec::new();
+    for row in 0..12 {
+        let y = 815.0 - row as f32 * 11.0;
+        spans.push(span(&format!("Cell {row} a"), 145.8, y, 137.0, 10.0));
+        spans.push(span(&format!("Cell {row} b {BODY_LINE}"), 331.6, y, 168.0, 10.0));
+    }
+    for (x, top) in [(150.0, 700.0), (360.0, 694.0)] {
+        for row in 0..26 {
+            spans.push(span(
+                &format!("Column {x} line {row} {BODY_LINE}"),
+                x,
+                top - row as f32 * 13.0,
+                160.0,
+                10.0,
+            ));
+        }
+    }
+    for row in 0..4 {
+        spans.push(span(
+            &format!("Note line {row}"),
+            540.0,
+            594.0 - row as f32 * 9.6,
+            35.0,
+            8.0,
+        ));
+    }
+    let mut order: Vec<usize> = (0..58).chain([76, 58, 77, 59, 78, 60, 79]).chain(61..76).collect();
+    gather(&spans, &mut order);
+    let expected: Vec<usize> = (0..50).chain(76..80).chain(50..76).collect();
+    assert_eq!(order, expected);
+}
