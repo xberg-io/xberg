@@ -4,17 +4,22 @@
 use super::super::*;
 use super::extraction_and_rotation::create_test_font;
 
-/// The page text `stream` reads as under `mode`: its finished spans, joined.
-pub(super) fn page_text(mode: WordBoundaryMode, stream: &str) -> String {
+/// Every glyph is half an em wide, the space a quarter em.
+fn test_font() -> FontInfo {
     let mut font = create_test_font();
     font.widths = Some((32..=126).map(|code| if code == 32 { 250.0 } else { 500.0 }).collect());
     font.first_char = Some(32);
     font.last_char = Some(126);
+    font
+}
+
+/// The page text `stream` reads as under `mode`: its finished spans, joined.
+pub(super) fn page_text(mode: WordBoundaryMode, stream: &str) -> String {
     let mut extractor = TextExtractor::with_config(TextExtractionConfig {
         word_boundary_mode: mode,
         ..Default::default()
     });
-    extractor.add_font("F1".to_string(), font);
+    extractor.add_font("F1".to_string(), test_font());
     let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
     spans.iter().map(|span| span.text.as_str()).collect()
 }
@@ -93,4 +98,32 @@ fn primary_judges_a_gap_the_same_whatever_else_the_array_holds() {
 
     assert_eq!(alone, "Tightwords");
     assert_eq!(beside_a_word_gap, "Tightwords more");
+}
+
+/// The text, x and width of each span Primary makes of `stream`, in content-stream order.
+fn primary_span_boxes(stream: &str) -> Vec<(String, f32, f32)> {
+    let mut extractor = TextExtractor::with_config(TextExtractionConfig {
+        word_boundary_mode: WordBoundaryMode::Primary,
+        ..Default::default()
+    });
+    extractor.add_font("F1".to_string(), test_font());
+    extractor.extract_spans = true;
+    extractor.run_content_stream(stream.as_bytes()).unwrap();
+    extractor.flush_tj_span_buffer().unwrap();
+    extractor.settle_span_holds();
+    let round = |v: f32| (v * 100.0).round() / 100.0;
+    extractor
+        .spans
+        .iter()
+        .filter(|span| !span.text.trim().is_empty())
+        .map(|span| (span.text.clone(), round(span.bbox.x), round(span.bbox.width)))
+        .collect()
+}
+
+/// The first of two offsets that make one word gap moves the pen past `a` without widening it.
+#[test]
+fn primary_word_gap_of_several_offsets_does_not_widen_the_glyph_before_it() {
+    let boxes = primary_span_boxes("BT /F1 10 Tf 20 170 Td [(a) -300 -300 (b)] TJ ET");
+
+    assert_eq!(boxes, [("a".to_string(), 20.0, 5.0), ("b".to_string(), 31.0, 5.0)]);
 }

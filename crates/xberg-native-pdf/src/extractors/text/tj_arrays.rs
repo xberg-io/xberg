@@ -17,6 +17,18 @@ struct TjCharacterMetrics {
     word_space: f32,
 }
 
+/// Primary's verdict on one `TJ` offset between two glyphs. ~keep
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PrimaryGap {
+    /// The offset is a word gap: the run ends and a space follows.
+    Word,
+    /// The offset kerns the glyphs: it folds into the run.
+    Kern,
+    /// An earlier offset of a word gap made of several: it moves the pen only, so the run before the
+    /// gap keeps the width of its glyphs.
+    LeadsWord,
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Get the current artifact type from the marked content stack.
     pub(super) fn current_artifact_type(&self) -> Option<ArtifactType> {
@@ -334,7 +346,7 @@ impl<'doc> TextExtractor<'doc> {
         metrics: &TjCharacterMetrics,
         font_name: Option<&str>,
         pull: adaptive_spacing::TjPull,
-    ) -> Result<Vec<Option<bool>>> {
+    ) -> Result<Vec<Option<PrimaryGap>>> {
         if font_name.is_none() {
             return Ok(Vec::new());
         }
@@ -362,11 +374,17 @@ impl<'doc> TextExtractor<'doc> {
         let boundaries = self.primary_tj_boundaries()?;
         let mut verdicts = vec![None; array.len()];
         for (offsets, next_glyph) in gaps {
+            let word_gap = boundaries.binary_search(&next_glyph).is_ok();
+            let (earlier, last) = if word_gap {
+                (PrimaryGap::LeadsWord, PrimaryGap::Word)
+            } else {
+                (PrimaryGap::Kern, PrimaryGap::Kern)
+            };
             for &idx in &offsets {
-                verdicts[idx] = Some(false);
+                verdicts[idx] = Some(earlier);
             }
-            if let Some(&last) = offsets.last() {
-                verdicts[last] = Some(boundaries.binary_search(&next_glyph).is_ok());
+            if let Some(&idx) = offsets.last() {
+                verdicts[idx] = Some(last);
             }
         }
         Ok(verdicts)
@@ -496,7 +514,8 @@ impl<'doc> TextExtractor<'doc> {
     /// Apply one `TJ` numeric offset: update the running statistics, decide
     /// whether it is a word boundary, and either flush `buffer` into a span
     /// (returning a fresh one and `true`) or fold the offset into it. `verdict` is
-    /// Primary's decision, if it made one; otherwise the threshold decides. Split out of
+    /// Primary's decision, if it made one; otherwise the threshold decides. An offset that leads a
+    /// word gap only moves the pen. Split out of
     /// [`Self::process_tj_array_tiebreaker`] to keep it short. ~keep
     fn process_tj_offset_element(
         &mut self,
@@ -504,7 +523,7 @@ impl<'doc> TextExtractor<'doc> {
         idx: usize,
         offset: f32,
         pull: adaptive_spacing::TjPull,
-        verdict: Option<bool>,
+        verdict: Option<PrimaryGap>,
         mut buffer: TjBuffer,
     ) -> Result<(TjBuffer, bool)> {
         // Track TJ offset for statistical analysis
@@ -523,14 +542,21 @@ impl<'doc> TextExtractor<'doc> {
         // Check if this offset indicates a word boundary
         // Per PDF spec: negative offsets increase spacing
         // Use geometry-based adaptive threshold ~keep
-        let word_gap = verdict.unwrap_or_else(|| {
-            let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
-            let threshold = match self.lead_threshold.take() {
-                Some(lead_threshold) if idx == 0 => lead_threshold,
-                _ => self.calculate_adaptive_tj_threshold(),
-            };
-            gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap)
-        });
+        let word_gap = match verdict {
+            Some(PrimaryGap::LeadsWord) => {
+                self.advance_position_for_offset(offset)?;
+                return Ok((buffer, false));
+            }
+            Some(gap) => gap == PrimaryGap::Word,
+            None => {
+                let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
+                let threshold = match self.lead_threshold.take() {
+                    Some(lead_threshold) if idx == 0 => lead_threshold,
+                    _ => self.calculate_adaptive_tj_threshold(),
+                };
+                gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap)
+            }
+        };
         if word_gap {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
