@@ -134,29 +134,34 @@ impl CodeExtractor {
         })
     }
 
-    /// Point TSLP's on-demand grammar downloader at `TreeSitterConfig::cache_dir`
-    /// before parsing, so a configured cache directory is honoured at
-    /// extraction time too — not just by the CLI `tree-sitter download`/`cache
-    /// warm` commands.
+    /// Build a TSLP [`tslp::Pack`] rooted at `TreeSitterConfig::cache_dir`, so a
+    /// configured cache directory is honoured at extraction time too — not just
+    /// by the CLI `tree-sitter download`/`cache warm` commands.
     ///
-    /// A `None` `cache_dir` is a no-op: TSLP keeps using its own default
-    /// location. Unavailable on wasm32, where TSLP's `download`/`configure`
-    /// API does not exist (grammars are compiled in rather than fetched at
-    /// runtime).
+    /// A `None` `cache_dir` yields `None`: extraction then uses TSLP's default
+    /// pack and its own default cache location. Unavailable on wasm32, where
+    /// TSLP exposes only the default-pack entry points (grammars are compiled
+    /// in rather than fetched at runtime).
     #[cfg(not(target_arch = "wasm32"))]
-    fn configure_grammar_cache_dir(ts_config: Option<&crate::core::config::TreeSitterConfig>) -> Result<()> {
+    fn configured_grammar_pack(
+        ts_config: Option<&crate::core::config::TreeSitterConfig>,
+    ) -> Result<Option<tslp::Pack>> {
         let Some(pack_config) = Self::grammar_cache_pack_config(ts_config) else {
-            return Ok(());
+            return Ok(None);
         };
-        tslp::configure(&pack_config).map_err(|e| crate::XbergError::Cache {
-            message: format!("failed to configure tree-sitter grammar cache directory: {e}"),
-            source: None,
-        })
+        tslp::Pack::with_config(pack_config)
+            .map(Some)
+            .map_err(|e| crate::XbergError::Cache {
+                message: format!("failed to configure tree-sitter grammar cache directory: {e}"),
+                source: None,
+            })
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn configure_grammar_cache_dir(_ts_config: Option<&crate::core::config::TreeSitterConfig>) -> Result<()> {
-        Ok(())
+    fn configured_grammar_pack(
+        _ts_config: Option<&crate::core::config::TreeSitterConfig>,
+    ) -> Result<Option<tslp::Pack>> {
+        Ok(None)
     }
 
     /// Extract from source text with a known language.
@@ -167,12 +172,16 @@ impl CodeExtractor {
             return Ok(Self::build_raw_document(source, language));
         }
 
-        Self::configure_grammar_cache_dir(ts_config)?;
+        let grammar_pack = Self::configured_grammar_pack(ts_config)?;
 
         let process_config = Self::build_process_config(language, config);
         let content_mode = ts_config.map(|c| c.process.content_mode).unwrap_or_default();
 
-        let result = tslp::process(source, &process_config).map_err(|e| crate::XbergError::Parsing {
+        let processed = match &grammar_pack {
+            Some(pack) => pack.process(source, &process_config),
+            None => tslp::process(source, &process_config),
+        };
+        let result = processed.map_err(|e| crate::XbergError::Parsing {
             message: format!("tree-sitter processing failed for language '{language}': {e}"),
             source: None,
         })?;
@@ -625,7 +634,7 @@ mod tests {
 
         let tslp_process_config: tslp::ProcessConfig = (&xberg_process_config).into();
 
-        assert!(tslp_process_config.data_extraction);
+        assert!(tslp_process_config.has(tslp::Feature::DataExtraction));
     }
 
     /// `convert_data_node` must map kind, key, value, attributes, children, and

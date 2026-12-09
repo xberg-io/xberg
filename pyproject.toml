@@ -60,11 +60,14 @@ bench-gt = [
   "python-pptx==1.0.2",
   "xlrd==2.0.2",
 ]
-bench-markitdown = ["markitdown[all]==0.1.9"]
+bench-markitdown = ["markitdown[all]==0.1.9; python_version < '3.15' and platform_python_implementation == 'CPython'"]
 # Labels ground-truth languages independently of xberg (build_language_sidecar.py). Lingua
 # 2.2.0 publishes cp312-cp314 wheels and no sdist, so the group is empty below 3.12. ~keep
 bench-language-labels = ["lingua-language-detector==2.2.0; python_version >= '3.12'"]
-bench-mineru = ["mineru==4.2.3", "onnxruntime", "transformers>=5.10.0"]
+# onnxruntime 1.32.0 publishes CPython cp311-cp314 wheels and no sdist, so the groups that need it (this one,
+# bench-markitdown through magika, bench-rapidocr and bench-unstructured through unstructured-inference) are
+# empty on PyPy and on Python 3.15. Drop the `python_version < '3.15'` half of these markers once onnxruntime ships cp315 wheels. ~keep
+bench-mineru = ["mineru==4.2.3; python_version < '3.15' and platform_python_implementation == 'CPython'", "onnxruntime; python_version < '3.15' and platform_python_implementation == 'CPython'", "transformers>=5.10.0"]
 # paddlepaddle==3.3.1 ships no manylinux aarch64 wheel for any CPython version (checked
 # against every cp39-cp313 build on PyPI), so it carries an explicit platform exclusion
 # below rather than leaving `tool.uv.environments` to reject the whole linux/aarch64 split
@@ -81,8 +84,17 @@ bench-paddleocr-python = [
   "setuptools>=84.0.0; python_version < '3.14'",
 ]
 bench-pymupdf4llm = ["pillow>=12.3.0", "pymupdf==2.1", "pymupdf-layout==2.1", "pymupdf4llm==2.1"]
-bench-rapidocr = ["numpy>=2.0", "onnxruntime==1.32.0", "pillow>=12.3.0", "pymupdf==2.1", "rapidocr==3.10.0"]
-bench-unstructured = ["unstructured[docx,pdf,pptx,xlsx,md,odt,rtf,epub,org,rst]==0.27.38", "transformers>=5.10.0"]
+bench-rapidocr = [
+  "numpy>=2.0",
+  "onnxruntime==1.32.0; python_version < '3.15' and platform_python_implementation == 'CPython'",
+  "pillow>=12.3.0",
+  "pymupdf==2.1",
+  "rapidocr==3.10.0; python_version < '3.15' and platform_python_implementation == 'CPython'",
+]
+bench-unstructured = [
+  "unstructured[docx,pdf,pptx,xlsx,md,odt,rtf,epub,org,rst]==0.27.38; python_version < '3.15' and platform_python_implementation == 'CPython'",
+  "transformers>=5.10.0",
+]
 
 [tool.uv]
 package = false

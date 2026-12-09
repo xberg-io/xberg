@@ -168,16 +168,24 @@ fn default_true() -> bool {
 /// The language field is left empty — callers must set it before use.
 impl From<&TreeSitterProcessConfig> for tree_sitter_language_pack::ProcessConfig {
     fn from(p: &TreeSitterProcessConfig) -> Self {
+        use tree_sitter_language_pack::Feature;
+
+        let features: Vec<Feature> = [
+            (p.structure, Feature::Structure),
+            (p.imports, Feature::Imports),
+            (p.exports, Feature::Exports),
+            (p.comments, Feature::Comments),
+            (p.docstrings, Feature::Docstrings),
+            (p.symbols, Feature::Symbols),
+            (p.diagnostics, Feature::Diagnostics),
+            (p.data_extraction, Feature::DataExtraction),
+        ]
+        .into_iter()
+        .filter_map(|(enabled, feature)| enabled.then_some(feature))
+        .collect();
         Self {
             language: std::borrow::Cow::Borrowed(""),
-            structure: p.structure,
-            imports: p.imports,
-            exports: p.exports,
-            comments: p.comments,
-            docstrings: p.docstrings,
-            symbols: p.symbols,
-            diagnostics: p.diagnostics,
-            data_extraction: p.data_extraction,
+            features: Some(features),
             chunk_max_size: p.chunk_max_size,
             // Added as required fields by tree-sitter-language-pack 1.15.0. `None` keeps the
             // unbounded pre-1.15 behaviour; callers that cap untrusted source do so via

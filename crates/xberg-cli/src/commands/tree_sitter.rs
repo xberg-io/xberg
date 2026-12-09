@@ -52,49 +52,50 @@ struct DownloadOutcome {
     description: String,
 }
 
-/// Point the tree-sitter-language-pack crate at a custom cache directory, if one was
-/// resolved from CLI args or the config file.
-fn configure_pack_cache_dir(effective_cache_dir: Option<&PathBuf>) -> Result<()> {
+/// Build the grammar pack rooted at a custom cache directory, if one was resolved from CLI
+/// args or the config file; otherwise the default pack.
+fn build_pack(effective_cache_dir: Option<&PathBuf>) -> Result<tree_sitter_language_pack::Pack> {
     let Some(dir) = effective_cache_dir else {
-        return Ok(());
+        return Ok(tree_sitter_language_pack::Pack::new());
     };
     let config = tree_sitter_language_pack::PackConfig {
         cache_dir: Some(dir.clone()),
         languages: None,
         groups: None,
     };
-    tree_sitter_language_pack::configure(&config).context("Failed to configure custom cache directory")
+    tree_sitter_language_pack::Pack::with_config(config).context("Failed to configure custom cache directory")
 }
 
 /// Download the grammars selected by `pack_config`/`all`, in the same precedence order as
 /// the CLI flags: `--all` first, then `--groups`, then explicit languages.
 fn download_selected_grammars(
+    pack: &tree_sitter_language_pack::Pack,
     pack_config: &tree_sitter_language_pack::PackConfig,
     all: bool,
-    effective_cache_dir: Option<&PathBuf>,
 ) -> Result<DownloadOutcome> {
     if all {
-        let count = tree_sitter_language_pack::download_all().context("Failed to download all tree-sitter grammars")?;
+        let count = pack
+            .download_all()
+            .context("Failed to download all tree-sitter grammars")?;
         return Ok(DownloadOutcome {
             count,
             description: "all available languages".to_string(),
         });
     }
     if let Some(group_list) = &pack_config.groups {
-        let config = tree_sitter_language_pack::PackConfig {
-            cache_dir: effective_cache_dir.cloned(),
-            languages: None,
-            groups: Some(group_list.clone()),
-        };
-        tree_sitter_language_pack::init(&config).context("Failed to download tree-sitter grammar groups")?;
+        for group in group_list {
+            pack.download_group(group)
+                .context("Failed to download tree-sitter grammar groups")?;
+        }
         return Ok(DownloadOutcome {
             count: 0,
             description: format!("groups: {}", group_list.join(", ")),
         });
     }
     if let Some(langs) = &pack_config.languages {
-        let refs: Vec<&str> = langs.iter().map(String::as_str).collect();
-        let count = tree_sitter_language_pack::download(&refs).context("Failed to download tree-sitter grammars")?;
+        let count = pack
+            .download(langs.clone())
+            .context("Failed to download tree-sitter grammars")?;
         return Ok(DownloadOutcome {
             count,
             description: format!("languages: {}", langs.join(", ")),
@@ -200,9 +201,9 @@ pub fn download_command(
     let pack_config = resolve_pack_config(cache_dir.clone(), &languages, groups.as_deref(), file_config.as_ref());
     let effective_cache_dir = pack_config.cache_dir.clone();
 
-    configure_pack_cache_dir(effective_cache_dir.as_ref())?;
+    let pack = build_pack(effective_cache_dir.as_ref())?;
 
-    let outcome = download_selected_grammars(&pack_config, all, effective_cache_dir.as_ref())?;
+    let outcome = download_selected_grammars(&pack, &pack_config, all)?;
 
     print_download_summary(format, &pack_config, all, &outcome, effective_cache_dir.as_ref())
 }
@@ -217,9 +218,11 @@ pub fn download_command(
 )]
 pub fn list_command(downloaded_only: bool, filter: Option<String>, format: WireFormat) -> Result<()> {
     let languages = if downloaded_only {
-        tree_sitter_language_pack::downloaded_languages()
+        tree_sitter_language_pack::Pack::new().downloaded_languages()
     } else {
-        tree_sitter_language_pack::manifest_languages().context("Failed to fetch tree-sitter language manifest")?
+        tree_sitter_language_pack::Pack::new()
+            .manifest_languages()
+            .context("Failed to fetch tree-sitter language manifest")?
     };
 
     let filtered: Vec<&String> = if let Some(ref f) = filter {
@@ -282,7 +285,9 @@ pub fn list_command(downloaded_only: bool, filter: Option<String>, format: WireF
     reason = "tree-sitter cache directory is the command's stdout result output"
 )]
 pub fn cache_dir_command(format: WireFormat) -> Result<()> {
-    let dir = tree_sitter_language_pack::cache_dir().context("Failed to determine tree-sitter cache directory")?;
+    let dir = tree_sitter_language_pack::Pack::new()
+        .cache_dir()
+        .context("Failed to determine tree-sitter cache directory")?;
     // `cache_dir()` already yields a String, not a PathBuf.
     let dir_str = dir;
 
@@ -317,7 +322,9 @@ pub fn cache_dir_command(format: WireFormat) -> Result<()> {
     reason = "tree-sitter clean status is the command's stdout result output"
 )]
 pub fn clean_command(format: WireFormat) -> Result<()> {
-    tree_sitter_language_pack::clean_cache().context("Failed to clean tree-sitter cache")?;
+    tree_sitter_language_pack::Pack::new()
+        .clean_cache()
+        .context("Failed to clean tree-sitter cache")?;
 
     match format {
         WireFormat::Text => {

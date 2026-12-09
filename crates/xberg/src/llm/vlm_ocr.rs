@@ -240,7 +240,8 @@ pub(crate) async fn vlm_ocr(
         .choices
         .first()
         .and_then(|choice| choice.message.content.as_ref().and_then(|m| m.as_text()))
-        .ok_or_else(|| crate::XbergError::ocr(format!("VLM OCR returned no content (model={})", config.model)))?;
+        .ok_or_else(|| crate::XbergError::ocr(format!("VLM OCR returned no content (model={})", config.model)))?
+        .into_owned();
 
     Ok((text, usage))
 }

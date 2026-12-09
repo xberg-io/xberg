@@ -750,7 +750,9 @@ impl HtmlExtractor {
                 // A standalone `<math>` is already recovered from the source by
                 // `recover_mathml_formulas`, which appends one `Formula` element per equation with
                 // the LaTeX it converts, so pushing this node too would report the formula twice. ~keep
+                // `NodeContent` is `#[non_exhaustive]`; a variant added later has no structure to emit. ~keep
                 HC::RawBlock { .. } | HC::MetadataBlock { .. } | HC::Formula { .. } => {}
+                _ => {}
             }
         }
 
