@@ -488,7 +488,7 @@ fn delimited_math(delimiter: &str, tex: &str) -> String {
 /// table cell is escaped by comrak's table writer. `*`, `[`, `]`, `_` and a backslash before one of
 /// `_[]()*=-#` are written as numeric character references, which a reader decodes after the inline rules:
 /// this text is not a literal span, so these references are what keep `finish_markdown`'s unescape pass
-/// from changing it.
+/// from changing it. A backtick is one too: `\`` still closes a code span opened before the math.
 fn escape_tex_for_markdown(tex: &str) -> String {
     let chars: Vec<char> = tex.chars().collect();
     let mut out = String::with_capacity(tex.len() + 8);
@@ -502,7 +502,7 @@ fn escape_tex_for_markdown(tex: &str) -> String {
             }
             // A dollar must stay escaped for a reader that unescapes before it looks for math.
             '$' => out.push_str("\\$"),
-            '*' | '[' | ']' => out.push_str(&format!("&#{};", ch as u32)),
+            '*' | '[' | ']' | '`' => out.push_str(&format!("&#{};", ch as u32)),
             '_' if !before.is_some_and(char::is_alphanumeric) => out.push_str("&#95;"),
             '~' => out.push_str("\\~"),
             '<' if next.is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?')) => {
