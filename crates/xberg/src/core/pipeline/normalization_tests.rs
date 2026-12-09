@@ -574,3 +574,33 @@ fn annotation_ending_at_the_text_end_ends_at_the_composed_end() {
 fn zero_length_annotation_stays_zero_length() {
     assert_eq!(remapped("e\u{301}x", 3, 3), ("\u{e9}x".to_owned(), 2, 2));
 }
+
+/// U+0CC6 and U+0CC2 compose to U+0CCA, which composes with U+0CD5 to U+0CCB, though U+0CC2 and
+/// U+0CD5 do not compose with each other (#3977).
+const KANNADA_TWO_STEP: &str = "\u{c95}\u{cc6}\u{cc2}\u{cd5}x";
+
+#[test]
+fn annotation_on_a_mark_of_a_two_step_composition_covers_the_composed_letter() {
+    assert_eq!(remapped(KANNADA_TWO_STEP, 9, 12), ("\u{c95}\u{ccb}x".to_owned(), 3, 6));
+}
+
+#[test]
+fn annotation_after_a_two_step_composition_moves_onto_the_same_text() {
+    assert_eq!(remapped(KANNADA_TWO_STEP, 12, 13), ("\u{c95}\u{ccb}x".to_owned(), 6, 7));
+}
+
+#[test]
+fn annotation_before_a_hangul_vowel_that_composes_with_nothing_keeps_its_width() {
+    assert_eq!(
+        remapped("A\u{1161}e\u{301}", 0, 1),
+        ("A\u{1161}\u{e9}".to_owned(), 0, 1)
+    );
+}
+
+#[test]
+fn annotation_on_a_hangul_lead_grows_over_the_vowel_that_joins_it() {
+    assert_eq!(
+        remapped("\u{1100}\u{1161}e\u{301}", 0, 3),
+        ("\u{ac00}\u{e9}".to_owned(), 0, 3)
+    );
+}

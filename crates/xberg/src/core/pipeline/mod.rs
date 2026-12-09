@@ -2216,17 +2216,39 @@ fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &s
 }
 
 /// The nearest offset to `offset` (after it when `forward`, else before it) that no NFC
-/// composition reaches across: its next character does not join the character before it.
+/// composition reaches across: its next character is not a combining mark, and the NFC of the
+/// text on each side of it, put together, is the NFC of the whole.
+///
+/// The check runs on the text between the NFC boundaries around the offset, so a mark that joins
+/// the result of an earlier composition, not the source character before it, counts as joining.
 #[cfg(feature = "quality")]
 fn nfc_stable_offset(text: &str, mut offset: usize, forward: bool) -> usize {
-    use unicode_normalization::char::{canonical_combining_class, compose};
+    use unicode_normalization::char::canonical_combining_class;
+    use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
+    let boundary_before =
+        |c: char| canonical_combining_class(c) == 0 && is_nfc_quick(std::iter::once(c)) == IsNormalized::Yes;
     let joins_previous = |offset: usize| {
-        let (Some(previous), Some(next)) = (text[..offset].chars().next_back(), text[offset..].chars().next()) else {
+        let Some(next) = text[offset..].chars().next() else {
             return false;
         };
-        // U+1161 to U+11FF are the Hangul vowel and final jamo, which compose with the syllable before. ~keep
-        let hangul_tail = ('\u{1161}'..='\u{11ff}').contains(&next);
-        hangul_tail || canonical_combining_class(next) != 0 || compose(previous, next).is_some()
+        if offset == 0 || boundary_before(next) {
+            return false;
+        }
+        if canonical_combining_class(next) != 0 {
+            return true;
+        }
+        let start = text[..offset]
+            .char_indices()
+            .rev()
+            .find(|&(_, c)| boundary_before(c))
+            .map_or(0, |(at, _)| at);
+        let after_next = offset + next.len_utf8();
+        let end = text[after_next..]
+            .char_indices()
+            .find(|&(_, c)| boundary_before(c))
+            .map_or(text.len(), |(at, _)| after_next + at);
+        let split = text[start..offset].nfc().chain(text[offset..end].nfc());
+        !split.eq(text[start..end].nfc())
     };
     while joins_previous(offset) {
         offset = if forward {
