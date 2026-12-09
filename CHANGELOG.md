@@ -117,6 +117,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **pdf:** page text holding a bracketed address that ends in `/>`, such as `<www.example.org/data/>`, is no longer read as html, so the address and the lines between two such addresses stay in the output. Only a real self-closing tag (`<br/>`, `<img src="x" />`) marks a page as html (#4008).
+- **pipeline:** the divergence checks for the preserved element tree and the rendered output format keep a 64-bit fingerprint of the pre-processing text (and of its NFC form) instead of full copies of `content` and `formatted_content` through post-processing. The checks' decisions are unchanged. (#3880)
+- **language:** `detect_multiple` slices the text into 200-character chunks by byte offsets instead of decoding it into a `Vec<char>` and building a `String` per chunk. Detected languages are unchanged. (#3836)
+- **quality:** the script and style noise check no longer makes an ASCII-lowercased copy of the whole text twice per score; it matches the tag needles ASCII-case-insensitively on the original bytes. Scores are unchanged. (#3881)
+- **keywords:** keyword positions no longer decode the whole document into a `Vec<char>` once per keyword, and the `min_score` filter runs before positions are computed, so discarded keywords cost no scan. Keyword output is unchanged. (#3834)
 
 - **email:** an MSG whose compound-file header declares more FAT sectors than the file holds is zero-padded only up to `security_limits.max_content_size` (default 100 MB; it was a fixed 256 MiB), so a tiny truncated file can no longer force a large allocation. An MSG that needs more padding than that fails to parse (#3864).
 - **pdf:** the layout detection pass stops at the next page when the extraction is cancelled or its timeout fires, instead of rendering and running inference on every remaining page while holding the model session and page rasters (#3875).
