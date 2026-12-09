@@ -295,6 +295,10 @@ fn only_an_otsl_answer_is_written_as_a_gfm_table() {
         Some("| Size | Load \\(kN\\) |\n| --- | --- |\n| M6 |  |\n| M8 | M8 |\n")
     );
     assert_eq!(otsl_table_markdown("| a | b |\n|---|---|\n| 1 | 2 |"), None);
+    assert_eq!(
+        otsl_table_markdown("| Token | Meaning |\n| --- | --- |\n| `<fcel>` | Cell |"),
+        None
+    );
     assert_eq!(otsl_table_markdown("no table here"), None);
 }
 

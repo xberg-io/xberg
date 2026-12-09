@@ -213,10 +213,11 @@ impl fmt::Display for LayoutDetectionModel {
     }
 }
 
-/// Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`) with its task prompts, on
-/// pages read from their text layer, whatever `ocr.vlm_fallback` says. Once set, `vlm_fallback`
-/// selects no region: unclassified (`Other`) regions, and pictures unless `figures`, stay on the
-/// text layer. A table answer replaces the native table only when it carries the native words.
+/// Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`), tables with its task prompt
+/// and pictures with xberg's figure prompt, on pages read from their text layer, whatever
+/// `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
+/// regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
+/// native table only when it carries the native words.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VlmRegionConfig {
@@ -329,10 +330,10 @@ pub struct LayoutDetectionConfig {
     #[serde(default)]
     pub model: LayoutDetectionModel,
 
-    /// Route native-page layout regions to `ocr.vlm_config` with its task prompts
-    /// ([`VlmRegionConfig`]) in place of `ocr.vlm_fallback`'s region selection, which then sends
-    /// nothing, unclassified (`Other`) regions included. `None` keeps that selection. Either way a
-    /// document's region requests go as one batch of `ocr.vlm_config.max_concurrency` (default 1).
+    /// Route native-page layout regions to `ocr.vlm_config` ([`VlmRegionConfig`]) in place of
+    /// `ocr.vlm_fallback`'s region selection, which then sends nothing, unclassified (`Other`)
+    /// regions included. `None` keeps that selection. Either way a document's region requests go
+    /// as one batch of `ocr.vlm_config.max_concurrency` (default 1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vlm_regions: Option<VlmRegionConfig>,
 }
