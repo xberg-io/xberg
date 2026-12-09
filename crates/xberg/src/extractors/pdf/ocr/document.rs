@@ -1399,6 +1399,9 @@ pub(crate) struct LayerFirst {
     /// The OCR rows that misread a row of `lines`: each leaves the OCR text and the structured
     /// page of its own page once, so the row is printed once, as the native read it. ~keep
     pub(crate) misread_ocr_rows: Vec<MisreadOcrRow>,
+    /// Whether the band rule of a margin-only page paired `misread_ocr_rows`: only such a row can
+    /// leave the OCR text where the structured page holds no line of it. ~keep
+    pub(crate) band_rule: bool,
 }
 /// Literal source identity normalizes case, whitespace and the Markdown cell delimiter (`|`, and
 /// `\|` for a cell that holds one), so that a table row of the OCR text keys like the plain native
@@ -1933,6 +1936,10 @@ pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_row
             rows: None,
         },
     )
+    .map(|first| LayerFirst {
+        band_rule: true,
+        ..first
+    })
 }
 /// The rows to put first as `LayerFirst`, with the misread OCR rows that plain OCR text holds. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1950,6 +1957,7 @@ fn layer_first_of(restore: RowsToRestore<'_>, mut plain_rows: PlainOcrRows) -> O
         .map(|row| MisreadOcrRow { page, ..row })
         .collect();
     (!lines.is_empty()).then_some(LayerFirst {
+        band_rule: false,
         lines,
         lost_glyphs,
         misread_ocr_rows,
@@ -2360,25 +2368,29 @@ fn finish_layer_prepend_on_page(
         return;
     };
     let mut certified = LayerFirst {
+        band_rule: false,
         lines: first.lines.clone(),
         lost_glyphs: first.lost_glyphs,
         misread_ocr_rows: Vec::new(),
     };
     if !first.misread_ocr_rows.is_empty() {
         let keys: Vec<_> = text.lines().map(line_key).collect();
-        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows, &keys);
+        // Only rows the band rule paired read the OCR text to give up or pick a structured line;
+        // any other row leaves only with the structured line found for it. ~keep
+        let band_keys: &[String] = if first.band_rule { &keys } else { &[] };
+        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows, band_keys);
         let mut pairs = Vec::new();
         let mut flat_counts = ahash::AHashMap::new();
         let mut structured_counts = ahash::AHashMap::new();
-        // The lines of each key that the OCR text holds and the elements and table cells no longer
-        // do were taken out of the structure after the decision read them as plain OCR text (the
-        // running-header pass of a run does this): nothing is left to protect, so as many unboxed
-        // rows of the key leave on their text line alone. A boxed row with no line at its box leaves
-        // only when no line of its key is left, as the line left can be another row. ~keep
+        // On a band page, the lines of each key that the OCR text holds and the elements and table
+        // cells no longer do were taken out of the structure after the decision read them as plain
+        // OCR text (the running-header pass of a run does this): nothing is left to protect, so as
+        // many rows of the key leave on their text line alone. ~keep
         let mut taken_out = KeyCounts(
             first
                 .misread_ocr_rows
                 .iter()
+                .filter(|_| first.band_rule)
                 .map(|row| {
                     let left = document_row_count(doc, page, row);
                     (row.key.clone(), key_count(&keys, &row.key).saturating_sub(left))
@@ -2389,12 +2401,7 @@ fn finish_layer_prepend_on_page(
             let Some(flat) = flat_misread_line(&keys, row) else {
                 continue;
             };
-            if position.is_none()
-                && !match row.bbox {
-                    Some(_) => document_row_count(doc, page, row) == 0,
-                    None => taken_out.take(&row.key),
-                }
-            {
+            if position.is_none() && !taken_out.take(&row.key) {
                 continue;
             }
             *flat_counts.entry(flat).or_insert(0) += 1;
