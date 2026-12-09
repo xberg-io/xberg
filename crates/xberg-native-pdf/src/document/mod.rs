@@ -138,7 +138,7 @@ pub struct PageInfo {
 /// This is a soft guardrail, not a hard ceiling. Real memory usage can be
 /// 1.5–2× the cap because `estimate_size` does not account for HashMap bucket
 /// overhead, Arc headers, or allocator padding.
-const DEFAULT_OBJECT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const DEFAULT_OBJECT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Default maximum number of entries for the XObject span/image caches.
 const DEFAULT_XOBJECT_CACHE_MAX_ENTRIES: usize = 1024;
