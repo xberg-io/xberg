@@ -1232,6 +1232,8 @@ pub(crate) fn extract_all_from_native_document(
                 session_thread_budget: crate::core::config::concurrency::resolve_thread_budget(
                     config.concurrency.as_ref(),
                 ),
+                #[cfg(feature = "layout-detection")]
+                split_at_formula_regions: config.layout.as_ref().is_some_and(|l| l.formula_model.is_some()),
             },
         ) {
             Ok(mut structured_doc) if !structured_doc.elements.is_empty() => {
