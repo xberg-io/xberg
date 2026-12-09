@@ -278,15 +278,13 @@ fn is_underscore_reference(node: &AstNode<'_>) -> bool {
     matches!(&node.data.borrow().value, NodeValue::Raw(raw) if raw == "&#95;")
 }
 
-/// Whether the run of `&#95;` nodes holding `node` follows Text that ends in a backslash. A kept reference is still
-/// `&#95;`, so the walk carries the decision of the run's first node to the rest.
+/// Whether the run of `&#95;` nodes holding `node` follows Text that ends in a backslash. The pass runs forward and
+/// writes a run it does not keep as `_`, so a `&#95;` just before `node` is the kept part of its run.
 fn run_follows_backslash(node: &AstNode<'_>) -> bool {
-    let mut previous = node.previous_sibling();
-    while let Some(sibling) = previous.filter(|sibling| is_underscore_reference(sibling)) {
-        previous = sibling.previous_sibling();
-    }
-    previous
-        .is_some_and(|previous| matches!(&previous.data.borrow().value, NodeValue::Text(text) if text.ends_with('\\')))
+    node.previous_sibling().is_some_and(|previous| {
+        is_underscore_reference(previous)
+            || matches!(&previous.data.borrow().value, NodeValue::Text(text) if text.ends_with('\\'))
+    })
 }
 
 /// ~keep #3802: with `escape_markdown = false`, a `<`, `>`, `!`, `` ` `` or `\` of Text is written as a raw node where
