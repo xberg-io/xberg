@@ -186,7 +186,7 @@ pub struct FontInfo {
     /// Index by byte value (0-255). '\0' means "use full char_to_unicode fallback".
     /// Built lazily on first text decode. Avoids per-byte HashMap lookups.
     pub byte_to_char_table: std::sync::OnceLock<[char; 256]>,
-    /// Per-font memo of `char_to_unicode`. Type0/CID fonts have no
+    /// Per-font memo of `char_to_unicode`, holding at most [`MAX_UNICODE_MEMO_ENTRIES`] codes. Type0/CID fonts have no
     /// `byte_to_char_table`, so without this each glyph re-runs the decode
     /// cascade. `Arc<RwLock<…>>` keeps `FontInfo: Clone` (clones share the memo) and lets
     /// threads decoding through one shared font read it together.
@@ -4698,7 +4698,9 @@ impl FontInfo {
                 }
             });
         let output = f(result.as_deref());
-        if let Ok(mut memo) = self.type0_unicode_memo.write() {
+        if let Ok(mut memo) = self.type0_unicode_memo.write()
+            && memo.len() < MAX_UNICODE_MEMO_ENTRIES
+        {
             memo.insert(char_code, result);
         }
         output
@@ -7098,6 +7100,10 @@ fn standard_font_metrics(base_font: &str) -> Option<(f32, f32)> {
         _ => None,
     }
 }
+
+/// Distinct character codes one font memoizes: every two-byte code, so a hostile document that
+/// shows four-byte codes cannot grow a font that outlives it in the global font cache.
+const MAX_UNICODE_MEMO_ENTRIES: usize = 1 << 16;
 
 #[cfg(test)]
 mod tests;

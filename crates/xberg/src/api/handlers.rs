@@ -345,6 +345,7 @@ async fn parse_json_extract_request(req: Request) -> Result<UnifiedExtractReques
             crate::error::XbergError::validation(format!("Invalid extraction request JSON: {e}")),
         )
     })?;
+    drop(bytes);
     if let Some(config) = raw.get("config").filter(|config| !config.is_null()) {
         validate_caller_config_value(config)?;
         check_request_config_shape(config)?;
@@ -352,7 +353,7 @@ async fn parse_json_extract_request(req: Request) -> Result<UnifiedExtractReques
     if let Some(inputs) = raw.get("inputs") {
         validate_input_config_values(inputs)?;
     }
-    let body: JsonUnifiedExtractRequest = serde_json::from_slice(&bytes).map_err(|e| {
+    let body: JsonUnifiedExtractRequest = serde_json::from_value(raw).map_err(|e| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
             crate::error::XbergError::validation(format!("Invalid extraction request JSON: {e}")),
@@ -846,7 +847,9 @@ pub(crate) async fn extract_handler(
     enforce_and_apply_api_uri_policy(&request.inputs, &mut final_config, api_allows_local_uri_inputs())?;
     apply_multipart_config_fields(&mut final_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &final_config)?;
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut final_config);
     let results = extract_unified_inputs(inputs, final_config).await?;
+    cancel_on_drop.disarm();
 
     if !request.include_image_data {
         let value = super::response::serialize_results(results, false).map_err(|e| {
@@ -1581,9 +1584,20 @@ impl Drop for JobAbortGuard {
 pub(crate) async fn job_status_handler(
     State(state): State<ApiState>,
     axum::extract::Path(job_id): axum::extract::Path<String>,
-) -> Result<axum::Json<JobStatusResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     match state.job_store.get(&job_id) {
-        Some(status) => Ok(axum::Json(status)),
+        Some(snapshot) => {
+            let body = snapshot.to_json().map_err(|e| ApiError {
+                status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                body: super::types::ErrorResponse {
+                    error_type: "SerializationError".to_string(),
+                    message: format!("failed to serialize job status: {e}"),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                },
+            })?;
+            Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response())
+        }
         None => Err(ApiError {
             status: axum::http::StatusCode::NOT_FOUND,
             body: super::types::ErrorResponse {
@@ -1961,6 +1975,42 @@ mod tests {
     }
 
     #[cfg(feature = "html")]
+    #[tokio::test]
+    async fn json_extract_request_decodes_base64_and_flags() {
+        let body = serde_json::json!({
+            "inputs": [
+                {"kind": "bytes", "data": "aGVsbG8=", "mime_type": "text/plain", "filename": "a.txt"},
+                "https://example.com/doc.pdf"
+            ],
+            "include_image_data": false,
+            "format": "TOON"
+        });
+        let request = Request::builder()
+            .method("POST")
+            .uri("/extract")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let parsed = parse_json_extract_request(request).await.unwrap();
+        assert!(parsed.use_toon);
+        assert!(!parsed.include_image_data);
+        assert_eq!(parsed.inputs.len(), 2);
+        match &parsed.inputs[0] {
+            ApiExtractInput::Bytes {
+                data,
+                mime_type,
+                file_name,
+                ..
+            } => {
+                assert_eq!(&data[..], b"hello");
+                assert_eq!(mime_type, "text/plain");
+                assert_eq!(file_name.as_deref(), Some("a.txt"));
+            }
+            _ => panic!("expected bytes input"),
+        }
+        assert!(matches!(&parsed.inputs[1], ApiExtractInput::Uri { uri, .. } if uri == "https://example.com/doc.pdf"));
+    }
+
     #[tokio::test]
     async fn rest_preserves_omitted_per_input_html_settings() {
         use crate::core::config::{HtmlOutputConfig, HtmlTheme};
@@ -3341,7 +3391,7 @@ mod tests {
         drop(running_job);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let state = job_store.get(&job_id).unwrap().state;
+            let state = job_store.get(&job_id).unwrap().state.clone();
             // The task drops its slot just after it publishes `Completed`. ~keep
             if state == JobState::Completed && slots.available_permits() == 1 {
                 break;

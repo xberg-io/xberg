@@ -122,3 +122,15 @@ async def test_alazy_load_batch_error_propagation(mock_batch: AsyncMock) -> None
     with pytest.raises(XbergError, match=r"Failed to extract 'bad\.xyz'"):
         async for _doc in loader.alazy_load():
             pass
+
+
+@patch("langchain_xberg.loader.extract_batch", new_callable=AsyncMock)
+async def test_alazy_load_extracts_large_batches_in_groups(mock_batch: AsyncMock) -> None:
+    paths = [f"doc-{index}.txt" for index in range(70)]
+    mock_batch.side_effect = lambda inputs, **_: make_result([make_document() for _ in inputs])
+
+    loader = XbergLoader(file_path=paths)
+    docs = [doc async for doc in loader.alazy_load()]
+
+    assert [len(call.args[0]) for call in mock_batch.call_args_list] == [32, 32, 6]
+    assert [d.metadata["source"] for d in docs] == paths

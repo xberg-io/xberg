@@ -140,9 +140,12 @@ pub enum LayoutStrategy {
     /// Run layout detection unconditionally on every page.
     #[default]
     Always,
-    /// Pre-screen each page with cheap geometry signals and run the model
-    /// only on pages likely to benefit (multi-column, table-bearing,
-    /// figure-heavy, form-like, or rotated pages).
+    /// Pre-screen each page and run the model only where plain text
+    /// extraction visibly falls short: numbered or displayed equations,
+    /// aligned numeric columns, heavy ruling, damaged glyphs, scanned or
+    /// outlined pages and, unless
+    /// [`LayoutDetectionConfig::auto_graphics_pages`] is `false`, pages
+    /// covered by images and drawn shapes.
     ///
     /// Pages the pre-screen skips are processed exactly like pages where the
     /// model ran and found no regions. On the OCR path only inference is
@@ -209,6 +212,37 @@ impl fmt::Display for LayoutDetectionModel {
         match self {
             LayoutDetectionModel::RtDetr => write!(f, "rt_detr"),
             LayoutDetectionModel::PpDocLayoutV3 => write!(f, "pp_doc_layout_v3"),
+        }
+    }
+}
+
+/// Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`), tables with its task prompt
+/// and pictures with xberg's figure prompt, on pages read from their text layer, whatever
+/// `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
+/// regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
+/// native table only when it carries the native words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VlmRegionConfig {
+    /// Send table regions. Default `true`.
+    #[serde(default = "default_true")]
+    pub tables: bool,
+    /// Send picture regions as well. Default `false`: VLMs loop or drop labels on
+    /// diagrams, and the text layer already carries a figure's own labels.
+    #[serde(default)]
+    pub figures: bool,
+    /// Prompt for table crops. Default `Table Recognition:` (PaddleOCR-VL's task prompt,
+    /// answered in OTSL, which is turned into a Markdown table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_prompt: Option<String>,
+}
+
+impl Default for VlmRegionConfig {
+    fn default() -> Self {
+        Self {
+            tables: true,
+            figures: false,
+            table_prompt: None,
         }
     }
 }
@@ -298,6 +332,20 @@ pub struct LayoutDetectionConfig {
     /// is experimental, ORT-only and bbox-only.
     #[serde(default)]
     pub model: LayoutDetectionModel,
+
+    /// With `strategy: auto`, also run the layout model on pages where the
+    /// bounding boxes of images and drawn shapes, page backgrounds left out,
+    /// add up to at least 15 percent of the page; `false` skips them unless
+    /// their text needs layout. Ignored by
+    /// [`LayoutStrategy::Always`] and by explicit page lists. Defaults to `true`.
+    #[serde(default = "default_true")]
+    pub auto_graphics_pages: bool,
+    /// Route native-page layout regions to `ocr.vlm_config` ([`VlmRegionConfig`]) in place of
+    /// `ocr.vlm_fallback`'s region selection, which then sends nothing, unclassified (`Other`)
+    /// regions included. `None` keeps that selection. Either way a document's region requests go
+    /// as one batch of `ocr.vlm_config.max_concurrency` (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlm_regions: Option<VlmRegionConfig>,
 }
 
 impl Default for LayoutDetectionConfig {
@@ -312,6 +360,8 @@ impl Default for LayoutDetectionConfig {
             acceleration: None,
             enable_chart_understanding: false,
             model: LayoutDetectionModel::default(),
+            auto_graphics_pages: true,
+            vlm_regions: None,
         }
     }
 }
@@ -400,9 +450,35 @@ mod tests {
     }
 
     #[test]
+    fn vlm_regions_deserialize_with_defaults_and_refuse_unknown_fields() {
+        let config: LayoutDetectionConfig = serde_json::from_str(r#"{"vlm_regions": {"figures": true}}"#).unwrap();
+        assert_eq!(
+            config.vlm_regions,
+            Some(VlmRegionConfig {
+                figures: true,
+                ..VlmRegionConfig::default()
+            })
+        );
+        let regions = VlmRegionConfig::default();
+        assert!(regions.tables && !regions.figures && regions.table_prompt.is_none());
+        assert!(serde_json::from_str::<VlmRegionConfig>(r#"{"stream": true}"#).is_err());
+        assert!(LayoutDetectionConfig::default().vlm_regions.is_none());
+    }
+
+    #[test]
     fn layout_strategy_defaults_to_always_when_field_absent() {
         let config: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
         assert_eq!(config.strategy, LayoutStrategy::Always);
+    }
+
+    #[test]
+    fn auto_graphics_pages_defaults_to_true_and_deserializes_false() {
+        let absent: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
+        assert!(absent.auto_graphics_pages);
+        assert!(LayoutDetectionConfig::default().auto_graphics_pages);
+        let off: LayoutDetectionConfig =
+            toml::from_str("strategy = \"auto\"\nauto_graphics_pages = false").expect("toml config must deserialize");
+        assert!(!off.auto_graphics_pages);
     }
 
     #[test]

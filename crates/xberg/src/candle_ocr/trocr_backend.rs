@@ -13,7 +13,7 @@ use crate::candle_ocr::config::{
     CandleTrocrVariant, TrocrBackendOptions, parse_backend_options, validate_optional_non_empty,
 };
 use crate::core::config::OcrConfig;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -100,7 +100,8 @@ fn admit_trocr_preprocessing(decode: &PreparedCandleImageDecode<'_>, limits: &Se
 /// `TrocrEngine` initialisation downloads and parses safetensors weights from HF Hub
 /// and is expensive (~400 MB per variant). The cache ensures each
 /// `(variant, device, cache_dir, revision)` combination is loaded at most once per process.
-static ENGINE_POOL: LazyLock<EngineCache<EngineKey, TrocrEngine>> = LazyLock::new(EngineCache::unbounded);
+static ENGINE_POOL: LazyLock<EngineCache<EngineKey, TrocrEngine>> =
+    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
 
 /// Return a cached engine for `(variant, preference)`, initialising one on first use.
 ///

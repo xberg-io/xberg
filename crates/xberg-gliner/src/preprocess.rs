@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use ndarray::Array2;
 
 use crate::config::MAX_WORDS_PER_SEQUENCE;
@@ -96,6 +98,19 @@ impl PromptInput {
     }
 }
 
+fn encode_cached<'a>(
+    cache: &mut HashMap<&'a str, Vec<u32>>,
+    tokenizer: &impl Tokenizer,
+    word: &'a str,
+) -> Result<Vec<u32>> {
+    if let Some(cached) = cache.get(word) {
+        return Ok(cached.clone());
+    }
+    let encoded = tokenizer.encode(word)?;
+    cache.insert(word, encoded.clone());
+    Ok(encoded)
+}
+
 struct EncodedPrompt {
     encoding: Vec<Vec<u32>>,
     text_offset: usize,
@@ -116,6 +131,9 @@ impl EncodedInput {
     pub(crate) fn from(input: PromptInput, tokenizer: &impl Tokenizer) -> Result<Self> {
         let mut encodings = Vec::with_capacity(input.prompts.len());
         let mut max_tokens = 0usize;
+        // The label prompt is repeated in every row and words repeat across a text, so each
+        // distinct word is encoded once per call.
+        let mut word_encodings: HashMap<&str, Vec<u32>> = HashMap::new();
 
         for prompt in &input.prompts {
             let mut prompt_tokens = Vec::with_capacity(prompt.tokens.len());
@@ -123,7 +141,7 @@ impl EncodedInput {
             let mut total_entity_tokens = 0usize;
 
             for (position, word) in prompt.tokens.iter().enumerate() {
-                let encoding = tokenizer.encode(word)?;
+                let encoding = encode_cached(&mut word_encodings, tokenizer, word)?;
                 total_tokens += encoding.len();
                 if position < prompt.entities_length {
                     total_entity_tokens += encoding.len();
@@ -184,5 +202,47 @@ impl EncodedInput {
             word_masks,
             text_lengths,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    struct CountingTokenizer {
+        calls: Cell<usize>,
+    }
+
+    impl Tokenizer for CountingTokenizer {
+        fn encode(&self, input: &str) -> Result<Vec<u32>> {
+            self.calls.set(self.calls.get() + 1);
+            Ok(vec![u32::try_from(input.len()).unwrap()])
+        }
+    }
+
+    fn prompt_row() -> Prompt {
+        let words = ["<<ENT>>", "person", "<<SEP>>", "hello"];
+        Prompt::new(words.iter().map(|word| (*word).to_string()).collect(), 3)
+    }
+
+    #[test]
+    fn encodes_each_distinct_word_once_across_rows() {
+        let input = PromptInput {
+            texts: vec!["hello".into(), "hello".into()],
+            tokens: vec![Vec::new(), Vec::new()],
+            entities: vec!["person".into()],
+            text_lengths: vec![1, 1],
+            num_words: 1,
+            prompts: vec![prompt_row(), prompt_row()],
+        };
+        let tokenizer = CountingTokenizer { calls: Cell::new(0) };
+
+        let encoded = EncodedInput::from(input, &tokenizer).expect("encoding succeeds");
+
+        assert_eq!(tokenizer.calls.get(), 4);
+        assert_eq!(encoded.input_ids.row(0), encoded.input_ids.row(1));
+        assert_eq!(encoded.input_ids.row(0).to_vec(), vec![1, 7, 6, 7, 5, 2]);
     }
 }

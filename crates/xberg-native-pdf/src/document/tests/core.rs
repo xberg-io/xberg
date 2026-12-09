@@ -539,6 +539,28 @@ fn test_bounded_entry_cache_fifo_eviction_without_get() {
 }
 
 #[test]
+fn test_bounded_entry_cache_evicts_in_last_use_order_after_many_hits() {
+    let mut c = BoundedEntryCache::new(4);
+    for key in 0..4u32 {
+        c.insert(key, key);
+    }
+    for _ in 0..1000 {
+        for key in [3u32, 1, 0] {
+            assert_eq!(c.get(&key), Some(&key));
+        }
+    }
+    // Last-use order is now 2 (never read), 3, 1, 0.
+    c.insert(10, 10);
+    assert!(c.get(&2).is_none(), "the never-read key is the least recently used");
+    c.insert(11, 11);
+    assert!(c.get(&3).is_none(), "the next least recently used key goes second");
+    assert_eq!(c.len(), 4);
+    for key in [1u32, 0, 10, 11] {
+        assert_eq!(c.get(&key), Some(&key));
+    }
+}
+
+#[test]
 fn test_bounded_entry_cache_byte_budget_evicts_least_recently_used_first() {
     let mut c = BoundedEntryCache::with_byte_budget(8, 10, |value: &Vec<u8>| value.len());
     c.insert(1u32, vec![0; 4]);

@@ -105,7 +105,28 @@ pub(crate) fn contains_html_markup(text: &str) -> bool {
         || text.contains("<span")
         || text.contains("<table")
         || text.contains("<a ")
-        || text.contains("/>")
+        || has_self_closing_tag(text)
+}
+
+/// True when a `/>` closes a tag (`<name/>` or `<name attr="x" />`) rather than a bracketed
+/// address such as `<www.example.org/data/>`, whose name is followed by `.` or `/`.
+#[cfg(feature = "html")]
+fn has_self_closing_tag(text: &str) -> bool {
+    text.match_indices("/>").any(|(end, _)| {
+        let before = &text[..end];
+        let Some(open) = before.rfind('<') else {
+            return false;
+        };
+        let inside = &before[open + 1..];
+        let name_len = inside
+            .char_indices()
+            .find(|&(i, c)| !(c.is_ascii_alphanumeric() || (i > 0 && (c == '-' || c == ':'))))
+            .map_or(inside.len(), |(i, _)| i);
+        name_len > 0
+            && inside.as_bytes()[0].is_ascii_alphabetic()
+            && !inside.contains('>')
+            && inside[name_len..].chars().next().is_none_or(char::is_whitespace)
+    })
 }
 
 /// Convert HTML markup in page text to markdown using the HTML converter.
@@ -123,6 +144,26 @@ pub(crate) fn convert_html_page_text(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn bracketed_address_ending_in_slash_is_not_html() {
+        let page = "Alpha beta gamma delta epsilon.\n\
+See the table at <www.example.org/data/> for the figures.\n\
+Cite the tables at <www.example.org/data/tables\n\
+Zeta eta theta iota kappa.\n\
+Final footer line pi rho sigma.\n\
+-list.html> for more.";
+        assert!(!contains_html_markup(page));
+    }
+
+    #[cfg(feature = "html")]
+    #[test]
+    fn self_closing_tags_are_html() {
+        assert!(contains_html_markup("a <img src=\"x/y.png\" /> b"));
+        assert!(contains_html_markup("a <hr/> b"));
+        assert!(contains_html_markup("a <my-tag/> b"));
+    }
 
     #[test]
     fn test_fix_control_chars_no_control_chars() {

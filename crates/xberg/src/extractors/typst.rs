@@ -55,6 +55,11 @@ static CITE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"#cite\(<([^>]+)>
 #[cfg(feature = "office")]
 static AT_CITE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s(])@([A-Za-z][A-Za-z0-9_:.-]*)").unwrap());
 
+static TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"title:\s*"([^"]*)""#).unwrap());
+static AUTHOR_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"author:\s*"([^"]*)""#).unwrap());
+static DATE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"date:\s*"([^"]*)""#).unwrap());
+static SUBJECT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"subject:\s*"([^"]*)""#).unwrap());
+
 static KEYWORDS_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"keywords:\s*(?:"([^"]*)"|(\([^)]*\)))"#).unwrap());
 
 static QUOTED_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"]*)""#).unwrap());
@@ -1057,19 +1062,19 @@ impl TypstParser {
     }
 
     fn extract_metadata(&mut self) {
-        if let Some(title) = self.extract_quoted_value("title") {
+        if let Some(title) = self.extract_quoted_value(&TITLE_RE) {
             self.metadata.title = Some(title);
         }
 
-        if let Some(author) = self.extract_quoted_value("author") {
+        if let Some(author) = self.extract_quoted_value(&AUTHOR_RE) {
             self.metadata.authors = Some(vec![author]);
         }
 
-        if let Some(date) = self.extract_quoted_value("date") {
+        if let Some(date) = self.extract_quoted_value(&DATE_RE) {
             self.metadata.created_at = Some(date);
         }
 
-        if let Some(subject) = self.extract_quoted_value("subject") {
+        if let Some(subject) = self.extract_quoted_value(&SUBJECT_RE) {
             self.metadata.subject = Some(subject);
         }
 
@@ -1078,14 +1083,8 @@ impl TypstParser {
         }
     }
 
-    fn extract_quoted_value(&self, field: &str) -> Option<String> {
-        let pattern = format!(r#"{}:\s*"([^"]*)""#, regex::escape(field));
-        if let Ok(re) = Regex::new(&pattern)
-            && let Some(caps) = re.captures(&self.content)
-        {
-            return caps.get(1).map(|m| m.as_str().to_string());
-        }
-        None
+    fn extract_quoted_value(&self, re: &Regex) -> Option<String> {
+        re.captures(&self.content)?.get(1).map(|m| m.as_str().to_string())
     }
 
     fn extract_keywords(&self) -> Option<Vec<String>> {

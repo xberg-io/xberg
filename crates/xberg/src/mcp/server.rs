@@ -356,9 +356,10 @@ impl XbergMcp {
         self.reject_remote_input_llm_stage(&input, &config)?;
         self.reject_local_input(&input)?;
 
-        let mut output = crate::extract(input, &config)
-            .await
-            .map_err(|error| self.xberg_error(error))?;
+        let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
+        let output = crate::extract(input, &config).await;
+        cancel_on_drop.disarm();
+        let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
         let response = format_extraction_result_for_wire(&output, use_toon);
         let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
@@ -397,9 +398,10 @@ impl XbergMcp {
             self.reject_local_input(&options.input)?;
         }
 
-        let mut output = crate::extract_batch_with_input_options(inputs, &config)
-            .await
-            .map_err(|error| self.xberg_error(error))?;
+        let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
+        let output = crate::extract_batch_with_input_options(inputs, &config).await;
+        cancel_on_drop.disarm();
+        let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
         let response = format_extraction_result_for_wire(&output, use_toon);
         let mut tool_result = CallToolResult::success(vec![ContentBlock::text(response)]);
@@ -871,9 +873,9 @@ impl XbergMcp {
     ///
     /// Cancellation is cooperative (SEP-2663): a `tasks/cancel` unblocks
     /// [`rmcp::task_manager::TaskContext::cancelled`] and the task settles as
-    /// `cancelled` immediately, but the underlying extraction/download may
-    /// keep running in the background to completion since the core
-    /// extraction APIs do not accept a cancellation token today.
+    /// `cancelled` immediately. A cancelled `extract` or `extract_batch` drops
+    /// its future, which cancels the extraction's token so it stops at its next
+    /// checkpoint; `cache_warm` downloads may keep running to completion.
     fn spawn_task_for_tool(&self, request: CallToolRequestParams) -> Result<CallToolResponse, rmcp::ErrorData> {
         let arguments = serde_json::Value::Object(request.arguments.unwrap_or_default());
         let server = self.clone();

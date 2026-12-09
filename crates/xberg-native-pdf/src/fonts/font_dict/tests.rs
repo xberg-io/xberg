@@ -523,3 +523,16 @@ mod cid_metrics;
 mod encoding_and_weight;
 mod standard_encodings;
 mod tounicode_recovery;
+
+#[test]
+fn the_unicode_memo_stops_growing_at_its_cap() {
+    let font = make_font(|_| {});
+    let codes = MAX_UNICODE_MEMO_ENTRIES as u32 + 64;
+
+    for code in 0..codes {
+        let _ = font.char_to_unicode(code);
+    }
+
+    assert_eq!(font.type0_unicode_memo.read().unwrap().len(), MAX_UNICODE_MEMO_ENTRIES);
+    assert_eq!(font.char_to_unicode(65), font.char_to_unicode(65));
+}

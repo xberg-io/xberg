@@ -509,6 +509,14 @@ pub(crate) fn recognition_concurrency() -> usize {
 /// when present, and falling back to [`DEFAULT_THREAD_CAP`] otherwise. See
 /// the [`ConcurrencyConfig`] docs for the full default-budget explanation.
 ///
+/// # Several worker processes on one CPU allowance
+///
+/// Each process derives its automatic budget from the whole cgroup quota, so
+/// `N` sibling workers in one container run about `N` times the quota in
+/// threads. Set `XBERG_WORKER_PROCESSES=N` in each worker to divide the
+/// automatic budget by `N` (rounded down, at least one thread). An explicit
+/// `max_threads` is not divided; set it to `quota / N` yourself.
+///
 /// # Example
 ///
 /// ```ignore
@@ -520,7 +528,32 @@ pub(crate) fn recognition_concurrency() -> usize {
 /// assert!(resolve_thread_budget(None) >= 1);
 /// ```
 pub(crate) fn resolve_thread_budget(config: Option<&ConcurrencyConfig>) -> usize {
-    resolve_thread_budget_inner(config, num_cpus::get(), cgroup_cpu_quota_cores())
+    let budget = resolve_thread_budget_inner(config, num_cpus::get(), cgroup_cpu_quota_cores());
+    divide_automatic_budget(config, budget, worker_process_divisor())
+}
+
+/// Environment variable naming how many sibling worker processes share this process's CPU allowance.
+pub(crate) const WORKER_PROCESSES_ENV: &str = "XBERG_WORKER_PROCESSES";
+
+fn worker_process_divisor() -> usize {
+    parse_worker_processes(std::env::var(WORKER_PROCESSES_ENV).ok().as_deref())
+}
+
+/// A positive integer (after trimming); anything else, including `0`, means a single process.
+fn parse_worker_processes(raw: Option<&str>) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(1)
+}
+
+/// Share the automatic budget between `workers` sibling processes, never below one thread.
+///
+/// An explicit `max_threads` is returned as given: the caller already chose the per-process figure.
+fn divide_automatic_budget(config: Option<&ConcurrencyConfig>, budget: usize, workers: usize) -> usize {
+    if config.and_then(|c| c.max_threads).is_some() {
+        return budget;
+    }
+    (budget / workers.max(1)).max(1)
 }
 
 /// Resolve the asynchronous request limit for a single LLM-backed feature.

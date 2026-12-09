@@ -204,6 +204,29 @@ fn test_decode_csv_bytes_utf8() {
 }
 
 #[test]
+fn decode_csv_bytes_borrows_valid_utf8_and_strips_the_bom() {
+    let plain = decode_csv_bytes(b"a,b\n1,2");
+    assert!(matches!(plain, Cow::Borrowed("a,b\n1,2")));
+
+    let with_bom = decode_csv_bytes(b"\xEF\xBB\xBFa,b");
+    assert!(matches!(with_bom, Cow::Borrowed("a,b")));
+}
+
+#[test]
+fn parse_csv_keeps_every_field_across_row_endings() {
+    let rows = parse_csv("a,\"b,c\"\r\n\r\n1,\"say \"\"hi\"\"\",3\n4,5", ',');
+    assert_eq!(
+        rows,
+        vec![
+            vec!["a".to_string(), "b,c".to_string()],
+            vec![String::new()],
+            vec!["1".to_string(), "say \"hi\"".to_string(), "3".to_string()],
+            vec!["4".to_string(), "5".to_string()],
+        ]
+    );
+}
+
+#[test]
 fn test_detect_header_with_numeric_data() {
     let rows = vec![
         vec!["Name".to_string(), "Age".to_string(), "Score".to_string()],

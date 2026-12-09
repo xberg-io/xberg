@@ -96,17 +96,17 @@ impl EmbeddingEngine {
 
         let mut ids_array = Vec::with_capacity(max_size);
         let mut mask_array = Vec::with_capacity(max_size);
-        let mut type_ids_array = Vec::with_capacity(max_size);
+        let mut type_ids_array = Vec::with_capacity(if self.need_token_type_ids { max_size } else { 0 });
 
         for encoding in &encodings {
             ids_array.extend(encoding.get_ids().iter().map(|&x| x as i64));
             mask_array.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
-            type_ids_array.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
+            if self.need_token_type_ids {
+                type_ids_array.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
+            }
         }
 
         let ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), ids_array)
-            .map_err(|e| EmbedError::Shape(e.to_string()))?;
-        let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), type_ids_array)
             .map_err(|e| EmbedError::Shape(e.to_string()))?;
 
         let mask_nd = ndarray::Array::from_shape_vec((batch_size, encoding_length), mask_array)
@@ -124,6 +124,8 @@ impl EmbeddingEngine {
         ];
 
         if self.need_token_type_ids {
+            let type_ids_tensor = ndarray::Array::from_shape_vec((batch_size, encoding_length), type_ids_array)
+                .map_err(|e| EmbedError::Shape(e.to_string()))?;
             session_inputs.push(("token_type_ids".into(), Value::from_array(type_ids_tensor)?.into()));
         }
 
@@ -217,26 +219,34 @@ fn mean_pool(tensor: &ArrayView<f32, Dim<IxDynImpl>>, attention_mask: Array2<i64
         )));
     }
 
-    let token_embeddings = tensor.slice(s![.., .., ..]);
-    let mask_dim = attention_mask.dim();
-    let mask_expanded = attention_mask
-        .insert_axis(ndarray::Axis(2))
-        .broadcast(token_embeddings.dim())
-        .ok_or_else(|| {
-            EmbedError::Shape(format!(
-                "Cannot broadcast attention mask {:?} to {:?}",
-                mask_dim,
-                token_embeddings.shape()
-            ))
-        })?
-        .mapv(|x| x as f32);
+    let token_embeddings = tensor
+        .view()
+        .into_dimensionality::<ndarray::Ix3>()
+        .map_err(|e| EmbedError::Shape(e.to_string()))?;
+    let (batch, tokens, hidden) = token_embeddings.dim();
+    if attention_mask.dim() != (batch, tokens) {
+        return Err(EmbedError::Shape(format!(
+            "Cannot broadcast attention mask {:?} to {:?}",
+            attention_mask.dim(),
+            token_embeddings.shape()
+        )));
+    }
 
-    let masked = &mask_expanded * &token_embeddings;
-    let sum = masked.sum_axis(ndarray::Axis(1));
-    let mask_sum = mask_expanded.sum_axis(ndarray::Axis(1));
-    let mask_sum = mask_sum.mapv(|x| if x == 0.0 { 1.0 } else { x });
+    let mut pooled = Array2::<f32>::zeros((batch, hidden));
+    for (b, mut out) in pooled.rows_mut().into_iter().enumerate() {
+        let mut weight_sum = 0.0f32;
+        for t in 0..tokens {
+            let weight = attention_mask[[b, t]] as f32;
+            if weight == 0.0 {
+                continue;
+            }
+            weight_sum += weight;
+            out.scaled_add(weight, &token_embeddings.slice(s![b, t, ..]));
+        }
+        out /= if weight_sum == 0.0 { 1.0 } else { weight_sum };
+    }
 
-    Ok(&sum / &mask_sum)
+    Ok(pooled)
 }
 
 /// Last-token pooling — extract the final non-padding token's embedding per row.
@@ -644,5 +654,37 @@ mod tests {
         let view = tensor.view().into_dyn();
         let pooled = mean_pool(&view, mask).unwrap();
         assert_eq!(pooled.row(0).to_vec(), vec![3.0, 6.0]);
+    }
+
+    #[test]
+    fn mean_pool_matches_the_broadcast_reference_with_padding() {
+        let (b, t, h) = (3, 5, 4);
+        let data: Vec<f32> = (0..b * t * h).map(|i| (i as f32 * 0.37).sin()).collect();
+        let tensor = ndarray::Array3::from_shape_vec((b, t, h), data).unwrap();
+        let mask = Array2::from_shape_vec((b, t), vec![1, 1, 1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0]).unwrap();
+
+        let mask_f = mask.mapv(|x| x as f32).insert_axis(ndarray::Axis(2));
+        let expected_sum = (&mask_f * &tensor).sum_axis(ndarray::Axis(1));
+        let expected_count = mask_f.sum_axis(ndarray::Axis(1)).mapv(|x| x.max(1.0));
+        let expected = &expected_sum / &expected_count;
+
+        let pooled = mean_pool(&tensor.view().into_dyn(), mask).unwrap();
+        assert_eq!(pooled.dim(), (b, h));
+        for (got, want) in pooled.iter().zip(expected.iter()) {
+            assert!((got - want).abs() < 1e-6, "got {got}, want {want}");
+        }
+        assert!(
+            pooled.row(2).iter().all(|&x| x == 0.0),
+            "an all-masked row pools to zeros"
+        );
+    }
+
+    #[test]
+    fn mean_pool_rejects_a_mask_that_does_not_match_the_output() {
+        let tensor = ndarray::ArrayD::<f32>::zeros(ndarray::IxDyn(&[2, 3, 2]));
+        for mask in [Array2::<i64>::ones((1, 3)), Array2::<i64>::ones((2, 2))] {
+            let err = mean_pool(&tensor.view(), mask).expect_err("a mismatched mask must error, not panic");
+            assert!(matches!(err, EmbedError::Shape(_)));
+        }
     }
 }

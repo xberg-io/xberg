@@ -301,15 +301,14 @@ fn sum_match_lengths(text: &str, pattern: &Regex) -> usize {
 
 /// Count the total byte span of all `<open_tag>...</close_tag>` pairs using `memmem` scanners.
 ///
-/// The text is lowercased once before scanning so the needles can be lowercase-only, matching
+/// `lower` is the ASCII-lowercased text, so the needles can be lowercase-only, matching
 /// `<script>`, `<SCRIPT>`, `<Script>`, etc. The byte lengths are measured on the lowercased
 /// copy but equal those of the original because the tags are pure ASCII.
 ///
 /// This replaces `(?is)<script[^>]*>.*?</script>` and the equivalent style regex.  Those
 /// patterns trigger the `regex_automata` `BoundedBacktracker` on large inputs, causing
 /// multi-MiB transient allocations (observed in staging heap profiles at ~1.6 MiB combined).
-fn count_tag_bytes(text: &str, open_needle: &[u8], close_needle: &[u8]) -> usize {
-    let lower = text.to_ascii_lowercase();
+fn count_tag_bytes(lower: &str, open_needle: &[u8], close_needle: &[u8]) -> usize {
     let bytes = lower.as_bytes();
 
     let open_finder = memmem::Finder::new(open_needle);
@@ -461,10 +460,11 @@ fn calculate_script_penalty(text: &str, total_chars: f64) -> f64 {
         text
     };
 
+    let lower = text.to_ascii_lowercase();
     let script_chars = sum_match_lengths(truncated, &JS_FUNCTION_PATTERN)
         + sum_match_lengths(truncated, &CSS_RULES_PATTERN)
-        + count_tag_bytes(text, b"<script", b"</script>")
-        + count_tag_bytes(text, b"<style", b"</style>");
+        + count_tag_bytes(&lower, b"<script", b"</script>")
+        + count_tag_bytes(&lower, b"<style", b"</style>");
 
     (script_chars as f64 / total_chars).min(1.0)
 }
@@ -981,5 +981,13 @@ mod scanner_equivalence_tests {
             let has_marker = text.contains('>') || text.contains('»');
             assert!(has_marker || BREADCRUMB_PATTERN.find(text).is_none());
         }
+    }
+
+    #[test]
+    fn test_count_tag_bytes_matches_mixed_case_pairs() {
+        let text = "a<SCRIPT type=x>var x;</Script>b<style>p{}</STYLE>c<Script>1</script>";
+        let lower = text.to_ascii_lowercase();
+        assert_eq!(count_tag_bytes(&lower, b"<script", b"</script>"), 30 + 18);
+        assert_eq!(count_tag_bytes(&lower, b"<style", b"</style>"), 18);
     }
 }

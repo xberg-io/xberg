@@ -271,7 +271,7 @@ fn tex_annotation(node: Node, budget: &mut SecurityBudget) -> Result<Option<Stri
         }
         let text = collect_text(child, budget, false)?;
         let latex = strip_style_wrapper(crate::extraction::derive::strip_math_delimiters(text.trim()));
-        if !latex.is_empty() {
+        if !crate::rendering::common::join_tex_lines(latex).is_empty() {
             return Ok(Some(latex.to_string()));
         }
     }

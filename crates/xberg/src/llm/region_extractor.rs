@@ -92,9 +92,22 @@ pub async fn extract_region_with_vlm_usage(
     llm_config: &LlmConfig,
     custom_prompt: Option<&str>,
 ) -> crate::Result<(String, Option<LlmUsage>)> {
+    extract_region_at_temperature(image_bytes, image_mime, region_kind, llm_config, custom_prompt, None).await
+}
+
+/// [`extract_region_with_vlm_usage`] with `temperature`, when set, in place of the config's on this
+/// request only: a per-request override keeps one client, and one `max_concurrency` cap, per endpoint.
+pub(crate) async fn extract_region_at_temperature(
+    image_bytes: &[u8],
+    image_mime: &str,
+    region_kind: RegionKind,
+    llm_config: &LlmConfig,
+    custom_prompt: Option<&str>,
+    temperature: Option<f64>,
+) -> crate::Result<(String, Option<LlmUsage>)> {
     let prompt = custom_prompt.unwrap_or_else(|| region_kind.default_prompt());
 
-    vlm_ocr(image_bytes, image_mime, "eng", llm_config, Some(prompt)).await
+    vlm_ocr(image_bytes, image_mime, "eng", llm_config, Some(prompt), temperature).await
 }
 
 #[cfg(test)]

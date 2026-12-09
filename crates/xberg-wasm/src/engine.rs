@@ -31,6 +31,36 @@ fn get_opt_number(obj: &Object, field: &str) -> Result<Option<f64>, JsValue> {
     Ok(val.as_f64())
 }
 
+/// Decode an `ExtractInput`, reading a `Uint8Array` `bytes` field in one copy.
+///
+/// serde-wasm-bindgen deserialises `Vec<u8>` through the JS iterator, one byte per call, so a large
+/// document would cost seconds. The field is read with `Uint8Array::to_vec` instead and hidden from
+/// serde on a shallow copy, which leaves the caller's object untouched.
+fn parse_extract_input(input: JsValue) -> Result<xberg::ExtractInput, JsValue> {
+    if input.is_undefined() {
+        return Ok(xberg::ExtractInput::default());
+    }
+    let bytes_key = JsValue::from_str("bytes");
+    let fast_bytes = if input.is_object() {
+        js_sys::Reflect::get(&input, &bytes_key)
+            .ok()
+            .and_then(|value| value.dyn_into::<js_sys::Uint8Array>().ok())
+    } else {
+        None
+    };
+    let Some(fast_bytes) = fast_bytes else {
+        return serde_wasm_bindgen::from_value::<xberg::ExtractInput>(input)
+            .map_err(|e| JsValue::from_str(&e.to_string()));
+    };
+    let copy = Object::assign(&Object::new(), &input.unchecked_into::<Object>());
+    js_sys::Reflect::set(&copy, &bytes_key, &JsValue::UNDEFINED)
+        .map_err(|_| JsValue::from_str("failed to prepare extract input"))?;
+    let mut parsed = serde_wasm_bindgen::from_value::<xberg::ExtractInput>(copy.into())
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    parsed.bytes = Some(fast_bytes.to_vec());
+    Ok(parsed)
+}
+
 /// Stateful engine handle exposed to JS.
 ///
 /// Constructed via `XbergEngine.new(config, injection)` where `config` may
@@ -99,12 +129,7 @@ impl XbergEngine {
     /// Extract content from a single bytes or URI input.
     #[allow(clippy::missing_errors_doc)]
     pub async fn extract(&self, input: JsValue, config: JsValue) -> Result<JsValue, JsValue> {
-        let input_core: xberg::ExtractInput = if input.is_undefined() {
-            xberg::ExtractInput::default()
-        } else {
-            serde_wasm_bindgen::from_value::<xberg::ExtractInput>(input)
-                .map_err(|e| JsValue::from_str(&e.to_string()))?
-        };
+        let input_core = parse_extract_input(input)?;
         let config_core: xberg::ExtractionConfig = if config.is_undefined() {
             xberg::ExtractionConfig::default()
         } else {
@@ -524,6 +549,25 @@ mod tests {
     // hundreds of MB of models fetched at runtime, which the JS-side vitest e2e
     // covers; here we assert the wired byte path rejects invalid model bytes
     // gracefully (a JS error, never a wasm panic/trap). ~keep
+
+    #[wasm_bindgen_test]
+    fn extract_input_reads_uint8array_bytes_without_mutating_the_caller_object() {
+        let input = eval(r#"({ kind: "bytes", bytes: new Uint8Array([1, 2, 3, 250]) })"#);
+
+        let parsed = parse_extract_input(input.clone()).expect("input parses");
+
+        assert_eq!(parsed.bytes.as_deref(), Some(&[1_u8, 2, 3, 250][..]));
+        assert!(get(&input, "bytes").is_instance_of::<js_sys::Uint8Array>());
+    }
+
+    #[wasm_bindgen_test]
+    fn extract_input_still_reads_plain_array_bytes() {
+        let input = eval(r#"({ kind: "bytes", bytes: [4, 5, 6] })"#);
+
+        let parsed = parse_extract_input(input).expect("input parses");
+
+        assert_eq!(parsed.bytes.as_deref(), Some(&[4_u8, 5, 6][..]));
+    }
 
     #[wasm_bindgen_test]
     fn detect_layout_rejects_invalid_model_bytes() {

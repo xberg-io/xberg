@@ -18,7 +18,7 @@ use crate::candle_ocr::config::{
     CandleDeepseekOcrDtype, DeepseekOcrBackendOptions, parse_backend_options, validate_optional_non_empty,
 };
 use crate::core::config::OcrConfig;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
@@ -56,8 +56,8 @@ fn requested_dtype(value: Option<CandleDeepseekOcrDtype>) -> Option<DType> {
 /// request. Keying on the raw request instead (an earlier version of this fix did that) made
 /// the key finer: a caller who leaves `dtype` unset and a caller who asks for the device's own
 /// default dtype explicitly (e.g. `"bf16"` on CUDA) stopped sharing one engine and each paid
-/// for a full cold start, a second multi-GB model resident for the life of the process since
-/// the pool never evicts. Resolving `dtype` before the key is built (see [`resolve_device_once`]
+/// for a full cold start, a second multi-GB model resident beside the first, filling
+/// the pool's few slots. Resolving `dtype` before the key is built (see [`resolve_device_once`]
 /// below) avoids that split without touching this key at all.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct EnginePoolKey {
@@ -82,7 +82,7 @@ impl EnginePoolKey {
 type PooledEngine = Arc<parking_lot::Mutex<DeepseekOCREngine>>;
 
 static ENGINE_POOL: LazyLock<EngineCache<EnginePoolKey, parking_lot::Mutex<DeepseekOCREngine>>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
 
 /// Resolved devices keyed by the preference that produced them.
 ///

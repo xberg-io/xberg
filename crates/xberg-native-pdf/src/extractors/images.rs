@@ -535,7 +535,7 @@ impl PdfImage {
                         .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
                 } else {
                     let dynamic_image = self.to_dynamic_image()?;
-                    let rgb = dynamic_image.to_rgb8();
+                    let rgb = dynamic_image.into_rgb8();
                     // `ImageBuffer::from_raw` accepts a buffer at least as long
                     // as the image needs, so a mis-declared depth can leave the
                     // RGB buffer larger than width×height×3. Reject that here
@@ -558,7 +558,7 @@ impl PdfImage {
             }
             ImageData::Jpeg(_) => {
                 let dynamic_image = self.to_dynamic_image()?;
-                let rgb = dynamic_image.to_rgb8();
+                let rgb = dynamic_image.into_rgb8();
                 encoder
                     .write_image(rgb.as_raw(), self.width, self.height, image::ColorType::Rgb8.into())
                     .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
@@ -654,7 +654,7 @@ impl PdfImage {
             }
             _ => {
                 let rgb_pixels = match format {
-                    PixelFormat::Grayscale => pixels.iter().flat_map(|&g| vec![g, g, g]).collect(),
+                    PixelFormat::Grayscale => gray_to_rgb(pixels),
                     PixelFormat::CMYK => cmyk_to_rgb_with_transform(pixels, self.build_icc_transform().as_ref()),
                     PixelFormat::RGB => pixels.to_vec(),
                 };
@@ -2985,6 +2985,12 @@ fn srgb_gamma(lin: f64) -> u8 {
 /// for JPEG-encoded CMYK streams use `decode_adobe_cmyk_jpeg` instead.
 pub fn cmyk_to_rgb(cmyk: &[u8]) -> Vec<u8> {
     cmyk_to_rgb_with_transform(cmyk, None)
+}
+
+fn gray_to_rgb(gray: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity(gray.len().saturating_mul(3));
+    rgb.extend(gray.iter().flat_map(|&g| [g, g, g]));
+    rgb
 }
 
 /// Like [`cmyk_to_rgb`] but routes through an ICC transform when given,
@@ -6194,5 +6200,34 @@ mod dimension_range_tests {
         d.insert("Width".to_string(), Object::Integer(i64::from(u32::MAX) + 1 + 4));
         d.insert("Height".to_string(), Object::Integer(4));
         assert!(inline_image_dimensions(&d).is_none());
+    }
+}
+
+#[cfg(test)]
+mod gray_widening_tests {
+    use super::*;
+
+    #[test]
+    fn gray_to_rgb_repeats_each_sample_across_the_three_channels() {
+        assert_eq!(gray_to_rgb(&[0, 7, 255]), [0, 0, 0, 7, 7, 7, 255, 255, 255]);
+        assert!(gray_to_rgb(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_raw_gray_image_in_a_non_gray_color_space_widens_to_rgb() {
+        let img = PdfImage::new(
+            2,
+            1,
+            ColorSpace::DeviceRGB,
+            8,
+            ImageData::Raw {
+                pixels: vec![10, 200],
+                format: PixelFormat::Grayscale,
+            },
+        );
+
+        let rgb = img.to_dynamic_image().expect("decodes").into_rgb8();
+
+        assert_eq!(rgb.as_raw().as_slice(), [10, 10, 10, 200, 200, 200]);
     }
 }

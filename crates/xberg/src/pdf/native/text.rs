@@ -16,7 +16,7 @@ use crate::pdf::text::fix_pdf_control_chars;
 use crate::types::{PageBoundary, PageContent};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use xberg_native_pdf::document::{PageRotation, ReadingOrder};
+use xberg_native_pdf::document::{PageRotation, RawPageSpans, ReadingOrder};
 use xberg_native_pdf::layout::{RegionClass, TextSpan, classify_region};
 use xberg_native_pdf::structure::McidScope;
 
@@ -3555,6 +3555,9 @@ struct NativeSpanPage {
     spans: Vec<TextSpan>,
     page_width: f32,
     structure_ordered: bool,
+    /// The read of a page with excluded layers, which bypasses the page-pass cache, kept so the
+    /// structured path orders it again instead of interpreting the page a second time. ~keep
+    raw: Option<RawPageSpans>,
 }
 
 /// Keep the existing optional-content filtering and coordinate conventions while reading
@@ -3564,15 +3567,14 @@ fn page_text_with_options_excluding_layers(
     page_index: usize,
     excluded_layers: &std::collections::HashSet<String>,
 ) -> xberg_native_pdf::error::Result<NativeSpanPage> {
-    let spans = if excluded_layers.is_empty() {
-        doc.extract_spans_with_reading_order(page_index, ReadingOrder::ColumnAware)?
+    let (spans, raw) = if excluded_layers.is_empty() {
+        (
+            doc.extract_spans_with_reading_order(page_index, ReadingOrder::ColumnAware)?,
+            None,
+        )
     } else {
-        doc.extract_spans_filtered_with_reading_order(
-            page_index,
-            ReadingOrder::ColumnAware,
-            excluded_layers.clone(),
-            Default::default(),
-        )?
+        let raw = doc.raw_page_spans(page_index, excluded_layers.clone(), Default::default())?;
+        (doc.order_raw_page_spans(&raw, ReadingOrder::ColumnAware)?, Some(raw))
     };
     let (left, _, right, _) = doc.get_page_media_box(page_index)?;
     // The filtered path historically reports upper-right coordinates, while the unfiltered
@@ -3586,6 +3588,7 @@ fn page_text_with_options_excluding_layers(
         spans,
         page_width,
         structure_ordered: false,
+        raw,
     };
     prefer_tagged_rtl_structure_order(doc, page_index, &mut page);
     Ok(page)
@@ -3605,17 +3608,20 @@ fn structured_path_page_spans(
     page_index: usize,
     excluded_layers: &std::collections::HashSet<String>,
     margins: PageMarginFractions,
+    raw: Option<&RawPageSpans>,
 ) -> Option<Vec<TextSpan>> {
     let read = || -> std::result::Result<Vec<TextSpan>, String> {
-        let mut spans = if excluded_layers.is_empty() {
-            doc.extract_spans_with_reading_order(page_index, ReadingOrder::TopToBottom)
-        } else {
-            doc.extract_spans_filtered_with_reading_order(
+        let mut spans = match raw {
+            Some(raw) => doc.order_raw_page_spans(raw, ReadingOrder::TopToBottom),
+            None if excluded_layers.is_empty() => {
+                doc.extract_spans_with_reading_order(page_index, ReadingOrder::TopToBottom)
+            }
+            None => doc.extract_spans_filtered_with_reading_order(
                 page_index,
                 ReadingOrder::TopToBottom,
                 excluded_layers.clone(),
                 Default::default(),
-            )
+            ),
         }
         .map_err(|error| error.to_string())?;
         let (left, lower, right, upper) = doc.get_page_media_box(page_index).map_err(|error| error.to_string())?;
@@ -3846,7 +3852,13 @@ fn extract_page_text_column_aware(
     } else if financial_rows.is_none()
         && !producer_order_applied
         && !page_text_data.structure_ordered
-        && let Some(spans) = structured_path_page_spans(doc, page_index, excluded_layers, options.margins)
+        && let Some(spans) = structured_path_page_spans(
+            doc,
+            page_index,
+            excluded_layers,
+            options.margins,
+            page_text_data.raw.as_ref(),
+        )
     {
         assemble_page_text(&with_math_as_latex(doc, page_index, &spans))
     } else {
@@ -4239,6 +4251,29 @@ mod tests {
             .collect();
 
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    fn structured_order_of_a_layer_filtered_page_reuses_the_column_aware_read() {
+        let Some(bytes) = crate::utils::read_test_fixture("pdf/rtl_hebrew_native.pdf") else {
+            return;
+        };
+        let excluded = std::collections::HashSet::from(["absent-test-layer".to_string()]);
+        let margins = PageMarginFractions::default();
+
+        let document = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture must parse");
+        let page = page_text_with_options_excluding_layers(&document, 0, &excluded).expect("filtered read");
+        assert!(page.raw.is_some(), "a layer-filtered read keeps its raw spans");
+        let reused = structured_path_page_spans(&document, 0, &excluded, margins, page.raw.as_ref());
+
+        let reread_document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture must parse");
+        let reread = structured_path_page_spans(&reread_document, 0, &excluded, margins, None);
+
+        assert!(reused.is_some());
+        assert_eq!(
+            serde_json::to_value(&reused).unwrap(),
+            serde_json::to_value(&reread).unwrap()
+        );
     }
 
     #[test]

@@ -103,7 +103,7 @@ fn synchronous_canonical_normalization_preserves_rendered_heading_and_script() {
 #[test]
 fn a_canonical_plain_text_change_keeps_formatted_identifiers_byte_exact() {
     let rendered = "# Cafe\u{301}\n\n[resource](https://example.test/e\u{301})\n";
-    let source = ("Cafe\u{301}".to_owned(), rendered.to_owned());
+    let source = FormattedSource::of("Cafe\u{301}", rendered);
     let mut result = ExtractedDocument {
         content: "Café".into(),
         formatted_content: Some(rendered.into()),
@@ -193,7 +193,7 @@ fn normalize_nfc_skips_an_nfc_page_beside_a_decomposed_one() {
 #[test]
 fn compatibility_characters_are_not_treated_as_canonical_equivalents() {
     let rendered = "x<sup>2</sup>\n";
-    let source = ("x²".to_owned(), rendered.to_owned());
+    let source = FormattedSource::of("x²", rendered);
     let mut result = ExtractedDocument {
         content: "x2".into(),
         formatted_content: Some(rendered.into()),
@@ -212,7 +212,7 @@ fn terminal_nfc_keeps_the_internal_document() {
         internal_document: Some(document()),
         ..Default::default()
     };
-    discard_diverged_internal_document(&mut result, Some("ha\u{303}lf"));
+    discard_diverged_internal_document(&mut result, Some(&TextFingerprint::of("ha\u{303}lf")));
     assert!(result.internal_document.is_some());
 }
 
@@ -223,7 +223,7 @@ fn a_rewrite_beside_terminal_nfc_still_discards_the_internal_document() {
         internal_document: Some(document()),
         ..Default::default()
     };
-    discard_diverged_internal_document(&mut result, Some("ACCOUNT-1234 ha\u{303}lf"));
+    discard_diverged_internal_document(&mut result, Some(&TextFingerprint::of("ACCOUNT-1234 ha\u{303}lf")));
     assert!(result.internal_document.is_none());
 }
 
@@ -741,10 +741,10 @@ fn a_same_length_rewrite_is_not_taken_for_terminal_nfc() {
         internal_document: Some(document()),
         ..Default::default()
     };
-    discard_diverged_internal_document(&mut result, Some("half"));
+    discard_diverged_internal_document(&mut result, Some(&TextFingerprint::of("half")));
     assert!(result.internal_document.is_none());
 
-    discard_diverged_formatted_content(&mut result, Some(&("half".to_owned(), "# half\n".to_owned())));
+    discard_diverged_formatted_content(&mut result, Some(&FormattedSource::of("half", "# half\n")));
     assert!(result.formatted_content.is_none());
 }
 
@@ -795,4 +795,18 @@ fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_na
 #[test]
 fn annotation_starting_inside_a_character_keeps_its_range() {
     assert_eq!(remapped("\u{e9}e\u{301}x", 1, 4), ("\u{e9}\u{e9}x".to_owned(), 1, 4));
+}
+
+#[test]
+fn a_text_fingerprint_matches_only_the_text_it_was_taken_from() {
+    let fingerprint = TextFingerprint::of("ha\u{303}lf");
+    assert!(fingerprint.is_content("ha\u{303}lf"));
+    assert!(!fingerprint.is_content("h\u{e3}lf"));
+    assert!(!fingerprint.is_content("ha\u{303}lf "));
+    assert!(!fingerprint.is_content(""));
+    #[cfg(feature = "quality")]
+    {
+        assert!(fingerprint.is_nfc_of_content("h\u{e3}lf"));
+        assert!(!fingerprint.is_nfc_of_content("hxlf"));
+    }
 }

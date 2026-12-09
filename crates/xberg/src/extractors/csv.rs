@@ -319,15 +319,13 @@ fn parse_csv_rows(
                     in_quotes = true;
                 }
                 c if c == delimiter => {
-                    current_row.push(current_field.clone());
-                    current_field.clear();
+                    current_row.push(std::mem::take(&mut current_field));
                 }
                 '\r' => {
                     if chars.peek() == Some(&'\n') {
                         chars.next();
                     }
-                    current_row.push(current_field.clone());
-                    current_field.clear();
+                    current_row.push(std::mem::take(&mut current_field));
                     // A genuinely blank line (e.g. a spacer row mid-file) must be kept as its
                     // own row so subsequent row indices don't shift (xberg-io/xberg#164).
                     account_row(&current_row, rows.len() + 1)?;
@@ -335,8 +333,7 @@ fn parse_csv_rows(
                     current_row = Vec::new();
                 }
                 '\n' => {
-                    current_row.push(current_field.clone());
-                    current_field.clear();
+                    current_row.push(std::mem::take(&mut current_field));
                     account_row(&current_row, rows.len() + 1)?;
                     rows.push(current_row);
                     current_row = Vec::new();
@@ -365,19 +362,19 @@ fn parse_csv_rows(
 ///
 /// When the `quality` feature is enabled, uses chardetng for more sophisticated
 /// encoding detection. Without it, tries common encodings in order.
-fn decode_csv_bytes(content: &[u8]) -> String {
+fn decode_csv_bytes(content: &[u8]) -> Cow<'_, str> {
     if let Ok(s) = utf8_validation::from_utf8(content) {
-        return crate::utils::strip_bom(s).to_string();
+        return Cow::Borrowed(crate::utils::strip_bom(s));
     }
 
     #[cfg(feature = "quality")]
     {
-        crate::utils::strip_bom(&crate::utils::safe_decode(content, None)).to_string()
+        Cow::Owned(crate::utils::strip_bom(&crate::utils::safe_decode(content, None)).to_string())
     }
 
     #[cfg(not(feature = "quality"))]
     {
-        decode_csv_bytes_fallback(content)
+        Cow::Owned(decode_csv_bytes_fallback(content))
     }
 }
 

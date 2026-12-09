@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 
     from xberg import ExtractedDocument, ExtractionConfig, ExtractionResult
 
+# Inputs per `extract_batch` call, bounding how many results a batch load holds at once.
+_BATCH_CHUNK_SIZE = 32
+
 # Metadata fields (from xberg.Metadata) that carry JSON-friendly scalar/list values.
 # Complex nested fields (pages, format, image_preprocessing, json_schema, error) are
 # skipped because they are opaque native objects, not plain data. ~keep
@@ -379,21 +382,18 @@ class XbergLoader(BaseLoader):
         sources = [str(path) for path in paths]
         return inputs, sources
 
-    async def alazy_load(self) -> AsyncIterator[Document]:
-        """Load documents asynchronously, yielding one Document at a time.
-
-        Uses Xberg's native async extraction backed by Rust's tokio runtime. A
-        single input uses ``extract``; multiple inputs use ``extract_batch`` for
-        Rust-side concurrency.
-
-        Yields:
-            Document objects with extracted text and metadata.
-
-        """
+    def _chunks(self) -> Iterator[tuple[list[ExtractInput], list[str]]]:
+        """Split the inputs into the groups extracted and yielded together."""
         inputs, sources = self._build_inputs()
-        if not inputs:
+        if not self._is_batch():
+            if inputs:
+                yield inputs, sources
             return
+        for start in range(0, len(inputs), _BATCH_CHUNK_SIZE):
+            yield inputs[start : start + _BATCH_CHUNK_SIZE], sources[start : start + _BATCH_CHUNK_SIZE]
 
+    async def _extract_chunk(self, inputs: list[ExtractInput], sources: list[str]) -> list[Document]:
+        """Extract one group of inputs and convert the result to Documents."""
         try:
             if self._is_batch():
                 result = await extract_batch(inputs, config=self._config)
@@ -404,8 +404,23 @@ class XbergLoader(BaseLoader):
             msg = f"Failed to extract '{source}': {exc}"
             raise XbergError(msg) from exc
 
-        for document in self._assembler.result_to_documents(result, sources):
-            yield document
+        return list(self._assembler.result_to_documents(result, sources))
+
+    async def alazy_load(self) -> AsyncIterator[Document]:
+        """Load documents asynchronously, yielding the Documents of each group as it finishes.
+
+        Uses Xberg's native async extraction backed by Rust's tokio runtime. A
+        single input uses ``extract``; multiple inputs use ``extract_batch`` in
+        groups of ``_BATCH_CHUNK_SIZE`` for Rust-side concurrency, so a large
+        directory is not held in memory as one result set.
+
+        Yields:
+            Document objects with extracted text and metadata.
+
+        """
+        for inputs, sources in self._chunks():
+            for document in await self._extract_chunk(inputs, sources):
+                yield document
 
     async def _collect(self) -> list[Document]:
         """Collect all Documents from the async loader into a list."""
@@ -428,14 +443,14 @@ class XbergLoader(BaseLoader):
             return pool.submit(lambda: asyncio.run(factory())).result()
 
     def lazy_load(self) -> Iterator[Document]:
-        """Load documents lazily, yielding one Document at a time.
+        """Load documents lazily, yielding the Documents of each group as it finishes.
 
-        Bridges to the async extraction core. Documents are materialized eagerly
-        (extraction is a single batched call) then yielded one at a time.
+        Bridges to the async extraction core one group of inputs at a time, so a
+        large directory is extracted and yielded in groups of ``_BATCH_CHUNK_SIZE``.
 
         Yields:
             Document objects with extracted text and metadata.
 
         """
-        documents = self._run_sync(self._collect)
-        yield from documents
+        for inputs, sources in self._chunks():
+            yield from self._run_sync(lambda i=inputs, s=sources: self._extract_chunk(i, s))

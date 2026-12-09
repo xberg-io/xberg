@@ -471,17 +471,17 @@ pub(super) async fn inject_vlm_region_results(
     markdown_layout_hints: Option<&[Vec<crate::pdf::structure::types::LayoutHint>]>,
     markdown_layout_detections: Option<&[crate::layout::DetectionResult]>,
 ) -> bool {
-    if let Some(vlm_cfg) = region_vlm::region_vlm_config(config)
+    if let Some(plan) = region_vlm::region_plan(config)
         && let (Some(layout_images), Some(hints), Some(detections)) = (
             markdown_layout_images,
             markdown_layout_hints,
             markdown_layout_detections,
         )
     {
-        let budget = super::ocr::region_budget(config);
-        let reads = region_vlm::extract_vlm_regions(layout_images, hints, detections, vlm_cfg, budget).await;
-        if let Some(warning) =
-            budget.and_then(|budget| super::ocr::region_refusal_warning(&reads.refused_pages, budget.limit()))
+        let reads = region_vlm::extract_vlm_regions(layout_images, hints, detections, &plan).await;
+        if let Some(warning) = plan
+            .budget
+            .and_then(|budget| super::ocr::region_refusal_warning(&reads.refused_pages, budget.limit()))
         {
             crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
         }

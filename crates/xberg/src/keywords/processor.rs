@@ -66,7 +66,7 @@ impl PostProcessor for KeywordExtractor {
         };
         keyword_config.validate()?;
 
-        let word_count = result.content.split_whitespace().count();
+        let word_count = result.content.split_whitespace().take(MIN_WORD_COUNT_FOR_KEYWORDS).count();
         if word_count < MIN_WORD_COUNT_FOR_KEYWORDS {
             crate::core::diagnostics::push_warning(
                 &mut result.processing_warnings,

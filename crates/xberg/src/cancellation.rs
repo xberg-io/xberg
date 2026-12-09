@@ -270,6 +270,37 @@ pub(crate) fn check_cancelled(token: Option<&CancellationToken>) -> crate::Resul
     Ok(())
 }
 
+/// Cancels the extraction a request started when the request future is dropped.
+///
+/// Dropping a handler future stops its `await` but not blocking work already running; that
+/// work stops only by observing the token. [`disarm`](Self::disarm) once the extraction has
+/// returned so a finished request does not signal a token other work might still hold.
+#[cfg(any(feature = "api", feature = "mcp"))]
+pub(crate) struct CancelOnDrop(Option<CancellationToken>);
+
+#[cfg(any(feature = "api", feature = "mcp"))]
+impl CancelOnDrop {
+    /// Give `config` a fresh token and return the guard that cancels it on drop.
+    pub(crate) fn install(config: &mut crate::core::config::ExtractionConfig) -> Self {
+        let token = CancellationToken::new();
+        config.cancel_token = Some(token.clone());
+        Self(Some(token))
+    }
+
+    pub(crate) fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+#[cfg(any(feature = "api", feature = "mcp"))]
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if let Some(token) = self.0.take() {
+            token.cancel();
+        }
+    }
+}
+
 impl Serialize for CancellationToken {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -309,6 +340,23 @@ mod tests {
             check_cancelled(Some(&token)),
             Err(crate::XbergError::Cancelled)
         ));
+    }
+
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    #[test]
+    fn cancel_on_drop_cancels_the_installed_token_only_while_armed() {
+        let mut config = crate::core::config::ExtractionConfig::default();
+        let guard = CancelOnDrop::install(&mut config);
+        let token = config.cancel_token.clone().expect("install sets a token");
+        assert!(!token.is_cancelled());
+        drop(guard);
+        assert!(token.is_cancelled(), "dropping the guard must cancel the extraction");
+
+        let mut config = crate::core::config::ExtractionConfig::default();
+        let guard = CancelOnDrop::install(&mut config);
+        let token = config.cancel_token.clone().expect("install sets a token");
+        guard.disarm();
+        assert!(!token.is_cancelled(), "a disarmed guard must leave the token alone");
     }
 
     #[test]

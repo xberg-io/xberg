@@ -17,7 +17,7 @@ use regex::Regex;
 
 use crate::core::config::LlmConfig;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
-use crate::types::{FormatMetadata, Formula, Metadata, OcrMetadata, Table};
+use crate::types::{FormatMetadata, Formula, Metadata, OcrMetadata};
 
 // Taken from the ungated `crate::ocr_metadata_keys` rather than `crate::ocr`, which is
 // gated on `feature = "ocr"` / `"ocr-wasm"` — neither of which `liter-llm` implies, so a
@@ -89,7 +89,15 @@ impl OcrBackend for VlmOcrBackend {
         let languages = config.effective_languages();
         let lang_str = languages[0].as_str();
 
-        let (text, usage) = vlm_ocr(image_bytes, mime, lang_str, vlm_config, config.vlm_prompt.as_deref()).await?;
+        let (text, usage) = vlm_ocr(
+            image_bytes,
+            mime,
+            lang_str,
+            vlm_config,
+            config.vlm_prompt.as_deref(),
+            None,
+        )
+        .await?;
 
         let structure = crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
         build_vlm_result(
@@ -158,6 +166,8 @@ impl OcrBackend for VlmOcrBackend {
 /// * `language` - ISO 639 language code or Tesseract language name
 ///   (e.g., `"eng"`, `"de"`, `"fra"`)
 /// * `config` - LLM provider/model configuration
+/// * `temperature` - Overrides `config.temperature` on this request only, so the request still
+///   goes through `config`'s client and its `max_concurrency` cap
 ///
 /// # Returns
 ///
@@ -174,6 +184,7 @@ pub(crate) async fn vlm_ocr(
     language: &str,
     config: &LlmConfig,
     vlm_prompt: Option<&str>,
+    temperature: Option<f64>,
 ) -> crate::Result<(String, Option<crate::types::LlmUsage>)> {
     // liter-llm applies its own 60s default when no timeout is set, which is too
     // short for full-page VLM transcription. Supply a VLM-appropriate default when
@@ -212,6 +223,7 @@ pub(crate) async fn vlm_ocr(
     request.model = super::client::request_model(config);
     request.messages = vec![message];
     super::client::apply_request_time_params(&mut request, config)?;
+    request.temperature = temperature.or(request.temperature);
 
     let response = client.chat(request).await.map_err(|e| {
         crate::XbergError::ocr(format!(
@@ -263,7 +275,7 @@ pub(crate) fn build_vlm_result(
     let tables = if ocr_internal_document.is_some() {
         Vec::new()
     } else {
-        extract_gfm_tables(&text)
+        crate::extraction::ocr_markdown::extract_gfm_tables(&text)
     };
     let table_count = ocr_internal_document
         .as_ref()
@@ -341,64 +353,6 @@ fn probe_image_dimensions(image_bytes: &[u8]) -> Option<(u32, u32)> {
     crate::extraction::image_decode::probe_standard_image_with_default_security_limits(image_bytes)
         .ok()
         .map(|(width, height, _)| (width, height))
-}
-
-/// Parse every GFM table in VLM OCR output text into structured [`Table`]
-/// entries, mirroring `candle_ocr::ocr_result::extract_gfm_tables` (issue #179).
-/// Without this, a VLM that reproduces a table as GFM markdown left `tables[]`
-/// empty even though the table data was present in `content`.
-fn extract_gfm_tables(text: &str) -> Vec<Table> {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-
-    let mut tables = Vec::new();
-    let mut in_table = false;
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut current_cell = String::new();
-    let mut in_cell = false;
-
-    for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
-        match event {
-            Event::Start(Tag::Table(_)) => {
-                in_table = true;
-                rows.clear();
-            }
-            Event::End(TagEnd::Table) if in_table => {
-                in_table = false;
-                if !rows.is_empty() {
-                    let cells = std::mem::take(&mut rows);
-                    let markdown = crate::rendering::common::render_table_markdown(&cells);
-                    tables.push(Table {
-                        cells,
-                        markdown,
-                        page_number: 1,
-                        ..Default::default()
-                    });
-                }
-            }
-            Event::Start(Tag::TableHead | Tag::TableRow) if in_table => {
-                current_row.clear();
-            }
-            Event::End(TagEnd::TableHead | TagEnd::TableRow) if in_table && !current_row.is_empty() => {
-                rows.push(std::mem::take(&mut current_row));
-            }
-            Event::Start(Tag::TableCell) if in_table => {
-                in_cell = true;
-                current_cell.clear();
-            }
-            Event::End(TagEnd::TableCell) if in_table => {
-                in_cell = false;
-                current_row.push(current_cell.trim().to_string());
-                current_cell.clear();
-            }
-            Event::Text(cell_text) | Event::Code(cell_text) if in_table && in_cell => {
-                current_cell.push_str(&cell_text);
-            }
-            _ => {}
-        }
-    }
-
-    tables
 }
 
 /// Extract LaTeX formulas from VLM OCR output text.
@@ -492,7 +446,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None)
+        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None, None)
             .await
             .expect("the mock endpoint answers the request");
         assert_eq!(text, "ok");
@@ -544,7 +498,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None)
+        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None, None)
             .await
             .expect("the mock endpoint answers the request");
         assert_eq!(text, "ok");
@@ -720,7 +674,7 @@ mod tests {
     fn test_extract_gfm_tables_from_vlm_response() {
         let text = "Some text.\n\n| Name | Age |\n|------|-----|\n| Alice | 30 |\n\nMore text.";
 
-        let tables = super::extract_gfm_tables(text);
+        let tables = crate::extraction::ocr_markdown::extract_gfm_tables(text);
 
         assert_eq!(tables.len(), 1, "expected exactly one table; got: {tables:?}");
         assert_eq!(
@@ -731,6 +685,16 @@ mod tests {
             ]
         );
         assert_eq!(tables[0].page_number, 1);
+    }
+
+    #[test]
+    fn test_extract_gfm_tables_reads_a_br_in_a_cell_as_a_space() {
+        let text = "| Item | Q1 |\n| --- | --- |\n| North<br>America | 10 |\n| South<BR />America | 11 |\n| <bdi>x</bdi> | 12 |";
+
+        let tables = crate::extraction::ocr_markdown::extract_gfm_tables(text);
+
+        let firsts: Vec<&str> = tables[0].cells.iter().map(|row| row[0].as_str()).collect();
+        assert_eq!(firsts, ["Item", "North America", "South America", "x"]);
     }
 
     /// Regression test for issue #179: `process_image` must populate

@@ -776,8 +776,8 @@ jobs:
           # The deployment target is the wheel's macOS floor, 15.0: the oldest macOS Apple
           # still supports (#1243). ~keep
           cibw-environment-macos: 'MATURIN_BUILD_ARGS="" CARGO_BUILD_LOCKED=true MACOSX_DEPLOYMENT_TARGET=15.0'
-          cibw-before-build-windows: "rustup install 1.100.0-x86_64-pc-windows-msvc --profile minimal --component rust-src --component rustfmt --component clippy && rustup target add x86_64-pc-windows-msvc --toolchain 1.100.0-x86_64-pc-windows-msvc && pip install maturin uv && set PATH=%USERPROFILE%\\.cargo\\bin;%PATH%"
-          cibw-environment-windows: 'MATURIN_BUILD_ARGS="--target x86_64-pc-windows-msvc" RUSTUP_TOOLCHAIN="1.100.0-x86_64-pc-windows-msvc" RUSTC_WRAPPER='
+          cibw-before-build-windows: "rustup install 1.100.1-x86_64-pc-windows-msvc --profile minimal --component rust-src --component rustfmt --component clippy && rustup target add x86_64-pc-windows-msvc --toolchain 1.100.1-x86_64-pc-windows-msvc && pip install maturin uv && set PATH=%USERPROFILE%\\.cargo\\bin;%PATH%"
+          cibw-environment-windows: 'MATURIN_BUILD_ARGS="--target x86_64-pc-windows-msvc" RUSTUP_TOOLCHAIN="1.100.1-x86_64-pc-windows-msvc" RUSTC_WRAPPER='
 
       - name: Vendor ONNX Runtime into wheel
         if: runner.os == 'Linux'

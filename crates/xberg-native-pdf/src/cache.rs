@@ -36,8 +36,10 @@ impl<T> MutexExt<T> for Mutex<T> {
 /// [`Self::with_byte_budget`] adds a byte bound on top of the entry bound for
 /// values whose size is cheap to read, evicting in the same order.
 pub(crate) struct BoundedEntryCache<K: Eq + std::hash::Hash + Copy, V> {
-    map: HashMap<K, V>,
-    insertion_order: std::collections::VecDeque<K>,
+    map: HashMap<K, (V, u64)>,
+    /// Keys by the tick of their last use; the first entry is the least recently used.
+    recency: std::collections::BTreeMap<u64, K>,
+    next_tick: u64,
     max_entries: usize,
     weigh: fn(&V) -> usize,
     max_bytes: usize,
@@ -54,7 +56,8 @@ impl<K: Eq + std::hash::Hash + Copy, V> BoundedEntryCache<K, V> {
     pub(crate) fn with_byte_budget(max_entries: usize, max_bytes: usize, weigh: fn(&V) -> usize) -> Self {
         Self {
             map: HashMap::new(),
-            insertion_order: std::collections::VecDeque::new(),
+            recency: std::collections::BTreeMap::new(),
+            next_tick: 0,
             max_entries,
             weigh,
             max_bytes,
@@ -62,47 +65,50 @@ impl<K: Eq + std::hash::Hash + Copy, V> BoundedEntryCache<K, V> {
         }
     }
 
+    fn tick(&mut self) -> u64 {
+        let tick = self.next_tick;
+        self.next_tick += 1;
+        tick
+    }
+
     pub(crate) fn get(&mut self, key: &K) -> Option<&V> {
-        if self.map.contains_key(key) {
-            if let Some(pos) = self.insertion_order.iter().position(|k| k == key) {
-                self.insertion_order.remove(pos);
-            }
-            self.insertion_order.push_back(*key);
-        }
-        self.map.get(key)
+        let tick = self.tick();
+        let entry = self.map.get_mut(key)?;
+        self.recency.remove(&entry.1);
+        entry.1 = tick;
+        self.recency.insert(tick, *key);
+        Some(&entry.0)
     }
 
     pub(crate) fn insert(&mut self, key: K, value: V) {
         // On re-insert: drop the old value first so the new one is stored at the
         // most-recently-used position with its own weight. With the old entry gone the
         // map is below `max_entries`, so a count-only cache evicts nothing for it. ~keep
-        if let Some(old) = self.map.remove(&key) {
+        if let Some((old, old_tick)) = self.map.remove(&key) {
             self.used_bytes -= (self.weigh)(&old);
-            if let Some(pos) = self.insertion_order.iter().position(|k| k == &key) {
-                self.insertion_order.remove(pos);
-            }
+            self.recency.remove(&old_tick);
         }
         let bytes = (self.weigh)(&value);
         if bytes > self.max_bytes {
             return;
         }
-        while (self.map.len() >= self.max_entries || self.used_bytes + bytes > self.max_bytes)
-            && !self.insertion_order.is_empty()
-        {
-            if let Some(old_key) = self.insertion_order.pop_front()
-                && let Some(old) = self.map.remove(&old_key)
-            {
+        while self.map.len() >= self.max_entries || self.used_bytes + bytes > self.max_bytes {
+            let Some((_, old_key)) = self.recency.pop_first() else {
+                break;
+            };
+            if let Some((old, _)) = self.map.remove(&old_key) {
                 self.used_bytes -= (self.weigh)(&old);
             }
         }
+        let tick = self.tick();
         self.used_bytes += bytes;
-        self.map.insert(key, value);
-        self.insertion_order.push_back(key);
+        self.map.insert(key, (value, tick));
+        self.recency.insert(tick, key);
     }
 
     pub(crate) fn clear(&mut self) {
         self.map.clear();
-        self.insertion_order.clear();
+        self.recency.clear();
         self.used_bytes = 0;
     }
 

@@ -69,7 +69,7 @@ pub(super) fn parse_container_xml(xml: &str) -> Result<String> {
 }
 
 /// Read a file from the ZIP archive
-pub(super) fn read_file_from_zip(archive: &mut ZipArchive<Cursor<Vec<u8>>>, path: &str) -> Result<String> {
+pub(super) fn read_file_from_zip(archive: &mut ZipArchive<Cursor<&[u8]>>, path: &str) -> Result<String> {
     // A manifest writes its hrefs as URLs, so the path arrives decoded. A
     // package whose entry name holds a literal `%` needs the name as written,
     // so the encoded form is tried when the decoded one is absent.
@@ -288,7 +288,7 @@ mod tests {
             std::io::Write::write_all(&mut writer, b"<p>text</p>").unwrap();
             writer.finish().unwrap();
         }
-        let mut archive = ZipArchive::new(Cursor::new(buffer)).unwrap();
+        let mut archive = ZipArchive::new(Cursor::new(buffer.as_slice())).unwrap();
 
         // `resolve_path` decodes `%20` to a space, which is not the entry name.
         let content = read_file_from_zip(&mut archive, "OEBPS/chapter 1.xhtml").expect("reads");
