@@ -28,8 +28,10 @@ struct Spec {
     xref_size: usize,
     /// Rows written to the xref stream, when different from `/Size`.
     xref_rows: Option<usize>,
-    /// Write the rows through a PNG predictor, which adds one tag byte to every row.
-    png_predictor: bool,
+    /// Write the rows through this PNG predictor (10 to 15), which adds one tag byte to every row.
+    predictor: Option<u32>,
+    /// `/Index` ranges of the xref stream, as (first object, count); the rows follow them in order.
+    xref_index: Option<Vec<(usize, usize)>>,
     /// Elements of a zero array packed next to the fonts in the object stream.
     objstm_pad_elements: usize,
     /// Zero-pad the decoded object stream to exactly this many bytes.
@@ -41,7 +43,8 @@ impl Spec {
         Self {
             xref_size: 16,
             xref_rows: None,
-            png_predictor: false,
+            predictor: None,
+            xref_index: None,
             objstm_pad_elements: 0,
             objstm_decoded_len: None,
         }
@@ -200,20 +203,26 @@ fn build(spec: &Spec) -> (Vec<u8>, Vec<String>) {
             row[1..5].copy_from_slice(&10u32.to_be_bytes());
             row[5] = index as u8;
         }
-        if spec.png_predictor {
+        if spec.predictor.is_some() {
             rows.push(0);
         }
         rows.extend_from_slice(&row);
     }
-    let parms = if spec.png_predictor {
-        "/DecodeParms << /Predictor 12 /Columns 6 >>"
-    } else {
-        ""
+    let parms = match spec.predictor {
+        Some(predictor) => format!("/DecodeParms << /Predictor {predictor} /Columns 6 >>"),
+        None => String::new(),
+    };
+    let index = match &spec.xref_index {
+        Some(ranges) => {
+            let pairs: Vec<String> = ranges.iter().map(|(first, count)| format!("{first} {count}")).collect();
+            format!("/Index [{}]", pairs.join(" "))
+        }
+        None => String::new(),
     };
     let compressed = zlib(&rows);
     out.extend_from_slice(
         format!(
-            "11 0 obj\n<< /Type /XRef /Size {size} /W [1 4 1] /Root 1 0 R /Filter /FlateDecode {parms} /Length {} >>\nstream\n",
+            "11 0 obj\n<< /Type /XRef /Size {size} /W [1 4 1] /Root 1 0 R /Filter /FlateDecode {index} {parms} /Length {} >>\nstream\n",
             compressed.len()
         )
         .as_bytes(),
@@ -291,7 +300,7 @@ fn xref_stream_past_100_to_1_is_read_not_rebuilt() {
 fn xref_stream_with_png_predictor_past_100_to_1_is_read_not_rebuilt() {
     let spec = Spec {
         xref_size: 150_000,
-        png_predictor: true,
+        predictor: Some(12),
         ..Spec::small()
     };
     let (pdf, expected) = build(&spec);
@@ -301,6 +310,39 @@ fn xref_stream_with_png_predictor_past_100_to_1_is_read_not_rebuilt() {
         "the predictor tag byte of each row counts toward the exact size"
     );
     assert_eq!(document_words(pdf), expected);
+}
+
+#[test]
+fn xref_stream_with_every_png_predictor_past_100_to_1_is_read_not_rebuilt() {
+    for predictor in [10, 11, 12, 15] {
+        let spec = Spec {
+            xref_size: 150_000,
+            predictor: Some(predictor),
+            ..Spec::small()
+        };
+        let (pdf, _) = build(&spec);
+        assert_eq!(
+            xref_reads(&pdf),
+            Ok(true),
+            "predictor {predictor} writes a tag byte per row, so it counts toward the exact size"
+        );
+    }
+}
+
+#[test]
+fn xref_stream_exact_size_is_the_sum_of_the_index_counts_not_size() {
+    let spec = Spec {
+        xref_size: 150_000,
+        xref_rows: Some(100_000),
+        xref_index: Some(vec![(0, 60_000), (60_000, 40_000)]),
+        ..Spec::small()
+    };
+    let (pdf, _) = build(&spec);
+    assert_eq!(
+        xref_reads(&pdf),
+        Ok(true),
+        "the /Index counts sum to fewer entries than /Size, and the rows match the sum"
+    );
 }
 
 #[test]
@@ -358,7 +400,7 @@ fn xref_stream_bomb_with_predictor_longer_than_its_size_is_refused() {
     let spec = Spec {
         xref_size: 150_000,
         xref_rows: Some(150_000 + 2_000_000),
-        png_predictor: true,
+        predictor: Some(12),
         ..Spec::small()
     };
     let (pdf, _) = build(&spec);
@@ -377,13 +419,30 @@ fn stream_object(kind: &str, decoded: &[u8]) -> Object {
 }
 
 #[test]
-fn only_an_object_stream_may_pass_100_to_1() {
+fn a_stream_that_only_claims_to_be_an_object_stream_keeps_the_ratio_check() {
     let zeros = vec![0u8; 4 * 1024 * 1024];
-    assert!(stream_object("ObjStm", &zeros).decode_stream_data().is_ok());
-    for kind in ["XObject", "Metadata", "Page"] {
+    for kind in ["ObjStm", "XObject", "Metadata", "Page"] {
         assert!(
             stream_object(kind, &zeros).decode_stream_data().is_err(),
-            "a /Type /{kind} stream keeps the 100:1 check"
+            "a /Type /{kind} stream decoded as a plain stream keeps the 100:1 check"
         );
     }
+}
+
+#[test]
+fn a_stream_parsed_as_an_object_stream_passes_100_to_1() {
+    let mut raw = b"12 0 << /K 1 >>".to_vec();
+    raw.resize(4 * 1024 * 1024, 0);
+    let dict: HashMap<String, Object> = HashMap::from([
+        ("Type".to_string(), Object::Name("ObjStm".to_string())),
+        ("Filter".to_string(), Object::Name("FlateDecode".to_string())),
+        ("N".to_string(), Object::Integer(1)),
+        ("First".to_string(), Object::Integer(5)),
+    ]);
+    let stream = Object::Stream {
+        dict,
+        data: zlib(&raw).into(),
+    };
+    let objects = xberg_native_pdf::objstm::parse_object_stream(&stream).expect("the object stream parses");
+    assert!(objects.contains_key(&12));
 }

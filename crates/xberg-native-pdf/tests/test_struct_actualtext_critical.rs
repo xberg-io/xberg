@@ -644,3 +644,17 @@ fn actualtext_that_covers_the_glyphs_still_replaces_them() {
         "a covering replacement must still apply, got {text:?}"
     );
 }
+
+#[test]
+fn actualtext_with_a_unicode_hyphen_counts_as_the_hyphen() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("docu-", "docu\u{2010}ment")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(text.contains("ment"), "a U+2010 hyphen covers the hyphen, got {text:?}");
+}
+
+#[test]
+fn actualtext_with_a_soft_hyphen_counts_as_the_hyphen() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("docu-", "docu\u{ad}ment")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(text.contains("ment"), "a soft hyphen covers the hyphen, got {text:?}");
+}
