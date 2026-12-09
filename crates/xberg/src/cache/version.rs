@@ -147,7 +147,8 @@
 /// Invalidate cached PDFs whose damaged page tree failed forced OCR, logged repeated warnings or numbered recovered pages apart from the tree (#3947, #3948, #3949). ~keep
 /// Invalidate cached PDFs whose margin note was read line by line into the body paragraph beside it (#3926). ~keep
 /// Invalidate cached PDFs that split a loose-pitch block at every line or dropped table-region lines no row carried (#3943, #3942). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 44;
+/// Invalidate cached PDFs whose text blocks in large streams lost the matrix set before their marked-content operator (#3697, #3698). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 45;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -346,11 +347,11 @@ mod tests {
 
     /// `(CACHE_SCHEMA_VERSION, golden_output_hash)` pairs, oldest first. When the golden outputs
     /// change, bump `CACHE_SCHEMA_VERSION` and append a pair; never edit an existing one.
-    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] =
-        &[
-            (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
-            (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
-        ];
+    const GOLDEN_OUTPUT_HASHES: &[(u32, &str)] = &[
+        (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
+        (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
+        (45, "39d5e41926f3c10c3ff0007d36856a6329637b22d6444cc46b089338cf7781bc"),
+    ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
     /// added several lines or none. From then on each bump adds exactly one line.
