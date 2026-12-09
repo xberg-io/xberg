@@ -1733,6 +1733,28 @@ fn display_formula_split_folds_one_region_into_one_paragraph() {
     assert!(page[0].is_formula);
 }
 
+/// A segment of several words reaching well past a formula region's edge holds
+/// prose the region's crop does not, so it stays prose while the rest of its line
+/// joins the equation; one that overhangs by less than its font size still joins.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_keeps_segments_with_words_past_the_region_as_prose() {
+    let mut page = vec![
+        para(vec![line(vec![formula_seg("x = a + b", 135.0, 100.0, 684.0)])]),
+        para(vec![line(vec![
+            formula_seg("y = c + d", 150.0, 100.0, 680.0),
+            formula_seg(", where d is the drift.", 255.0, 200.0, 680.0),
+        ])]),
+    ];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    let texts: Vec<String> = page.iter().map(paragraph_segment_text).collect();
+    assert_eq!(texts, ["x = a + b y = c + d", ", where d is the drift."]);
+    let formula_flags: Vec<bool> = page.iter().map(|paragraph| paragraph.is_formula).collect();
+    assert_eq!(formula_flags, [true, false]);
+}
+
 #[cfg(feature = "layout-detection")]
 fn formula_region_document(split_at_formula_regions: bool) -> crate::types::internal::InternalDocument {
     let mut equation = seg_heuristic("Mq + vCq = f, (8)", 11.0, 686.0);
