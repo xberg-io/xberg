@@ -138,7 +138,7 @@ pub struct PageInfo {
 /// This is a soft guardrail, not a hard ceiling. Real memory usage can be
 /// 1.5–2× the cap because `estimate_size` does not account for HashMap bucket
 /// overhead, Arc headers, or allocator padding.
-const DEFAULT_OBJECT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const DEFAULT_OBJECT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// Default maximum number of entries for the XObject span/image caches.
 const DEFAULT_XOBJECT_CACHE_MAX_ENTRIES: usize = 1024;
@@ -2123,7 +2123,7 @@ mod tables;
 pub use crate::extractors::text::{
     MAX_STACK_MEMBERS, StackSpan, script_stack, script_stacks, stack_parents, stack_reading_order,
 };
-pub use extract_api::order_on_script_base_lines;
+pub use extract_api::{RawPageSpans, order_on_script_base_lines};
 pub use key_value_rows::reorder_ltr_key_value_rows;
 pub use picture_text::GlyphsOverPicture;
 mod text_assembly;

@@ -929,7 +929,10 @@ async fn run_pipeline_impl(
     // #286: record the text the preserved element tree stands for, so the divergence check
     // below can tell whether post-processing has since made the tree a stale second copy of
     // the document text. See `discard_diverged_internal_document`.
-    let internal_document_source_content = result.internal_document.is_some().then(|| result.content.clone());
+    let internal_document_source_content = result
+        .internal_document
+        .is_some()
+        .then(|| TextFingerprint::of(&result.content));
 
     #[cfg(feature = "html")]
     if let Some((html, _verified_plain)) = styled_html_prerender {
@@ -946,7 +949,7 @@ async fn run_pipeline_impl(
     let formatted_content_source = result
         .formatted_content
         .as_ref()
-        .map(|formatted| (result.content.clone(), formatted.clone()));
+        .map(|formatted| FormattedSource::of(&result.content, formatted));
 
     #[cfg(feature = "image-encode")]
     if let Some(ref image_cfg) = config.images {
@@ -1022,7 +1025,7 @@ async fn run_pipeline_impl(
     // sees the final plain-text `content`, and so the fallback element build reads the same
     // normalized text that `content` carries (#286).
     normalize_nfc(&mut result);
-    discard_diverged_internal_document(&mut result, internal_document_source_content.as_deref());
+    discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
     discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
     apply_element_transform(&mut result, config);
 
@@ -1236,7 +1239,10 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     result.internal_document = doc_for_elements;
 
     // #286: mirrors `run_pipeline` — see `discard_diverged_internal_document`.
-    let internal_document_source_content = result.internal_document.is_some().then(|| result.content.clone());
+    let internal_document_source_content = result
+        .internal_document
+        .is_some()
+        .then(|| TextFingerprint::of(&result.content));
 
     #[cfg(feature = "html")]
     if let Some(html) = styled_html_prerender {
@@ -1248,7 +1254,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     let formatted_content_source = result
         .formatted_content
         .as_ref()
-        .map(|formatted| (result.content.clone(), formatted.clone()));
+        .map(|formatted| FormattedSource::of(&result.content, formatted));
 
     #[cfg(feature = "image-encode")]
     if let Some(ref image_cfg) = config.images {
@@ -1263,7 +1269,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     execute_token_reduction(&mut result, config)?;
 
     normalize_nfc(&mut result);
-    discard_diverged_internal_document(&mut result, internal_document_source_content.as_deref());
+    discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
     discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
     apply_element_transform(&mut result, config);
 
@@ -1477,10 +1483,74 @@ fn apply_data_base64_pass(
     }
 }
 
+/// Hash of `text` that does not depend on how it is split into bytes: UTF-8 text and the
+/// `char` stream of its NFC form compare through the same function.
+fn chars_hash(chars: impl Iterator<Item = char>) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::hash::DefaultHasher::new();
+    let mut count = 0usize;
+    for character in chars {
+        hasher.write_u32(character as u32);
+        count += 1;
+    }
+    hasher.write_usize(count);
+    hasher.finish()
+}
+
+fn text_hash(text: &str) -> u64 {
+    chars_hash(text.chars())
+}
+
+/// A 64-bit fingerprint of the text a divergence check compares against, kept in place of a
+/// full copy of the document for the length of post-processing.
+struct TextFingerprint {
+    hash: u64,
+    /// Fingerprint of the text's NFC form, to tell terminal normalization from a rewrite.
+    #[cfg(feature = "quality")]
+    nfc_hash: u64,
+}
+
+impl TextFingerprint {
+    fn of(text: &str) -> Self {
+        Self {
+            hash: text_hash(text),
+            #[cfg(feature = "quality")]
+            nfc_hash: {
+                use unicode_normalization::UnicodeNormalization;
+                chars_hash(text.nfc())
+            },
+        }
+    }
+
+    fn is_content(&self, text: &str) -> bool {
+        self.hash == text_hash(text)
+    }
+
+    #[cfg(feature = "quality")]
+    fn is_nfc_of_content(&self, text: &str) -> bool {
+        self.nfc_hash == text_hash(text)
+    }
+}
+
+/// `content` and the hash of the rendering produced beside it (#331).
+struct FormattedSource {
+    content: TextFingerprint,
+    formatted_hash: u64,
+}
+
+impl FormattedSource {
+    fn of(content: &str, formatted: &str) -> Self {
+        Self {
+            content: TextFingerprint::of(content),
+            formatted_hash: text_hash(formatted),
+        }
+    }
+}
+
 /// Drop the preserved extractor `InternalDocument` once post-processing has rewritten
 /// `content`, so nothing downstream can hand out pre-post-processing text (#286).
 ///
-/// `source_content` is `result.content` as it stood when the tree was stored, or `None`
+/// `source_content` fingerprints `result.content` as it stood when the tree was stored, or `None`
 /// when no tree was stored at all.
 ///
 /// The tree is a verbatim clone of the extractor's element list, taken before the
@@ -1499,19 +1569,18 @@ fn apply_data_base64_pass(
 /// blanket impl returns `content` verbatim, per its documented `Renderer` default. The
 /// tree is kept whenever `content` is untouched, which is the overwhelmingly common case
 /// and preserves the extractor reading order the field exists to carry.
-fn discard_diverged_internal_document(result: &mut ExtractedDocument, source_content: Option<&str>) {
+fn discard_diverged_internal_document(result: &mut ExtractedDocument, source_content: Option<&TextFingerprint>) {
     let Some(source_content) = source_content else {
         return;
     };
-    if result.content == source_content {
+    if source_content.is_content(&result.content) {
         return;
     }
     #[cfg(feature = "quality")]
     {
-        use unicode_normalization::UnicodeNormalization;
         // Terminal NFC changes how `content` encodes the text, not what the tree stands for:
         // dropping the tree there rebuilt the elements from pages and lost their structure (#3924). ~keep
-        if source_content.nfc().eq(result.content.chars()) {
+        if source_content.is_nfc_of_content(&result.content) {
             return;
         }
     }
@@ -1538,26 +1607,25 @@ const OUTPUT_FORMAT_WARNING_SOURCE: &str = "output_format";
 /// rendering that did *not* move while `content` did is stale, and only that one is
 /// dropped — correctness over presentation, with the caller told the requested format was
 /// downgraded rather than being handed text no processor ever saw.
-fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Option<&(String, String)>) {
-    let Some((source_content, source_formatted)) = source else {
+fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Option<&FormattedSource>) {
+    let Some(source) = source else {
         return;
     };
 
     // `content` never moved — the rendering still stands for it.
-    if result.content == *source_content {
+    if source.content.is_content(&result.content) {
         return;
     }
     #[cfg(feature = "quality")]
     {
-        use unicode_normalization::UnicodeNormalization;
         // Terminal NFC changes the plain-text representation without making its rendering stale.
         // Compare only plain text: markup can contain byte-sensitive identifiers. ~keep
-        if source_content.nfc().eq(result.content.chars()) {
+        if source.content.is_nfc_of_content(&result.content) {
             return;
         }
     }
     // Both moved: a processor rewrote the rendering alongside the text, so it is current.
-    if result.formatted_content.as_deref() != Some(source_formatted.as_str()) {
+    if result.formatted_content.as_deref().map(text_hash) != Some(source.formatted_hash) {
         return;
     }
 

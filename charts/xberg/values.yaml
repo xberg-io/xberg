@@ -48,6 +48,9 @@ podSecurityContext:
   runAsUser: 1000
   runAsGroup: 1000
   fsGroup: 1000
+  # OnRootMismatch skips the recursive chown on later pod starts; the default (Always) adds group write
+  # bits that make the saved ORT graph cache under XBERG_CACHE_DIR be refused and rebuilt each restart.
+  fsGroupChangePolicy: OnRootMismatch
   seccompProfile:
     type: RuntimeDefault
 

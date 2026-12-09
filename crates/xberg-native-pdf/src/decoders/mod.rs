@@ -496,9 +496,8 @@ fn decode_stream_with_options_and_expected_size(
 /// This function extends `decode_stream` by supporting decode parameters
 /// (e.g., PNG predictors) that are applied after the main filters.
 ///
-/// This is the entry point used by every production call site (object and
-/// xref-stream decoding), neither of which has a `ParserOptions` to thread
-/// through. It delegates to [`decode_stream_with_options`] with `options:
+/// This is the entry point for a stream whose caller has no `ParserOptions` to thread
+/// through and no exact decoded size to state. It delegates to [`decode_stream_with_options`] with `options:
 /// None` so those callers still get the default decompression-bomb guard
 /// (100:1 ratio, 256 MB output cap by default — overridable via
 /// `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB`) rather than none at all — without that,
@@ -520,8 +519,8 @@ pub fn decode_stream_with_params(data: &[u8], filters: &[String], params: Option
     decode_stream_with_options(data, filters, params, None)
 }
 
-/// Decode an image stream while allowing a high-ratio expansion only when it
-/// exactly matches the byte count implied by the image dictionary.
+/// Decode a stream while allowing a high-ratio expansion only when it exactly matches
+/// the byte count its dictionary implies: an image raster, or the rows of an xref stream.
 pub(crate) fn decode_stream_with_params_and_expected_size(
     data: &[u8],
     filters: &[String],

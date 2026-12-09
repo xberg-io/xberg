@@ -7,7 +7,7 @@
 //!
 //! This module is only compiled when `liter-llm` is available (non-Windows).
 
-use super::vlm_ocr::vlm_ocr;
+use super::vlm_ocr::{RequestParams, vlm_ocr};
 use crate::core::config::LlmConfig;
 use crate::types::{LlmUsage, RegionKind};
 
@@ -92,9 +92,30 @@ pub async fn extract_region_with_vlm_usage(
     llm_config: &LlmConfig,
     custom_prompt: Option<&str>,
 ) -> crate::Result<(String, Option<LlmUsage>)> {
+    extract_region_with_params(
+        image_bytes,
+        image_mime,
+        region_kind,
+        llm_config,
+        custom_prompt,
+        RequestParams::default(),
+    )
+    .await
+}
+
+/// [`extract_region_with_vlm_usage`] with `params` in place of the config's on this request only:
+/// a per-request override keeps one client, and one `max_concurrency` cap, per endpoint.
+pub(crate) async fn extract_region_with_params(
+    image_bytes: &[u8],
+    image_mime: &str,
+    region_kind: RegionKind,
+    llm_config: &LlmConfig,
+    custom_prompt: Option<&str>,
+    params: RequestParams,
+) -> crate::Result<(String, Option<LlmUsage>)> {
     let prompt = custom_prompt.unwrap_or_else(|| region_kind.default_prompt());
 
-    vlm_ocr(image_bytes, image_mime, "eng", llm_config, Some(prompt)).await
+    vlm_ocr(image_bytes, image_mime, "eng", llm_config, Some(prompt), params).await
 }
 
 #[cfg(test)]

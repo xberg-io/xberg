@@ -296,21 +296,8 @@ fn finalize_formula_latex(state: FormulaCapture, budget: &mut SecurityBudget) ->
     } = state;
 
     // An equation label (`<label>1.1</label>`) becomes a LaTeX `\tag` so the
-    // equation number survives the conversion. `\tag` renders inside parens,
-    // so a source label that already carries them (`(1)`) sheds one pair —
-    // otherwise the equation number displays as `((1))`.
-    let with_tag = |latex: &str| -> String {
-        let mut label = label.trim();
-        if label.len() >= 2 && label.starts_with('(') && label.ends_with(')') {
-            label = label[1..label.len() - 1].trim();
-        }
-        let label: String = label.chars().filter(|c| *c != '{' && *c != '}').collect();
-        if label.is_empty() {
-            latex.to_string()
-        } else {
-            format!("{latex} \\tag{{{label}}}")
-        }
-    };
+    // equation number survives the conversion.
+    let with_tag = |latex: &str| -> String { crate::extraction::derive::tag_equation(latex, &label) };
 
     let tex = strip_math_delimiters(strip_latex_document_wrapper(tex_math.trim()));
     if !tex.is_empty() {

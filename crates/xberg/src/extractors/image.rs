@@ -1072,7 +1072,7 @@ async fn recognize_assembled_formula_regions(
     detections: &[crate::layout::LayoutDetection],
     layout: &crate::core::config::LayoutDetectionConfig,
 ) {
-    if layout.formula_model.is_none() {
+    if layout.formula_model != Some(crate::core::config::layout::FormulaModel::LatexOcr) {
         return;
     }
     for detection in detections
@@ -1207,7 +1207,7 @@ async fn extract_layout_regions(
         #[cfg(feature = "formula-recognition")]
         if matches!(detection.class_name, crate::layout::LayoutClass::Formula)
             && let Some(layout) = layout_config
-            && layout.formula_model.is_some()
+            && layout.formula_model == Some(crate::core::config::layout::FormulaModel::LatexOcr)
             && let Some(crop) = crop_layout_region(rgb, detection)
         {
             match recognize_formula_crop_blocking(crop, layout.acceleration.clone()).await {

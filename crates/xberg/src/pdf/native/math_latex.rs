@@ -35,6 +35,12 @@ use layout::{group_tex, split_stray_rows};
 use reliability::{holds_every_glyph_inside, juxtaposes_apart_glyphs, publishable_tex};
 use xberg_native_pdf::layout::TextSpan;
 
+/// The Greek letter a LaTeX command names (`alpha` is `α`).
+#[cfg(feature = "formula-recognition")]
+pub(crate) fn greek_letter(command: &str) -> Option<char> {
+    ('\u{391}'..='\u{3f5}').find(|&c| glyphs::greek_command(c) == Some(command))
+}
+
 /// A glyph below this fraction of the formula's largest size is a script or limit.
 const SCRIPT_SIZE_RATIO: f32 = 0.85;
 /// Baseline offset, in ems, within which two pieces share a row or one scripts the other.
@@ -677,7 +683,7 @@ fn in_math_row(base: &Piece<'_>, pieces: &[Piece<'_>]) -> bool {
 }
 
 /// `(4)`, `(2.13)`, `(A.1)`, `(3b)`: a display equation's number, kept outside the math.
-fn is_equation_number(text: &str) -> bool {
+pub(crate) fn is_equation_number(text: &str) -> bool {
     let Some(inner) = text.trim().strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) else {
         return false;
     };

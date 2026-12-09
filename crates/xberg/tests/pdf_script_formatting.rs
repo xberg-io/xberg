@@ -508,12 +508,12 @@ fn should_keep_list_steps_and_a_word_beside_an_icon_in_their_sentences_on_real_p
     };
     // The page draws each dash touching the amount after it and no space glyph, so the
     // amount follows the closing emphasis directly; `Step 4—Using` keeps a space because
-    // `***` before a letter would not close the emphasis.
+    // a closing `**` before a letter would not close the emphasis.
     for line in [
-        "***Step 3\u{2014}***$20,000 ($1,240,000 \u{2212} $1,220,000).",
-        "***Step 4\u{2014}*** Using $20,000 (from Step 3) as taxable income, XYZ's hypothetical charitable \
+        "**_Step 3\u{2014}_**$20,000 ($1,240,000 \u{2212} $1,220,000).",
+        "**_Step 4\u{2014}_** Using $20,000 (from Step 3) as taxable income, XYZ's hypothetical charitable \
          contribution (limited to 10% of taxable income) is $2,000.",
-        "***Step 7\u{2014}***$20,000 ($1,240,000 \u{2212} $1,220,000).",
+        "**_Step 7\u{2014}_**$20,000 ($1,240,000 \u{2212} $1,220,000).",
     ] {
         assert!(
             steps.lines().any(|candidate| candidate == line),

@@ -60,7 +60,7 @@ print_stderr = "deny"
 dbg_macro = "deny"
 
 [workspace.dependencies]
-ahash = { version = "0.8.15", features = ["serde"] }
+ahash = { version = "0.8.16", features = ["serde"] }
 anyhow = "1.0"
 async-trait = "0.1.92"
 base64 = "0.23.1"
@@ -69,11 +69,11 @@ bytes = { version = "1", features = ["serde"] }
 candle-core = { version = "0.11.1", default-features = false }
 candle-nn = { version = "0.11.1", default-features = false }
 candle-transformers = { version = "0.11.1", default-features = false }
-cc = "1.12"
-cfb = "0.16"
+cc = "1.13"
+cfb = "0.17"
 clap = { version = "4.6", features = ["derive", "color", "suggestions"] }
-comrak = { version = "1.3", default-features = false }
-crawlberg = { version = "1.13.7", default-features = false }
+comrak = { version = "1.4", default-features = false }
+crawlberg = { version = "2.0.0", default-features = false }
 criterion = { version = "0.8", features = ["html_reports"] }
 dbase = "0.8"
 flate2 = "1.1"
@@ -81,7 +81,7 @@ fs2 = "0.4.3"
 futures = "0.3"
 geo = { version = "0.34", default-features = false }
 hex = "0.4.3"
-html-to-markdown-rs = { version = "3.24.0", default-features = false }
+html-to-markdown-rs = { version = "4.0.1", default-features = false }
 image = { version = "0.25.10", default-features = false }
 itertools = "0.15"
 jiff = "1"
@@ -92,7 +92,7 @@ libc = "0.2.191"
 # cross-compilation (zigbuild aarch64/musl) where no host libz is usable.
 # Only consumed by crates/xberg-libwpd. ~keep
 libz-sys = { version = "1.1", features = ["static"] }
-liter-llm = { version = "2.8.1", default-features = false }
+liter-llm = { version = "3.0.0", default-features = false }
 # `std` is NOT a default feature of `log`. `pdf::render`'s glyph-drop warning capture
 # calls `log::set_boxed_logger`, which only exists behind it, so a feature set that
 # happens not to pull `log/std` in transitively fails to compile (`pdf` without `ocr`
@@ -117,12 +117,12 @@ rayon = "1.12.0"
 reqwest = { version = "0.13.5", default-features = false }
 # SVG rendering (resvg re-exports tiny_skia and usvg; default-features = false
 # drops text, system-fonts, memmap-fonts, raster-images — all pure-Rust, WASM-safe).
-resvg = { version = "0.50", default-features = false }
+resvg = { version = "0.51", default-features = false }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "hooks", "serialize"] }
 same-file = "1.0.6"
 sceptre = { version = "0.10.5", default-features = false }
 
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157" }
 serde_toon_format = "0.2"
 sha2 = "0.11"
@@ -150,13 +150,13 @@ tracing = "0.1"
 # and WASM-safe; the top-level `tract` facade instead defaults to CUDA and bundles
 # GPU backends, so it is unusable here. See issue #1275.
 tract-onnx = { version = "0.23.11", default-features = false }
-tree-sitter-language-pack = { version = "1.29.0", default-features = false, features = ["serde"] }
+tree-sitter-language-pack = { version = "2.1.0", default-features = false, features = ["serde"] }
 url = "2.5.9"
 # usvg (re-exported by resvg) with only the `writer` feature so `Tree::to_string`
 # / `WriteOptions` are available for SVG sanitize re-serialization. `writer` pulls
 # just xmlwriter + base64 — pure-Rust, WASM-safe, no fonts. resvg forwards no
 # `writer` feature, so usvg is enabled directly at the matching version. ~keep
-usvg = { version = "0.50", default-features = false, features = ["writer"] }
+usvg = { version = "0.51", default-features = false, features = ["writer"] }
 xberg = { path = "./crates/xberg", version = "1.6.0", default-features = false }
 # A versionless path dev-dependency is omitted from published Cargo manifests. ~keep
 xberg-child-test = { path = "crates/xberg/tests/support/child-process" }

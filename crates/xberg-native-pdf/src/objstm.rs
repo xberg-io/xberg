@@ -29,6 +29,7 @@
 use crate::error::{Error, Result};
 use crate::object::Object;
 use crate::parser::parse_object;
+use crate::parser_config::ParserOptions;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -142,6 +143,24 @@ pub fn parse_object_stream_with_decryption(
         .collect())
 }
 
+/// Output cap for one decoded object stream: the object cache budget.
+///
+/// An object stream that inflates past this cannot be cached, so no valid file needs it.
+pub(crate) const MAX_OBJECT_STREAM_DECODED_BYTES: usize = crate::document::DEFAULT_OBJECT_CACHE_MAX_BYTES;
+
+/// Decode limits for a `/Type /ObjStm` stream.
+///
+/// An object stream packs many small dictionaries that repeat their keys, so a valid one compresses
+/// past 100:1. The ratio check is off here and the absolute cap above is the bound. A lower
+/// `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` still wins.
+pub(crate) fn object_stream_decode_options() -> ParserOptions {
+    ParserOptions {
+        max_decompression_ratio: 0,
+        max_decompressed_size: crate::decoders::default_max_decompressed_size().min(MAX_OBJECT_STREAM_DECODED_BYTES),
+        ..ParserOptions::default()
+    }
+}
+
 pub(crate) fn parse_object_stream_with_decryption_outcome(
     stream_obj: &Object,
     decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
@@ -187,7 +206,7 @@ pub(crate) fn parse_object_stream_with_decryption_outcome(
     let n = n as usize;
     let first = first as usize;
 
-    let decoded_data = stream_obj.decode_stream_data_with_decryption(decryption_fn, obj_num, gen_num)?;
+    let decoded_data = stream_obj.decode_object_stream_data(decryption_fn, obj_num, gen_num)?;
 
     if decoded_data.len() < first {
         return Err(Error::InvalidPdf(format!(

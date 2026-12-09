@@ -272,14 +272,16 @@ fn sanitize_svg(data: &[u8]) -> Result<String, EncodeWarning> {
 
     let opts = usvg::Options {
         resources_dir: None,
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
         ..usvg::Options::default()
     };
 
-    let tree = usvg::Tree::from_data(data, &opts).map_err(|e| EncodeWarning::DecodeFailed {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = usvg::Tree::from_data(data, &opts, &resolvers).map_err(|e| EncodeWarning::DecodeFailed {
         source_format: "svg".to_string(),
         message: e.to_string(),
     })?;
@@ -312,14 +314,16 @@ fn rasterize_svg(
     let opts = usvg::Options {
         resources_dir: None,
         dpi: svg_options.render_dpi,
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
         ..usvg::Options::default()
     };
 
-    let tree = usvg::Tree::from_data(data, &opts).map_err(|e| EncodeWarning::DecodeFailed {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = usvg::Tree::from_data(data, &opts, &resolvers).map_err(|e| EncodeWarning::DecodeFailed {
         source_format: "svg".to_string(),
         message: e.to_string(),
     })?;

@@ -348,6 +348,8 @@ fn should_preserve_eight_distinct_body_paragraphs_through_native_structure() {
             acceleration: None,
             #[cfg(feature = "layout-detection")]
             session_thread_budget: 0,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
         },
     )
     .expect("native structure extraction succeeds");

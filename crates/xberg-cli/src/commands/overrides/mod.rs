@@ -266,11 +266,11 @@ pub struct ExtractionOverrides {
     )]
     pub layout_table_model: Option<String>,
 
-    /// Formula recognition model for layout-detected formula regions: latex_ocr.
+    /// Formula recognition model for layout-detected formula regions: latex_ocr, vlm.
     #[cfg(feature = "formula-recognition")]
     #[arg(
         long,
-        help = "Formula recognition model for layout-detected formula regions: latex_ocr"
+        help = "Formula recognition model for layout-detected formula regions: latex_ocr, vlm"
     )]
     pub layout_formula_model: Option<String>,
 

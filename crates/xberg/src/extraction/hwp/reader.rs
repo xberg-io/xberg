@@ -15,10 +15,10 @@ pub struct CfbReader<F> {
     cfb: CompoundFile<F>,
 }
 
-impl CfbReader<Cursor<Vec<u8>>> {
+impl<'a> CfbReader<Cursor<&'a [u8]>> {
     /// Open a CFB compound file from raw bytes.
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        let cursor = Cursor::new(bytes.to_vec());
+    pub(crate) fn from_bytes(bytes: &'a [u8]) -> Result<Self> {
+        let cursor = Cursor::new(bytes);
         let cfb = CompoundFile::open(cursor).map_err(|e| HwpError::Cfb(format!("Failed to open CFB: {e}")))?;
         Ok(Self { cfb })
     }

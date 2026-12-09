@@ -37,7 +37,18 @@ use std::sync::{Arc, OnceLock, RwLock};
 /// 5-15 fonts, so this handles ~70-200 unique documents before eviction).
 const DEFAULT_MAX_ENTRIES: usize = 1024;
 
-/// A bounded font cache with FIFO eviction.
+/// Default cap on the embedded font program bytes the global font cache holds.
+/// A subset font is tens of KB, but a full embedded CJK font is 5-20 MB, so the
+/// entry bound alone lets a long-running server accumulate gigabytes.
+const DEFAULT_MAX_BYTES: usize = 128 * 1024 * 1024;
+
+/// Bytes of embedded font program a cached font keeps alive.
+fn weigh(font: &FontInfo) -> usize {
+    font.embedded_font_data.as_ref().map_or(0, |data| data.len())
+}
+
+/// A bounded font cache with FIFO eviction, bounded by entry count and by the
+/// bytes of embedded font programs.
 ///
 /// Lookups are read-only (`&self`) so the cache can live behind an `RwLock`
 /// and serve concurrent readers without contention — font loading is read-heavy
@@ -49,14 +60,23 @@ struct FifoFontCache {
     /// Keys in insertion order, for FIFO eviction.
     order: VecDeque<u64>,
     max_entries: usize,
+    max_bytes: usize,
+    used_bytes: usize,
 }
 
 impl FifoFontCache {
+    #[cfg(test)]
     fn new(max_entries: usize) -> Self {
+        Self::with_byte_budget(max_entries, usize::MAX)
+    }
+
+    fn with_byte_budget(max_entries: usize, max_bytes: usize) -> Self {
         Self {
-            entries: HashMap::with_capacity(max_entries / 2),
+            entries: HashMap::with_capacity(max_entries.min(DEFAULT_MAX_ENTRIES) / 2),
             order: VecDeque::new(),
             max_entries,
+            max_bytes,
+            used_bytes: 0,
         }
     }
 
@@ -65,16 +85,30 @@ impl FifoFontCache {
     }
 
     fn insert(&mut self, key: u64, font: Arc<FontInfo>) {
-        // A present key is replaced in place, keeping its FIFO position; a new
-        // key gets an `order` entry and may evict the oldest if over capacity. ~keep
-        if self.entries.insert(key, font).is_some() {
+        // A font heavier than the whole byte budget is not stored and evicts nothing. ~keep
+        let weight = weigh(&font);
+        if weight > self.max_bytes {
             return;
         }
-        self.order.push_back(key);
-        while self.entries.len() > self.max_entries {
+        // A present key is replaced in place, keeping its FIFO position; a new
+        // key gets an `order` entry and may evict the oldest if over a bound. ~keep
+        let replaced = self.entries.insert(key, font);
+        self.used_bytes += weight;
+        if let Some(old) = replaced {
+            self.used_bytes -= weigh(&old);
+        } else {
+            self.order.push_back(key);
+        }
+        self.evict_to_bounds();
+    }
+
+    fn evict_to_bounds(&mut self) {
+        while self.entries.len() > self.max_entries || self.used_bytes > self.max_bytes {
             match self.order.pop_front() {
                 Some(old) => {
-                    self.entries.remove(&old);
+                    if let Some(evicted) = self.entries.remove(&old) {
+                        self.used_bytes -= weigh(&evicted);
+                    }
                 }
                 None => break,
             }
@@ -92,18 +126,12 @@ impl FifoFontCache {
     fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
+        self.used_bytes = 0;
     }
 
     fn set_capacity(&mut self, new_max: usize) {
         self.max_entries = new_max;
-        while self.entries.len() > self.max_entries {
-            match self.order.pop_front() {
-                Some(old) => {
-                    self.entries.remove(&old);
-                }
-                None => break,
-            }
-        }
+        self.evict_to_bounds();
     }
 }
 
@@ -112,7 +140,8 @@ static GLOBAL_FONT_CACHE: OnceLock<RwLock<FifoFontCache>> = OnceLock::new();
 
 /// Get or initialize the global font cache.
 fn cache() -> &'static RwLock<FifoFontCache> {
-    GLOBAL_FONT_CACHE.get_or_init(|| RwLock::new(FifoFontCache::new(DEFAULT_MAX_ENTRIES)))
+    GLOBAL_FONT_CACHE
+        .get_or_init(|| RwLock::new(FifoFontCache::with_byte_budget(DEFAULT_MAX_ENTRIES, DEFAULT_MAX_BYTES)))
 }
 
 /// Look up a font in the global cross-document cache.
@@ -247,6 +276,49 @@ mod tests {
             cjk_substitution: None,
             embedded_cid_map: None,
         }
+    }
+
+    fn font_with_program(name: &str, bytes: usize) -> Arc<FontInfo> {
+        let mut font = make_test_font(name);
+        font.embedded_font_data = Some(Arc::new(vec![0u8; bytes]));
+        Arc::new(font)
+    }
+
+    #[test]
+    fn test_fifo_cache_evicts_oldest_when_font_bytes_exceed_the_budget() {
+        let mut cache = FifoFontCache::with_byte_budget(16, 100);
+        cache.insert(1, font_with_program("A", 60));
+        cache.insert(2, font_with_program("B", 30));
+        assert_eq!(cache.len(), 2);
+
+        cache.insert(3, font_with_program("C", 30));
+        assert!(
+            cache.get(1).is_none(),
+            "the oldest font leaves when the bytes exceed the budget"
+        );
+        assert!(cache.get(2).is_some());
+        assert!(cache.get(3).is_some());
+        assert_eq!(cache.used_bytes, 60);
+    }
+
+    #[test]
+    fn test_fifo_cache_skips_a_font_heavier_than_the_whole_budget() {
+        let mut cache = FifoFontCache::with_byte_budget(16, 100);
+        cache.insert(1, font_with_program("A", 40));
+        cache.insert(2, font_with_program("Huge", 101));
+        assert!(cache.get(2).is_none());
+        assert!(cache.get(1).is_some(), "a skipped font evicts nothing");
+        assert_eq!(cache.used_bytes, 40);
+    }
+
+    #[test]
+    fn test_fifo_cache_replacing_a_key_reweighs_it() {
+        let mut cache = FifoFontCache::with_byte_budget(16, 100);
+        cache.insert(1, font_with_program("A", 40));
+        cache.insert(1, font_with_program("A2", 10));
+        assert_eq!(cache.used_bytes, 10);
+        cache.clear();
+        assert_eq!(cache.used_bytes, 0);
     }
 
     #[test]

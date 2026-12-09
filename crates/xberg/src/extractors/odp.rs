@@ -430,10 +430,9 @@ impl InternalDocumentExtractor for OdpExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "odp", size_bytes = content.len(), "extraction starting");
-        let content_owned = content.to_vec();
         let limits = config.security_limits.clone().unwrap_or_default();
 
-        let cursor = Cursor::new(content_owned.clone());
+        let cursor = Cursor::new(content.to_vec());
         let mut archive = zip::ZipArchive::new(cursor)
             .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
         ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
@@ -445,7 +444,7 @@ impl InternalDocumentExtractor for OdpExtractor {
 
         let mut metadata_map = AHashMap::new();
 
-        let meta_cursor = Cursor::new(content_owned);
+        let meta_cursor = archive.into_inner();
         let mut meta_archive = zip::ZipArchive::new(meta_cursor).map_err(|e| {
             crate::error::XbergError::parsing(format!("Failed to open ZIP archive for metadata: {}", e))
         })?;

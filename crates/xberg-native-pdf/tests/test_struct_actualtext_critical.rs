@@ -494,3 +494,167 @@ fn critical3_partial_ocg_anchor_hidden_still_emits() {
         extracted
     );
 }
+
+// =============================================================
+// A replacement shorter than the glyphs it covers keeps the glyphs.
+// =============================================================
+//
+// One marked-content sequence draws several words; the struct element
+// above it carries an /ActualText that names only the first. Applying it
+// would delete the other words from the page text, so the gate declines
+// it. A longer replacement for a short glyph run (critical2) still applies. ~keep
+
+fn fixture_replacement_shorter_than_glyphs() -> Vec<u8> {
+    let mut b = PdfBuilder::new();
+    b.add_page_content(
+        b"BT\n/F1 12 Tf\n50 700 Td\n\
+        /Span << /MCID 0 >> BDC\n(Alpha beta gamma delta) Tj\nEMC\nET\n"
+            .to_vec(),
+    );
+    let caption = b.add_elem(Elem::new(8, "Caption", 7).page(4).actual_text("Alpha").k(K::Mcid(0, 0)));
+    b.register_mcid(0, 0, caption);
+    b.build()
+}
+
+#[test]
+fn actualtext_shorter_than_its_glyphs_keeps_the_glyphs() {
+    let pdf = fixture_replacement_shorter_than_glyphs();
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    for word in ["Alpha", "beta", "gamma", "delta"] {
+        assert!(
+            text.contains(word),
+            "the glyph word {word:?} must survive, got {text:?}"
+        );
+    }
+}
+
+// =============================================================
+// A replacement that drops a visible hyphen keeps the glyphs.
+// =============================================================
+//
+// The hyphen at a line end is what lets the text assembler join the two
+// halves of a word. An /ActualText with the same letters and no hyphen
+// would leave the word split across two lines. ~keep
+
+fn fixture_replacement_without_the_hyphen() -> Vec<u8> {
+    let mut b = PdfBuilder::new();
+    b.add_page_content(
+        b"BT\n/F1 12 Tf\n50 700 Td\n\
+        /Span << /MCID 0 >> BDC\n(docu-) Tj\nEMC\nET\n"
+            .to_vec(),
+    );
+    let part = b.add_elem(Elem::new(8, "Span", 7).page(4).actual_text("docu").k(K::Mcid(0, 0)));
+    b.register_mcid(0, 0, part);
+    b.build()
+}
+
+#[test]
+fn actualtext_without_the_hyphen_keeps_the_hyphen() {
+    let pdf = fixture_replacement_without_the_hyphen();
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(text.contains("docu-"), "the line-end hyphen must survive, got {text:?}");
+}
+
+// =============================================================
+// A spoken-form replacement that drops digits keeps the glyphs.
+// =============================================================
+//
+// A formula drawn as symbols and digits with an /ActualText that speaks it
+// ("x squared plus three") drops the digits the glyphs show. ~keep
+
+fn fixture_spoken_formula() -> Vec<u8> {
+    let mut b = PdfBuilder::new();
+    b.add_page_content(
+        b"BT\n/F1 12 Tf\n50 700 Td\n\
+        /Span << /MCID 0 >> BDC\n(x2 + 3 = 743) Tj\nEMC\nET\n"
+            .to_vec(),
+    );
+    let part = b.add_elem(
+        Elem::new(8, "Span", 7)
+            .page(4)
+            .actual_text("x squared plus three equals seven")
+            .k(K::Mcid(0, 0)),
+    );
+    b.register_mcid(0, 0, part);
+    b.build()
+}
+
+#[test]
+fn actualtext_spoken_form_that_drops_digits_keeps_the_digits() {
+    let pdf = fixture_spoken_formula();
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(
+        text.contains("743"),
+        "the digits the glyphs show must survive, got {text:?}"
+    );
+}
+
+// =============================================================
+// A replacement that holds a mark fewer times than the glyphs keeps the glyphs.
+// =============================================================
+//
+// The gate counts marks, not kinds: "7 7 7" replaced by "7 seven" holds one digit
+// where the glyphs show three. A hyphen inside a word counts too. ~keep
+
+fn fixture_with_replacement(glyphs: &str, replacement: &str) -> Vec<u8> {
+    let mut b = PdfBuilder::new();
+    b.add_page_content(
+        format!("BT\n/F1 12 Tf\n50 700 Td\n/Span << /MCID 0 >> BDC\n({glyphs}) Tj\nEMC\nET\n").into_bytes(),
+    );
+    let part = b.add_elem(
+        Elem::new(8, "Span", 7)
+            .page(4)
+            .actual_text(replacement)
+            .k(K::Mcid(0, 0)),
+    );
+    b.register_mcid(0, 0, part);
+    b.build()
+}
+
+#[test]
+fn actualtext_holding_a_repeated_digit_fewer_times_keeps_the_glyphs() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("7 7 7", "7 seven")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert_eq!(
+        text.matches('7').count(),
+        3,
+        "all three digits must survive, got {text:?}"
+    );
+}
+
+#[test]
+fn actualtext_dropping_a_hyphen_inside_a_word_keeps_the_glyphs() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("re-enter", "reenter")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(
+        text.contains("re-enter"),
+        "the hyphen inside the word must survive, got {text:?}"
+    );
+}
+
+#[test]
+fn actualtext_that_covers_the_glyphs_still_replaces_them() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("7 7", "7 7 and more")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(
+        text.contains("and more"),
+        "a covering replacement must still apply, got {text:?}"
+    );
+}
+
+#[test]
+fn actualtext_with_a_unicode_hyphen_counts_as_the_hyphen() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("docu-", "docu\u{2010}ment")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(text.contains("ment"), "a U+2010 hyphen covers the hyphen, got {text:?}");
+}
+
+#[test]
+fn actualtext_with_a_soft_hyphen_counts_as_the_hyphen() {
+    let doc = PdfDocument::from_bytes(fixture_with_replacement("docu-", "docu\u{ad}ment")).expect("open");
+    let text = doc.extract_text(0).expect("extract_text");
+    assert!(text.contains("ment"), "a soft hyphen covers the hyphen, got {text:?}");
+}

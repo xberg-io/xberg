@@ -87,14 +87,24 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token<'_>> {
     let bytes = input.as_bytes();
     let mut cursor = 0;
     let mut text_start = 0;
+    // The next `>` at or after the cursor, kept between `<`s so a run of them with no tag
+    // among them costs one search, not one per `<`.
+    let mut next_close: Option<usize> = None;
 
     while cursor < bytes.len() {
         if bytes[cursor] != b'<' {
             cursor += 1;
             continue;
         }
-        let Some(offset) = input[cursor..].find('>') else { break };
-        let end = cursor + offset;
+        let end = match next_close {
+            Some(end) if end >= cursor => end,
+            _ => {
+                let Some(offset) = input[cursor..].find('>') else { break };
+                let end = cursor + offset;
+                next_close = Some(end);
+                end
+            }
+        };
         let raw = &input[cursor + 1..end];
         let name = raw.strip_prefix('/').unwrap_or(raw);
 
@@ -203,11 +213,28 @@ fn find_caption(tokens: &[Token<'_>]) -> Option<(usize, usize)> {
     Some((start, end))
 }
 
+/// Merge copies any table may make whatever its own size, so a short table with a long
+/// spanned title is never cut, while a hostile stream still copies at most this much.
+const MERGE_COPY_FLOOR_BYTES: usize = 1 << 20;
+
 /// Expand an OTSL cell stream into the flat grid `Table` stores.
 ///
 /// Merge tokens repeat the content they continue, since the flat grid cannot
-/// record a span. Rows are padded so the grid stays rectangular.
+/// record a span, until the copies pass the byte length of the token stream or
+/// `MERGE_COPY_FLOOR_BYTES`, whichever is larger; past that a merge gives an
+/// empty cell, as a span shown once would. Rows are
+/// padded so the grid stays rectangular; a stream too ragged to pad within one
+/// cell per byte of its tokens gives no grid. Either way the grid stays linear
+/// in its input, however long a merged cell or wide a row.
 fn parse_otsl_cells(tokens: &[Token<'_>]) -> Vec<Vec<String>> {
+    let stream_bytes: usize = tokens
+        .iter()
+        .map(|token| match token {
+            Token::Open(text) | Token::Close(text) | Token::Text(text) => text.len(),
+        })
+        .sum();
+    let copy_budget = stream_bytes.max(MERGE_COPY_FLOOR_BYTES);
+    let mut copied = 0;
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut row: Vec<String> = Vec::new();
 
@@ -223,19 +250,20 @@ fn parse_otsl_cells(tokens: &[Token<'_>]) -> Vec<Vec<String>> {
                     Some(Token::Text(text)) => text.trim().to_string(),
                     _ => String::new(),
                 };
-                let value = match name {
-                    "lcel" => row.last().cloned().unwrap_or_default(),
-                    "ucel" => rows
-                        .last()
-                        .and_then(|previous| previous.get(row.len()))
-                        .cloned()
-                        .unwrap_or_default(),
-                    "xcel" => row
-                        .last()
-                        .cloned()
-                        .or_else(|| rows.last().and_then(|previous| previous.get(row.len())).cloned())
-                        .unwrap_or_default(),
-                    _ => content,
+                let above = || rows.last().and_then(|previous| previous.get(row.len()));
+                let merged = match name {
+                    "lcel" => Some(row.last()),
+                    "ucel" => Some(above()),
+                    "xcel" => Some(row.last().or_else(above)),
+                    _ => None,
+                };
+                let value = match merged {
+                    None => content,
+                    Some(Some(text)) if copied + text.len() <= copy_budget => {
+                        copied += text.len();
+                        text.clone()
+                    }
+                    Some(_) => String::new(),
                 };
                 row.push(value);
                 index += 1;
@@ -251,10 +279,21 @@ fn parse_otsl_cells(tokens: &[Token<'_>]) -> Vec<Vec<String>> {
     }
 
     let width = rows.iter().map(|row| row.len()).max().unwrap_or(0);
+    if rows.len().saturating_mul(width) > stream_bytes {
+        return Vec::new();
+    }
     for row in &mut rows {
         row.resize(width, String::new());
     }
     rows
+}
+
+/// The cell grid of a bare OTSL table, as a VLM's table answer gives it, or `None` when
+/// `input` does not open with an OTSL cell token, as a Markdown answer naming one does not.
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+pub(crate) fn otsl_table_cells(input: &str) -> Option<Vec<Vec<String>>> {
+    let tokens = tokenize(input.trim_start());
+    matches!(tokens.first(), Some(Token::Open(name)) if OTSL_CELLS.contains(name)).then(|| parse_otsl_cells(&tokens))
 }
 
 /// Parse a DocTags stream into an `InternalDocument`.
@@ -537,6 +576,55 @@ mod tests {
         let table = &doc.tables[0];
         assert_eq!(table.cells[1].len(), 2);
         assert_eq!(table.cells[1][1], "");
+    }
+
+    #[test]
+    fn test_tokenize_a_long_run_of_open_brackets_is_linear() {
+        let input = format!("{}>", "<".repeat(1_000_000));
+        let started = std::time::Instant::now();
+        let tokens = tokenize(&input);
+        assert_eq!(tokens, vec![Token::Text(&input)]);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn test_parse_otsl_drops_a_grid_too_ragged_to_pad() {
+        let wide_row = "<ecel>".repeat(1000);
+        let narrow_rows = "<nl><ecel>".repeat(1000);
+        let doc = parse_doctags(&format!("<doctag><otsl>{wide_row}{narrow_rows}<nl></otsl>\n</doctag>"));
+        assert!(doc.tables.is_empty(), "{:?}", doc.tables.first().map(|t| t.cells.len()));
+    }
+
+    #[test]
+    fn test_parse_otsl_stops_merge_copies_at_the_copy_budget() {
+        let long = "x".repeat(10_000);
+        let merges = "<lcel>".repeat(1000);
+        let input = format!("<doctag><otsl><fcel>{long}{merges}<nl></otsl>\n</doctag>");
+        let doc = parse_doctags(&input);
+        let row = &doc.tables[0].cells[0];
+        let copied: usize = row.iter().map(String::len).sum();
+        assert!(
+            copied <= MERGE_COPY_FLOOR_BYTES + input.len(),
+            "{copied} bytes of cells from {} of input",
+            input.len()
+        );
+        assert_eq!(row.len(), 1001);
+        assert_eq!(row[1], long);
+        assert_eq!(row[1000], "");
+    }
+
+    #[test]
+    fn test_parse_otsl_copies_a_long_spanned_title_in_a_short_table() {
+        let title = "Quarterly results by region";
+        let doc = parse_doctags(&format!(
+            "<doctag><otsl><ched>{title}<lcel><lcel><lcel><lcel><lcel><nl>\
+             <fcel>a<fcel>b<fcel>c<fcel>d<fcel>e<fcel>f<nl></otsl>\n</doctag>"
+        ));
+        assert_eq!(doc.tables[0].cells[0], vec![title; 6]);
     }
 
     #[test]

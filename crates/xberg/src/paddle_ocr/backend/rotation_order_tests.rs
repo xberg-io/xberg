@@ -39,19 +39,13 @@ fn corrected_pixels(detected: u32) -> (RotationOutcome, image::RgbImage) {
         270 => image::imageops::rotate270(&upright),
         _ => upright.clone(),
     };
-    let outcome = rotate_for_detected_orientation(
-        &raw,
+    let (outcome, decoded) = rotate_for_detected_orientation(
+        raw,
         crate::doc_orientation::OrientationResult {
             degrees: detected,
             confidence: 0.9,
         },
-    )
-    .unwrap();
-    let decoded = outcome
-        .rotated_bytes
-        .as_deref()
-        .map(|bytes| image::load_from_memory(bytes).unwrap().to_rgb8())
-        .unwrap_or(raw);
+    );
     assert_eq!(decoded, upright, "actual corrected pixels must be upright");
     (outcome, decoded)
 }
@@ -108,16 +102,15 @@ fn upright_rotate0_source_labels_keep_display_order() {
 fn low_confidence_and_unsupported_angles_leave_the_raw_raster_and_page_hint() {
     let raw = source_pixels();
     for (detected, confidence) in [(90, 0.1), (180, 0.1), (270, 0.1), (45, 0.9)] {
-        let outcome = rotate_for_detected_orientation(
-            &raw,
+        let (outcome, page) = rotate_for_detected_orientation(
+            raw.clone(),
             crate::doc_orientation::OrientationResult {
                 degrees: detected,
                 confidence,
             },
-        )
-        .unwrap();
+        );
         assert!(!outcome.auto_rotated());
-        assert!(outcome.rotated_bytes.is_none());
+        assert_eq!(page, raw);
         assert_eq!((outcome.processed_width, outcome.processed_height), raw.dimensions());
         let detected = outcome.auto_rotated().then_some(outcome.orientation.unwrap().degrees);
         for page in [0, 90, 180, 270] {

@@ -670,15 +670,42 @@ impl PdfDocument {
     /// person would see when viewing the content*"; per §14.8.2.4 NOTE 2
     /// (pdf.md:37380) a conforming reader *may choose* whether to use it. We
     /// decline a replacement that is **destructive**: it would suppress glyphs
-    /// carrying alphanumeric (letter/digit, any script) content while itself
-    /// carrying none — e.g. a producer tagging whole words with `" "` or `"-"`.
-    /// Such a value is not "equivalent to what a person would see", so we keep
-    /// the rendered glyphs (extracted via ToUnicode, §14.8.2.4) instead.
-    /// Legitimate ActualText — the spec's hyphenation EXAMPLE `(c)`→`k-`,
-    /// ligature/soft-hyphen substitution (NOTE 3), any real-character
-    /// replacement — is alphanumeric and passes.
+    /// carrying more alphanumeric (letter/digit, any script) content than it
+    /// carries itself — e.g. a producer tagging whole words with `" "` or `"-"`,
+    /// or a caption's `/ActualText` set on a marked-content sequence that also
+    /// draws the table beneath it. Such a value is not "equivalent to what a
+    /// person would see", so we keep the rendered glyphs (extracted via
+    /// ToUnicode, §14.8.2.4) instead. Legitimate ActualText — the spec's
+    /// hyphenation EXAMPLE `(c)`→`k-`, ligature/soft-hyphen substitution
+    /// (NOTE 3), any real-character replacement of equal or greater length —
+    /// carries as many letters and digits as the glyphs and passes.
+    ///
+    /// One rule decides: the replacement must cover what the glyphs show. The
+    /// glyphs and the replacement reduce to a multiset of marks: each letter
+    /// counts as one letter (a replacement may spell it differently), each
+    /// digit counts as itself, each hyphen counts as a hyphen (the line-wrap
+    /// join reads it). The replacement is destructive when any mark occurs
+    /// fewer times in it than in the glyphs. A spoken form of a formula
+    /// ("x squared plus one") drops the digits the glyphs show and is declined.
     fn actual_text_is_destructive(replacement: &str, covered_glyphs: &str) -> bool {
-        covered_glyphs.chars().any(char::is_alphanumeric) && !replacement.chars().any(char::is_alphanumeric)
+        use std::collections::HashMap;
+        fn marks(text: &str) -> HashMap<char, usize> {
+            let mut counts = HashMap::new();
+            for c in text.chars() {
+                let mark = match c {
+                    '-' | '\u{ad}' | '\u{2010}' => '-',
+                    c if c.is_alphabetic() => 'a',
+                    c if c.is_alphanumeric() => c,
+                    _ => continue,
+                };
+                *counts.entry(mark).or_insert(0) += 1;
+            }
+            counts
+        }
+        let kept = marks(replacement);
+        marks(covered_glyphs)
+            .into_iter()
+            .any(|(mark, shown)| kept.get(&mark).copied().unwrap_or(0) < shown)
     }
 
     fn actualtext_actions_for_page<F: Fn(&crate::structure::McidScope, u32) -> bool>(

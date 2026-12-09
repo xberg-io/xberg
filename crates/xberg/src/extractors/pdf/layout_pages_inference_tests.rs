@@ -98,6 +98,7 @@ fn infer_with_capture(bytes: &[u8], pages: Vec<u32>, page_limit: Option<usize>) 
             },
             Some(&LayoutPageSelection::new(pages)),
             page_limit,
+            None,
         )
         .expect("real selected-page layout inference must succeed")
     });

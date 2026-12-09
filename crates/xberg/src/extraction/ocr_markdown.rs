@@ -297,12 +297,73 @@ fn lifted_tag(html: &str) -> Option<LiftedTag> {
     })
 }
 
-/// `<br>`, `<br/>`, `<br />` and any other run of whitespace before the optional slash.
-fn is_break_tag(tag: &str) -> bool {
-    tag.strip_prefix("<br")
-        .and_then(|rest| rest.strip_suffix('>'))
+/// `<br>`, `<br/>`, `<br />` and any other run of whitespace before the optional slash, in any case.
+pub(crate) fn is_break_tag(tag: &str) -> bool {
+    tag.get(..3)
+        .filter(|open| open.eq_ignore_ascii_case("<br"))
+        .and_then(|_| tag[3..].strip_suffix('>'))
         .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
         .is_some_and(|rest| rest.chars().all(char::is_whitespace))
+}
+
+/// Parse every GFM table in an OCR model's Markdown answer into structured [`crate::types::Table`] entries
+/// (issue #179), for the VLM and Candle OCR paths alike.
+pub(crate) fn extract_gfm_tables(text: &str) -> Vec<crate::types::Table> {
+    use pulldown_cmark::{Options, Parser};
+
+    let mut tables = Vec::new();
+    let mut in_table = false;
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut current_row: Vec<String> = Vec::new();
+    let mut current_cell = String::new();
+    let mut in_cell = false;
+
+    for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::Table(_)) => {
+                in_table = true;
+                rows.clear();
+            }
+            Event::End(TagEnd::Table) if in_table => {
+                in_table = false;
+                if !rows.is_empty() {
+                    let cells = std::mem::take(&mut rows);
+                    let markdown = crate::rendering::common::render_table_markdown(&cells);
+                    tables.push(crate::types::Table {
+                        cells,
+                        markdown,
+                        page_number: 1,
+                        ..Default::default()
+                    });
+                }
+            }
+            Event::Start(Tag::TableHead | Tag::TableRow) if in_table => {
+                current_row.clear();
+            }
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) if in_table && !current_row.is_empty() => {
+                rows.push(std::mem::take(&mut current_row));
+            }
+            Event::Start(Tag::TableCell) if in_table => {
+                in_cell = true;
+                current_cell.clear();
+            }
+            Event::End(TagEnd::TableCell) if in_table => {
+                in_cell = false;
+                current_row.push(current_cell.trim().to_string());
+                current_cell.clear();
+            }
+            Event::Text(cell_text) | Event::Code(cell_text) if in_table && in_cell => {
+                current_cell.push_str(&cell_text);
+            }
+            // A VLM breaks a cell's lines with `<br>`; dropped like other tags, it would join two words.
+            Event::InlineHtml(html) if in_table && in_cell && is_break_tag(&html) => {
+                current_cell.push(' ');
+            }
+            _ => {}
+        }
+    }
+
+    tables
 }
 
 fn is_inline_tag(tag: &Tag<'_>) -> bool {

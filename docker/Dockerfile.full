@@ -1,6 +1,6 @@
 # =============================================================================
 # =============================================================================
-FROM rust:1.100.0-trixie@sha256:e19840879045c951c905d0eaa9887f3439c62000e429963371b376bac8d38c31 AS builder
+FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS builder
 
 ARG CARGO_BUILD_JOBS=1
 
@@ -228,10 +228,13 @@ RUN set -eu; \
 # pattern already used for PDFIUM_VERSION above. ~keep
 ARG XBERG_BUILD_ID
 
-# xberg-cli subscriber defaults in logging.rs, so they won't emit DEBUG
+# xberg-cli subscriber defaults in logging.rs, so they won't emit DEBUG.
+# MALLOC_ARENA_MAX: glibc otherwise creates up to 8 arenas per core and rarely returns freed memory,
+# so RSS ratchets to the highest concurrent peak. ~keep
 ENV XBERG_CACHE_DIR=/app/.xberg \
     HF_HOME=/app/.xberg/huggingface \
     RUST_LOG=info \
+    MALLOC_ARENA_MAX=2 \
     LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/lib \
     PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib \
     XBERG_BUILD_ID=${XBERG_BUILD_ID}

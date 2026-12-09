@@ -193,3 +193,105 @@ fn overlap_ratio_is_intersection_over_smaller_area() {
         0.0
     );
 }
+
+/// A recognized formula gets back, as a `\tag`, the equation number the text it replaces ends
+/// with, and never a second one.
+#[test]
+fn a_dropped_equation_number_comes_back_once() {
+    let keep = |latex: &str, replaced: &str| super::keep_equation_number(latex.to_string(), replaced);
+    assert_eq!(keep(r"\phi(x),", "\u{3c6}(x), (10)"), r"\phi(x), \tag{10}");
+    assert_eq!(keep("a=b", "a = b (4.12)"), r"a=b \tag{4.12}");
+    assert_eq!(keep("a=b", "a = b (2a)"), r"a=b \tag{2a}");
+    for numbered in [
+        r"a=b \tag{3}",
+        r"a=b \eqno(3)",
+        r"a=b\quad(3)",
+        r"a=b,\quad(3)\quad.",
+        r"a=b\qquad(3\mathrm{a})",
+        r"a=b\mathrm{~(3)}",
+        r"a=b_{(3)}",
+        r"a=b\quad(4)\quad",
+        r"a=b\quad\left(3\right)",
+    ] {
+        assert_eq!(keep(numbered, "a = b (3)"), numbered);
+    }
+    for (latex, replaced) in [
+        ("a=b", "a = b"),
+        ("a=b", "(3) a = b"),
+        ("a=b", "a = b (3) 2"),
+        ("a=b", "a = b (x+1)"),
+        ("f^{(1)}=0", "f = 0 (1)"),
+    ] {
+        assert_eq!(keep(latex, replaced), latex);
+    }
+}
+
+fn latex_without_number(_crop: &image::RgbImage) -> Option<String> {
+    Some("a=b".to_string())
+}
+
+/// Clears the stub recognizer however the test ends.
+struct StubRecognizer;
+
+impl Drop for StubRecognizer {
+    fn drop(&mut self) {
+        *crate::formula_recognition::STUB_RECOGNIZER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// A LaTeX-OCR answer gets the number back too, in the element and in the side channel alike.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let _stub = StubRecognizer;
+    *crate::formula_recognition::STUB_RECOGNIZER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(latex_without_number);
+    let bbox = pt_box(100.0, 652.0, 300.0, 692.0);
+    let mut doc = InternalDocument::default();
+    let mut element = InternalElement::text(ElementKind::Formula, "a = b (7)", 0).with_page(1);
+    element.bbox = Some(bbox);
+    doc.elements.push(element);
+    let mut formulas = vec![crate::types::Formula {
+        latex: "a = b (7)".to_string(),
+        bbox: Some(bbox),
+        page: Some(1),
+    }];
+    let layout = crate::core::config::LayoutDetectionConfig {
+        formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+        ..Default::default()
+    };
+    let context = super::FormulaContext {
+        layout: &layout,
+        vlm: None,
+        content: &[],
+    };
+    let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
+    super::recognize_pdf_formula_regions(
+        Some(&mut doc),
+        &mut formulas,
+        &[image::RgbImage::new(612, 792)],
+        &[detection],
+        &context,
+    )
+    .await;
+
+    assert_eq!(doc.elements[0].text, r"a=b \tag{7}");
+    assert_eq!(formulas[0].latex, r"a=b \tag{7}");
+}
+
+/// The tag reaches Markdown inside the display math, where KaTeX and MathJax set it as the number.
+#[test]
+fn a_tagged_formula_keeps_its_tag_in_display_math() {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut doc = InternalDocument::default();
+    doc.elements
+        .push(InternalElement::text(ElementKind::Formula, r"a=b \tag{7}", 0));
+    let markdown = crate::rendering::render_markdown(&doc);
+    assert!(markdown.contains("$$\na=b \\tag{7}\n$$"), "{markdown}");
+}
