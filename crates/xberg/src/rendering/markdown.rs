@@ -136,6 +136,7 @@ pub(crate) fn render_markdown_observed(
     if !doc.escape_markdown {
         keep_text_script_markers_unescaped(root, &arena);
         keep_prose_punctuation_unescaped(root, &arena);
+        write_underscores_literally(root);
     }
     keep_emphasis_asterisks(root, &arena);
 
@@ -257,6 +258,35 @@ fn keep_text_script_markers_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Aren
         }
         node.detach();
     }
+}
+
+/// ~keep With escaping off the caller has given up CommonMark round-tripping, so an underscore written as `&#95;` to keep
+/// it from opening emphasis or a thematic break is written as `_`, like the other prose escapes this mode drops. Only
+/// that `Raw` node changes: a `&#95;` in the source is Text, which this mode writes as `&#95;` too, so a pass over the
+/// finished string could not tell them apart. Math keeps its references, and so does a run of underscores after a
+/// backslash: comrak doubles that backslash, and `unescape_markdown_output` would read its second half and a bare `_`
+/// as `\_`. The whole run keeps them, since a bare `_` after the entity's `;` could open emphasis.
+fn write_underscores_literally<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants() {
+        if is_underscore_reference(node) && !run_follows_backslash(node) {
+            node.data.borrow_mut().value = NodeValue::Raw("_".to_string());
+        }
+    }
+}
+
+fn is_underscore_reference(node: &AstNode<'_>) -> bool {
+    matches!(&node.data.borrow().value, NodeValue::Raw(raw) if raw == "&#95;")
+}
+
+/// Whether the run of `&#95;` nodes holding `node` follows Text that ends in a backslash. A kept reference is still
+/// `&#95;`, so the walk carries the decision of the run's first node to the rest.
+fn run_follows_backslash(node: &AstNode<'_>) -> bool {
+    let mut previous = node.previous_sibling();
+    while let Some(sibling) = previous.filter(|sibling| is_underscore_reference(sibling)) {
+        previous = sibling.previous_sibling();
+    }
+    previous
+        .is_some_and(|previous| matches!(&previous.data.borrow().value, NodeValue::Text(text) if text.ends_with('\\')))
 }
 
 /// ~keep #3802: with `escape_markdown = false`, a `<`, `>`, `!`, `` ` `` or `\` of Text is written as a raw node where
@@ -792,6 +822,39 @@ mod tests {
             "expected clean, unescaped dash: {rendered}"
         );
         assert!(!rendered.contains("\\- clause"), "escape must be stripped: {rendered}");
+    }
+
+    /// With escaping off, an underscore that could open emphasis or a thematic break is `_` in prose and table cells
+    /// alike; by default it stays `&#95;`. In both modes a `&#95;` in the source stays one, and math keeps its references.
+    #[test]
+    fn escape_markdown_false_writes_underscores_literally() {
+        use crate::types::document_structure::{AnnotationKind, TextAnnotation};
+        let math = "$x^{2}_{3}$";
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_paragraph("uau2--_a,2=P2--P_ and _x_", vec![], None, None);
+        builder.push_paragraph("1) ___", vec![], None, None);
+        builder.push_paragraph("source &#95; stays", vec![], None, None);
+        let span = TextAnnotation {
+            start: 0,
+            end: math.len() as u32,
+            kind: AnnotationKind::math(false),
+        };
+        builder.push_paragraph(math, vec![span], None, None);
+        builder.push_table_from_cells(&[vec!["Value".into()], vec!["_x_".into()]], None, None);
+        let mut doc = builder.build();
+        for (escape_markdown, expected) in [
+            (
+                false,
+                "uau2--_a,2=P2--P_ and _x_\n\n1) ___\n\nsource &#95; stays\n\n$x^{2}&#95;{3}$\n\n| Value |\n| --- |\n| _x_ |\n",
+            ),
+            (
+                true,
+                "uau2--&#95;a,2=P2--P_ and &#95;x_\n\n1\\) &#95;&#95;&#95;\n\nsource &\\#95; stays\n\n$x^{2}&#95;{3}$\n\n| Value |\n| --- |\n| &#95;x_ |\n",
+            ),
+        ] {
+            doc.escape_markdown = escape_markdown;
+            assert_eq!(render_markdown(&doc), expected, "escape_markdown={escape_markdown}");
+        }
     }
 
     /// Issue #3802: `escape_markdown = false` also strips the escapes of `<`, `>`, `!`,

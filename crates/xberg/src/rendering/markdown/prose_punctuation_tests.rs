@@ -73,6 +73,9 @@ fn prose_punctuation_reads_back_as_written() {
         "\\",
         "\\é and \\한",
         "a\\*b\\_c",
+        // A run of underscores after a backslash keeps every reference, so none of it opens emphasis.
+        "end\\__bold__ now",
+        "end\\___bold___ now",
         "x <= 5 and y >= 3",
         "1 << 2",
         // Review round 2 of #3805.
