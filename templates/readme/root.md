@@ -29,7 +29,12 @@ The fastest, most precise open-source document and PDF-to-Markdown engine — [s
 
 ## Sponsors
 
-Xberg is MIT-licensed and maintained in the open. Sponsors fund the maintenance, benchmarks, and releases behind Xberg and the [rest of the ecosystem](#part-of-xbergio); Gold sponsors also appear on [docs.xberg.io](https://docs.xberg.io). [Become a sponsor](https://github.com/sponsors/xberg-io).
+Xberg is MIT licensed and maintained in the open. Sponsorship funds its maintenance, benchmarks and releases.
+
+- **Xberg sponsor** ($250/month): your logo and link here and on the [Xberg docs](https://docs.xberg.io).
+- **Org sponsor** ($500/month): your logo and link in every xberg-io library and docs site, plus a release-notes mention.
+
+[Become a sponsor](https://github.com/sponsors/xberg-io).
 
 ---
 

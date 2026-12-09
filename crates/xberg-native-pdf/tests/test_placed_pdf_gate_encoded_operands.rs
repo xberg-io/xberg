@@ -58,6 +58,27 @@ fn placed_duplicate_identity_h() -> Vec<u8> {
     build(&content, "/Font << /F1 5 0 R /F2 7 0 R >>", Some(7))
 }
 
+/// The Identity-H copy, but in a right column beside the body rather than over
+/// it, so only the region's verdict can keep it out of the char view.
+fn placed_copy_beside_identity_h() -> Vec<u8> {
+    let outside: String = (0..40)
+        .map(|i| format!("1 0 0 1 60 {} Tm (Duplicated body line {i}) Tj\n", 700 - i * 4))
+        .collect();
+    let mut placed = String::new();
+    for i in 0..40 {
+        placed.push_str(&format!("1 0 0 1 340 {} Tm <", 700 - i * 4));
+        for byte in format!("Duplicated body line {i}").bytes() {
+            placed.push_str(&format!("{:04X}", 0x0100 + u16::from(byte)));
+        }
+        placed.push_str("> Tj\n");
+    }
+    let content = format!(
+        "BT /F1 9 Tf\n{outside}ET\n\
+         /PlacedPDF BMC\nBT /F2 9 Tf\n{placed}ET\nEMC\n"
+    );
+    build(&content, "/Font << /F1 5 0 R /F2 7 0 R >>", Some(7))
+}
+
 /// Assemble the page. `type0`, when set, emits a Type 0 Identity-H font at
 /// that object number.
 fn build(content: &str, resources: &str, type0: Option<usize>) -> Vec<u8> {
@@ -182,4 +203,17 @@ fn test_page_body_survives_the_gate() {
             "the page body was lost entirely:\n{text}"
         );
     }
+}
+
+/// The char view judges the page's placed group in a separate verdict run, which
+/// must open that group as the char run did: with no verdict for the group, the
+/// encoded copy beside the body stays in the chars (#3945).
+#[test]
+fn test_char_view_drops_an_encoded_copy_beside_the_body() {
+    let doc = PdfDocument::from_bytes(placed_copy_beside_identity_h()).expect("parse");
+    let chars = doc.extract_chars(0).expect("extract chars");
+    let body = chars.iter().filter(|c| c.bbox.x < 300.0).count();
+    let copy = chars.iter().filter(|c| c.bbox.x >= 300.0).count();
+    assert!(body > 0, "the body column was lost from the char view");
+    assert_eq!(copy, 0, "the encoded copy kept {copy} chars in the char view");
 }

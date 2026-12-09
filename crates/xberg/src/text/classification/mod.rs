@@ -13,7 +13,10 @@ pub mod chunk_classifier;
 pub mod page_classifier;
 
 pub use chunk_classifier::{classify_chunks, classify_chunks_owned};
-pub use page_classifier::{classify_pages, classify_text};
+pub use page_classifier::{
+    PreparedTextClassification, classify_pages, classify_text, prepare_text_classification,
+    prepare_text_classification_with_abstention,
+};
 
 /// Classify a single document (as multiple pages or a single text block).
 ///
