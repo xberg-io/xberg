@@ -98,7 +98,7 @@ pub(crate) fn is_heif_container(bytes: &[u8]) -> bool {
 ))]
 pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Result<Vec<u8>> {
     use image::ImageEncoder;
-    use image::codecs::png::PngEncoder;
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 
     validate_heif_encoded_input_budget(bytes, limits)?;
     let (width, height) = heifer_image_size(bytes)?;
@@ -118,7 +118,8 @@ pub(crate) fn decode_heic_to_png(bytes: &[u8], limits: &SecurityLimits) -> Resul
     png_bytes
         .try_reserve_exact(packed_bytes)
         .map_err(|error| XbergError::parsing(format!("Failed to reserve HEIF PNG output buffer: {error}")))?;
-    PngEncoder::new(&mut png_bytes)
+    // The PNG is a transient buffer decoded downstream, so compression ratio does not matter.
+    PngEncoder::new_with_quality(&mut png_bytes, CompressionType::Fast, FilterType::NoFilter)
         .write_image(&packed, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|e| XbergError::parsing(format!("Failed to re-encode HEIF as PNG: {e}")))?;
     Ok(png_bytes)
@@ -172,6 +173,25 @@ mod tests {
             .expect("guess format on decoded PNG");
         let (w, h) = reader.into_dimensions().expect("PNG dimensions");
         assert!(w > 0 && h > 0);
+    }
+
+    #[cfg(feature = "heic")]
+    #[test]
+    fn decode_heic_to_png_pixels_match_heifer_rgba() {
+        let Some(heic) = crate::utils::read_test_fixture("images/test.heic") else {
+            return;
+        };
+        let limits = SecurityLimits::default();
+        let png = decode_heic_to_png(&heic, &limits).expect("decode_heic_to_png");
+        let expected = heifer::decode_srgb_rgba8(&heic, &heifer_options(&limits)).expect("heifer decode");
+        let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .expect("decode PNG")
+            .into_rgba8();
+        assert_eq!(decoded.dimensions(), (expected.width, expected.height));
+        assert!(
+            decoded.as_raw() == &expected.data,
+            "PNG pixels differ from the HEIF decode"
+        );
     }
 
     #[cfg(feature = "heic")]
