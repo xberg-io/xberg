@@ -847,7 +847,9 @@ pub(crate) async fn extract_handler(
     enforce_and_apply_api_uri_policy(&request.inputs, &mut final_config, api_allows_local_uri_inputs())?;
     apply_multipart_config_fields(&mut final_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &final_config)?;
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut final_config);
     let results = extract_unified_inputs(inputs, final_config).await?;
+    cancel_on_drop.disarm();
 
     if !request.include_image_data {
         let value = super::response::serialize_results(results, false).map_err(|e| {
@@ -1582,9 +1584,20 @@ impl Drop for JobAbortGuard {
 pub(crate) async fn job_status_handler(
     State(state): State<ApiState>,
     axum::extract::Path(job_id): axum::extract::Path<String>,
-) -> Result<axum::Json<JobStatusResponse>, ApiError> {
+) -> Result<axum::response::Response, ApiError> {
     match state.job_store.get(&job_id) {
-        Some(status) => Ok(axum::Json(status)),
+        Some(snapshot) => {
+            let body = snapshot.to_json().map_err(|e| ApiError {
+                status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                body: super::types::ErrorResponse {
+                    error_type: "SerializationError".to_string(),
+                    message: format!("failed to serialize job status: {e}"),
+                    traceback: None,
+                    status_code: axum::http::StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                },
+            })?;
+            Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], body).into_response())
+        }
         None => Err(ApiError {
             status: axum::http::StatusCode::NOT_FOUND,
             body: super::types::ErrorResponse {
@@ -3378,7 +3391,7 @@ mod tests {
         drop(running_job);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let state = job_store.get(&job_id).unwrap().state;
+            let state = job_store.get(&job_id).unwrap().state.clone();
             // The task drops its slot just after it publishes `Completed`. ~keep
             if state == JobState::Completed && slots.available_permits() == 1 {
                 break;
