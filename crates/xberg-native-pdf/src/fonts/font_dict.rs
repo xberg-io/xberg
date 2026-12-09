@@ -17,6 +17,10 @@ use skrifa::{FontRef, GlyphId, MetadataProvider};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Cap on the entries of a font's per-code Unicode memo. A code past the cap decodes uncached,
+/// so a font fed adversarial CIDs cannot grow the memo without bound.
+const MAX_UNICODE_MEMO_ENTRIES: usize = 65_536;
+
 /// Expanded `cfirst clast` entries a single font's /W or /W2 may spend. ~keep
 const MAX_CID_RANGE_INSERTS: usize = 1_000_000;
 
