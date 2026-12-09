@@ -203,9 +203,50 @@ fn the_route_keeps_the_script_rule_on_a_margin_only_page_that_either_check_flags
             whole_doc_failure: false,
         };
         let mut native_script = vec![1, 2, 3];
-        union_flagged_pages(&mut route, &mut decision, &mut native_script);
+        union_flagged_pages(&mut route, &mut decision, &mut native_script, "", &Default::default());
         (route.outlined_ocr_pages.band_kept.clone(), native_script)
     });
     assert_eq!(band_kept, vec![3], "pages 1 and 2 are flagged and keep the script rule");
     assert_eq!(native_script, vec![1, 2]);
+}
+
+/// A margin-only page in a native script that the OCR gate fails for more than its size keeps the script
+/// rule: fifty repeated Khmer tokens pass the script checks and fail the repetition check, and no text
+/// check flags the page. A page that fails on size alone takes the band rule.
+#[test]
+#[serial_test::serial]
+fn the_route_keeps_the_script_rule_on_a_garbled_margin_only_page_in_a_native_script() {
+    let garbled = "កា ".repeat(50);
+    let short = "សួស្តី ពិភពលោក";
+    let text = format!("{garbled}{short}");
+    let pages = [
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: garbled.len(),
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: garbled.len(),
+            byte_end: text.len(),
+            page_number: 2,
+        },
+    ];
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let (band_kept, native_script) = on_route!(&[] as &[u32], |route| {
+        route.boundaries = Some(&pages[..]);
+        route.outlined_ocr_pages.margin_only = vec![1, 2];
+        let mut decision = ocr::OcrFallbackDecision {
+            stats: Default::default(),
+            avg_non_whitespace: 0.0,
+            avg_alnum: 0.0,
+            fallback: true,
+            failing_pages: vec![1, 2],
+            whole_doc_failure: false,
+        };
+        let mut native_script = vec![1, 2];
+        union_flagged_pages(&mut route, &mut decision, &mut native_script, &text, &thresholds);
+        (route.outlined_ocr_pages.band_kept.clone(), native_script)
+    });
+    assert_eq!(band_kept, vec![2], "page 2 fails on size alone and takes the band rule");
+    assert_eq!(native_script, vec![1], "the garbled page 1 keeps the script rule");
 }

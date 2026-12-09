@@ -463,10 +463,7 @@ fn count_doc(elements: &[(u32, &str)], tables: &[(u32, &[&[&str]])]) -> Internal
 #[test]
 fn bandcount_a_line_counts_only_when_its_key_equals_the_row_key() {
     let doc = count_doc(&[(1, "Page 7"), (1, "Page 7 of 9")], &[]);
-    assert_eq!(
-        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
-        1
-    );
+    assert_eq!(rows_in(&doc, Some(1), &count_row(Some(1), "Page 7")), 1);
 }
 
 /// The page the caller names wins over the page the row was matched on; with no page named, the
@@ -476,16 +473,8 @@ fn bandcount_a_line_counts_only_when_its_key_equals_the_row_key() {
 fn bandcount_the_named_page_wins_over_the_row_page() {
     let doc = count_doc(&[(1, "Page 7"), (2, "Page 7"), (2, "Page 7")], &[]);
     let row = count_row(Some(1), "Page 7");
-    assert_eq!(
-        super::document_row_count(&doc, Some(2), &row),
-        2,
-        "the named page 2 counts"
-    );
-    assert_eq!(
-        super::document_row_count(&doc, None, &row),
-        1,
-        "the row's page 1 counts"
-    );
+    assert_eq!(rows_in(&doc, Some(2), &row), 2, "the named page 2 counts");
+    assert_eq!(rows_in(&doc, None, &row), 1, "the row's page 1 counts");
 }
 
 /// Only the elements of the page count.
@@ -493,10 +482,7 @@ fn bandcount_the_named_page_wins_over_the_row_page() {
 #[test]
 fn bandcount_only_elements_of_the_page_count() {
     let doc = count_doc(&[(1, "Page 7"), (2, "Page 7")], &[]);
-    assert_eq!(
-        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
-        1
-    );
+    assert_eq!(rows_in(&doc, Some(1), &count_row(Some(1), "Page 7")), 1);
 }
 
 /// Only the tables of the page count.
@@ -504,10 +490,7 @@ fn bandcount_only_elements_of_the_page_count() {
 #[test]
 fn bandcount_only_tables_of_the_page_count() {
     let doc = count_doc(&[], &[(1, &[&["Page 7"]]), (2, &[&["Page 7"]])]);
-    assert_eq!(
-        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
-        1
-    );
+    assert_eq!(rows_in(&doc, Some(1), &count_row(Some(1), "Page 7")), 1);
 }
 
 /// Every row of a table counts, not only the first.
@@ -515,10 +498,7 @@ fn bandcount_only_tables_of_the_page_count() {
 #[test]
 fn bandcount_a_cell_in_a_later_table_row_counts() {
     let doc = count_doc(&[], &[(1, &[&["Total"], &["Page 7"]])]);
-    assert_eq!(
-        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
-        1
-    );
+    assert_eq!(rows_in(&doc, Some(1), &count_row(Some(1), "Page 7")), 1);
 }
 
 /// A table cell that holds the row counts once.
@@ -526,8 +506,139 @@ fn bandcount_a_cell_in_a_later_table_row_counts() {
 #[test]
 fn bandcount_a_cell_counts_once() {
     let doc = count_doc(&[(1, "Page 7")], &[(1, &[&["Page 7"]])]);
-    assert_eq!(
-        super::document_row_count(&doc, Some(1), &count_row(Some(1), "Page 7")),
-        2
+    assert_eq!(rows_in(&doc, Some(1), &count_row(Some(1), "Page 7")), 2);
+}
+
+/// The page text of a native row with a literal pipe against an OCR row that lacks the pipe: the OCR
+/// row is no cell row, so the pipe is content that only the native row holds.
+#[test]
+fn bandpipe_a_literal_native_pipe_that_the_ocr_row_lacks_stays_in_the_text() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Region | Status"], &["Region Status"], kind);
+        assert_eq!(lines_equal(&text, "Region | Status"), 1, "{kind:?}: {text:?}");
+        assert_eq!(
+            lines_equal(&text, "Region Status"),
+            0,
+            "{kind:?}: the twin leaves: {text:?}"
+        );
+    }
+    let text = page_text(&["Region | Status"], &["# Region Status"], Kind::Heading);
+    assert_eq!(lines_equal(&text, "Region | Status"), 1, "{text:?}");
+    assert_eq!(lines_equal(&text, "# Region Status"), 1, "the heading stays: {text:?}");
+}
+
+/// A native row with a pipe and an OCR row that holds a pipe are one row: the OCR row is the table row
+/// that reads the native cells, or a heading that holds the pipe itself.
+#[test]
+fn bandpipe_an_ocr_row_that_holds_a_pipe_still_covers_the_native_row() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Region | Status"], &["| Region | Status |"], kind);
+        assert_eq!(lines_equal(&text, "Region | Status"), 0, "{kind:?}: {text:?}");
+        assert_eq!(lines_equal(&text, "| Region | Status |"), 1, "{kind:?}: {text:?}");
+    }
+    let text = page_text(&["Region | Status"], &["# Region | Status"], Kind::Heading);
+    assert_eq!(lines_equal(&text, "Region | Status"), 0, "{text:?}");
+    assert_eq!(lines_equal(&text, "# Region | Status"), 1, "{text:?}");
+}
+
+/// A native row without a pipe keeps its pairing with an OCR table row, as before.
+#[test]
+fn bandpipe_a_native_row_without_a_pipe_still_pairs_with_an_ocr_table_row() {
+    let text = page_text(&["Region Status"], &["| Region Status |"], Kind::Plain);
+    assert_eq!(lines_equal(&text, "Region Status"), 0, "{text:?}");
+    assert_eq!(lines_equal(&text, "| Region Status |"), 1, "{text:?}");
+}
+
+/// The OCR text holds a table row of the native row's key before the plain paragraph of that key. The
+/// paragraph is the plain row, so it is the twin that leaves, in the text and in the structured page:
+/// the table row stays beside the native row, and the table keeps its cell.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_a_table_row_before_the_paragraph_is_not_the_twin_that_leaves() {
+    let mut doc = structured_with_cell(&["Page 7"]);
+    let mut text = format!("| Page 7 |\n{BODY}\nPage 7");
+    let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    assert_eq!(first.misread_ocr_rows.len(), 1, "one OCR row pairs with the native row");
+    super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+    let in_doc = doc
+        .elements
+        .iter()
+        .filter(|element| element.text.trim() == "Page 7")
+        .count();
+    assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
+    assert_eq!(lines_equal(&text, "| Page 7 |"), 1, "the table row stays: {text:?}");
+    assert_eq!(lines_equal(&text, "Page 7"), 0, "the paragraph twin leaves: {text:?}");
+    assert_eq!(in_doc, 0, "the twin leaves the elements: {:?}", doc.elements);
+    assert_eq!(doc.tables[0].cells, vec![vec!["Page 7".to_string()]]);
+}
+
+/// The same page with the paragraph before the table row: the paragraph is the twin that leaves.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_a_paragraph_before_the_table_row_is_the_twin_that_leaves() {
+    let mut doc = structured_with_cell(&["Page 7"]);
+    let mut text = format!("Page 7\n{BODY}\n| Page 7 |");
+    let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+    assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
+    assert_eq!(lines_equal(&text, "| Page 7 |"), 1, "the table row stays: {text:?}");
+    assert_eq!(lines_equal(&text, "Page 7"), 0, "the paragraph twin leaves: {text:?}");
+    assert!(doc.elements.iter().all(|element| element.text.trim() != "Page 7"));
+    assert_eq!(doc.tables[0].cells, vec![vec!["Page 7".to_string()]]);
+}
+
+/// A page whose structured read is missing has no table to protect: every OCR row is plain, as before.
+#[test]
+fn bandtable_a_table_row_without_a_structured_page_is_a_plain_row() {
+    let text = page_text(&["Page 7."], &["| Page 7 |"], Kind::Plain);
+    assert_eq!(lines_equal(&text, "Page 7."), 1, "{text:?}");
+    assert_eq!(lines_equal(&text, "| Page 7 |"), 0, "{text:?}");
+}
+
+/// One paired copy of a row per native row: the structured page is keyed once for all of them, not
+/// once for each.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandcount_the_structured_page_is_keyed_once_for_all_paired_rows() {
+    let copies = 20;
+    let rows = vec!["Page 7"; copies];
+    let mut doc = structured(&rows, Kind::Paragraph);
+    let mut text = format!("{}\n{BODY}", rows.join("\n"));
+    let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+    let first = band_lines_to_put_first(&vec!["Page 7."; copies].join("\n"), &text, plain).expect("rows go first");
+    let lines: usize = doc.elements.iter().map(|element| element.text.lines().count()).sum();
+    super::STRUCTURED_LINES_KEYED.with(|keyed| keyed.set(0));
+    super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+    let keyed = super::STRUCTURED_LINES_KEYED.with(std::cell::Cell::get);
+    assert_eq!(lines_equal(&text, "Page 7"), 0, "every twin leaves: {text:?}");
+    assert!(keyed <= lines, "{keyed} lines keyed for {lines} lines of the page");
+}
+
+/// A native row with no marker pattern has no OCR row to read it by a pattern, so the marker pass
+/// compares nothing for it; a marked row compares each OCR row once.
+#[test]
+fn bandperf_native_rows_without_a_marker_pattern_compare_no_ocr_row() {
+    let native: Vec<String> = (0..30).map(|n| format!("Unmatched native row {n}")).collect();
+    let ocr: Vec<String> = (0..30).map(|n| format!("Other recognised row {n}")).collect();
+    super::FREE_ROW_COMPARISONS.with(|calls| calls.set(0));
+    let _ = super::layer_lines_absent_from_ocr(&native.join("\n"), &ocr.join("\n"));
+    assert_eq!(super::FREE_ROW_COMPARISONS.with(std::cell::Cell::get), 0);
+    let marked = format!(
+        "yes {}",
+        crate::extractors::pdf::unmapped_glyphs::LOST_SYMBOL_GLYPH_MARKER
     );
+    let _ = super::layer_lines_absent_from_ocr(&marked, &ocr.join("\n"));
+    assert_eq!(
+        super::FREE_ROW_COMPARISONS.with(std::cell::Cell::get),
+        ocr.len(),
+        "the control: a marked row compares every OCR row"
+    );
+}
+
+/// How many lines with the row's key the structured page holds on `page`.
+#[cfg(feature = "pdf")]
+fn rows_in(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &super::MisreadOcrRow) -> usize {
+    super::StructuredRowCounts::new(doc).count(page, row)
 }

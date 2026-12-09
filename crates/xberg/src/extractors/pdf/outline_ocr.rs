@@ -63,8 +63,10 @@ pub(super) fn candidates(
             let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
             // A page of one picture of prose whose text layer holds only margin text has no native text to
             // lose. The raster proof refuses the running header as text it has not audited, so for such a
-            // page only the picture itself is judged. ~keep
-            let scan = margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
+            // page only the picture itself is judged. An outlined page qualifies without the picture, so it
+            // does not spend the pixel budget that the raster proof shares between the pages. ~keep
+            let scan =
+                !outlined && margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
             (outlined || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
                 .then_some((page, margin_only))
         })
@@ -595,6 +597,61 @@ mod tests {
             page_number: 1,
         }];
         candidates(doc, &config, text, &boundaries)
+    }
+
+    /// `outlined` copies of the picture page, each with the three outlined rows drawn after its margin
+    /// text, then the plain picture page. Every picture holds 1,938,816 pixels, so the five pages need
+    /// more than the 8 Mi pixels that the raster proof shares between the pages of a document.
+    fn outlined_pages_then_a_scan(outlined: usize) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let scan = pdf.get_pages()[&1];
+        let content = String::from_utf8(pdf.get_page_content(scan)).unwrap();
+        let content = content
+            .replace("1 0 0 1 72 740 Tm", "72 740 Td")
+            .replace("1 0 0 1 280 40 Tm", "280 40 Td");
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(scan)).unwrap();
+        pdf.get_object_mut(stream)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap()
+            .set_plain_content(content.clone().into_bytes());
+        let page = pdf.get_object(scan).unwrap().as_dict().unwrap().clone();
+        let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+        let mut kids = Vec::new();
+        for _ in 0..outlined {
+            let drawn = format!("{content}\n{}", outlined_rows_ops());
+            let contents = pdf.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), drawn.into_bytes()));
+            let mut copy = page.clone();
+            copy.set("Contents", lopdf::Object::Reference(contents));
+            kids.push(lopdf::Object::Reference(pdf.add_object(copy)));
+        }
+        kids.push(lopdf::Object::Reference(scan));
+        let pages = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+        pages.set("Count", i64::try_from(kids.len()).unwrap());
+        pages.set("Kids", lopdf::Object::Array(kids));
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn an_outlined_page_leaves_the_raster_budget_to_a_later_scan() {
+        let doc = outlined_pages_then_a_scan(4);
+        let text = [SCAN_TEXT; 5].join("\n");
+        let boundaries: Vec<PageBoundary> = (0..5)
+            .map(|page| PageBoundary {
+                byte_start: page * (SCAN_TEXT.len() + 1),
+                byte_end: page * (SCAN_TEXT.len() + 1) + SCAN_TEXT.len(),
+                page_number: page as u32 + 1,
+            })
+            .collect();
+        let config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        let pages = candidates(&doc, &config, &text, &boundaries);
+        assert_eq!(pages.margin_only, vec![1, 2, 3, 4, 5], "{:?}", pages.sparse_body);
+        assert!(pages.sparse_body.is_empty());
     }
 
     #[test]
