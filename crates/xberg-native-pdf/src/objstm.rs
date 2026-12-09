@@ -154,14 +154,9 @@ pub(crate) const MAX_OBJECT_STREAM_DECODED_BYTES: usize = crate::document::DEFAU
 /// past 100:1. The ratio check is off here and the absolute cap above is the bound. A lower
 /// `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` still wins.
 pub(crate) fn object_stream_decode_options() -> ParserOptions {
-    let default_cap = crate::decoders::default_max_decompressed_size();
     ParserOptions {
         max_decompression_ratio: 0,
-        max_decompressed_size: if default_cap == 0 {
-            MAX_OBJECT_STREAM_DECODED_BYTES
-        } else {
-            default_cap.min(MAX_OBJECT_STREAM_DECODED_BYTES)
-        },
+        max_decompressed_size: crate::decoders::default_max_decompressed_size().min(MAX_OBJECT_STREAM_DECODED_BYTES),
         ..ParserOptions::default()
     }
 }
