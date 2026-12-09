@@ -1129,6 +1129,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VectorStroke dco_decode_box_autoadd_vector_stroke(dynamic raw);
 
   @protected
+  VlmRegionConfig dco_decode_box_autoadd_vlm_region_config(dynamic raw);
+
+  @protected
   XbergError dco_decode_box_autoadd_xberg_error(dynamic raw);
 
   @protected
@@ -2581,6 +2584,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VectorStroke? dco_decode_opt_box_autoadd_vector_stroke(dynamic raw);
 
   @protected
+  VlmRegionConfig? dco_decode_opt_box_autoadd_vlm_region_config(dynamic raw);
+
+  @protected
   YakeParams? dco_decode_opt_box_autoadd_yake_params(dynamic raw);
 
   @protected
@@ -3131,6 +3137,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VlmFallbackPolicy dco_decode_vlm_fallback_policy(dynamic raw);
+
+  @protected
+  VlmRegionConfig dco_decode_vlm_region_config(dynamic raw);
 
   @protected
   WhisperModel dco_decode_whisper_model(dynamic raw);
@@ -4243,6 +4252,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VectorStroke sse_decode_box_autoadd_vector_stroke(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  VlmRegionConfig sse_decode_box_autoadd_vlm_region_config(
     SseDeserializer deserializer,
   );
 
@@ -6083,6 +6097,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  VlmRegionConfig? sse_decode_opt_box_autoadd_vlm_region_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   YakeParams? sse_decode_opt_box_autoadd_yake_params(
     SseDeserializer deserializer,
   );
@@ -6749,6 +6768,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   VlmFallbackPolicy sse_decode_vlm_fallback_policy(
     SseDeserializer deserializer,
   );
+
+  @protected
+  VlmRegionConfig sse_decode_vlm_region_config(SseDeserializer deserializer);
 
   @protected
   WhisperModel sse_decode_whisper_model(SseDeserializer deserializer);
@@ -8278,6 +8300,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_vector_stroke(
     VectorStroke self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_vlm_region_config(
+    VlmRegionConfig self,
     SseSerializer serializer,
   );
 
@@ -10616,6 +10644,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_vlm_region_config(
+    VlmRegionConfig? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_yake_params(
     YakeParams? self,
     SseSerializer serializer,
@@ -11482,6 +11516,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_vlm_fallback_policy(
     VlmFallbackPolicy self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_vlm_region_config(
+    VlmRegionConfig self,
     SseSerializer serializer,
   );
 
