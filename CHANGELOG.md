@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** native structure assembly skips outline heading recovery when the document has no outline, borrows a paragraph's text instead of cloning it in the heading and changelog checks, and compares consecutive paragraphs' collapsed text only when their cheap shape checks already agree (#3853).
 - **pdf,cli:** appending a polygon annotation reserves its output buffer once instead of reallocating the whole PDF on the first write, and `xberg extract --format json` streams the envelope to stdout instead of building the whole string first (#3896).
 - **email,xml:** an email attachment's base64 body is decoded once instead of twice, and the XML and SVG extractor no longer allocates a name, text and trimmed-output copy per element (#3891).
 - **html:** under batch extraction the HTML extractor runs on a blocking thread instead of the async worker, so a large page no longer stalls other requests (#3862).
