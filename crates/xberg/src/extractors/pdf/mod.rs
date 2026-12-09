@@ -2073,6 +2073,13 @@ mod layout_page_selection_tests;
 
 #[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
 mod formula_region_tests;
+#[cfg(all(
+    test,
+    feature = "formula-recognition",
+    feature = "layout-detection",
+    feature = "liter-llm"
+))]
+mod formula_vlm_tests;
 
 /// A page raster the formula recognizer can crop, however the flow stores it.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
@@ -2329,11 +2336,13 @@ fn select_formula_page_inputs<'a>(
     FormulaPageInputs { page_count, pages }
 }
 
-/// What formula recognition reads beside the pages: the layout settings, and the PDF bytes the
-/// page sizes come from.
+/// What formula recognition reads beside the pages: the layout settings, the VLM `formula_model:
+/// vlm` asks, and the PDF bytes the page sizes come from.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 struct FormulaContext<'a> {
     layout: &'a crate::core::config::LayoutDetectionConfig,
+    #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
+    vlm: Option<&'a crate::core::config::LlmConfig>,
     content: &'a [u8],
 }
 
@@ -2342,7 +2351,12 @@ impl<'a> FormulaContext<'a> {
     /// `None` without `config.layout`.
     fn new(config: &'a ExtractionConfig, content: &'a [u8]) -> Option<Self> {
         let layout = config.layout.as_ref()?;
-        Some(Self { layout, content })
+        let vlm = config.ocr.as_ref().and_then(|ocr| ocr.vlm_config.as_ref());
+        Some(Self { layout, vlm, content })
+    }
+
+    fn reads_with_vlm(&self) -> bool {
+        self.layout.formula_model == Some(crate::core::config::layout::FormulaModel::Vlm)
     }
 }
 
@@ -2396,27 +2410,30 @@ async fn recognize_pdf_formula_page_inputs(
     }
     let plans = FormulaPlanner::new(ocr_doc.as_deref(), formulas.as_slice(), context, inputs.page_count).plan(inputs);
     let mut answers = recognize_formula_jobs(&plans, context).await.into_iter();
-    let mut missing_elements = Vec::new();
+    let mut splice = FormulaSplice {
+        demote_unanswered: context.reads_with_vlm(),
+        ..FormulaSplice::default()
+    };
     for plan in &plans {
-        splice_formula_page(
-            ocr_doc.as_deref_mut(),
-            formulas,
-            plan,
-            &mut answers,
-            &mut missing_elements,
-        );
+        splice_formula_page(ocr_doc.as_deref_mut(), formulas, plan, &mut answers, &mut splice);
     }
     if let Some(doc) = ocr_doc {
-        insert_missing_formula_elements(doc, missing_elements);
+        // Before the insert below, which shifts the indices `demoted` holds.
+        for index in splice.demoted {
+            doc.elements[index].kind = ElementKind::Paragraph;
+        }
+        insert_missing_formula_elements(doc, splice.missing_elements);
     }
 }
 
-/// A formula region to recognize: its index among its page's regions in reading order and its
-/// pixel crop `(x, y, w, h)`.
+/// A formula region to recognize: its index among its page's regions in reading order, its
+/// pixel crop `(x, y, w, h)`, and the text layer a VLM answer for it is checked against.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 struct FormulaJob {
     region: usize,
     rect: (u32, u32, u32, u32),
+    #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
+    text_layer: Option<String>,
 }
 
 /// A page's formula regions paired with the formula text it already carries. `elements` are the
@@ -2460,6 +2477,8 @@ struct FormulaPlanner<'d> {
     /// Page MediaBox sizes, parsed once on first need (geometric pairing or a
     /// synthesized bbox); fully positional pages never pay for the parse.
     page_sizes_pt: Option<Option<Vec<(f32, f32)>>>,
+    /// Under `formula_model: vlm`, each page's non-empty elements with their boxes, corners ordered.
+    page_texts: Vec<Vec<(crate::types::BoundingBox, &'d str)>>,
 }
 
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
@@ -2470,12 +2489,34 @@ impl<'d> FormulaPlanner<'d> {
         context: &'d FormulaContext<'d>,
         page_count: usize,
     ) -> Self {
+        let mut page_texts = vec![Vec::new(); page_count];
+        if context.reads_with_vlm()
+            && let Some(doc) = doc
+        {
+            for element in &doc.elements {
+                if let (Some(page), Some(bbox)) = (element.page, element.bbox)
+                    && let Some(slot) = page_texts.get_mut((page as usize).saturating_sub(1))
+                    && !element.text.trim().is_empty()
+                {
+                    // A native glyph run can carry an inverted box (x0 > x1 or y0 > y1), and the box
+                    // helpers read corners as written.
+                    let bbox = crate::types::BoundingBox {
+                        x0: bbox.x0.min(bbox.x1),
+                        y0: bbox.y0.min(bbox.y1),
+                        x1: bbox.x0.max(bbox.x1),
+                        y1: bbox.y0.max(bbox.y1),
+                    };
+                    slot.push((bbox, element.text.as_str()));
+                }
+            }
+        }
         Self {
             doc,
             formulas,
             context,
             page_count,
             page_sizes_pt: None,
+            page_texts,
         }
     }
 
@@ -2518,19 +2559,22 @@ impl<'d> FormulaPlanner<'d> {
             );
             return None;
         }
-        let formula_boxes: Vec<Option<crate::types::BoundingBox>> = self
-            .formulas
-            .iter()
-            .filter(|f| f.page == Some(page_number))
-            .map(|f| f.bbox)
+        let formula_slots: Vec<usize> = (0..self.formulas.len())
+            .filter(|&index| self.formulas[index].page == Some(page_number))
             .collect();
+        let formula_boxes: Vec<Option<crate::types::BoundingBox>> =
+            formula_slots.iter().map(|&index| self.formulas[index].bbox).collect();
         let element_boxes: Vec<Option<crate::types::BoundingBox>> = elements
             .iter()
             .map(|&index| self.doc.and_then(|doc| doc.elements[index].bbox))
             .collect();
         let (width, height) = input.image.page_dimensions();
         let counts_differ = formula_boxes.len() != regions.len() || element_boxes.len() != regions.len();
-        let page_size = if counts_differ || formula_boxes.iter().chain(&element_boxes).any(Option::is_some) {
+        // The VLM answer check needs the regions in points to find their text layer.
+        let page_size = if counts_differ
+            || self.context.reads_with_vlm()
+            || formula_boxes.iter().chain(&element_boxes).any(Option::is_some)
+        {
             self.page_size(input.page_index)
         } else {
             None
@@ -2551,12 +2595,22 @@ impl<'d> FormulaPlanner<'d> {
         let jobs = regions
             .iter()
             .enumerate()
-            .filter(|&(region, _)| {
-                formula_assign[region].is_some() || element_assign[region].is_some() || allow_synthesis
-            })
             .filter_map(|(region, detection)| {
+                let paired = (
+                    formula_assign[region].map(|i| formula_slots[i]),
+                    element_assign[region].map(|i| elements[i]),
+                );
+                if paired == (None, None) && !allow_synthesis {
+                    return None;
+                }
                 let rect = detection.bbox.clamp_to_image(width, height)?;
-                Some(FormulaJob { region, rect })
+                let region_pts = regions_pts.as_ref().map(|pts| &pts[region]);
+                let text_layer = self.region_text_layer(input.page_index, region_pts, paired);
+                Some(FormulaJob {
+                    region,
+                    rect,
+                    text_layer,
+                })
             })
             .collect();
         Some(FormulaPagePlan {
@@ -2568,6 +2622,38 @@ impl<'d> FormulaPlanner<'d> {
             element_assign,
             allow_synthesis,
             jobs,
+        })
+    }
+
+    /// The text layer a VLM answer for a region is checked against: every element mostly inside
+    /// the region, not only the paired one, which can hold just part of the equation when its
+    /// lines were split across paragraphs; without them, the paired formula's or element's text.
+    fn region_text_layer(
+        &self,
+        page_idx: usize,
+        region_pts: Option<&crate::types::BoundingBox>,
+        (formula, element): (Option<usize>, Option<usize>),
+    ) -> Option<String> {
+        if !self.context.reads_with_vlm() {
+            return None;
+        }
+        let inside = region_pts.and_then(|region| {
+            let parts: Vec<&str> = self
+                .page_texts
+                .get(page_idx)?
+                .iter()
+                .filter(|(bbox, _)| {
+                    let area = bbox_area(bbox);
+                    area > 0.0 && bbox_intersection_area(bbox, region) / area >= 0.5
+                })
+                .map(|(_, text)| *text)
+                .collect();
+            (!parts.is_empty()).then(|| parts.join(" "))
+        });
+        inside.or_else(|| {
+            element
+                .and_then(|index| self.doc.map(|doc| doc.elements[index].text.clone()))
+                .or_else(|| formula.map(|index| self.formulas[index].latex.clone()))
         })
     }
 }
@@ -2618,9 +2704,15 @@ fn warn_formula_counts_differ(page: u32, detections: usize, (formulas, elements)
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 type FormulaAnswer = std::result::Result<Option<String>, String>;
 
-/// The answers to every planned region, in plan order, cropped and recognized one at a time.
+/// The answers to every planned region, in plan order: one VLM batch for the document, or
+/// LaTeX-OCR one crop at a time.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 async fn recognize_formula_jobs(plans: &[FormulaPagePlan<'_>], context: &FormulaContext<'_>) -> Vec<FormulaAnswer> {
+    // Without `liter-llm`, `validate_backend` refuses `formula_model: vlm`.
+    #[cfg(feature = "liter-llm")]
+    if context.reads_with_vlm() {
+        return ask_vlm_formulas(plans, context).await;
+    }
     let mut answers = Vec::new();
     for plan in plans {
         let rgb = plan.image.page_rgb();
@@ -2635,15 +2727,120 @@ async fn recognize_formula_jobs(plans: &[FormulaPagePlan<'_>], context: &Formula
     answers
 }
 
+/// `plan`'s page raster, converted once for the run of its regions.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection", feature = "liter-llm"))]
+fn page_raster<'c, 'a>(
+    cache: &'c mut Option<(usize, std::borrow::Cow<'a, image::RgbImage>)>,
+    plan: &FormulaPagePlan<'a>,
+) -> &'c image::RgbImage {
+    if cache.as_ref().is_some_and(|(page, _)| *page != plan.page_idx) {
+        *cache = None;
+    }
+    &cache.get_or_insert_with(|| (plan.page_idx, plan.image.page_rgb())).1
+}
+
+/// Asks `ocr.vlm_config` about every planned region as one batch, each crop cut and encoded only
+/// when a request slot frees.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection", feature = "liter-llm"))]
+async fn ask_vlm_formulas(plans: &[FormulaPagePlan<'_>], context: &FormulaContext<'_>) -> Vec<FormulaAnswer> {
+    let jobs: Vec<(&FormulaPagePlan<'_>, &FormulaJob)> = plans
+        .iter()
+        .flat_map(|plan| plan.jobs.iter().map(move |job| (plan, job)))
+        .collect();
+    let Some(vlm) = context.vlm else {
+        if !jobs.is_empty() {
+            tracing::warn!("formula_model `vlm` needs ocr.vlm_config; keeping the text layer");
+        }
+        return jobs.iter().map(|_| Err("no ocr.vlm_config".to_string())).collect();
+    };
+    let prompt = region_vlm::formula_prompt(context.layout);
+    let mut raster = None;
+    let requests = jobs.iter().map(|&(plan, job)| {
+        let (x, y, w, h) = job.rect;
+        let crop = image::imageops::crop_imm(page_raster(&mut raster, plan), x, y, w, h).to_image();
+        let png = region_vlm::encode_region_png(plan.page_idx, &crop)
+            .ok_or_else(|| crate::XbergError::ocr("formula crop failed to PNG-encode".to_string()))?;
+        Ok(region_vlm::VlmRequest::formula(
+            png,
+            (plan.page_idx, job.region),
+            prompt.clone(),
+            vlm,
+        ))
+    });
+    // The client queues past `max_concurrency` anyway; bounding the batch by it keeps the crops lazy.
+    let concurrency = vlm.max_concurrency.unwrap_or(1).max(1);
+    let answers = region_vlm::ask_vlm_many(region_vlm::VlmBatchKind::Formula, requests, vlm, concurrency).await;
+    jobs.iter()
+        .zip(answers)
+        .map(|(&(plan, job), (answer, vlm_ms))| accept_formula_answer(plan, job, answer, vlm_ms))
+        .collect()
+}
+
+/// A VLM answer as the region's LaTeX, delimiters stripped: `None` when it is empty or carries
+/// too little of the region's text layer ([`region_vlm::text_layer_share`]). No recall check: a
+/// formula's text layer is mostly glyphs a missing encoding put elsewhere, which is why the VLM
+/// reads it, so a right answer rarely carries all of it.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection", feature = "liter-llm"))]
+fn accept_formula_answer(
+    plan: &FormulaPagePlan<'_>,
+    job: &FormulaJob,
+    answer: crate::Result<String>,
+    vlm_ms: u64,
+) -> FormulaAnswer {
+    let answer = answer.map_err(|error| format!("VLM formula recognition failed: {error}"))?;
+    let latex = crate::extraction::derive::strip_math_delimiters(&answer);
+    if latex.is_empty() {
+        return Ok(None);
+    }
+    let share = job
+        .text_layer
+        .as_deref()
+        .and_then(|text_layer| region_vlm::text_layer_share(latex, text_layer));
+    let accepted = share.is_none_or(|share| share >= region_vlm::MIN_FORMULA_TEXT_LAYER_SHARE);
+    tracing::debug!(
+        target: "xberg::region_vlm",
+        page = plan.page_idx + 1,
+        kind = "formula",
+        vlm_ms,
+        share = share.unwrap_or(-1.0),
+        accepted,
+        crop_w = job.rect.2,
+        crop_h = job.rect.3,
+        "VLM region"
+    );
+    Ok(accepted.then(|| latex.to_string()))
+}
+
+/// What splicing every page leaves for the end: formulas to insert as elements and, under
+/// `formula_model: vlm`, the formula elements to turn back into paragraphs.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+#[derive(Default)]
+struct FormulaSplice {
+    demote_unanswered: bool,
+    missing_elements: Vec<(crate::types::Formula, bool)>,
+    demoted: Vec<usize>,
+}
+
+/// Whether the native math rebuild wrote this formula element's text as TeX.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn is_native_math_formula(element: &InternalElement) -> bool {
+    element
+        .attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(crate::types::internal::NATIVE_MATH_FORMULA_ATTRIBUTE))
+}
+
 /// Writes a page's answers into the formula slots their regions pair with, or synthesizes a
-/// formula for an unpaired region where the page allows it. A failed region keeps its text.
+/// formula for an unpaired region where the page allows it. A failed region keeps its text; under
+/// `formula_model: vlm` a formula element it pairs with is demoted, since `$$` around a text
+/// layer's math glyphs reads worse than the plain text, unless the native math rebuild wrote it.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn splice_formula_page(
     mut doc: Option<&mut crate::types::internal::InternalDocument>,
     formulas: &mut Vec<crate::types::Formula>,
     plan: &FormulaPagePlan<'_>,
     answers: &mut impl Iterator<Item = FormulaAnswer>,
-    missing_elements: &mut Vec<(crate::types::Formula, bool)>,
+    splice: &mut FormulaSplice,
 ) {
     let page_number = (plan.page_idx + 1) as u32;
     let formula_slots: Vec<usize> = (0..formulas.len())
@@ -2657,6 +2854,13 @@ fn splice_formula_page(
             .unwrap_or_else(|| Err("formula recognition returned too few answers".to_string()));
         let formula_slot = plan.formula_assign[job.region].and_then(|i| formula_slots.get(i).copied());
         let element_slot = plan.element_assign[job.region].and_then(|i| plan.elements.get(i).copied());
+        if splice.demote_unanswered
+            && !matches!(answer, Ok(Some(_)))
+            && let (Some(index), Some(doc)) = (element_slot, doc.as_deref())
+            && !is_native_math_formula(&doc.elements[index])
+        {
+            splice.demoted.push(index);
+        }
         match answer {
             Ok(Some(latex)) => {
                 let bbox = formula_slot
@@ -2668,7 +2872,9 @@ fn splice_formula_page(
                     page: Some(page_number),
                 };
                 if element_slot.is_none() && (formula_slot.is_some() || plan.allow_synthesis) {
-                    missing_elements.push((formula(latex.clone()), plan.regions_pts.is_some()));
+                    splice
+                        .missing_elements
+                        .push((formula(latex.clone()), plan.regions_pts.is_some()));
                 }
                 if let Some(index) = formula_slot {
                     formulas[index].latex = latex.clone();
@@ -2925,7 +3131,11 @@ pub(crate) async fn recognize_formula_regions_for_test(
     detections: &[crate::layout::DetectionResult],
     layout: &crate::core::config::LayoutDetectionConfig,
 ) {
-    let context = FormulaContext { layout, content: &[] };
+    let context = FormulaContext {
+        layout,
+        vlm: None,
+        content: &[],
+    };
     recognize_pdf_formula_regions(Some(doc), formulas, images, detections, &context).await;
 }
 

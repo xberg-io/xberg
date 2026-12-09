@@ -122,7 +122,7 @@ fn formula_cache_check_in(config: &ExtractionConfig, cache_dir: Option<&std::pat
     let configured = config
         .layout
         .as_ref()
-        .is_some_and(|layout| layout.formula_model.is_some());
+        .is_some_and(|layout| layout.formula_model == Some(crate::core::config::layout::FormulaModel::LatexOcr));
     let (present, missing, invalid) = crate::formula_recognition::probe_models_in(cache_dir);
     let message = format!(
         "formula model presence: {present} present, {missing} missing, {invalid} invalid; inference was not checked"

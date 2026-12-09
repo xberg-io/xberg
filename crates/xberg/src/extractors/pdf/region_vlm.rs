@@ -15,6 +15,8 @@
 //! The region and the text are compared as if in one page frame, so on a rotated
 //! page, or one whose MediaBox does not start at the origin, a region can miss the
 //! text it covers.
+//! Formula regions take `formula_model: vlm` in `extractors::pdf` instead, which asks them as one
+//! batch here and checks each answer against its text layer with `text_layer_share`.
 //!
 //! Only compiled when `liter-llm` + `layout-detection` are both enabled
 //! (not on Windows).
@@ -31,7 +33,8 @@ use crate::core::config::layout::VlmRegionConfig;
 use crate::core::config::{ExtractionConfig, LlmConfig, VlmFallbackPolicy};
 use crate::extractors::security::{SecurityLimits, VlmEscalationBudget};
 use crate::layout::{DetectionResult, LayoutDetection};
-use crate::llm::region_extractor::extract_region_at_temperature;
+use crate::llm::region_extractor::extract_region_with_params;
+use crate::llm::vlm_ocr::RequestParams;
 use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
 use crate::types::document_structure::ContentLayer;
@@ -106,6 +109,30 @@ const fn answer_replaces_native(class_name: LayoutHintClass) -> bool {
 /// PaddleOCR-VL's table task prompt; it answers in OTSL.
 pub(crate) const DEFAULT_TABLE_PROMPT: &str = "Table Recognition:";
 
+/// PaddleOCR-VL's formula task prompt.
+#[cfg(feature = "formula-recognition")]
+pub(crate) const DEFAULT_FORMULA_PROMPT: &str = "Formula Recognition:";
+
+/// `max_tokens` for a formula crop, or `ocr.vlm_config.max_tokens` when lower: a display formula
+/// never needs more, and an answer that runs to it is a loop, refused as cut off.
+#[cfg(feature = "formula-recognition")]
+const FORMULA_MAX_TOKENS: u64 = 1024;
+
+/// Share of a formula answer's letters and digits the region's text layer must also hold
+/// ([`text_layer_share`]) for the answer to replace it.
+#[cfg(feature = "formula-recognition")]
+pub(crate) const MIN_FORMULA_TEXT_LAYER_SHARE: f32 = 0.6;
+
+/// The formula prompt: `layout.vlm_regions.formula_prompt`, or PaddleOCR-VL's.
+#[cfg(feature = "formula-recognition")]
+pub(crate) fn formula_prompt(layout: &crate::core::config::LayoutDetectionConfig) -> String {
+    layout
+        .vlm_regions
+        .as_ref()
+        .and_then(|regions| regions.formula_prompt.clone())
+        .unwrap_or_else(|| DEFAULT_FORMULA_PROMPT.to_string())
+}
+
 /// The VLM layout regions are sent to, which regions go, and the budget they draw from.
 pub(crate) struct RegionPlan<'a> {
     pub llm: &'a LlmConfig,
@@ -158,6 +185,7 @@ pub(crate) struct VlmRequest {
     pub kind: RegionKind,
     pub prompt: Option<String>,
     pub reject_truncated: bool,
+    pub max_tokens: Option<u64>,
 }
 
 impl VlmRequest {
@@ -175,27 +203,49 @@ impl VlmRequest {
             kind,
             prompt,
             reject_truncated: kind == RegionKind::DenseTable,
+            max_tokens: None,
+        }
+    }
+
+    /// A formula crop's request, capped at [`FORMULA_MAX_TOKENS`]; a cut-off answer is refused, so
+    /// the formula keeps its text layer.
+    #[cfg(feature = "formula-recognition")]
+    pub(crate) fn formula(png: Vec<u8>, (page, region): (usize, usize), prompt: String, llm: &LlmConfig) -> Self {
+        Self {
+            png,
+            page,
+            region,
+            kind: RegionKind::ComplexLayout,
+            prompt: Some(prompt),
+            reject_truncated: true,
+            max_tokens: Some(
+                llm.max_tokens
+                    .map_or(FORMULA_MAX_TOKENS, |max| max.min(FORMULA_MAX_TOKENS)),
+            ),
         }
     }
 }
 
 /// Ask the VLM one request; a task prompt (one of its own) has one right answer, so temperature 0.
 pub(crate) async fn ask_vlm_one(request: &VlmRequest, llm_config: &LlmConfig) -> crate::Result<String> {
-    let temperature = request.prompt.is_some().then_some(0.0);
-    let (text, usage) = extract_region_at_temperature(
+    let params = RequestParams {
+        temperature: request.prompt.is_some().then_some(0.0),
+        max_tokens: request.max_tokens,
+    };
+    let (text, usage) = extract_region_with_params(
         &request.png,
         "image/png",
         request.kind,
         llm_config,
         request.prompt.as_deref(),
-        temperature,
+        params,
     )
     .await?;
     let truncated = usage.and_then(|usage| usage.finish_reason).as_deref() == Some("length");
     if request.reject_truncated && truncated {
         return Err(crate::XbergError::ocr(format!(
             "VLM answer cut off at max_tokens={:?} (finish_reason=length); keeping the text layer",
-            llm_config.max_tokens
+            request.max_tokens.or(llm_config.max_tokens)
         )));
     }
     Ok(text)
@@ -205,12 +255,16 @@ pub(crate) async fn ask_vlm_one(request: &VlmRequest, llm_config: &LlmConfig) ->
 #[derive(Clone, Copy)]
 pub(crate) enum VlmBatchKind {
     Region,
+    #[cfg(feature = "formula-recognition")]
+    Formula,
 }
 
 impl VlmBatchKind {
     const fn as_str(self) -> &'static str {
         match self {
             Self::Region => "region",
+            #[cfg(feature = "formula-recognition")]
+            Self::Formula => "formula",
         }
     }
 }
@@ -360,7 +414,7 @@ fn paired_detections<'a>(
 
 /// PNG-encodes a cropped region, logging and returning `None` on encode failure so a
 /// single bad crop suppresses only that region rather than aborting extraction.
-fn encode_region_png(page_index: usize, crop: &image::RgbImage) -> Option<Vec<u8>> {
+pub(crate) fn encode_region_png(page_index: usize, crop: &image::RgbImage) -> Option<Vec<u8>> {
     let mut png_buf = Cursor::new(Vec::<u8>::new());
     let encode_result = image::codecs::png::PngEncoder::new(&mut png_buf).write_image(
         crop.as_raw(),
@@ -1215,6 +1269,80 @@ fn splice_parsed_answer(
         });
     }
     first
+}
+
+/// Folds a Mathematical Alphanumeric Symbol (U+1D400..U+1D7FF), which math fonts put in the text
+/// layer for italic and bold letters, to its ASCII letter or digit.
+#[cfg(feature = "formula-recognition")]
+fn fold_math_alphanumeric(c: char) -> char {
+    let code = c as u32;
+    match code {
+        0x1D400..=0x1D6A3 => {
+            let offset = ((code - 0x1D400) % 52) as u8;
+            if offset < 26 {
+                (b'A' + offset) as char
+            } else {
+                (b'a' + offset - 26) as char
+            }
+        }
+        0x1D7CE..=0x1D7FF => (b'0' + ((code - 0x1D7CE) % 10) as u8) as char,
+        _ => c,
+    }
+}
+
+/// Letters (lowercased) and digits of `text`, in any script, after dropping LaTeX command names
+/// (`\frac`, `\mathbf`, `\alpha`) so markup does not count as content. A Greek letter written as
+/// `\alpha` therefore does not count; one written as the Unicode letter must be in the text layer.
+#[cfg(feature = "formula-recognition")]
+fn formula_atoms(text: &str) -> ahash::AHashMap<char, usize> {
+    let mut counts = ahash::AHashMap::new();
+    let mut chars = text.chars().map(fold_math_alphanumeric).peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let mut name = String::new();
+            while let Some(next) = chars.next_if(char::is_ascii_alphabetic) {
+                name.push(next);
+            }
+            // `\begin{array}{cc}`: the environment name and column spec are markup too.
+            if name == "begin" || name == "end" {
+                while chars.peek() == Some(&'{') {
+                    for skipped in chars.by_ref() {
+                        if skipped == '}' {
+                            break;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        // Every script counts, not only ASCII: a VLM that reads Latin as Greek or Cyrillic, or
+        // loops on one symbol, must not pass on the digits it kept.
+        if c.is_alphanumeric() {
+            *counts.entry(c.to_lowercase().next().unwrap_or(c)).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+/// The formula answer check: the share of the answer's letters and digits, as a multiset, that the
+/// region's text layer also has. `None` when the text layer has none to compare with (a formula
+/// drawn as vector art), so the answer cannot be checked.
+#[cfg(feature = "formula-recognition")]
+pub(crate) fn text_layer_share(answer: &str, text_layer: &str) -> Option<f32> {
+    let native = formula_atoms(text_layer);
+    if native.is_empty() {
+        return None;
+    }
+    let answer = formula_atoms(answer);
+    let total: usize = answer.values().sum();
+    if total == 0 {
+        return Some(0.0);
+    }
+    let matched: usize = answer
+        .iter()
+        .map(|(c, n)| (*n).min(native.get(c).copied().unwrap_or(0)))
+        .sum();
+    Some(matched as f32 / total as f32)
 }
 
 #[cfg(test)]

@@ -5715,6 +5715,56 @@ fn document_page_band_frames(
         .collect()
 }
 
+/// Mark each formula element whose text the native math rebuild wrote, while its sentinels still
+/// show it: under `formula_model: vlm`, a formula the VLM does not answer keeps such TeX, where
+/// one holding a text layer's glyphs turns back into a paragraph.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn mark_native_math_formulas(doc: &mut crate::types::internal::InternalDocument) {
+    use crate::types::internal::{ElementKind, NATIVE_MATH_FORMULA_ATTRIBUTE};
+    for element in &mut doc.elements {
+        if element.kind == ElementKind::Formula
+            && crate::pdf::native::math_latex::sentinels::contains_sentinel(&element.text)
+        {
+            element
+                .attributes
+                .get_or_insert_with(Default::default)
+                .insert(NATIVE_MATH_FORMULA_ATTRIBUTE.to_string(), String::new());
+        }
+    }
+}
+
+#[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
+mod native_math_formula_tests {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_MATH_FORMULA_ATTRIBUTE};
+
+    /// Only a formula whose text still carries the native math rebuild's sentinels is marked.
+    #[test]
+    fn only_a_formula_the_native_math_rebuild_wrote_is_marked() {
+        let rebuilt = format!("{DISPLAY_OPEN}x^{{2}}{DISPLAY_CLOSE}");
+        let mut doc = InternalDocument::default();
+        for (kind, text) in [
+            (ElementKind::Formula, rebuilt.as_str()),
+            (ElementKind::Formula, "x 2"),
+            (ElementKind::Paragraph, rebuilt.as_str()),
+        ] {
+            doc.elements.push(InternalElement::text(kind, text, 0));
+        }
+        super::mark_native_math_formulas(&mut doc);
+        let marked: Vec<bool> = doc
+            .elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attributes| attributes.contains_key(NATIVE_MATH_FORMULA_ATTRIBUTE))
+            })
+            .collect();
+        assert_eq!(marked, [true, false, false]);
+    }
+}
+
 fn build_document_structure_with_native(
     mut all_page_segments: Vec<Vec<SegmentData>>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
@@ -6568,6 +6618,8 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
     );
+    #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+    mark_native_math_formulas(&mut doc);
     crate::pdf::native::math_latex::sentinels::strip_document(&mut doc);
     #[cfg(feature = "formula-recognition")]
     for element in &mut doc.elements {
