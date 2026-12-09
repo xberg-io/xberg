@@ -846,7 +846,9 @@ pub(crate) async fn extract_handler(
     enforce_and_apply_api_uri_policy(&request.inputs, &mut final_config, api_allows_local_uri_inputs())?;
     apply_multipart_config_fields(&mut final_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &final_config)?;
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut final_config);
     let results = extract_unified_inputs(inputs, final_config).await?;
+    cancel_on_drop.disarm();
 
     if !request.include_image_data {
         let value = super::response::serialize_results(results, false).map_err(|e| {
