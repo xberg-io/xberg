@@ -2935,7 +2935,7 @@ mod tests {
     #[tokio::test]
     async fn test_mathml_placeholders_stay_out_of_other_output() {
         use crate::core::config::ExtractionConfig;
-        let html = r#"<html><body><p>Area <math><mi>a</mi><mo>&InvisibleTimes;</mo><mi>b</mi></math> and
+        let html = r#"<html><body><p>Area <math><mi>a</mi><mo>&notanentity;</mo><mi>b</mi></math> and
 <math><msup><mi>r</mi><mn>2</mn></msup></math> here.</p></body></html>"#;
         for output_format in [OutputFormat::Markdown, OutputFormat::Djot, OutputFormat::Plain] {
             let config = ExtractionConfig {
@@ -2963,12 +2963,13 @@ mod tests {
         }
     }
 
-    /// An equation whose TeX is only a comment renders nothing, so no format keeps it.
+    /// A TeX annotation holding only a comment gives way to the presentation markup, and an
+    /// equation that converts to nothing is dropped, in every format.
     #[cfg(feature = "office")]
     #[tokio::test]
-    async fn test_mathml_comment_only_equation_is_dropped_in_every_format() {
+    async fn test_mathml_comment_only_annotation_falls_back_in_every_format() {
         use crate::core::config::ExtractionConfig;
-        let html = r#"<html><body><p>Note <math><semantics><mi>x</mi><annotation encoding="application/x-tex">% just a comment</annotation></semantics></math> and <math><mi>y</mi></math>.</p></body></html>"#;
+        let html = r#"<html><body><p>Note <math><semantics><mi>x</mi><annotation encoding="application/x-tex">% just a comment</annotation></semantics></math>, <math><semantics><mrow></mrow><annotation encoding="application/x-tex">% only a comment</annotation></semantics></math> and <math><mi>y</mi></math>.</p></body></html>"#;
         for output_format in [OutputFormat::Markdown, OutputFormat::Djot, OutputFormat::Plain] {
             let config = ExtractionConfig {
                 output_format: output_format.clone(),
@@ -2985,7 +2986,7 @@ mod tests {
                 .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Formula))
                 .map(|e| e.text.as_str())
                 .collect();
-            assert_eq!(latex, vec!["y"], "{output_format:?}");
+            assert_eq!(latex, vec!["x", "y"], "{output_format:?}");
         }
     }
 
