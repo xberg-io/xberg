@@ -200,7 +200,17 @@ impl EpubExtractor {
                 None
             });
         if let Some(converted) = latex {
-            return Ok((converted.markdown, converted.warnings));
+            let mut warnings = converted.warnings;
+            // The LaTeX pass extracts no images, so the plain pass's image warnings come from here.
+            match crate::extraction::html::extract_html_inline_images(xhtml, html_options) {
+                Ok((_, image_warnings)) => warnings.extend(
+                    image_warnings
+                        .into_iter()
+                        .filter(|w| w.kind == html_to_markdown_rs::WarningKind::ImageExtractionFailed),
+                ),
+                Err(err) => tracing::debug!(error = %err, "image warnings unavailable for a chapter with equations"),
+            }
+            return Ok((converted.markdown, warnings));
         }
         let (converted, _, warnings) = crate::extraction::html::convert_html_to_markdown_with_metadata(
             xhtml,

@@ -205,6 +205,43 @@ async fn markdown_with_latex_keeps_the_conversion_warnings() {
     assert_eq!(depth_warnings, 1, "got: {:?}", result.processing_warnings);
 }
 
+/// An invalid inline image reports the same warning whether or not the chapter holds an equation.
+#[tokio::test]
+async fn markdown_with_latex_keeps_the_image_warnings() {
+    let chapter = |math: &str| {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<p>See {math} now.</p><img src="data:image/png;base64,!!!" alt="broken"/>
+</body></html>"#
+        )
+    };
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let mut image_warnings = Vec::new();
+    for math in [
+        "x",
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>"#,
+    ] {
+        let input = ExtractInput::from_bytes(build_epub_bytes(&chapter(math)), "application/epub+zip", None);
+        let result = EpubExtractor.extract(input, &config).await.expect("extract chapter");
+        image_warnings.push(
+            result
+                .processing_warnings
+                .iter()
+                .filter(|warning| warning.source == "epub" && warning.message.to_lowercase().contains("image"))
+                .count(),
+        );
+    }
+    assert!(
+        image_warnings[0] > 0,
+        "the plain pass reports the image: {image_warnings:?}"
+    );
+    assert_eq!(image_warnings[0], image_warnings[1]);
+}
+
 /// The comment strip runs before equations are written: run over them, it would cut the escaped
 /// comment and leave `\\<img`, an escaped backslash before a live tag.
 #[tokio::test]
