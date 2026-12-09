@@ -637,7 +637,7 @@ pub(crate) fn expand_named_entities(xhtml: &str) -> std::borrow::Cow<'_, str> {
             });
         match replacement {
             Some((decoded, consumed)) => {
-                output.push_str(&decoded);
+                output.push_str(&decoded.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"));
                 rest = &candidate[consumed..];
             }
             None => {

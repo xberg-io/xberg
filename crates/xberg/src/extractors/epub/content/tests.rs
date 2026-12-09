@@ -278,6 +278,13 @@ fn test_expand_named_entities_replaces_html_references_and_keeps_xml_ones() {
 }
 
 #[test]
+fn test_expand_named_entities_escapes_decoded_markup_characters() {
+    let expanded = expand_named_entities("<mo>&nvlt;</mo><mo>&nvgt;</mo>");
+    assert_eq!(expanded, "<mo>&lt;\u{20d2}</mo><mo>&gt;\u{20d2}</mo>");
+    roxmltree::Document::parse(&expanded).expect("expanded entities are well-formed XML");
+}
+
+#[test]
 fn test_extract_text_from_xhtml_with_html_entities_keeps_structure() {
     let xhtml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
