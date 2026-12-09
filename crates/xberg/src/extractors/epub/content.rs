@@ -107,7 +107,7 @@ fn resolve_spine_document(
 }
 
 fn read_spine_document(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
     resolved: ResolvedSpineDocument,
     context: &mut SpineReadContext<'_>,
 ) -> crate::Result<Option<EpubSpineDocument>> {
@@ -175,7 +175,7 @@ fn read_spine_document(
 /// Read all body documents from the EPUB archive and downgrade per-item I/O
 /// failures into processing warnings.
 pub(super) fn read_body_documents(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
     package: &EpubPackageDocument,
     encrypted_members: &std::collections::BTreeSet<String>,
     limits: &crate::extractors::security::SecurityLimits,
@@ -610,7 +610,7 @@ pub(super) fn normalize_xhtml(xml: &str) -> String {
 /// whole chapter unparseable. Each known reference becomes its character before
 /// parsing. The five XML references stay as written, and unknown references are
 /// left in place so the parser reports them.
-pub(super) fn expand_named_entities(xhtml: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn expand_named_entities(xhtml: &str) -> std::borrow::Cow<'_, str> {
     if !xhtml.contains('&') {
         return std::borrow::Cow::Borrowed(xhtml);
     }
@@ -637,7 +637,7 @@ pub(super) fn expand_named_entities(xhtml: &str) -> std::borrow::Cow<'_, str> {
             });
         match replacement {
             Some((decoded, consumed)) => {
-                output.push_str(&decoded);
+                output.push_str(&decoded.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"));
                 rest = &candidate[consumed..];
             }
             None => {

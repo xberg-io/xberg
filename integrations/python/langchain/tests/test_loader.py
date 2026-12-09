@@ -492,3 +492,17 @@ def test_lazy_load_yields_documents(mock_batch: AsyncMock) -> None:
     docs = list(loader.lazy_load())
 
     assert len(docs) == 2
+
+
+@patch("langchain_xberg.loader.extract_batch", new_callable=AsyncMock)
+def test_lazy_load_extracts_the_next_group_only_when_asked(mock_batch: AsyncMock) -> None:
+    paths = [f"doc-{index}.txt" for index in range(40)]
+    mock_batch.side_effect = lambda inputs, **_: make_result([make_document() for _ in inputs])
+
+    documents = XbergLoader(file_path=paths).lazy_load()
+    first = next(documents)
+
+    assert first.metadata["source"] == "doc-0.txt"
+    assert mock_batch.call_count == 1
+    assert len(list(documents)) == 39
+    assert [len(call.args[0]) for call in mock_batch.call_args_list] == [32, 8]

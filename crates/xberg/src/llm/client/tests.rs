@@ -288,6 +288,34 @@ fn test_create_client_does_not_share_instance_across_different_configs() {
     );
 }
 
+/// Past the pool bound, a new configuration is still pooled (the least recently used one
+/// is evicted), so the provider-concurrency limit keeps applying to it.
+#[test]
+fn test_create_client_pools_new_configs_after_the_cache_is_full() {
+    let config_for = |n: usize| LlmConfig {
+        model: "openai/gpt-4o".to_string(),
+        api_key: Some(format!("test-key-eviction-{n}")),
+        ..LlmConfig::default()
+    };
+    let first = create_client(&config_for(0)).expect("build first client");
+    let mut last = None;
+    for n in 1..=MAX_CACHED_LLM_CLIENTS.get() {
+        last = Some(create_client(&config_for(n)).expect("build client"));
+    }
+    let last = last.expect("at least one client built");
+
+    let again = create_client(&config_for(MAX_CACHED_LLM_CLIENTS.get())).expect("lookup newest client");
+    assert!(
+        Arc::ptr_eq(&last, &again),
+        "a config added after the cache filled must be pooled, not rebuilt per call"
+    );
+    let first_again = create_client(&config_for(0)).expect("rebuild evicted client");
+    assert!(
+        !Arc::ptr_eq(&first, &first_again),
+        "the least recently used client must have been evicted"
+    );
+}
+
 fn bedrock_model_config(bedrock: BedrockConfig) -> LlmConfig {
     LlmConfig {
         model: "bedrock/anthropic.claude-3-sonnet-20240229-v1:0".to_string(),

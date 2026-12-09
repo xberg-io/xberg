@@ -717,7 +717,13 @@ fn should_keep_an_en_dash_that_opens_a_value_as_a_minus() {
     }
 }
 
-/// Injects `answer` over a native 3x4 table of `cells` and returns the resulting element texts.
+/// The result a table region's `answer` comes back as ([`finish_region`]).
+fn table_answer(answer: &str) -> RegionVlmResult {
+    let hint = region_hint(LayoutHintClass::Table, 300.0, 600.0);
+    finish_region(0, &hint, RegionKind::DenseTable, Ok(answer.to_string())).expect("the answer is kept")
+}
+
+/// Injects a table region's `answer` over a native 3x4 table of `cells` and returns the resulting element texts.
 fn texts_after_answer_over_table(cells: [[&str; 4]; 3], answer: &str) -> Vec<String> {
     let mut document = InternalDocument::default();
     let table = table_at(&mut document, 1, "native", 340.0, 580.0);
@@ -727,17 +733,13 @@ fn texts_after_answer_over_table(cells: [[&str; 4]; 3], answer: &str) -> Vec<Str
         .collect();
     document.elements.push(table);
 
-    inject_region_results(
-        &mut document,
-        vec![region_result(
-            0,
-            answer,
-            region_hint(LayoutHintClass::Table, 300.0, 600.0),
-        )],
-        None,
-    );
+    inject_region_results(&mut document, vec![table_answer(answer)], None);
     texts(&document)
 }
+
+/// The answer table the 3x4 replace tests below transcribe, as its table element's text.
+const QUARTERS_TABLE: &str =
+    "table:| Item | Q1 | Q2 | Q3 |\n| --- | --- | --- | --- |\n| North | 10 | 20 | 30 |\n| South | 11 | 21 | 31 |\n";
 
 #[test]
 fn should_replace_a_native_table_with_a_compact_pipe_table_answer() {
@@ -801,7 +803,37 @@ fn should_replace_a_native_table_with_an_otsl_table_answer() {
     ];
     let answer = "<fcel>Item<fcel>Q1<fcel>Q2<fcel>Q3<nl><fcel>North<fcel>10<fcel>20<fcel>30<nl><fcel>South<fcel>11<fcel>21<fcel>31<nl>";
 
-    assert_eq!(texts_after_answer_over_table(cells, answer), [answer]);
+    assert_eq!(texts_after_answer_over_table(cells, answer), [QUARTERS_TABLE]);
+}
+
+/// Spliced as a paragraph, a table answer's rows fold onto one line; as a table element they keep their own.
+#[test]
+fn should_render_a_table_answer_as_a_markdown_table() {
+    for answer in [
+        "<fcel>a<fcel>b<nl><fcel>1<fcel>2<nl>",
+        "| a | b |\n|---|---|\n| 1 | 2 |",
+    ] {
+        let mut document = InternalDocument {
+            source_format: "pdf".to_string(),
+            ..Default::default()
+        };
+        document.elements.push(paragraph_at(1, "above", 620.0, 640.0));
+        document.elements.push(paragraph_at(1, "below", 100.0, 200.0));
+
+        inject_region_results(&mut document, vec![table_answer(answer)], None);
+
+        let markdown = crate::rendering::render_markdown(&document);
+        let lines: Vec<&str> = markdown.lines().collect();
+        let line = |text: &str| lines.iter().position(|row| *row == text);
+        let table = lines
+            .windows(3)
+            .position(|rows| rows == ["| a | b |", "| --- | --- |", "| 1 | 2 |"]);
+        let in_order = matches!(
+            (line("above"), table, line("below")),
+            (Some(above), Some(table), Some(below)) if above < table && table < below
+        );
+        assert!(in_order, "{answer:?} rendered as {markdown:?}");
+    }
 }
 
 /// A degenerate answer can be a run of `<` with no `>`; the word split must search each byte at
@@ -1014,7 +1046,7 @@ fn should_keep_one_break_on_each_side_of_a_page_the_answer_empties() {
     assert_eq!(texts(&trailing), ["first", "break", "VLM trailing"]);
 }
 
-fn table_region_llm_config(base_url: String) -> LlmConfig {
+pub(super) fn table_region_llm_config(base_url: String) -> LlmConfig {
     LlmConfig {
         model: "openai/gpt-4o-mini".to_string(),
         api_key: Some("test-key".to_string()),
@@ -1022,6 +1054,66 @@ fn table_region_llm_config(base_url: String) -> LlmConfig {
         timeout_secs: Some(10),
         max_retries: Some(0),
         ..Default::default()
+    }
+}
+
+/// A `vlm_regions` table goes at temperature 0, and its answer is refused when cut off at `max_tokens`.
+#[tokio::test]
+async fn a_task_prompt_table_is_asked_at_temperature_zero_and_refused_when_cut_off() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    for (finish_reason, kept) in [("stop", 1), ("length", 0)] {
+        let mut answer = chat_answer("<fcel>a<fcel>b<nl><fcel>1<fcel>2<nl>");
+        answer["choices"][0]["finish_reason"] = serde_json::json!(finish_reason);
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let detection = DetectionResult::new(
+            1_275,
+            1_650,
+            vec![LayoutDetection::new(
+                LayoutClass::Table,
+                0.9,
+                BBox::new(100.0, 400.0, 1_100.0, 1_000.0),
+            )],
+        );
+        let llm = LlmConfig {
+            temperature: Some(0.7),
+            ..table_region_llm_config(server.uri())
+        };
+        let regions = crate::core::config::layout::VlmRegionConfig::default();
+        let reads = extract_vlm_regions(
+            &[image::RgbImage::new(1_275, 1_650)],
+            &[vec![region_hint(LayoutHintClass::Table, 300.0, 600.0)]],
+            &[detection],
+            &RegionPlan {
+                llm: &llm,
+                regions: Some(&regions),
+                budget: None,
+            },
+        )
+        .await;
+        assert_eq!(reads.results.len(), kept, "finish_reason={finish_reason}");
+        let requests = server.received_requests().await.unwrap_or_default();
+        assert_eq!(requests.len(), 1);
+        let sent: serde_json::Value = serde_json::from_slice(&requests[0].body).expect("a JSON request");
+        assert_eq!(sent["temperature"], serde_json::json!(0.0));
+        assert!(String::from_utf8_lossy(&requests[0].body).contains(DEFAULT_TABLE_PROMPT));
+    }
+}
+
+/// `ocr.vlm_fallback`'s region selection over `llm`, drawing from `budget`.
+pub(super) fn fallback_plan<'a>(
+    llm: &'a LlmConfig,
+    budget: Option<&'a crate::extractors::security::VlmEscalationBudget>,
+) -> RegionPlan<'a> {
+    RegionPlan {
+        llm,
+        regions: None,
+        budget,
     }
 }
 
@@ -1064,8 +1156,7 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
             &[page_image],
             &[hints],
             &[detection],
-            &table_region_llm_config(server.uri()),
-            None,
+            &fallback_plan(&table_region_llm_config(server.uri()), None),
         )
         .await
         .results;
@@ -1084,7 +1175,7 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
     }
 }
 
-fn chat_answer(content: &str) -> serde_json::Value {
+pub(super) fn chat_answer(content: &str) -> serde_json::Value {
     serde_json::json!({
         "id": "chatcmpl-test",
         "object": "chat.completion",
@@ -1139,8 +1230,7 @@ async fn should_send_regions_only_of_pages_the_escalation_budget_admits() {
         &images,
         &hints,
         &detections,
-        &table_region_llm_config(server.uri()),
-        Some(&budget),
+        &fallback_plan(&table_region_llm_config(server.uri()), Some(&budget)),
     )
     .await;
 
@@ -1172,8 +1262,7 @@ async fn should_send_no_region_under_a_zero_escalation_budget() {
         &images,
         &hints,
         &detections,
-        &table_region_llm_config(server.uri()),
-        Some(&budget),
+        &fallback_plan(&table_region_llm_config(server.uri()), Some(&budget)),
     )
     .await;
 
@@ -1198,8 +1287,7 @@ async fn should_send_every_region_without_an_escalation_budget() {
         &images,
         &hints,
         &detections,
-        &table_region_llm_config(server.uri()),
-        None,
+        &fallback_plan(&table_region_llm_config(server.uri()), None),
     )
     .await;
 

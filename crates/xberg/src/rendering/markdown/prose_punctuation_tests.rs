@@ -73,6 +73,9 @@ fn prose_punctuation_reads_back_as_written() {
         "\\",
         "\\é and \\한",
         "a\\*b\\_c",
+        // A run of underscores after a backslash keeps every reference, so none of it opens emphasis.
+        "end\\__bold__ now",
+        "end\\___bold___ now",
         "x <= 5 and y >= 3",
         "1 << 2",
         // Review round 2 of #3805.
@@ -307,7 +310,13 @@ fn bang_before_a_link_stays_escaped() {
 #[test]
 fn the_pass_is_linear() {
     let started = std::time::Instant::now();
-    for source in ["a>".repeat(100_000), "<".repeat(100_000), "a`".repeat(50_000)] {
+    let underscores_after_backslash = format!("a\\{}b", "_".repeat(100_000));
+    for source in [
+        "a>".repeat(100_000),
+        "<".repeat(100_000),
+        "a`".repeat(50_000),
+        underscores_after_backslash,
+    ] {
         render(&source, vec![], false);
     }
     assert!(

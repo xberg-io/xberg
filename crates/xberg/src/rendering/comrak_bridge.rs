@@ -99,6 +99,81 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
     }
 }
 
+/// Write the first underscore run of a paragraph line as `&#95;` when the line holds only underscores beside what a
+/// list or block quote marker could take: CommonMark reads such a line back as a thematic break and drops its text.
+/// A blank beside other text (`Name: ____`) stays literal. Run after the arXiv stamp is cut, which can leave such a line.
+pub(crate) fn keep_underscore_lines_as_text<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
+    let paragraphs: Vec<_> = root
+        .descendants()
+        .filter(|node| matches!(node.data.borrow().value, NodeValue::Paragraph))
+        .collect();
+    for paragraph in paragraphs {
+        let children: Vec<_> = paragraph.children().collect();
+        let lines =
+            children.split(|node| matches!(node.data.borrow().value, NodeValue::LineBreak | NodeValue::SoftBreak));
+        for line in lines {
+            if reads_as_underscore_rule(line) {
+                escape_first_underscore_run(arena, line);
+            }
+        }
+    }
+}
+
+fn reads_as_underscore_rule(line: &[&AstNode<'_>]) -> bool {
+    let mut text = String::new();
+    for node in line {
+        match &node.data.borrow().value {
+            NodeValue::Text(part) => text.push_str(part),
+            _ => return false,
+        }
+    }
+    let rest = without_container_markers(&text);
+    rest.chars().all(|ch| matches!(ch, '_' | ' ' | '\t')) && rest.matches('_').count() >= 3
+}
+
+/// `line` past the list item (`*`, `+`, `-`, `1.`, `1)`) and block quote markers it opens with, each followed by a
+/// space or tab, as CommonMark would read them before a thematic break.
+fn without_container_markers(mut line: &str) -> &str {
+    loop {
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+        let marker = match trimmed.as_bytes().first() {
+            Some(b'*' | b'+' | b'-' | b'>') => 1,
+            _ if (1..=9).contains(&digits) && matches!(trimmed.as_bytes().get(digits), Some(b'.' | b')')) => digits + 1,
+            _ => return line,
+        };
+        match trimmed[marker..].strip_prefix([' ', '\t']) {
+            Some(after) => line = after,
+            None => return line,
+        }
+    }
+}
+
+fn escape_first_underscore_run<'a>(arena: &'a comrak::Arena<'a>, line: &[&'a AstNode<'a>]) {
+    for node in line {
+        let text = match &node.data.borrow().value {
+            NodeValue::Text(text) => text.to_string(),
+            _ => continue,
+        };
+        let Some(start) = text.find('_') else {
+            continue;
+        };
+        let end = text.len() - text[start..].trim_start_matches('_').len();
+        if start > 0 {
+            node.insert_before(mk(arena, NodeValue::Text(Cow::Owned(text[..start].to_string()))));
+        }
+        for _ in start..end {
+            node.insert_before(mk(arena, NodeValue::Raw("&#95;".to_string())));
+        }
+        if end < text.len() {
+            node.data.borrow_mut().value = NodeValue::Text(Cow::Owned(text[end..].to_string()));
+        } else {
+            node.detach();
+        }
+        return;
+    }
+}
+
 /// Collapse multiple consecutive spaces into a single space.
 fn normalize_text(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
@@ -277,6 +352,37 @@ fn trim_paragraph_start<'a>(node: &'a AstNode<'a>) {
     }
 }
 
+fn trim_inline_ends<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants().collect::<Vec<_>>() {
+        trim_inline_end(node);
+    }
+}
+
+/// comrak 1.4 writes whitespace at the end of an inline run as `&#32;` so it survives a round trip,
+/// where 1.3 dropped it. Trailing blanks carry no content here, so they are trimmed first.
+fn trim_inline_end<'a>(node: &'a AstNode<'a>) {
+    if !matches!(
+        node.data.borrow().value,
+        NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
+    ) {
+        return;
+    }
+    while let Some(child) = node.last_child() {
+        let empty = match &mut child.data.borrow_mut().value {
+            NodeValue::Text(text) => {
+                let kept = text.trim_end_matches([' ', '\t', '\r', '\n']).len();
+                text.to_mut().truncate(kept);
+                text.is_empty()
+            }
+            _ => false,
+        };
+        if !empty {
+            return;
+        }
+        child.detach();
+    }
+}
+
 /// comrak writes a tight item's blocks one newline apart, which a reader reads back only if each
 /// item is one paragraph, optionally followed by a list that can interrupt it: CommonMark 5.2 lets
 /// a list interrupt a paragraph only if its first item is not empty and, when ordered, starts at 1.
@@ -429,18 +535,26 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
     }
 }
 
-/// Whether a reader would not close this math at its last `$`: a closing `$` before a digit is not
-/// a closer, and a `$` run of another math span would join with this one's. A single `$` right after
-/// a backslash is not a closer either, for GitHub and for comrak, whatever the run of backslashes and
-/// whether the backslash is escaped, and a space before it is not allowed. `$$` has no such rule.
+/// Whether a reader would not close this math at its last `$`: a `$` run of another math span would
+/// join with this one's, and single-dollar math closes only where `inline_math_closes` says.
 fn closer_is_not_a_closer<'a>(node: &'a AstNode<'a>, math: &NodeMath) -> bool {
-    let backslash_tail = !math.display_math && join_tex_lines(&math.literal).ends_with('\\');
-    backslash_tail
-        || node.next_sibling().is_some_and(|next| match &next.data.borrow().value {
-            NodeValue::Math(_) => true,
-            NodeValue::Text(text) => !math.display_math && text.starts_with(|ch: char| ch.is_ascii_digit()),
-            _ => false,
-        })
+    let next = node.next_sibling();
+    if next.is_some_and(|next| matches!(next.data.borrow().value, NodeValue::Math(_))) {
+        return true;
+    }
+    let next_char = next.and_then(|next| match &next.data.borrow().value {
+        NodeValue::Text(text) => text.chars().next(),
+        _ => None,
+    });
+    !math.display_math && !inline_math_closes(&math.literal, next_char)
+}
+
+/// Whether a reader closes single-dollar math holding `tex` at its last `$`, with `next` the
+/// character written after it. A closing `$` before a digit is not a closer, and neither is one
+/// right after a backslash, for GitHub and for comrak, whatever the run of backslashes and whether
+/// the backslash is escaped; a space before it is not allowed. `$$` has no such rule.
+pub(crate) fn inline_math_closes(tex: &str, next: Option<char>) -> bool {
+    !join_tex_lines(tex).ends_with('\\') && !next.is_some_and(|next| next.is_ascii_digit())
 }
 
 /// Replace a math node by `tex` between `delimiter`s, escaped as Markdown text.
@@ -449,6 +563,18 @@ fn closer_is_not_a_closer<'a>(node: &'a AstNode<'a>, math: &NodeMath) -> bool {
 /// `\$` made there becomes `\\\$` (an odd run before the dollar), which keeps the dollar escaped for
 /// a reader that unescapes before it looks for math.
 fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
+    node.data.borrow_mut().value = NodeValue::Raw(delimited_math(delimiter, tex));
+}
+
+/// TeX on one line between `$` or `$$`, escaped as Markdown text a reader turns back into the TeX,
+/// as this writer writes math that is not alone in its paragraph. For Markdown another converter
+/// wrote; the caller asks `inline_math_closes` whether single-dollar math can close where it goes.
+#[cfg(any(feature = "office", test))]
+pub(crate) fn escaped_math_text(tex: &str, display: bool) -> String {
+    delimited_math(if display { "$$" } else { "$" }, &dollar_math_inline(tex))
+}
+
+fn delimited_math(delimiter: &str, tex: &str) -> String {
     let escaped = escape_tex_for_markdown(tex);
     // Comrak scans for two consecutive dollars even when the first one is escaped. ~keep
     let separator = if delimiter == "$$" && tex.ends_with('$') {
@@ -456,7 +582,7 @@ fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
     } else {
         ""
     };
-    node.data.borrow_mut().value = NodeValue::Raw(format!("{delimiter}{escaped}{separator}{delimiter}"));
+    format!("{delimiter}{escaped}{separator}{delimiter}")
 }
 
 /// TeX as Markdown text that a reader applying the CommonMark escapes turns back into `tex`.
@@ -468,7 +594,7 @@ fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
 /// table cell is escaped by comrak's table writer. `*`, `[`, `]`, `_` and a backslash before one of
 /// `_[]()*=-#` are written as numeric character references, which a reader decodes after the inline rules:
 /// this text is not a literal span, so these references are what keep `finish_markdown`'s unescape pass
-/// from changing it.
+/// from changing it. A backtick is one too: `\`` still closes a code span opened before the math.
 fn escape_tex_for_markdown(tex: &str) -> String {
     let chars: Vec<char> = tex.chars().collect();
     let mut out = String::with_capacity(tex.len() + 8);
@@ -482,7 +608,7 @@ fn escape_tex_for_markdown(tex: &str) -> String {
             }
             // A dollar must stay escaped for a reader that unescapes before it looks for math.
             '$' => out.push_str("\\$"),
-            '*' | '[' | ']' => out.push_str(&format!("&#{};", ch as u32)),
+            '*' | '[' | ']' | '`' => out.push_str(&format!("&#{};", ch as u32)),
             '_' if !before.is_some_and(char::is_alphanumeric) => out.push_str("&#95;"),
             '~' => out.push_str("\\~"),
             '<' if next.is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?')) => {
@@ -1445,12 +1571,16 @@ enum ContainerKind {
 /// body content.  Footnotes are appended after body elements.  Non-body
 /// elements (headers, footers) are excluded.
 pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
-    build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown)
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown);
+    trim_inline_ends(root);
+    root
 }
 
 /// Build HTML tables without the header rows required by GFM syntax.
 pub(crate) fn build_html_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
-    build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html)
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html);
+    trim_inline_ends(root);
+    root
 }
 
 fn build_comrak_ast_with_table_mode<'a>(
@@ -2157,6 +2287,50 @@ mod tests {
         // comrak escapes a `_` it leaves in a text node (`P\_`); `finish_markdown` unescapes it,
         // while the opening underscore we wrote as a reference stays one.
         assert_eq!(output.trim(), "uau2--&#95;a,2=P2--P\\_ and full\\_join and &#95;x\\_");
+    }
+
+    /// A line of only underscores, alone, after list markers, after a hard line break or once the arXiv stamp
+    /// after it is cut, keeps its text instead of reading back as a thematic break; a blank beside words stays literal.
+    #[test]
+    fn a_line_of_only_underscores_is_not_written_as_a_thematic_break() {
+        for (text, hard_line_breaks, expected) in [
+            ("___", false, "&#95;&#95;&#95;"),
+            (" _ _ _ ", false, "&#95; _ _"),
+            ("* ___", false, "* &#95;&#95;&#95;"),
+            (
+                "* ___ arXiv:2312.13591v2 [hep-ph] 6 Dec 2023",
+                false,
+                "* &#95;&#95;&#95;",
+            ),
+            ("Signature\n____", true, "Signature\\\n&#95;&#95;&#95;&#95;"),
+            ("Name: ____", false, "Name: ____"),
+            ("____ EUR", false, "____ EUR"),
+            ("___ 10", false, "___ 10"),
+            ("_\u{a0}_\u{a0}_", false, "_\u{a0}_\u{a0}_"),
+            // Escaped by `append_text`, where a run can open emphasis; never read as a thematic break.
+            ("___-__-____", false, "&#95;&#95;&#95;-&#95;&#95;-____"),
+            ("_1_2_3_", false, "&#95;1_2_3_"),
+        ] {
+            let mut builder = InternalDocumentBuilder::new("pdf");
+            let index = builder.push_paragraph(text, vec![], None, None);
+            if hard_line_breaks {
+                let attributes = [(HARD_LINE_BREAKS_ATTRIBUTE.to_string(), String::new())];
+                builder.set_attributes(index, attributes.into_iter().collect());
+            }
+            let markdown = crate::rendering::render_markdown(&builder.build());
+            assert_eq!(markdown.trim_end(), expected, "{text:?}");
+        }
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_list(false);
+        builder.push_list_item("___", false, vec![], None, None);
+        let index = builder.push_list_item("foo\n___", false, vec![], None, None);
+        let attributes = [(HARD_LINE_BREAKS_ATTRIBUTE.to_string(), String::new())];
+        builder.set_attributes(index, attributes.into_iter().collect());
+        builder.end_list();
+        assert_eq!(
+            crate::rendering::render_markdown(&builder.build()),
+            "- &#95;&#95;&#95;\n- foo\\\n  &#95;&#95;&#95;\n"
+        );
     }
 
     /// Helper: build AST from doc and render to CommonMark string.
@@ -4104,6 +4278,28 @@ mod tests {
         push_math_paragraph(&mut builder, r"Then $$x^2$$ holds.", &["$$x^2$$"]);
         let markdown = crate::rendering::render_markdown(&builder.build());
         assert_eq!(markdown, "Then $$x^2$$ holds.\n");
+    }
+
+    /// The equation writer for html-to-markdown's output shares this writer's escaping.
+    #[test]
+    fn escaped_math_text_is_what_the_writer_writes_for_math_in_prose() {
+        for (tex, display) in [
+            ("a<b", false),
+            (" x ", false),
+            (r"\{x\} * [y]", false),
+            ("_a ~ b&c", false),
+            (r"x * \{y\}", true),
+        ] {
+            let span = if display {
+                format!("$${tex}$$")
+            } else {
+                format!("${tex}$")
+            };
+            let mut builder = InternalDocumentBuilder::new("test");
+            push_math_paragraph(&mut builder, &format!("Let {span} hold."), &[span.as_str()]);
+            let markdown = crate::rendering::render_markdown(&builder.build());
+            assert_eq!(markdown, format!("Let {} hold.\n", escaped_math_text(tex, display)));
+        }
     }
 
     #[test]

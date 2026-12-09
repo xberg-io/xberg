@@ -8,12 +8,22 @@ use std::hash::Hash;
     feature = "static-embeddings",
     feature = "reranker",
     feature = "sparse-embeddings",
-    feature = "late-interaction"
+    feature = "late-interaction",
+    feature = "candle-ocr"
 ))]
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 
 use lru::LruCache;
+
+/// Resident engines each Candle OCR pool keeps by default. A model is hundreds of MB to
+/// several GB and its key comes from request settings, so an unbounded pool would grow
+/// with every distinct path, revision or dtype a caller sends.
+#[cfg(feature = "candle-ocr")]
+pub(crate) const CANDLE_OCR_RESIDENT_ENGINES: NonZeroUsize = match NonZeroUsize::new(2) {
+    Some(limit) => limit,
+    None => NonZeroUsize::MIN,
+};
 
 /// Engines keyed by the parameters they were loaded with.
 ///
@@ -31,6 +41,15 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
+            building: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// A cache that keeps at most `max_resident` engines, dropping the least recently used.
+    #[cfg(feature = "candle-ocr")]
+    pub(crate) fn bounded(max_resident: NonZeroUsize) -> Self {
+        Self {
+            inner: RwLock::new(LruCache::new(max_resident)),
             building: Mutex::new(HashMap::new()),
         }
     }
@@ -179,6 +198,21 @@ mod tests {
         cache
             .get_or_try_init(name.to_string(), || Ok::<_, ()>(value))
             .expect("init cannot fail")
+    }
+
+    #[cfg(feature = "candle-ocr")]
+    #[test]
+    fn bounded_cache_drops_the_least_recently_used_engine() {
+        let cache: EngineCache<String, u32> = EngineCache::bounded(NonZeroUsize::MIN.saturating_add(1));
+        load(&cache, "a", 1);
+        load(&cache, "b", 2);
+        assert!(cache.get(&"a".to_string()).is_some());
+        load(&cache, "c", 3);
+
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&"b".to_string()).is_none(), "b was least recently used");
+        assert!(cache.get(&"a".to_string()).is_some());
+        assert!(cache.get(&"c".to_string()).is_some());
     }
 
     #[test]

@@ -77,19 +77,24 @@ fn build_archive_doc_inner(
         "{} Archive ({} files, {} bytes)",
         format_name, extraction_metadata.file_count, extraction_metadata.total_size
     );
-    doc.push_element(InternalElement::text(ElementKind::Paragraph, &summary, 0).with_index(idx));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, summary, 0).with_index(idx));
     idx += 1;
 
     let mut file_list = String::from("Files:\n");
     for entry in &extraction_metadata.file_list {
         file_list.push_str(&format!("- {} ({} bytes)\n", entry.path, entry.size));
     }
-    doc.push_element(InternalElement::text(ElementKind::Paragraph, &file_list, 0).with_index(idx));
+    doc.push_element(InternalElement::text(ElementKind::Paragraph, file_list, 0).with_index(idx));
     idx += 1;
 
-    for (path, content) in &text {
-        let text = format!("=== {} ===\n{}", path, content);
-        doc.push_element(InternalElement::text(ElementKind::Paragraph, &text, 0).with_index(idx));
+    for (path, content) in text {
+        let mut body = String::with_capacity(path.len() + content.len() + 10);
+        body.push_str("=== ");
+        body.push_str(&path);
+        body.push_str(" ===\n");
+        body.push_str(&content);
+        drop(content);
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, body, 0).with_index(idx));
         idx += 1;
     }
 
@@ -268,8 +273,9 @@ pub(crate) async fn extract_members(
     if config.max_archive_depth > current_depth && !file_bytes.is_empty() {
         // Path order, not hash order: once the shared budget runs out, which entries were
         // extracted must not change from run to run.
-        let mut entries: Vec<(&String, &Vec<u8>)> = file_bytes.iter().collect();
-        entries.sort_by_key(|(path, _)| *path);
+        // Owned so each member's bytes are freed once its child is extracted.
+        let mut entries: Vec<(String, Vec<u8>)> = file_bytes.into_iter().collect();
+        entries.sort_by(|(left, _), (right, _)| left.cmp(right));
         for (path, bytes) in entries {
             // A timed-out extraction cancels this token (see
             // `ExtractionConfig::ensure_cancel_token`); each entry launches its own
@@ -285,12 +291,12 @@ pub(crate) async fn extract_members(
                 break;
             }
 
-            if is_archive_metadata_path(path) {
+            if is_archive_metadata_path(&path) {
                 filtered_paths.push(path.clone());
                 continue;
             }
 
-            let sniffed_mime = crate::core::mime::detect_mime_type_from_bytes(bytes).ok();
+            let sniffed_mime = crate::core::mime::detect_mime_type_from_bytes(&bytes).ok();
 
             // Sniffing sees markdown/CSV/YAML as plain UTF-8 and returns `text/plain`,
             // so fall back to the extension (as the top-level path does) to reach their
@@ -301,7 +307,7 @@ pub(crate) async fn extract_members(
             // binary garbage as `text/plain`. ~keep
             let file_mime = match sniffed_mime {
                 Some(m) if m != crate::core::mime::PLAIN_TEXT_MIME_TYPE => m,
-                sniffed => crate::core::mime::detect_mime_type(path, false)
+                sniffed => crate::core::mime::detect_mime_type(&path, false)
                     .ok()
                     .or(sniffed)
                     .unwrap_or_else(|| "application/octet-stream".to_string()),
@@ -322,7 +328,7 @@ pub(crate) async fn extract_members(
             // single nested ZIP was already enough to overflow the stack in a debug
             // build. Heap-allocating the child keeps the per-level stack cost constant,
             // matching how every other recursive await in core::extractor is written.
-            match Box::pin(crate::core::extractor::extract_bytes(bytes, &file_mime, &child_config)).await {
+            match Box::pin(crate::core::extractor::extract_bytes(&bytes, &file_mime, &child_config)).await {
                 Ok(result) => {
                     if let Err(error) = budget.charge_child_output(result.content.len()) {
                         let message = format!(

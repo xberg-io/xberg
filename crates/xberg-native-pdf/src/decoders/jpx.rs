@@ -260,7 +260,9 @@ pub fn decode_jpx_at(bytes: &[u8], declared_components: Option<u8>, target: Opti
     // Fast path: every component is full-resolution (the common case) → use the
     // decoder's own interleave. ~keep
     if comps.iter().all(|c| c.samples().len() == npix) {
-        let mut samples = decoded.data_u8();
+        let mut samples = decoded
+            .data_u8()
+            .map_err(|e| Error::UnsupportedFilter(format!("JPXDecode: JPEG 2000 decode failed: {e:?}")))?;
         let mut opacity = None;
         if has_alpha {
             opacity = Some(

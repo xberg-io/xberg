@@ -84,6 +84,40 @@ fn test_parse_msg_content_invalid() {
     assert!(matches!(result.unwrap_err(), XbergError::Parsing { .. }));
 }
 
+fn cfb_header_declaring_fat_sectors(fat_sectors: u32) -> Vec<u8> {
+    let mut data = vec![0u8; 512];
+    data[..4].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0]);
+    data[30..32].copy_from_slice(&9u16.to_le_bytes());
+    data[44..48].copy_from_slice(&fat_sectors.to_le_bytes());
+    data
+}
+
+#[test]
+fn test_pad_cfb_to_fat_size_pads_within_cap() {
+    let data = cfb_header_declaring_fat_sectors(100);
+    let padded = msg::pad_cfb_to_fat_size(&data, 10 * 1024 * 1024);
+    assert_eq!(padded.len(), (1 + 100 * 128) * 512);
+    assert!(padded[512..].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn test_pad_cfb_to_fat_size_refuses_declared_size_above_cap() {
+    let data = cfb_header_declaring_fat_sectors(100);
+    let padded = msg::pad_cfb_to_fat_size(&data, 1024 * 1024);
+    assert!(std::ptr::eq(padded.as_ref(), data.as_slice()));
+}
+
+#[test]
+fn test_parse_msg_truncated_header_respects_content_limit() {
+    let data = cfb_header_declaring_fat_sectors(100);
+    let limits = SecurityLimits {
+        max_content_size: 1024 * 1024,
+        ..SecurityLimits::default()
+    };
+    let err = parse_msg_content_with_nested(&data, None, &limits).unwrap_err();
+    assert!(matches!(err, XbergError::Parsing { .. }));
+}
+
 #[test]
 fn test_simple_eml_parsing() {
     let eml_content =

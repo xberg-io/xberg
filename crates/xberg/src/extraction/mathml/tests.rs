@@ -1016,16 +1016,18 @@ fn test_non_tex_annotation_still_renders_the_presentation_branch() {
     assert_eq!(latex, "E=m");
 }
 
-/// An empty annotation carries nothing, so the presentation tree stands.
+/// An empty or comment-only annotation carries nothing, so the presentation tree stands.
 #[test]
 fn test_empty_tex_annotation_falls_back() {
-    let latex = mathml_to_latex(
-        r#"<semantics>
+    for tex in ["   ", "% just a comment"] {
+        let latex = mathml_to_latex(&format!(
+            r#"<semantics>
             <mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>
-            <annotation encoding="application/x-tex">   </annotation>
-        </semantics>"#,
-    );
-    assert_eq!(latex, "a+b");
+            <annotation encoding="application/x-tex">{tex}</annotation>
+        </semantics>"#
+        ));
+        assert_eq!(latex, "a+b", "annotation: {tex:?}");
+    }
 }
 
 /// Content MathML states meaning rather than layout, so an `apply` tree

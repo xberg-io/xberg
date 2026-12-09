@@ -36,19 +36,17 @@ pub(crate) fn parse_msg_content_with_nested(
     use std::io::Cursor;
 
     let padded: Cow<'_, [u8]>;
-    let data_ref: &[u8] = match cfb::CompoundFile::open(Cursor::new(data)) {
-        Ok(_) => data,
-        Err(_first_err) => {
-            padded = pad_cfb_to_fat_size(data);
+    let mut comp = match cfb::CompoundFile::open(Cursor::new(data)) {
+        Ok(comp) => comp,
+        Err(first_err) => {
+            padded = pad_cfb_to_fat_size(data, security_limits.max_content_size as u64);
             if std::ptr::eq(padded.as_ref(), data) {
-                return Err(XbergError::parsing(format!("Failed to parse MSG file: {_first_err}")));
+                return Err(XbergError::parsing(format!("Failed to parse MSG file: {first_err}")));
             }
-            &padded
+            cfb::CompoundFile::open(Cursor::new(padded.as_ref()))
+                .map_err(|e| XbergError::parsing(format!("Failed to parse MSG file: {e}")))?
         }
     };
-
-    let mut comp = cfb::CompoundFile::open(Cursor::new(data_ref))
-        .map_err(|e| XbergError::parsing(format!("Failed to parse MSG file: {e}")))?;
 
     // Reuse the same nesting-depth counter `SecurityLimits` provides for
     // every other format (XML/HTML/JSON) to guard the `.msg`-in-`.msg`
@@ -68,7 +66,10 @@ pub(crate) fn parse_msg_content_with_nested(
 /// as "Malformed FAT".  By zero-padding to the declared size we let cfb
 /// open the file; streams within the original range parse normally while
 /// the padded area is treated as free sectors.
-pub(super) fn pad_cfb_to_fat_size(data: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+///
+/// The size comes from an untrusted header field, so a declared size above
+/// `max_padded_size` leaves the data unpadded.
+pub(super) fn pad_cfb_to_fat_size(data: &[u8], max_padded_size: u64) -> std::borrow::Cow<'_, [u8]> {
     use std::borrow::Cow;
 
     if data.len() < 76 || data[..4] != [0xD0, 0xCF, 0x11, 0xE0] {
@@ -85,7 +86,7 @@ pub(super) fn pad_cfb_to_fat_size(data: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     let fat_entries = fat_sectors * (sector_size / 4);
     let needed = (1 + fat_entries) * sector_size;
 
-    if needed > 256 * 1024 * 1024 || (data.len() as u64) >= needed {
+    if needed > max_padded_size || (data.len() as u64) >= needed {
         return Cow::Borrowed(data);
     }
 

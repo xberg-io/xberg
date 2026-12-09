@@ -2081,6 +2081,7 @@ async fn resolve_mixed_ocr_layout(
             config.images.as_ref(),
             selected_layout_pages,
             pdf_page_limit(config),
+            config.cancel_token.as_ref(),
         )
         .await
         {

@@ -26,6 +26,8 @@ mod pages;
 pub(crate) mod surfaces;
 use formulas::derive_formulas;
 pub(crate) use formulas::strip_math_delimiters;
+#[cfg(any(feature = "xml", all(feature = "pdf", feature = "formula-recognition")))]
+pub(crate) use formulas::tag_equation;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use ocr_document::adopt_public_ocr_document;
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]

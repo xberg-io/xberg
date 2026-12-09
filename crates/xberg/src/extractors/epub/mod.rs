@@ -12,6 +12,7 @@
 //! - `html-to-markdown-rs` (MIT) - for converting XHTML to Markdown/Djot when requested
 
 mod content;
+pub(crate) use content::expand_named_entities;
 mod metadata;
 mod parsing;
 
@@ -134,12 +135,8 @@ impl EpubExtractor {
                 config.html_options.clone(),
                 config.content_filter.as_ref(),
             );
-            match crate::extraction::html::convert_html_to_markdown_with_metadata(
-                xhtml,
-                html_options,
-                Some(config.output_format.clone()),
-            ) {
-                Ok((converted, _, conversion_warnings)) => {
+            match Self::convert_chapter(xhtml, config, html_options) {
+                Ok((converted, conversion_warnings)) => {
                     crate::extraction::html::push_conversion_warnings(
                         &mut warnings,
                         "epub",
@@ -190,6 +187,42 @@ impl EpubExtractor {
         }
     }
 
+    /// The chapter as Markdown, Djot or plain text, with MathML written as LaTeX in Markdown. The
+    /// LaTeX pass only improves the Markdown, so its failure falls back to the plain pass.
+    fn convert_chapter(
+        xhtml: &str,
+        config: &ExtractionConfig,
+        html_options: Option<html_to_markdown_rs::ConversionOptions>,
+    ) -> Result<(String, Vec<html_to_markdown_rs::ProcessingWarning>)> {
+        let latex = super::html::convert_html_to_markdown_with_latex_math(xhtml, config, html_options.as_ref())
+            .unwrap_or_else(|err| {
+                tracing::debug!(error = %err, "MathML LaTeX pass failed; keeping the flattened equations");
+                None
+            });
+        if let Some(converted) = latex {
+            let mut warnings = converted.warnings;
+            // The LaTeX pass extracts no images, so the plain pass's image warnings come from here.
+            match crate::extraction::html::extract_html_inline_images(xhtml, html_options) {
+                Ok((_, image_warnings)) => warnings.extend(
+                    image_warnings
+                        .into_iter()
+                        .filter(|w| w.kind == html_to_markdown_rs::WarningKind::ImageExtractionFailed),
+                ),
+                Err(err) => tracing::debug!(error = %err, "image warnings unavailable for a chapter with equations"),
+            }
+            return Ok((converted.markdown, warnings));
+        }
+        let (converted, _, warnings) = crate::extraction::html::convert_html_to_markdown_with_metadata(
+            xhtml,
+            html_options,
+            Some(config.output_format.clone()),
+        )?;
+        // A serialized MathML comment in the chapter would reach the output as text. Only the plain
+        // pass is stripped here: run over written equations, the strip can unescape a tag.
+        let converted = super::html::MATHML_COMMENT_RE.replace_all(&converted, "").into_owned();
+        Ok((converted, warnings))
+    }
+
     fn build_document_structure(
         rendered_documents: &[RenderedSpineDocument],
     ) -> Option<crate::types::document_structure::DocumentStructure> {
@@ -227,7 +260,7 @@ impl EpubExtractor {
     /// If `cover_image_path` is provided, the cover image is extracted from the
     /// archive and emitted as the first Image element.
     fn build_internal_document(
-        archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+        archive: &mut ZipArchive<Cursor<&[u8]>>,
         spine_documents: &[content::EpubSpineDocument],
         cover_image_path: Option<&str>,
         budget: &mut SecurityBudget,
@@ -572,11 +605,6 @@ impl EpubExtractor {
 
         if all_converted_successfully && !pre_rendered_fragments.is_empty() {
             let mut combined = pre_rendered_fragments.join("\n\n");
-            // html-to-markdown-rs serialises each <math> element into a comment
-            // next to its rendered text; the HTML extractor strips the same
-            // comment once the equation is recovered as LaTeX.
-            combined = super::html::MATHML_COMMENT_RE.replace_all(&combined, "").into_owned();
-
             combined = combined
                 .lines()
                 .map(|line| line.trim_end())
@@ -590,8 +618,9 @@ impl EpubExtractor {
 
             doc.pre_rendered_content = Some(combined);
             // Deliberately not `OutputFormat::DocTags => "doctags"`: `combined` came from
-            // `convert_html_to_markdown_with_metadata`, which has no DocTags mode and falls
-            // back to Markdown-flavored text for it (`extraction::html::converter::map_output_format`).
+            // `convert_html_to_markdown_with_metadata` (`convert_html_to_markdown_text` for Markdown
+            // with MathML), which has no DocTags mode and falls back to Markdown-flavored text for it
+            // (`extraction::html::converter::map_output_format`).
             // Tagging that text "doctags" would make `derive_extraction_result`'s DocTags arm
             // take it verbatim instead of rendering the (correctly structured) element tree
             // via `render_doctags`. Falling through to "plain" here is intentional: it makes
@@ -745,7 +774,7 @@ impl InternalDocumentExtractor for EpubExtractor {
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "epub", size_bytes = content.len(), "extraction starting");
         let mut budget = SecurityBudget::from_config(config);
-        let cursor = Cursor::new(content.to_vec());
+        let cursor = Cursor::new(content);
 
         let mut archive = ZipArchive::new(cursor).map_err(|e| crate::XbergError::Parsing {
             message: format!("Failed to open EPUB as ZIP: {}", e),

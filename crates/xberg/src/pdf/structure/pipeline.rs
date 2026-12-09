@@ -2017,13 +2017,242 @@ fn annotate_native_layout_classes(
     hints: &[LayoutHint],
     accepted_folio: Option<FolioBounds>,
 ) {
-    let start = usize::from(accepted_folio.is_some_and(|bounds| {
+    let start = usize::from(leads_with_accepted_folio(page, accepted_folio));
+    super::layout_classify::annotate_layout_classes(&mut page[start..], hints, 0.5, 0.2);
+}
+
+/// Whether `page[0]` is the page's accepted folio, which the layout passes leave alone.
+#[cfg(feature = "layout-detection")]
+fn leads_with_accepted_folio(page: &[PdfParagraph], accepted_folio: Option<FolioBounds>) -> bool {
+    accepted_folio.is_some_and(|bounds| {
         page.first().is_some_and(|paragraph| {
             paragraph.layout_class == Some(LayoutHintClass::PageHeader)
                 && rendering_artifact_bbox(paragraph) == Some(bounds)
         })
-    }));
-    super::layout_classify::annotate_layout_classes(&mut page[start..], hints, 0.5, 0.2);
+    })
+}
+
+/// Share of a line's box that must lie inside a formula region for the line to
+/// belong to the equation.
+#[cfg(feature = "layout-detection")]
+const FORMULA_LINE_CONTAINMENT: f32 = 0.6;
+
+/// Whether a segment has a usable position: not the all-zero placeholder, and no
+/// non-finite coordinate, which box arithmetic would carry into a region match.
+#[cfg(feature = "layout-detection")]
+fn segment_has_geometry(seg: &SegmentData) -> bool {
+    [seg.x, seg.y, seg.width, seg.height, seg.baseline_y]
+        .iter()
+        .all(|value| value.is_finite())
+        && !(seg.x == 0.0 && seg.width == 0.0 && seg.y == 0.0 && seg.height == 0.0)
+}
+
+/// A line's box in PDF points, `(left, bottom, right, top)`.
+#[cfg(feature = "layout-detection")]
+fn pdf_line_bbox(line: &PdfLine) -> Option<(f32, f32, f32, f32)> {
+    line.segments
+        .iter()
+        .filter(|seg| segment_has_geometry(seg))
+        .map(segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// Index of the formula region holding most of `bbox`, if any.
+#[cfg(feature = "layout-detection")]
+fn formula_region_of(bbox: (f32, f32, f32, f32), regions: &[(f32, f32, f32, f32)]) -> Option<usize> {
+    let area = ((bbox.2 - bbox.0) * (bbox.3 - bbox.1)).max(f32::EPSILON);
+    regions
+        .iter()
+        .map(|region| rectangle_overlap_area(bbox, *region) / area)
+        .enumerate()
+        .filter(|&(_, containment)| containment >= FORMULA_LINE_CONTAINMENT)
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })
+        .map(|(index, _)| index)
+}
+
+/// Cut native paragraphs at display-formula layout regions.
+///
+/// Native paragraph assembly runs before the layout projection, so a display
+/// equation usually lands inside a body paragraph: its line joins the sentence
+/// above or below it, no element pairs with the formula region, and a formula
+/// model's LaTeX is added beside the paragraph while the equation's glyphs stay
+/// in it. Each run of lines mostly inside one `Formula` region becomes its own
+/// `is_formula` paragraph whose box pairs it with the region; the lines around it
+/// keep the parent's semantics.
+#[cfg(feature = "layout-detection")]
+fn split_display_formula_paragraphs(
+    page: &mut Vec<PdfParagraph>,
+    hints: &[LayoutHint],
+    accepted_folio: Option<FolioBounds>,
+) {
+    let regions: Vec<(f32, f32, f32, f32)> = hints
+        .iter()
+        .filter(|hint| hint.class_name == LayoutHintClass::Formula && hint.confidence >= 0.5)
+        .map(|hint| {
+            (
+                hint.left.min(hint.right),
+                hint.bottom.min(hint.top),
+                hint.left.max(hint.right),
+                hint.bottom.max(hint.top),
+            )
+        })
+        .collect();
+    if regions.is_empty() {
+        return;
+    }
+    let folio = usize::from(leads_with_accepted_folio(page, accepted_folio));
+    let mut parts: Vec<(Option<usize>, PdfParagraph)> = Vec::with_capacity(page.len());
+    for (index, paragraph) in page.drain(..).enumerate() {
+        let keep_whole = index < folio
+            || paragraph.heading_level.is_some()
+            || paragraph.is_formula
+            || paragraph.is_list_item
+            || paragraph.is_code_block
+            || paragraph.is_page_furniture
+            // OCR source spans carry text replacements that assembly keeps only while the
+            // element's text is the one they were computed against, which a part's is not.
+            || !paragraph.ocr_source_spans.is_empty();
+        if keep_whole {
+            parts.push((None, paragraph));
+        } else {
+            parts.extend(split_paragraph_at_regions(paragraph, &regions));
+        }
+    }
+    *page = fold_region_parts(parts);
+}
+
+/// One paragraph cut into runs of lines that share a formula region, each tagged
+/// with its region. A native line can run across a region and the text beside it
+/// (an equation and its "where" clause on one baseline), so lines are cut where
+/// their segments change region first.
+#[cfg(feature = "layout-detection")]
+fn split_paragraph_at_regions(
+    mut paragraph: PdfParagraph,
+    regions: &[(f32, f32, f32, f32)],
+) -> Vec<(Option<usize>, PdfParagraph)> {
+    let spills = |seg: &SegmentData| {
+        formula_region_of(segment_bbox(seg), regions).is_some_and(|region| spills_words_past(seg, regions[region]))
+    };
+    let segment_region = |seg: &SegmentData| formula_region_of(segment_bbox(seg), regions).filter(|_| !spills(seg));
+    let touches_region = paragraph
+        .lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .any(|seg| segment_region(seg).is_some());
+    if !touches_region {
+        return vec![(None, paragraph)];
+    }
+    let lines: Vec<PdfLine> = paragraph
+        .lines
+        .iter()
+        .cloned()
+        .flat_map(|line| split_line_by_region(line, &segment_region))
+        .collect();
+    let tags: Vec<Option<usize>> = lines
+        .iter()
+        .map(|line| {
+            pdf_line_bbox(line)
+                .filter(|_| !line.segments.iter().any(spills))
+                .and_then(|bbox| formula_region_of(bbox, regions))
+        })
+        .collect();
+    if tags.iter().all(Option::is_none) {
+        return vec![(None, paragraph)];
+    }
+    paragraph.lines.clear();
+    let mut runs: Vec<(Option<usize>, Vec<PdfLine>)> = Vec::new();
+    for (line, tag) in lines.into_iter().zip(tags) {
+        match runs.last_mut() {
+            Some((run_tag, run_lines)) if *run_tag == tag => run_lines.push(line),
+            _ => runs.push((tag, vec![line])),
+        }
+    }
+    runs.into_iter()
+        .map(|(tag, lines)| {
+            let mut part = paragraph.clone();
+            // Assembly rebuilds empty text from the lines.
+            part.text = String::new();
+            part.word_count = PdfParagraph::compute_word_count("", &lines);
+            part.block_bbox = lines_block_bbox(&lines);
+            part.lines = lines;
+            if tag.is_some() {
+                part.is_formula = true;
+                part.layout_class = Some(LayoutHintClass::Formula);
+            }
+            (tag, part)
+        })
+        .collect()
+}
+
+/// Whether a segment of several words reaches more than its font size past
+/// `region`'s left or right edge, so some of its words lie outside the crop a
+/// formula model reads and would be lost with the text it replaces. Segments
+/// carry no glyph positions to cut at, so such a segment stays prose.
+#[cfg(feature = "layout-detection")]
+fn spills_words_past(seg: &SegmentData, region: (f32, f32, f32, f32)) -> bool {
+    let (left, _, right, _) = segment_bbox(seg);
+    let overhang = (region.0 - left).max(right - region.2);
+    overhang > seg.font_size && seg.text.trim().contains(char::is_whitespace)
+}
+
+/// Fold every later part of a region into its first, so an equation split by an
+/// unrelated paragraph between its lines in reading order stays one element.
+#[cfg(feature = "layout-detection")]
+fn fold_region_parts(parts: Vec<(Option<usize>, PdfParagraph)>) -> Vec<PdfParagraph> {
+    let mut first_of_region: ahash::AHashMap<usize, usize> = ahash::AHashMap::new();
+    let mut merged: Vec<PdfParagraph> = Vec::with_capacity(parts.len());
+    for (tag, paragraph) in parts {
+        if let Some(region) = tag {
+            if let Some(&index) = first_of_region.get(&region) {
+                let first = &mut merged[index];
+                first.lines.extend(paragraph.lines);
+                first.word_count = PdfParagraph::compute_word_count("", &first.lines);
+                first.block_bbox = lines_block_bbox(&first.lines);
+                continue;
+            }
+            first_of_region.insert(region, merged.len());
+        }
+        merged.push(paragraph);
+    }
+    merged
+}
+
+/// Split a line into runs of segments that share a formula region; segments
+/// without geometry stay with the run before them.
+#[cfg(feature = "layout-detection")]
+fn split_line_by_region(line: PdfLine, segment_region: &impl Fn(&SegmentData) -> Option<usize>) -> Vec<PdfLine> {
+    let template = PdfLine {
+        segments: Vec::new(),
+        ..line.clone()
+    };
+    let mut runs: Vec<(Option<usize>, Vec<SegmentData>)> = Vec::new();
+    for segment in line.segments {
+        let tag = if segment_has_geometry(&segment) {
+            segment_region(&segment)
+        } else {
+            runs.last().and_then(|(tag, _)| *tag)
+        };
+        match runs.last_mut() {
+            Some((run_tag, segments)) if *run_tag == tag => segments.push(segment),
+            _ => runs.push((tag, vec![segment])),
+        }
+    }
+    runs.into_iter()
+        .map(|(_, segments)| PdfLine {
+            segments,
+            ..template.clone()
+        })
+        .collect()
+}
+
+/// Not [`paragraph_geometry_bbox`]: that folds zero-box placeholder segments in at
+/// the origin, and a formula part's box is what pairs it with its region.
+#[cfg(feature = "layout-detection")]
+fn lines_block_bbox(lines: &[PdfLine]) -> Option<(f32, f32, f32, f32)> {
+    lines
+        .iter()
+        .filter_map(pdf_line_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
 fn reorder_pages_by_layout_region(pages: &mut [Vec<PdfParagraph>]) {
@@ -2041,23 +2270,23 @@ fn paragraph_geometry_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f
     if let Some(block_bbox) = paragraph.block_bbox {
         return Some(block_bbox);
     }
-    let mut segments = paragraph.lines.iter().flat_map(|line| line.segments.iter());
-    let first = segments.next()?;
-    let mut bounds = (
-        first.x,
-        first.y.min(first.baseline_y),
-        first.x + first.width,
-        (first.y + first.height).max(first.baseline_y + first.height),
-    );
-    for segment in segments {
-        bounds.0 = bounds.0.min(segment.x);
-        bounds.1 = bounds.1.min(segment.y.min(segment.baseline_y));
-        bounds.2 = bounds.2.max(segment.x + segment.width);
-        bounds.3 = bounds
-            .3
-            .max((segment.y + segment.height).max(segment.baseline_y + segment.height));
-    }
-    Some(bounds)
+    paragraph
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .map(segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// A segment's `(left, bottom, right, top)` box, its vertical extent taken from both `y` and
+/// `baseline_y`.
+fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
+    (
+        segment.x,
+        segment.y.min(segment.baseline_y),
+        segment.x + segment.width,
+        (segment.y + segment.height).max(segment.baseline_y + segment.height),
+    )
 }
 
 #[cfg(feature = "layout-detection")]
@@ -2068,23 +2297,12 @@ fn layout_group_bounds(
     groups
         .iter()
         .map(|group| {
-            let mut group_segments = group.segment_indices.iter().filter_map(|index| segments.get(*index));
-            let first = group_segments.next()?;
-            let mut bounds = (
-                first.x,
-                first.y.min(first.baseline_y),
-                first.x + first.width,
-                (first.y + first.height).max(first.baseline_y + first.height),
-            );
-            for segment in group_segments {
-                bounds.0 = bounds.0.min(segment.x);
-                bounds.1 = bounds.1.min(segment.y.min(segment.baseline_y));
-                bounds.2 = bounds.2.max(segment.x + segment.width);
-                bounds.3 = bounds
-                    .3
-                    .max((segment.y + segment.height).max(segment.baseline_y + segment.height));
-            }
-            Some(bounds)
+            group
+                .segment_indices
+                .iter()
+                .filter_map(|index| segments.get(*index))
+                .map(segment_bbox)
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
         })
         .collect()
 }
@@ -5252,6 +5470,11 @@ pub(crate) struct SegmentStructureConfig<'a> {
     pub acceleration: Option<&'a crate::core::config::acceleration::AccelerationConfig>,
     #[cfg(feature = "layout-detection")]
     pub session_thread_budget: usize,
+    /// Cut native paragraphs at `Formula` layout regions so each display equation
+    /// becomes its own formula paragraph (see [`split_display_formula_paragraphs`]).
+    /// Set when a formula model will recognise those regions.
+    #[cfg(feature = "layout-detection")]
+    pub split_at_formula_regions: bool,
 }
 
 #[cfg(feature = "layout-detection")]
@@ -5492,6 +5715,56 @@ fn document_page_band_frames(
         .collect()
 }
 
+/// Mark each formula element whose text the native math rebuild wrote, while its sentinels still
+/// show it: under `formula_model: vlm`, a formula the VLM does not answer keeps such TeX, where
+/// one holding a text layer's glyphs turns back into a paragraph.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn mark_native_math_formulas(doc: &mut crate::types::internal::InternalDocument) {
+    use crate::types::internal::{ElementKind, NATIVE_MATH_FORMULA_ATTRIBUTE};
+    for element in &mut doc.elements {
+        if element.kind == ElementKind::Formula
+            && crate::pdf::native::math_latex::sentinels::contains_sentinel(&element.text)
+        {
+            element
+                .attributes
+                .get_or_insert_with(Default::default)
+                .insert(NATIVE_MATH_FORMULA_ATTRIBUTE.to_string(), String::new());
+        }
+    }
+}
+
+#[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
+mod native_math_formula_tests {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_MATH_FORMULA_ATTRIBUTE};
+
+    /// Only a formula whose text still carries the native math rebuild's sentinels is marked.
+    #[test]
+    fn only_a_formula_the_native_math_rebuild_wrote_is_marked() {
+        let rebuilt = format!("{DISPLAY_OPEN}x^{{2}}{DISPLAY_CLOSE}");
+        let mut doc = InternalDocument::default();
+        for (kind, text) in [
+            (ElementKind::Formula, rebuilt.as_str()),
+            (ElementKind::Formula, "x 2"),
+            (ElementKind::Paragraph, rebuilt.as_str()),
+        ] {
+            doc.elements.push(InternalElement::text(kind, text, 0));
+        }
+        super::mark_native_math_formulas(&mut doc);
+        let marked: Vec<bool> = doc
+            .elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attributes| attributes.contains_key(NATIVE_MATH_FORMULA_ATTRIBUTE))
+            })
+            .collect();
+        assert_eq!(marked, [true, false, false]);
+    }
+}
+
 fn build_document_structure_with_native(
     mut all_page_segments: Vec<Vec<SegmentData>>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
@@ -5535,6 +5808,8 @@ fn build_document_structure_with_native(
         acceleration,
         #[cfg(feature = "layout-detection")]
         session_thread_budget,
+        #[cfg(feature = "layout-detection")]
+        split_at_formula_regions,
     } = config;
     let page_count = all_page_segments.len();
     tracing::debug!(
@@ -6219,6 +6494,9 @@ fn build_document_structure_with_native(
         };
         assign_native_paragraph_layout(page, &projection.groups, &projection.group_bounds);
         annotate_native_layout_classes(page, &projection.classification_hints, accepted_folio);
+        if split_at_formula_regions {
+            split_display_formula_paragraphs(page, &projection.classification_hints, accepted_folio);
+        }
     }
     // Spill cleanup runs after deferred annotation so layout-only captions,
     // footnotes, and furniture retain their semantic provenance.
@@ -6340,6 +6618,8 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
     );
+    #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+    mark_native_math_formulas(&mut doc);
     crate::pdf::native::math_latex::sentinels::strip_document(&mut doc);
     #[cfg(feature = "formula-recognition")]
     for element in &mut doc.elements {

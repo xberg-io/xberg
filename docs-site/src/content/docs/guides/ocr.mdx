@@ -1609,6 +1609,10 @@ model = "openai/gpt-4o-mini"
 </TabItem>
 </Tabs>
 
+With layout detection on, any `vlm_fallback` other than `disabled` also sends the picture, table and unclassified layout regions of a PDF page read from its text layer to `vlm_config`, with xberg's own region prompts. Setting `layout.vlm_regions` (`VlmRegionConfig`) replaces that selection: it sends table regions with the model's task prompt (`table_prompt`, default `Table Recognition:`), and picture regions with `figures = true` with xberg's figure prompt, whatever `vlm_fallback` says, and `vlm_fallback` then selects no region of its own, so unclassified regions are no longer sent. Either way, a document's region requests go as one batch with at most `vlm_config.max_concurrency` in flight, one at a time when it is unset.
+
+With `layout.formula_model = "vlm"`, layout-detected formula regions go to `vlm_config` too, as one batch per document with the model's formula task prompt (`layout.vlm_regions.formula_prompt`, default `Formula Recognition:`). An answer less than 60% of whose letters and digits the region's text layer holds is refused, and the text layer is kept. `formula_prompt` sits in `layout.vlm_regions`, where `tables` defaults to `true`: to read formulas only, set `tables = false` and leave `figures` off, or native table crops go to `vlm_config` as well.
+
 ### OCR Elements and Word-Level Bounding Boxes
 
 OCR elements are opt-in. Unless `include_elements` is `true`, `ocr_elements` is not set, even when OCR ran and `content` holds the text. For word elements, also set `min_level` to `word`. In Node and TypeScript, set `ocr.elementConfig.includeElements` and `ocr.elementConfig.minLevel`, and read `results[0].ocrElements`.

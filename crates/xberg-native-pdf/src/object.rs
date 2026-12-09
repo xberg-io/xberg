@@ -258,6 +258,33 @@ impl Object {
         self.decode_stream_data_with_decryption(None, 0, 0)
     }
 
+    /// Decode a stream the reader parses as an object stream.
+    ///
+    /// The object cache budget replaces the 100:1 ratio check, because the packed dictionaries repeat their
+    /// keys and a valid stream compresses past 100:1. Only the object stream parser calls this: the
+    /// stream's own `/Type` does not choose it, so a content stream that claims `/Type /ObjStm` keeps the check.
+    pub(crate) fn decode_object_stream_data(
+        &self,
+        decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+        obj_num: u32,
+        gen_num: u32,
+    ) -> Result<Vec<u8>> {
+        let Object::Stream { dict, data } = self else {
+            return Err(Error::InvalidObjectType {
+                expected: "Stream".to_string(),
+                found: self.type_name().to_string(),
+            });
+        };
+        let decrypted_data = decrypt_stream_data(data, decryption_fn, obj_num, gen_num)?;
+        let filters = dict.get("Filter").map(extract_filter_names).unwrap_or_default();
+        if filters.is_empty() {
+            return Ok(decrypted_data.into_owned());
+        }
+        let decode_params = extract_decode_params(dict.get("DecodeParms"));
+        let options = crate::objstm::object_stream_decode_options();
+        crate::decoders::decode_stream_with_options(&decrypted_data, &filters, decode_params.as_ref(), Some(&options))
+    }
+
     pub(crate) fn decode_image_stream_data(&self, expected_filter_output_size: Option<usize>) -> Result<Vec<u8>> {
         self.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, expected_filter_output_size, true, None)
     }

@@ -535,7 +535,7 @@ impl PdfImage {
                         .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
                 } else {
                     let dynamic_image = self.to_dynamic_image()?;
-                    let rgb = dynamic_image.to_rgb8();
+                    let rgb = dynamic_image.into_rgb8();
                     // `ImageBuffer::from_raw` accepts a buffer at least as long
                     // as the image needs, so a mis-declared depth can leave the
                     // RGB buffer larger than width×height×3. Reject that here
@@ -558,7 +558,7 @@ impl PdfImage {
             }
             ImageData::Jpeg(_) => {
                 let dynamic_image = self.to_dynamic_image()?;
-                let rgb = dynamic_image.to_rgb8();
+                let rgb = dynamic_image.into_rgb8();
                 encoder
                     .write_image(rgb.as_raw(), self.width, self.height, image::ColorType::Rgb8.into())
                     .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
@@ -654,7 +654,7 @@ impl PdfImage {
             }
             _ => {
                 let rgb_pixels = match format {
-                    PixelFormat::Grayscale => pixels.iter().flat_map(|&g| vec![g, g, g]).collect(),
+                    PixelFormat::Grayscale => gray_to_rgb(pixels),
                     PixelFormat::CMYK => cmyk_to_rgb_with_transform(pixels, self.build_icc_transform().as_ref()),
                     PixelFormat::RGB => pixels.to_vec(),
                 };
@@ -2987,6 +2987,12 @@ pub fn cmyk_to_rgb(cmyk: &[u8]) -> Vec<u8> {
     cmyk_to_rgb_with_transform(cmyk, None)
 }
 
+fn gray_to_rgb(gray: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity(gray.len().saturating_mul(3));
+    rgb.extend(gray.iter().flat_map(|&g| [g, g, g]));
+    rgb
+}
+
 /// Like [`cmyk_to_rgb`] but routes through an ICC transform when given,
 /// and falls through to §10.3.5 otherwise. Used by save_raw_as_* when
 /// the source image carries an ICC profile.
@@ -3356,7 +3362,7 @@ fn decode_jbig2_image(
     // "successfully", after which nothing else in this function would have
     // caught the size before allocating. Fail fast on the dictionary values
     // alone rather than doing wasted decode work first. ~keep
-    let pixel_count = checked_jbig2_pixel_capacity(width, height)?;
+    checked_jbig2_pixel_capacity(width, height)?;
 
     // The Jbig2Decoder in src/decoders/jbig2.rs is a pass-through: it returns
     // the raw compressed bitstream unchanged, which is exactly what hayro-jbig2
@@ -3389,69 +3395,15 @@ fn decode_jbig2_image(
     // The codestream's page-information segment sizes the decoded page independently of the dictionary. ~keep
     let page_pixel_count = checked_jbig2_pixel_capacity(image.width(), image.height())?;
 
-    struct PixelCollector {
-        pixels: Vec<u8>,
-        row_buf: Vec<u8>,
-        limit: usize,
-        overflowed: bool,
-    }
-
-    impl PixelCollector {
-        fn has_room(&mut self, extra: usize) -> bool {
-            if self
-                .pixels
-                .len()
-                .saturating_add(self.row_buf.len())
-                .saturating_add(extra)
-                > self.limit
-            {
-                self.overflowed = true;
-            }
-            !self.overflowed
-        }
-    }
-
-    impl hayro_jbig2::Decoder for PixelCollector {
-        fn push_pixel(&mut self, black: bool) {
-            if self.has_room(1) {
-                self.row_buf.push(if black { 0 } else { 255 });
-            }
-        }
-
-        // chunk_count is the number of 8-pixel groups, not individual pixels. ~keep
-        fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-            let v = if black { 0u8 } else { 255u8 };
-            let n = chunk_count as usize * 8;
-            if self.has_room(n) {
-                self.row_buf.extend(std::iter::repeat_n(v, n));
-            }
-        }
-
-        fn next_line(&mut self) {
-            if !self.overflowed {
-                self.pixels.append(&mut self.row_buf);
-            }
-        }
-    }
-
-    let mut collector = PixelCollector {
-        pixels: Vec::with_capacity(pixel_count.min(page_pixel_count)),
-        row_buf: Vec::with_capacity(width as usize),
-        limit: pixel_count.max(page_pixel_count),
-        overflowed: false,
-    };
-
-    image
-        .decode(&mut collector)
+    let pixels = image
+        .decode()
+        .map_err(|e| Error::Image(format!("JBIG2 pixel decode error: {e}")))?
+        .data_u8()
         .map_err(|e| Error::Image(format!("JBIG2 pixel decode error: {e}")))?;
-    if collector.overflowed {
-        return Err(Error::Image(
-            "JBIG2 decode produced more pixels than the page bound".to_string(),
-        ));
-    }
+    debug_assert_eq!(pixels.len(), page_pixel_count);
 
     Ok(ImageData::Raw {
-        pixels: collector.pixels,
+        pixels,
         format: PixelFormat::Grayscale,
     })
 }
@@ -6194,5 +6146,34 @@ mod dimension_range_tests {
         d.insert("Width".to_string(), Object::Integer(i64::from(u32::MAX) + 1 + 4));
         d.insert("Height".to_string(), Object::Integer(4));
         assert!(inline_image_dimensions(&d).is_none());
+    }
+}
+
+#[cfg(test)]
+mod gray_widening_tests {
+    use super::*;
+
+    #[test]
+    fn gray_to_rgb_repeats_each_sample_across_the_three_channels() {
+        assert_eq!(gray_to_rgb(&[0, 7, 255]), [0, 0, 0, 7, 7, 7, 255, 255, 255]);
+        assert!(gray_to_rgb(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_raw_gray_image_in_a_non_gray_color_space_widens_to_rgb() {
+        let img = PdfImage::new(
+            2,
+            1,
+            ColorSpace::DeviceRGB,
+            8,
+            ImageData::Raw {
+                pixels: vec![10, 200],
+                format: PixelFormat::Grayscale,
+            },
+        );
+
+        let rgb = img.to_dynamic_image().expect("decodes").into_rgb8();
+
+        assert_eq!(rgb.as_raw().as_slice(), [10, 10, 10, 200, 200, 200]);
     }
 }

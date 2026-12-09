@@ -117,7 +117,8 @@ impl<'doc> TextExtractor<'doc> {
                                     },
                                 )
                                 .is_some()
-                                && !(self.xobject_depth == 0 && Self::tm_parts_ocr_layer_words(buffer, e)) =>
+                                && !(self.xobject_depth == 0 && Self::tm_parts_ocr_layer_words(buffer, e))
+                                && !Self::tm_parts_words(buffer, e, cur_font_size) =>
                         {
                             // Fixed-pitch word-gap recovery (GH#1770). This
                             // continuation path glues consecutive Tm+Tj glyph
@@ -162,6 +163,8 @@ impl<'doc> TextExtractor<'doc> {
 
                             // Same line, same transform, LTR progression →
                             // update width to reflect actual visual extent ~keep
+                            buffer.tm_jumps += 1;
+                            buffer.tm_gap_sum += raw_gap;
                             buffer.extend_to_continuing_tm(advance, text_len);
                             // A new matrix sets the pen again: the pull-back after a ligature
                             // no longer refers to the glyph that ends the run. ~keep
