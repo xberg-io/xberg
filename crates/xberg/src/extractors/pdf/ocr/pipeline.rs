@@ -5709,7 +5709,7 @@ impl MixedOcrContext<'_> {
         let formula_layout_inputs = formula_layout_inputs_for_replaced_pages(
             self.resolved_layout_inputs.take(),
             &accepted_replacements,
-            self.config.layout.as_ref(),
+            self.config,
         );
         MixedOcrRun {
             output: (
@@ -5767,9 +5767,9 @@ impl MixedOcrRun {
 pub(super) fn formula_layout_inputs_for_replaced_pages(
     inputs: Option<PreparedLayoutInputs>,
     replaced_pages: &ahash::AHashMap<u32, String>,
-    layout: Option<&crate::core::config::LayoutDetectionConfig>,
+    config: &ExtractionConfig,
 ) -> Option<PreparedLayoutInputs> {
-    layout?.formula_model.as_ref()?;
+    crate::extractors::pdf::formula_model_in_effect(config)?;
     let (mut images, mut detections) = inputs?;
     let mut any_formula_page = false;
     for (page_idx, (image, detection)) in images.iter_mut().zip(&mut detections).enumerate() {
