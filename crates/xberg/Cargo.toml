@@ -209,6 +209,7 @@ mdx = []
 
 liter-llm = [
     "dep:liter-llm",
+    "dep:lru",
     "dep:minijinja",
     "dep:ureq",
     "dep:secrecy",

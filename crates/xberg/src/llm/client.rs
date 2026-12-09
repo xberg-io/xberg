@@ -5,10 +5,12 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::LazyLock;
 
-use ahash::AHashMap;
 use liter_llm::client::ClientConfig;
 use liter_llm::{LlmInFlightLimitConfig, ManagedClient};
-use parking_lot::RwLock;
+#[cfg(not(target_arch = "wasm32"))]
+use lru::LruCache;
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::Mutex;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::core::config::CredentialProviderConfig;
@@ -732,24 +734,23 @@ fn build_managed_client(config: &LlmConfig, client_config: ClientConfig) -> crat
 ///
 /// A cache keyed on arbitrary caller-supplied config content has unbounded key
 /// cardinality in principle — e.g. a long-running server accepting a distinct per-request
-/// [`LlmConfig`] from untrusted callers. [`MAX_CACHED_LLM_CLIENTS`] caps the number of
-/// distinct clients held at once. Once full, a config that would need a new entry still
-/// gets a correctly-built, fully-functional client from [`cached_managed_client`] — it is
-/// simply not pooled, so that one call loses the cross-call sharing benefit instead of the
-/// process growing without bound. There is no eviction (no LRU) of existing entries: the
-/// cap is a ceiling on distinct configurations, not a size-managed cache, on the
-/// expectation that in-process usage exercises a small, mostly-static set of
-/// configurations (one per configured pipeline stage/feature), not one per request.
+/// [`LlmConfig`] from untrusted callers. [`MAX_CACHED_LLM_CLIENTS`] bounds the number of
+/// distinct clients held at once and the least recently used one leaves first, so the
+/// process cannot grow without bound and a new configuration is always pooled. A client
+/// evicted while requests are still in flight keeps serving them through its own `Arc`;
+/// a later call with that configuration builds a fresh client. Evicting rather than
+/// refusing to pool matters: a config that is never pooled never shares an in-flight
+/// semaphore, so the provider-concurrency limit would stop applying to it.
 ///
 /// Shape matches the engine pools already established in this crate for other expensive,
 /// process-wide resources — see `candle_ocr::trocr_backend::ENGINE_POOL`.
 #[cfg(not(target_arch = "wasm32"))]
-static LLM_CLIENT_POOL: LazyLock<RwLock<AHashMap<[u8; 32], Arc<ManagedClient>>>> =
-    LazyLock::new(|| RwLock::new(AHashMap::new()));
+static LLM_CLIENT_POOL: LazyLock<Mutex<LruCache<[u8; 32], Arc<ManagedClient>>>> =
+    LazyLock::new(|| Mutex::new(LruCache::new(MAX_CACHED_LLM_CLIENTS)));
 
 /// Ceiling on distinct cached LLM client configurations — see [`LLM_CLIENT_POOL`].
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_CACHED_LLM_CLIENTS: usize = 256;
+const MAX_CACHED_LLM_CLIENTS: std::num::NonZeroUsize = std::num::NonZeroUsize::new(256).unwrap();
 
 /// Compute the [`LLM_CLIENT_POOL`] cache key for `config`: a BLAKE3 digest of its
 /// JSON serialization. Never log or otherwise expose this value's input — see
@@ -774,29 +775,18 @@ fn config_digest(config: &LlmConfig) -> crate::Result<[u8; 32]> {
 fn cached_managed_client(config: &LlmConfig) -> crate::Result<Arc<ManagedClient>> {
     let digest = config_digest(config)?;
 
-    {
-        let pool = LLM_CLIENT_POOL.read();
-        if let Some(client) = pool.get(&digest) {
-            return Ok(Arc::clone(client));
-        }
+    if let Some(client) = LLM_CLIENT_POOL.lock().get(&digest) {
+        return Ok(Arc::clone(client));
     }
 
     let client_config = build_client_config(config)?;
     let client = Arc::new(build_managed_client(config, client_config)?);
 
-    let mut pool = LLM_CLIENT_POOL.write();
+    let mut pool = LLM_CLIENT_POOL.lock();
     if let Some(existing) = pool.get(&digest) {
         return Ok(Arc::clone(existing));
     }
-    if pool.len() < MAX_CACHED_LLM_CLIENTS {
-        pool.insert(digest, Arc::clone(&client));
-    } else {
-        tracing::debug!(
-            cached = pool.len(),
-            limit = MAX_CACHED_LLM_CLIENTS,
-            "LLM client cache at capacity; built an unpooled client for this call"
-        );
-    }
+    pool.put(digest, Arc::clone(&client));
     Ok(client)
 }
 
