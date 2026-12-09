@@ -1609,9 +1609,18 @@ model = "openai/gpt-4o-mini"
 </TabItem>
 </Tabs>
 
-With layout detection on, any `vlm_fallback` other than `disabled` also sends the picture, table and unclassified layout regions of a PDF page read from its text layer to `vlm_config`, with xberg's own region prompts. Setting `layout.vlm_regions` (`VlmRegionConfig`) replaces that selection: it sends table regions with the model's task prompt (`table_prompt`, default `Table Recognition:`), and picture regions with `figures = true` with xberg's figure prompt, whatever `vlm_fallback` says, and `vlm_fallback` then selects no region of its own, so unclassified regions are no longer sent. Either way, a document's region requests go as one batch with at most `vlm_config.max_concurrency` in flight, one at a time when it is unset.
+With layout detection on, any `vlm_fallback` other than `disabled` also sends the picture, table and unclassified layout regions of a PDF page read from its text layer to `vlm_config`, with xberg's own region prompts. Setting `layout.vlm_regions` (`VlmRegionConfig`) replaces that selection: it sends table regions with the model's task prompt (`table_prompt`, default `Table Recognition:`), and picture regions with `figures = true` with xberg's figure prompt, whatever `vlm_fallback` says, and `vlm_fallback` then selects no region of its own, so unclassified regions are no longer sent. Either way, a document's region requests go as one batch with at most `vlm_config.max_concurrency` in flight, one at a time when it is unset. No region is sent while OCR is disabled (`disable_ocr = true` or `ocr.enabled = false`).
 
-With `layout.formula_model = "vlm"`, layout-detected formula regions go to `vlm_config` too, as one batch per document with the model's formula task prompt (`layout.vlm_regions.formula_prompt`, default `Formula Recognition:`). An answer that carries too little of the region's text layer is refused, and the text layer is kept.
+With `layout.formula_model = "vlm"`, layout-detected formula regions go to `vlm_config` too, as one batch per document with the model's formula task prompt (`layout.vlm_regions.formula_prompt`, default `Formula Recognition:`). With no `vlm_config`, or OCR disabled, formula regions keep their text layer and a warning is logged. An answer is refused, and the text layer kept, when it was cut off at its token limit or when fewer than 60% of its letters and digits are found in the region's text layer; a text layer with no letters or digits is not checked. Setting `vlm_regions` only for its formula prompt also sends table regions, since `tables` defaults to `true`, so set `tables = false` to send formulas alone:
+
+```toml title="xberg.toml"
+[layout]
+formula_model = "vlm"
+
+[layout.vlm_regions]
+tables = false
+formula_prompt = "Formula Recognition:"
+```
 
 ### OCR Elements and Word-Level Bounding Boxes
 

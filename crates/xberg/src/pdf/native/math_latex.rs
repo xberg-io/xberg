@@ -13,7 +13,7 @@
 
 mod binding;
 mod evidence;
-mod glyphs;
+pub(crate) mod glyphs;
 mod layout;
 #[cfg(test)]
 mod refusal_tests;

@@ -195,22 +195,32 @@ fn overlap_ratio_is_intersection_over_smaller_area() {
 }
 
 /// A recognized formula gets back, as a `\tag`, the equation number the text it replaces ends
-/// with, and never a second one.
+/// with, unless it already carries that number. A different number of its own does not count.
 #[test]
 fn a_dropped_equation_number_comes_back_once() {
     let keep = |latex: &str, replaced: &str| super::keep_equation_number(latex.to_string(), replaced);
     assert_eq!(keep(r"\phi(x),", "\u{3c6}(x), (10)"), r"\phi(x), \tag{10}");
     assert_eq!(keep("a=b", "a = b (4.12)"), r"a=b \tag{4.12}");
     assert_eq!(keep("a=b", "a = b (2a)"), r"a=b \tag{2a}");
+    assert_eq!(keep("a=b", "a = b (3)."), r"a=b \tag{3}");
+    assert_eq!(keep("a=b,", "a = b, (3);"), r"a=b, \tag{3}");
+    assert_eq!(keep(r"=f\left(1\right)", "= f(1) (3)"), r"=f\left(1\right) \tag{3}");
+    assert_eq!(keep(r"a=b\quad(4)", "a = b (3)"), r"a=b\quad(4) \tag{3}");
+    assert_eq!(keep(r"a=b\qquad(3\mathrm{a})", "a = b (3a)"), r"a=b\qquad(3\mathrm{a})");
     for numbered in [
         r"a=b \tag{3}",
         r"a=b \eqno(3)",
         r"a=b\quad(3)",
+        r"a=b ( 3 )",
         r"a=b,\quad(3)\quad.",
-        r"a=b\qquad(3\mathrm{a})",
         r"a=b\mathrm{~(3)}",
+        r"a=b\text{(3)}",
         r"a=b_{(3)}",
-        r"a=b\quad(4)\quad",
+        r"a=b\quad\left(3\right)",
+        r"a=b\qquad\bigl(3\bigr)",
+        r"a=b\quad\big(3\big)",
+        r"a=b\quad(\mathbf{3})",
+        r"a=b\quad(\boldsymbol{3})",
     ] {
         assert_eq!(keep(numbered, "a = b (3)"), numbered);
     }
@@ -266,6 +276,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
     };
     let context = super::FormulaContext {
         layout: &layout,
+        model: layout.formula_model,
         vlm: None,
         content: &[],
     };

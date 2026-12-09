@@ -847,14 +847,21 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
     let replaced = |pages: &[u32]| -> ahash::AHashMap<u32, String> {
         pages.iter().map(|&page| (page, "ocr".to_string())).collect()
     };
-    let layout = LayoutDetectionConfig {
-        formula_model: Some(FormulaModel::LatexOcr),
+    let with_model = |model: Option<FormulaModel>, vlm: bool| ExtractionConfig {
+        layout: Some(LayoutDetectionConfig {
+            formula_model: model,
+            ..Default::default()
+        }),
+        ocr: Some(crate::core::config::OcrConfig {
+            vlm_config: vlm.then(crate::core::config::LlmConfig::default),
+            ..Default::default()
+        }),
         ..Default::default()
     };
+    let latex = with_model(Some(FormulaModel::LatexOcr), false);
 
-    let (images, detections) =
-        formula_layout_inputs_for_replaced_pages(inputs.clone(), &replaced(&[1, 2]), Some(&layout))
-            .expect("replaced page 1 holds a formula region");
+    let (images, detections) = formula_layout_inputs_for_replaced_pages(inputs.clone(), &replaced(&[1, 2]), &latex)
+        .expect("replaced page 1 holds a formula region");
     assert_eq!(images.iter().map(|image| image.width()).collect::<Vec<_>>(), [4, 0, 0]);
     assert_eq!(
         detections
@@ -863,15 +870,21 @@ fn formula_layout_inputs_keep_only_replaced_pages_with_formula_regions() {
             .collect::<Vec<_>>(),
         [1, 0, 0]
     );
+    assert!(formula_layout_inputs_for_replaced_pages(inputs.clone(), &replaced(&[2]), &latex).is_none());
 
-    assert!(formula_layout_inputs_for_replaced_pages(inputs.clone(), &replaced(&[2]), Some(&layout)).is_none());
-    assert!(
-        formula_layout_inputs_for_replaced_pages(
-            inputs.clone(),
-            &replaced(&[1]),
-            Some(&LayoutDetectionConfig::default())
-        )
-        .is_none()
-    );
-    assert!(formula_layout_inputs_for_replaced_pages(inputs, &replaced(&[1]), None).is_none());
+    // `vlm` keeps the pages only when there is a VLM to ask; without one it is as if unset.
+    let vlm = with_model(Some(FormulaModel::Vlm), true);
+    assert!(formula_layout_inputs_for_replaced_pages(inputs.clone(), &replaced(&[1]), &vlm).is_some());
+    let vlm_ocr_disabled = ExtractionConfig {
+        disable_ocr: true,
+        ..vlm
+    };
+    for config in [
+        with_model(Some(FormulaModel::Vlm), false),
+        vlm_ocr_disabled,
+        with_model(None, true),
+        ExtractionConfig::default(),
+    ] {
+        assert!(formula_layout_inputs_for_replaced_pages(inputs.clone(), &replaced(&[1]), &config).is_none());
+    }
 }

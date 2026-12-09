@@ -13,8 +13,9 @@ pub enum FormulaModel {
     /// ~180 MB total, downloaded on demand.
     LatexOcr,
     /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
-    /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. PDF only: the image
-    /// route keeps the region's OCR text.
+    /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. With no
+    /// `ocr.vlm_config`, or OCR disabled, formula regions keep their text layer and a warning is
+    /// logged. PDF only: the image route keeps the region's OCR text.
     Vlm,
 }
 
@@ -308,9 +309,10 @@ pub struct LayoutDetectionConfig {
     /// `None` (the default) keeps the plain OCR text of the region. Setting a
     /// model converts each formula region crop to LaTeX. Requires the
     /// `formula-recognition` feature; without it the setting is ignored. With `vlm`, a
-    /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer that carries
-    /// less than 60% of the letters and digits of the region's text layer is refused: the text
-    /// layer is kept, as a paragraph.
+    /// document's formula crops go to `ocr.vlm_config` as one batch (with no `ocr.vlm_config`, or
+    /// OCR disabled, none go and the text layer is kept), and an answer is refused when fewer than
+    /// 60% of its letters and digits are in the region's text layer (one with none is not
+    /// checked): the text layer is kept, as a paragraph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_model: Option<FormulaModel>,
 

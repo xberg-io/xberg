@@ -109,6 +109,7 @@ async fn recognize(
     let content = letter_pdf(pages.len());
     let context = FormulaContext {
         layout: &layout,
+        model: layout.formula_model,
         vlm: Some(llm),
         content: &content,
     };
@@ -230,6 +231,140 @@ async fn an_inverted_box_inside_the_region_counts_toward_the_text_layer() {
 async fn a_cut_off_formula_answer_keeps_the_text_layer() {
     let element = recognize_one_formula("a + b", "length", "a + b = c + d", &[]).await;
     assert_eq!(element, (ElementKind::Paragraph, "a + b = c + d".to_string()));
+}
+
+/// An answer's `\(...\)` delimiters come off like `$$...$$`, and an answer of delimiters alone is
+/// refused even where the text layer has nothing to check it against.
+#[tokio::test]
+async fn a_formula_answer_loses_its_delimiters_and_one_of_delimiters_alone_is_refused() {
+    let element = recognize_one_formula(r"\(x + y\)", "stop", "x + y", &[]).await;
+    assert_eq!(element, (ElementKind::Formula, "x + y".to_string()));
+    let element = recognize_one_formula("$$$$", "stop", "= + -", &[]).await;
+    assert_eq!(element, (ElementKind::Paragraph, "= + -".to_string()));
+
+    // A bare `$$` survives the strip; on an empty page the region has no text layer to refuse it.
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("$$", "stop")))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (mut doc, mut formulas) = (InternalDocument::default(), Vec::new());
+    let llm = vlm_config(server.uri());
+    let pages = [image::RgbImage::new(612, 792)];
+    recognize(
+        Some(&mut doc),
+        &mut formulas,
+        &pages,
+        &[formula_regions(&[REGION])],
+        &llm,
+    )
+    .await;
+    assert!(doc.elements.is_empty() && formulas.is_empty(), "{formulas:?}");
+}
+
+/// `formula_model: vlm` with no `ocr.vlm_config`, or with OCR disabled by `disable_ocr` or
+/// `ocr.enabled = false`, is no formula model at all: no VLM to send a crop to, and no paragraph
+/// split at formula regions.
+#[test]
+fn a_vlm_formula_model_with_no_vlm_to_ask_is_no_formula_model() {
+    use crate::core::config::{ExtractionConfig, OcrConfig};
+
+    let layout = |formula_model| {
+        Some(LayoutDetectionConfig {
+            formula_model,
+            ..Default::default()
+        })
+    };
+    let with_vlm = ExtractionConfig {
+        layout: layout(Some(FormulaModel::Vlm)),
+        ocr: Some(OcrConfig {
+            vlm_config: Some(LlmConfig::default()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let ocr_off = OcrConfig {
+        enabled: false,
+        ..with_vlm.ocr.clone().unwrap_or_default()
+    };
+    let unread = [
+        ExtractionConfig {
+            ocr: None,
+            ..with_vlm.clone()
+        },
+        ExtractionConfig {
+            disable_ocr: true,
+            ..with_vlm.clone()
+        },
+        ExtractionConfig {
+            ocr: Some(ocr_off),
+            ..with_vlm.clone()
+        },
+        ExtractionConfig {
+            layout: layout(None),
+            ..with_vlm.clone()
+        },
+    ];
+    let in_effect = |config: &ExtractionConfig| {
+        let context = FormulaContext::new(config, &[]).expect("a layout config");
+        assert_eq!(context.vlm.is_some(), context.model == Some(FormulaModel::Vlm));
+        assert_eq!(super::formula_model_configured(config), context.model.is_some());
+        assert_eq!(super::native_layout_readers_configured(config), context.model.is_some());
+        super::formula_model_in_effect(config)
+    };
+    for config in &unread {
+        assert_eq!(in_effect(config), None);
+    }
+    assert_eq!(in_effect(&with_vlm), Some(FormulaModel::Vlm));
+    let latex_ocr = ExtractionConfig {
+        layout: layout(Some(FormulaModel::LatexOcr)),
+        disable_ocr: true,
+        ..with_vlm
+    };
+    assert_eq!(in_effect(&latex_ocr), Some(FormulaModel::LatexOcr));
+}
+
+/// With OCR disabled, or no `ocr.vlm_config`, no VLM is asked, so a formula element keeps its text
+/// layer and its kind, as without `formula_model`, rather than being demoted as if refused.
+#[tokio::test]
+async fn a_formula_keeps_its_text_layer_when_no_vlm_is_asked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(chat_answer("x^{2}", "stop")))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let layout = Some(LayoutDetectionConfig {
+        formula_model: Some(FormulaModel::Vlm),
+        ..Default::default()
+    });
+    let ocr_disabled = crate::core::config::ExtractionConfig {
+        layout: layout.clone(),
+        ocr: Some(crate::core::config::OcrConfig {
+            vlm_config: Some(vlm_config(server.uri())),
+            ..Default::default()
+        }),
+        disable_ocr: true,
+        ..Default::default()
+    };
+    let no_vlm_config = crate::core::config::ExtractionConfig {
+        layout,
+        ..Default::default()
+    };
+    let content = letter_pdf(1);
+    for config in [ocr_disabled, no_vlm_config] {
+        let context = FormulaContext::new(&config, &content).expect("a layout config");
+        let mut doc = InternalDocument::default();
+        doc.elements
+            .push(element(ElementKind::Formula, "x 2 + y 2", REGION_PTS));
+        let pages = [image::RgbImage::new(612, 792)];
+        let detections = [formula_regions(&[REGION])];
+        super::recognize_pdf_formula_regions(Some(&mut doc), &mut Vec::new(), &pages, &detections, &context).await;
+
+        let elements: Vec<(ElementKind, &str)> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+        assert_eq!(elements, [(ElementKind::Formula, "x 2 + y 2")]);
+    }
 }
 
 /// A text layer from a font with no encoding (`=` as a Latin-1 fraction, the equation number's
