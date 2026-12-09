@@ -339,6 +339,64 @@ fn bandacc_a_structured_page_with_more_equal_rows_than_the_ocr_text_keeps_every_
     }
 }
 
+/// A structured page whose table, and optionally one element, hold lines of the paired OCR row.
+#[cfg(feature = "pdf")]
+fn structured_with_cell(rows: &[&str]) -> InternalDocument {
+    let mut doc = structured(rows, Kind::Paragraph);
+    doc.tables.push(crate::types::Table {
+        cells: vec![vec!["Page 7".to_string()]],
+        markdown: "| Page 7 |".to_string(),
+        page_number: 1,
+        bounding_box: None,
+        ..Default::default()
+    });
+    doc
+}
+
+/// The decision reads the OCR row as plain text, and a later pass takes its element line out, so only
+/// a table cell of the structured page holds it. The OCR text holds it once and the table still shows
+/// it, so the OCR row stays in the text.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandacc_an_ocr_row_that_only_a_table_cell_holds_stays() {
+    let plain = PlainOcrRows::of_page(Some(&structured(&["Page 7"], Kind::Paragraph)), Some(1));
+    let mut doc = structured_with_cell(&[]);
+    let mut text = format!("Page 7\n{BODY}");
+    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    assert_eq!(first.misread_ocr_rows.len(), 1, "the OCR row pairs with the native row");
+    super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+    assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
+    assert_eq!(lines_equal(&text, "Page 7"), 1, "the OCR row stays: {text:?}");
+    assert_eq!(doc.tables[0].cells, vec![vec!["Page 7".to_string()]]);
+}
+
+/// The OCR text holds the row twice, one element line and one table cell hold it: the structured
+/// page holds it as often as the text, so the paired OCR row leaves at its element line and the
+/// table keeps its cell.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandacc_an_element_line_and_a_table_cell_of_the_row_take_its_twin_out_at_the_element() {
+    let mut doc = structured_with_cell(&["Page 7"]);
+    let mut text = format!("Page 7\n{BODY}\nPage 7");
+    let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
+    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    assert_eq!(first.misread_ocr_rows.len(), 1, "one OCR row pairs with the native row");
+    super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+    let in_doc = doc
+        .elements
+        .iter()
+        .filter(|element| element.text.trim() == "Page 7")
+        .count();
+    assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
+    assert_eq!(
+        lines_equal(&text, "Page 7"),
+        1,
+        "the twin leaves, the table row stays: {text:?}"
+    );
+    assert_eq!(in_doc, 0, "the twin leaves the elements: {:?}", doc.elements);
+    assert_eq!(doc.tables[0].cells, vec![vec!["Page 7".to_string()]]);
+}
+
 /// Paired emphasis around a number in the native row is formatting, so a bold or italic number pairs
 /// with its plain OCR twin, and the twin leaves. A code span is no emphasis: its backtick stands
 /// before the digit, as `$` does in `$5`, and the OCR row stays.

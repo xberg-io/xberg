@@ -2133,9 +2133,10 @@ fn structured_misread_lines(
     rows.iter()
         .map(|row| {
             let found = candidates.get(&row.key)?;
-            // When the OCR text holds the key more often than the page's elements, a pass took lines
-            // of it out of the structure, and no line left can be told to stand for an unboxed row. ~keep
-            if row.bbox.is_none() && key_count(flat_keys, &row.key) > rows_on_page(doc, row, found).len() {
+            // When the OCR text holds the key more often than the page's elements and table cells, a
+            // pass took lines of it out of the structure, and no line left can be told to stand for an
+            // unboxed row. ~keep
+            if row.bbox.is_none() && key_count(flat_keys, &row.key) > document_row_count(doc, page, row) {
                 return None;
             }
             unique_structured_misread(doc, row, found)

@@ -2627,6 +2627,49 @@ fn boxed_duplicate_misread_leaves_only_its_own_flat_and_structured_row() {
     }
 }
 
+/// The OCR text holds a boxed misread row twice and the structured page once, at the row's box: the
+/// box still finds the row's own line, so the row leaves the text and the structured page there.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_boxed_misread_row_the_ocr_text_holds_more_often_leaves_at_its_box() {
+    use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
+    use crate::core::config::OcrQualityThresholds;
+
+    let (native, mut read) = measure_rows();
+    read.insert(0, read[3].clone());
+    let positions: Vec<_> = std::iter::once(native.len() + 1).chain(0..native.len()).collect();
+    let read = read.join("\n");
+    let rows = super::lines_at_rows(&read, &positions);
+    let native_refs: Vec<_> = native.iter().map(String::as_str).collect();
+    let boxes = super::page_boxes(&native_refs, &rows);
+
+    let mut doc = InternalDocument::new("pdf");
+    for (text, row) in read.lines().zip(&rows).skip(1) {
+        let mut element = InternalElement::text(ElementKind::Paragraph, text, 0);
+        element.bbox = Some(test_row_bbox(row.bbox));
+        doc.push_element(element);
+    }
+    let first = layer_lines_to_put_first(
+        &stored_layer(&native.join("\n")),
+        &read,
+        false,
+        &OcrQualityThresholds::default(),
+        Some(&boxes),
+        PlainOcrRows::of_page(Some(&doc), None),
+    )
+    .expect("the native measure row is restored");
+    assert_eq!(first.lines, native[3]);
+    assert!(first.misread_ocr_rows.iter().all(|row| row.bbox.is_some()));
+    let mut expected = doc.elements.clone();
+    expected.remove(3);
+    let mut expected_flat: Vec<_> = read.lines().collect();
+    expected_flat.remove(4);
+    let mut flat = read.clone();
+    finish_mixed_layer_prepend(&mut flat, Some(&mut doc), &first);
+    assert_eq!(flat, format!("{}\n\n{}", native[3], expected_flat.join("\n")));
+    assert_eq!(doc.elements[1..], expected);
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn test_row_bbox(bbox: super::super::document::LineBox) -> crate::types::BoundingBox {
     crate::types::BoundingBox {
