@@ -206,7 +206,7 @@ mod tests {
     fn run_flat_honours_the_offset_of_a_sliced_output() {
         use ndarray::s;
         let full = ArrayD::from_shape_vec(IxDyn(&[4, 2]), (0..8).map(|v| v as f32).collect()).expect("build");
-        let sliced = full.slice(s![2.., ..]).to_owned();
+        let sliced = full.slice(s![2.., ..]).to_owned().into_dyn();
         let backend = StubBackend { output: sliced };
 
         let (shape, flat) = run_flat(&backend, ArrayD::from_elem(IxDyn(&[1]), 0.0_f32)).expect("run");
