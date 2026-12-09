@@ -323,7 +323,7 @@ pub(crate) fn poll_with_blocking_worker_held<T>(
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod large_stack_tests {
-    use super::run_on_large_stack;
+    use super::{RuntimeSlot, build_runtime, run_on_large_stack, runtime_for_pid};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;

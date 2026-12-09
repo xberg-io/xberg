@@ -2947,7 +2947,7 @@ mod tests {
     use super::PdfParagraph;
     use super::{effective_text, effective_text_cow, reads_as_body_content};
 
-    fn paragraph_with_text(text: &str) -> PdfParagraph {
+    fn plain_paragraph(text: &str) -> PdfParagraph {
         PdfParagraph {
             text: text.to_string(),
             lines: Vec::new(),
@@ -2969,12 +2969,12 @@ mod tests {
 
     #[test]
     fn effective_text_cow_borrows_populated_text_and_matches_the_owned_form() {
-        let populated = paragraph_with_text("Recent Change Log");
+        let populated = plain_paragraph("Recent Change Log");
         let borrowed = effective_text_cow(&populated);
         assert!(matches!(borrowed, std::borrow::Cow::Borrowed(_)));
         assert_eq!(borrowed, effective_text(&populated));
 
-        let empty = paragraph_with_text("");
+        let empty = plain_paragraph("");
         assert_eq!(effective_text_cow(&empty), effective_text(&empty));
     }
 
