@@ -237,3 +237,61 @@ fn image_pass_output_is_identical_at_one_thread_and_four() {
         );
     }
 }
+
+/// A two-page PDF whose first page paints nothing and whose second paints one 2x2 RGB image.
+fn build_pdf_with_an_image_less_first_page() -> Vec<u8> {
+    let bodies: [&[u8]; 7] = [
+        b"<</Type /Catalog /Pages 2 0 R>>",
+        b"<</Type /Pages /Kids [3 0 R 5 0 R] /Count 2>>",
+        b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R>>",
+        b"<</Length 0>>\nstream\n\nendstream",
+        b"<</Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources <</XObject <</Im0 7 0 R>>>> /Contents 6 0 R>>",
+        b"<</Length 30>>\nstream\nq 50 0 0 50 10 10 cm /Im0 Do Q\nendstream",
+        b"<</Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB \
+          /BitsPerComponent 8 /Length 12>>\nstream\n\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\nendstream",
+    ];
+    let mut buf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(buf.len());
+        buf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        buf.extend_from_slice(body);
+        buf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_offset = buf.len();
+    buf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", bodies.len() + 1).as_bytes());
+    for offset in &offsets {
+        buf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    buf.extend_from_slice(
+        format!(
+            "trailer\n<</Size {} /Root 1 0 R>>\nstartxref\n{xref_offset}\n%%EOF\n",
+            bodies.len() + 1
+        )
+        .as_bytes(),
+    );
+    buf
+}
+
+#[test]
+fn an_image_less_page_yields_no_images_and_leaves_its_neighbour_intact_on_both_paths() {
+    let pdf = build_pdf_with_an_image_less_first_page();
+    for max_images_per_page in [None, Some(4)] {
+        let mut doc = crate::pdf::native::NativeDocument::open_bytes(&pdf).expect("the fixture must open");
+        let (images, warnings) = extract_images_with_data(
+            &mut doc,
+            false,
+            max_images_per_page,
+            None,
+            &std::collections::HashMap::new(),
+        )
+        .expect("extraction must not error");
+        assert!(warnings.is_empty(), "got {warnings:?}");
+        assert_eq!(images.len(), 1, "max_images_per_page {max_images_per_page:?}");
+        assert_eq!(
+            images[0].page_number,
+            Some(2),
+            "max_images_per_page {max_images_per_page:?}"
+        );
+    }
+}
