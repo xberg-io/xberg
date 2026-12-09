@@ -630,6 +630,8 @@ impl PdfDocument {
     /// Walk the page tree once and populate page_cache for ALL pages.
     /// This avoids O(n²) cost when pages are accessed sequentially.
     fn populate_page_cache(&self, generation: u64) -> Result<()> {
+        #[cfg(test)]
+        BULK_PAGE_WALKS.set(BULK_PAGE_WALKS.get() + 1);
         let catalog = self.catalog()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
@@ -994,6 +996,8 @@ impl PdfDocument {
     }
 
     fn scan_for_page_refs(&self) -> Vec<ObjectRef> {
+        #[cfg(test)]
+        PAGE_OBJECT_SCANS.set(PAGE_OBJECT_SCANS.get() + 1);
         let mut pages = Vec::new();
 
         // Prime the ObjStm recovery cache up front when the xref looks
@@ -1785,6 +1789,14 @@ const LAZY_THRESHOLD: usize = 64;
 
 /// Attributes a page inherits from its nearest ancestor that sets one (ISO 32000-1 Table 30).
 const INHERITABLE_PAGE_ATTRIBUTES: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
+
+// Object scans for unreachable pages and bulk page-tree walks this thread ran, so a test can count
+// the work a run of lookups does without timing it. ~keep
+#[cfg(test)]
+thread_local! {
+    pub(super) static PAGE_OBJECT_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static BULK_PAGE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// The state the bulk walk that fills the page cache carries down the tree.
 struct BulkWalk {

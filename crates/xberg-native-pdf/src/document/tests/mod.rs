@@ -30,6 +30,7 @@ mod objects;
 mod open;
 mod page_pass_reuse;
 mod page_tree_count;
+mod page_tree_lookups;
 mod page_tree_recovery;
 mod pages;
 mod paths;

@@ -430,7 +430,7 @@ fn page_read_before_authentication_is_not_cached_after_it() {
 /// Root 2 over one Pages node per group, each holding `leaves` pages with their own `/MediaBox`.
 /// A group whose node is not `present` is absent from the file, so its pages are orphans the tree
 /// cannot reach. Returns the PDF and every group's leaf ids in order.
-fn grouped_tree(groups: &[(usize, bool)]) -> (Vec<u8>, Vec<Vec<u32>>) {
+pub(super) fn grouped_tree(groups: &[(usize, bool)]) -> (Vec<u8>, Vec<Vec<u32>>) {
     let mut objects: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
     objects.insert(1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
     let mut next = 10u32;
