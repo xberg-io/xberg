@@ -1,0 +1,370 @@
+use super::*;
+
+#[test]
+fn body_size_text_outside_the_measure_is_not_a_note() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.font_size = 10.0;
+    }
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, INTERLEAVED);
+}
+
+#[test]
+fn rotated_text_in_the_margin_is_not_a_note() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.rotation_degrees = 90.0;
+    }
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, INTERLEAVED);
+}
+
+#[test]
+fn caption_running_into_the_measure_is_not_a_note() {
+    let mut spans = page();
+    spans.push(span("of the figure", 130.0, spans[10].bbox.y, 60.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 3, 9, 4, 10, 12, 5, 6, 7, 11];
+    let before = order.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+#[test]
+fn note_line_of_digits_alone_stays_in_its_block() {
+    let mut spans = page();
+    spans[9].text = "2024".to_string();
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with a 300pt measure and a note `width` wide ending 10pt left of it.
+fn page_with_note_width(width: f32) -> Vec<TextSpan> {
+    let mut spans = page();
+    for index in (1..8).chain([11]) {
+        spans[index].bbox.x = 250.0;
+        spans[index].bbox.width = 300.0;
+    }
+    for span in &mut spans[8..11] {
+        span.bbox.x = 240.0 - width;
+        span.bbox.width = width;
+    }
+    spans
+}
+
+#[test]
+fn note_block_just_under_half_the_measure_moves() {
+    let spans = page_with_note_width(149.0);
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+#[test]
+fn block_wider_than_half_the_measure_stays_where_it_is() {
+    let spans = page_with_note_width(151.0);
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, INTERLEAVED);
+}
+
+/// [`page`] with a 60pt note and a column of 8pt line numbers (spans 12-18) set between it
+/// and the body, one beside each body line, read after its line.
+#[test]
+fn line_numbers_beside_the_body_do_not_join_a_note_block() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.width = 60.0;
+    }
+    for row in 0..7 {
+        spans.push(span(
+            &format!("{}", row + 1),
+            110.0,
+            670.0 - row as f32 * 13.0,
+            10.0,
+            8.0,
+        ));
+    }
+    let before = vec![0, 1, 12, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 16, 6, 17, 7, 18, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// A one-line note set in two spans that the order splits around a body line: a single
+/// span is never interleaved, so the line needs two to be one the pass could move.
+#[test]
+fn single_line_note_stays_where_it_is() {
+    let mut spans = page();
+    for (row, span) in spans[9..11].iter_mut().enumerate() {
+        span.bbox.y = 100.0 - row as f32 * 13.0;
+        span.font_size = 10.0;
+    }
+    spans[8].bbox.width = 40.0;
+    spans.push(span("continued", 84.0, 657.0, 44.0, 8.0));
+    let before = vec![0, 1, 2, 8, 3, 12, 4, 5, 6, 7, 11, 9, 10];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`page`] with the note set at `font_size`.
+fn page_with_note_size(font_size: f32) -> Vec<TextSpan> {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.font_size = font_size;
+        span.bbox.height = font_size;
+    }
+    spans
+}
+
+#[test]
+fn note_just_under_the_size_limit_moves() {
+    let spans = page_with_note_size(9.4);
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+#[test]
+fn note_just_over_the_size_limit_stays_where_it_is() {
+    let spans = page_with_note_size(9.6);
+    let mut order = INTERLEAVED.to_vec();
+    gather(&spans, &mut order);
+    assert_eq!(order, INTERLEAVED);
+}
+
+/// [`page`] with the note set 16pt in and a one-letter marker (span 12) tabbed off before its
+/// first line.
+#[test]
+fn marker_tabbed_off_a_note_moves_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 56.0;
+        span.bbox.width = 72.0;
+    }
+    spans.push(span("a", 40.0, 657.0, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 12, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// A two-line justified note set as word spans whose gaps line up: spans 8 and 10 its first
+/// line, 9 and 12 its second.
+#[test]
+fn justified_note_with_aligned_word_gaps_moves_whole() {
+    let mut spans = page();
+    for index in [8, 9] {
+        spans[index].bbox.width = 40.0;
+    }
+    spans[10].bbox = Rect {
+        x: 96.0,
+        y: 657.0,
+        width: 32.0,
+        height: 8.0,
+    };
+    spans.push(span("words", 96.0, 647.4, 32.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 10, 3, 9, 12, 4, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 10, 9, 12, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`line_numbers_beside_the_body_do_not_join_a_note_block`] set on a grid: the note's lines sit
+/// on the line numbers' baselines and both are tall enough for their lines to chain.
+#[test]
+fn line_numbers_on_the_note_baselines_stay_where_they_are() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    for row in 0..7 {
+        let mut number = span(&format!("{}", row + 1), 110.0, 670.0 - row as f32 * 13.0, 10.0, 8.5);
+        number.bbox.height = 9.0;
+        spans.push(number);
+    }
+    let before = vec![0, 1, 12, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 16, 6, 17, 7, 18, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+#[test]
+fn digit_marker_tabbed_off_a_note_moves_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 56.0;
+        span.bbox.width = 72.0;
+    }
+    spans.push(span("1", 40.0, 657.0, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 12, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// Two stacked notes beside one paragraph, each with its number (spans 18 and 19) tabbed off its
+/// first line.
+#[test]
+fn numbered_sidenotes_keep_their_numbers() {
+    let mut spans = paragraph_with_notes(&[(56.0, 72.0, 657.0), (56.0, 72.0, 592.0)]);
+    spans.push(span("1", 40.0, 657.0, 6.0, 8.0));
+    spans.push(span("2", 40.0, 592.0, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 18, 11, 3, 12, 4, 13, 5, 6, 7, 19, 14, 8, 15, 9, 16, 10, 17];
+    gather(&spans, &mut order);
+    assert_eq!(
+        order,
+        [0, 18, 11, 12, 13, 19, 14, 15, 16, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 17]
+    );
+}
+
+/// A note whose three lines chain, with a line number (spans 12-14) on each of its baselines.
+#[test]
+fn line_numbers_on_each_note_line_stay_where_they_are() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    for row in 0..3 {
+        let mut number = span(&format!("{}", row + 2), 110.0, 657.0 - row as f32 * 13.0, 10.0, 8.5);
+        number.bbox.height = 9.0;
+        spans.push(number);
+    }
+    let before = vec![0, 1, 2, 12, 8, 3, 13, 9, 4, 14, 10, 5, 6, 7, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// The GH#1742 shape: a table set in the left margin whose last column (spans 8-10, 53pt wide
+/// beside the body) is a column of its own, kept from joining its row labels (spans 13-15) by
+/// an introductory line above the labels (span 12) and a page number below the column (span
+/// 16). The column's cells share every baseline with the labels: they are table cells, not a
+/// note.
+#[test]
+fn table_column_in_the_margin_is_not_a_note() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 75.0;
+        span.bbox.width = 53.0;
+    }
+    spans.push(span("an introductory line", 10.0, 700.0, 55.0, 8.0));
+    for y in [657.0, 647.4, 637.8] {
+        spans.push(span("row label", 10.0, y, 40.0, 8.0));
+    }
+    spans.push(span("6", 75.0, 100.0, 5.0, 8.0));
+    let before = vec![0, 12, 1, 2, 13, 8, 3, 14, 9, 4, 15, 10, 5, 6, 7, 11, 16];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`page`] on a 13pt grid with a column of line numbers (spans 12-18) set in the margin left of
+/// the note, one on each body baseline. The numbers are not lettered text: a note whose every
+/// line sits level with one is still a note, not a table column.
+#[test]
+fn note_level_with_line_numbers_in_its_margin_moves() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    for row in 0..7 {
+        let mut number = span(&format!("{}", row + 1), 10.0, 670.0 - row as f32 * 13.0, 10.0, 8.5);
+        number.bbox.height = 9.0;
+        spans.push(number);
+    }
+    let mut order = vec![0, 12, 1, 13, 8, 2, 14, 9, 3, 15, 10, 4, 16, 5, 17, 6, 18, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(
+        order,
+        [0, 12, 8, 9, 10, 1, 13, 2, 14, 3, 15, 4, 16, 5, 17, 6, 18, 7, 11]
+    );
+}
+
+/// A four-line note (spans 8-10 and 12) on a 13pt grid with a label in the margin left of it
+/// level with each of its first two lines (spans 13 and 14), kept from joining the note by a
+/// third label above it (span 15). Half its lines level with margin text is not yet a table
+/// column.
+#[test]
+fn note_with_half_its_lines_level_with_margin_text_moves() {
+    let mut spans = page();
+    for (row, span) in spans[8..11].iter_mut().enumerate() {
+        span.bbox.y = 657.0 - row as f32 * 13.0;
+        span.bbox.width = 60.0;
+        span.bbox.height = 9.0;
+        span.font_size = 8.5;
+    }
+    let mut fourth = span("Note line 3", 40.0, 618.0, 60.0, 8.5);
+    fourth.bbox.height = 9.0;
+    spans.push(fourth);
+    for y in [657.0, 644.0, 700.0] {
+        let mut label = span("label", 10.0, y, 20.0, 8.5);
+        label.bbox.height = 9.0;
+        spans.push(label);
+    }
+    let mut order = vec![0, 15, 1, 13, 8, 2, 14, 9, 3, 10, 4, 12, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 15, 8, 9, 10, 12, 1, 13, 2, 14, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the note's second line set as a word run and a number run (span 12) a word
+/// space apart, read apart from each other. A control: it passes without the tab-stop bounds too.
+#[test]
+fn number_run_on_a_note_line_moves_with_its_note() {
+    let mut spans = page();
+    spans[9].text = "See Schedule".to_string();
+    spans[9].bbox.width = 50.0;
+    spans.push(span("2024", 92.0, 647.4, 20.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 3, 9, 4, 10, 5, 12, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 12, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the note's first body line set with an 8pt run (span 13) far inside it on the
+/// note's baseline: text of the note's size inside the measure that does not continue the note.
+#[test]
+fn note_sized_run_inside_a_body_line_does_not_hold_the_note_back() {
+    let mut spans = page();
+    spans[2].bbox.width = 150.0;
+    spans.push(span("Body 1 rest of the line", 332.0, 657.0, 186.0, 10.0));
+    spans.push(span("SMALL CAPS", 290.0, 657.0, 40.0, 8.0));
+    let mut order = vec![0, 1, 2, 13, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 13, 12, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the note 6pt off the body and an 8pt run (span 12) on the note's first baseline
+/// starting `gap` points right of the note's first line, over the first body line beside it.
+fn page_with_run_off_the_note(gap: f32) -> (Vec<TextSpan>, Vec<usize>) {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 44.0;
+    }
+    spans.push(span("of the figure", 132.0 + gap, 657.0, 20.0, 8.0));
+    (spans, vec![0, 1, 2, 12, 8, 3, 9, 4, 10, 5, 6, 7, 11])
+}
+
+#[test]
+fn run_just_under_a_tab_stop_off_the_note_continues_it() {
+    let (spans, mut order) = page_with_run_off_the_note(7.5);
+    let before = order.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+#[test]
+fn run_just_over_a_tab_stop_off_the_note_is_body_text() {
+    let (spans, mut order) = page_with_run_off_the_note(8.5);
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 12, 3, 4, 5, 6, 7, 11]);
+}
