@@ -312,3 +312,157 @@ fn hanging_label_under_a_short_line_keeps_the_note_where_it_is() {
     gather(&spans, &mut order);
     assert_eq!(order, before);
 }
+
+/// The page of [`note_beside_too_few_body_lines_to_measure_their_leading_stays_where_it_is`] with
+/// every other line reaching the body's minimum width, so three pitch steps 26pt long, the fewest the
+/// leading is measured from, are all there is, the heading set farther than such a step above, and
+/// the note beside the third line.
+#[test]
+fn note_beside_a_body_of_three_pitch_steps_moves() {
+    let mut spans = vec![span("Section heading", 138.0, 710.0, 200.0, 16.0)];
+    for row in 0..7 {
+        let width = if row % 2 == 0 { 150.0 } else { 140.0 };
+        spans.push(span(
+            &format!("Body {row} {BODY_LINE}"),
+            138.0,
+            670.0 - row as f32 * 13.0,
+            width,
+            10.0,
+        ));
+    }
+    for row in 0..3 {
+        spans.push(span(
+            &format!("Note line {row}"),
+            68.0,
+            644.0 - row as f32 * 9.6,
+            60.0,
+            8.0,
+        ));
+    }
+    spans.push(span(&format!("Next {BODY_LINE}"), 138.0, 550.0, 140.0, 10.0));
+    let mut order = vec![0, 1, 2, 3, 8, 4, 9, 5, 10, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with a body line (span 12) 5pt under the next paragraph: one short step does not set the
+/// leading, the median step does.
+#[test]
+fn one_short_step_between_body_lines_does_not_set_the_leading() {
+    let mut spans = page();
+    spans.push(span(&format!("Close {BODY_LINE}"), 138.0, 554.5, 380.0, 10.0));
+    let mut order: Vec<usize> = INTERLEAVED.into_iter().chain([12]).collect();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11, 12]);
+}
+
+/// The page of [`note_beside_too_few_body_lines_to_measure_their_leading_stays_where_it_is`] with a
+/// line at the foot of the page set as a span (12) with a word (13) inside it and a run (14) a tab stop
+/// past that word, still inside the span: the two runs share width on one baseline, a step of nothing
+/// that does not count toward the leading.
+#[test]
+fn runs_sharing_one_baseline_do_not_count_as_a_step() {
+    let mut spans = vec![span("Section heading", 138.0, 700.0, 200.0, 16.0)];
+    for row in 0..7 {
+        let width = if row % 3 == 0 { 150.0 } else { 140.0 };
+        spans.push(span(
+            &format!("Body {row} {BODY_LINE}"),
+            138.0,
+            670.0 - row as f32 * 13.0,
+            width,
+            10.0,
+        ));
+    }
+    for row in 0..3 {
+        spans.push(span(
+            &format!("Note line {row}"),
+            68.0,
+            631.0 - row as f32 * 9.6,
+            60.0,
+            8.0,
+        ));
+    }
+    spans.push(span(&format!("Next {BODY_LINE}"), 138.0, 559.5, 140.0, 10.0));
+    spans.push(span(&format!("Foot {BODY_LINE}"), 300.0, 100.0, 160.0, 10.0));
+    spans.push(span("x", 310.0, 100.0, 6.0, 10.0));
+    spans.push(span(&format!("Overprint {BODY_LINE}"), 330.0, 100.0, 170.0, 10.0));
+    let before = vec![0, 1, 2, 3, 4, 8, 5, 9, 6, 10, 7, 11, 12, 13, 14];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
+
+/// [`page`] with the paragraph's first line ending 10pt short in a 7pt marker (span 12) raised 5pt
+/// off its baseline: the marker shares the line, and the line keeps the baseline of its largest type.
+#[test]
+fn raised_marker_ending_a_line_keeps_the_line_on_its_baseline() {
+    let mut spans = page();
+    spans[1].bbox.width = 370.0;
+    spans.push(span("1", 510.0, 675.0, 4.0, 7.0));
+    let mut order = vec![0, 1, 12, 2, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 12, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the paragraph's first line set in two spans, the second (span 12) with a box of no
+/// height 0.3pt under the first's baseline: a span on the line's baseline shares the line however
+/// little the two overlap.
+#[test]
+fn span_with_no_height_on_a_line_baseline_stays_on_its_line() {
+    let mut spans = page();
+    spans[1].bbox.width = 160.0;
+    let mut rest = span("rest of the line", 300.0, 669.7, 218.0, 10.0);
+    rest.bbox.height = 0.0;
+    spans.push(rest);
+    let mut order = vec![0, 1, 12, 2, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 12, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page_with_indent`] with every body line's box 14pt tall on 13pt steps: lines whose boxes overlap
+/// by a point are still lines of their own, so the indent starts a paragraph.
+#[test]
+fn body_lines_whose_boxes_touch_stay_lines_of_their_own() {
+    let (mut spans, mut order) = page_with_indent(6.0);
+    for span in &mut spans[1..11] {
+        span.bbox.height = 14.0;
+    }
+    gather(&spans, &mut order);
+    assert_eq!(order, NOTE_BEFORE_THE_SECOND_PARAGRAPH);
+}
+
+/// [`page`] with the paragraph's first line set in two spans read right half first (span 12, then
+/// span 1): the line starts at its leftmost span.
+#[test]
+fn line_read_right_half_first_starts_at_its_left_edge() {
+    let mut spans = page();
+    spans[1].bbox.width = 160.0;
+    spans.push(span("rest of the line", 300.0, 670.0, 218.0, 10.0));
+    let mut order = vec![0, 12, 1, 2, 8, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 12, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the next paragraph read before the one the note sits beside: a line set below the
+/// one read after it does not continue its paragraph.
+#[test]
+fn line_read_before_a_paragraph_but_set_below_it_is_not_part_of_it() {
+    let spans = page();
+    let mut order = vec![0, 11, 1, 2, 8, 3, 9, 4, 10, 5, 6, 7];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 11, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7]);
+}
+
+/// [`page_with_indent`] with the line above the indent ending in a 12pt word (span 15): the indent is
+/// measured in the em of the indented line, so 5.5pt still starts a paragraph.
+#[test]
+fn indent_is_measured_in_the_em_of_the_indented_line() {
+    let (mut spans, _) = page_with_indent(5.5);
+    spans[3].bbox.width = 300.0;
+    let mut word = span("WORD", 440.0, 644.0, 78.0, 12.0);
+    word.bbox.height = 12.0;
+    spans.push(word);
+    let mut order = vec![0, 1, 2, 3, 15, 4, 5, 6, 11, 7, 12, 8, 13, 9, 10, 14];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 1, 2, 3, 15, 11, 12, 13, 4, 5, 6, 7, 8, 9, 10, 14]);
+}

@@ -368,3 +368,104 @@ fn run_just_over_a_tab_stop_off_the_note_is_body_text() {
     gather(&spans, &mut order);
     assert_eq!(order, [0, 8, 9, 10, 1, 2, 12, 3, 4, 5, 6, 7, 11]);
 }
+
+/// [`page`] with a blank 8pt span (span 12) in the note's column one note line under its last line,
+/// read after the next paragraph: blank text is no line of the note.
+#[test]
+fn blank_span_under_a_note_stays_where_it_is() {
+    let mut spans = page();
+    spans.push(span(" ", 40.0, 628.2, 20.0, 8.0));
+    let mut order: Vec<usize> = INTERLEAVED.into_iter().chain([12]).collect();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11, 12]);
+}
+
+/// [`page`] with a blank 8pt span (span 12) on the note's first baseline in the gutter, reaching into
+/// the measure: blank text neither runs the note on into the measure nor stands between it and the body.
+#[test]
+fn blank_span_between_a_note_and_the_body_holds_nothing_back() {
+    let mut spans = page();
+    spans.push(span(" ", 130.0, 657.0, 10.0, 8.0));
+    let mut order: Vec<usize> = INTERLEAVED.into_iter().chain([12]).collect();
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11, 12]);
+}
+
+/// [`page`] with the note's first line set in two spans (8 and 12), the second 0.4pt lower, and the
+/// note's next lines 12.2pt under the first: the gap under a note line is measured from its lowest span.
+#[test]
+fn gap_under_a_note_line_is_measured_from_its_lowest_span() {
+    let mut spans = page();
+    spans[8].bbox.width = 60.0;
+    spans.push(span("a", 100.0, 656.6, 6.0, 8.0));
+    spans[9].bbox.y = 644.8;
+    spans[10].bbox.y = 635.2;
+    let mut order = vec![0, 1, 2, 8, 12, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 12, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the note set 16pt in and a year in two spans (12 and 13) tabbed off before its
+/// second line: a column of one line joins the note it sits on, whichever note line that is.
+#[test]
+fn number_tabbed_off_a_lower_note_line_moves_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 56.0;
+        span.bbox.width = 72.0;
+    }
+    spans.push(span("20", 30.0, 647.4, 8.0, 8.0));
+    spans.push(span("24", 39.0, 647.4, 8.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 3, 12, 13, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 12, 13, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with a 60pt note and a sidenote number (span 12) tabbed off the right end of its first line.
+#[test]
+fn number_tabbed_off_the_right_of_a_note_moves_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.width = 60.0;
+    }
+    spans.push(span("1", 110.0, 657.0, 5.0, 8.0));
+    let mut order = vec![0, 1, 2, 8, 12, 3, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 8, 12, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the note set 32pt in and two numbers in columns of their own left of it, one on its
+/// first line (span 12) and one on its second (span 13): the second joins the note first, and the
+/// first then joins what they make together.
+#[test]
+fn numbers_in_two_columns_left_of_a_note_both_move_with_it() {
+    let mut spans = page();
+    for span in &mut spans[8..11] {
+        span.bbox.x = 42.0;
+        span.bbox.width = 86.0;
+    }
+    spans.push(span("1", 10.0, 657.0, 6.0, 8.0));
+    spans.push(span("2", 26.0, 647.4, 6.0, 8.0));
+    let mut order = vec![0, 1, 2, 12, 8, 3, 13, 9, 4, 10, 5, 6, 7, 11];
+    gather(&spans, &mut order);
+    assert_eq!(order, [0, 12, 8, 13, 9, 10, 1, 2, 3, 4, 5, 6, 7, 11]);
+}
+
+/// [`page`] with the note's first line set in three spans (8, 12 and 13), the middle one 0.4pt lower,
+/// and labels in the margin left of it level with the middle span (span 14) and with the note's second
+/// line (span 15), kept from joining the note by a third label above it (span 16). Two of three lines
+/// level with margin text is a table column, and a line is level by its lowest span.
+#[test]
+fn note_with_two_of_three_lines_level_with_margin_text_stays_where_it_is() {
+    let mut spans = page();
+    spans[8].bbox.width = 30.0;
+    spans.push(span("line", 72.0, 656.6, 20.0, 8.0));
+    spans.push(span("zero", 94.0, 657.0, 34.0, 8.0));
+    for y in [656.2, 647.4, 700.0] {
+        spans.push(span("label", 10.0, y, 20.0, 8.0));
+    }
+    let before = vec![0, 16, 1, 14, 2, 8, 12, 13, 3, 15, 9, 4, 10, 5, 6, 7, 11];
+    let mut order = before.clone();
+    gather(&spans, &mut order);
+    assert_eq!(order, before);
+}
