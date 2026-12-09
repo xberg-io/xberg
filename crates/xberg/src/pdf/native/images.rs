@@ -827,9 +827,10 @@ fn extract_page_images(
     }
 }
 
-/// The existing eager/capped path: decode every handle up to `limit`, falling back to the eager
-/// extractor when the handle-based pass comes back empty. Unchanged behavior from before
-/// GH#1732's decode-skip fast path, which applies only to [`outcomes_from_uncapped_page`].
+/// The capped path: decode every handle up to `limit`, falling back to the eager extractor only
+/// when handle enumeration fails. An empty result is final: the handle walk and the eager walk
+/// traverse the same page, so the eager pass would only repeat the work. GH#1732's decode-skip
+/// fast path applies only to [`outcomes_from_uncapped_page`].
 fn outcomes_from_capped_page(
     doc: &NativeDocument,
     page_idx: usize,
@@ -837,18 +838,14 @@ fn outcomes_from_capped_page(
     page_number: u32,
     page_alt_texts: Option<&Vec<Option<String>>>,
 ) -> Vec<PageImageOutcome> {
-    let handle_outcomes = match capped_outcomes_from_page_handles(doc, page_idx, limit, page_number, page_alt_texts) {
-        Ok(outcomes) => outcomes,
+    match capped_outcomes_from_page_handles(doc, page_idx, limit, page_number, page_alt_texts) {
+        Ok(outcomes) => return outcomes,
         Err(error) => {
             tracing::debug!(
                 page = page_idx,
                 "capped image-handle extraction failed; falling back to eager extraction: {error}"
             );
-            Vec::new()
         }
-    };
-    if !handle_outcomes.is_empty() {
-        return handle_outcomes;
     }
     let native_images = match doc.doc.extract_images(page_idx) {
         Ok(imgs) => imgs.into_iter().take(limit).collect(),
@@ -881,18 +878,15 @@ fn outcomes_from_uncapped_page(
                 page = page_idx,
                 "failed to enumerate image handles; falling back to eager extraction: {error}"
             );
-            Vec::new()
+            return match doc.doc.extract_images(page_idx) {
+                Ok(imgs) => decoded_images_to_outcomes(imgs, page_number, page_alt_texts),
+                Err(e) => {
+                    tracing::debug!(page = page_idx, "xberg_native_pdf: failed to extract images: {e}");
+                    Vec::new()
+                }
+            };
         }
     };
-    if handles.is_empty() {
-        return match doc.doc.extract_images(page_idx) {
-            Ok(imgs) => decoded_images_to_outcomes(imgs, page_number, page_alt_texts),
-            Err(e) => {
-                tracing::debug!(page = page_idx, "xberg_native_pdf: failed to extract images: {e}");
-                Vec::new()
-            }
-        };
-    }
 
     let page_dimensions = ocr_skip_candidate_pages.get(&page_number).copied();
     let mut outcomes = Vec::with_capacity(handles.len());
