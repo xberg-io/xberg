@@ -336,3 +336,20 @@ async fn a_documents_formula_regions_go_as_one_batch_and_each_answer_reaches_its
         "{log}"
     );
 }
+
+/// A VLM answer that drops the equation number gets it back from the element it replaces, but not
+/// from a paragraph inside the region, which stays in the output with it.
+#[tokio::test]
+async fn a_dropped_equation_number_comes_back_from_the_replaced_element_only() {
+    let answer = r"\[\phi(x)=x^{2},\]";
+    let element = recognize_one_formula(answer, "stop", "\u{3c6}(x) = x 2 , (10)", &[]).await;
+    assert_eq!(element, (ElementKind::Formula, r"\phi(x)=x^{2}, \tag{10}".to_string()));
+
+    let number = BoundingBox {
+        x0: 280.0,
+        x1: 298.0,
+        ..REGION_PTS
+    };
+    let element = recognize_one_formula(answer, "stop", "\u{3c6}(x) = x 2 ,", &[(number, "(10)")]).await;
+    assert_eq!(element, (ElementKind::Formula, r"\phi(x)=x^{2},".to_string()));
+}
