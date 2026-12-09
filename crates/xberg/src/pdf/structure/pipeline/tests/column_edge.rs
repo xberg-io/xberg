@@ -137,3 +137,192 @@ fn compute_paragraph_gap_ys_keeps_the_lines_of_a_paragraph_that_end_inside_the_c
     let gaps = compute_paragraph_gap_ys(&segments);
     assert_eq!(gaps.len(), 1, "only above the entries: {gaps:?}");
 }
+
+/// GH#3943's g09 page as `(text, baseline, width)` from x 72: a three-line paragraph at a 16pt
+/// pitch ending at 348.3 and 329.3, then four whole sentences at a 23pt pitch.
+const LOOSE_PAGE: [(&str, f32, f32); 7] = [
+    (
+        "The office opens at eight in the morning and closes at noon on",
+        720.0,
+        276.3,
+    ),
+    (
+        "weekdays. Visitors bring a valid identity card and the letter",
+        704.0,
+        257.3,
+    ),
+    ("they received by post.", 688.0, 97.3),
+    (
+        "Waiting times are longest on Monday, so a later day is usually quicker.",
+        665.0,
+        311.8,
+    ),
+    (
+        "Appointments can be booked online, by phone, or at the front desk.",
+        642.0,
+        297.4,
+    ),
+    (
+        "Parking is free for the first hour and costs a small fee after that.",
+        619.0,
+        278.5,
+    ),
+    (
+        "Forms are available in the entrance hall and on the public web site.",
+        596.0,
+        296.2,
+    ),
+];
+
+fn loose_page() -> Vec<SegmentData> {
+    LOOSE_PAGE
+        .iter()
+        .map(|&(text, y, width)| measured(text, y, width))
+        .collect()
+}
+
+/// The gaps between the four sentences of [`LOOSE_PAGE`] (658.5, 635.5 and 612.5).
+fn gaps_between_the_sentences(gaps: &[f32]) -> usize {
+    gaps.iter().filter(|&&gap| gap > 606.0 && gap < 662.0).count()
+}
+
+/// `text` as two segments of one line from x 72 over `width`, split after `left_words` words,
+/// both set at one mean character width.
+fn line_of_two_segments(text: &str, left_words: usize, y: f32, width: f32) -> [SegmentData; 2] {
+    let words: Vec<&str> = text.split(' ').collect();
+    let (left, right) = words.split_at(left_words);
+    let (left, right) = (left.join(" "), right.join(" "));
+    let char_width = width / text.chars().count() as f32;
+    let right_x = 72.0 + char_width * (left.chars().count() + 1) as f32;
+    let mut right_segment = measured(&right, y, 72.0 + width - right_x);
+    right_segment.x = right_x;
+    [
+        measured(&left, y, char_width * left.chars().count() as f32),
+        right_segment,
+    ]
+}
+
+/// Every line of [`LOOSE_PAGE`] as two segments split after `splits[line]` words.
+fn loose_page_in_two_segments(splits: [usize; 7], right_segment_first: bool) -> Vec<SegmentData> {
+    LOOSE_PAGE
+        .iter()
+        .zip(splits)
+        .flat_map(|(&(text, y, width), split)| {
+            let [left, right] = line_of_two_segments(text, split, y, width);
+            if right_segment_first {
+                [right, left]
+            } else {
+                [left, right]
+            }
+        })
+        .collect()
+}
+
+/// The sentences' lines end 11.8pt to 35.8pt past the paragraph's edge at 348.3. Two of the three
+/// lines above an advance of the run end 35.7pt and 31.7pt past it, inside 15 percent of the
+/// column's width (41.4pt) and outside 10 percent (27.6pt), so they still fill the column.
+#[test]
+fn compute_paragraph_gap_ys_lets_run_lines_end_up_to_fifteen_percent_past_the_column_edge() {
+    let mut segments = loose_page();
+    segments[3].width = 311.8;
+    segments[4].width = 308.0;
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only above the sentences: {gaps:?}");
+}
+
+/// The line below the run's last advance is the leftmost line of the run, so it sets the run's
+/// left edge: the paragraph above, which starts there, is in the run's column. The run's own
+/// lines start 30pt further in, more than two line heights.
+#[test]
+fn compute_paragraph_gap_ys_takes_the_run_left_edge_from_the_line_below_its_last_advance() {
+    let mut segments = loose_page();
+    for index in 3..=5 {
+        segments[index].x = 102.0;
+        segments[index].width -= 30.0;
+    }
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only above the sentences: {gaps:?}");
+}
+
+/// Each sentence ends 28pt short of the edge, so it fills only if the first word of the line
+/// below would not have fit: a long word opens each of those lines, the second segment of each
+/// opens with a short one that would have fit.
+#[test]
+fn compute_paragraph_gap_ys_asks_whether_the_first_word_of_the_next_line_fit() {
+    let mut segments: Vec<SegmentData> = loose_page().into_iter().take(3).collect();
+    for (text, y) in [
+        (
+            "Appointments can be booked online, by phone, or at the front desk.",
+            665.0,
+        ),
+        (
+            "Identification must be shown together with the letter received by post.",
+            642.0,
+        ),
+        (
+            "Registration costs a small fee that is paid at the desk on arrival.",
+            619.0,
+        ),
+        (
+            "Documentation is available in the entrance hall and on the web site.",
+            596.0,
+        ),
+    ] {
+        segments.extend(line_of_two_segments(text, 1, y, 248.0));
+    }
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only above the sentences: {gaps:?}");
+}
+
+/// A line ends at its rightmost segment, whichever the content stream lists last.
+#[test]
+fn compute_paragraph_gap_ys_ends_a_line_at_its_rightmost_segment() {
+    let segments = loose_page_in_two_segments([2, 7, 1, 3, 3, 3, 3], false);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only above the sentences: {gaps:?}");
+}
+
+/// A line starts at its leftmost segment, whichever the content stream lists first. Lines 0 and
+/// 1 would start 136pt apart at their rightmost segments.
+#[test]
+fn compute_paragraph_gap_ys_starts_a_line_at_its_leftmost_segment() {
+    let segments = loose_page_in_two_segments([8, 1, 1, 3, 3, 3, 3], true);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 1, "only above the sentences: {gaps:?}");
+}
+
+/// Line 1 ends in a 6pt mark, so its end sits at another size than line 0's. Neither line has a
+/// second one at its size to confirm an edge, and the sentences do not fill one.
+#[test]
+fn compute_paragraph_gap_ys_sizes_a_line_by_its_last_segment() {
+    let mut segments = loose_page();
+    segments[1].width = 250.0;
+    segments.push(seg_at("2", 322.0, 704.0, 6.0, false));
+    segments.last_mut().expect("pushed").width = 7.3;
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps_between_the_sentences(&gaps), 3, "one gap per advance: {gaps:?}");
+}
+
+/// A two-line paragraph below the sentences advances 21.6pt, more than the leading plus half a
+/// line (21pt) and less than 1.5 times the leading (24pt). That is space after, not a wrapped
+/// line of the column, so its lines end where the paragraph above is not confirmed to end and
+/// show no edge for the sentences to fill.
+#[test]
+fn compute_paragraph_gap_ys_does_not_read_a_line_advancing_beyond_the_leading_as_wrapped() {
+    let mut segments = loose_page();
+    segments[1].width = 228.0;
+    segments.extend([
+        measured("Opening hours of the branches differ by the", 556.0, 277.0),
+        measured("day of the week and the public holidays of", 534.4, 268.0),
+        measured("the year.", 512.8, 90.0),
+    ]);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps_between_the_sentences(&gaps), 3, "one gap per advance: {gaps:?}");
+}
