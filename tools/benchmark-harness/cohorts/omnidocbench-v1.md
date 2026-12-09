@@ -1,7 +1,8 @@
 # `omnidocbench-native-v1` and `omnidocbench-ocr-v1` cohorts
 
 150 OmniDocBench pages, each run as its original single-page PDF by every PDF competitor (`expected_frameworks`
-matches `native-pdf-structured-v1`), split by text layer:
+matches `native-pdf-structured-v1`; markitdown runs only the native cohort, since it rejects every scan), split by
+text layer:
 
 | Cohort | Pages | Members | `ocr_enabled` |
 | --- | ---: | --- | --- |

@@ -20,7 +20,7 @@ pub(crate) struct NestedMessagePayload {
 /// Parse .eml file content (RFC822 format)
 #[cfg(test)]
 pub(crate) fn parse_eml_content(data: &[u8]) -> Result<EmailExtractionResult> {
-    Ok(parse_eml_content_internal(data, false, None)?.result)
+    Ok(parse_eml_content_internal(data, false, None, SecurityLimits::default().max_html_elements)?.result)
 }
 
 /// Address- and header-derived fields read from a parsed `mail_parser::Message`, before
@@ -480,13 +480,15 @@ pub(super) fn extract_email_bodies(
 
 /// Resolve the final `html_content` (an HTML-typed message with no genuine HTML part
 /// falls back to its plain-text body, since that is the only body it has) and the
-/// plain-text `content` field derived from whichever body is present, preferring HTML.
+/// plain-text `content` field derived from whichever body is present, preferring HTML, with the
+/// warnings raised while cleaning the HTML body.
 pub(super) fn resolve_email_content(
     plain_text: &Option<String>,
     html_content: Option<String>,
     should_treat_as_html: bool,
-    warnings: &mut Vec<ProcessingWarning>,
-) -> (Option<String>, String) {
+    max_html_elements: usize,
+) -> (Option<String>, String, Vec<ProcessingWarning>) {
+    let mut warnings = Vec::new();
     let html_content = if should_treat_as_html && html_content.is_none() && plain_text.is_some() {
         plain_text.clone()
     } else {
@@ -494,14 +496,14 @@ pub(super) fn resolve_email_content(
     };
 
     let content = if let Some(html) = &html_content {
-        clean_html_content(html, warnings)
+        clean_html_content_within(html, max_html_elements, &mut warnings)
     } else if let Some(plain) = plain_text {
         plain.clone()
     } else {
         String::new()
     };
 
-    (html_content, content)
+    (html_content, content, warnings)
 }
 
 // mail-parser 0.11 accepted a final header-name token without a colon, but exposed no body.
@@ -542,12 +544,9 @@ pub(super) fn parse_eml_content_internal(
     data: &[u8],
     include_nested_messages: bool,
     max_nested_message_bytes: Option<u64>,
+    max_html_elements: usize,
 ) -> Result<ParsedEmailContent> {
-    let data = if let Some(transcoded) = maybe_transcode_utf16(data) {
-        std::borrow::Cow::Owned(transcoded)
-    } else {
-        std::borrow::Cow::Borrowed(data)
-    };
+    let data = maybe_transcode_utf16(data).map_or(std::borrow::Cow::Borrowed(data), std::borrow::Cow::Owned);
 
     let Some(parsed) = mail_parser::MessageParser::default().parse(&data) else {
         return parse_legacy_unterminated_headerless(&data);
@@ -564,8 +563,8 @@ pub(super) fn parse_eml_content_internal(
         .unwrap_or(false);
 
     let (plain_text, html_content) = extract_email_bodies(&message, should_treat_as_html);
-    let mut warnings = Vec::new();
-    let (html_content, content) = resolve_email_content(&plain_text, html_content, should_treat_as_html, &mut warnings);
+    let (html_content, content, warnings) =
+        resolve_email_content(&plain_text, html_content, should_treat_as_html, max_html_elements);
 
     let nested_messages = if include_nested_messages {
         collect_nested_message_payloads(&message, max_nested_message_bytes)

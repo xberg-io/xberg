@@ -1,4 +1,6 @@
 use super::*;
+#[path = "image_budget_tests/devicen.rs"]
+mod devicen;
 #[path = "image_budget_tests/guards.rs"]
 mod guards;
 #[path = "image_budget_tests/in_place.rs"]
@@ -7,6 +9,8 @@ mod in_place;
 mod native;
 #[path = "image_budget_tests/resize.rs"]
 mod resize;
+#[path = "image_budget_tests/separation.rs"]
+mod separation;
 #[path = "image_budget_tests/source.rs"]
 mod source;
 

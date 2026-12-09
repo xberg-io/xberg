@@ -4,6 +4,7 @@
 
 pub mod auto;
 pub mod ccitt_bilevel;
+pub(crate) mod devicen_tints;
 pub mod forms;
 pub mod gap_statistics;
 pub mod geometric_spacing;
@@ -13,6 +14,7 @@ pub mod page_labels;
 pub mod paths;
 pub mod pattern_detector;
 pub mod recovery_tally;
+pub(crate) mod separation_tints;
 pub mod structured;
 pub mod synthetic_structure;
 pub mod text;

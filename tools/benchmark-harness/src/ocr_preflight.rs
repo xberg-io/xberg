@@ -299,6 +299,12 @@ fn ensure_resolvable_in(
     Ok(())
 }
 
+/// Debian spells a tessdata code's package with hyphens (`chi_sim` ships as
+/// `tesseract-ocr-chi-sim`).
+fn debian_pack_name(lang: &str) -> String {
+    lang.replace('_', "-")
+}
+
 /// Build the actionable error for a missing pack, distinguishing an explicit pin
 /// from the implicit default so the message points at the real cause.
 fn missing_pack_error(
@@ -320,8 +326,9 @@ fn missing_pack_error(
     let remedy = match model {
         xberg::TessdataModel::Fast => format!(
             "Install the pack before benchmarking so it is not downloaded inside the timed run (Linux: \
-             `apt-get install tesseract-ocr-{lang}`; macOS: `brew install tesseract-lang`), or set TESSDATA_PREFIX \
-             to a directory that contains it."
+             `apt-get install tesseract-ocr-{}`; macOS: `brew install tesseract-lang`), or set TESSDATA_PREFIX \
+             to a directory that contains it.",
+            debian_pack_name(lang)
         ),
         xberg::TessdataModel::Best => format!(
             "Provision the tessdata_best pack before benchmarking so it is not downloaded inside the timed run: \
@@ -756,6 +763,20 @@ mod tests {
         assert!(
             message.contains("tesseract-ocr-zzz"),
             "message should include an install hint: {message}"
+        );
+    }
+
+    #[test]
+    fn install_hint_names_the_debian_package_for_a_script_variant_pack() {
+        let dir = TempDir::new().unwrap();
+        let fixtures = vec![fixture_with_language(Some("chi_sim"))];
+        let error =
+            ensure_resolvable_in(&fixtures, true, &[dir.path().to_path_buf()], xberg::TessdataModel::Fast).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("'chi_sim.traineddata'"), "{message}");
+        assert!(
+            message.contains("`apt-get install tesseract-ocr-chi-sim`"),
+            "Debian names the pack tesseract-ocr-chi-sim: {message}"
         );
     }
 

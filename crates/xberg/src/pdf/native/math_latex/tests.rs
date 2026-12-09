@@ -2308,3 +2308,150 @@ fn the_subscript_of_an_upper_row_does_not_link_to_the_row_below_it() {
     ];
     assert_eq!(linked_spans(&spans), [vec![0, 1], vec![2]]);
 }
+
+/// Words a math font sets one run each, a fraction of an em apart, in `font` at `size` on
+/// `baseline` from `x`: half an em a letter, `gap` points between words.
+fn word_runs(text: &str, font: &str, size: f32, x: f32, baseline: f32, gap: f32) -> Vec<TextSpan> {
+    let mut x = x;
+    text.split_whitespace()
+        .map(|word| {
+            let width = word.chars().count() as f32 * size * 0.5;
+            let run = span(word, font, size, x, width, baseline);
+            x += width + gap;
+            run
+        })
+        .collect()
+}
+
+/// A word processor sets an equation in a `*Math` font, each word its own run with no space
+/// glyph: a fraction whose parts are phrases keeps its word spaces, as does the line before it
+/// (#3971).
+#[test]
+fn should_keep_the_word_spaces_of_a_wordy_fraction_part() {
+    let font = "ABCDEF+CambriaMath";
+    let mut spans = word_runs("Participant Rate =", font, 11.0, 100.0, 700.0, 3.0);
+    let numerator = word_runs("students reaching proficiency", font, 8.0, 200.0, 708.0, 2.4);
+    let denominator = word_runs("number of students tested", font, 8.0, 200.0, 692.0, 2.4);
+    spans.extend(numerator);
+    spans.extend(denominator);
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$Participant\\ Rate=\\frac{students\\ reaching\\ proficiency}{number\\ of\\ students\\ tested}$$"]
+    );
+}
+
+/// The same equation read with each phrase as one run, the word spaces in its text.
+#[test]
+fn should_keep_the_word_spaces_inside_one_run_of_a_fraction_part() {
+    let font = "ABCDEF+CambriaMath";
+    let spans = vec![
+        span("Participant Rate", font, 11.0, 100.0, 85.5, 700.0),
+        span("=", font, 11.0, 188.5, 5.5, 700.0),
+        span("students reaching proficiency", font, 8.0, 200.0, 112.8, 708.0),
+        span("number of students tested", font, 8.0, 200.0, 95.2, 692.0),
+    ];
+    let rewritten = rewrite_math_spans(&spans).expect("the equation is rewritten");
+    assert_eq!(
+        texts(&rewritten),
+        ["$$Participant\\ Rate=\\frac{students\\ reaching\\ proficiency}{number\\ of\\ students\\ tested}$$"]
+    );
+}
+
+/// The rewritten text of `y = ` and `runs`, each `(text, size, x, width)` on one baseline in a
+/// math font: the relation makes the row a formula.
+fn rewritten_row(runs: &[(&str, f32, f32, f32)]) -> Vec<String> {
+    let font = "ABCDEF+CambriaMath";
+    let x0 = runs.first().map_or(100.0, |run| run.2);
+    let mut spans = vec![
+        span("y", font, 10.0, x0 - 20.0, 5.0, 700.0),
+        span("=", font, 10.0, x0 - 12.0, 7.8, 700.0),
+    ];
+    spans.extend(
+        runs.iter()
+            .map(|&(text, size, x, width)| span(text, font, size, x, width, 700.0)),
+    );
+    rewrite_math_spans(&spans)
+        .map(|rewritten| texts(&rewritten).iter().map(|text| (*text).to_owned()).collect())
+        .unwrap_or_default()
+}
+
+/// Two runs a thin space (0.16 em) apart are one product.
+#[test]
+fn should_not_space_two_runs_a_thin_space_apart() {
+    assert_eq!(
+        rewritten_row(&[("ab", 10.0, 100.0, 10.0), ("cd", 10.0, 111.6, 10.0)]),
+        ["$$y=abcd$$"]
+    );
+}
+
+/// Two runs a word space (0.25 em) apart are two words.
+#[test]
+fn should_space_two_runs_a_word_space_apart() {
+    assert_eq!(
+        rewritten_row(&[("ab", 10.0, 100.0, 10.0), ("cd", 10.0, 112.5, 10.0)]),
+        ["$$y=ab\\ cd$$"]
+    );
+}
+
+/// A lone letter after a word, with nothing after it, is a variable.
+#[test]
+fn should_not_space_a_lone_variable_after_a_word() {
+    assert_eq!(
+        rewritten_row(&[("Rate", 10.0, 100.0, 20.0), ("x", 10.0, 122.5, 5.0)]),
+        ["$$y=Ratex$$"]
+    );
+}
+
+/// A number before a lone letter is its coefficient.
+#[test]
+fn should_not_space_a_coefficient_from_its_variable() {
+    assert_eq!(
+        rewritten_row(&[("16", 10.0, 100.0, 10.0), ("x", 10.0, 112.5, 5.0)]),
+        ["$$y=16x$$"]
+    );
+}
+
+/// A bracket stretched to twice the size of the words it encloses does not widen the word space.
+#[test]
+fn should_space_words_inside_a_stretched_bracket() {
+    assert_eq!(
+        rewritten_row(&[
+            ("(", 20.0, 90.0, 6.0),
+            ("ab", 10.0, 100.0, 10.0),
+            ("cd", 10.0, 112.5, 10.0),
+            (")", 20.0, 126.0, 6.0),
+        ]),
+        ["$$y=(ab\\ cd)$$"]
+    );
+}
+
+/// A one-glyph word or number beside a word of letters, and a number before one, keep their spaces.
+#[test]
+fn should_space_one_glyph_words_and_numbers_beside_words() {
+    let runs = |text: &str| {
+        let mut x = 100.0;
+        text.split_whitespace()
+            .map(|word| {
+                let width = word.chars().count() as f32 * 5.0;
+                let run = (word.to_owned(), x, width);
+                x += width + 2.5;
+                run
+            })
+            .collect::<Vec<_>>()
+    };
+    for (text, tex) in [
+        ("rate of a school", "$$y=rate\\ of\\ a\\ school$$"),
+        ("grade 3 students", "$$y=grade\\ 3\\ students$$"),
+        ("2023 enrollment", "$$y=2023\\ enrollment$$"),
+    ] {
+        let separate = runs(text);
+        let row: Vec<(&str, f32, f32, f32)> = separate
+            .iter()
+            .map(|(word, x, width)| (word.as_str(), 10.0, *x, *width))
+            .collect();
+        assert_eq!(rewritten_row(&row), [tex], "{text} as runs");
+        let width = text.chars().count() as f32 * 5.0;
+        assert_eq!(rewritten_row(&[(text, 10.0, 100.0, width)]), [tex], "{text} as one run");
+    }
+}

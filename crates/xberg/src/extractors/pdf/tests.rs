@@ -10821,3 +10821,86 @@ mod inline_vlm_tables {
         assert!(ocr_result.ocr_internal_document.is_none());
     }
 }
+
+/// #3969: pages 3 5 6 under a root `/Count 4`, with page 13 outside the tree when `orphan`.
+#[cfg(feature = "pdf")]
+fn overstated_count_pdf(orphan: bool) -> Vec<u8> {
+    let words = [
+        (3, 4, "alpha bravo charlie delta"),
+        (5, 7, "echo foxtrot golf hotel"),
+        (6, 8, "india juliet kilo lima"),
+        (13, 16, "uniform victor whiskey xray"),
+    ];
+    let mut objects = std::collections::BTreeMap::from([
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R 5 0 R 6 0 R] /Count 4 >>".to_string()),
+        (9, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string()),
+    ]);
+    for (page, contents, text) in words.into_iter().take(if orphan { 4 } else { 3 }) {
+        let stream = format!("BT /F1 18 Tf 72 700 Td ({text}) Tj ET");
+        objects.insert(
+            page,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {contents} 0 R \
+                 /Resources << /Font << /F1 9 0 R >> >> >>"
+            ),
+        );
+        objects.insert(
+            contents,
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+        );
+    }
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = std::collections::HashMap::new();
+    for (number, body) in &objects {
+        offsets.insert(*number, pdf.len());
+        pdf.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref_at = pdf.len();
+    let size = objects.keys().max().unwrap() + 1;
+    pdf.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for number in 1..size {
+        match offsets.get(&number) {
+            Some(offset) => pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes()),
+            None => pdf.extend_from_slice(b"0000000000 65535 f \n"),
+        }
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+/// #3969: a root `/Count` larger than its `/Kids` hold no longer fails the extraction: the
+/// listed pages extract, and a page object outside the tree follows them.
+#[tokio::test]
+#[cfg(feature = "pdf")]
+async fn overstated_page_tree_count_extracts_the_listed_pages_then_the_orphan() {
+    for (orphan, expected) in [(true, 4), (false, 3)] {
+        let result = PdfExtractor::new()
+            .extract_content(
+                &overstated_count_pdf(orphan),
+                "application/pdf",
+                &ExtractionConfig::default(),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("orphan={orphan}: extraction must succeed: {error}"));
+        let content = crate::extraction::derive::derive_extraction_result(
+            result,
+            false,
+            crate::core::config::OutputFormat::Plain,
+        )
+        .content;
+        let phrases = [
+            "alpha bravo charlie delta",
+            "echo foxtrot golf hotel",
+            "india juliet kilo lima",
+            "uniform victor whiskey xray",
+        ];
+        for (index, phrase) in phrases.iter().enumerate() {
+            assert_eq!(
+                content.contains(phrase),
+                index < expected,
+                "orphan={orphan}: {phrase:?} in {content:?}"
+            );
+        }
+    }
+}

@@ -17,7 +17,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::adapter::declared_ocr_language_policy;
+use crate::adapter::{declared_ocr_language_policy, declared_timing_regime};
 use crate::aggregate::{
     NewConsolidatedResults, PerFixtureRow, PerformancePercentiles, SCHEMA_VERSION, comparison_for_cohort,
     extract_framework_and_mode,

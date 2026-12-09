@@ -374,21 +374,22 @@ pub struct PerFixtureRow {
 ///
 /// Rankings are segmented by timing regime before anything is ranked: warm steady-state rows
 /// (a retained engine or server) compete only with other warm rows, and cold end-to-end rows
-/// compete only with other cold rows. [`Self::headline`] is the published table and is warm-first
-/// (warm whenever the run contains a warm lane); [`Self::cold`] keeps the cold-start story
-/// available. The flat ranking fields below mirror [`Self::cold`] for older consumers.
+/// compete only with other cold rows. [`Self::headline`] is the published table and is cold-first
+/// (cold whenever the run has a cold row, since xberg's release cells run cold);
+/// [`Self::warm`] keeps warm-server frameworks such as Docling in their own table. The flat
+/// ranking fields below mirror [`Self::cold`] for older consumers.
 ///
 /// Quality-based ranking values, including Pareto SF1, are the reported median multiplied by
 /// accountable success coverage. Raw quality percentiles remain available in
 /// [`PerformancePercentiles::quality`]. ~keep
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ComparisonData {
-    /// Regime the headline table covers: `warm_in_process` when any warm lane ran, otherwise
-    /// `cold_process`. A framework that ran in only one regime appears only in that regime's
+    /// Regime the headline table covers: `cold_process` when any cold lane ran, otherwise
+    /// `warm_in_process`. A framework that ran in only one regime appears only in that regime's
     /// table; its absence from the other is explicit (there is no pooled row).
     #[serde(default = "default_headline_timing_regime")]
     pub headline_timing_regime: TimingRegime,
-    /// The published headline table: [`Self::warm`] when it exists, otherwise [`Self::cold`].
+    /// The published headline table: [`Self::cold`] when it exists, otherwise [`Self::warm`].
     #[serde(default)]
     pub headline: RegimeComparison,
     /// Warm steady-state table (retained engine or persistent server). `None` when no framework
@@ -461,7 +462,7 @@ pub(crate) const fn default_headline_timing_regime() -> TimingRegime {
 }
 
 impl ComparisonData {
-    /// The table published as the headline: warm when the run contains a warm lane, else cold.
+    /// The table published as the headline: cold when the run contains a cold lane, else warm.
     pub fn headline_table(&self) -> &RegimeComparison {
         &self.headline
     }

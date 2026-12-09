@@ -311,6 +311,39 @@ mod tests {
         assert_eq!(result.quality_score, Some(0.4));
     }
 
+    /// xberg#3968: a VLM-OCR'd page reports text but no per-element confidence. Its elements
+    /// must not cap a clean document's score at zero.
+    #[tokio::test]
+    async fn quality_score_is_unaffected_by_elements_without_recognition_confidence() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+        let processor = QualityProcessor;
+        let config = ExtractionConfig {
+            enable_quality_processing: true,
+            ..Default::default()
+        };
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(InternalElement::text(
+            ElementKind::OcrText {
+                level: crate::types::OcrElementLevel::Block,
+            },
+            vec!["word"; 40].join(" "),
+            0,
+        ));
+        let mut result = ExtractedDocument {
+            content: "The retained paragraph reads as clean, readable prose with complete \
+                      sentences and conventional punctuation throughout the page."
+                .to_string(),
+            mime_type: Cow::Borrowed("application/pdf"),
+            ocr_elements: crate::extraction::derive::build_ocr_elements(&doc),
+            pages: Some(vec![ocrd_page(1, None, 40)]),
+            ..Default::default()
+        };
+
+        processor.process(&mut result, &config).await.unwrap();
+
+        assert_eq!(result.quality_score, Some(1.0));
+    }
+
     /// Ten recognized words reported both as words and as the lines holding them stay ten words,
     /// below the evidence floor.
     #[tokio::test]

@@ -72,7 +72,7 @@ pub struct TextSpan {
     pub word_spacing: f32,
     /// Horizontal scaling (Tz parameter)
     pub horizontal_scaling: f32,
-    /// If true, was created by WordBoundaryDetector primary detection.
+    /// Extraction leaves it false: Primary word-boundary mode creates its spans as the default mode does.
     pub primary_detected: bool,
     /// Artifact type classification for filtered content (PDF Spec Section 14.8.2.2)
     pub artifact_type: Option<ArtifactType>,

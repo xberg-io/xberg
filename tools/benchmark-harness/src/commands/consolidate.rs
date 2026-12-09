@@ -28,7 +28,7 @@ fn print_framework_summaries(aggregated: &benchmark_harness::NewConsolidatedResu
 
 /// Report which regime the published comparison covers and how many rows each table holds.
 ///
-/// `aggregated.json` carries `comparison.headline` (warm-first) plus the explicit `warm` and
+/// `aggregated.json` carries `comparison.headline` (cold-first) plus the explicit `warm` and
 /// `cold` tables; this summary is the CLI view of the same selection so a run log names the
 /// headline regime instead of leaving a reader to infer it. ~keep
 fn print_comparison_summary(aggregated: &benchmark_harness::NewConsolidatedResults) {

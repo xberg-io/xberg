@@ -24594,6 +24594,13 @@ uintptr_t xberg_security_limits_max_pages(XBERGAlefHandle handle);
 int32_t xberg_security_limits_has_max_pages(XBERGAlefHandle handle);
 
 /**
+ * Get the `max_html_elements` field from a `SecurityLimits`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uintptr_t xberg_security_limits_max_html_elements(XBERGAlefHandle handle);
+
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */

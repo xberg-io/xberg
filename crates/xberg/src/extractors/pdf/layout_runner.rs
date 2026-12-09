@@ -1826,14 +1826,14 @@ mod tests {
         bytes
     }
 
-    /// A PDF whose page tree declares `/Count 2` in the `Pages` dictionary but
-    /// whose `/Kids` array lists only one real page. `page_count()` trusts the
-    /// declared `/Count` (xberg_native_pdf's primary reader), so the runner iterates
-    /// page index 1 as if it existed; the page tree walk that resolves that
-    /// index then genuinely fails, giving a real (not injected) render
-    /// failure at the same seam production traffic would hit for a
-    /// truncated/corrupt page tree.
-    fn pdf_with_declared_count_exceeding_real_pages() -> Vec<u8> {
+    /// A PDF whose page tree declares `/Count 2` in the `Pages` dictionary and
+    /// whose `/Kids` array lists one real page and a reference to an object that
+    /// does not exist. `page_count()` trusts the declared `/Count`, which the
+    /// number of kids matches, so the runner iterates page index 1; the page
+    /// lookup for that index skips the missing kid and finds no page to recover,
+    /// giving a real (not injected) render failure at the same seam production
+    /// traffic would hit for a truncated/corrupt page tree.
+    fn pdf_with_a_missing_second_kid() -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let mut document = Document::with_version("1.5");
@@ -1852,7 +1852,7 @@ mod tests {
 
         let pages = dictionary! {
             "Type" => "Pages",
-            "Kids" => vec![page_id.into()],
+            "Kids" => vec![page_id.into(), Object::Reference((page_id.0 + 1000, 0))],
             "Count" => 2,
         };
         document.objects.insert(pages_id, Object::Dictionary(pages));
@@ -2261,15 +2261,15 @@ mod tests {
 
     /// Drives a genuine, unrenderable page through the full
     /// `run_layout_for_pdf_pages` entry point (#196): the fixture's page tree
-    /// declares `/Count 2` but only lists one real page, so xberg_native_pdf's page
-    /// tree walk for index 1 fails for real — this is not an injected error.
+    /// declares `/Count 2` but its second kid does not exist, so xberg_native_pdf's
+    /// page lookup for index 1 fails for real — this is not an injected error.
     /// The other page renders and runs inference normally, proving the
     /// warning is additive rather than replacing the successful pages.
     #[test]
     fn should_return_exact_render_failure_warning_when_a_page_fails_to_render() {
         use crate::core::config::layout::LayoutStrategy;
 
-        let bytes = pdf_with_declared_count_exceeding_real_pages();
+        let bytes = pdf_with_a_missing_second_kid();
         let config = LayoutDetectionConfig {
             strategy: LayoutStrategy::Always,
             ..Default::default()
@@ -2292,7 +2292,7 @@ mod tests {
         assert_eq!(
             warning.message,
             "layout: 1 page(s) could not be prepared for layout analysis and were treated as empty: \
-             page 2 failed to render: Invalid PDF: Page index 1 not found in tree"
+             page 2 failed to render: Invalid PDF: Page index 1 not found by scanning"
         );
     }
 

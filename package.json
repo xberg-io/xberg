@@ -27,7 +27,7 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
-  "packageManager": "pnpm@12.23.0",
+  "packageManager": "pnpm@12.25.1",
   "pi": {
     "prompts": [
       "./plugin/.pi/prompts/xberg-extract.md",

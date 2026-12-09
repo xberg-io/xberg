@@ -172,6 +172,18 @@ fn runtime_framework_name(entry: &benchmark_harness::bench_matrix::MatrixEntry) 
     }
 }
 
+/// The timing regime the runner records for a cell: Docling's adapter runs a persistent warm
+/// server (`create_docling_adapter`), every other release competitor and xberg cell runs cold.
+fn runtime_timing_regime(
+    entry: &benchmark_harness::bench_matrix::MatrixEntry,
+) -> benchmark_harness::types::TimingRegime {
+    if entry.framework == "docling" {
+        benchmark_harness::types::TimingRegime::WarmInProcess
+    } else {
+        benchmark_harness::types::TimingRegime::ColdProcess
+    }
+}
+
 fn aggregate_framework_name(entry: &benchmark_harness::bench_matrix::MatrixEntry) -> String {
     let mut framework = runtime_framework_name(entry);
     if matches!(entry.mode, benchmark_harness::bench_matrix::ExecutionMode::Batch) && !framework.ends_with("-batch") {
@@ -283,7 +295,7 @@ fn build_provenance(
         },
         frameworks: vec![FrameworkProvenance {
             name: runtime_framework_name(entry),
-            timing_regime: benchmark_harness::types::TimingRegime::ColdProcess,
+            timing_regime: runtime_timing_regime(entry),
             resource_measurement_scope: benchmark_harness::types::ResourceMeasurementScope::IsolatedProcess,
             version: "0.0.0".to_string(),
             executable: None,
@@ -384,7 +396,7 @@ fn build_results(
                 cold_start_duration: None,
                 file_extension: (*extension).to_string(),
                 framework_capabilities: FrameworkCapabilities {
-                    timing_regime: benchmark_harness::types::TimingRegime::ColdProcess,
+                    timing_regime: runtime_timing_regime(entry),
                     resource_measurement_scope: benchmark_harness::types::ResourceMeasurementScope::IsolatedProcess,
                     ..Default::default()
                 },
@@ -532,6 +544,14 @@ fn batch_xberg_index(contract: &CohortContract) -> usize {
         .iter()
         .position(|entry| entry.framework.starts_with("xberg-") && matches!(entry.mode, ExecutionMode::Batch))
         .expect("native matrix has a batch xberg cell")
+}
+
+fn docling_index(contract: &CohortContract) -> usize {
+    contract
+        .matrix
+        .iter()
+        .position(|entry| entry.framework == "docling")
+        .expect("matrix has a docling cell")
 }
 
 fn build_aggregate_with(

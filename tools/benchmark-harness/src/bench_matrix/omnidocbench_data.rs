@@ -394,7 +394,12 @@ fn omnidocbench_ocr_matrix(cohort: &str) -> Vec<MatrixEntry> {
         omnidocbench_xberg_entry(cohort, "auto-ocr"),
         omnidocbench_xberg_entry(cohort, "sceptre-ort"),
     ];
-    matrix.extend(omnidocbench_competitor_entries(cohort));
+    // MarkItDown's DefaultOnly OCR language policy rejects every fixture in this cohort. ~keep
+    matrix.extend(
+        omnidocbench_competitor_entries(cohort)
+            .into_iter()
+            .filter(|entry| entry.framework != "markitdown"),
+    );
     matrix
 }
 

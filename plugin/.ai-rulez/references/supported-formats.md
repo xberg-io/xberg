@@ -59,8 +59,8 @@ Xberg supports 112 formats across 140 unique file extensions and accepts 53 comp
 | Format | Extensions | MIME Type           | Capabilities                                          |
 | ------ | ---------- | ------------------- | ----------------------------------------------------- |
 | dBASE  | `.dbf`     | `application/vnd.dbf` | Table data extraction as markdown, field type support |
-| Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature sample |
-| Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Geometry summary plus dBASE fields and sample rows |
+| Shapefile | `.shp` | `application/vnd.shp` | Geometry type, feature count, bounding box, feature table |
+| Zipped Shapefile | `.shz` | `application/vnd.shp+zip` | Every layer's geometry and `.dbf` rows, plus other members |
 | ASCII DXF | `.dxf` | `image/vnd.dxf` | Text, layers, block references, header metadata |
 | SQLite | `.sqlite`, `.sqlite3`, `.db` | `application/vnd.sqlite3` | Bounded table extraction and schema metadata |
 | GeoPackage | `.gpkg`, `.gpkx` | `application/geopackage+sqlite3` | SQLite table extraction with application-ID detection |

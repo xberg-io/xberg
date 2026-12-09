@@ -365,8 +365,8 @@ request round trip. Spawn, readiness and that warmup are recorded separately as
 rejected for a steady-state adapter.
 The comparison is partitioned by timing regime instead of dropping warm rows: `comparison.warm`
 ranks warm lanes against warm lanes, `comparison.cold` ranks cold lanes against cold lanes, and
-`comparison.headline` is the published table, warm-first (warm whenever the run contains a warm
-lane). The flat `throughput_ranking` and friends mirror the cold table for older consumers, so a
+`comparison.headline` is the published table, cold-first (cold whenever the run contains a cold
+lane, since xberg's release cells run cold; a warm-only run headlines its warm table). The flat `throughput_ranking` and friends mirror the cold table for older consumers, so a
 framework appears only in the regime table(s) it actually measured. The cold wrapper paths
 (`sync`/`batch` and the `docling_jobkit` entry point) remain available as the separate end-to-end
 cold column. Mixed/Unknown lifecycles are listed in `comparison.excluded_timing_regimes` rather
