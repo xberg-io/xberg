@@ -12,9 +12,6 @@
 //! no `Drop` ever runs, so the panic cannot occur, and runtime construction
 //! happens at most once per process.
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-use once_cell::sync::OnceCell;
-
 /// Box the future `make` builds, inside a frame of its own.
 ///
 /// `Box::pin(f(..))` materialises the whole future in the caller's frame before moving it to the heap
@@ -27,11 +24,44 @@ pub fn pin_boxed<F: std::future::Future>(make: impl FnOnce() -> F) -> std::pin::
     Box::pin(make())
 }
 
-/// The shared runtime. Initialized on first use and intentionally never dropped
-/// (it lives for the remainder of the process), so it can never trigger the
-/// "drop a runtime in a blocking context" panic.
+/// The runtime slot: the pid that built the runtime and the runtime itself.
+///
+/// A runtime built before `fork(2)` has no worker threads in the child (only the forking thread
+/// survives), so every task spawned on it would wait forever. The pid recorded here lets the child
+/// notice and build its own. A runtime is intentionally never dropped: dropping the inherited one
+/// would join threads that do not exist, so it is leaked.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-static GLOBAL_RUNTIME: OnceCell<tokio::runtime::Runtime> = OnceCell::new();
+type RuntimeSlot = std::sync::RwLock<Option<(u32, &'static tokio::runtime::Runtime)>>;
+
+/// The shared runtime. Built on first use in each process and never dropped, so it can never
+/// trigger the "drop a runtime in a blocking context" panic.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+static GLOBAL_RUNTIME: RuntimeSlot = std::sync::RwLock::new(None);
+
+/// The slot's runtime when it was built by process `pid`, otherwise the result of `build`, which
+/// replaces the slot (a forked child, or first use).
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn runtime_for_pid(
+    slot: &RuntimeSlot,
+    pid: u32,
+    build: impl FnOnce() -> crate::Result<tokio::runtime::Runtime>,
+) -> crate::Result<&'static tokio::runtime::Runtime> {
+    let current = *slot.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((owner, runtime)) = current
+        && owner == pid
+    {
+        return Ok(runtime);
+    }
+    let mut guard = slot.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((owner, runtime)) = *guard
+        && owner == pid
+    {
+        return Ok(runtime);
+    }
+    let runtime: &'static tokio::runtime::Runtime = Box::leak(Box::new(build()?));
+    *guard = Some((pid, runtime));
+    Ok(runtime)
+}
 
 /// Worker-thread stack size for the global runtime.
 ///
@@ -105,7 +135,7 @@ pub(crate) fn global_runtime() -> crate::Result<&'static tokio::runtime::Runtime
 pub(crate) fn global_runtime_for(
     concurrency: Option<&crate::core::config::ConcurrencyConfig>,
 ) -> crate::Result<&'static tokio::runtime::Runtime> {
-    GLOBAL_RUNTIME.get_or_try_init(|| {
+    runtime_for_pid(&GLOBAL_RUNTIME, std::process::id(), || {
         build_runtime(resolve_worker_threads(
             std::env::var("TOKIO_WORKER_THREADS").ok().as_deref(),
             crate::core::config::concurrency::active_thread_budget_for(concurrency),
@@ -143,7 +173,8 @@ pub fn block_on_shared_runtime<F: std::future::Future>(
 #[allow(dead_code, reason = "Native builds may omit the blocking format extractors")]
 pub(crate) fn current_global_runtime() -> Option<tokio::runtime::Handle> {
     let handle = tokio::runtime::Handle::try_current().ok()?;
-    (GLOBAL_RUNTIME.get()?.handle().id() == handle.id()).then_some(handle)
+    let (owner, runtime) = (*GLOBAL_RUNTIME.read().unwrap_or_else(std::sync::PoisonError::into_inner))?;
+    (owner == std::process::id() && runtime.handle().id() == handle.id()).then_some(handle)
 }
 
 /// Run synchronous work on the selected pool, preserving tracing and typed cancellation.
@@ -547,5 +578,24 @@ mod large_stack_tests {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         panic!("task kept running after the outer future was dropped");
+    }
+
+    #[test]
+    fn a_pid_mismatch_builds_a_fresh_runtime_and_a_match_reuses_it() {
+        let slot: RuntimeSlot = std::sync::RwLock::new(None);
+        let builds = std::cell::Cell::new(0_u32);
+        let build = || {
+            builds.set(builds.get() + 1);
+            build_runtime(1)
+        };
+        let parent = runtime_for_pid(&slot, 100, build).expect("parent runtime");
+        let parent_again = runtime_for_pid(&slot, 100, build).expect("parent runtime reused");
+        assert!(std::ptr::eq(parent, parent_again));
+        assert_eq!(builds.get(), 1);
+
+        let child = runtime_for_pid(&slot, 200, build).expect("child runtime");
+        assert!(!std::ptr::eq(parent, child));
+        assert_eq!(builds.get(), 2);
+        assert_eq!(child.block_on(async { 7 }), 7);
     }
 }
