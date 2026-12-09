@@ -3140,6 +3140,7 @@ typedef struct XBERGVlmFallbackPolicy XBERGVlmFallbackPolicy;
  * `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
  * regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
  * native table only when it carries the native words.
+ * `formula_prompt` applies under `formula_model: vlm`, which needs no `vlm_regions` of its own.
  */
 typedef struct XBERGVlmRegionConfig XBERGVlmRegionConfig;
 /**
@@ -29381,6 +29382,17 @@ int32_t xberg_vlm_region_config_figures(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_vlm_region_config_table_prompt(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `formula_prompt` field from a `VlmRegionConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_vlm_region_config_formula_prompt(XBERGAlefHandle handle);
 #endif
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)

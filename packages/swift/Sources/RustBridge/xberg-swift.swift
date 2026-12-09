@@ -29777,8 +29777,8 @@ public class VlmRegionConfig: VlmRegionConfigRefMut {
     }
 }
 extension VlmRegionConfig {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ tables: Bool, _ figures: Bool, _ table_prompt: Optional<GenericIntoRustString>) {
-        self.init(ptr: __swift_bridge__$VlmRegionConfig$new(tables, figures, { if let rustString = optionalStringIntoRustString(table_prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ tables: Bool, _ figures: Bool, _ table_prompt: Optional<GenericIntoRustString>, _ formula_prompt: Optional<GenericIntoRustString>) {
+        self.init(ptr: __swift_bridge__$VlmRegionConfig$new(tables, figures, { if let rustString = optionalStringIntoRustString(table_prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(formula_prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
     }
 }
 public class VlmRegionConfigRefMut: VlmRegionConfigRef {
@@ -29804,6 +29804,10 @@ extension VlmRegionConfigRef {
 
     public func tablePrompt() -> Optional<RustString> {
         { let val = __swift_bridge__$VlmRegionConfig$table_prompt(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+
+    public func formulaPrompt() -> Optional<RustString> {
+        { let val = __swift_bridge__$VlmRegionConfig$formula_prompt(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 }
 extension VlmRegionConfig: Vectorizable {
