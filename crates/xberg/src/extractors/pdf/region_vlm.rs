@@ -1337,10 +1337,18 @@ fn take_group(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>) -> St
     if chars.next_if_eq(&'{').is_none() {
         return String::new();
     }
-    let mut depth = 0usize;
+    let (mut depth, mut escaped) = (0usize, false);
     chars
         .by_ref()
         .take_while(|&c| match c {
+            _ if escaped => {
+                escaped = false;
+                true
+            }
+            '\\' => {
+                escaped = true;
+                true
+            }
             '{' => {
                 depth += 1;
                 true
