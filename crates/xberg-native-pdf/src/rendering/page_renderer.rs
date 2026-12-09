@@ -595,6 +595,7 @@ impl PageRenderer {
         png_budget: Option<PngRenderBudget>,
     ) -> Result<(RenderedImage, u32)> {
         let _warnings = doc.warning_scope();
+        let _page = crate::extractors::warnings::page_scope(page_num);
         self.render_page_with_workspace_retries(page_num, doc, png_budget, raster_budget::MAX_WORKSPACE_DPI_RETRIES)
     }
 
@@ -5284,16 +5285,15 @@ fn blit_rgba(
 /// The opaque gray (1 byte per pixel) or RGB (3) samples `to_rgba8` would widen `image`'s
 /// `to_dynamic_image` into, borrowed without that copy, or `None` for every other image. It mirrors
 /// `PdfImage::to_dynamic_image`: a 1-bit DeviceGray image takes its own unpacking path, CMYK and
-/// Separation tints are converted, and a buffer longer than the image is cut, so each of those is
-/// left to it.
+/// Separation and DeviceN tints are converted, and a buffer longer than the image is cut, so each of
+/// those is left to it.
 fn native_samples(image: &crate::extractors::images::PdfImage) -> Option<(&[u8], u8)> {
     use crate::extractors::images::{ColorSpace, ImageData, PixelFormat};
 
     let ImageData::Raw { pixels, format } = image.data() else {
         return None;
     };
-    if image.bits_per_component() == 1 && *image.color_space() == ColorSpace::DeviceGray
-        || image.separation_tints().is_some()
+    if image.bits_per_component() == 1 && *image.color_space() == ColorSpace::DeviceGray || image.paints_through_tints()
     {
         return None;
     }

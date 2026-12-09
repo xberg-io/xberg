@@ -759,6 +759,8 @@ pub fn exact_text_show_has_contrast(
 }
 
 #[cfg(test)]
+mod devicen_image_tests;
+#[cfg(test)]
 mod rgb8_raster_tests;
 #[cfg(test)]
 mod separation_image_tests;

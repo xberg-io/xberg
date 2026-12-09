@@ -357,8 +357,7 @@ pub(crate) fn detect_visual_order_run(chars_with_x: &[(char, f32)]) -> RunOrder 
 /// Single decision point for "given this [`RunOrder`] verdict (from
 /// [`detect_visual_order_run`]), should this flushed RTL run be reversed
 /// to logical order?" — shared by every `Tj`/`TJ` buffer-flush site
-/// (`flush_tj_buffer`, `flush_tj_span_buffer`, `cluster_to_span` in
-/// `extractors/text.rs`).
+/// (`flush_tj_buffer` and `flush_tj_span_buffer` in `extractors/text/`).
 ///
 /// Before this existed, each flush site independently re-implemented the
 /// identical three-way `match` on the verdict — and one site
@@ -377,8 +376,7 @@ pub(crate) fn detect_visual_order_run(chars_with_x: &[(char, f32)]) -> RunOrder 
 ///
 /// Callers remain responsible for deciding whether they have usable
 /// per-character geometry to hand `detect_visual_order_run` (that gating
-/// differs slightly per site — e.g. `cluster_to_span` tolerates a
-/// `chars_with_x` shorter than the decoded text on ligature expansion)
+/// differs slightly per site)
 /// and for computing `coarse_visual_order_heuristic`, the best coarse
 /// direction signal available (e.g. "buffer's net horizontal advance is
 /// positive" / "last glyph's x > first glyph's x") for the genuinely

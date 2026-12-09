@@ -47,8 +47,10 @@ pub struct CharacterInfo {
     /// X position (horizontal) in text space
     pub x_position: f32,
 
-    /// TJ array offset value (in thousandths of em) - negative = extra space
-    /// Per spec: Negative values in TJ array increase spacing between characters
+    /// TJ array offset after this character (in thousandths of em) - negative = extra space
+    /// Per spec: Negative values in TJ array increase spacing between characters.
+    /// The extractor records the gap between the glyph edges: the offset plus the pull of a
+    /// negative `Tc` that the array takes back glyph by glyph (#3963).
     pub tj_offset: Option<i32>,
 
     /// Current font size in points
@@ -207,6 +209,9 @@ impl DocumentScript {
     }
 }
 
+/// Base of the adaptive `TJ` threshold: 2.5% of an em, in thousandths of an em.
+const ADAPTIVE_TJ_THRESHOLD_BASE: f32 = -25.0;
+
 /// Main word boundary detection engine.
 ///
 /// Implements the specification-compliant word boundary detection algorithm
@@ -238,6 +243,10 @@ pub struct WordBoundaryDetector {
     /// When true, uses calculate_tj_threshold() instead of static tj_offset_threshold
     /// Default: true (adaptive mode enabled)
     use_adaptive_threshold: bool,
+
+    /// Whether the `TJ` gaps of the characters already take back the pull of a negative `Tc`, so
+    /// the adaptive threshold allows nothing more for it. Default: false
+    tc_pull_taken_back: bool,
 }
 
 impl Default for WordBoundaryDetector {
@@ -260,6 +269,7 @@ impl WordBoundaryDetector {
             document_language: None,
             primary_script: DocumentScript::Mixed,
             use_adaptive_threshold: true,
+            tc_pull_taken_back: false,
         }
     }
 
@@ -316,6 +326,14 @@ impl WordBoundaryDetector {
         self
     }
 
+    /// Declare whether the `TJ` gaps of the characters already take back the pull of a negative `Tc`,
+    /// as the extractor records them for an array that adjusts glyph by glyph (#3960). The adaptive
+    /// threshold then allows nothing more for `Tc`. Default: false
+    pub fn with_tc_pull_taken_back(mut self, taken_back: bool) -> Self {
+        self.tc_pull_taken_back = taken_back;
+        self
+    }
+
     /// Enable or disable adaptive TJ threshold calculation.
     ///
     /// When enabled (default), TJ offset thresholds are calculated dynamically
@@ -329,27 +347,19 @@ impl WordBoundaryDetector {
         self
     }
 
-    /// Calculate adaptive TJ threshold based on font metrics and text state.
+    /// Calculate adaptive TJ threshold based on font metrics and text state, in thousandths of an em,
+    /// the unit of a `TJ` offset.
     ///
-    /// Per PDF Spec Section 9.3, TJ array offsets depend on:
-    /// - Font size (Tf): Larger fonts need larger thresholds
-    /// - Character spacing (Tc): Manual spacing offsets base threshold
-    /// - Word spacing (Tw): Applied after space characters
-    /// - Horizontal scaling (Tz): Affects text width calculations
-    ///
-    /// Formula: base_threshold = -font_size * (h_scale / 100.0) * 0.025
-    /// Then adjust by: -(char_spacing.abs() + word_spacing.abs()) * 0.5
+    /// The threshold is 2.5% of an em past half the character spacing. A `TJ` offset moves the pen by
+    /// `offset / 1000 * Tfs * Th` and `Tc` by its value times `Th` (ISO 32000-1 §9.4.4), so horizontal
+    /// scaling drops out and `Tc` counts as `1000 / Tfs` thousandths of an em per text space unit. `Tw`
+    /// moves the pen only after a space glyph, never by an offset, so it is no part of it, and a gap
+    /// that already took back the pull of a negative `Tc` gets no allowance for it again. ~keep
     fn calculate_tj_threshold(&self, context: &BoundaryContext) -> f32 {
-        let font_size = context.font_size.max(1.0);
-        let h_scale = (context.horizontal_scaling / 100.0).max(0.01);
-
-        // Base threshold as percentage of font size (2.5%)
-        // 12pt font → -0.3, 24pt font → -0.6 ~keep
-        let base_threshold = -font_size * h_scale * 0.025;
-
-        let spacing_adjustment = (context.char_spacing.abs() + context.word_spacing.abs()) * 0.5;
-
-        base_threshold - spacing_adjustment
+        if self.tc_pull_taken_back || context.font_size <= 0.0 {
+            return ADAPTIVE_TJ_THRESHOLD_BASE;
+        }
+        ADAPTIVE_TJ_THRESHOLD_BASE - context.char_spacing.abs() * 1000.0 / context.font_size * 0.5
     }
 
     /// Detect word boundaries in a character stream.

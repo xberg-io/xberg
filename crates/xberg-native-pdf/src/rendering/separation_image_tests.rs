@@ -7,12 +7,13 @@ use crate::document::PdfDocument;
 /// `[/Separation /Black /DeviceCMYK 6 0 R]` with a sampled K-only ramp, as some distillers write a
 /// black-only scan.
 const BLACK_OVER_CMYK: &str = "[/Separation /Black /DeviceCMYK 6 0 R]";
-const K_RAMP: &[u8] = b"<< /FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Size [2] /BitsPerSample 8 \
+pub(super) const K_RAMP: &[u8] =
+    b"<< /FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1 0 1] /Size [2] /BitsPerSample 8 \
       /Length 8 >>\nstream\n\x00\x00\x00\x00\x00\x00\x00\xff\nendstream";
 const BLACK_OVER_GRAY: &str = "[/Separation /Black /DeviceGray 6 0 R]";
 const GRAY_RAMP: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
 const BLUE_OVER_RGB: &str = "[/Separation /Blue /DeviceRGB 6 0 R]";
-const BLUE_RAMP: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0 1] /N 1 >>";
+pub(super) const BLUE_RAMP: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0 1] /N 1 >>";
 /// A Pantone-style spot red over `/Lab`: tint 0 is L* 100 (paper), tint 1 a saturated red.
 const SPOT_OVER_LAB: &str =
     "[/Separation /SpotRed [/Lab << /WhitePoint [0.9505 1 1.089] /Range [-128 127 -128 127] >>] 6 0 R]";
@@ -20,7 +21,7 @@ const SPOT_RAMP: &[u8] = b"<< /FunctionType 2 /Domain [0 1] /C0 [100 0 0] /C1 [4
 
 /// A 20 x 10 pt page painted edge to edge by image `5 0 R`, whose dictionary entries beyond the
 /// image basics are `image_entries` and whose data is `samples`; `function` is object 6.
-fn page_with_image(image_entries: &str, samples: &[u8], function: &[u8]) -> PdfDocument {
+pub(super) fn page_with_image(image_entries: &str, samples: &[u8], function: &[u8]) -> PdfDocument {
     let content = b"q 20 0 0 10 0 0 cm /Im0 Do Q";
     let mut objects: Vec<Vec<u8>> = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
@@ -42,7 +43,11 @@ fn page_with_image(image_entries: &str, samples: &[u8], function: &[u8]) -> PdfD
     image.extend_from_slice(b"\nendstream");
     objects.push(image);
     objects.push(function.to_vec());
+    document_of(&objects)
+}
 
+/// A document of `objects`, numbered from 1, with the first as its catalog.
+pub(super) fn document_of(objects: &[Vec<u8>]) -> PdfDocument {
     let mut bytes = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -93,7 +98,7 @@ fn half_and_half_jpeg() -> Vec<u8> {
 
 /// The RGB of the rendered page inside its left and right halves, clear of the resampled seam, at
 /// 72 dpi.
-fn left_and_right(doc: &PdfDocument) -> ([u8; 3], [u8; 3]) {
+pub(super) fn left_and_right(doc: &PdfDocument) -> ([u8; 3], [u8; 3]) {
     let (raster, dpi) = render_rgb8_page_with_dpi_budget(doc, 0, 72, 72, 1 << 28).expect("render page");
     assert_eq!((dpi, raster.width, raster.height), (72, 20, 10));
     let pixel = |x: usize| {
@@ -111,11 +116,11 @@ fn decoded_left_and_right(doc: &PdfDocument) -> (u8, u8) {
     (gray.get_pixel(0, 0)[0], gray.get_pixel(gray.width() - 1, 0)[0])
 }
 
-fn is_paper(rgb: [u8; 3]) -> bool {
+pub(super) fn is_paper(rgb: [u8; 3]) -> bool {
     rgb.iter().all(|&channel| channel >= 250)
 }
 
-fn is_ink(rgb: [u8; 3]) -> bool {
+pub(super) fn is_ink(rgb: [u8; 3]) -> bool {
     rgb.iter().all(|&channel| channel <= 64)
 }
 

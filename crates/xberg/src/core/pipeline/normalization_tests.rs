@@ -574,3 +574,225 @@ fn annotation_ending_at_the_text_end_ends_at_the_composed_end() {
 fn zero_length_annotation_stays_zero_length() {
     assert_eq!(remapped("e\u{301}x", 3, 3), ("\u{e9}x".to_owned(), 2, 2));
 }
+
+/// U+0CC6 and U+0CC2 compose to U+0CCA, which composes with U+0CD5 to U+0CCB, though U+0CC2 and
+/// U+0CD5 do not compose with each other (#3977).
+const KANNADA_TWO_STEP: &str = "\u{c95}\u{cc6}\u{cc2}\u{cd5}x";
+
+#[test]
+fn annotation_on_a_mark_of_a_two_step_composition_covers_the_composed_letter() {
+    assert_eq!(remapped(KANNADA_TWO_STEP, 9, 12), ("\u{c95}\u{ccb}x".to_owned(), 3, 6));
+}
+
+#[test]
+fn annotation_after_a_two_step_composition_moves_onto_the_same_text() {
+    assert_eq!(remapped(KANNADA_TWO_STEP, 12, 13), ("\u{c95}\u{ccb}x".to_owned(), 6, 7));
+}
+
+#[test]
+fn annotation_before_a_hangul_vowel_that_composes_with_nothing_keeps_its_width() {
+    assert_eq!(
+        remapped("A\u{1161}e\u{301}", 0, 1),
+        ("A\u{1161}\u{e9}".to_owned(), 0, 1)
+    );
+}
+
+#[test]
+fn annotation_on_a_hangul_lead_grows_over_the_vowel_that_joins_it() {
+    assert_eq!(
+        remapped("\u{1100}\u{1161}e\u{301}", 0, 3),
+        ("\u{ac00}\u{e9}".to_owned(), 0, 3)
+    );
+}
+
+fn definition_item_after_nfc(term: &str, definition: &str) -> (NodeContent, (u32, u32)) {
+    let mut structure = DocumentStructure::new();
+    structure.nodes = vec![structure_node(
+        NodeContent::DefinitionItem {
+            term: term.to_owned(),
+            definition: definition.to_owned(),
+        },
+        vec![superscript(4, 5)],
+    )];
+    let mut result = ExtractedDocument {
+        content: "\u{e9}".into(),
+        document: Some(structure),
+        ..Default::default()
+    };
+    normalize_nfc(&mut result);
+    let node = result.document.unwrap().nodes.remove(0);
+    (node.content, (node.annotations[0].start, node.annotations[0].end))
+}
+
+#[test]
+fn normalize_nfc_moves_the_annotations_of_a_definition_term_with_the_term() {
+    let (content, range) = definition_item_after_nfc("e\u{301}x2", "the\u{301}");
+    assert_eq!(
+        content,
+        NodeContent::DefinitionItem {
+            term: "\u{e9}x2".to_owned(),
+            definition: "th\u{e9}".to_owned(),
+        }
+    );
+    assert_eq!(range, (3, 4));
+}
+
+/// A description without a term carries its own element's annotations, which index the definition.
+#[test]
+fn normalize_nfc_moves_the_annotations_of_a_definition_without_a_term_with_the_definition() {
+    let (content, range) = definition_item_after_nfc("", "e\u{301}x2");
+    assert_eq!(
+        content,
+        NodeContent::DefinitionItem {
+            term: String::new(),
+            definition: "\u{e9}x2".to_owned(),
+        }
+    );
+    assert_eq!(range, (3, 4));
+}
+
+/// A letter followed by `pairs` U+0F74 U+0F73. U+0F73 decomposes to two marks that NFC sorts
+/// with U+0F74, so the whole run is one stretch that NFC rewrites together.
+fn tibetan_mark_run(pairs: usize) -> String {
+    format!("\u{f40}{}", "\u{f74}\u{f73}".repeat(pairs))
+}
+
+#[test]
+fn annotation_inside_a_run_too_long_to_compose_piecewise_grows_to_the_whole_run() {
+    let text = tibetan_mark_run(100_000);
+    let middle = 3 + 6 * 50_000;
+    let (composed, start, end) = remapped(&text, middle as u32, (middle + 3) as u32);
+    assert_eq!(composed.len(), 3 + 9 * 100_000, "each U+0F73 decomposes to two marks");
+    assert_eq!((start, end), (0, composed.len() as u32));
+}
+
+/// CPU time of the calling thread, so time the scheduler gives other processes is not counted. ~keep
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn thread_clock() -> std::time::Duration {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `now` is a live, writable timespec for the whole call. ~keep
+    let status = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut now) };
+    assert_eq!(status, 0, "the thread CPU clock must be readable");
+    std::time::Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+}
+
+#[cfg(not(unix))]
+fn thread_clock() -> std::time::Duration {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// Moving an offset inside a run of marks costs a bounded amount per step, not a pass over the
+/// run. Quadratic growth makes the large run about 64x slower than the small one; linear growth
+/// about 8x. The floor keeps a fast small run from turning timer noise into a failure. ~keep
+#[test]
+fn moving_an_offset_inside_a_long_run_of_marks_scales_linearly() {
+    let time = |pairs: usize| {
+        let text = tibetan_mark_run(pairs);
+        let middle = (3 + 6 * (pairs / 2)) as u32;
+        let start = thread_clock();
+        let (composed, _, end) = remapped(&text, middle, middle + 3);
+        assert_eq!(end as usize, composed.len());
+        thread_clock() - start
+    };
+    let small = time(500).max(std::time::Duration::from_millis(20));
+    let large = time(4_000);
+    assert!(
+        large < small * 24,
+        "500 pairs took {small:?}, 4000 pairs took {large:?}"
+    );
+}
+
+/// U+212B decomposes to `A` and a ring that compose again to U+00C5, which NFC never joins to the
+/// text before it, so each sign is its own stretch however many follow.
+#[test]
+fn annotation_on_one_of_many_singleton_signs_moves_onto_that_sign() {
+    let text = format!("x{}", "\u{212b}".repeat(64));
+    assert_eq!(remapped(&text, 1, 4), (format!("x{}", "\u{c5}".repeat(64)), 1, 3));
+}
+
+#[test]
+fn annotation_on_one_of_many_cjk_compatibility_ideographs_moves_onto_that_ideograph() {
+    let text: String = std::iter::once('x').chain('\u{f900}'..='\u{f940}').collect();
+    let (composed, start, end) = remapped(&text, 1, 4);
+    assert_eq!(composed.chars().count(), 66);
+    assert_eq!((start, end), (1, 4));
+}
+
+/// Hangul vowel jamo may join the syllable before them, so a long run of them is one stretch,
+/// though stream-safe: an annotation in a short run keeps its width, one in a long run grows to
+/// the whole stretch.
+#[test]
+fn annotation_in_a_run_of_hangul_vowels_keeps_its_width_unless_the_run_is_long() {
+    let vowels = |count: usize| "\u{1161}".repeat(count);
+    let short = format!("x{}e\u{301}", vowels(3));
+    assert_eq!(remapped(&short, 1, 4), (format!("x{}\u{e9}", vowels(3)), 1, 4));
+    let long = format!("x{}e\u{301}", vowels(65));
+    let run_end = 1 + 3 * 65;
+    assert_eq!(remapped(&long, 4, 7), (format!("x{}\u{e9}", vowels(65)), 0, run_end));
+}
+
+#[test]
+fn a_same_length_rewrite_is_not_taken_for_terminal_nfc() {
+    let mut result = ExtractedDocument {
+        content: "hxlf".into(),
+        formatted_content: Some("# half\n".into()),
+        internal_document: Some(document()),
+        ..Default::default()
+    };
+    discard_diverged_internal_document(&mut result, Some("half"));
+    assert!(result.internal_document.is_none());
+
+    discard_diverged_formatted_content(&mut result, Some(&("half".to_owned(), "# half\n".to_owned())));
+    assert!(result.formatted_content.is_none());
+}
+
+#[test]
+fn normalize_nfc_composes_a_description_attribute() {
+    let mut document = document();
+    document.elements[0]
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert("description".to_owned(), "Cafe\u{301}".to_owned());
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        internal_document: Some(document),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let attributes = result.internal_document.unwrap().elements[0]
+        .attributes
+        .clone()
+        .unwrap();
+    assert_eq!(attributes["description"], "Caf\u{e9}");
+}
+
+#[test]
+fn normalize_nfc_composes_a_page_table_whose_only_decomposed_text_is_a_column_name() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["half".to_owned()]],
+        markdown: "| half |".to_owned(),
+        columns: Some(vec!["ha\u{303}lf".to_owned()]),
+        ..Default::default()
+    };
+    let mut page = nfc_page("Caf\u{e9}", None);
+    page.tables.push(std::sync::Arc::new(table));
+    let mut result = ExtractedDocument {
+        content: "Caf\u{e9}".into(),
+        pages: Some(vec![page]),
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let table = &result.pages.unwrap()[0].tables[0];
+    assert_eq!(table.columns.as_deref(), Some(&["h\u{e3}lf".to_owned()][..]));
+}
+
+#[test]
+fn annotation_starting_inside_a_character_keeps_its_range() {
+    assert_eq!(remapped("\u{e9}e\u{301}x", 1, 4), ("\u{e9}\u{e9}x".to_owned(), 1, 4));
+}

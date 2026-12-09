@@ -365,6 +365,7 @@ impl PdfDocument {
             article_threads_cache: Mutex::new(None),
             output_intent_cmyk_profile_cache: Mutex::new(None),
             separation_tint_cache: Mutex::default(),
+            devicen_colour_cache: Mutex::default(),
             accumulated_warnings: Mutex::new(Vec::new()),
             warning_sink,
             recovery: std::sync::Arc::default(),

@@ -4,6 +4,7 @@
 
 pub mod auto;
 pub mod ccitt_bilevel;
+pub(crate) mod devicen_tints;
 pub mod forms;
 pub mod gap_statistics;
 pub mod geometric_spacing;

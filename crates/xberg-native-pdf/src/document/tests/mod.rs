@@ -48,3 +48,4 @@ mod spans_text_rtl;
 mod tables;
 mod text_assembly;
 mod tracked_spacing;
+mod tracked_spacing_carry;

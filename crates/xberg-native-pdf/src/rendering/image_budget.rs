@@ -354,21 +354,29 @@ fn jpeg_image_bytes(
         return Err("only 8-bit JPEG source rasters have a known rendering workspace".into());
     }
     let pixels = u64::from(info.width) * u64::from(info.height);
-    let decoded = pixels * info.pixel_format.pixel_bytes() as u64;
-    let cmyk = image.color_space().components() == 4;
+    let mut decoded = pixels * info.pixel_format.pixel_bytes() as u64;
+    let devicen_inks = image.devicen_inks();
+    let cmyk = devicen_inks.map_or(image.color_space().components() == 4, |inks| inks == 4);
     if cmyk && info.pixel_format != jpeg_decoder::PixelFormat::CMYK32 {
         return Err("CMYK image dictionary disagrees with the JPEG frame components".into());
     }
-    // CMYK conversion holds the decoded CMYK and RGB vectors. Other JPEGs retain
-    // their actual decoded raster while to_rgba8 or to_luma8 allocates the paint raster. The
+    if devicen_inks.is_some_and(|inks| inks != info.pixel_format.pixel_bytes()) {
+        return Err("DeviceN ink count disagrees with the JPEG frame components".into());
+    }
+    // A DeviceN image's tuples may be copied once more to apply /Decode before they map. ~keep
+    if devicen_inks.is_some() {
+        decoded *= 2;
+    }
+    // CMYK conversion and DeviceN mapping hold the decoded samples and RGB vectors. Other JPEGs
+    // retain their actual decoded raster while to_rgba8 or to_luma8 allocates the paint raster. The
     // canvas and separation planes stay live throughout the image paint. Encoded
     // bytes retain their capacity and JPEG metadata can copy at most the input. ~keep
-    let converted = if info.pixel_format == jpeg_decoder::PixelFormat::CMYK32 {
+    let converted = if info.pixel_format == jpeg_decoder::PixelFormat::CMYK32 || devicen_inks.is_some() {
         pixels * 3
     } else {
         0
     };
-    let paint_size = if cmyk {
+    let paint_size = if cmyk || devicen_inks.is_some() {
         (image.width(), image.height())
     } else {
         (u32::from(info.width), u32::from(info.height))
@@ -441,7 +449,9 @@ const MAX_VERTICAL_BLOCKS: u64 = 4;
 /// full-resolution image, so a reduced decode would not lower its peak; CMYK takes a separate
 /// conversion path.
 pub(super) fn reducible_jpeg(image: &PdfImage, bytes: &[u8]) -> bool {
-    image.color_space().components() != 4 && sequential_frame(bytes)
+    // The reduced and in-place decodes paint samples as they are; a DeviceN image's tuples must go
+    // through its tint transform, which only the full decode applies. ~keep
+    image.color_space().components() != 4 && image.devicen_inks().is_none() && sequential_frame(bytes)
 }
 
 fn sequential_frame(bytes: &[u8]) -> bool {

@@ -1055,6 +1055,16 @@ fn evaluate_type0_sampled(func_obj: &Object, inputs: &[f32]) -> Option<Vec<f32>>
     let Object::Stream { dict, .. } = func_obj else {
         return None;
     };
+    let raw = func_obj.decode_stream_data().ok()?;
+    evaluate_type0_samples(dict, &raw, inputs)
+}
+
+/// [`evaluate_type0_sampled`] over the function's decoded sample table `raw`.
+fn evaluate_type0_samples(
+    dict: &std::collections::HashMap<String, Object>,
+    raw: &[u8],
+    inputs: &[f32],
+) -> Option<Vec<f32>> {
     let size = dict.get("Size").and_then(|o| o.as_array())?;
     let n_dims = size.len();
     if n_dims == 0 || n_dims != inputs.len() || n_dims > MAX_SAMPLED_FUNCTION_DIMS {
@@ -1102,7 +1112,6 @@ fn evaluate_type0_sampled(func_obj: &Object, inputs: &[f32]) -> Option<Vec<f32>>
         }
     }
 
-    let raw = func_obj.decode_stream_data().ok()?;
     let bytes_per = if bps == 8 { 1usize } else { 2 };
     let total_samples = sizes.iter().try_fold(1usize, |acc, &s| acc.checked_mul(s))?;
     let needed = total_samples.checked_mul(n_out)?.checked_mul(bytes_per)?;
@@ -1193,6 +1202,15 @@ fn evaluate_type3_stitching(
     x: f32,
     depth: usize,
 ) -> Option<Vec<f32>> {
+    let (k, u) = stitching_segment(dict, x)?;
+    let funcs = dict.get("Functions").and_then(|o| o.as_array())?;
+    let sub = ctx.doc.resolve_object(funcs.get(k)?).ok()?;
+    evaluate_tint_function(ctx, &sub, &[u], depth + 1)
+}
+
+/// The index of the Type 3 sub-function whose domain slice holds `x`, and `x` mapped through
+/// that slice's `/Encode` pair.
+fn stitching_segment(dict: &std::collections::HashMap<String, Object>, x: f32) -> Option<(usize, f32)> {
     let domain = dict.get("Domain").and_then(|o| o.as_array())?;
     let domain = array_to_pairs(domain);
     let (d0, d1) = domain.first().map(|p| (p[0], p[1]))?;
@@ -1226,8 +1244,153 @@ fn evaluate_type3_stitching(
     } else {
         e0 + (t - lo) / (hi - lo) * (e1 - e0)
     };
-    let sub = ctx.doc.resolve_object(funcs.get(k)?).ok()?;
-    evaluate_tint_function(ctx, &sub, &[u as f32], depth + 1)
+    Some((k, u as f32))
+}
+
+#[cfg(test)]
+thread_local! {
+    static SAMPLED_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Sampled function streams this thread has decoded while preparing tint transforms.
+#[cfg(test)]
+pub(crate) fn sampled_decodes() -> usize {
+    SAMPLED_DECODES.with(std::cell::Cell::get)
+}
+
+/// A tint transform with its function objects resolved, its sample tables decoded and its Type 4
+/// program compiled, so it is evaluated many times without the per-call stream work of
+/// [`evaluate_tint_function`]. Unsupported shapes do not prepare.
+#[derive(Debug)]
+pub(crate) enum PreparedTintFunction {
+    Sampled {
+        dict: std::collections::HashMap<String, Object>,
+        samples: Vec<u8>,
+    },
+    Exponential(std::collections::HashMap<String, Object>),
+    Stitching {
+        dict: std::collections::HashMap<String, Object>,
+        functions: Vec<std::sync::Arc<PreparedTintFunction>>,
+    },
+    PostScript {
+        program: crate::functions::Program,
+        domain: Vec<[f64; 2]>,
+        range: Vec<[f64; 2]>,
+    },
+}
+
+/// Distinct functions one tint transform may prepare, so a Type 3 tree cannot fan out into an
+/// exponential amount of work.
+const MAX_TINT_PARTS: usize = 64;
+/// Bytes the sample tables and programs of one tint transform may decode to.
+const MAX_TINT_TABLE_BYTES: usize = 16 * 1024 * 1024;
+/// Levels of Type 3 nesting a tint transform may have.
+const MAX_TINT_DEPTH: usize = 4;
+
+/// One preparation: the parts made so far, shared by object reference, and what they cost.
+struct Preparation<'d> {
+    doc: &'d crate::document::PdfDocument,
+    shared: std::collections::HashMap<crate::object::ObjectRef, std::sync::Arc<PreparedTintFunction>>,
+    parts: usize,
+    table_bytes: usize,
+}
+
+impl Preparation<'_> {
+    fn prepare(&mut self, function: &Object, depth: usize) -> Option<std::sync::Arc<PreparedTintFunction>> {
+        if let Some(reference) = function.as_reference()
+            && let Some(part) = self.shared.get(&reference)
+        {
+            return Some(part.clone());
+        }
+        self.parts += 1;
+        if depth >= MAX_TINT_DEPTH || self.parts > MAX_TINT_PARTS {
+            return None;
+        }
+        let part = std::sync::Arc::new(self.prepare_part(function, depth)?);
+        if let Some(reference) = function.as_reference() {
+            self.shared.insert(reference, part.clone());
+        }
+        Some(part)
+    }
+
+    fn prepare_part(&mut self, function: &Object, depth: usize) -> Option<PreparedTintFunction> {
+        let resolved = self.doc.resolve_object(function).ok()?;
+        let dict = resolved.as_dict()?;
+        let pairs = |key: &str| {
+            dict.get(key)
+                .and_then(|o| o.as_array())
+                .map(|a| array_to_pairs(a))
+                .unwrap_or_default()
+        };
+        let mut table = |resolved: &Object| -> Option<Vec<u8>> {
+            let bytes = resolved.decode_stream_data().ok()?;
+            self.table_bytes = self.table_bytes.saturating_add(bytes.len());
+            (self.table_bytes <= MAX_TINT_TABLE_BYTES).then_some(bytes)
+        };
+        match dict.get("FunctionType").and_then(|o| o.as_integer())? {
+            0 if matches!(resolved, Object::Stream { .. }) => Some(PreparedTintFunction::Sampled {
+                samples: {
+                    #[cfg(test)]
+                    SAMPLED_DECODES.with(|count| count.set(count.get() + 1));
+                    table(&resolved)?
+                },
+                dict: dict.clone(),
+            }),
+            2 => Some(PreparedTintFunction::Exponential(dict.clone())),
+            3 => Some(PreparedTintFunction::Stitching {
+                functions: dict
+                    .get("Functions")
+                    .and_then(|o| o.as_array())?
+                    .iter()
+                    .map(|sub| self.prepare(sub, depth + 1))
+                    .collect::<Option<Vec<_>>>()?,
+                dict: dict.clone(),
+            }),
+            4 if matches!(resolved, Object::Stream { .. }) => Some(PreparedTintFunction::PostScript {
+                program: crate::functions::Program::compile(&table(&resolved)?).ok()?,
+                domain: pairs("Domain"),
+                range: pairs("Range"),
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl PreparedTintFunction {
+    /// Prepare the tint transform `function`, resolving it and its sub-functions in `doc`. A
+    /// sub-function referenced more than once is prepared once; past [`MAX_TINT_PARTS`] parts,
+    /// [`MAX_TINT_TABLE_BYTES`] of tables or [`MAX_TINT_DEPTH`] levels the transform does not
+    /// prepare.
+    pub(crate) fn prepare(doc: &crate::document::PdfDocument, function: &Object) -> Option<Self> {
+        let mut preparation = Preparation {
+            doc,
+            shared: std::collections::HashMap::new(),
+            parts: 0,
+            table_bytes: 0,
+        };
+        let part = preparation.prepare(function, 0)?;
+        drop(preparation);
+        std::sync::Arc::try_unwrap(part).ok()
+    }
+
+    /// The alternate-space components the transform gives `inputs`, or `None` where it is
+    /// undefined.
+    pub(crate) fn evaluate(&self, inputs: &[f32]) -> Option<Vec<f32>> {
+        let x0 = inputs.first().copied().unwrap_or(0.0);
+        match self {
+            Self::Sampled { dict, samples } => evaluate_type0_samples(dict, samples, inputs),
+            Self::Exponential(dict) => Some(evaluate_type2(dict, x0)),
+            Self::Stitching { dict, functions } => {
+                let (k, u) = stitching_segment(dict, x0)?;
+                functions.get(k)?.evaluate(&[u])
+            }
+            Self::PostScript { program, domain, range } => {
+                let inputs: Vec<f64> = inputs.iter().map(|&v| f64::from(v)).collect();
+                let out = program.evaluate_clamped(&inputs, domain, range).ok()?;
+                Some(out.into_iter().map(|v| v as f32).collect())
+            }
+        }
+    }
 }
 
 /// Flatten a `[min1 max1 min2 max2 ...]` PDF array into `[[min, max], ...]`.

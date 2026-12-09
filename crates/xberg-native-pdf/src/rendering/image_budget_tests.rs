@@ -1,4 +1,6 @@
 use super::*;
+#[path = "image_budget_tests/devicen.rs"]
+mod devicen;
 #[path = "image_budget_tests/guards.rs"]
 mod guards;
 #[path = "image_budget_tests/in_place.rs"]

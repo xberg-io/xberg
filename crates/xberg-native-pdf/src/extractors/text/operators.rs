@@ -297,6 +297,7 @@ impl<'doc> TextExtractor<'doc> {
                         self.show_text(&text, true)?;
                     }
                 }
+                self.note_tj_end(&text);
             }
             Operator::TJ { array } => {
                 // Note: We do NOT skip /Artifact content here.
@@ -312,6 +313,7 @@ impl<'doc> TextExtractor<'doc> {
                 // subsequent show-text operators inside the same scope. ~keep
                 let (current_at, already_emitted) = self.peek_current_actual_text();
                 if let Some(actual_text) = current_at {
+                    self.tj_pull_carry = None;
                     // The replacement span, built before the array advances so that the width of the
                     // glyphs it replaces lands on it and the gap after it is measured from its end. ~keep
                     // A whitespace replacement is a separator. Advance the pen without
@@ -501,6 +503,7 @@ impl<'doc> TextExtractor<'doc> {
                         }
                     }
                 }
+                self.note_show_end(adaptive_spacing::tj_ends_with_glyph(&array));
             }
             Operator::Quote { text } => {
                 // ' operator: Move to next line (T*) and show text (Tj) ~keep
@@ -524,6 +527,7 @@ impl<'doc> TextExtractor<'doc> {
                 } else {
                     self.show_text(&text, true)?;
                 }
+                self.note_tj_end(&text);
             }
             Operator::DoubleQuote {
                 word_space,
@@ -556,6 +560,7 @@ impl<'doc> TextExtractor<'doc> {
                 } else {
                     self.show_text(&text, true)?;
                 }
+                self.note_tj_end(&text);
             }
 
             Operator::Tc { char_space } => {
@@ -792,6 +797,8 @@ impl<'doc> TextExtractor<'doc> {
                 self.flush_tj_span_buffer()?;
                 self.span_sequence_counter += 1;
                 self.position_pen(Matrix::identity());
+                self.tj_pull_carry = None;
+                self.glyph_pen = None;
             }
             Operator::EndText => {
                 self.flush_tj_span_buffer()?;

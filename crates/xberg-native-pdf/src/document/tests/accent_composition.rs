@@ -480,3 +480,153 @@ fn accent_folded_into_a_decomposing_previous_letter_keeps_one_advance_per_charac
     assert_eq!(spans[0].char_widths, [5.0, 6.0, 0.0, 0.0]);
     assert_eq!(spans[1].text, "x");
 }
+
+/// An accent whose advance is small but positive takes the pen back over its letter, even
+/// though the run's advances do not exceed its box.
+#[test]
+fn accent_with_a_tiny_advance_composes_without_the_page_chars() {
+    let spans = vec![measured_span("\u{b4}e", &[100.0, 100.1], &[0.1, 5.56])];
+
+    assert_eq!(composed(spans, &HashMap::new()), ["\u{e9}"]);
+}
+
+/// Advances that exceed the run's box by more than half the accent's advance, though less
+/// than all of it, still put the accent over its letter.
+#[test]
+fn accent_taking_back_part_of_its_advance_composes_without_the_page_chars() {
+    let spans = vec![measured_span("\u{b4}e", &[100.0, 101.5], &[3.33, 5.56])];
+
+    assert_eq!(composed(spans, &HashMap::new()), ["\u{e9}"]);
+}
+
+/// An accent with a negative advance is centred at its origin, not left of it, so it stays
+/// over the previous run's last letter.
+#[test]
+fn accent_with_a_negative_advance_is_centred_at_its_origin() {
+    let spans = vec![
+        measured_span("ca", &[90.0, 95.0], &[5.0, 5.56]),
+        measured_span("\u{b4}x", &[95.2, 95.2], &[-3.0, 5.0]),
+    ];
+
+    assert_eq!(composed(spans, &HashMap::new()), ["c\u{e1}", "x"]);
+}
+
+/// A letter glyph with no width has no box for an accent to be over.
+#[test]
+fn accent_over_a_zero_width_letter_stays_a_character() {
+    let spans = vec![measured_span("\u{b4}e", &[99.0, 100.0], &[2.0, 0.0])];
+
+    assert_eq!(
+        composed(spans, &anchored(0, (99.0, 2.0), (100.0, 0.0), None)),
+        ["\u{b4}e"]
+    );
+}
+
+/// A narrow accent with a width of its own that starts just before the previous letter's
+/// right edge and is centred on that edge belongs to the previous letter.
+#[test]
+fn narrow_accent_centred_on_a_letter_boundary_composes_with_the_previous_letter() {
+    let spans = vec![
+        measured_span("ca", &[90.0, 95.0], &[5.0, 5.56]),
+        measured_span("\u{b4}e", &[100.46, 100.56], &[0.4, 5.56]),
+    ];
+
+    assert_eq!(
+        composed(spans, &anchored(1, (100.46, 0.4), (100.56, 5.56), Some((95.0, 5.56)))),
+        ["c\u{e1}", "e"]
+    );
+}
+
+/// An accent on the line below a run that ends over it is not that run's accent.
+#[test]
+fn accent_on_the_line_below_does_not_fold_into_the_run_above() {
+    let mut above = measured_span("ca", &[90.0, 95.0], &[5.0, 5.56]);
+    above.bbox.y += 12.0;
+    let spans = vec![above, measured_span("\u{b4}e", &[96.0, 96.0], &[3.33, 5.56])];
+
+    assert_eq!(composed(spans, &HashMap::new()), ["ca", "\u{e9}"]);
+}
+
+/// An accent over a digit that ends the previous run is not composed with the digit.
+#[test]
+fn accent_over_a_previous_digit_composes_with_its_next_letter() {
+    let spans = vec![
+        measured_span("c1", &[90.0, 95.0], &[5.0, 5.56]),
+        measured_span("\u{b4}e", &[96.0, 96.0], &[3.33, 5.56]),
+    ];
+
+    assert_eq!(composed(spans, &HashMap::new()), ["c1", "\u{e9}"]);
+}
+
+/// A copy of the accent further along the line than the font size is not the run's accent.
+#[test]
+fn accent_anchors_ignore_a_copy_beyond_reach() {
+    let spans = vec![measured_span("\u{b4}e", &[100.0, 100.0], &[3.33, 5.56])];
+    let chars = vec![
+        page_char('\u{b4}', 300.0, 98.93, 3.33, 0.0),
+        page_char('e', 100.0, 98.93, 5.56, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(anchors[&0].mark, None);
+}
+
+/// A run on the line above that reaches past the accent does not hide the accent's letter.
+#[test]
+fn accent_anchors_ignore_a_previous_run_on_another_line() {
+    let mut above = measured_span("Heading", &[0.0, 190.0], &[190.0, 10.0]);
+    above.bbox.y += 12.0;
+    let spans = vec![above, measured_span("\u{b4}e", &[100.0, 100.0], &[3.33, 5.56])];
+    let chars = vec![
+        page_char('\u{b4}', 100.0, 98.93, 3.33, 0.0),
+        page_char('e', 100.0, 98.93, 5.56, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(anchors[&1].next_letter, Some((100.0, 5.56)));
+}
+
+/// With no copy of the letter under the accent's centre, the leftmost copy is its letter.
+#[test]
+fn accent_anchors_fall_back_to_the_leftmost_copy_of_the_letter() {
+    let spans = vec![measured_span("\u{b4}e", &[90.0, 95.0], &[3.33, 5.56])];
+    let chars = vec![
+        page_char('\u{b4}', 90.0, 98.93, 3.33, 0.0),
+        page_char('e', 99.0, 98.93, 5.56, 0.0),
+        page_char('e', 95.0, 98.93, 5.56, 0.0),
+    ];
+
+    let anchors = PdfDocument::accent_anchors_from_chars(&chars, &spans);
+
+    assert_eq!(anchors[&0].next_letter, Some((95.0, 5.56)));
+}
+
+/// A run with fewer advances than characters keeps the advances it has when its accent
+/// folds: they are its only width evidence.
+#[test]
+fn unmeasurable_run_keeps_its_advances_when_its_accent_folds() {
+    let mut span = merged_acute_ecole();
+    span.char_widths.truncate(3);
+    let mut spans = vec![span];
+
+    PdfDocument::apply_combining_mark_composition(&mut spans, &HashMap::new());
+
+    assert_eq!(spans[0].text, "\u{c9}cole");
+    assert_eq!(spans[0].char_widths, [3.33, 6.67, 5.0]);
+}
+
+/// Letters that compose with each other (Hangul jamo) leave no advance per character, and
+/// neither do advances out of step with the text.
+#[test]
+fn nfc_with_widths_returns_no_advances_it_cannot_assign() {
+    assert_eq!(
+        PdfDocument::nfc_with_widths("\u{1100}\u{1161}x", &[5.0, 5.0, 3.0]),
+        ("\u{ac00}x".to_owned(), Vec::new())
+    );
+    assert_eq!(
+        PdfDocument::nfc_with_widths("e\u{301}", &[5.0, 0.0, 9.0]),
+        ("\u{e9}".to_owned(), Vec::new())
+    );
+}
