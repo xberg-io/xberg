@@ -87,14 +87,24 @@ pub(crate) fn tokenize(input: &str) -> Vec<Token<'_>> {
     let bytes = input.as_bytes();
     let mut cursor = 0;
     let mut text_start = 0;
+    // The next `>` at or after the cursor, kept between `<`s so a run of them with no tag
+    // among them costs one search, not one per `<`.
+    let mut next_close: Option<usize> = None;
 
     while cursor < bytes.len() {
         if bytes[cursor] != b'<' {
             cursor += 1;
             continue;
         }
-        let Some(offset) = input[cursor..].find('>') else { break };
-        let end = cursor + offset;
+        let end = match next_close {
+            Some(end) if end >= cursor => end,
+            _ => {
+                let Some(offset) = input[cursor..].find('>') else { break };
+                let end = cursor + offset;
+                next_close = Some(end);
+                end
+            }
+        };
         let raw = &input[cursor + 1..end];
         let name = raw.strip_prefix('/').unwrap_or(raw);
 
@@ -566,6 +576,19 @@ mod tests {
         let table = &doc.tables[0];
         assert_eq!(table.cells[1].len(), 2);
         assert_eq!(table.cells[1][1], "");
+    }
+
+    #[test]
+    fn test_tokenize_a_long_run_of_open_brackets_is_linear() {
+        let input = format!("{}>", "<".repeat(1_000_000));
+        let started = std::time::Instant::now();
+        let tokens = tokenize(&input);
+        assert_eq!(tokens, vec![Token::Text(&input)]);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

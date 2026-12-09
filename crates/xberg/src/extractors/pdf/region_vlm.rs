@@ -474,8 +474,7 @@ fn finish_region(
     }
 }
 
-/// An OTSL table answer as a GFM table, a merged cell's text repeated across its span. The
-/// tokenizer's worst case is quadratic, bounded here by the answer's `max_tokens`.
+/// An OTSL table answer as a GFM table, a merged cell's text repeated across its span.
 fn otsl_table_markdown(answer: &str) -> Option<String> {
     let mut cells = crate::extraction::doctags::otsl_table_cells(answer)?;
     for cell in cells.iter_mut().flatten() {
