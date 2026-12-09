@@ -1233,7 +1233,7 @@ pub(crate) fn extract_all_from_native_document(
                     config.concurrency.as_ref(),
                 ),
                 #[cfg(feature = "layout-detection")]
-                split_at_formula_regions: config.layout.as_ref().is_some_and(|l| l.formula_model.is_some()),
+                split_at_formula_regions: super::formula_model_configured(config),
             },
         ) {
             Ok(mut structured_doc) if !structured_doc.elements.is_empty() => {

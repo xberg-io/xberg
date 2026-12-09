@@ -3094,14 +3094,20 @@ fn whole_document_ocr_hints(
     hints
 }
 
+/// Whether a formula model will read the layout's formula regions: `formula_model` is ignored
+/// without the `formula-recognition` feature.
+#[cfg(feature = "layout-detection")]
+fn formula_model_configured(config: &ExtractionConfig) -> bool {
+    cfg!(feature = "formula-recognition") && config.layout.as_ref().is_some_and(|l| l.formula_model.is_some())
+}
+
 #[cfg(all(
     feature = "layout-detection",
     any(feature = "formula-recognition", feature = "liter-llm"),
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
 fn native_layout_readers_configured(config: &ExtractionConfig) -> bool {
-    let formula_reads =
-        cfg!(feature = "formula-recognition") && config.layout.as_ref().is_some_and(|l| l.formula_model.is_some());
+    let formula_reads = formula_model_configured(config);
     #[cfg(feature = "liter-llm")]
     let vlm_reads = region_vlm::region_vlm_config(config).is_some();
     #[cfg(not(feature = "liter-llm"))]

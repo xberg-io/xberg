@@ -2130,7 +2130,10 @@ fn split_paragraph_at_regions(
     mut paragraph: PdfParagraph,
     regions: &[(f32, f32, f32, f32)],
 ) -> Vec<(Option<usize>, PdfParagraph)> {
-    let segment_region = |seg: &SegmentData| formula_region_of(segment_bbox(seg), regions);
+    let spills = |seg: &SegmentData| {
+        formula_region_of(segment_bbox(seg), regions).is_some_and(|region| spills_words_past(seg, regions[region]))
+    };
+    let segment_region = |seg: &SegmentData| formula_region_of(segment_bbox(seg), regions).filter(|_| !spills(seg));
     let touches_region = paragraph
         .lines
         .iter()
@@ -2147,7 +2150,11 @@ fn split_paragraph_at_regions(
         .collect();
     let tags: Vec<Option<usize>> = lines
         .iter()
-        .map(|line| pdf_line_bbox(line).and_then(|bbox| formula_region_of(bbox, regions)))
+        .map(|line| {
+            pdf_line_bbox(line)
+                .filter(|_| !line.segments.iter().any(spills))
+                .and_then(|bbox| formula_region_of(bbox, regions))
+        })
         .collect();
     if tags.iter().all(Option::is_none) {
         return vec![(None, paragraph)];
@@ -2175,6 +2182,17 @@ fn split_paragraph_at_regions(
             (tag, part)
         })
         .collect()
+}
+
+/// Whether a segment of several words reaches more than its font size past
+/// `region`'s left or right edge, so some of its words lie outside the crop a
+/// formula model reads and would be lost with the text it replaces. Segments
+/// carry no glyph positions to cut at, so such a segment stays prose.
+#[cfg(feature = "layout-detection")]
+fn spills_words_past(seg: &SegmentData, region: (f32, f32, f32, f32)) -> bool {
+    let (left, _, right, _) = segment_bbox(seg);
+    let overhang = (region.0 - left).max(right - region.2);
+    overhang > seg.font_size && seg.text.trim().contains(char::is_whitespace)
 }
 
 /// Fold every later part of a region into its first, so an equation split by an
