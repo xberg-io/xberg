@@ -148,6 +148,19 @@ pub fn declared_ocr_language_policy(framework: &str) -> OcrLanguagePolicy {
     }
 }
 
+/// Declares the timing regime a release framework identity's artifacts must carry.
+///
+/// Docling is the only release competitor run on a persistent warm server; every other release
+/// cell, xberg included, is measured cold. `create_docling_adapter` attaches its warm server
+/// through `with_declared_warm_server`, so the runner and the artifact validator read this one
+/// declaration. ~keep
+pub fn declared_timing_regime(framework: &str) -> TimingRegime {
+    match framework.strip_suffix("-batch").unwrap_or(framework) {
+        "docling" => TimingRegime::WarmInProcess,
+        _ => TimingRegime::ColdProcess,
+    }
+}
+
 fn sceptre_language_group(language: &str) -> Option<usize> {
     let normalized = language.trim().to_ascii_lowercase().replace('_', "-");
     SCEPTRE_LANGUAGE_GROUPS

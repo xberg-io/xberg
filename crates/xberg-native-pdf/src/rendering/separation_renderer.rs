@@ -2669,7 +2669,8 @@ fn resolve_image_color_space_with_decoded_fallback(
         return Ok((declared, None));
     }
 
-    let image = crate::extractors::images::extract_image_from_xobject(Some(doc), xobject, obj_ref, Some(color_spaces))?;
+    let image =
+        crate::extractors::images::extract_image_samples_from_xobject(Some(doc), xobject, obj_ref, Some(color_spaces))?;
     let resolved = match image.color_space() {
         crate::extractors::images::ColorSpace::DeviceCMYK => ResolvedSpace::Cmyk,
         crate::extractors::images::ColorSpace::ICCBased(4) => ResolvedSpace::IccCmyk,
@@ -2815,7 +2816,7 @@ fn paint_image_to_plates(
     clip: Option<&Mask>,
     target_inks: &[&str],
 ) -> Result<()> {
-    use crate::extractors::images::{ColorSpace as PdfCs, ImageData, PixelFormat, extract_image_from_xobject};
+    use crate::extractors::images::{ColorSpace as PdfCs, ImageData, PixelFormat, extract_image_samples_from_xobject};
 
     let dict = match xobject {
         Object::Stream { dict, .. } => dict,
@@ -2929,7 +2930,7 @@ fn paint_image_to_plates(
     let pdf_image = if let Some(image) = decoded_image {
         image
     } else {
-        match extract_image_from_xobject(Some(ctx.doc), xobject, obj_ref, Some(color_spaces)) {
+        match extract_image_samples_from_xobject(Some(ctx.doc), xobject, obj_ref, Some(color_spaces)) {
             Ok(image) => image,
             Err(error) => {
                 tracing::warn!(

@@ -113,6 +113,10 @@ pub(crate) struct IccTransformCache {
     /// profile and rebuilds the lcms2 CLUT.
     cmyk_retarget_entries:
         RefCell<HashMap<((u8, usize, u64), (u8, usize, u64), RenderingIntent), Option<Arc<CmykRetargetTransform>>>>,
+    /// Embedded `/ICCBased` profiles keyed by their stream reference and declared `/N`. Without
+    /// it the resolver decodes and parses the profile stream for every colour it converts, which
+    /// a table of 256 Separation tints repeats 256 times.
+    profiles: RefCell<HashMap<(crate::object::ObjectRef, i64), Option<Arc<IccProfile>>>>,
     /// Test-support counter: every cache miss (i.e. every call that
     /// actually constructs a fresh `Transform`) increments this
     /// instance-local counter. Distinct from the global
@@ -142,6 +146,7 @@ impl IccTransformCache {
             entries: RefCell::new(HashMap::new()),
             srgb_to_cmyk_entries: RefCell::new(HashMap::new()),
             cmyk_retarget_entries: RefCell::new(HashMap::new()),
+            profiles: RefCell::new(HashMap::new()),
             build_count: std::cell::Cell::new(0),
             lookup_count: std::cell::Cell::new(0),
             cmyk_retarget_build_count: std::cell::Cell::new(0),
@@ -220,10 +225,27 @@ impl IccTransformCache {
 
     /// Drop every entry. Called per page so the cache doesn't leak
     /// transforms across renders when `PageRenderer` is reused.
+    /// The embedded profile of the `/ICCBased` stream `reference` declaring `n` components,
+    /// parsed by `parse` on the first request only.
+    pub(crate) fn get_or_parse_profile(
+        &self,
+        reference: crate::object::ObjectRef,
+        n: i64,
+        parse: impl FnOnce() -> Option<IccProfile>,
+    ) -> Option<Arc<IccProfile>> {
+        if let Some(profile) = self.profiles.borrow().get(&(reference, n)) {
+            return profile.clone();
+        }
+        let profile = parse().map(Arc::new);
+        self.profiles.borrow_mut().insert((reference, n), profile.clone());
+        profile
+    }
+
     pub(crate) fn clear(&self) {
         self.entries.borrow_mut().clear();
         self.srgb_to_cmyk_entries.borrow_mut().clear();
         self.cmyk_retarget_entries.borrow_mut().clear();
+        self.profiles.borrow_mut().clear();
         self.build_count.set(0);
         self.lookup_count.set(0);
         self.cmyk_retarget_build_count.set(0);

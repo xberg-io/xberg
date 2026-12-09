@@ -407,6 +407,7 @@ max_files_in_archive = 10000
 | `max_iterations`        | integer | `10000000`   | Max iterations per operation                        |
 | `max_xml_depth`         | integer | `1024`       | Max XML depth                                       |
 | `max_table_cells`       | integer | `100000`     | Max cells per table                                 |
+| `max_html_elements`     | integer | `1000000`    | Max approximate markup tags in HTML input           |
 
 ### URL Ingestion
 

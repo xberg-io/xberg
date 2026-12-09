@@ -59,6 +59,29 @@ fn rejects_warm_timing_regime_in_cold_release_aggregate() {
 }
 
 #[test]
+fn rejects_cold_timing_regime_for_warm_server_framework_in_aggregate() {
+    let contract = Cohort::Native.contract();
+    let mut aggregate = build_aggregate(&contract, Cohort::Native);
+    let group = aggregate
+        .by_framework_mode
+        .iter_mut()
+        .find(|(key, _)| key.starts_with("docling:"))
+        .map(|(_, group)| group)
+        .expect("aggregate has a docling group");
+    assert_eq!(
+        group.timing_regime,
+        benchmark_harness::types::TimingRegime::WarmInProcess
+    );
+    group.timing_regime = benchmark_harness::types::TimingRegime::ColdProcess;
+    let (_root, path) = write_aggregate(&aggregate);
+
+    assert_err_contains(
+        validate(&aggregate_args(Cohort::Native, path)),
+        "timing regime mismatch",
+    );
+}
+
+#[test]
 fn rejects_missing_timing_regime_in_release_aggregate() {
     let contract = Cohort::Native.contract();
     let aggregate = build_aggregate(&contract, Cohort::Native);

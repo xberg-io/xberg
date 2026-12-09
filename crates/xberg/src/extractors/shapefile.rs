@@ -1,9 +1,12 @@
 //! ESRI Shapefile extractors.
 //!
 //! `.shp` (the geometry file) is summarised from the documented main-file layout: shape
-//! type, feature count, bounding box and a bounded sample of features. A zipped bundle
-//! (`.shz`, or any ZIP with a root-level `.shp` and a same-named `.dbf`) additionally
-//! reports the dBASE attribute table: field names, types and a bounded sample of rows.
+//! type, feature count, bounding box and a table of every feature. A zipped bundle
+//! (`.shz`, or any ZIP with a root-level `.shp` and a same-named `.dbf`) reports every
+//! root-level `.shp` as a layer with its dBASE attribute table (field names, types and
+//! every live row), and extracts its other members as the ZIP archive extractor does.
+//! Feature and attribute rows are listed until `security_limits.max_table_cells` is reached;
+//! the counts and metadata always cover every record.
 //!
 //! Both formats are parsed directly with explicit bounds checks. Sizes declared inside
 //! the files (file length, record content length, record count, header length) are never
@@ -11,8 +14,8 @@
 
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::core::mime::{SHAPEFILE_ZIP_MIME_TYPE, SHP_MIME_TYPE};
-use crate::extractors::security::{SecurityLimits, ZipBombValidator};
+use crate::core::mime::SHP_MIME_TYPE;
+use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::internal::InternalDocument;
@@ -20,12 +23,10 @@ use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::metadata::Metadata;
 use async_trait::async_trait;
 use std::borrow::Cow;
-use std::io::{Cursor, Read};
 
 const WARNING_SOURCE: &str = "shapefile";
-const MAX_SAMPLE_FEATURES: usize = 20;
-const MAX_SAMPLE_ROWS: usize = 20;
 const MAX_DBF_FIELDS: usize = 2046;
+const FEATURE_COLUMNS: usize = 8;
 const MAX_CELL_BYTES: usize = 256;
 
 const SHP_HEADER_LEN: usize = 100;
@@ -121,7 +122,7 @@ fn shape_type_info(shape_type: i32) -> Option<(&'static str, Layout, bool, bool)
     })
 }
 
-struct SampleFeature {
+struct Feature {
     record_number: u32,
     type_name: &'static str,
     parts: Option<i32>,
@@ -137,11 +138,31 @@ struct ShpSummary {
     record_count: usize,
     null_count: usize,
     total_points: u64,
-    sample: Vec<SampleFeature>,
+    features: Vec<Feature>,
     walk_warning: Option<String>,
+    /// The feature table stopped at `security_limits.max_table_cells`; records are still counted.
+    features_truncated: bool,
 }
 
-fn parse_shp(content: &[u8]) -> Result<ShpSummary> {
+/// The end of the record walk: the declared file length when the bytes are present, else
+/// the bytes present, with a warning when the header declares more.
+fn walk_limit(content: &[u8]) -> (usize, Option<String>) {
+    let declared_len = (be_u32(content, 24).unwrap_or(0) as usize).saturating_mul(2);
+    if declared_len >= SHP_HEADER_LEN && declared_len <= content.len() {
+        return (declared_len, None);
+    }
+    let warning = (declared_len > content.len()).then(|| {
+        format!(
+            "Header declares {declared_len} bytes but the file holds {}; reading the bytes present",
+            content.len()
+        )
+    });
+    (content.len(), warning)
+}
+
+/// Every listed feature is charged against `budget`'s table cells before it is kept; past the
+/// limit the walk keeps counting records but lists no more features.
+fn parse_shp(content: &[u8], budget: &mut SecurityBudget) -> Result<ShpSummary> {
     if content.len() < SHP_HEADER_LEN {
         return Err(parse_error(format!(
             "Shapefile is {} bytes, shorter than its {SHP_HEADER_LEN}-byte header",
@@ -162,20 +183,7 @@ fn parse_shp(content: &[u8]) -> Result<ShpSummary> {
         *slot = le_f64(content, 36 + index * 8).ok_or_else(|| parse_error("Truncated shapefile header"))?;
     }
 
-    let declared_len = (be_u32(content, 24).unwrap_or(0) as usize).saturating_mul(2);
-    let mut walk_warning = None;
-    let limit = if declared_len >= SHP_HEADER_LEN && declared_len <= content.len() {
-        declared_len
-    } else {
-        if declared_len > content.len() {
-            walk_warning = Some(format!(
-                "Header declares {declared_len} bytes but the file holds {}; reading the bytes present",
-                content.len()
-            ));
-        }
-        content.len()
-    };
-
+    let (limit, walk_warning) = walk_limit(content);
     let mut summary = ShpSummary {
         type_name,
         has_z,
@@ -184,8 +192,9 @@ fn parse_shp(content: &[u8]) -> Result<ShpSummary> {
         record_count: 0,
         null_count: 0,
         total_points: 0,
-        sample: Vec::new(),
+        features: Vec::new(),
         walk_warning,
+        features_truncated: false,
     };
 
     let mut offset = SHP_HEADER_LEN;
@@ -207,8 +216,15 @@ fn parse_shp(content: &[u8]) -> Result<ShpSummary> {
                     summary.null_count += 1;
                 }
                 summary.total_points += parsed.points.map_or(0, |points| points as u64);
-                if summary.sample.len() < MAX_SAMPLE_FEATURES {
-                    summary.sample.push(SampleFeature {
+                let header = if summary.features.is_empty() {
+                    FEATURE_COLUMNS
+                } else {
+                    0
+                };
+                if summary.features_truncated || budget.add_cells(header + FEATURE_COLUMNS).is_err() {
+                    summary.features_truncated = true;
+                } else {
+                    summary.features.push(Feature {
                         record_number,
                         ..parsed
                     });
@@ -236,10 +252,10 @@ fn stop_walk(mut summary: ShpSummary, offset: usize, reason: &str) -> Result<Shp
 }
 
 /// Parse one record's content, checking every read against the bytes present.
-fn read_record(record: &[u8], file_shape_type: i32) -> Option<SampleFeature> {
+fn read_record(record: &[u8], file_shape_type: i32) -> Option<Feature> {
     let shape_type = le_i32(record, 0)?;
     if shape_type == 0 {
-        return Some(SampleFeature {
+        return Some(Feature {
             record_number: 0,
             type_name: "Null",
             parts: None,
@@ -256,7 +272,7 @@ fn read_record(record: &[u8], file_shape_type: i32) -> Option<SampleFeature> {
         Layout::Point => {
             let x = le_f64(record, 4)?;
             let y = le_f64(record, 12)?;
-            Some(SampleFeature {
+            Some(Feature {
                 record_number: 0,
                 type_name,
                 parts: None,
@@ -300,7 +316,7 @@ fn read_record(record: &[u8], file_shape_type: i32) -> Option<SampleFeature> {
             if required > record.len() as u64 {
                 return None;
             }
-            Some(SampleFeature {
+            Some(Feature {
                 record_number: 0,
                 type_name,
                 parts,
@@ -337,22 +353,23 @@ fn optional<T: ToString>(value: Option<T>) -> String {
 fn push_shp_section(
     builder: &mut InternalDocumentBuilder,
     summary: &ShpSummary,
+    level: u8,
     warnings: &mut Vec<ProcessingWarning>,
 ) {
-    builder.push_heading(2, "Geometry", None, None);
+    builder.push_heading(level, "Geometry", None, None);
     let entries = vec![
         ("Geometry type".to_string(), summary.type_name.to_string()),
         ("Features".to_string(), summary.record_count.to_string()),
         ("Bounding box".to_string(), describe_bounds(summary)),
     ];
     builder.push_metadata_block(&entries, None);
-    if !summary.sample.is_empty() {
+    if !summary.features.is_empty() {
         let mut rows = vec![
             ["Record", "Type", "Parts", "Points", "X min", "Y min", "X max", "Y max"]
                 .map(String::from)
                 .to_vec(),
         ];
-        for feature in &summary.sample {
+        for feature in &summary.features {
             let [x_min, y_min, x_max, y_max] = feature.bounds.map_or([None; 4], |b| b.map(Some));
             rows.push(vec![
                 feature.record_number.to_string(),
@@ -365,13 +382,15 @@ fn push_shp_section(
                 optional(y_max),
             ]);
         }
-        builder.push_heading(
-            3,
-            &format!("Sample features ({} of {})", summary.sample.len(), summary.record_count),
-            None,
-            None,
-        );
+        builder.push_heading(level + 1, "Feature records", None, None);
         builder.push_table_from_cells(&rows, None, None);
+    }
+    if summary.features_truncated {
+        warnings.push(warn(format!(
+            "Listed {} of {} features; security_limits.max_table_cells reached",
+            summary.features.len(),
+            summary.record_count
+        )));
     }
     warnings.extend(summary.walk_warning.clone().map(warn));
 }
@@ -406,6 +425,8 @@ struct DbfSummary {
     deleted_records: usize,
     rows: Vec<Vec<String>>,
     lossy_text: bool,
+    /// The row table stopped at `security_limits.max_table_cells`; records are still counted.
+    rows_truncated: bool,
 }
 
 fn dbf_type_name(code: u8) -> String {
@@ -440,18 +461,8 @@ fn decode_text(bytes: &[u8], lossy: &mut bool) -> String {
     }
 }
 
-fn parse_dbf(content: &[u8]) -> Result<DbfSummary> {
-    let declared_records =
-        le_u32(content, 4).ok_or_else(|| parse_error("dBASE file is shorter than its header"))? as usize;
-    let header_len = le_u16(content, 8).ok_or_else(|| parse_error("dBASE file is shorter than its header"))? as usize;
-    let record_len = le_u16(content, 10).ok_or_else(|| parse_error("dBASE file is shorter than its header"))? as usize;
-    if header_len < DBF_HEADER_LEN + 1 || header_len > content.len() {
-        return Err(parse_error("dBASE header length is outside the file"));
-    }
-    if record_len == 0 {
-        return Err(parse_error("dBASE record length is zero"));
-    }
-
+/// The field descriptors between the fixed header and the terminator.
+fn parse_dbf_fields(content: &[u8], header_len: usize) -> Result<Vec<DbfField>> {
     let mut fields = Vec::new();
     let mut offset = DBF_HEADER_LEN;
     loop {
@@ -484,6 +495,24 @@ fn parse_dbf(content: &[u8]) -> Result<DbfSummary> {
         });
         offset += DBF_FIELD_DESCRIPTOR_LEN;
     }
+    Ok(fields)
+}
+
+/// Every row is charged against `budget`'s table cells before it is kept, so a file of
+/// zero-width fields cannot build rows past the limit; past it, records are still counted.
+fn parse_dbf(content: &[u8], budget: &mut SecurityBudget) -> Result<DbfSummary> {
+    let declared_records =
+        le_u32(content, 4).ok_or_else(|| parse_error("dBASE file is shorter than its header"))? as usize;
+    let header_len = le_u16(content, 8).ok_or_else(|| parse_error("dBASE file is shorter than its header"))? as usize;
+    let record_len = le_u16(content, 10).ok_or_else(|| parse_error("dBASE file is shorter than its header"))? as usize;
+    if header_len < DBF_HEADER_LEN + 1 || header_len > content.len() {
+        return Err(parse_error("dBASE header length is outside the file"));
+    }
+    if record_len == 0 {
+        return Err(parse_error("dBASE record length is zero"));
+    }
+
+    let fields = parse_dbf_fields(content, header_len)?;
     let fields_total: usize = fields.iter().map(|field| field.length).sum();
     if fields_total + 1 > record_len {
         return Err(parse_error("dBASE field lengths exceed the record length"));
@@ -494,21 +523,28 @@ fn parse_dbf(content: &[u8]) -> Result<DbfSummary> {
     let mut deleted_records = 0;
     let mut rows = Vec::new();
     let mut lossy_text = false;
+    let mut rows_truncated = false;
     for index in 0..available_records {
         let record = &body[index * record_len..(index + 1) * record_len];
         if record[0] == DBF_DELETED_FLAG {
             deleted_records += 1;
             continue;
         }
-        if rows.len() < MAX_SAMPLE_ROWS {
-            let mut position = 1;
-            let mut row = Vec::with_capacity(fields.len());
-            for field in &fields {
-                row.push(decode_text(&record[position..position + field.length], &mut lossy_text));
-                position += field.length;
-            }
-            rows.push(row);
+        if fields.is_empty() || rows_truncated {
+            continue;
         }
+        let header = if rows.is_empty() { fields.len() } else { 0 };
+        if budget.add_cells(header + fields.len()).is_err() {
+            rows_truncated = true;
+            continue;
+        }
+        let mut position = 1;
+        let mut row = Vec::with_capacity(fields.len());
+        for field in &fields {
+            row.push(decode_text(&record[position..position + field.length], &mut lossy_text));
+            position += field.length;
+        }
+        rows.push(row);
     }
     Ok(DbfSummary {
         fields,
@@ -517,15 +553,17 @@ fn parse_dbf(content: &[u8]) -> Result<DbfSummary> {
         deleted_records,
         rows,
         lossy_text,
+        rows_truncated,
     })
 }
 
 fn push_dbf_section(
     builder: &mut InternalDocumentBuilder,
     summary: &DbfSummary,
+    level: u8,
     warnings: &mut Vec<ProcessingWarning>,
 ) {
-    builder.push_heading(2, "Attributes", None, None);
+    builder.push_heading(level, "Attributes", None, None);
     let live = summary.available_records - summary.deleted_records;
     let entries = vec![
         ("Records".to_string(), live.to_string()),
@@ -542,7 +580,7 @@ fn push_dbf_section(
                 field.decimals.to_string(),
             ]);
         }
-        builder.push_heading(3, "Fields", None, None);
+        builder.push_heading(level + 1, "Fields", None, None);
         builder.push_table_from_cells(&rows, None, None);
     }
     if !summary.rows.is_empty() {
@@ -554,18 +592,19 @@ fn push_dbf_section(
                 .collect::<Vec<_>>(),
         ];
         rows.extend(summary.rows.iter().cloned());
-        builder.push_heading(
-            3,
-            &format!("Sample rows ({} of {live})", summary.rows.len()),
-            None,
-            None,
-        );
+        builder.push_heading(level + 1, "Rows", None, None);
         builder.push_table_from_cells(&rows, None, None);
     }
     if summary.available_records < summary.declared_records {
         warnings.push(warn(format!(
             "dBASE header declares {} records but only {} are present",
             summary.declared_records, summary.available_records
+        )));
+    }
+    if summary.rows_truncated {
+        warnings.push(warn(format!(
+            "Listed {} of {live} attribute rows; security_limits.max_table_cells reached",
+            summary.rows.len()
         )));
     }
     if summary.lossy_text {
@@ -586,26 +625,11 @@ fn dbf_metadata(summary: &DbfSummary) -> serde_json::Value {
     })
 }
 
-fn build_document(
-    shp: &ShpSummary,
-    dbf: Option<&DbfSummary>,
-    members: Option<(&str, Option<&str>)>,
+fn finish_document(
+    mut builder: InternalDocumentBuilder,
+    summary: serde_json::Value,
+    warnings: Vec<ProcessingWarning>,
 ) -> InternalDocument {
-    let mut builder = InternalDocumentBuilder::new("shapefile");
-    let mut warnings = Vec::new();
-    builder.push_title("Shapefile", None, None);
-    push_shp_section(&mut builder, shp, &mut warnings);
-    if let Some(dbf) = dbf {
-        push_dbf_section(&mut builder, dbf, &mut warnings);
-    }
-
-    let mut summary = serde_json::json!({ "geometry": shp_metadata(shp) });
-    if let Some(dbf) = dbf {
-        summary["attributes"] = dbf_metadata(dbf);
-    }
-    if let Some((shp_name, dbf_name)) = members {
-        summary["members"] = serde_json::json!({ "shp": shp_name, "dbf": dbf_name });
-    }
     let mut metadata = Metadata::default();
     metadata.additional.insert(Cow::Borrowed("shapefile_summary"), summary);
     builder.set_metadata(metadata);
@@ -613,6 +637,15 @@ fn build_document(
         builder.add_warning(warning);
     }
     builder.build()
+}
+
+fn build_shp_document(shp: &ShpSummary) -> InternalDocument {
+    let mut builder = InternalDocumentBuilder::new("shapefile");
+    let mut warnings = Vec::new();
+    builder.push_title("Shapefile", None, None);
+    push_shp_section(&mut builder, shp, 2, &mut warnings);
+    let summary = serde_json::json!({ "geometry": shp_metadata(shp) });
+    finish_document(builder, summary, warnings)
 }
 
 /// Shapefile (`.shp`) extractor.
@@ -665,10 +698,10 @@ impl InternalDocumentExtractor for ShpExtractor {
         &self,
         content: &[u8],
         mime_type: &str,
-        _config: &ExtractionConfig,
+        config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let shp = parse_shp(content)?;
-        let mut doc = build_document(&shp, None, None);
+        let shp = parse_shp(content, &mut SecurityBudget::from_config(config))?;
+        let mut doc = build_shp_document(&shp);
         doc.mime_type = mime_type.to_string();
         Ok(doc)
     }
@@ -682,152 +715,8 @@ impl InternalDocumentExtractor for ShpExtractor {
     }
 }
 
-/// Zipped shapefile bundle extractor.
-#[cfg_attr(alef, alef(skip))]
-pub struct ShapefileBundleExtractor;
-
-impl ShapefileBundleExtractor {
-    pub(crate) fn new() -> Self {
-        Self
-    }
-}
-
-impl Default for ShapefileBundleExtractor {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn is_root_member(name: &str, extension: &str) -> bool {
-    !name.contains('/')
-        && !name.contains('\\')
-        && name
-            .rsplit_once('.')
-            .is_some_and(|(_, found)| found.eq_ignore_ascii_case(extension))
-}
-
-fn stem(name: &str) -> &str {
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
-}
-
-fn read_member(
-    archive: &mut zip::ZipArchive<Cursor<&[u8]>>,
-    index: usize,
-    name: &str,
-    max_bytes: u64,
-) -> Result<Vec<u8>> {
-    let entry = archive
-        .by_index(index)
-        .map_err(|error| parse_error(format!("Failed to read `{name}` from shapefile archive: {error}")))?;
-    let mut bytes = Vec::new();
-    entry
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| parse_error(format!("Failed to read `{name}` from shapefile archive: {error}")))?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(crate::error::XbergError::security(format!(
-            "Shapefile member `{name}` exceeds the {max_bytes} byte content limit"
-        )));
-    }
-    Ok(bytes)
-}
-
-fn extract_bundle(
-    content: &[u8],
-    limits: &SecurityLimits,
-) -> Result<(ShpSummary, Option<DbfSummary>, String, Option<String>)> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(content))
-        .map_err(|error| parse_error(format!("Failed to open shapefile archive: {error}")))?;
-    ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
-
-    let mut shp_member: Option<(usize, String)> = None;
-    let mut others: Vec<(usize, String)> = Vec::new();
-    for index in 0..archive.len() {
-        let Ok(entry) = archive.by_index_raw(index) else {
-            continue;
-        };
-        if entry.is_dir() {
-            continue;
-        }
-        let Ok(name) = entry.name() else {
-            continue;
-        };
-        let name = name.to_string();
-        if shp_member.is_none() && is_root_member(&name, "shp") {
-            shp_member = Some((index, name));
-        } else {
-            others.push((index, name));
-        }
-    }
-    let (shp_index, shp_name) =
-        shp_member.ok_or_else(|| parse_error("Shapefile archive contains no root-level `.shp` file"))?;
-    let dbf_member = others
-        .into_iter()
-        .find(|(_, name)| is_root_member(name, "dbf") && stem(name).eq_ignore_ascii_case(stem(&shp_name)));
-
-    let max_bytes = limits.max_content_size as u64;
-    let shp = parse_shp(&read_member(&mut archive, shp_index, &shp_name, max_bytes)?)?;
-    let (dbf, dbf_name) = match dbf_member {
-        Some((index, name)) => {
-            let dbf = parse_dbf(&read_member(&mut archive, index, &name, max_bytes)?)?;
-            (Some(dbf), Some(name))
-        }
-        None => (None, None),
-    };
-    Ok((shp, dbf, shp_name, dbf_name))
-}
-
-impl Plugin for ShapefileBundleExtractor {
-    fn name(&self) -> &str {
-        "shapefile-bundle-extractor"
-    }
-
-    fn version(&self) -> String {
-        env!("CARGO_PKG_VERSION").to_string()
-    }
-
-    fn initialize(&self) -> Result<()> {
-        Ok(())
-    }
-
-    fn shutdown(&self) -> Result<()> {
-        Ok(())
-    }
-
-    fn description(&self) -> &str {
-        "Summarises zipped ESRI Shapefiles: geometry and dBASE attribute table"
-    }
-
-    fn author(&self) -> &str {
-        "Xberg Team"
-    }
-}
-
-#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl InternalDocumentExtractor for ShapefileBundleExtractor {
-    #[cfg_attr(alef, alef(skip))]
-    async fn extract_content(
-        &self,
-        content: &[u8],
-        mime_type: &str,
-        config: &ExtractionConfig,
-    ) -> Result<InternalDocument> {
-        let limits = config.security_limits.clone().unwrap_or_default();
-        let (shp, dbf, shp_name, dbf_name) = extract_bundle(content, &limits)?;
-        let mut doc = build_document(&shp, dbf.as_ref(), Some((&shp_name, dbf_name.as_deref())));
-        doc.mime_type = mime_type.to_string();
-        Ok(doc)
-    }
-
-    fn supported_mime_types(&self) -> &[&str] {
-        &[SHAPEFILE_ZIP_MIME_TYPE]
-    }
-
-    fn priority(&self) -> i32 {
-        50
-    }
-}
+mod bundle;
+pub use bundle::ShapefileBundleExtractor;
 
 #[cfg(test)]
 #[path = "shapefile_tests.rs"]

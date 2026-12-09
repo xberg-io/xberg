@@ -34,6 +34,7 @@
 //! ```
 
 mod converter;
+mod element_cap;
 mod stack_management;
 #[cfg(any(feature = "office", feature = "email"))]
 pub(crate) mod structure;
@@ -48,6 +49,9 @@ pub(crate) use converter::extract_html_inline_images;
 pub(crate) use converter::extract_html_metadata_only;
 pub(crate) use converter::push_conversion_warnings;
 pub(crate) use converter::resolve_conversion_options;
+#[cfg(feature = "office")]
+pub(crate) use element_cap::HtmlElementCap;
+pub(crate) use element_cap::enforce_html_element_cap;
 pub use types::{
     CodeBlockStyle, HeadingStyle, HighlightStyle, ListIndentType, NewlineStyle, PreprocessingOptions,
     PreprocessingPreset, WhitespaceMode,
