@@ -938,6 +938,11 @@ fn text_layer_share_compares_letters_and_digits_not_latex_markup() {
         text_layer_share(r"\begin{array}{@{}c@{}} x \end{array}", "x"),
         Some(1.0)
     );
+    assert_eq!(
+        text_layer_share(r"\begin{array}{@{\{}c} xyz\end{array}", "xyz"),
+        Some(1.0),
+        "an escaped brace in a column spec is not a group"
+    );
     assert_eq!(text_layer_share(r"\begin{matrix}{x}\end{matrix}", "x"), Some(1.0));
     assert_eq!(text_layer_share("x = 2", "\u{1d465} 2"), Some(1.0));
     assert_eq!(text_layer_share("\u{3b1}\u{3b2}", "a b"), Some(0.0));
