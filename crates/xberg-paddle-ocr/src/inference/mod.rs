@@ -143,6 +143,15 @@ pub fn load_backend(
 pub(crate) fn run_flat(backend: &dyn ModelBackend, input: Tensor) -> Result<(Vec<usize>, Vec<f32>), OcrError> {
     let output = backend.run(input)?;
     let shape = output.shape().to_vec();
+    let element_count = output.len();
+    if output.is_standard_layout() {
+        let (data, offset) = output.into_raw_vec_and_offset();
+        let start = offset.unwrap_or(0);
+        if start == 0 && data.len() == element_count {
+            return Ok((shape, data));
+        }
+        return Ok((shape, data.into_iter().skip(start).take(element_count).collect()));
+    }
     let data = output.iter().copied().collect();
     Ok((shape, data))
 }
@@ -178,6 +187,32 @@ mod tests {
 
         assert_eq!(shape, vec![2_usize, 3]);
         assert_eq!(flat, data);
+    }
+
+    #[test]
+    fn run_flat_returns_logical_order_for_a_transposed_output() {
+        let output = ArrayD::from_shape_vec(IxDyn(&[2, 3]), (0..6).map(|v| v as f32).collect()).expect("build");
+        let transposed = output.reversed_axes();
+        let expected: Vec<f32> = transposed.iter().copied().collect();
+        let backend = StubBackend { output: transposed };
+
+        let (shape, flat) = run_flat(&backend, ArrayD::from_elem(IxDyn(&[1]), 0.0_f32)).expect("run");
+
+        assert_eq!(shape, vec![3_usize, 2]);
+        assert_eq!(flat, expected);
+    }
+
+    #[test]
+    fn run_flat_honours_the_offset_of_a_sliced_output() {
+        use ndarray::s;
+        let full = ArrayD::from_shape_vec(IxDyn(&[4, 2]), (0..8).map(|v| v as f32).collect()).expect("build");
+        let sliced = full.slice(s![2.., ..]).to_owned();
+        let backend = StubBackend { output: sliced };
+
+        let (shape, flat) = run_flat(&backend, ArrayD::from_elem(IxDyn(&[1]), 0.0_f32)).expect("run");
+
+        assert_eq!(shape, vec![2_usize, 2]);
+        assert_eq!(flat, vec![4.0, 5.0, 6.0, 7.0]);
     }
 
     #[test]

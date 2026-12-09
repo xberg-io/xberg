@@ -270,8 +270,8 @@ impl DbNet {
         let threshold_img = Self::binarize_predictions(pred_data, rows, cols, box_thresh)?;
         let dilated_img = Self::dilate_db_mask(&threshold_img);
 
-        let pred_img: image::ImageBuffer<image::Luma<f32>, Vec<f32>> =
-            image::ImageBuffer::from_vec(cols, rows, pred_data.to_vec()).ok_or_else(|| {
+        let pred_img: image::ImageBuffer<image::Luma<f32>, &[f32]> =
+            image::ImageBuffer::from_raw(cols, rows, pred_data).ok_or_else(|| {
                 OcrError::Io(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!(
@@ -435,10 +435,13 @@ impl DbNet {
         Ok(box_points)
     }
 
-    fn get_score(
+    fn get_score<C>(
         contour: &imageproc::contours::Contour<i32>,
-        f_map_mat: &image::ImageBuffer<image::Luma<f32>, Vec<f32>>,
-    ) -> Result<f32, OcrError> {
+        f_map_mat: &image::ImageBuffer<image::Luma<f32>, C>,
+    ) -> Result<f32, OcrError>
+    where
+        C: std::ops::Deref<Target = [f32]>,
+    {
         let mut xmin = i32::MAX;
         let mut xmax = i32::MIN;
         let mut ymin = i32::MAX;
