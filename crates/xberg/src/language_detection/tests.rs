@@ -833,3 +833,16 @@ fn test_special_characters_with_text() {
     let langs = result.unwrap();
     assert_eq!(langs[0], "eng");
 }
+
+#[test]
+fn test_split_into_char_chunks_matches_char_vector_chunking() {
+    let long = "ab😀".repeat(201);
+    for text in ["", "a", "héllo wörld ✓ 日本語テキスト", long.as_str()] {
+        for size in [1, 2, 3, 7, 200] {
+            let chars: Vec<char> = text.chars().collect();
+            let expected: Vec<String> = chars.chunks(size).map(|c| c.iter().collect()).collect();
+            let actual: Vec<&str> = split_into_char_chunks(text, size);
+            assert_eq!(actual, expected, "text={text:?} size={size}");
+        }
+    }
+}
