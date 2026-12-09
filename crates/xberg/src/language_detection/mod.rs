@@ -217,6 +217,25 @@ struct LangAggregate {
     script: whatlang::Script,
 }
 
+/// Split `text` into consecutive slices of `size` characters (the last may be shorter).
+fn split_into_char_chunks(text: &str, size: usize) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut count = 0;
+    for (idx, _) in text.char_indices() {
+        if count == size {
+            chunks.push(&text[start..idx]);
+            start = idx;
+            count = 0;
+        }
+        count += 1;
+    }
+    if start < text.len() {
+        chunks.push(&text[start..]);
+    }
+    chunks
+}
+
 /// Detect multiple languages in the text by analyzing chunks, with structured details.
 ///
 /// This splits the text into chunks and detects the language of each chunk, then
@@ -227,11 +246,7 @@ fn detect_multiple_languages_details(
     text: &str,
     config: &LanguageDetectionConfig,
 ) -> Result<Option<Vec<LanguageConfidence>>> {
-    let char_vec: Vec<char> = text.chars().collect();
-    let chunk_strings: Vec<String> = char_vec
-        .chunks(CHUNK_SIZE)
-        .map(|chunk| chunk.iter().collect::<String>())
-        .collect();
+    let chunk_strings = split_into_char_chunks(text, CHUNK_SIZE);
 
     if chunk_strings.is_empty() {
         return Ok(None);

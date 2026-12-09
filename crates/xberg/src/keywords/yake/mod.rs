@@ -146,10 +146,10 @@ impl<'a> Yake<'a> {
 
     #[inline]
     fn is_stopword(&self, lc_term: &str) -> bool {
+        let singular = lc_term.to_single();
         self.stopwords.contains(lc_term)
-            || self.stopwords.contains(lc_term.to_single())
-            || lc_term
-                .to_single()
+            || self.stopwords.contains(singular)
+            || singular
                 .bytes()
                 .filter(|&b| self.config.punctuation_table[b as usize] == 0)
                 .count()
@@ -414,12 +414,21 @@ pub(crate) fn extract_keywords_yake(text: &str, config: &KeywordConfig) -> Resul
             } else {
                 1.0
             };
-            Keyword::with_positions(item.keyword, normalized_score as f32, KeywordAlgorithm::Yake, text)
+            Keyword {
+                text: item.keyword,
+                score: normalized_score as f32,
+                algorithm: KeywordAlgorithm::Yake,
+                positions: None,
+            }
         })
         .collect();
 
     if config.min_score > 0.0 {
         keywords.retain(|k| k.score >= config.min_score);
+    }
+
+    for keyword in &mut keywords {
+        keyword.locate_in(text);
     }
 
     keywords.sort_by(|a, b| b.score.total_cmp(&a.score));
