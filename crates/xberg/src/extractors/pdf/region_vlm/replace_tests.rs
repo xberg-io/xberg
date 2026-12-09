@@ -1086,7 +1086,7 @@ async fn a_task_prompt_table_is_asked_at_temperature_zero_and_refused_when_cut_o
         };
         let regions = crate::core::config::layout::VlmRegionConfig::default();
         let reads = extract_vlm_regions(
-            &[image::RgbImage::new(1_275, 1_650)],
+            &[std::sync::Arc::new(image::RgbImage::new(1_275, 1_650))],
             &[vec![region_hint(LayoutHintClass::Table, 300.0, 600.0)]],
             &[detection],
             &RegionPlan {
@@ -1140,7 +1140,7 @@ async fn should_leave_native_tables_alone_when_the_vlm_answer_is_empty_or_fails(
     ] {
         let server = MockServer::start().await;
         Mock::given(method("POST")).respond_with(response).mount(&server).await;
-        let page_image = image::RgbImage::new(1_275, 1_650);
+        let page_image = std::sync::Arc::new(image::RgbImage::new(1_275, 1_650));
         let hints = vec![region_hint(LayoutHintClass::Table, 300.0, 600.0)];
         let detection = DetectionResult::new(
             1_275,
@@ -1191,7 +1191,7 @@ pub(super) fn chat_answer(content: &str) -> serde_json::Value {
 }
 
 /// Three pages: two table regions on the first, one on each of the others.
-fn three_region_pages() -> (Vec<image::RgbImage>, Vec<Vec<LayoutHint>>, Vec<DetectionResult>) {
+fn three_region_pages() -> (Vec<std::sync::Arc<image::RgbImage>>, Vec<Vec<LayoutHint>>, Vec<DetectionResult>) {
     let detection = |boxes: &[BBox]| {
         DetectionResult::new(
             1_275,
@@ -1206,7 +1206,9 @@ fn three_region_pages() -> (Vec<image::RgbImage>, Vec<Vec<LayoutHint>>, Vec<Dete
     let lower = BBox::new(100.0, 900.0, 1_100.0, 1_400.0);
     let hint = || region_hint(LayoutHintClass::Table, 300.0, 600.0);
     (
-        vec![image::RgbImage::new(1_275, 1_650); 3],
+        std::iter::repeat_with(|| std::sync::Arc::new(image::RgbImage::new(1_275, 1_650)))
+            .take(3)
+            .collect(),
         vec![vec![hint(), hint()], vec![hint()], vec![hint()]],
         vec![detection(&[upper, lower]), detection(&[upper]), detection(&[upper])],
     )
@@ -1313,7 +1315,7 @@ async fn operator_regions_charge_distinct_source_pages_and_keep_the_denied_nativ
 
     let first_pixel = image::Rgb([197, 15, 123]);
     let second_pixel = image::Rgb([12, 144, 209]);
-    let rasters = [first_pixel, second_pixel].map(|pixel| image::RgbImage::from_pixel(800, 900, pixel));
+    let rasters = [first_pixel, second_pixel].map(|pixel| std::sync::Arc::new(image::RgbImage::from_pixel(800, 900, pixel)));
     let table = || LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(100.0, 100.0, 600.0, 400.0));
     let extra = LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(100.0, 450.0, 600.0, 750.0));
     let hint = || region_hint(LayoutHintClass::Table, 300.0, 600.0);

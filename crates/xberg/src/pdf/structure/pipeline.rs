@@ -5459,7 +5459,7 @@ pub(crate) struct SegmentStructureConfig<'a> {
     pub allow_single_column: bool,
     pub cancel_token: Option<&'a crate::cancellation::CancellationToken>,
     #[cfg(feature = "layout-detection")]
-    pub layout_images: Option<&'a [image::RgbImage]>,
+    pub layout_images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
     #[cfg(feature = "layout-detection")]
     pub layout_results: Option<&'a [super::types::PageLayoutResult]>,
     #[cfg(feature = "layout-detection")]

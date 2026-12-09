@@ -917,7 +917,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
     use native_routing::usable_native_layout_inputs;
 
-    type PageLayout = (Vec<image::RgbImage>, Vec<DetectionResult>, Vec<Vec<LayoutHint>>);
+    type PageLayout = (Vec<std::sync::Arc<image::RgbImage>>, Vec<DetectionResult>, Vec<Vec<LayoutHint>>);
     // One table region on every page, each page's raster a shade of its own.
     let layout = |pages: usize| -> PageLayout {
         let table = LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(10.0, 20.0, 190.0, 120.0));
@@ -931,7 +931,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
         };
         (
             (0..pages)
-                .map(|page| image::RgbImage::from_pixel(200, 300, image::Rgb([10 + 40 * page as u8; 3])))
+                .map(|page| std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([10 + 40 * page as u8; 3]))))
                 .collect(),
             (0..pages)
                 .map(|_| DetectionResult::new(200, 300, vec![table.clone()]))
@@ -957,7 +957,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
         );
         assert_eq!(format!("{:?}", kept_hints[page]), format!("{:?}", hints[page]));
     }
-    assert_eq!(kept_images[1], layout_runner::render_failure_placeholder());
+    assert_eq!(*kept_images[1], layout_runner::render_failure_placeholder());
     assert!(kept_detections[1].detections.is_empty());
     assert!(
         kept_hints[1].is_empty(),
@@ -969,7 +969,7 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     assert_eq!(kept_images[1], images[1]);
     assert_eq!(format!("{:?}", kept_detections[1]), format!("{:?}", detections[1]));
     assert_eq!(format!("{:?}", kept_hints[1]), format!("{:?}", hints[1]));
-    assert_eq!(kept_images[0], layout_runner::render_failure_placeholder());
+    assert_eq!(*kept_images[0], layout_runner::render_failure_placeholder());
     assert!(kept_detections[0].detections.is_empty());
     assert!(kept_hints[0].is_empty(), "a rotated first page is withheld too");
 
@@ -3476,7 +3476,7 @@ fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
         detections: Vec::new(),
     }];
 
-    let (images, detections) = prepare_ocr_layout_inputs(vec![image], detections);
+    let (images, detections) = prepare_ocr_layout_inputs(vec![std::sync::Arc::new(image)], detections);
 
     let image::DynamicImage::ImageRgb8(transferred) = &images[0] else {
         panic!("RGB raster must retain its storage type");
@@ -3488,7 +3488,10 @@ fn preparing_ocr_layout_inputs_transfers_raster_ownership() {
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
-    let images = vec![image::RgbImage::new(4, 3), image::RgbImage::new(8, 6)];
+    let images = vec![
+        std::sync::Arc::new(image::RgbImage::new(4, 3)),
+        std::sync::Arc::new(image::RgbImage::new(8, 6)),
+    ];
     let detections = vec![
         crate::layout::DetectionResult {
             page_width: 4,
@@ -3512,7 +3515,10 @@ fn preparing_ocr_layout_inputs_discards_only_mismatched_page_detections() {
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
 #[test]
 fn preparing_ocr_layout_inputs_repairs_detection_cardinality() {
-    let images = vec![image::RgbImage::new(4, 3), image::RgbImage::new(8, 6)];
+    let images = vec![
+        std::sync::Arc::new(image::RgbImage::new(4, 3)),
+        std::sync::Arc::new(image::RgbImage::new(8, 6)),
+    ];
 
     let (_, detections) = prepare_ocr_layout_inputs(images, Vec::new());
 
