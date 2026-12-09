@@ -287,6 +287,7 @@ impl<'doc> TextExtractor<'doc> {
         let char_space = self.state_stack.current().char_space;
         let word_space = self.state_stack.current().word_space;
         let pull = self.tj_compensated_pull(array);
+        self.tj_character_pull_taken_back = pull.glyph > 0.0;
 
         let mut buffer = carried.unwrap_or_else(|| {
             TjBuffer::new_with_provenance_cache(
@@ -435,6 +436,25 @@ impl<'doc> TextExtractor<'doc> {
         })
     }
 
+    /// Associate the `TJ` offset at `idx` with the last character: it applies after that character,
+    /// as `gap`, the glyph gap the word-boundary threshold judges past a taken-back `Tc` (#3963).
+    /// Offsets with no glyph between them move the pen once together, so their gaps add up. ~keep
+    fn record_tj_character_gap(&mut self, array: &[TextElement], idx: usize, gap: f32) {
+        let follows_offset = matches!(
+            array[..idx]
+                .iter()
+                .rev()
+                .find(|element| !matches!(element, TextElement::String(text) if text.is_empty())),
+            Some(TextElement::Offset(_))
+        );
+        if let Some(last) = self.tj_character_array.last_mut() {
+            last.tj_offset = match last.tj_offset {
+                Some(previous) if follows_offset => Some(previous.saturating_add(gap as i32)),
+                _ => Some(gap as i32),
+            };
+        }
+    }
+
     /// Apply one `TJ` numeric offset: update the running statistics, decide
     /// whether it is a word boundary, and either flush `buffer` into a span
     /// (returning a fresh one and `true`) or fold the offset into it. Split out of
@@ -444,7 +464,7 @@ impl<'doc> TextExtractor<'doc> {
         array: &[TextElement],
         idx: usize,
         offset: f32,
-        pull: f32,
+        pull: adaptive_spacing::TjPull,
         mut buffer: TjBuffer,
     ) -> Result<(TjBuffer, bool)> {
         // Track TJ offset for statistical analysis
@@ -460,13 +480,8 @@ impl<'doc> TextExtractor<'doc> {
             self.tj_stats_len = self.tj_offset_history.len();
         }
 
-        // Associate TJ offset with the last character
-        // The offset applies AFTER the previous string, affecting spacing to next string
-        // ~keep
-        if !self.tj_character_array.is_empty() {
-            let last_idx = self.tj_character_array.len() - 1;
-            self.tj_character_array[last_idx].tj_offset = Some(offset as i32);
-        }
+        let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
+        self.record_tj_character_gap(array, idx, gap);
 
         // Check if this offset indicates a word boundary
         // Per PDF spec: negative offsets increase spacing
@@ -475,7 +490,6 @@ impl<'doc> TextExtractor<'doc> {
             Some(lead_threshold) if idx == 0 => lead_threshold,
             _ => self.calculate_adaptive_tj_threshold(),
         };
-        let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
         if gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap) {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
@@ -695,7 +709,7 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// Decide whether Primary will record offsets before the preceding run is flushed, so its lead
     /// classification and width restoration use the same history. ~keep
-    fn primary_tj_boundaries(&mut self) -> Result<Vec<usize>> {
+    pub(super) fn primary_tj_boundaries(&mut self) -> Result<Vec<usize>> {
         if self.tj_character_array.is_empty() {
             return Ok(Vec::new());
         }
@@ -710,7 +724,9 @@ impl<'doc> TextExtractor<'doc> {
         // OPTIMIZATION: Detect document script profile to skip unnecessary detectors
         // ~keep
         let script = DocumentScript::detect_from_characters(&self.tj_character_array);
-        let detector = WordBoundaryDetector::new().with_document_script(script);
+        let detector = WordBoundaryDetector::new()
+            .with_document_script(script)
+            .with_tc_pull_taken_back(self.tj_character_pull_taken_back);
         let boundaries = detector.detect_word_boundaries(&self.tj_character_array, &context);
 
         Ok(boundaries)

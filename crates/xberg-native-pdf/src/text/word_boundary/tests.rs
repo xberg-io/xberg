@@ -448,72 +448,68 @@ fn test_detect_word_boundaries_cjk() {
     );
 }
 
+fn assert_threshold(context: &BoundaryContext, expected: f32) {
+    let threshold = WordBoundaryDetector::new().calculate_tj_threshold(context);
+    assert!(
+        (threshold - expected).abs() < 0.01,
+        "expected {expected} thousandths of an em, got {threshold}"
+    );
+}
+
+/// The threshold is 2.5% of an em in thousandths of an em, the unit of a `TJ` offset, at any size.
 #[test]
 fn test_calculate_tj_threshold_default_font() {
-    let detector = WordBoundaryDetector::new();
-    let context = BoundaryContext::new(12.0);
-    let threshold = detector.calculate_tj_threshold(&context);
-    // Expected: -12.0 * 1.0 * 0.025 = -0.3 ~keep
-    assert!(
-        (threshold - (-0.3)).abs() < 0.01,
-        "12pt font should give -0.3, got {}",
-        threshold
-    );
+    assert_threshold(&BoundaryContext::new(12.0), -25.0);
 }
 
 #[test]
 fn test_calculate_tj_threshold_large_font() {
-    let detector = WordBoundaryDetector::new();
-    let context = BoundaryContext::new(24.0);
-    let threshold = detector.calculate_tj_threshold(&context);
-    // Expected: -24.0 * 1.0 * 0.025 = -0.6 ~keep
-    assert!(
-        (threshold - (-0.6)).abs() < 0.01,
-        "24pt font should give -0.6, got {}",
-        threshold
-    );
+    assert_threshold(&BoundaryContext::new(24.0), -25.0);
 }
 
+/// `Tc = 2` at 12 pt is 166.7 thousandths of an em; half of it widens the threshold.
 #[test]
 fn test_calculate_tj_threshold_with_char_spacing() {
-    let detector = WordBoundaryDetector::new();
     let mut context = BoundaryContext::new(12.0);
     context.char_spacing = 2.0;
-    let threshold = detector.calculate_tj_threshold(&context);
-    // Expected: -0.3 - (2.0 * 0.5) = -1.3 ~keep
-    assert!(
-        (threshold - (-1.3)).abs() < 0.01,
-        "With char_spacing=2.0, expected -1.3, got {}",
-        threshold
-    );
+    assert_threshold(&context, -25.0 - 83.33);
 }
 
+/// `Tw` moves the pen after a space glyph only, never by a `TJ` offset: it leaves the threshold alone.
 #[test]
 fn test_calculate_tj_threshold_with_word_spacing() {
-    let detector = WordBoundaryDetector::new();
     let mut context = BoundaryContext::new(12.0);
     context.word_spacing = 3.0;
-    let threshold = detector.calculate_tj_threshold(&context);
-    // Expected: -0.3 - (3.0 * 0.5) = -1.8 ~keep
-    assert!(
-        (threshold - (-1.8)).abs() < 0.01,
-        "With word_spacing=3.0, expected -1.8, got {}",
-        threshold
-    );
+    assert_threshold(&context, -25.0);
 }
 
+/// Horizontal scaling scales a `TJ` offset and the spacing alike, so it leaves the threshold alone.
 #[test]
 fn test_calculate_tj_threshold_with_horizontal_scaling() {
-    let detector = WordBoundaryDetector::new();
     let mut context = BoundaryContext::new(12.0);
     context.horizontal_scaling = 80.0;
-    let threshold = detector.calculate_tj_threshold(&context);
-    // Expected: -12.0 * 0.8 * 0.025 = -0.24 ~keep
-    assert!(
-        (threshold - (-0.24)).abs() < 0.01,
-        "With 80% scaling, expected -0.24, got {}",
-        threshold
-    );
+    context.char_spacing = 2.0;
+    assert_threshold(&context, -25.0 - 83.33);
+}
+
+/// The issue's tracked text at 8.5 pt and `-1 Tc`: the threshold is -83.8, not -0.71, so an offset
+/// of -60 is no word boundary (#3963).
+#[test]
+fn test_calculate_tj_threshold_tracked_text() {
+    let mut context = BoundaryContext::new(8.5);
+    context.char_spacing = -1.0;
+    assert_threshold(&context, -25.0 - 58.82);
+}
+
+/// Gaps that already took back the pull of `-1 Tc` get no allowance for it again.
+#[test]
+fn test_calculate_tj_threshold_with_tc_pull_taken_back() {
+    let mut context = BoundaryContext::new(8.5);
+    context.char_spacing = -1.0;
+    let threshold = WordBoundaryDetector::new()
+        .with_tc_pull_taken_back(true)
+        .calculate_tj_threshold(&context);
+    assert!((threshold - -25.0).abs() < 0.01, "got {threshold}");
 }
 
 #[test]
