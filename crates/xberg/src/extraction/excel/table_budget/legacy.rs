@@ -1113,8 +1113,23 @@ mod tests {
         file.into_inner().into_inner()
     }
 
+    /// The two sheets differ only by a name calamine used to normalise onto the other's; calamine 0.40
+    /// keeps them distinct, so the oversized one is skipped by name like any other and the kept one
+    /// survives with its cells.
+    fn assert_kept_and_skipped_by_distinct_names(
+        result: Result<crate::extraction::excel::ExcelReadResult>,
+        label: &str,
+    ) {
+        let (workbook, warnings) = result.unwrap_or_else(|error| panic!("{label}: {error}"));
+        assert_eq!(workbook.sheets.len(), 2, "{label}");
+        let kept: Vec<_> = workbook.sheets.iter().filter(|sheet| sheet.table_cells.is_some()).collect();
+        assert_eq!(kept.len(), 1, "{label}");
+        assert_eq!(kept[0].table_cells.as_deref(), Some(&[vec!["1".to_string(), "2".to_string()]][..]), "{label}");
+        assert_eq!(warnings.len(), 1, "{label}: {warnings:?}");
+    }
+
     #[test]
-    fn should_fail_closed_when_a_bom_prefixed_xls_name_collides_in_the_reader_gh2820() {
+    fn should_keep_a_bom_prefixed_xls_name_distinct_from_its_bare_twin_gh2820() {
         let [kept, big] = same_name_sheets();
         for (label, names) in [
             ("skipped last", ["Same", "W:\u{FEFF}Same"]),
@@ -1126,18 +1141,16 @@ mod tests {
                 [big.clone(), kept.clone()]
             };
             let bytes = compound(&workbook_named(&sheets, &names, &[]));
-            assert_cell_limit_error(
+            assert_kept_and_skipped_by_distinct_names(
                 crate::extraction::excel::read_excel_bytes(&bytes, ".xls", &tight_limits()),
                 label,
-                if label == "skipped last" { 27 } else { 25 },
             );
         }
     }
 
     #[test]
-    fn should_fail_closed_when_code_page_decoding_makes_xls_names_collide_gh2820() {
+    fn should_keep_code_page_decoded_xls_names_distinct_gh2820() {
         let [kept, big] = same_name_sheets();
-        // Under code page 932 (Shift JIS) these distinct bytes are both invalid and decode alike.
         let code_page = record(0x0042, &932u16.to_le_bytes());
         let bytes = compound(&workbook_around(
             &[kept, big],
@@ -1145,10 +1158,9 @@ mod tests {
             &code_page,
             &[],
         ));
-        assert_cell_limit_error(
+        assert_kept_and_skipped_by_distinct_names(
             crate::extraction::excel::read_excel_bytes(&bytes, ".xls", &tight_limits()),
             "code page",
-            27,
         );
     }
 
