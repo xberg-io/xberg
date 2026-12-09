@@ -1697,7 +1697,8 @@ mod tests {
             None,
             Some(&token),
         )
-        .expect_err("a cancelled token must stop the pass");
+        .err()
+        .expect("a cancelled token must stop the pass");
 
         assert!(matches!(error, XbergError::Cancelled), "got {error:?}");
     }
