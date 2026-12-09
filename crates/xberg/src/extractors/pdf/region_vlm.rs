@@ -144,9 +144,6 @@ pub(crate) struct RegionPlan<'a> {
 /// `None` without `ocr.vlm_config` or when nothing is selected; `vlm_regions` alone selects when
 /// both are set. Its reads are primary, so only `vlm_fallback`'s draw from the escalation budget.
 pub(crate) fn region_plan(config: &ExtractionConfig) -> Option<RegionPlan<'_>> {
-    if config.effective_disable_ocr() {
-        return None;
-    }
     let ocr = config.ocr.as_ref()?;
     let llm = ocr.vlm_config.as_ref()?;
     let regions = config.layout.as_ref().and_then(|layout| layout.vlm_regions.as_ref());
