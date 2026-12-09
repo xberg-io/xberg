@@ -65,6 +65,7 @@ struct FifoFontCache {
 }
 
 impl FifoFontCache {
+    #[cfg(test)]
     fn new(max_entries: usize) -> Self {
         Self::with_byte_budget(max_entries, usize::MAX)
     }
