@@ -1736,6 +1736,8 @@ fn assert_issue_3650_margins(
     );
 }
 
+mod column_edge;
+mod column_heads;
 mod heading_promotion;
 mod headings_and_sections;
 mod hyphenation_and_furniture;

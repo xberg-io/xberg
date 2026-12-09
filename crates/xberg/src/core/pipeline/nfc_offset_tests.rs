@@ -82,7 +82,8 @@ fn nfc_leaves_an_entity_span_that_was_not_on_a_character_boundary_as_it_was_and_
 /// finds its text, whether the letter comes once or twice and whatever the order of the spans. Each
 /// case joins for another reason: an accent, two marks that normalization puts in the other order
 /// ("a", the accent, then the dot below, cut before the dot), Hangul jamo cut after the first and
-/// after the second one, and two Oriya vowel signs.
+/// after the second one, two Oriya vowel signs, and a Kannada mark that joins the letter an earlier
+/// mark composed (#3977).
 #[test]
 fn nfc_grows_an_entity_span_that_splits_a_letter_from_the_mark_that_joins_it() {
     for (decomposed, cut_after, composed) in [
@@ -91,6 +92,7 @@ fn nfc_grows_an_entity_span_that_splits_a_letter_from_the_mark_that_joins_it() {
         ("\u{1100}\u{1161}", 1, "\u{ac00}"),
         ("\u{1100}\u{1161}\u{11a8}", 2, "\u{ac01}"),
         ("\u{0b47}\u{0b3e}", 1, "\u{0b4b}"),
+        ("\u{0cc6}\u{0cc2}\u{0cd5}", 2, "\u{0ccb}"),
     ] {
         let content = format!("Lyon, {decomposed} in Paris, {decomposed} again");
         let first_cut = decomposed.chars().take(cut_after).map(char::len_utf8).sum::<usize>();

@@ -436,6 +436,9 @@ impl PdfDocument {
             }
         }
 
+        for handle in &mut handles {
+            handle.page_index = Some(page_index);
+        }
         Ok(handles)
     }
 
@@ -767,6 +770,7 @@ impl PdfDocument {
         filter: &ImageExtractFilter,
     ) -> Result<Vec<crate::extractors::PdfImage>> {
         let _warnings = self.warning_scope();
+        let _page = crate::extractors::warnings::page_scope(page_index);
         use crate::content::Operator;
         use crate::content::parse_content_stream_images_only;
 

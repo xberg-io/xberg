@@ -202,9 +202,10 @@ impl PatternDetector {
             return false;
         }
 
-        let after_at = &characters[at_idx + 1..];
-
-        after_at.iter().any(|ch| ch.code == 0x2E)
+        // The domain needs a period of its own: one further on, past the end of the address, makes
+        // no address of an `@` before it. ~keep
+        let end = Self::find_email_end(characters, at_idx);
+        characters[at_idx + 1..=end].iter().any(|ch| ch.code == 0x2E)
     }
 
     /// Find the start of an email (local part).
@@ -402,6 +403,14 @@ mod tests {
     fn test_url_pattern_https() {
         let chars = string_to_chars("https://example.com");
         assert!(PatternDetector::has_url_pattern(&chars), "Should detect https:// URL");
+    }
+
+    #[test]
+    fn test_period_past_the_address_makes_no_email() {
+        let mut chars = string_to_chars("x@yz ends.");
+        PatternDetector::mark_pattern_contexts(&mut chars, &PatternPreservationConfig::default()).unwrap();
+
+        assert!(chars.iter().all(|ch| !ch.protected_from_split));
     }
 
     #[test]

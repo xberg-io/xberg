@@ -953,7 +953,7 @@ impl<'doc> TextExtractor<'doc> {
 
             // RTL visual-order detection for the Tj-span
             // path, via the shared `apply_rtl_verdict` decision point
-            // (also used by `flush_tj_buffer` and `cluster_to_span`) —
+            // (also used by `flush_tj_buffer`) —
             // geometric detector when `char_widths` give us per-char x,
             // falling back to the coarse `accumulated_width > 0`
             // heuristic only when ambiguous. ~keep

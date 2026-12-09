@@ -54,7 +54,7 @@ pub(crate) fn separation_tints(
 
 /// Whether the colour resolver converts `space`'s alternate to sRGB, rather than reading its
 /// first component as gray.
-fn alternate_is_modeled(doc: &PdfDocument, space: &Object) -> bool {
+pub(super) fn alternate_is_modeled(doc: &PdfDocument, space: &Object) -> bool {
     let Some(alternate) = space.as_array().and_then(|array| array.get(2)) else {
         return false;
     };
@@ -84,40 +84,68 @@ fn alternate_is_modeled(doc: &PdfDocument, space: &Object) -> bool {
     )
 }
 
-impl SeparationTintLut {
-    /// Evaluate the tint transform at each 8-bit sample over the `(Dmin, Dmax)` range, projecting
-    /// the alternate colour to sRGB the way a fill in that space is projected.
-    fn build(doc: &PdfDocument, space: &Object, (dmin, dmax): (f32, f32), intent: RenderingIntent) -> Option<Self> {
-        use crate::rendering::resolution::color::{ColorResolver, cmyk_to_rgb_via_intent};
-        use crate::rendering::resolution::{IccTransformCache, LogicalColor, ResolutionContext, ResolvedColor};
+#[cfg(test)]
+thread_local! {
+    static EVALUATION_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
+/// How many colours this thread has evaluated for tint tables, DeviceN images and tinted palettes.
+#[cfg(test)]
+pub(crate) fn evaluation_count() -> usize {
+    EVALUATION_COUNT.with(std::cell::Cell::get)
+}
+
+/// Run `body` with a function giving the sRGB colour of `components` in a colour space, projected
+/// the way a fill in that space is projected, or `None` where the colour resolver paints nothing
+/// or per plate.
+pub(super) fn with_colour_evaluator<T>(
+    doc: &PdfDocument,
+    intent: RenderingIntent,
+    body: impl FnOnce(&dyn Fn(&Object, &[f32]) -> Option<[u8; 3]>) -> T,
+) -> T {
+    use crate::rendering::resolution::color::{ColorResolver, cmyk_to_rgb_via_intent};
+    use crate::rendering::resolution::{IccTransformCache, LogicalColor, ResolutionContext, ResolvedColor};
+
+    let spaces = HashMap::new();
+    let output_intent = doc.output_intent_cmyk_profile();
+    let transforms = IccTransformCache::new();
+    let ctx = ResolutionContext::new(doc, &spaces)
+        .with_output_intent(output_intent.as_ref())
+        .with_rendering_intent(intent)
+        .with_icc_transform_cache(Some(&transforms));
+    let resolver = ColorResolver::new();
+    let to_byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let evaluate = |space: &Object, components: &[f32]| {
+        #[cfg(test)]
+        EVALUATION_COUNT.with(|count| count.set(count.get() + 1));
+        let logical = LogicalColor::Spaced {
+            space,
+            components: components.iter().copied().collect(),
+        };
+        let (r, g, b) = match resolver.resolve(&logical, &ctx, 1.0).ok()? {
+            ResolvedColor::Rgba { a, .. } if a == 0.0 => return None,
+            ResolvedColor::Rgba { r, g, b, .. } | ResolvedColor::IccCmyk { r, g, b, .. } => (r, g, b),
+            ResolvedColor::Cmyk { c, m, y, k, .. } => cmyk_to_rgb_via_intent(c, m, y, k, &ctx),
+            ResolvedColor::PerChannel { .. } => return None,
+        };
+        Some([to_byte(r), to_byte(g), to_byte(b)])
+    };
+    body(&evaluate)
+}
+
+impl SeparationTintLut {
+    /// Evaluate the tint transform at each 8-bit sample over the `(Dmin, Dmax)` range.
+    fn build(doc: &PdfDocument, space: &Object, (dmin, dmax): (f32, f32), intent: RenderingIntent) -> Option<Self> {
         if !alternate_is_modeled(doc, space) {
             return None;
         }
-        let spaces = HashMap::new();
-        let output_intent = doc.output_intent_cmyk_profile();
-        let transforms = IccTransformCache::new();
-        let ctx = ResolutionContext::new(doc, &spaces)
-            .with_output_intent(output_intent.as_ref())
-            .with_rendering_intent(intent)
-            .with_icc_transform_cache(Some(&transforms));
-        let resolver = ColorResolver::new();
-        let to_byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         let mut rgb = Box::new([[0u8; 3]; 256]);
-        for (sample, entry) in rgb.iter_mut().enumerate() {
-            let tint = dmin + sample as f32 / 255.0 * (dmax - dmin);
-            let logical = LogicalColor::Spaced {
-                space,
-                components: smallvec::smallvec![tint],
-            };
-            let (r, g, b) = match resolver.resolve(&logical, &ctx, 1.0).ok()? {
-                ResolvedColor::Rgba { a, .. } if a == 0.0 => return None,
-                ResolvedColor::Rgba { r, g, b, .. } | ResolvedColor::IccCmyk { r, g, b, .. } => (r, g, b),
-                ResolvedColor::Cmyk { c, m, y, k, .. } => cmyk_to_rgb_via_intent(c, m, y, k, &ctx),
-                ResolvedColor::PerChannel { .. } => return None,
-            };
-            *entry = [to_byte(r), to_byte(g), to_byte(b)];
-        }
+        with_colour_evaluator(doc, intent, |evaluate| {
+            for (sample, entry) in rgb.iter_mut().enumerate() {
+                *entry = evaluate(space, &[dmin + sample as f32 / 255.0 * (dmax - dmin)])?;
+            }
+            Some(())
+        })?;
         let neutral = rgb.iter().all(|&[r, g, b]| r == g && g == b);
         Some(Self { rgb, neutral })
     }

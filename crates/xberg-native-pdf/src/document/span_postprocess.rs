@@ -847,29 +847,14 @@ impl PdfDocument {
         self.stamp_char_x_offsets(page_index, spans, true);
     }
 
-    /// The combining mark a spacing accent glyph stands for when it is drawn over a letter.
-    fn spacing_accent_combining_mark(spacing: char) -> Option<char> {
-        Some(match spacing {
-            '\u{00B4}' => '\u{0301}',
-            '\u{0060}' => '\u{0300}',
-            '\u{005E}' => '\u{0302}',
-            '\u{02C6}' => '\u{0302}',
-            '\u{007E}' => '\u{0303}',
-            '\u{02DC}' => '\u{0303}',
-            '\u{00A8}' => '\u{0308}',
-            '\u{00AF}' => '\u{0304}',
-            '\u{02C9}' => '\u{0304}',
-            '\u{00B8}' => '\u{0327}',
-            '\u{02DA}' => '\u{030A}',
-            _ => return None,
-        })
-    }
-
     /// Whether `span` opens with a spacing accent followed by a letter, the shape the first
     /// pass of [`Self::apply_combining_mark_composition`] measures glyph positions for.
     fn opens_with_spacing_accent(span: &crate::layout::TextSpan) -> bool {
         let mut glyphs = span.text.chars();
-        glyphs.next().and_then(Self::spacing_accent_combining_mark).is_some()
+        glyphs
+            .next()
+            .and_then(crate::text::spacing_accents::spacing_accent_combining_mark)
+            .is_some()
             && glyphs.next().is_some_and(char::is_alphabetic)
     }
 
@@ -886,7 +871,7 @@ impl PdfDocument {
     ) {
         use unicode_normalization::UnicodeNormalization;
 
-        let combining_for = Self::spacing_accent_combining_mark;
+        let combining_for = crate::text::spacing_accents::spacing_accent_combining_mark;
 
         // First pass: spans that already got merged at the extractor
         // (when the LaTeX `(´)(Ecole)` pair both sit at the same
@@ -1094,7 +1079,7 @@ impl PdfDocument {
     /// NFC `text`, carrying one advance per character through: a letter composed with its
     /// marks takes their advances, and each mark left combining keeps none of its own. With
     /// no advances, or text that only composes across letters, the advances come back empty.
-    fn nfc_with_widths(text: &str, widths: &[f32]) -> (String, Vec<f32>) {
+    pub(super) fn nfc_with_widths(text: &str, widths: &[f32]) -> (String, Vec<f32>) {
         use unicode_normalization::UnicodeNormalization;
         use unicode_normalization::char::canonical_combining_class;
 
@@ -1240,7 +1225,7 @@ impl PdfDocument {
             let advance = previous.char_widths.pop();
             let (composed, widths) =
                 Self::nfc_with_widths(&format!("{letter}{combining}"), &[advance.unwrap_or(0.0), 0.0]);
-            if advance.is_some() && widths.len() == composed.chars().count() {
+            if advance.is_some() {
                 previous.char_widths.extend(widths);
             } else {
                 previous.char_widths.extend(advance);

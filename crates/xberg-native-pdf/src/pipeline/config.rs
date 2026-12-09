@@ -366,8 +366,8 @@ impl LogLevel {
 /// Tiebreaker mode (default): Uses WordBoundaryDetector only when TJ offset
 /// and geometric signals contradict each other (backward compatible).
 ///
-/// Primary mode: Uses WordBoundaryDetector to detect boundaries BEFORE creating
-/// TextSpans, partitioning the tj_character_array into word-level clusters.
+/// Primary mode: WordBoundaryDetector judges each `TJ` offset between two glyphs
+/// of an array, on that array's own characters, before its spans are created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WordBoundaryMode {
     /// Use WordBoundaryDetector only as tiebreaker (backward compatible, default)

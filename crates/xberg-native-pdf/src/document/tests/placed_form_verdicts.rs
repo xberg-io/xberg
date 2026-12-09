@@ -295,9 +295,8 @@ fn test_space_from_a_tj_offset_leaves_with_its_dropped_group() {
     assert_eq!(char_text(&chars), "", "chars of the dropped group");
 }
 
-/// The word-boundary detector writes its spans through the same group as a plain
-/// run, so a dropped group leaves no span with that setting. The second `TJ` makes
-/// the detector split text at the literal space.
+/// Primary word-boundary mode writes its spans through the same group as a plain
+/// run, so a dropped group leaves no span with that setting.
 #[test]
 fn test_primary_boundary_spans_leave_with_their_dropped_group() {
     let body = "BT /F1 10 Tf\n1 0 0 1 72 700 Tm [(Alpha Bravo)] TJ\n[(Charlie Delta)] TJ\nET\n";

@@ -68,6 +68,12 @@ pub enum WarningCategory {
     /// A `/JPXDecode` image dictionary's `/Width` or `/Height` disagreed with its codestream's
     /// `SIZ` marker segment; the codestream's size was used (GH#1900).
     JpxSizeMismatch,
+    /// A document spent its tint-transform evaluations, so a `/DeviceN` image kept its samples'
+    /// reading instead of the colours its tint transform paints (GH#3975).
+    TintTransformBudget,
+    /// A `/DeviceN` image that paints through its tint transform could not be mapped through it,
+    /// so it was not decoded rather than shown as its tints (GH#3975).
+    TintTransformUnapplied,
 }
 
 impl WarningCategory {
@@ -85,6 +91,8 @@ impl WarningCategory {
             Self::Layout => "layout",
             Self::GlyphDropped => "glyph_dropped",
             Self::JpxSizeMismatch => "jpx_size_mismatch",
+            Self::TintTransformBudget => "tint_transform_budget",
+            Self::TintTransformUnapplied => "tint_transform_unapplied",
         }
     }
 }
@@ -181,6 +189,35 @@ impl Drop for WarningScope {
     fn drop(&mut self) {
         ACTIVE_SINK.with(|slot| *slot.borrow_mut() = self.previous.take());
     }
+}
+
+thread_local! {
+    static ACTIVE_PAGE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// The page being extracted or rendered on this thread while it lives, for warnings raised below
+/// the page walk that do not see the page index.
+pub(crate) struct PageScope {
+    previous: Option<usize>,
+    _thread_bound: PhantomData<Rc<()>>,
+}
+
+impl Drop for PageScope {
+    fn drop(&mut self) {
+        ACTIVE_PAGE.with(|page| page.set(self.previous));
+    }
+}
+
+pub(crate) fn page_scope(page: usize) -> PageScope {
+    PageScope {
+        previous: ACTIVE_PAGE.with(|active| active.replace(Some(page))),
+        _thread_bound: PhantomData,
+    }
+}
+
+/// The page a [`page_scope`] on this thread names, if any.
+pub(crate) fn current_page() -> Option<usize> {
+    ACTIVE_PAGE.with(std::cell::Cell::get)
 }
 
 pub(crate) fn record_warning(warning: Warning) {

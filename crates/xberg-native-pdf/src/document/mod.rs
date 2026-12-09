@@ -1093,6 +1093,8 @@ pub struct PdfDocument {
     /// Tint tables of `/Separation` images, shared by every image painted in the same colour
     /// space; see `extractors::separation_tints`.
     pub(crate) separation_tint_cache: Mutex<crate::extractors::separation_tints::TintTableCache>,
+    /// Colours evaluated for `/DeviceN` images; see `extractors::devicen_tints`.
+    pub(crate) devicen_colour_cache: Mutex<crate::extractors::devicen_tints::DeviceNColourCache>,
     /// Accumulated extraction warnings for programmatic inspection.
     /// Populated when silent fallbacks occur (font not found, CMap absent, etc.).
     /// Retrieve with [`PdfDocument::warnings`]; drain with [`PdfDocument::take_warnings`].
