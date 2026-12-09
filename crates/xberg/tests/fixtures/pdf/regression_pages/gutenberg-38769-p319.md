@@ -10,7 +10,11 @@ R
 
 ′
 
-P P<sub>1</sub> P<sub>0</sub>
+P
+
+1
+
+P<sub>0</sub>
 
 ′
 

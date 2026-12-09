@@ -7530,6 +7530,8 @@ struct TableCoverage {
     /// Each cell's alphanumeric runs, kept apart per cell, so a piece is tested against one cell
     /// and never across the seam of two.
     cell_runs: Vec<Vec<TextRun>>,
+    /// One entry per table row: the range of `cell_runs` that holds that row's cells.
+    row_cells: Vec<std::ops::Range<usize>>,
     /// For each normalized word, the rows whose cells hold it, so a segment's words meet in one row
     /// by walking the shortest list instead of every row.
     word_rows: ahash::AHashMap<String, Vec<u32>>,
@@ -7556,14 +7558,17 @@ impl TableCoverage {
         let mut words = ahash::AHashSet::new();
         let mut word_counts: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
         let mut cell_runs = Vec::new();
+        let mut row_cells = Vec::new();
         let mut grid = Vec::new();
         for row in rows {
             grid.push(row.iter().map(|cell| ascii_runs(&alphanumeric_runs(cell))).collect());
+            let first_cell = cell_runs.len();
             cell_runs.extend(
                 row.iter()
                     .map(|cell| alphanumeric_runs(cell))
                     .filter(|runs| !runs.is_empty()),
             );
+            row_cells.push(first_cell..cell_runs.len());
             row_texts.push(
                 row.iter()
                     .map(|cell| normalize_for_table_coverage(cell))
@@ -7609,6 +7614,7 @@ impl TableCoverage {
             words,
             word_counts,
             cell_runs,
+            row_cells,
             word_rows,
             run_index,
             grid,
@@ -7777,10 +7783,11 @@ impl TableCoverage {
     }
 
     /// Whether a row that holds a word printed `beside` a short run also holds the run: as whole
-    /// words, or as glyphs inside a cell word, as a row holds `π1` for a `π` whose subscript is
-    /// printed apart. `None` when that cannot place the run: nothing is printed beside it, or no
-    /// row holds all of its words.
-    fn row_places(&self, words: &[String], beside: &ahash::AHashSet<String>) -> Option<bool> {
+    /// words, or as whole glyph runs inside one cell of that row, as a row holds `π1` for a `π`
+    /// whose subscript is printed apart. A digit inside a number (`0` in `44,050`) or glyphs across
+    /// the seam of two cells do not place it. `None` when that cannot place the run: nothing is
+    /// printed beside it, or no row holds all of its words.
+    fn row_places(&self, words: &[String], piece: &[TextRun], beside: &ahash::AHashSet<String>) -> Option<bool> {
         if beside.is_empty() {
             return None;
         }
@@ -7792,13 +7799,19 @@ impl TableCoverage {
         if !rows.iter().any(|&row| holds_words(row as usize)) {
             return None;
         }
-        let glyphs = words.concat();
+        let cell_spells = |row: usize| {
+            !piece.is_empty()
+                && self.cell_runs[self.row_cells[row].clone()].iter().any(|cell| {
+                    cell.windows(piece.len())
+                        .any(|window| window.iter().zip(piece).all(|(cell_run, run)| cell_run.run == run.run))
+                })
+        };
         Some(
             beside
                 .iter()
                 .filter_map(|word| self.word_rows.get(word))
                 .flatten()
-                .any(|&row| holds_words(row as usize) || self.rows[row as usize].contains(&glyphs)),
+                .any(|&row| holds_words(row as usize) || cell_spells(row as usize)),
         )
     }
 
@@ -7976,7 +7989,7 @@ fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCo
 /// carried only while the copies placed in their rows leave a cell holding its words unused: a
 /// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
 /// row holds, is kept once every body `0` has its cell (#3983). A run with nothing beside it, or
-/// whose words no single row holds, is judged as before and takes a cell. ~keep
+/// whose words no single row holds, is judged as before and takes no cell. ~keep
 fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
     const SAME_LINE_EM: f32 = 0.3;
     let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
@@ -8020,11 +8033,18 @@ fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> 
                 && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
                 && !words.is_empty()
                 && words.iter().all(|word| table.words.contains(word));
-            if placeable && table.row_places(&words, &beside(index, table, &words)) == Some(false) {
+            let placed = if placeable {
+                table.row_places(&words, &alphanumeric_runs(text), &beside(index, table, &words))
+            } else {
+                None
+            };
+            if placed == Some(false) {
                 unplaced.push((index, words));
                 continue;
             }
-            if placeable {
+            // Only a copy printed in its row is known to be a cell's print; a lone one may be
+            // a stray, which must not use up the cell a misplaced copy of the body stands for.
+            if placed == Some(true) {
                 for word in &words {
                     *taken.entry(word.clone()).or_default() += 1;
                 }

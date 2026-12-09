@@ -105,3 +105,66 @@ fn a_short_run_inside_a_cell_word_of_its_row_is_still_suppressed() {
         "both copies of `π` are the grid's"
     );
 }
+
+/// A row the heads' line reaches through a whole cell `1` does not place the head `0` because
+/// its number `44,050` has a `0` among its digits, or because its cells joined print one: a run
+/// is placed only by whole glyph runs of one cell of that row.
+#[test]
+fn a_digit_inside_a_number_of_the_heads_row_does_not_place_a_head() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 30.0,
+            y0: 300.0,
+            x1: 560.0,
+            y1: 420.0,
+        },
+        [vec!["1", "44,050"], vec!["44,000", "0", "808"]],
+    )];
+    let mut segments = line(&["0", "1", "2", "3"], 400.0);
+    segments.extend(line(&["1", "44,050"], 385.0));
+    segments.extend(line(&["44,000", "0", "808"], 370.0));
+
+    assert_eq!(
+        kept(segments, &coverage),
+        ["0", "1", "2", "3"],
+        "every head survives as prose and every body cell is suppressed"
+    );
+}
+
+/// A copy no row places is still the grid's while the grid holds more cells of its text than the
+/// page prints placed: the body row printed as one long run leaves both `0` cells unused.
+#[test]
+fn an_unplaced_short_run_is_suppressed_while_its_cells_are_left_over() {
+    let coverage = credit_table(None);
+    let mut segments = line(&["0", "1", "2", "3"], 400.0);
+    segments.push(column_seg("44,000 44,050 0 808 2,473 3,343", 40.0, 300.0, 370.0));
+
+    assert_eq!(
+        kept(segments, &coverage),
+        ["1", "2", "3"],
+        "the head `0` is taken for a cell the page did not print on its own"
+    );
+}
+
+/// A lone copy nothing places does not use up a cell: the body `0` printed beside a column the
+/// grid left out is still the grid's copy, though a stray lone `0` is printed elsewhere.
+#[test]
+fn a_lone_copy_does_not_use_up_the_cell_of_a_misplaced_body_copy() {
+    let coverage = vec![TableCoverage::from_rows(
+        crate::types::BoundingBox {
+            x0: 30.0,
+            y0: 300.0,
+            x1: 560.0,
+            y1: 420.0,
+        },
+        [vec!["0", "808"]],
+    )];
+    let mut segments = line(&["0"], 400.0);
+    segments.extend(line(&["0", "Omitted"], 370.0));
+
+    assert_eq!(
+        kept(segments, &coverage),
+        ["Omitted"],
+        "only the text of the column the grid left out survives"
+    );
+}
