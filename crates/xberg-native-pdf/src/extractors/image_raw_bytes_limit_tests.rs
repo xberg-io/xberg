@@ -56,6 +56,7 @@ fn handle(doc: &crate::PdfDocument, inline: bool) -> PdfImageHandle<'_> {
         source,
         color_space_resources: Default::default(),
         indexed_base: None,
+        page_index: None,
     }
 }
 

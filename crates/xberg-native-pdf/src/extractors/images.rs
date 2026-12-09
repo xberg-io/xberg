@@ -101,6 +101,10 @@ pub struct PdfImage {
     /// this. (GH#3972) ~keep
     #[serde(skip)]
     separation_tints: Option<std::sync::Arc<super::separation_tints::SeparationTintLut>>,
+    /// For a `/DeviceN` image, what each tuple of stored samples paints. `data` keeps the tints for
+    /// separation-plate routing, as for `separation_tints`. (GH#3975) ~keep
+    #[serde(skip)]
+    devicen_tints: Option<std::sync::Arc<super::devicen_tints::DeviceNTints>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +144,7 @@ impl PdfImage {
             color_key_samples: None,
             soft_mask_in_data: None,
             separation_tints: None,
+            devicen_tints: None,
         }
     }
 
@@ -192,6 +197,19 @@ impl PdfImage {
         self.soft_mask_in_data.as_ref()
     }
 
+    /// Whether the stored samples are tints that display only through a tint transform, so no
+    /// conversion may read them as gray, RGB or CMYK. (GH#3972, GH#3975)
+    pub fn paints_through_tints(&self) -> bool {
+        self.separation_tints.is_some() || self.devicen_tints.is_some()
+    }
+
+    /// The ink count of a `/DeviceN` image whose tuples paint through its tint transform.
+    pub(crate) fn devicen_inks(&self) -> Option<usize> {
+        self.devicen_tints
+            .as_deref()
+            .map(super::devicen_tints::DeviceNTints::inks)
+    }
+
     /// What each stored sample of a `/Separation` image paints; see the field docs.
     pub(crate) fn separation_tints(&self) -> Option<&super::separation_tints::SeparationTintLut> {
         self.separation_tints.as_deref()
@@ -226,6 +244,7 @@ impl PdfImage {
             color_key_samples: None,
             soft_mask_in_data: None,
             separation_tints: None,
+            devicen_tints: None,
         }
     }
 
@@ -277,6 +296,7 @@ impl PdfImage {
             color_key_samples: None,
             soft_mask_in_data: None,
             separation_tints: None,
+            devicen_tints: None,
         }
     }
 
@@ -407,7 +427,7 @@ impl PdfImage {
 
     /// Save the image as PNG format.
     pub fn save_as_png(&self, path: impl AsRef<Path>) -> Result<()> {
-        if self.separation_tints.is_some() {
+        if self.paints_through_tints() {
             return self
                 .to_dynamic_image()?
                 .save_with_format(path, image::ImageFormat::Png)
@@ -441,7 +461,7 @@ impl PdfImage {
 
     /// Save the image as JPEG format.
     pub fn save_as_jpeg(&self, path: impl AsRef<Path>) -> Result<()> {
-        if self.separation_tints.is_some() {
+        if self.paints_through_tints() {
             return self
                 .to_dynamic_image()?
                 .save_with_format(path, image::ImageFormat::Jpeg)
@@ -497,7 +517,9 @@ impl PdfImage {
                 let expected_gray = (self.width * self.height) as usize;
                 let expected_rgb = expected_gray * 3;
 
-                if *format == PixelFormat::Grayscale
+                let tinted = self.paints_through_tints();
+                if !tinted
+                    && *format == PixelFormat::Grayscale
                     && matches!(self.color_space, ColorSpace::DeviceGray | ColorSpace::CalGray)
                     && pixels.len() == expected_gray
                 {
@@ -507,7 +529,7 @@ impl PdfImage {
                     encoder
                         .write_image(pixels, self.width, self.height, image::ColorType::L8.into())
                         .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
-                } else if *format == PixelFormat::RGB && pixels.len() == expected_rgb {
+                } else if !tinted && *format == PixelFormat::RGB && pixels.len() == expected_rgb {
                     encoder
                         .write_image(pixels, self.width, self.height, image::ColorType::Rgb8.into())
                         .map_err(|e| Error::Encode(format!("Failed to encode PNG: {}", e)))?;
@@ -551,7 +573,7 @@ impl PdfImage {
         use base64::{Engine, engine::general_purpose::STANDARD};
 
         match &self.data {
-            ImageData::Jpeg(jpeg_data) if self.separation_tints.is_none() => {
+            ImageData::Jpeg(jpeg_data) if !self.paints_through_tints() => {
                 let base64_str = STANDARD.encode(jpeg_data);
                 Ok(format!("data:image/jpeg;base64,{}", base64_str))
             }
@@ -565,6 +587,15 @@ impl PdfImage {
 
     /// Convert this PDF image to a `DynamicImage`.
     pub fn to_dynamic_image(&self) -> Result<image::DynamicImage> {
+        if let Some(tints) = self.devicen_tints.as_deref() {
+            return match &self.data {
+                ImageData::Raw { pixels, .. } => tints.map_samples(self.width, self.height, pixels),
+                ImageData::Jpeg(jpeg) => {
+                    let tuples = decode_devicen_jpeg(jpeg, tints.inks(), (self.width, self.height))?;
+                    tints.map_samples(self.width, self.height, &tuples)
+                }
+            };
+        }
         match (&self.data, self.separation_tints.as_deref()) {
             (
                 ImageData::Raw {
@@ -881,7 +912,7 @@ fn decode_array_inverts_1bpc(decode: Option<&crate::object::Object>) -> bool {
 /// `ColorSpace::DeviceN` is a unit variant: the parser keeps the tag and drops
 /// the name array, so `components()` can only answer a flat 4. Sample geometry
 /// needs the true count, and 4 is merely the most common one.
-fn devicen_ink_count(cs_obj: &crate::object::Object) -> Option<usize> {
+pub(super) fn devicen_ink_count(cs_obj: &crate::object::Object) -> Option<usize> {
     let arr = cs_obj.as_array()?;
     if !matches!(arr.first(), Some(crate::object::Object::Name(n)) if n == "DeviceN") {
         return None;
@@ -915,7 +946,7 @@ fn decode_ranges(decode: Option<&crate::object::Object>, ncomp: usize) -> Option
 /// Returns `None` for a `/BitsPerComponent` outside the spec's {1, 2, 4, 8}
 /// (Table 89) rather than trusting it as shift arithmetic: a malformed value
 /// must surface as a recoverable decode error, never a panic.
-fn samples_to_decoded_bytes(
+pub(super) fn samples_to_decoded_bytes(
     data: &[u8],
     width: u32,
     height: u32,
@@ -1578,6 +1609,14 @@ fn extract_image(
         is_ccitt,
         ccitt_params,
     } = resolve_image_xobject_metadata(doc, dict, color_space_map)?;
+    // A palette over a /Separation or /DeviceN base holds tints, which display through the base's
+    // tint transform. Plate routing reads the palette itself. (GH#3975) ~keep
+    let indexed_resolution = match (doc, indexed_resolution) {
+        (Some(doc), Some(ir)) if with_tints => {
+            Some(with_tinted_palette(doc, &resolved_color_space, ir, rendering_intent))
+        }
+        (_, ir) => ir,
+    };
 
     // Bit depth of the buffer actually stored: raised to 8 when a transform
     // below (sub-byte unpack, /Decode application, 16-bit reduction) rewrites
@@ -1923,8 +1962,52 @@ fn extract_image(
         }
         _ => None,
     };
+    let devicen_tints = match (doc, color_space, devicen_ink_count(&resolved_color_space)) {
+        (Some(doc), ColorSpace::DeviceN, Some(inks)) if with_tints => {
+            // A DCT stream is decoded only when it is painted, under the image budget, so its
+            // tuples are not known here and it maps through the lattice. ~keep
+            let stored = match &data {
+                ImageData::Jpeg(jpeg) => (jpeg_tuple_frame(jpeg) == Some((width, height, inks)))
+                    .then_some((None, 8))
+                    .ok_or(super::devicen_tints::Refusal::FrameMismatch),
+                ImageData::Raw { pixels, .. } => Ok((Some(pixels.as_slice()), effective_bpc)),
+            };
+            let tints = stored.and_then(|(stored, bits_per_component)| {
+                let samples = super::devicen_tints::DeviceNSamples {
+                    width,
+                    height,
+                    inks,
+                    bits_per_component,
+                    decode: (!decode_folded_in)
+                        .then(|| decode_ranges(dict.get("Decode"), inks))
+                        .flatten(),
+                    data: stored,
+                };
+                super::devicen_tints::devicen_tints(doc, &resolved_color_space, &samples, rendering_intent)
+            });
+            // An image PdfImageHandle::paints_through_tints reports as tinted must not hand on its
+            // tints as a picture, so any refusal but NotTinted fails the decode. ~keep
+            match tints {
+                Ok(tints) => Some(tints),
+                Err(super::devicen_tints::Refusal::NotTinted) => None,
+                Err(super::devicen_tints::Refusal::FrameMismatch)
+                    if !super::devicen_tints::space_paints_through_tints(doc, &resolved_color_space) =>
+                {
+                    None
+                }
+                Err(refusal) => {
+                    super::devicen_tints::warn_unmapped(doc, refusal);
+                    return Err(Error::Decode(
+                        "DeviceN image could not be mapped through its tint transform".to_string(),
+                    ));
+                }
+            }
+        }
+        _ => None,
+    };
     let mut image = PdfImage::new(width, height, color_space, effective_bpc, data);
     image.separation_tints = separation_tints;
+    image.devicen_tints = devicen_tints;
     image.set_samples_are_raw(samples_are_raw);
     image.set_decode_folded_in(decode_folded_in);
     if let Some(indices) = raw_indexed_samples {
@@ -2007,6 +2090,72 @@ pub(crate) fn resolve_icc_profile_from_obj(
     let bytes = profile_obj.decode_stream_data().ok()?;
     let profile = crate::color::IccProfile::parse(bytes, n)?;
     Some(std::sync::Arc::new(profile))
+}
+
+/// The frame size and component count a JPEG header declares, or `None` for a header that does
+/// not read or a depth other than 8 bits.
+fn jpeg_tuple_frame(jpeg: &[u8]) -> Option<(u32, u32, usize)> {
+    let mut decoder = jpeg_decoder::Decoder::new(jpeg);
+    decoder.read_info().ok()?;
+    let info = decoder.info()?;
+    let components = match info.pixel_format {
+        jpeg_decoder::PixelFormat::L8 => 1,
+        jpeg_decoder::PixelFormat::RGB24 => 3,
+        jpeg_decoder::PixelFormat::CMYK32 => 4,
+        jpeg_decoder::PixelFormat::L16 => return None,
+    };
+    Some((u32::from(info.width), u32::from(info.height), components))
+}
+
+/// The tuples of 8-bit tints a DCT-coded `/DeviceN` image of `inks` inks and `size` stores, a CMYK
+/// frame with its Adobe inversion undone. The header must declare that size and ink count, and the
+/// decoded samples fit the same 256 MiB bound a CMYK JPEG decode keeps.
+fn decode_devicen_jpeg(jpeg: &[u8], inks: usize, (width, height): (u32, u32)) -> Result<Vec<u8>> {
+    const MAX_TUPLE_BYTES: usize = 256 * 1024 * 1024;
+    let Some(frame) = jpeg_tuple_frame(jpeg) else {
+        return Err(Error::Decode("DeviceN JPEG header does not read".to_string()));
+    };
+    if frame != (width, height, inks) {
+        return Err(Error::Decode(format!(
+            "DeviceN JPEG frame {}x{} of {} components is not the {width}x{height} image of {inks} inks",
+            frame.0, frame.1, frame.2
+        )));
+    }
+    let bytes = (width as usize).saturating_mul(height as usize).saturating_mul(inks);
+    if bytes > MAX_TUPLE_BYTES {
+        return Err(Error::Decode(format!(
+            "DeviceN JPEG would decode to {bytes} bytes, exceeds guard limit of {MAX_TUPLE_BYTES} bytes"
+        )));
+    }
+    if inks == 4 {
+        return decode_cmyk_jpeg_to_raw_cmyk(jpeg);
+    }
+    jpeg_decoder::Decoder::new(jpeg)
+        .decode()
+        .map_err(|e| Error::Decode(format!("Failed to decode DeviceN JPEG: {e}")))
+}
+
+/// `ir` with its palette mapped to the sRGB its `/Separation` or `/DeviceN` base paints, or as it
+/// is for any other base. `indexed_space` is the `[/Indexed base hival lookup]` array.
+fn with_tinted_palette(
+    doc: &crate::document::PdfDocument,
+    indexed_space: &crate::object::Object,
+    ir: IndexedResolution,
+    intent: crate::color::RenderingIntent,
+) -> IndexedResolution {
+    let base = indexed_space
+        .as_array()
+        .and_then(|array| array.get(1))
+        .and_then(|base| doc.resolve_object(base).ok());
+    match base.and_then(|base| super::devicen_tints::tinted_palette(doc, &base, &ir.palette, ir.components, intent)) {
+        Some(palette) => IndexedResolution {
+            base_fmt: PixelFormat::RGB,
+            components: 3,
+            palette,
+            base_profile: None,
+        },
+        None => ir,
+    }
 }
 
 /// Outcome of resolving an `[/Indexed base hival lookup]` colour space:
@@ -4459,9 +4608,39 @@ pub struct PdfImageHandle<'doc> {
     /// For an Indexed image (`[/Indexed base hival lookup]`, §8.6.6.3), the
     /// resolved de-indexed *base* colour space; `None` for non-Indexed images.
     indexed_base: Option<ColorSpace>,
+    /// The page the handle was listed from, which warnings raised by [`Self::decode`] name.
+    pub(crate) page_index: Option<usize>,
 }
 
 impl<'doc> PdfImageHandle<'doc> {
+    /// Whether this image's samples are tints that display only through a tint transform, judged
+    /// from its colour space as [`PdfImage::paints_through_tints`] would report once decoded, so
+    /// its stored stream is not a picture on its own. An image whose colour space does not resolve
+    /// counts as tinted. (GH#3972, GH#3975)
+    pub fn paints_through_tints(&self) -> bool {
+        if !matches!(self.color_space, ColorSpace::Separation | ColorSpace::DeviceN) {
+            return false;
+        }
+        let loaded;
+        let object = match &self.source {
+            PdfImageSource::XObject(reference) => match self.doc.load_object(*reference) {
+                Ok(object) => {
+                    loaded = object;
+                    &loaded
+                }
+                Err(_) => return true,
+            },
+            PdfImageSource::Inline { stream_object, .. } => stream_object,
+        };
+        let Some(space) = object.as_dict().and_then(|dict| dict.get("ColorSpace")) else {
+            return true;
+        };
+        resolve_image_color_space_object(Some(self.doc), space, Some(&self.color_space_resources))
+            .map_or(true, |space| {
+                super::devicen_tints::space_paints_through_tints(self.doc, &space)
+            })
+    }
+
     /// Identity of an image XObject in this document.
     #[doc(hidden)]
     pub fn painted_object_reference(&self) -> Option<ObjectRef> {
@@ -4514,6 +4693,7 @@ impl<'doc> PdfImageHandle<'doc> {
     /// `decode`) without re-enumerating the page.
     pub fn decode(&self) -> Result<PdfImage> {
         use crate::extractors::extract_image_from_xobject;
+        let _page = self.page_index.map(crate::extractors::warnings::page_scope);
 
         let xobject_for_extract;
         let (obj, obj_ref) = match &self.source {
@@ -4940,6 +5120,7 @@ pub(crate) fn image_handle_from_xobject<'doc>(
         source: PdfImageSource::XObject(obj_ref),
         color_space_resources: std::sync::Arc::clone(color_space_resources),
         indexed_base,
+        page_index: None,
     })
 }
 
@@ -5049,6 +5230,7 @@ pub(crate) fn image_handle_from_inline<'doc>(
         },
         color_space_resources: std::sync::Arc::clone(color_space_resources),
         indexed_base,
+        page_index: None,
     })
 }
 

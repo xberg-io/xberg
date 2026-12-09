@@ -158,15 +158,16 @@ enum EncodedImage {
     Png(Bytes),
 }
 
-/// Encode a decoded image: a JPEG passes through and raw pixels become PNG. A `/Separation`
-/// image stores tints, where 0 is no ink, in its JPEG and raw samples alike, so neither reads the
-/// right way round on its own; it is re-encoded from the pixels its tint transform paints (#3972).
+/// Encode a decoded image: a JPEG passes through and raw pixels become PNG. A `/Separation` or
+/// `/DeviceN` image stores tints, where 0 is no ink, in its JPEG and raw samples alike, so neither
+/// reads the right way round on its own; it is re-encoded from the pixels its tint transform
+/// paints (#3972, #3975).
 fn encode_decoded_image(image: xberg_native_pdf::extractors::PdfImage) -> Result<EncodedImage> {
-    if *image.color_space() == xberg_native_pdf::extractors::ColorSpace::Separation {
+    if image.paints_through_tints() {
         return image
             .to_png_bytes()
             .map(|png| EncodedImage::Png(Bytes::from(png)))
-            .map_err(|e| PdfError::ExtractionFailed(format!("PNG re-encode of Separation PDF image failed: {e}")));
+            .map_err(|e| PdfError::ExtractionFailed(format!("PNG re-encode of tinted PDF image failed: {e}")));
     }
     match (image.width(), image.height(), image.into_data()) {
         (_, _, xberg_native_pdf::extractors::ImageData::Jpeg(jpeg_bytes)) => {
@@ -301,8 +302,8 @@ pub(crate) fn page_ocr_fallback_image_bytes_with_limits(
     let mut remaining = limits.max_content_size;
     let mut images = Vec::new();
     for handle in handles {
-        // A Separation stream's codestream holds tints, which read as the image's negative. ~keep
-        if handle.color_space == xberg_native_pdf::extractors::ColorSpace::Separation {
+        // A Separation or DeviceN codestream holds tints, which read as the image's negative. ~keep
+        if handle.paints_through_tints() {
             continue;
         }
         let (format, recovery) = match handle.filter_chain.as_slice() {
@@ -445,11 +446,11 @@ pub(crate) fn page_ocr_fallback_image_bytes(
             },
             Err(decode_err) => {
                 single_enumerated_xobject_failed = handles.len() == 1 && !handle.is_inline;
-                // A Separation stream's codestream holds tints, which read as the image's negative. ~keep
+                // A Separation or DeviceN codestream holds tints, which read as the image's negative. ~keep
                 let passthrough = matches!(
                     handle.filter_chain.last(),
                     Some(xberg_native_pdf::PdfFilter::DCTDecode) | Some(xberg_native_pdf::PdfFilter::JPXDecode)
-                ) && handle.color_space != xberg_native_pdf::extractors::ColorSpace::Separation;
+                ) && !handle.paints_through_tints();
                 if passthrough {
                     match recover_raw_jpeg_or_jp2(handle, page_idx) {
                         Ok(image) => out.extend(image),
