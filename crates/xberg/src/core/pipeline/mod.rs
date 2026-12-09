@@ -2224,7 +2224,9 @@ fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &s
     }
 }
 
-/// More characters than a stream-safe run holds (UAX #15 allows 30 non-starters in a row).
+/// Longer than most stretches NFC rewrites as one. UAX #15 allows 30 non-starters in a row in
+/// stream-safe text, but stream-safe text can still hold a longer stretch, such as a run of Hangul
+/// vowel or final jamo or of Indic vowel signs that may join what precedes them.
 #[cfg(feature = "quality")]
 const MAX_COMPOSABLE_RUN_CHARS: usize = 64;
 
@@ -2239,10 +2241,19 @@ struct NfcSegments<'a> {
 
 #[cfg(feature = "quality")]
 impl<'a> NfcSegments<'a> {
+    /// ICU's boundary before a character: its full canonical decomposition starts with a starter,
+    /// and neither it nor that starter may combine with the character before it (NFC quick check
+    /// `Maybe`). A singleton such as U+212B or a CJK compatibility ideograph is a boundary.
     fn boundary_before(c: char) -> bool {
-        use unicode_normalization::char::canonical_combining_class;
+        use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
         use unicode_normalization::{IsNormalized, is_nfc_quick};
-        canonical_combining_class(c) == 0 && is_nfc_quick(std::iter::once(c)) == IsNormalized::Yes
+        let combines_backward = |c: char| is_nfc_quick(std::iter::once(c)) == IsNormalized::Maybe;
+        let mut first = None;
+        decompose_canonical(c, |d| {
+            first.get_or_insert(d);
+        });
+        let first = first.unwrap_or(c);
+        canonical_combining_class(first) == 0 && !combines_backward(c) && !combines_backward(first)
     }
 
     fn new(text: &'a str) -> Self {
@@ -2269,8 +2280,8 @@ impl<'a> NfcSegments<'a> {
     /// segment on each side of it, put together, is the NFC of the whole segment, so a mark that
     /// joins the result of an earlier composition counts as joining.
     ///
-    /// In a segment longer than `MAX_COMPOSABLE_RUN_CHARS`, which only text that is not stream-safe
-    /// holds, the offset moves to the segment's edge, so each offset costs a bounded amount.
+    /// In a segment longer than `MAX_COMPOSABLE_RUN_CHARS`, such as a long run of marks or of Hangul
+    /// vowel jamo, the offset moves to the segment's edge, so each offset costs a bounded amount.
     fn stable_offset(&self, mut offset: usize, forward: bool) -> usize {
         use unicode_normalization::UnicodeNormalization;
         use unicode_normalization::char::canonical_combining_class;

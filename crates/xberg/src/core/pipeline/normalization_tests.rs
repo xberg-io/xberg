@@ -703,3 +703,32 @@ fn moving_an_offset_inside_a_long_run_of_marks_scales_linearly() {
         "500 pairs took {small:?}, 4000 pairs took {large:?}"
     );
 }
+
+/// U+212B decomposes to `A` and a ring that compose again to U+00C5, which NFC never joins to the
+/// text before it, so each sign is its own stretch however many follow.
+#[test]
+fn annotation_on_one_of_many_singleton_signs_moves_onto_that_sign() {
+    let text = format!("x{}", "\u{212b}".repeat(64));
+    assert_eq!(remapped(&text, 1, 4), (format!("x{}", "\u{c5}".repeat(64)), 1, 3));
+}
+
+#[test]
+fn annotation_on_one_of_many_cjk_compatibility_ideographs_moves_onto_that_ideograph() {
+    let text: String = std::iter::once('x').chain('\u{f900}'..='\u{f940}').collect();
+    let (composed, start, end) = remapped(&text, 1, 4);
+    assert_eq!(composed.chars().count(), 66);
+    assert_eq!((start, end), (1, 4));
+}
+
+/// Hangul vowel jamo may join the syllable before them, so a long run of them is one stretch,
+/// though stream-safe: an annotation in a short run keeps its width, one in a long run grows to
+/// the whole stretch.
+#[test]
+fn annotation_in_a_run_of_hangul_vowels_keeps_its_width_unless_the_run_is_long() {
+    let vowels = |count: usize| "\u{1161}".repeat(count);
+    let short = format!("x{}e\u{301}", vowels(3));
+    assert_eq!(remapped(&short, 1, 4), (format!("x{}\u{e9}", vowels(3)), 1, 4));
+    let long = format!("x{}e\u{301}", vowels(65));
+    let run_end = 1 + 3 * 65;
+    assert_eq!(remapped(&long, 4, 7), (format!("x{}\u{e9}", vowels(65)), 0, run_end));
+}
