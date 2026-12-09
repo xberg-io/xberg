@@ -316,6 +316,20 @@ pub(in crate::core::extractor) async fn extract_file_with_extractor(
     crate::core::runtime::pin_boxed(|| super::cacheability::scope(extract_file_scoped(path, mime_type, config))).await
 }
 
+/// Run blocking cache I/O off the async runtime's workers.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn run_cache_io<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(work).await.map_err(|error| {
+        tracing::error!(%error, "extraction cache I/O task failed");
+        XbergError::Other("Extraction cache I/O task failed".to_string())
+    })
+}
+
+#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+async fn run_cache_io<T>(work: impl FnOnce() -> T) -> Result<T> {
+    Ok(work())
+}
+
 async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<ExtractedDocument> {
     let config = config.normalized();
     let config = config.as_ref();
@@ -326,7 +340,8 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
 
     crate::core::pipeline::prepare_extraction_cache_lifecycle(config).await?;
 
-    let content_hash = crate::cache::blake3_hash_file(path)?;
+    let hash_path = path.to_path_buf();
+    let content_hash = run_cache_io(move || crate::cache::blake3_hash_file(&hash_path)).await??;
     let config_hash = hash_extraction_config(config, mime_type);
     let dependencies = [CacheDependency::for_config(config, Some(mime_type))];
     let context = fingerprint(&dependencies, config.cancel_token.as_ref()).await?;
@@ -336,9 +351,21 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
 
     let namespace = config.cache_namespace.as_deref();
 
-    if let Some(cache) = get_extraction_cache()
-        && let Ok(Some(data)) = cache.get(&cache_key, path.to_str(), namespace, config.cache_ttl_secs)
-    {
+    let cached = match get_extraction_cache() {
+        Some(cache) => {
+            let key = cache_key.clone();
+            let source = path.to_str().map(str::to_owned);
+            let lookup_namespace = namespace.map(str::to_owned);
+            let ttl = config.cache_ttl_secs;
+            run_cache_io(move || cache.get(&key, source.as_deref(), lookup_namespace.as_deref(), ttl))
+                .await
+                .ok()
+                .and_then(std::result::Result::ok)
+                .flatten()
+        }
+        None => None,
+    };
+    if let Some(data) = cached {
         match deserialize_extraction_cache_entry(&data) {
             Ok(entry) => {
                 let (post_processor_generation, validator_generation) = lifecycle_registry_generations();
@@ -637,6 +664,28 @@ pub(crate) async fn extract_with_candidates(
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod tests {
+    #[tokio::test]
+    async fn cache_io_runs_off_the_calling_thread() {
+        let caller = std::thread::current().id();
+        let worker = super::run_cache_io(|| std::thread::current().id()).await.unwrap();
+        assert_ne!(worker, caller);
+    }
+
+    #[tokio::test]
+    async fn offloaded_file_hash_matches_the_direct_hash() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("doc.txt");
+        std::fs::write(&file, b"hash me off the runtime").unwrap();
+
+        let direct = crate::cache::blake3_hash_file(&file).unwrap();
+        let owned = file.clone();
+        let offloaded = super::run_cache_io(move || crate::cache::blake3_hash_file(&owned))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(offloaded, direct);
+    }
+
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[tokio::test]
     async fn file_cache_publication_waits_for_request_model_validation() {
