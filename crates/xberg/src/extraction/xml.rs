@@ -101,7 +101,13 @@ fn parse_xml_inner(
         }
     }
 
-    let content = state.content.trim().to_string();
+    let mut content = state.content;
+    let trimmed_end = content.trim_end().len();
+    content.truncate(trimmed_end);
+    let leading = content.len() - content.trim_start().len();
+    if leading > 0 {
+        content.drain(..leading);
+    }
     let mut unique_elements: Vec<String> = state.unique_elements_set.into_iter().collect();
     unique_elements.sort();
 
@@ -133,8 +139,8 @@ fn process_xml_event(
     match event {
         Event::Start(e) => {
             budget.enter()?;
-            let name_owned = record_open_tag(&e, svg_mode, budget, state)?;
-            state.element_stack.push(name_owned);
+            record_open_tag(&e, svg_mode, budget, state)?;
+            state.element_stack.push(e.name().as_ref().to_string());
         }
         Event::Empty(e) => {
             record_open_tag(&e, svg_mode, budget, state)?;
@@ -144,20 +150,16 @@ fn process_xml_event(
             state.element_stack.pop();
         }
         Event::Text(e) => {
-            let text_cow: Cow<str> = std::borrow::Cow::Borrowed(e.as_ref());
-            let trimmed = if preserve_whitespace {
-                text_cow.to_string()
-            } else {
-                text_cow.trim().to_string()
-            };
+            let text: &str = e.as_ref();
+            let trimmed: &str = if preserve_whitespace { text } else { text.trim() };
 
             if !trimmed.is_empty() {
-                budget.check_entity(&trimmed)?;
+                budget.check_entity(trimmed)?;
                 budget.account_text(trimmed.len())?;
                 if svg_mode {
-                    append_svg_text(&mut state.content, &trimmed, &state.element_stack);
+                    append_svg_text(&mut state.content, trimmed, &state.element_stack);
                 } else {
-                    write_text_line(&mut state.content, &trimmed, state.element_stack.len());
+                    write_text_line(&mut state.content, trimmed, state.element_stack.len());
                 }
             }
         }
@@ -202,31 +204,31 @@ fn normalize_to_utf8(xml_bytes: &[u8]) -> Result<Cow<'_, [u8]>> {
     }
 }
 
-/// Record a `Start` or `Empty` tag's name/count/attributes into `state`, returning
-/// the owned element name so `Start` can push it onto the element stack afterward
-/// (the one difference between the two event arms).
+/// Record a `Start` or `Empty` tag's name/count/attributes into `state`.
 fn record_open_tag(
     e: &quick_xml::events::BytesStart,
     svg_mode: bool,
     budget: &mut SecurityBudget,
     state: &mut XmlParseState,
-) -> Result<String> {
-    let name_owned = e.name().as_ref().to_string();
+) -> Result<()> {
+    let name: &str = e.name().as_ref();
     state.element_count += 1;
-    state.unique_elements_set.insert(name_owned.clone());
+    if !state.unique_elements_set.contains(name) {
+        state.unique_elements_set.insert(name.to_string());
+    }
 
     if !svg_mode {
         write_open_tag_line(
             &mut state.content,
             e,
-            &name_owned,
+            name,
             state.element_stack.len(),
             budget,
             &mut state.had_depth1_element,
         )?;
     }
 
-    Ok(name_owned)
+    Ok(())
 }
 
 /// Check attribute budget and emit an indented element-open line for a `Start` or
