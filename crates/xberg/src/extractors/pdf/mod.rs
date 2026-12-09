@@ -3103,7 +3103,7 @@ fn native_layout_readers_configured(config: &ExtractionConfig) -> bool {
     let formula_reads =
         cfg!(feature = "formula-recognition") && config.layout.as_ref().is_some_and(|l| l.formula_model.is_some());
     #[cfg(feature = "liter-llm")]
-    let vlm_reads = region_vlm::region_vlm_config(config).is_some();
+    let vlm_reads = region_vlm::region_plan(config).is_some();
     #[cfg(not(feature = "liter-llm"))]
     let vlm_reads = false;
     formula_reads || vlm_reads
