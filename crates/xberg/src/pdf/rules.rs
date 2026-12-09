@@ -21,9 +21,11 @@ pub(crate) const RULED_LINE_MIN_LENGTH_PTS: f32 = 20.0;
 /// paths, since tables are also ruled with hairline shapes no producer draws as
 /// one segment or bar.
 #[cfg_attr(not(feature = "layout-detection"), allow(dead_code))] // ~keep: only the adaptive layout pre-screen counts page-wide
-pub(crate) fn count_thin_horizontal_paths(paths: &[xberg_native_pdf::elements::PathContent]) -> usize {
+pub(crate) fn count_thin_horizontal_paths<'a>(
+    paths: impl IntoIterator<Item = &'a xberg_native_pdf::elements::PathContent>,
+) -> usize {
     paths
-        .iter()
+        .into_iter()
         .filter(|path| {
             path.bbox.width.abs() >= RULED_LINE_MIN_LENGTH_PTS
                 && path.bbox.height.abs() <= GRID_EDGE_ALIGN_TOLERANCE_PTS

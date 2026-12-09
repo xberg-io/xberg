@@ -266,6 +266,11 @@ impl Bx {
         }
     }
 
+    /// Whether `self` and `to` share a point; a hairline rule on the page has no area but meets it.
+    fn meets(&self, to: &Bx) -> bool {
+        self.left <= to.right && self.right >= to.left && self.bottom <= to.top && self.top >= to.bottom
+    }
+
     /// Rotated, vertical or tall text (a margin stamp, a watermark, a sidebar):
     /// let into line grouping it joins the lines its box crosses, and in a
     /// gutter it hides the gutter.
@@ -562,15 +567,15 @@ fn measure_images(images: &[Bx], boxes: &[Bx], page_area: f32, s: &mut TextGateS
     s.text_on_image = share_on_images(boxes, images);
 }
 
-/// Areas inside `page` of the curved or filled paths, leaving out page
-/// backgrounds and frames.
+/// Areas inside `page` of the curved or filled paths, leaving out shapes off
+/// the page, page backgrounds and frames.
 fn drawn_areas<'a>(paths: &'a [PathContent], page: &'a Bx) -> impl Iterator<Item = f32> + 'a {
     let page_area = page.area();
     paths
         .iter()
         .filter(|path| !path.is_straight_line())
         .map(|path| Bx::of_rect(&path.bbox).clipped(page).area())
-        .filter(move |area| area / page_area < PAGE_BACKGROUND_MIN_COVERAGE)
+        .filter(move |&area| area > 0.0 && area / page_area < PAGE_BACKGROUND_MIN_COVERAGE)
 }
 
 fn page_paths(doc: &PdfDocument, page_index: usize) -> Option<Vec<PathContent>> {
@@ -585,7 +590,8 @@ fn measure_paths(paths: &[PathContent], page: &Bx, s: &mut TextGateSignals) {
     s.vector_paths = drawn_areas(paths, page).count();
     s.vector_coverage = (drawn_areas(paths, page).sum::<f32>() / page.area()).min(1.0);
     if s.text_chars >= TEXT_LAYER_MIN_CHARS {
-        s.horizontal_rules = count_thin_horizontal_paths(paths);
+        s.horizontal_rules =
+            count_thin_horizontal_paths(paths.iter().filter(|path| Bx::of_rect(&path.bbox).meets(page)));
     }
 }
 
@@ -932,9 +938,18 @@ mod tests {
         let panels = vec![filled(500.0, 700.0); 3];
         measure_paths(&panels, &page, &mut s);
         assert_eq!((s.vector_paths, s.vector_coverage), (3, 1.0));
-        // Only the part of a shape on the page counts.
+        // Only the part of a shape on the page counts, and a shape off the page not at all.
         measure_paths(&[filled_at(590.0, 0.0, 20.0, 10.0)], &page, &mut s);
         assert!((s.vector_coverage - 100.0 / page.area()).abs() < 1e-9);
+        let off_page = vec![filled_at(700.0, 0.0, 5.0, 10.0); 100];
+        measure_paths(&off_page, &page, &mut s);
+        assert_eq!((s.vector_paths, s.vector_coverage), (0, 0.0));
+        // Hairline rules count only where they meet the page.
+        s.text_chars = TEXT_LAYER_MIN_CHARS;
+        let mut rules = vec![filled_at(10.0, 100.0, 300.0, 0.5); 2];
+        rules.extend(vec![filled_at(10.0, 900.0, 300.0, 0.5); 40]);
+        measure_paths(&rules, &page, &mut s);
+        assert_eq!(s.horizontal_rules, 2);
     }
 
     #[test]

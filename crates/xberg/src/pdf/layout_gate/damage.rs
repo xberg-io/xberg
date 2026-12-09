@@ -41,11 +41,19 @@ const MATHPI_PAIR_SPAN: usize = 16;
 /// often has a name that says nothing. Eth and capital thorn stand for `(` and
 /// `)`, so an eth with a thorn shortly after it on its line, closing a term, is
 /// a bracketed term, and on such a line U+00BC and U+00FE are `=` and `+`.
-/// Icelandic sets a capital thorn only at the start of a word.
+/// Icelandic sets a capital thorn only at the start of a word, and a small
+/// thorn never as a word of its own, so a thorn after a space closes a term
+/// only when an operator stands between it and the eth.
 fn mathpi_in_context(text: &[(char, FontClass)]) -> Vec<bool> {
-    let closing_thorn = |j: usize| {
+    let operator = |k: usize| match text[k].0 {
+        '+' | '=' | '<' | '>' => true,
+        '\u{BC}' | '\u{FE}' => is_space(text[k - 1].0) && text.get(k + 1).is_some_and(|&(c, _)| is_space(c)),
+        _ => false,
+    };
+    let closing_thorn = |i: usize, j: usize| {
         let before = text[j - 1].0;
-        text[j].0 == '\u{DE}' && (before.is_alphanumeric() || is_mathpi_glyph(before))
+        text[j].0 == '\u{DE}'
+            && (before.is_alphanumeric() || is_mathpi_glyph(before) || (is_space(before) && (i + 1..j).any(operator)))
     };
     let mut marked = vec![false; text.len()];
     let mut start = 0;
@@ -56,7 +64,7 @@ fn mathpi_in_context(text: &[(char, FontClass)]) -> Vec<bool> {
             if text[i].0 != '\u{F0}' {
                 continue;
             }
-            if let Some(j) = (i + 1..end.min(i + 1 + MATHPI_PAIR_SPAN)).find(|&j| closing_thorn(j)) {
+            if let Some(j) = (i + 1..end.min(i + 1 + MATHPI_PAIR_SPAN)).find(|&j| closing_thorn(i, j)) {
                 marked[i] = true;
                 marked[j] = true;
                 paired = true;
@@ -209,6 +217,11 @@ mod tests {
             "ABCDEF+AdvP4C4E74",
         ));
         assert_eq!(unnamed.junk_glyphs, 3);
+        // A closing thorn after a space, with an operator inside the brackets.
+        let spaced = |text: &str| text_damage(&set_in(text, "ABCDEF+AdvP4C4E74")).junk_glyphs;
+        assert_eq!(spaced("F \u{BC} ma \u{F0}x + y \u{FE} z \u{DE}"), 4);
+        assert_eq!(spaced("\u{F0}x + y \u{DE}"), 2);
+        assert_eq!(spaced("\u{F0}x \u{FE} y \u{DE}"), 3);
         // An eth with its thorn too far after it, or before it, is text.
         assert_eq!(damage("\u{F0} is not closed by this far away \u{DE}").junk_glyphs, 0);
         assert_eq!(damage("\u{DE}\u{F3}r og \u{F0}").junk_glyphs, 0);
@@ -218,6 +231,7 @@ mod tests {
             damage("\u{DE}a\u{F0} er gott. \u{DE}\u{FA} \u{FE}ekkir \u{FE}a\u{F0}").junk_glyphs,
             0
         );
+        assert_eq!(damage("\u{DE}a\u{F0} \u{FE}arf. \u{DE}\u{FA}").junk_glyphs, 0);
     }
 
     #[test]
