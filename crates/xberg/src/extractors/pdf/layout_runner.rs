@@ -277,11 +277,13 @@ async fn run_layout_for_pdf_pages_async(
         },
         None,
         None,
+        None,
     )
     .await
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 async fn run_layout_for_pdf_pages_async_with_pages(
     content: bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
@@ -290,6 +292,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(test)]
     if let Some(selection) = pages
@@ -304,6 +307,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
         let owned_limits = budget.security_limits.clone();
         let owned_images_config = budget.images_config.cloned();
         let owned_pages = pages.cloned();
+        let owned_cancel = cancel.cloned();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
             let acceleration_override = rtdetr_acceleration_override(&owned_config, execution_provider_overridden);
@@ -323,6 +327,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                         },
                         owned_pages.as_ref(),
                         page_limit,
+                        owned_cancel.as_ref(),
                     )
                 },
             )
@@ -435,7 +440,7 @@ fn auto_gate_decisions(
     match layout_config.strategy {
         LayoutStrategy::Always => None,
         LayoutStrategy::Auto => {
-            let decisions = crate::pdf::layout_gate::decide_pages(doc, page_count);
+            let decisions = crate::pdf::layout_gate::decide_pages(doc, page_count, layout_config.auto_graphics_pages);
             let selected = decisions.iter().filter(|decision| decision.run_layout).count();
             tracing::info!(
                 pages = page_count,
@@ -683,6 +688,7 @@ impl ChunkedLayout {
 /// The budget bounds the detect phase only: each page still renders under the full
 /// `max_content_size` while the chunk's earlier rasters are live, as every render did before.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 fn detect_layout_pages(
     engine: &mut crate::layout::LayoutEngine,
     doc: &xberg_native_pdf::PdfDocument,
@@ -691,6 +697,7 @@ fn detect_layout_pages(
     gate_decisions: Option<&[PageGateDecision]>,
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
     let security_limits = budget.security_limits;
     let mut output = ChunkedLayout::with_capacity(page_count);
@@ -702,6 +709,7 @@ fn detect_layout_pages(
     };
 
     for page_index in 0..page_count {
+        crate::cancellation::check_cancelled(cancel)?;
         let run_inference = gate_selects_page(gate_decisions, page_index);
         let renders = run_inference || gated_handling == GatedPageHandling::RenderWithoutInference;
         let predicted = if renders {
@@ -737,6 +745,7 @@ fn detect_layout_pages(
         chunk.push(page);
     }
     if !chunk.is_empty() {
+        crate::cancellation::check_cancelled(cancel)?;
         output.detect_and_assemble(engine, chunk, security_limits)?;
     }
     Ok(output)
@@ -1148,10 +1157,12 @@ fn run_layout_for_pdf_pages_with_security_limits(
         },
         None,
         None,
+        None,
     )
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[allow(clippy::too_many_arguments)]
 fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     content: bytes::Bytes,
     layout_config: &LayoutDetectionConfig,
@@ -1160,7 +1171,9 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
+    crate::cancellation::check_cancelled(cancel)?;
     let doc = crate::pdf::native::open_page_prefix(content, page_limit).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
@@ -1217,6 +1230,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         gate_decisions.as_deref(),
         gated_handling,
         budget,
+        cancel,
     );
     crate::layout::return_engine(engine);
     let ChunkedLayout {
@@ -1311,6 +1325,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         },
         pages,
         super::pdf_page_limit(config),
+        config.cancel_token.as_ref(),
     )
     .await;
 
@@ -1428,6 +1443,7 @@ pub(super) fn ocr_layout_run_count() -> usize {
     feature = "layout-detection",
     any(feature = "ocr", feature = "ocr-pipeline")
 ))]
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn run_layout_for_ocr_with_pages(
     content: &[u8],
     layout_config: &LayoutDetectionConfig,
@@ -1436,6 +1452,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     page_limit: Option<usize>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(all(test, paddle_ocr))]
     if WATCHED_OCR_LAYOUT_CONTENT.load(std::sync::atomic::Ordering::SeqCst) == content.as_ptr() as usize {
@@ -1454,6 +1471,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
         },
         pages,
         page_limit,
+        cancel,
     )
     .await
 }
@@ -1663,6 +1681,45 @@ mod tests {
             ))
             .to_string()
         );
+    }
+
+    #[test]
+    fn should_stop_the_layout_pass_before_opening_the_document_when_cancelled() {
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+
+        let error = super::run_layout_for_pdf_pages_with_security_limits_and_pages(
+            bytes::Bytes::from_static(b"not a pdf"),
+            &LayoutDetectionConfig::default(),
+            1,
+            GatedPageHandling::SkipRender,
+            RenderBudget {
+                security_limits: &crate::extractors::security::SecurityLimits::default(),
+                images_config: None,
+            },
+            None,
+            None,
+            Some(&token),
+        )
+        .err()
+        .expect("a cancelled token must stop the pass");
+
+        assert!(matches!(error, XbergError::Cancelled), "got {error:?}");
+    }
+
+    #[test]
+    fn should_not_retry_a_cancelled_layout_pass_on_cpu() {
+        let config = LayoutDetectionConfig::default();
+        let mut attempts = 0;
+
+        let error = run_layout_with_auto_cpu_retry(&config, false, None, |_| {
+            attempts += 1;
+            Err::<(), _>(XbergError::Cancelled)
+        })
+        .expect_err("cancellation is not a provider failure");
+
+        assert_eq!(attempts, 1);
+        assert!(matches!(error, XbergError::Cancelled), "got {error:?}");
     }
 
     #[test]
@@ -1965,16 +2022,16 @@ mod tests {
         PageGateDecision {
             run_layout,
             reason: if run_layout {
-                crate::pdf::layout_gate::GateReason::MultiColumn
+                crate::pdf::layout_gate::GateReason::TableText
             } else {
                 crate::pdf::layout_gate::GateReason::PlainText
             },
         }
     }
 
-    /// A one-page single-column prose PDF with a real text content stream:
-    /// the gate must classify it as plain text and skip the model.
-    fn prose_pdf(lines: usize) -> Vec<u8> {
+    /// A one-page single-column prose PDF with a real text content stream,
+    /// under `drawing` (content operators painted before the text).
+    fn prose_pdf(lines: usize, drawing: &str) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
 
         let mut document = Document::with_version("1.5");
@@ -1984,7 +2041,7 @@ mod tests {
             "Subtype" => "Type1",
             "BaseFont" => "Helvetica",
         });
-        let mut content = String::from("BT /F1 10 Tf 72 720 Td 14 TL\n");
+        let mut content = format!("{drawing}BT /F1 10 Tf 72 720 Td 14 TL\n");
         for line in 0..lines {
             content.push_str(&format!(
                 "(Line {line} of steady single column prose with enough characters to pass the floor.) Tj T*\n"
@@ -2030,9 +2087,9 @@ mod tests {
     fn auto_strategy_gates_prose_page_and_skips_the_layout_pass_entirely() {
         use crate::core::config::layout::LayoutStrategy;
 
-        let bytes = prose_pdf(20);
+        let bytes = prose_pdf(20, "");
         let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture PDF must open");
-        let decisions = crate::pdf::layout_gate::decide_pages(&doc, 1);
+        let decisions = crate::pdf::layout_gate::decide_pages(&doc, 1, true);
         assert_eq!(decisions.len(), 1);
         assert!(
             !decisions[0].run_layout,
@@ -2055,6 +2112,39 @@ mod tests {
         );
         let recorded = output.gate_decisions.expect("auto strategy must record decisions");
         assert_eq!(recorded, decisions);
+    }
+
+    /// A shaded panel under prose selects the page through the graphics rule;
+    /// with `auto_graphics_pages` off the page is gated and no engine loads.
+    #[test]
+    fn auto_graphics_pages_off_gates_a_shaded_prose_page() {
+        use crate::core::config::layout::LayoutStrategy;
+        use crate::pdf::layout_gate::GateReason;
+
+        let bytes = prose_pdf(20, "0.9 g 72 300 468 300 re f\n");
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes.clone()).expect("fixture PDF must open");
+        let with_graphics = crate::pdf::layout_gate::decide_pages(&doc, 1, true);
+        assert_eq!(with_graphics[0].reason, GateReason::GraphicsHeavy);
+        assert!(with_graphics[0].run_layout);
+
+        let config = crate::core::config::layout::LayoutDetectionConfig {
+            strategy: LayoutStrategy::Auto,
+            auto_graphics_pages: false,
+            ..Default::default()
+        };
+        let (output, _) = super::run_layout_for_pdf_pages(&bytes, &config, 1, GatedPageHandling::SkipRender)
+            .expect("all-gated run must succeed without a layout engine");
+        assert!(output.data.is_none(), "a gated page must skip the layout pass");
+        let recorded = output.gate_decisions.expect("auto strategy must record decisions");
+        assert_eq!(recorded[0].reason, GateReason::PlainText);
+    }
+
+    #[test]
+    fn prose_on_a_full_page_background_fill_is_plain_text() {
+        let bytes = prose_pdf(20, "0.95 g 0 0 612 792 re f\n");
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
+        let decisions = crate::pdf::layout_gate::decide_pages(&doc, 1, true);
+        assert_eq!(decisions[0].reason, crate::pdf::layout_gate::GateReason::PlainText);
     }
 
     #[test]

@@ -195,15 +195,19 @@ static ENGINE_CACHE: LazyLock<EngineCache<EmbeddingEngineCacheKey, EmbeddingEngi
 /// against the local (Preset/Custom, ONNX or static) path simultaneously. The Llm
 /// and Plugin variants short-circuit out of `embed_texts_async` before reaching
 /// the semaphore — they don't share the local-inference resource pool. The permit
-/// count is set once on first access using the thread budget, matching the pattern
-/// used elsewhere (e.g., image OCR, batch extraction).
+/// count is set once on first access to the number of model sessions the thread
+/// budget supports ([`resolve_batch_concurrency`]), as the reranker does: each
+/// engine runs one session behind a mutex, so more permits only park blocking
+/// threads on that mutex.
+///
+/// [`resolve_batch_concurrency`]: crate::core::config::concurrency::resolve_batch_concurrency
 #[cfg(all(
     any(feature = "embeddings", feature = "static-embeddings"),
     feature = "tokio-runtime"
 ))]
 static EMBED_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
-    let budget = crate::core::config::concurrency::resolve_thread_budget(None);
-    Arc::new(tokio::sync::Semaphore::new(budget))
+    let permits = crate::core::config::concurrency::resolve_batch_concurrency(None, true);
+    Arc::new(tokio::sync::Semaphore::new(permits))
 });
 
 /// Inference backend that an [`EmbeddingPreset`] runs on.

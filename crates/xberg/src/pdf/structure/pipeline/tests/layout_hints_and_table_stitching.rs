@@ -53,6 +53,7 @@ fn should_preserve_repeated_margin_body_text_with_deferred_model_classification_
             table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
             acceleration: None,
             session_thread_budget: 1,
+            split_at_formula_regions: false,
         },
         NO_TABLE_MODELS,
     )
@@ -129,6 +130,7 @@ fn native_chart_legend_yields_to_real_page_layout_hints() {
                 table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
                 acceleration: None,
                 session_thread_budget: 1,
+                split_at_formula_regions: false,
             },
             NO_TABLE_MODELS,
         )
@@ -1499,4 +1501,318 @@ fn dedup_drops_a_table_whose_repaired_ligature_words_the_page_prints_with_ligatu
         1,
         "the repaired cells and the ligature segments spell the same words"
     );
+}
+
+#[cfg(feature = "layout-detection")]
+fn formula_seg(text: &str, x: f32, width: f32, y: f32) -> SegmentData {
+    let mut segment = seg(text, x, width);
+    segment.y = y;
+    segment.baseline_y = y;
+    segment
+}
+
+#[cfg(feature = "layout-detection")]
+fn formula_region() -> LayoutHint {
+    LayoutHint {
+        class_name: LayoutHintClass::Formula,
+        confidence: 0.9,
+        left: 140.0,
+        bottom: 676.0,
+        right: 410.0,
+        top: 694.0,
+    }
+}
+
+/// A display equation that native assembly merged into the sentence around it,
+/// with its "where" clause on the same baseline: the equation comes out as its
+/// own formula paragraph with a real box, which is what a formula model's answer
+/// pairs with, and the text around it stays ordinary paragraphs.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_lines_split_out_of_their_native_paragraph() {
+    let mut page = vec![equation_paragraph()];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    let texts: Vec<String> = page.iter().map(paragraph_segment_text).collect();
+    assert_eq!(
+        texts,
+        [
+            "The equations of motion are:",
+            "Mq + vCq = f, (8)",
+            "where q is the state vector."
+        ]
+    );
+    let formula_flags: Vec<bool> = page.iter().map(|paragraph| paragraph.is_formula).collect();
+    assert_eq!(formula_flags, [false, true, false]);
+    assert_eq!(page[1].layout_class, Some(LayoutHintClass::Formula));
+    assert_eq!(page[1].block_bbox, Some((150.0, 680.0, 400.0, 692.0)));
+}
+
+#[cfg(feature = "layout-detection")]
+fn equation_paragraph() -> PdfParagraph {
+    para(vec![
+        line(vec![formula_seg("The equations of motion are:", 72.0, 228.0, 700.0)]),
+        line(vec![
+            formula_seg("Mq + vCq = f, (8)", 150.0, 250.0, 680.0),
+            formula_seg("where", 430.0, 40.0, 680.0),
+        ]),
+        line(vec![formula_seg("q is the state vector.", 72.0, 200.0, 660.0)]),
+    ])
+}
+
+/// OCR source spans were computed against the whole paragraph's text and would be
+/// dropped from any part of it, so a paragraph carrying them is not split.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_leaves_ocr_sourced_paragraphs_whole() {
+    let mut paragraph = equation_paragraph();
+    paragraph.ocr_source_spans = vec![crate::types::internal::OcrSourceSpan {
+        owner: crate::types::internal::InternalElementId::generate("paragraph", "", None, 0),
+        occurrence: 0,
+        replacement: None,
+        insertion: None,
+        panel_order: None,
+        source: 0..1,
+        destination: 0,
+    }];
+    let mut page = vec![paragraph];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    assert_eq!(page.len(), 1);
+    assert!(!page[0].is_formula);
+    assert_eq!(page[0].ocr_source_spans.len(), 1);
+}
+
+/// A line whose `y` sits a line height under its baseline is boxed from both, as
+/// the layout projection boxes it, so the region it lies in still claims it.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_boxes_lines_from_y_and_baseline() {
+    let mut equation = formula_seg("x = a + b", 150.0, 100.0, 680.0);
+    equation.y = 668.0;
+    let mut page = vec![para(vec![line(vec![equation])])];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    assert!(page[0].is_formula);
+    assert_eq!(page[0].block_bbox, Some((150.0, 668.0, 250.0, 692.0)));
+}
+
+/// The accepted folio is left alone by the split, as by layout annotation, even
+/// when a formula region covers it.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_skips_the_accepted_folio() {
+    let mut folio = para(vec![line(vec![formula_seg("12", 150.0, 20.0, 680.0)])]);
+    folio.layout_class = Some(LayoutHintClass::PageHeader);
+    let accepted_folio = rendering_artifact_bbox(&folio);
+    assert!(accepted_folio.is_some());
+
+    let mut unaccepted = vec![folio.clone()];
+    split_display_formula_paragraphs(&mut unaccepted, &[formula_region()], None);
+    assert!(unaccepted[0].is_formula);
+
+    let mut page = vec![folio];
+    split_display_formula_paragraphs(&mut page, &[formula_region()], accepted_folio);
+    assert_eq!(page.len(), 1);
+    assert!(!page[0].is_formula);
+    assert_eq!(page[0].layout_class, Some(LayoutHintClass::PageHeader));
+}
+
+/// A heading that a formula region happens to cover stays a heading.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_leaves_headings_alone() {
+    let mut heading = para(vec![line(vec![formula_seg("2.1 Motion", 150.0, 80.0, 680.0)])]);
+    heading.heading_level = Some(2);
+    let mut page = vec![heading];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    assert!(!page[0].is_formula);
+    assert_eq!(page[0].heading_level, Some(2));
+}
+
+/// A formula region over part of a code block does not tear a line out of it.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_leaves_code_blocks_alone() {
+    let mut code = para(vec![
+        line(vec![formula_seg("let x = a + b;", 150.0, 120.0, 680.0)]),
+        line(vec![formula_seg("return x;", 150.0, 80.0, 660.0)]),
+    ]);
+    code.is_code_block = true;
+    let mut page = vec![code];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    assert_eq!(page.len(), 1);
+    assert!(!page[0].is_formula);
+    assert!(page[0].is_code_block);
+}
+
+/// A list item that a formula region overlaps is left whole, so its marker and its
+/// list status stay together.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_leaves_list_items_alone() {
+    let mut item = para(vec![
+        line(vec![formula_seg("\u{2022} x = a + b", 150.0, 120.0, 680.0)]),
+        line(vec![formula_seg("for every x.", 150.0, 80.0, 660.0)]),
+    ]);
+    item.is_list_item = true;
+    let mut page = vec![item];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    assert_eq!(page.len(), 1);
+    assert!(!page[0].is_formula);
+    assert!(page[0].is_list_item);
+}
+
+/// A segment with a non-finite position is not matched to a region, which would
+/// cut it out as a formula paragraph with a NaN box.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_ignores_non_finite_geometry() {
+    let mut page = vec![para(vec![line(vec![formula_seg(
+        "garbled",
+        f32::NAN,
+        f32::NAN,
+        680.0,
+    )])])];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    assert_eq!(page.len(), 1);
+    assert!(!page[0].is_formula);
+}
+
+/// A line inside two overlapping formula regions belongs to the one holding more
+/// of it, so it does not fold into the equation of the region it barely enters.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_line_takes_the_region_holding_most_of_it() {
+    let tall = LayoutHint {
+        class_name: LayoutHintClass::Formula,
+        confidence: 0.9,
+        left: 140.0,
+        bottom: 640.0,
+        right: 215.0,
+        top: 694.0,
+    };
+    let mut page = vec![
+        para(vec![line(vec![formula_seg("x = a + b", 150.0, 100.0, 680.0)])]),
+        para(vec![line(vec![formula_seg("y = c", 150.0, 50.0, 650.0)])]),
+    ];
+
+    split_display_formula_paragraphs(&mut page, &[tall, formula_region()], None);
+
+    let texts: Vec<String> = page.iter().map(paragraph_segment_text).collect();
+    assert_eq!(texts, ["x = a + b", "y = c"]);
+    assert!(page.iter().all(|paragraph| paragraph.is_formula));
+}
+
+/// Lines of one equation that reading order separated with an unrelated
+/// paragraph between them fold back into a single formula paragraph.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_folds_one_region_into_one_paragraph() {
+    let mut page = vec![
+        para(vec![line(vec![formula_seg("x = a + b", 150.0, 120.0, 684.0)])]),
+        para(vec![line(vec![formula_seg("Margin note.", 20.0, 60.0, 600.0)])]),
+        para(vec![line(vec![formula_seg("y = c + d", 150.0, 120.0, 678.0)])]),
+    ];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    let texts: Vec<String> = page.iter().map(paragraph_segment_text).collect();
+    assert_eq!(texts, ["x = a + b y = c + d", "Margin note."]);
+    assert!(page[0].is_formula);
+}
+
+/// A segment of several words reaching well past a formula region's edge holds
+/// prose the region's crop does not, so it stays prose while the rest of its line
+/// joins the equation; one that overhangs by less than its font size still joins.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn display_formula_split_keeps_segments_with_words_past_the_region_as_prose() {
+    let mut page = vec![
+        para(vec![line(vec![formula_seg("x = a + b", 135.0, 100.0, 684.0)])]),
+        para(vec![line(vec![
+            formula_seg("y = c + d", 150.0, 100.0, 680.0),
+            formula_seg(", where d is the drift.", 255.0, 200.0, 680.0),
+        ])]),
+    ];
+
+    split_display_formula_paragraphs(&mut page, &[formula_region()], None);
+
+    let texts: Vec<String> = page.iter().map(paragraph_segment_text).collect();
+    assert_eq!(texts, ["x = a + b y = c + d", ", where d is the drift."]);
+    let formula_flags: Vec<bool> = page.iter().map(|paragraph| paragraph.is_formula).collect();
+    assert_eq!(formula_flags, [true, false]);
+}
+
+#[cfg(feature = "layout-detection")]
+fn formula_region_document(split_at_formula_regions: bool) -> crate::types::internal::InternalDocument {
+    let mut equation = seg_heuristic("Mq + vCq = f, (8)", 11.0, 686.0);
+    equation.x = 60.0;
+    equation.width = 150.0;
+    let page = vec![
+        seg_heuristic("The equations of motion are:", 11.0, 700.0),
+        equation,
+        seg_heuristic("where q is the state vector.", 11.0, 672.0),
+    ];
+    let text_region = LayoutHint {
+        class_name: LayoutHintClass::Text,
+        confidence: 0.99,
+        left: 0.0,
+        bottom: 660.0,
+        right: 612.0,
+        top: 720.0,
+    };
+    let hints = vec![vec![
+        text_region,
+        LayoutHint {
+            class_name: LayoutHintClass::Formula,
+            confidence: 0.9,
+            left: 50.0,
+            bottom: 682.0,
+            right: 260.0,
+            top: 700.0,
+        },
+    ]];
+    let mut config = issue_3650_config(false, false);
+    config.layout_hints = Some(&hints);
+    config.split_at_formula_regions = split_at_formula_regions;
+    build_document_structure(vec![page], config, NO_TABLE_MODELS).unwrap()
+}
+
+/// The split runs in the native pipeline only when a formula model will read the
+/// regions; without one the equation stays in its paragraph, as before.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn native_pipeline_splits_at_formula_regions_only_when_asked() {
+    use crate::types::internal::ElementKind;
+
+    let formula_texts = |document: &crate::types::internal::InternalDocument| -> Vec<String> {
+        document
+            .elements
+            .iter()
+            .filter(|element| element.kind == ElementKind::Formula)
+            .map(|element| element.text.clone())
+            .collect()
+    };
+    let split = formula_region_document(true);
+    assert_eq!(formula_texts(&split), ["Mq + vCq = f, (8)"]);
+    let prose_holds_equation = split
+        .elements
+        .iter()
+        .any(|element| element.kind != ElementKind::Formula && element.text.contains("Mq"));
+    assert!(!prose_holds_equation, "got {:?}", split.elements);
+    let kept = formula_region_document(false);
+    assert!(formula_texts(&kept).is_empty(), "got {:?}", kept.elements);
+    assert!(kept.elements.iter().any(|element| element.text.contains("are: Mq")));
 }

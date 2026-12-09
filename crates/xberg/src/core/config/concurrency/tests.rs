@@ -886,3 +886,38 @@ fn test_serde_empty() {
     let config: ConcurrencyConfig = serde_json::from_str(json).unwrap();
     assert!(config.max_threads.is_none());
 }
+
+#[test]
+fn worker_processes_env_accepts_only_positive_integers() {
+    assert_eq!(parse_worker_processes(None), 1);
+    assert_eq!(parse_worker_processes(Some("4")), 4);
+    assert_eq!(parse_worker_processes(Some(" 3 ")), 3);
+    assert_eq!(parse_worker_processes(Some("0")), 1);
+    assert_eq!(parse_worker_processes(Some("-2")), 1);
+    assert_eq!(parse_worker_processes(Some("many")), 1);
+    assert_eq!(parse_worker_processes(Some("")), 1);
+}
+
+#[test]
+fn automatic_budget_is_divided_among_worker_processes() {
+    assert_eq!(divide_automatic_budget(None, 4, 4), 1);
+    assert_eq!(divide_automatic_budget(None, 8, 2), 4);
+    assert_eq!(divide_automatic_budget(None, 7, 2), 3);
+    assert_eq!(divide_automatic_budget(None, 4, 1), 4);
+}
+
+#[test]
+fn divided_budget_never_drops_below_one_thread() {
+    assert_eq!(divide_automatic_budget(None, 2, 16), 1);
+    let unset = ConcurrencyConfig::default();
+    assert_eq!(divide_automatic_budget(Some(&unset), 2, 16), 1);
+}
+
+#[test]
+fn explicit_max_threads_is_not_divided_among_worker_processes() {
+    let config = ConcurrencyConfig {
+        max_threads: Some(6),
+        max_concurrent_ocr: None,
+    };
+    assert_eq!(divide_automatic_budget(Some(&config), 6, 3), 6);
+}

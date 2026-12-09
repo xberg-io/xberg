@@ -31,7 +31,7 @@ mod dehyphenation;
 mod full_scan_table;
 
 use super::ImageOcrPolicy;
-use super::api_pool::{TesseractApiLease, TesseractApiPool};
+use super::api_pool::{RetryApiPools, RetryStage, TesseractApiLease, TesseractApiPool};
 use super::config::apply_tesseract_variables;
 use super::dictionary::WordDictionary;
 use super::model_context::{ModelContext, ReadSelection};
@@ -530,14 +530,14 @@ fn source_retry_crop(
     (right > left && bottom > top).then_some((left, top, right - left, bottom - top))
 }
 
-fn recover_blank_quantity_from_source(
-    image_bytes: &[u8],
+fn recover_blank_quantity_from_source<'a>(
+    load_source: impl FnOnce() -> Option<&'a image::RgbImage>,
     config: &TesseractConfig,
     region: &QuantityRetryRegion,
     processed_width: u32,
     processed_height: u32,
-    tessdata_path: &str,
-    security_limits: &SecurityLimits,
+    retry_engines: &RetryApiPools,
+    models: &ModelContext,
 ) -> Option<HocrWord> {
     if config.auto_rotate
         || config
@@ -549,9 +549,7 @@ fn recover_blank_quantity_from_source(
     }
     // ~keep DPI normalization is scale-only; optional deskew can shift glyphs slightly, so the
     // mapped crop is bounded to the missing cell and accepts only a high-confidence integer.
-    let source = crate::extraction::image::load_image_for_ocr(image_bytes, security_limits)
-        .ok()?
-        .into_rgb8();
+    let source = load_source()?;
     let (left, top, width, height) = source_retry_crop(
         region,
         processed_width,
@@ -559,10 +557,24 @@ fn recover_blank_quantity_from_source(
         source.width(),
         source.height(),
     )?;
-    let crop = image::imageops::crop_imm(&source, left, top, width, height).to_image();
-    let api = TesseractAPI::new().ok()?;
-    api.init_2(tessdata_path, &config.language, i32::from(config.oem))
-        .ok()?;
+    let crop = image::imageops::crop_imm(source, left, top, width, height).to_image();
+    let languages: Vec<String> = config.language.split('+').map(str::to_owned).collect();
+    let model_set = script_retry::ModelSet::snapshot(models.directory.clone(), &languages, false).ok()?;
+    retry_engines
+        .with_engine(RetryStage::Quantity, &model_set, config.oem, |api| {
+            Ok(read_source_quantity(api, config, region, &crop))
+        })
+        .ok()
+        .flatten()
+}
+
+fn read_source_quantity(
+    api: &TesseractAPI,
+    config: &TesseractConfig,
+    region: &QuantityRetryRegion,
+    crop: &image::RgbImage,
+) -> Option<HocrWord> {
+    let (width, height) = crop.dimensions();
     api.set_page_seg_mode(TessPageSegMode::PSM_SINGLE_LINE).ok()?;
     api.set_image(
         crop.as_raw(),
@@ -572,7 +584,7 @@ fn recover_blank_quantity_from_source(
         i32::try_from(width.checked_mul(3)?).ok()?,
     )
     .ok()?;
-    recognize_until_stop(&api).ok()?;
+    recognize_until_stop(api).ok()?;
     let text = api.get_utf8_text().ok()?;
     let quantity = parse_retry_quantity(&text)?;
     let confidence = f64::from(api.mean_text_conf().ok()?);
@@ -2876,6 +2888,7 @@ pub(super) fn perform_ocr(
         policy,
         ci_debug_enabled,
         security_limits: security_limits_for_ocr(config, extraction_config),
+        source_raster: std::sync::OnceLock::new(),
     };
 
     let mut image = request.prepare_page()?;
@@ -3061,6 +3074,8 @@ struct OcrRequest<'a> {
     policy: ImageOcrPolicy,
     ci_debug_enabled: bool,
     security_limits: SecurityLimits,
+    /// The decoded source page, read once for every blank-quantity retry on the page.
+    source_raster: std::sync::OnceLock<Option<image::RgbImage>>,
 }
 
 impl OcrRequest<'_> {
@@ -3695,13 +3710,21 @@ impl OcrRequest<'_> {
                 return None;
             }
             recover_blank_quantity_from_source(
-                self.image_bytes,
+                || {
+                    self.source_raster
+                        .get_or_init(|| {
+                            crate::extraction::image::load_image_for_ocr(self.image_bytes, &self.security_limits)
+                                .ok()
+                                .map(image::DynamicImage::into_rgb8)
+                        })
+                        .as_ref()
+                },
                 self.config,
                 retry_region,
                 width,
                 height,
-                &self.models.directory,
-                &self.security_limits,
+                self.api_pool.retry(),
+                self.models,
             )
         })
     }
@@ -4777,6 +4800,15 @@ mod tests {
         )
         .expect("write tessdata");
         let path = tessdata.path().to_str().expect("UTF-8 tessdata path");
+        let models = ModelContext::for_path(path.to_owned(), 6).expect("model context");
+        let pool = TesseractApiPool::new();
+        let engines = pool.retry();
+        let limits = SecurityLimits::default();
+        let decode = |bytes: &[u8]| {
+            crate::extraction::image::load_image_for_ocr(bytes, &limits)
+                .expect("decodable source")
+                .into_rgb8()
+        };
         let region = QuantityRetryRegion {
             row: 0,
             column: 0,
@@ -4790,9 +4822,10 @@ mod tests {
             word_height: 72,
         };
         let source = include_bytes!("../../../test_data/ocr/isolated_quantity_cell.png");
+        let raster = decode(source);
         let config = TesseractConfig::default();
         let recovered =
-            recover_blank_quantity_from_source(source, &config, &region, 340, 182, path, &SecurityLimits::default())
+            recover_blank_quantity_from_source(|| Some(&raster), &config, &region, 340, 182, engines, &models)
                 .expect("native crop recovers the digit");
         assert_eq!(recovered.text, "5");
         assert!(recovered.confidence >= MIN_SOURCE_QUANTITY_RETRY_CONFIDENCE);
@@ -4801,13 +4834,13 @@ mod tests {
             let unavailable = TesseractConfig { oem, ..config.clone() };
             assert!(
                 recover_blank_quantity_from_source(
-                    source,
+                    || Some(&raster),
                     &unavailable,
                     &region,
                     340,
                     182,
-                    path,
-                    &SecurityLimits::default()
+                    engines,
+                    &models,
                 )
                 .is_none(),
                 "source retry must honor unavailable engine mode {oem}"
@@ -4816,17 +4849,9 @@ mod tests {
         for oem in [1, 3] {
             let supported = TesseractConfig { oem, ..config.clone() };
             assert_eq!(
-                recover_blank_quantity_from_source(
-                    source,
-                    &supported,
-                    &region,
-                    340,
-                    182,
-                    path,
-                    &SecurityLimits::default()
-                )
-                .expect("supported source retry mode")
-                .text,
+                recover_blank_quantity_from_source(|| Some(&raster), &supported, &region, 340, 182, engines, &models,)
+                    .expect("supported source retry mode")
+                    .text,
                 "5"
             );
         }
@@ -4837,32 +4862,16 @@ mod tests {
             ..Default::default()
         });
         assert!(
-            recover_blank_quantity_from_source(
-                source,
-                &rotated_config,
-                &region,
-                340,
-                182,
-                path,
-                &SecurityLimits::default(),
-            )
-            .is_none(),
+            recover_blank_quantity_from_source(|| Some(&raster), &rotated_config, &region, 340, 182, engines, &models,)
+                .is_none(),
             "source coordinates must not be reused after auto-rotation"
         );
 
         let mut strict_config = config.clone();
         strict_config.table_min_confidence = recovered.confidence + 1.0;
         assert!(
-            recover_blank_quantity_from_source(
-                source,
-                &strict_config,
-                &region,
-                340,
-                182,
-                path,
-                &SecurityLimits::default(),
-            )
-            .is_none(),
+            recover_blank_quantity_from_source(|| Some(&raster), &strict_config, &region, 340, 182, engines, &models,)
+                .is_none(),
             "a digit below the configured confidence threshold must stay blank"
         );
 
@@ -4871,17 +4880,10 @@ mod tests {
         image::DynamicImage::ImageRgb8(blank)
             .write_to(&mut blank_png, image::ImageFormat::Png)
             .expect("encode blank PNG");
+        let blank_raster = decode(blank_png.get_ref());
         assert!(
-            recover_blank_quantity_from_source(
-                blank_png.get_ref(),
-                &config,
-                &region,
-                340,
-                182,
-                path,
-                &SecurityLimits::default(),
-            )
-            .is_none(),
+            recover_blank_quantity_from_source(|| Some(&blank_raster), &config, &region, 340, 182, engines, &models,)
+                .is_none(),
             "a blank quantity must remain blank"
         );
     }

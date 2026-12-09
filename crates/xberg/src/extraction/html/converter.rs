@@ -153,6 +153,38 @@ pub(crate) fn convert_html_to_markdown_with_metadata(
     Ok((content, metadata, warnings))
 }
 
+/// Convert HTML to Markdown text alone, without the document structure or inline images.
+///
+/// Pinned to Tier-2, where `convert_html_to_markdown_with_tables` always converts since
+/// html-to-markdown builds the document structure on Tier-2 only, so both produce the same text.
+#[cfg(feature = "office")]
+pub(crate) fn convert_html_to_markdown_text(
+    html: &str,
+    options: Option<ConversionOptions>,
+) -> Result<(String, Vec<ConversionWarning>)> {
+    check_wasm_size_limit(html)?;
+
+    let mut opts = resolve_conversion_options(options, XbergOutputFormat::Markdown);
+    opts.include_document_structure = false;
+    opts.extract_images = false;
+    opts.tier_strategy = html_to_markdown_rs::TierStrategy::Tier2;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    if html_requires_large_stack(html.len()) {
+        let html_owned = html.to_string();
+        return run_on_dedicated_stack(move || markdown_pass(&html_owned, opts));
+    }
+
+    markdown_pass(html, opts)
+}
+
+#[cfg(feature = "office")]
+fn markdown_pass(html: &str, options: ConversionOptions) -> Result<(String, Vec<ConversionWarning>)> {
+    let result =
+        convert_html(html, Some(options)).map_err(|e| XbergError::parsing(format!("HTML conversion failed: {}", e)))?;
+    Ok((result.content.unwrap_or_default(), result.warnings))
+}
+
 /// Convert HTML to markdown/djot/plain with metadata, structured tables, and document structure.
 ///
 /// Performs a single unified `convert()` call with `include_document_structure: true`,
@@ -353,6 +385,28 @@ mod tests {
             let options = resolve_conversion_options(Some(supplied), XbergOutputFormat::Markdown);
             assert_eq!(options.sup_symbol, sup_symbol);
             assert_eq!(options.sub_symbol, sub_symbol);
+        }
+    }
+
+    #[cfg(feature = "office")]
+    #[test]
+    fn test_markdown_text_matches_the_structured_conversion() {
+        let html = concat!(
+            "<h1>Title</h1><p>Some <em>emphasis</em>, <strong>strong</strong> and ",
+            "<a href=\"https://example.com/a\">a link</a>.</p><h2>List</h2>",
+            "<ul><li>One</li><li>Two <code>x</code></li></ul>",
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
+        );
+        let tier_one_eligible = ConversionOptions {
+            extract_metadata: false,
+            ..Default::default()
+        };
+        for options in [None, Some(tier_one_eligible)] {
+            let (text, _) = convert_html_to_markdown_text(html, options.clone()).expect("text conversion");
+            let (structured, ..) =
+                convert_html_to_markdown_with_tables(html, options, Some(XbergOutputFormat::Markdown))
+                    .expect("structured conversion");
+            assert_eq!(text, structured);
         }
     }
 

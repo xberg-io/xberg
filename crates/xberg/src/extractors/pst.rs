@@ -52,37 +52,59 @@ impl SyncExtractor for PstExtractor {
     fn extract_sync(&self, content: &[u8], mime_type: &str, _config: &ExtractionConfig) -> Result<InternalDocument> {
         let (messages, processing_warnings) = crate::extraction::pst::extract_pst_messages(content)?;
 
-        let mut doc = InternalDocument::new("pst");
-        doc.mime_type = mime_type.to_string();
-
-        push_messages_as_elements(&mut doc, &messages);
-
-        let (subject, created_at) = if let Some(first) = messages.first() {
-            (first.subject.clone(), first.date.clone())
-        } else {
-            (None, None)
-        };
-
-        let pst_metadata = PstMetadata {
-            message_count: messages.len(),
-        };
-
-        doc.metadata = Metadata {
-            format: Some(FormatMetadata::Pst(pst_metadata)),
-            subject,
-            created_at,
-            ..Default::default()
-        };
-
-        doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed("message_count"),
-            serde_json::json!(messages.len()),
-        );
-
-        merge_pst_warnings(&mut doc, processing_warnings);
-
-        Ok(doc)
+        Ok(build_pst_document(&messages, processing_warnings, mime_type))
     }
+}
+
+/// Build the document from parsed messages and their parse warnings.
+fn build_pst_document(
+    messages: &[crate::types::EmailExtractionResult],
+    processing_warnings: Vec<crate::types::ProcessingWarning>,
+    mime_type: &str,
+) -> InternalDocument {
+    let mut doc = InternalDocument::new("pst");
+    doc.mime_type = mime_type.to_string();
+
+    push_messages_as_elements(&mut doc, messages);
+
+    let (subject, created_at) = if let Some(first) = messages.first() {
+        (first.subject.clone(), first.date.clone())
+    } else {
+        (None, None)
+    };
+
+    doc.metadata = Metadata {
+        format: Some(FormatMetadata::Pst(PstMetadata {
+            message_count: messages.len(),
+        })),
+        subject,
+        created_at,
+        ..Default::default()
+    };
+
+    doc.metadata.additional.insert(
+        std::borrow::Cow::Borrowed("message_count"),
+        serde_json::json!(messages.len()),
+    );
+
+    merge_pst_warnings(&mut doc, processing_warnings);
+
+    doc
+}
+
+/// Extract child documents from the messages' attachments into `doc`.
+async fn attach_children(
+    doc: &mut InternalDocument,
+    messages: &[crate::types::EmailExtractionResult],
+    config: &ExtractionConfig,
+) {
+    let all_attachments: Vec<_> = messages.iter().flat_map(|m| m.attachments.iter()).cloned().collect();
+    let (children, attachment_warnings) =
+        crate::extractors::email::extract_attachment_children(&all_attachments, config).await;
+    if !children.is_empty() {
+        doc.children = Some(children);
+    }
+    merge_pst_warnings(doc, attachment_warnings);
 }
 
 /// Merge PST parse/traversal warnings into a document's `processing_warnings`.
@@ -137,23 +159,11 @@ impl InternalDocumentExtractor for PstExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let mut doc = self.extract_sync(content, mime_type, config)?;
+        let (messages, processing_warnings) = crate::extraction::pst::extract_pst_messages(content)?;
+        let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
 
-        // Note: `extract_sync` above already parses `content` once and merges its
-        // parse warnings into `doc.processing_warnings` (see #151). The second parse
-        // here exists only to obtain attachments for child-document extraction, so
-        // its own parse warnings are intentionally not re-merged (they would be
-        // exact duplicates of what `extract_sync` already recorded).
-        if config.max_archive_depth > 0
-            && let Ok((messages, _parse_warnings)) = crate::extraction::pst::extract_pst_messages(content)
-        {
-            let all_attachments: Vec<_> = messages.iter().flat_map(|m| m.attachments.iter()).cloned().collect();
-            let (children, attachment_warnings) =
-                crate::extractors::email::extract_attachment_children(&all_attachments, config).await;
-            if !children.is_empty() {
-                doc.children = Some(children);
-            }
-            merge_pst_warnings(&mut doc, attachment_warnings);
+        if config.max_archive_depth > 0 {
+            attach_children(&mut doc, &messages, config).await;
         }
 
         Ok(doc)
@@ -169,43 +179,10 @@ impl InternalDocumentExtractor for PstExtractor {
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let (messages, processing_warnings) = crate::extraction::pst::extract_pst_from_path(path)?;
 
-        let mut doc = InternalDocument::new("pst");
-        doc.mime_type = mime_type.to_string();
-
-        push_messages_as_elements(&mut doc, &messages);
-
-        let (subject, created_at) = if let Some(first) = messages.first() {
-            (first.subject.clone(), first.date.clone())
-        } else {
-            (None, None)
-        };
-
-        let pst_metadata = PstMetadata {
-            message_count: messages.len(),
-        };
-
-        doc.metadata = crate::types::Metadata {
-            format: Some(FormatMetadata::Pst(pst_metadata)),
-            subject,
-            created_at,
-            ..Default::default()
-        };
-
-        doc.metadata.additional.insert(
-            std::borrow::Cow::Borrowed("message_count"),
-            serde_json::json!(messages.len()),
-        );
-
-        merge_pst_warnings(&mut doc, processing_warnings);
+        let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
 
         if config.max_archive_depth > 0 {
-            let all_attachments: Vec<_> = messages.iter().flat_map(|m| m.attachments.iter()).cloned().collect();
-            let (children, attachment_warnings) =
-                crate::extractors::email::extract_attachment_children(&all_attachments, config).await;
-            if !children.is_empty() {
-                doc.children = Some(children);
-            }
-            merge_pst_warnings(&mut doc, attachment_warnings);
+            attach_children(&mut doc, &messages, config).await;
         }
 
         Ok(doc)
@@ -246,6 +223,30 @@ mod tests {
         let extractor = PstExtractor::new();
         let result = extractor.extract_sync(b"not a pst file", "application/vnd.ms-outlook-pst", &config);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_build_pst_document_records_count_subject_and_warnings() {
+        let mut first = sample_message(Some("Inbox"), "hello");
+        first.subject = Some("Subject".to_string());
+        let second = sample_message(Some("Inbox"), "world");
+        let warning = crate::types::ProcessingWarning {
+            source: std::borrow::Cow::Borrowed("pst"),
+            message: std::borrow::Cow::Borrowed("skipped folder"),
+        };
+
+        let doc = build_pst_document(&[first, second], vec![warning], "application/vnd.ms-outlook-pst");
+
+        assert_eq!(doc.metadata.subject.as_deref(), Some("Subject"));
+        assert_eq!(
+            doc.metadata.additional.get("message_count"),
+            Some(&serde_json::json!(2))
+        );
+        assert!(matches!(
+            doc.metadata.format,
+            Some(FormatMetadata::Pst(PstMetadata { message_count: 2 }))
+        ));
+        assert_eq!(doc.processing_warnings.len(), 1);
     }
 
     fn sample_message(folder_path: Option<&str>, content: &str) -> crate::types::EmailExtractionResult {
