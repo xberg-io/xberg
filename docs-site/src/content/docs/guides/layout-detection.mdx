@@ -166,6 +166,9 @@ let config = ExtractionConfig {
 <TabItem label="TOML">
 
 ```toml title="xberg.toml"
+output_format = "markdown"
+use_layout_for_markdown = true
+
 [layout]
 apply_heuristics = true
 # table_model = "tatr"
@@ -217,13 +220,16 @@ not change the other's default.
 `LayoutDetectionConfig.strategy` controls which pages the layout model runs on:
 
 - `always` (default): every page is rendered and inferred, the historical behavior.
-- `auto`: a cheap per-page pre-screen runs first, and the model only processes pages where plain text extraction visibly falls short: numbered or displayed equations, aligned numeric columns, heavy ruling, damaged text (unmapped or private-use glyphs, stacked bracket pieces, detached accents, empty brackets), scanned pages, pages of outlined text, pages whose images and drawn shapes cover at least 15% of the page, and pages whose signals could not be gathered.
+- `auto`: a cheap per-page pre-screen runs first, and the model only processes pages where plain text extraction visibly falls short: numbered or displayed equations, aligned numeric columns, heavy ruling, damaged text (unmapped or private-use glyphs, stacked bracket pieces, detached accents, empty brackets), scanned pages, pages of outlined text, pages where the bounding boxes of images and drawn shapes add up to at least 15% of the visible page, and pages whose signals could not be gathered.
 
-The pre-screen reads what the PDF already carries (the text layer, image and path bounding boxes) without decoding any pixels, so it costs a small fraction of one model pass. A skipped page is processed exactly like a page where the model ran and found no regions.
+The pre-screen reads what the PDF already carries (the text layer, image and path bounding boxes) without decoding any pixels, so it costs a small fraction of one model pass. The graphics measure is an approximation: it sums bounding boxes, so overlapping shapes count more than once, and it leaves out straight lines and any shape covering 90% or more of the page, such as a page background. A skipped page is processed exactly like a page where the model ran and found no regions.
 
 Set `auto_graphics_pages = false` to skip graphics-heavy pages as well unless their text needs layout. Fewer pages reach the model, at some cost on pages where shaded panels or figures sit beside multi-column text. Other strategies and explicit page lists ignore it.
 
 ```toml title="xberg.toml"
+output_format = "markdown"
+use_layout_for_markdown = true
+
 [layout]
 strategy = "auto"
 auto_graphics_pages = false
@@ -252,6 +258,9 @@ PP-DocLayout-V3 is experimental and its quality relative to RT-DETR has not been
 - A one-time download of about 131 MB on first use (`xberg doctor` reports the cached artifact under `layout.pp-doclayout-v3`). To fetch it ahead of time, run `xberg cache warm --layout-model pp_doc_layout_v3` (`--all-table-models` also includes it).
 
 ```toml title="xberg.toml"
+output_format = "markdown"
+use_layout_for_markdown = true
+
 [layout]
 model = "pp_doc_layout_v3"
 ```

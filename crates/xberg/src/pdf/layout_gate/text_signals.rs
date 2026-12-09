@@ -4,6 +4,7 @@
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::document::ReadingOrder;
 use xberg_native_pdf::elements::PathContent;
+use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
 
 use super::damage::{TextDamage, is_mathpi_glyph, is_space, text_damage};
@@ -142,7 +143,7 @@ pub(super) fn is_private_use_mark(c: char, font: FontClass) -> bool {
 pub(super) struct TextGateSignals {
     /// Characters other than space.
     pub text_chars: usize,
-    /// Fractions of the page under raster images, curved or filled paths
+    /// Fractions of the visible page under raster images, curved or filled paths
     /// other than page backgrounds, and text-span boxes, each summed.
     pub image_coverage: f32,
     pub vector_coverage: f32,
@@ -239,6 +240,30 @@ impl Bx {
 
     fn area(&self) -> f32 {
         ((self.right - self.left) * (self.top - self.bottom)).abs()
+    }
+
+    fn of_rect(r: &Rect) -> Self {
+        Self {
+            left: r.x.min(r.x + r.width),
+            bottom: r.y.min(r.y + r.height),
+            right: r.x.max(r.x + r.width),
+            top: r.y.max(r.y + r.height),
+            size: 0.0,
+            turned: false,
+        }
+    }
+
+    /// The part of `self` inside `to`, empty when they do not meet.
+    fn clipped(&self, to: &Bx) -> Self {
+        let (left, bottom) = (self.left.max(to.left), self.bottom.max(to.bottom));
+        Self {
+            left,
+            bottom,
+            right: self.right.min(to.right).max(left),
+            top: self.top.min(to.top).max(bottom),
+            size: self.size,
+            turned: self.turned,
+        }
     }
 
     /// Rotated, vertical or tall text (a margin stamp, a watermark, a sidebar):
@@ -462,48 +487,69 @@ fn count_glyphs(texts: &[&str], fonts: &[FontClass], s: &mut TextGateSignals) ->
     (span_math, span_chars)
 }
 
+/// Area of `b` under the union of `images`, so a span across tiles counts
+/// whole and overlapping images count once.
+fn area_on_images(b: &Bx, images: &[Bx]) -> f32 {
+    let parts: Vec<Bx> = images
+        .iter()
+        .map(|i| i.clipped(b))
+        .filter(|part| part.area() > 0.0)
+        .collect();
+    if parts.len() < 2 {
+        return parts.first().map_or(0.0, Bx::area);
+    }
+    let mut xs: Vec<f32> = parts.iter().flat_map(|p| [p.left, p.right]).collect();
+    xs.sort_by(f32::total_cmp);
+    xs.dedup();
+    xs.windows(2)
+        .map(|x| {
+            let mut ys: Vec<(f32, f32)> = parts
+                .iter()
+                .filter(|p| p.left <= x[0] && p.right >= x[1])
+                .map(|p| (p.bottom, p.top))
+                .collect();
+            ys.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (mut covered, mut reach) = (0.0, f32::NEG_INFINITY);
+            for (bottom, top) in ys {
+                covered += (top - bottom.max(reach)).max(0.0);
+                reach = reach.max(top);
+            }
+            covered * (x[1] - x[0])
+        })
+        .sum()
+}
+
 fn share_on_images(boxes: &[Bx], images: &[Bx]) -> f32 {
     let total: f32 = boxes.iter().map(Bx::area).sum();
     if total <= 0.0 {
         return 0.0;
     }
-    let on: f32 = boxes
-        .iter()
-        .map(|b| {
-            images
-                .iter()
-                .map(|i| {
-                    (b.right.min(i.right) - b.left.max(i.left)).max(0.0)
-                        * (b.top.min(i.top) - b.bottom.max(i.bottom)).max(0.0)
-                })
-                .fold(0.0, f32::max)
-        })
-        .sum();
+    let on: f32 = boxes.iter().map(|b| area_on_images(b, images)).sum();
     (on / total).clamp(0.0, 1.0)
 }
 
-/// Area of a media box `(x0, y0, x1, y1)`, or `None` when it is empty.
-fn media_area((x0, y0, x1, y1): (f32, f32, f32, f32)) -> Option<f32> {
-    let area = ((x1 - x0) * (y1 - y0)).abs();
-    (area > f32::EPSILON).then_some(area)
+/// A page box `(x0, y0, x1, y1)`, or `None` when it is empty.
+fn page_box((x0, y0, x1, y1): (f32, f32, f32, f32)) -> Option<Bx> {
+    let page = Bx {
+        left: x0.min(x1),
+        bottom: y0.min(y1),
+        right: x0.max(x1),
+        top: y0.max(y1),
+        size: 0.0,
+        turned: false,
+    };
+    (page.area() > f32::EPSILON).then_some(page)
 }
 
-fn image_boxes(doc: &PdfDocument, page_index: usize) -> Option<Vec<Bx>> {
+/// Painted images inside `page`. An image's `/Mask` or `/SMask` comes back as a
+/// handle of its own with the image's placement; it paints nothing by itself.
+fn image_boxes(doc: &PdfDocument, page_index: usize, page: &Bx) -> Option<Vec<Bx>> {
     let handles = doc.page_image_handles(page_index).ok()?;
     Some(
         handles
             .iter()
-            .map(|handle| {
-                let r = &handle.bbox;
-                Bx {
-                    left: r.x.min(r.x + r.width),
-                    bottom: r.y.min(r.y + r.height),
-                    right: r.x.max(r.x + r.width),
-                    top: r.y.max(r.y + r.height),
-                    size: 0.0,
-                    turned: false,
-                }
-            })
+            .filter(|handle| handle.is_inline || handle.painted_object_reference().is_some())
+            .map(|handle| Bx::of_rect(&handle.bbox).clipped(page))
             .collect(),
     )
 }
@@ -516,12 +562,14 @@ fn measure_images(images: &[Bx], boxes: &[Bx], page_area: f32, s: &mut TextGateS
     s.text_on_image = share_on_images(boxes, images);
 }
 
-/// Areas of the curved or filled paths, leaving out page backgrounds and frames.
-fn drawn_areas(paths: &[PathContent], page_area: f32) -> impl Iterator<Item = f32> + '_ {
+/// Areas inside `page` of the curved or filled paths, leaving out page
+/// backgrounds and frames.
+fn drawn_areas<'a>(paths: &'a [PathContent], page: &'a Bx) -> impl Iterator<Item = f32> + 'a {
+    let page_area = page.area();
     paths
         .iter()
         .filter(|path| !path.is_straight_line())
-        .map(|path| (path.bbox.width * path.bbox.height).abs())
+        .map(|path| Bx::of_rect(&path.bbox).clipped(page).area())
         .filter(move |area| area / page_area < PAGE_BACKGROUND_MIN_COVERAGE)
 }
 
@@ -533,9 +581,9 @@ fn page_paths(doc: &PdfDocument, page_index: usize) -> Option<Vec<PathContent>> 
     .ok()
 }
 
-fn measure_paths(paths: &[PathContent], page_area: f32, s: &mut TextGateSignals) {
-    s.vector_paths = drawn_areas(paths, page_area).count();
-    s.vector_coverage = (drawn_areas(paths, page_area).sum::<f32>() / page_area).min(1.0);
+fn measure_paths(paths: &[PathContent], page: &Bx, s: &mut TextGateSignals) {
+    s.vector_paths = drawn_areas(paths, page).count();
+    s.vector_coverage = (drawn_areas(paths, page).sum::<f32>() / page.area()).min(1.0);
     if s.text_chars >= TEXT_LAYER_MIN_CHARS {
         s.horizontal_rules = count_thin_horizontal_paths(paths);
     }
@@ -568,18 +616,17 @@ fn count_text_structure(
     s: &mut TextGateSignals,
 ) {
     s.display_lines = count_display_lines(columns, boxes, counts);
-    s.equation_numbers = count_equation_numbers(texts, boxes, columns);
     s.numeric_columns = count_numeric_columns(texts, boxes);
 }
 
 /// One page's signals, or `None` when any of them cannot be gathered.
 pub(super) fn page_signals(doc: &PdfDocument, page_index: usize) -> Option<TextGateSignals> {
     let spans = text_spans(doc, page_index)?;
-    let page_area = media_area(doc.get_page_media_box(page_index).ok()?)?;
+    let page = page_box(doc.get_page_visible_box(page_index).ok()?)?;
     signals_from(
         &spans,
-        page_area,
-        || image_boxes(doc, page_index),
+        &page,
+        || image_boxes(doc, page_index, &page),
         || page_paths(doc, page_index),
     )
 }
@@ -588,7 +635,7 @@ pub(super) fn page_signals(doc: &PdfDocument, page_index: usize) -> Option<TextG
 /// when the page needs them.
 fn signals_from(
     spans: &[TextSpan],
-    page_area: f32,
+    page: &Bx,
     images: impl FnOnce() -> Option<Vec<Bx>>,
     paths: impl FnOnce() -> Option<Vec<PathContent>>,
 ) -> Option<TextGateSignals> {
@@ -609,7 +656,13 @@ fn signals_from(
         ..TextGateSignals::default()
     };
     let (math, chars) = count_glyphs(&texts, &fonts, &mut s);
-    measure_images(&images()?, &boxes, page_area, &mut s);
+    measure_images(&images()?, &boxes, page.area(), &mut s);
+    if s.text_chars < TEXT_LAYER_MIN_CHARS && s.image_coverage >= SCAN_MIN_IMAGE_COVERAGE {
+        // A scan needs no path parse. ~keep
+        return Some(s);
+    }
+    // Two short equations with their numbers can be fewer characters than a text layer. ~keep
+    s.equation_numbers = count_equation_numbers(&texts, &boxes, &columns);
     if s.text_chars >= TEXT_LAYER_MIN_CHARS {
         let scripts = script_flags(&boxes);
         let counts = SpanCounts {
@@ -618,11 +671,8 @@ fn signals_from(
             scripts: &scripts,
         };
         count_text_structure(&texts, &boxes, &columns, &counts, &mut s);
-    } else if s.image_coverage >= SCAN_MIN_IMAGE_COVERAGE {
-        // A scan needs no path parse. ~keep
-        return Some(s);
     }
-    measure_paths(&paths()?, page_area, &mut s);
+    measure_paths(&paths()?, page, &mut s);
     Some(s)
 }
 
@@ -847,34 +897,117 @@ mod tests {
         let boxes = [bx(10.0, 110.0, 700.0), bx(550.0, 650.0, 50.0)];
         assert!((share_on_images(&boxes, &[image]) - 0.75).abs() < 1e-6);
         assert_eq!(share_on_images(&boxes, &[]), 0.0);
+        // A stamp across three tiles lies wholly on them, and an image drawn
+        // twice counts once.
+        let tiles: Vec<Bx> = (0..3)
+            .map(|t| sized(200.0 * t as f32, 200.0 * (t + 1) as f32, 0.0, 800.0, 0.0))
+            .collect();
+        let stamp = [bx(50.0, 550.0, 700.0)];
+        assert!((share_on_images(&stamp, &tiles) - 1.0).abs() < 1e-6);
+        let twice = [sized(0.0, 300.0, 0.0, 800.0, 0.0), sized(0.0, 300.0, 0.0, 800.0, 0.0)];
+        assert!((share_on_images(&stamp, &twice) - 0.5).abs() < 1e-6);
     }
 
-    fn filled(width: f32, height: f32) -> PathContent {
-        PathContent::from_operations(vec![PathOperation::Rectangle(0.0, 0.0, width, height)])
+    fn filled_at(x: f32, y: f32, width: f32, height: f32) -> PathContent {
+        PathContent::from_operations(vec![PathOperation::Rectangle(x, y, width, height)])
             .with_fill(Color::black())
             .with_stroke_width(0.0)
     }
 
-    #[test]
-    fn drawn_paths_leave_out_page_backgrounds_and_coverage_is_clamped() {
-        let page = 600.0 * 800.0;
-        let mut s = TextGateSignals::default();
-        measure_paths(
-            &[filled(600.0, 800.0), filled(580.0, 790.0), filled(5.0, 10.0)],
-            page,
-            &mut s,
-        );
-        assert_eq!(s.vector_paths, 1);
-        assert!((s.vector_coverage - 50.0 / page).abs() < 1e-9);
-        let panels = vec![filled(500.0, 700.0); 3];
-        measure_paths(&panels, page, &mut s);
-        assert_eq!((s.vector_paths, s.vector_coverage), (3, 1.0));
+    fn filled(width: f32, height: f32) -> PathContent {
+        filled_at(0.0, 0.0, width, height)
     }
 
     #[test]
-    fn media_area_is_unavailable_for_an_empty_box() {
-        assert_eq!(media_area((0.0, 0.0, 612.0, 792.0)), Some(612.0 * 792.0));
-        assert_eq!(media_area((10.0, 10.0, 10.0, 792.0)), None);
+    fn drawn_paths_leave_out_page_backgrounds_and_coverage_is_clamped() {
+        let page = sized(0.0, 600.0, 0.0, 800.0, 0.0);
+        let mut s = TextGateSignals::default();
+        measure_paths(
+            &[filled(600.0, 800.0), filled(580.0, 790.0), filled(5.0, 10.0)],
+            &page,
+            &mut s,
+        );
+        assert_eq!(s.vector_paths, 1);
+        assert!((s.vector_coverage - 50.0 / page.area()).abs() < 1e-9);
+        let panels = vec![filled(500.0, 700.0); 3];
+        measure_paths(&panels, &page, &mut s);
+        assert_eq!((s.vector_paths, s.vector_coverage), (3, 1.0));
+        // Only the part of a shape on the page counts.
+        measure_paths(&[filled_at(590.0, 0.0, 20.0, 10.0)], &page, &mut s);
+        assert!((s.vector_coverage - 100.0 / page.area()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn page_box_is_unavailable_when_empty() {
+        assert_eq!(
+            page_box((0.0, 792.0, 612.0, 0.0)).map(|page| page.area()),
+            Some(612.0 * 792.0)
+        );
+        assert!(page_box((10.0, 10.0, 10.0, 792.0)).is_none());
+    }
+
+    /// One page of `MediaBox [0 0 1000 1000]` painting a 300 x 400 point image at (100, 100).
+    fn page_with_image(crop_box: Option<[i64; 4]>, masked: bool) -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let pixel = |space: &str| {
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => 1,
+                "Height" => 1,
+                "ColorSpace" => space,
+                "BitsPerComponent" => 8,
+            }
+        };
+        let mut image = pixel("DeviceRGB");
+        if masked {
+            image.set(
+                "SMask",
+                document.add_object(Stream::new(pixel("DeviceGray"), vec![255])),
+            );
+        }
+        let image_id = document.add_object(Stream::new(image, vec![0, 0, 0]));
+        let content_id = document.add_object(Stream::new(
+            dictionary! {},
+            b"q 300 0 0 400 100 100 cm /Im0 Do Q".to_vec(),
+        ));
+        let mut page = dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => image_id } },
+            "MediaBox" => vec![0.into(), 0.into(), 1000.into(), 1000.into()],
+        };
+        if let Some(crop_box) = crop_box {
+            page.set("CropBox", crop_box.map(Object::from).to_vec());
+        }
+        let page_id = document.add_object(page);
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 }),
+        );
+        let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog_id);
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("the page must save");
+        bytes
+    }
+
+    #[test]
+    fn image_coverage_counts_painted_images_on_the_visible_page() {
+        let coverage = |crop_box, masked| {
+            let doc = PdfDocument::from_bytes(page_with_image(crop_box, masked)).expect("the page must load");
+            page_signals(&doc, 0)
+                .expect("the page must give signals")
+                .image_coverage
+        };
+        // The soft mask is not a second image.
+        assert!((coverage(None, true) - 0.12).abs() < 1e-4);
+        // The image fills a CropBox, and lies half outside another.
+        assert!((coverage(Some([100, 100, 400, 500]), false) - 1.0).abs() < 1e-4);
+        assert!((coverage(Some([250, 100, 550, 500]), false) - 0.5).abs() < 1e-4);
     }
 
     fn span(text: &str, x: f32, y: f32) -> TextSpan {
@@ -899,8 +1032,26 @@ mod tests {
     }
 
     #[test]
+    fn equation_numbers_count_on_a_page_too_short_for_a_text_layer() {
+        let line = |text: &str, x: f32, y: f32| TextSpan {
+            bbox: xberg_native_pdf::geometry::Rect::new(x, y, 50.0, 10.0),
+            ..span(text, x, y)
+        };
+        let spans = [
+            line("x = 1", 200.0, 400.0),
+            line("(1)", 500.0, 400.0),
+            line("y = 2", 200.0, 370.0),
+            line("(2)", 500.0, 370.0),
+        ];
+        let page = sized(0.0, 612.0, 0.0, 792.0, 0.0);
+        let s = signals_from(&spans, &page, || Some(Vec::new()), || Some(Vec::new())).expect("signals");
+        assert!(s.text_chars < TEXT_LAYER_MIN_CHARS);
+        assert_eq!(s.equation_numbers, 2);
+    }
+
+    #[test]
     fn any_signal_that_cannot_be_read_makes_the_page_unavailable() {
-        let page = 612.0 * 792.0;
+        let page = &sized(0.0, 612.0, 0.0, 792.0, 0.0);
         let no_images = || None::<Vec<Bx>>;
         let no_paths = || None::<Vec<PathContent>>;
         assert!(signals_from(&prose(), page, || Some(Vec::new()), || Some(Vec::new())).is_some());
