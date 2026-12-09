@@ -457,7 +457,11 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
         let decimal_point = character == '.'
             && previous.is_some_and(|c: char| c.is_ascii_digit())
             && characters.peek().is_some_and(|(_, next)| next.is_ascii_digit());
-        if !character.is_alphanumeric() && !decimal_point {
+        // The same holds for a thousands group: the digits of `1,914` are no stand-in for a printed `1`. ~keep
+        let digit_group = character == ','
+            && previous.is_some_and(|c: char| c.is_ascii_digit())
+            && is_three_digit_group(&text.as_bytes()[index + 1..]);
+        if !character.is_alphanumeric() && !decimal_point && !digit_group {
             if start < index {
                 tokens.push(text[start..index].to_lowercase());
             }
@@ -469,6 +473,13 @@ fn table_coverage_tokens(text: &str) -> Vec<String> {
         tokens.push(text[start..].to_lowercase());
     }
     tokens
+}
+
+/// Whether `following` opens with exactly three digits: the group after a thousands separator. ~keep
+fn is_three_digit_group(following: &[u8]) -> bool {
+    following.len() >= 3
+        && following[..3].iter().all(u8::is_ascii_digit)
+        && !following.get(3).is_some_and(u8::is_ascii_digit)
 }
 
 /// Multiset of tokens everything a table actually carries -- cells when populated, otherwise
@@ -5993,6 +6004,61 @@ mod tests {
             labels.iter().any(|label| label.contains("IA32_PMC1 (R/W)")),
             "the words no row carries must stay on the page: {labels:?}"
         );
+    }
+
+    /// A comma-grouped number is one token, so the digit groups of `1,914` and `2,473` do not stand in for
+    /// the column numbers `1 2 3` that a page prints above the table. Counted as groups, one row holds two of
+    /// each digit and carries the line, which was then deleted as a copy of that row.
+    #[test]
+    fn should_keep_a_row_of_column_numbers_that_the_digit_groups_of_one_row_spell() {
+        let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
+        table.cells = vec![vec![
+            "1,914".to_string(),
+            "1,799".to_string(),
+            "2,473".to_string(),
+            "2,669".to_string(),
+            "3,343".to_string(),
+            "3,257".to_string(),
+        ]];
+        let paragraph = make_paragraph_in_box("1 2 3 1 2 3", 760.0, 40.0, 560.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert!(
+            labels.contains(&"1 2 3 1 2 3"),
+            "the column numbers were deleted: {labels:?}"
+        );
+        assert!(labels.contains(&"<table>"), "{labels:?}");
+    }
+
+    /// The control: the same grouped numbers, printed whole, are the row's text and are suppressed.
+    #[test]
+    fn should_suppress_a_paragraph_that_prints_the_grouped_numbers_of_one_row() {
+        let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
+        table.cells = vec![vec!["1,914".to_string(), "2,473".to_string(), "3,343".to_string()]];
+        let paragraph = make_paragraph_in_box("1,914 2,473 3,343", 760.0, 40.0, 560.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
+    /// A thousands group joins its number only after a digit, with exactly three digits after the comma.
+    /// Each input below is decided by one clause of that rule.
+    #[test]
+    fn should_join_a_thousands_group_only_after_a_digit_and_with_exactly_three_digits() {
+        let cases: [(&str, &[&str]); 6] = [
+            ("1,914", &["1,914"]),
+            ("1,914,000", &["1,914,000"]),
+            ("a,914", &["a", "914"]),
+            ("1,2345", &["1", "2345"]),
+            ("1,23", &["1", "23"]),
+            ("1,914,", &["1,914"]),
+        ];
+        for (text, expected) in cases {
+            assert_eq!(table_coverage_tokens(text), expected, "tokens of {text:?}");
+        }
     }
 
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {

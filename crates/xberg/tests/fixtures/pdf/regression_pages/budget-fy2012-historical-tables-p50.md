@@ -37,6 +37,8 @@ THE BUDGET FOR FISCAL YEAR 2012, HISTORICAL TABLES
 | 2015 estimate .................................................................. | 171,971 | 27,649 | 37,759 | 106,563 | 37,388 | 69,175 | .......... | 1,947 | 1,047 |
 | 2016 estimate .................................................................. | 183,626 | 30,005 | 39,437 | 114,184 | 41,023 | 73,161 | .......... | 2,016 | 1,025 |
 
+2
+
 1Deposits of earnings by the Federal Reserve System.
 
 2There are no proposals unclassified by receipts source category in the 2012 Budget.
