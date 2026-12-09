@@ -3135,6 +3135,14 @@ typedef struct XBERGVectorSubpath XBERGVectorSubpath;
  */
 typedef struct XBERGVlmFallbackPolicy XBERGVlmFallbackPolicy;
 /**
+ * Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`), tables with its task prompt
+ * and pictures with xberg's figure prompt, on pages read from their text layer, whatever
+ * `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
+ * regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
+ * native table only when it carries the native words.
+ */
+typedef struct XBERGVlmRegionConfig XBERGVlmRegionConfig;
+/**
  * Supported Whisper model sizes.
  *
  * These map to published ONNX exports on Hugging Face (onnx-community or
@@ -17659,6 +17667,26 @@ XBERGAlefHandle xberg_layout_detection_config_model(XBERGAlefHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
 /**
+ * Get the `auto_graphics_pages` field from a `LayoutDetectionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_layout_detection_config_auto_graphics_pages(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `vlm_regions` field from a `LayoutDetectionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_vlm_region_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_layout_detection_config_vlm_regions(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -29296,6 +29324,72 @@ char *xberg_vector_subpath_segments(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_vector_subpath_closed(XBERGAlefHandle handle);
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Create a `VlmRegionConfig` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_vlm_region_config_free`.
+ */
+XBERGAlefHandle xberg_vlm_region_config_from_json(const char *json);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Serialize a `VlmRegionConfig` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_vlm_region_config_to_json(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Free a `VlmRegionConfig` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_vlm_region_config_free(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `tables` field from a `VlmRegionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_vlm_region_config_tables(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `figures` field from a `VlmRegionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_vlm_region_config_figures(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `table_prompt` field from a `VlmRegionConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_vlm_region_config_table_prompt(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_vlm_region_config_default(void);
+#endif
 
 /**
  * Create a `XlsxAppProperties` from a JSON string. Returns null on failure.

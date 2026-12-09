@@ -124,6 +124,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **llm:** the LLM client pool evicts the least recently used client once 256 distinct configurations are held, instead of leaving later configurations unpooled, so the provider in-flight limit keeps applying to them. The local embedding semaphore admits the number of model sessions the thread budget supports, as the reranker does, rather than the full budget (GH#3858; pool waits that ignore cancellation are unchanged).
 
 ### Fixed
+
 - **pdf:** page text holding a bracketed address that ends in `/>`, such as `<www.example.org/data/>`, is no longer read as html, so the address and the lines between two such addresses stay in the output. Only a real self-closing tag (`<br/>`, `<img src="x" />`) marks a page as html (#4008).
 - **pipeline:** the divergence checks for the preserved element tree and the rendered output format keep a 64-bit fingerprint of the pre-processing text (and of its NFC form) instead of full copies of `content` and `formatted_content` through post-processing. The checks' decisions are unchanged. (#3880)
 - **language:** `detect_multiple` slices the text into 200-character chunks by byte offsets instead of decoding it into a `Vec<char>` and building a `String` per chunk. Detected languages are unchanged. (#3836)

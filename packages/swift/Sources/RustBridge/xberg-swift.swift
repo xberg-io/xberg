@@ -1437,6 +1437,9 @@ public func vectorStrokeFromJson<GenericIntoRustString: IntoRustString>(_ json: 
 public func vectorSubpathFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> VectorSubpath {
     try { let val = __swift_bridge__$vector_subpath_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return VectorSubpath(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func vlmRegionConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> VlmRegionConfig {
+    try { let val = __swift_bridge__$vlm_region_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return VlmRegionConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func yakeParamsFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> YakeParams {
     try { let val = __swift_bridge__$yake_params_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return YakeParams(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2957,6 +2960,9 @@ public func __alef_phantom_vec_trocr_backend_options() -> RustVec<TrocrBackendOp
 }
 public func __alef_phantom_vec_user_chunk_config() -> RustVec<UserChunkConfig> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_user_chunk_config())
+}
+public func __alef_phantom_vec_vlm_region_config() -> RustVec<VlmRegionConfig> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_vlm_region_config())
 }
 public func __alef_phantom_vec_yake_params() -> RustVec<YakeParams> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_yake_params())
@@ -16480,8 +16486,8 @@ extension LayoutDetectionConfig {
     }
 }
 extension LayoutDetectionConfig {
-    class public func new_with_fields(_ strategy: LayoutStrategy, _ confidence_threshold: Optional<Float>, _ apply_heuristics: Bool, _ table_model: TableModel, _ formula_model: Optional<FormulaModel>, _ table_overlap_preference: TableOverlapPreference, _ acceleration: Optional<AccelerationConfig>, _ enable_chart_understanding: Bool, _ model: LayoutDetectionModel) -> LayoutDetectionConfig {
-        LayoutDetectionConfig(ptr: __swift_bridge__$LayoutDetectionConfig$new_with_fields({strategy.isOwned = false; return strategy.ptr;}(), confidence_threshold.intoFfiRepr(), apply_heuristics, {table_model.isOwned = false; return table_model.ptr;}(), { if let val = formula_model { val.isOwned = false; return val.ptr } else { return nil } }(), {table_overlap_preference.isOwned = false; return table_overlap_preference.ptr;}(), { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), enable_chart_understanding, {model.isOwned = false; return model.ptr;}()))
+    class public func new_with_fields(_ strategy: LayoutStrategy, _ confidence_threshold: Optional<Float>, _ apply_heuristics: Bool, _ table_model: TableModel, _ formula_model: Optional<FormulaModel>, _ table_overlap_preference: TableOverlapPreference, _ acceleration: Optional<AccelerationConfig>, _ enable_chart_understanding: Bool, _ model: LayoutDetectionModel, _ auto_graphics_pages: Bool, _ vlm_regions: Optional<VlmRegionConfig>) -> LayoutDetectionConfig {
+        LayoutDetectionConfig(ptr: __swift_bridge__$LayoutDetectionConfig$new_with_fields({strategy.isOwned = false; return strategy.ptr;}(), confidence_threshold.intoFfiRepr(), apply_heuristics, {table_model.isOwned = false; return table_model.ptr;}(), { if let val = formula_model { val.isOwned = false; return val.ptr } else { return nil } }(), {table_overlap_preference.isOwned = false; return table_overlap_preference.ptr;}(), { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), enable_chart_understanding, {model.isOwned = false; return model.ptr;}(), auto_graphics_pages, { if let val = vlm_regions { val.isOwned = false; return val.ptr } else { return nil } }()))
     }
 }
 public class LayoutDetectionConfigRefMut: LayoutDetectionConfigRef {
@@ -16531,6 +16537,14 @@ extension LayoutDetectionConfigRef {
 
     public func model() -> RustString {
         RustString(ptr: __swift_bridge__$LayoutDetectionConfig$model(ptr))
+    }
+
+    public func autoGraphicsPages() -> Bool {
+        __swift_bridge__$LayoutDetectionConfig$auto_graphics_pages(ptr)
+    }
+
+    public func vlmRegions() -> Optional<VlmRegionConfig> {
+        { let val = __swift_bridge__$LayoutDetectionConfig$vlm_regions(ptr); if val != nil { return VlmRegionConfig(ptr: val!) } else { return nil } }()
     }
 }
 extension LayoutDetectionConfig: Vectorizable {
@@ -29745,6 +29759,99 @@ extension VectorSubpath: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_VectorSubpath$len(vecPtr)
+    }
+}
+
+
+public class VlmRegionConfig: VlmRegionConfigRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$VlmRegionConfig$_free(ptr)
+        }
+    }
+}
+extension VlmRegionConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ tables: Bool, _ figures: Bool, _ table_prompt: Optional<GenericIntoRustString>) {
+        self.init(ptr: __swift_bridge__$VlmRegionConfig$new(tables, figures, { if let rustString = optionalStringIntoRustString(table_prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }()))
+    }
+}
+public class VlmRegionConfigRefMut: VlmRegionConfigRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class VlmRegionConfigRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension VlmRegionConfigRef {
+    public func tables() -> Bool {
+        __swift_bridge__$VlmRegionConfig$tables(ptr)
+    }
+
+    public func figures() -> Bool {
+        __swift_bridge__$VlmRegionConfig$figures(ptr)
+    }
+
+    public func tablePrompt() -> Optional<RustString> {
+        { let val = __swift_bridge__$VlmRegionConfig$table_prompt(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+}
+extension VlmRegionConfig: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_VlmRegionConfig$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_VlmRegionConfig$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: VlmRegionConfig) {
+        __swift_bridge__$Vec_VlmRegionConfig$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_VlmRegionConfig$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (VlmRegionConfig(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<VlmRegionConfigRef> {
+        let pointer = __swift_bridge__$Vec_VlmRegionConfig$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return VlmRegionConfigRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<VlmRegionConfigRefMut> {
+        let pointer = __swift_bridge__$Vec_VlmRegionConfig$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return VlmRegionConfigRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<VlmRegionConfigRef> {
+        UnsafePointer<VlmRegionConfigRef>(OpaquePointer(__swift_bridge__$Vec_VlmRegionConfig$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_VlmRegionConfig$len(vecPtr)
     }
 }
 
