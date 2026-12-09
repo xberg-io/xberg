@@ -42,7 +42,7 @@ $$
 C_{z}:=W_{z}\frac{1}{0}\frac{0}{1}{}^{-1}\frac{0}{0},D_{d}:=\frac{0}{0},
 $$
 
-where $W_{z}:=\mathrm{diag}11.46\\;0.1$ , scales **z** such that the desired closed-loop performance, defined by the $\mathcal{H}&#95;{2}$ or $\mathcal{H}&#95;{\infty}$
+where $W_{z}:=\mathrm{diag}\ 11.46\\;0.1$ , scales **z** such that the desired closed-loop performance, defined by the $\mathcal{H}&#95;{2}$ or $\mathcal{H}&#95;{\infty}$
 
 **¯ d**
 

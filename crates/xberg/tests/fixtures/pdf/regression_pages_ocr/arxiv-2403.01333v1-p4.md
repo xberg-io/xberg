@@ -293,4 +293,4 @@ We apply the results to the design of a full-state feedback controller for a mod
 - 
 ¯ (angle-of-attack), q (pitch rate); with trim value $θ = 5.95$ , ¯
 
-V${}&#95;{t}=900ft/s,\alpha=5.95^{\circ},q$¯ ¯ = 7.85 deg/s. The control variables are T (thrust), $\delta_{e}$ (elevator angle), and $\delta_{lef}$ (leading ¯ ¯ flap); with trim values T $=10461.84lb,\delta_{e}=-3.82^{\circ}$, and $\delta_{lef}=12.42^{\circ}$. We assume the aircraft experiences disturbance in the angle-of-attack α, with $W_{d}=0.01.$ The open-loop system in (2) is given by the following system matrices
+V${}&#95;{t}=900ft/s,\alpha=5.95^{\circ},q$¯ ¯ = 7.85 deg/s. The control variables are T (thrust), $\delta_{e}$ (elevator angle), and $\delta_{lef}$ (leading ¯ ¯ flap); with trim values T $=10461.84\ lb,\delta_{e}=-3.82^{\circ}$, and $\delta_{lef}=12.42^{\circ}$. We assume the aircraft experiences disturbance in the angle-of-attack α, with $W_{d}=0.01.$ The open-loop system in (2) is given by the following system matrices
