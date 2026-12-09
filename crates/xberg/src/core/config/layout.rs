@@ -302,9 +302,10 @@ pub struct LayoutDetectionConfig {
     #[serde(default)]
     pub model: LayoutDetectionModel,
 
-    /// With `strategy: auto`, also run the layout model on pages whose images
-    /// and drawn shapes cover at least 15 percent of the page; `false` skips
-    /// them unless their text needs layout. Ignored by
+    /// With `strategy: auto`, also run the layout model on pages where the
+    /// bounding boxes of images and drawn shapes, page backgrounds left out,
+    /// add up to at least 15 percent of the page; `false` skips them unless
+    /// their text needs layout. Ignored by
     /// [`LayoutStrategy::Always`] and by explicit page lists. Defaults to `true`.
     #[serde(default = "default_true")]
     pub auto_graphics_pages: bool,

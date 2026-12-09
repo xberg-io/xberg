@@ -39,10 +39,14 @@ const MATHPI_PAIR_SPAN: usize = 16;
 
 /// The MathPi stand-ins read by their shape, in any font, since a MathPi font
 /// often has a name that says nothing. Eth and capital thorn stand for `(` and
-/// `)`, so an eth with a thorn shortly after it on its line is a bracketed term,
-/// and on such a line U+00BC and U+00FE are `=` and `+`. Icelandic rarely puts
-/// a thorn that close after an eth.
+/// `)`, so an eth with a thorn shortly after it on its line, closing a term, is
+/// a bracketed term, and on such a line U+00BC and U+00FE are `=` and `+`.
+/// Icelandic sets a capital thorn only at the start of a word.
 fn mathpi_in_context(text: &[(char, FontClass)]) -> Vec<bool> {
+    let closing_thorn = |j: usize| {
+        let before = text[j - 1].0;
+        text[j].0 == '\u{DE}' && (before.is_alphanumeric() || is_mathpi_glyph(before))
+    };
     let mut marked = vec![false; text.len()];
     let mut start = 0;
     while start < text.len() {
@@ -52,7 +56,7 @@ fn mathpi_in_context(text: &[(char, FontClass)]) -> Vec<bool> {
             if text[i].0 != '\u{F0}' {
                 continue;
             }
-            if let Some(j) = (i + 1..end.min(i + 1 + MATHPI_PAIR_SPAN)).find(|&j| text[j].0 == '\u{DE}') {
+            if let Some(j) = (i + 1..end.min(i + 1 + MATHPI_PAIR_SPAN)).find(|&j| closing_thorn(j)) {
                 marked[i] = true;
                 marked[j] = true;
                 paired = true;
@@ -208,6 +212,12 @@ mod tests {
         // An eth with its thorn too far after it, or before it, is text.
         assert_eq!(damage("\u{F0} is not closed by this far away \u{DE}").junk_glyphs, 0);
         assert_eq!(damage("\u{DE}\u{F3}r og \u{F0}").junk_glyphs, 0);
+        // Icelandic with a word-initial thorn shortly after an eth, and a thorn
+        // after them on the line.
+        assert_eq!(
+            damage("\u{DE}a\u{F0} er gott. \u{DE}\u{FA} \u{FE}ekkir \u{FE}a\u{F0}").junk_glyphs,
+            0
+        );
     }
 
     #[test]
