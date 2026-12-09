@@ -168,6 +168,18 @@ impl PaddleOcrVlEngine {
 
     /// Run recognition on an RGB raster already decoded and budgeted by the caller.
     pub fn process_rgb_image(&mut self, img: image::RgbImage) -> Result<CandleOcrOutput> {
+        self.process_rgb_image_with_task(img, self.task)
+    }
+
+    /// Run recognition with `task`'s prompt instead of the task the engine was built with.
+    ///
+    /// The task only selects the prompt; the weights are the same for every task, so one engine
+    /// serves all of them.
+    pub fn process_rgb_image_with_task(
+        &mut self,
+        img: image::RgbImage,
+        task: PaddleOcrVlTask,
+    ) -> Result<CandleOcrOutput> {
         let (img_width, img_height) = (img.width(), img.height());
         tracing::debug!(width = img_width, height = img_height, "PaddleOCR-VL: image dimensions");
 
@@ -194,7 +206,7 @@ impl PaddleOcrVlEngine {
             "PaddleOCR-VL: grid dimensions"
         );
 
-        let input_ids = self.build_input_tokens(num_image_tokens)?;
+        let input_ids = self.build_input_tokens(num_image_tokens, task)?;
 
         let max_length = 4096;
 
@@ -257,9 +269,9 @@ impl PaddleOcrVlEngine {
     }
 
     /// Build input token tensor for the given task and number of image tokens.
-    fn build_input_tokens(&self, num_image_tokens: usize) -> Result<Tensor> {
+    fn build_input_tokens(&self, num_image_tokens: usize, task: PaddleOcrVlTask) -> Result<Tensor> {
         let user_prefix = "User: ";
-        let task_text = self.task.prompt();
+        let task_text = task.prompt();
         let assistant_prefix = "\nAssistant: ";
 
         let user_encoding = self

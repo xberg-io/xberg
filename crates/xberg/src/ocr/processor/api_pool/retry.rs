@@ -9,6 +9,7 @@ pub(in crate::ocr::processor) enum RetryStage {
     Osd,
     Han,
     Khmer,
+    Quantity,
 }
 
 type RetryResources = Arc<ResourcePool<(ModelSet, u8), RetryEngine>>;
@@ -25,6 +26,7 @@ pub(in crate::ocr::processor) struct RetryApiPools {
     osd: RetryResources,
     han: RetryResources,
     khmer: RetryResources,
+    quantity: RetryResources,
 }
 
 impl RetryApiPools {
@@ -33,6 +35,7 @@ impl RetryApiPools {
             osd: ResourcePool::new(capacity),
             han: ResourcePool::new(capacity),
             khmer: ResourcePool::new(capacity),
+            quantity: ResourcePool::new(capacity),
         }
     }
 
@@ -58,6 +61,7 @@ impl RetryApiPools {
             RetryStage::Osd => &self.osd,
             RetryStage::Han => &self.han,
             RetryStage::Khmer => &self.khmer,
+            RetryStage::Quantity => &self.quantity,
         };
         let mut lease = RetryLease(resources.checkout((models.clone(), oem), || {
             let files = RetryModelFiles::capture(models)?;
@@ -125,7 +129,12 @@ mod tests {
             let pool = TesseractApiPool::with_capacity(1);
             let primary = pool.checkout(&models, "eng", 3).unwrap();
             for expected in ["", "A"] {
-                for stage in [RetryStage::Osd, RetryStage::Han, RetryStage::Khmer] {
+                for stage in [
+                    RetryStage::Osd,
+                    RetryStage::Han,
+                    RetryStage::Khmer,
+                    RetryStage::Quantity,
+                ] {
                     pool.retry()
                         .with_engine(stage, &retry_models, 3, |api| {
                             assert_eq!(api.get_string_variable(WHITELIST).unwrap(), expected);
