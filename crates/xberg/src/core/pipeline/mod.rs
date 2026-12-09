@@ -929,7 +929,10 @@ async fn run_pipeline_impl(
     // #286: record the text the preserved element tree stands for, so the divergence check
     // below can tell whether post-processing has since made the tree a stale second copy of
     // the document text. See `discard_diverged_internal_document`.
-    let internal_document_source_content = result.internal_document.is_some().then(|| result.content.clone());
+    let internal_document_source_content = result
+        .internal_document
+        .is_some()
+        .then(|| TextFingerprint::of(&result.content));
 
     #[cfg(feature = "html")]
     if let Some((html, _verified_plain)) = styled_html_prerender {
@@ -946,7 +949,7 @@ async fn run_pipeline_impl(
     let formatted_content_source = result
         .formatted_content
         .as_ref()
-        .map(|formatted| (result.content.clone(), formatted.clone()));
+        .map(|formatted| FormattedSource::of(&result.content, formatted));
 
     #[cfg(feature = "image-encode")]
     if let Some(ref image_cfg) = config.images {
@@ -1022,7 +1025,7 @@ async fn run_pipeline_impl(
     // sees the final plain-text `content`, and so the fallback element build reads the same
     // normalized text that `content` carries (#286).
     normalize_nfc(&mut result);
-    discard_diverged_internal_document(&mut result, internal_document_source_content.as_deref());
+    discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
     discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
     apply_element_transform(&mut result, config);
 
@@ -1236,7 +1239,10 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     result.internal_document = doc_for_elements;
 
     // #286: mirrors `run_pipeline` — see `discard_diverged_internal_document`.
-    let internal_document_source_content = result.internal_document.is_some().then(|| result.content.clone());
+    let internal_document_source_content = result
+        .internal_document
+        .is_some()
+        .then(|| TextFingerprint::of(&result.content));
 
     #[cfg(feature = "html")]
     if let Some(html) = styled_html_prerender {
@@ -1248,7 +1254,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     let formatted_content_source = result
         .formatted_content
         .as_ref()
-        .map(|formatted| (result.content.clone(), formatted.clone()));
+        .map(|formatted| FormattedSource::of(&result.content, formatted));
 
     #[cfg(feature = "image-encode")]
     if let Some(ref image_cfg) = config.images {
@@ -1263,7 +1269,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     execute_token_reduction(&mut result, config)?;
 
     normalize_nfc(&mut result);
-    discard_diverged_internal_document(&mut result, internal_document_source_content.as_deref());
+    discard_diverged_internal_document(&mut result, internal_document_source_content.as_ref());
     discard_diverged_formatted_content(&mut result, formatted_content_source.as_ref());
     apply_element_transform(&mut result, config);
 
@@ -1477,10 +1483,74 @@ fn apply_data_base64_pass(
     }
 }
 
+/// Hash of `text` that does not depend on how it is split into bytes: UTF-8 text and the
+/// `char` stream of its NFC form compare through the same function.
+fn chars_hash(chars: impl Iterator<Item = char>) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::hash::DefaultHasher::new();
+    let mut count = 0usize;
+    for character in chars {
+        hasher.write_u32(character as u32);
+        count += 1;
+    }
+    hasher.write_usize(count);
+    hasher.finish()
+}
+
+fn text_hash(text: &str) -> u64 {
+    chars_hash(text.chars())
+}
+
+/// A 64-bit fingerprint of the text a divergence check compares against, kept in place of a
+/// full copy of the document for the length of post-processing.
+struct TextFingerprint {
+    hash: u64,
+    /// Fingerprint of the text's NFC form, to tell terminal normalization from a rewrite.
+    #[cfg(feature = "quality")]
+    nfc_hash: u64,
+}
+
+impl TextFingerprint {
+    fn of(text: &str) -> Self {
+        Self {
+            hash: text_hash(text),
+            #[cfg(feature = "quality")]
+            nfc_hash: {
+                use unicode_normalization::UnicodeNormalization;
+                chars_hash(text.nfc())
+            },
+        }
+    }
+
+    fn is_content(&self, text: &str) -> bool {
+        self.hash == text_hash(text)
+    }
+
+    #[cfg(feature = "quality")]
+    fn is_nfc_of_content(&self, text: &str) -> bool {
+        self.nfc_hash == text_hash(text)
+    }
+}
+
+/// `content` and the hash of the rendering produced beside it (#331).
+struct FormattedSource {
+    content: TextFingerprint,
+    formatted_hash: u64,
+}
+
+impl FormattedSource {
+    fn of(content: &str, formatted: &str) -> Self {
+        Self {
+            content: TextFingerprint::of(content),
+            formatted_hash: text_hash(formatted),
+        }
+    }
+}
+
 /// Drop the preserved extractor `InternalDocument` once post-processing has rewritten
 /// `content`, so nothing downstream can hand out pre-post-processing text (#286).
 ///
-/// `source_content` is `result.content` as it stood when the tree was stored, or `None`
+/// `source_content` fingerprints `result.content` as it stood when the tree was stored, or `None`
 /// when no tree was stored at all.
 ///
 /// The tree is a verbatim clone of the extractor's element list, taken before the
@@ -1499,19 +1569,18 @@ fn apply_data_base64_pass(
 /// blanket impl returns `content` verbatim, per its documented `Renderer` default. The
 /// tree is kept whenever `content` is untouched, which is the overwhelmingly common case
 /// and preserves the extractor reading order the field exists to carry.
-fn discard_diverged_internal_document(result: &mut ExtractedDocument, source_content: Option<&str>) {
+fn discard_diverged_internal_document(result: &mut ExtractedDocument, source_content: Option<&TextFingerprint>) {
     let Some(source_content) = source_content else {
         return;
     };
-    if result.content == source_content {
+    if source_content.is_content(&result.content) {
         return;
     }
     #[cfg(feature = "quality")]
     {
-        use unicode_normalization::UnicodeNormalization;
         // Terminal NFC changes how `content` encodes the text, not what the tree stands for:
         // dropping the tree there rebuilt the elements from pages and lost their structure (#3924). ~keep
-        if source_content.nfc().eq(result.content.chars()) {
+        if source_content.is_nfc_of_content(&result.content) {
             return;
         }
     }
@@ -1538,26 +1607,25 @@ const OUTPUT_FORMAT_WARNING_SOURCE: &str = "output_format";
 /// rendering that did *not* move while `content` did is stale, and only that one is
 /// dropped — correctness over presentation, with the caller told the requested format was
 /// downgraded rather than being handed text no processor ever saw.
-fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Option<&(String, String)>) {
-    let Some((source_content, source_formatted)) = source else {
+fn discard_diverged_formatted_content(result: &mut ExtractedDocument, source: Option<&FormattedSource>) {
+    let Some(source) = source else {
         return;
     };
 
     // `content` never moved — the rendering still stands for it.
-    if result.content == *source_content {
+    if source.content.is_content(&result.content) {
         return;
     }
     #[cfg(feature = "quality")]
     {
-        use unicode_normalization::UnicodeNormalization;
         // Terminal NFC changes the plain-text representation without making its rendering stale.
         // Compare only plain text: markup can contain byte-sensitive identifiers. ~keep
-        if source_content.nfc().eq(result.content.chars()) {
+        if source.content.is_nfc_of_content(&result.content) {
             return;
         }
     }
     // Both moved: a processor rewrote the rendering alongside the text, so it is current.
-    if result.formatted_content.as_deref() != Some(source_formatted.as_str()) {
+    if result.formatted_content.as_deref().map(text_hash) != Some(source.formatted_hash) {
         return;
     }
 
@@ -2096,8 +2164,15 @@ fn nfc_node(node: &mut crate::types::document_structure::DocumentNode) {
             title.iter_mut().for_each(nfc_in_place);
         }
         NodeContent::DefinitionItem { term, definition } => {
-            nfc_in_place(term);
-            nfc_in_place(definition);
+            // A description with no term keeps its own element's annotations, which index the
+            // definition (`extraction::derive`); otherwise they index the term. ~keep
+            let (annotated, plain) = if term.is_empty() {
+                (definition, term)
+            } else {
+                (term, definition)
+            };
+            nfc_annotated_text(annotated, &mut node.annotations);
+            nfc_in_place(plain);
         }
         NodeContent::List { .. }
         | NodeContent::Code { .. }
@@ -2131,12 +2206,13 @@ fn nfc_annotated_text(text: &mut String, annotations: &mut [crate::types::TextAn
         .iter_mut()
         .filter(|annotation| on_boundary(annotation.start) && on_boundary(annotation.end))
         .collect();
+    let segments = NfcSegments::new(&unnormalized);
     let grown: Vec<(usize, usize)> = movable
         .iter()
         .map(|annotation| {
             (
-                nfc_stable_offset(&unnormalized, annotation.start as usize, false),
-                nfc_stable_offset(&unnormalized, annotation.end as usize, true),
+                segments.stable_offset(annotation.start as usize, false),
+                segments.stable_offset(annotation.end as usize, true),
             )
         })
         .collect();
@@ -2197,12 +2273,13 @@ fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &s
         .iter_mut()
         .filter(|e| on_boundary(e.start) && on_boundary(e.end))
         .collect();
+    let segments = NfcSegments::new(unnormalized);
     let grown: Vec<(usize, usize)> = movable
         .iter()
         .map(|e| {
             (
-                nfc_stable_offset(unnormalized, e.start as usize, false),
-                nfc_stable_offset(unnormalized, e.end as usize, true),
+                segments.stable_offset(e.start as usize, false),
+                segments.stable_offset(e.end as usize, true),
             )
         })
         .collect();
@@ -2215,27 +2292,96 @@ fn remap_entity_spans_after_nfc(result: &mut ExtractedDocument, unnormalized: &s
     }
 }
 
-/// The nearest offset to `offset` (after it when `forward`, else before it) that no NFC
-/// composition reaches across: its next character does not join the character before it.
+/// Longer than most stretches NFC rewrites as one. UAX #15 allows 30 non-starters in a row in
+/// stream-safe text, but stream-safe text can still hold a longer stretch, such as a run of Hangul
+/// vowel or final jamo or of Indic vowel signs that may join what precedes them.
 #[cfg(feature = "quality")]
-fn nfc_stable_offset(text: &str, mut offset: usize, forward: bool) -> usize {
-    use unicode_normalization::char::{canonical_combining_class, compose};
-    let joins_previous = |offset: usize| {
-        let (Some(previous), Some(next)) = (text[..offset].chars().next_back(), text[offset..].chars().next()) else {
-            return false;
-        };
-        // U+1161 to U+11FF are the Hangul vowel and final jamo, which compose with the syllable before. ~keep
-        let hangul_tail = ('\u{1161}'..='\u{11ff}').contains(&next);
-        hangul_tail || canonical_combining_class(next) != 0 || compose(previous, next).is_some()
-    };
-    while joins_previous(offset) {
-        offset = if forward {
-            offset + text[offset..].chars().next().map_or(0, char::len_utf8)
-        } else {
-            offset - text[..offset].chars().next_back().map_or(0, char::len_utf8)
-        };
+const MAX_COMPOSABLE_RUN_CHARS: usize = 64;
+
+/// The stretches of a text that NFC may rewrite as one: each starts at a character NFC never joins
+/// to the text before it (or at the text start), ends at the next such character (or the text
+/// end), and holds a character in between that NFC may join. Offsets outside them are stable.
+#[cfg(feature = "quality")]
+struct NfcSegments<'a> {
+    text: &'a str,
+    segments: Vec<std::ops::Range<usize>>,
+}
+
+#[cfg(feature = "quality")]
+impl<'a> NfcSegments<'a> {
+    /// ICU's boundary before a character: its full canonical decomposition starts with a starter,
+    /// and neither it nor that starter may combine with the character before it (NFC quick check
+    /// `Maybe`). A singleton such as U+212B or a CJK compatibility ideograph is a boundary.
+    fn boundary_before(c: char) -> bool {
+        use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
+        use unicode_normalization::{IsNormalized, is_nfc_quick};
+        let combines_backward = |c: char| is_nfc_quick(std::iter::once(c)) == IsNormalized::Maybe;
+        let mut first = None;
+        decompose_canonical(c, |d| {
+            first.get_or_insert(d);
+        });
+        let first = first.unwrap_or(c);
+        canonical_combining_class(first) == 0 && !combines_backward(c) && !combines_backward(first)
     }
-    offset
+
+    fn new(text: &'a str) -> Self {
+        let mut segments = Vec::new();
+        let (mut start, mut composable) = (0, false);
+        for (at, c) in text.char_indices() {
+            if Self::boundary_before(c) {
+                if composable {
+                    segments.push(start..at);
+                }
+                (start, composable) = (at, false);
+            } else {
+                composable = true;
+            }
+        }
+        if composable {
+            segments.push(start..text.len());
+        }
+        Self { text, segments }
+    }
+
+    /// The nearest offset to `offset` (after it when `forward`, else before it) that no NFC
+    /// composition reaches across: its next character is not a combining mark, and the NFC of the
+    /// segment on each side of it, put together, is the NFC of the whole segment, so a mark that
+    /// joins the result of an earlier composition counts as joining.
+    ///
+    /// In a segment longer than `MAX_COMPOSABLE_RUN_CHARS`, such as a long run of marks or of Hangul
+    /// vowel jamo, the offset moves to the segment's edge, so each offset costs a bounded amount.
+    fn stable_offset(&self, mut offset: usize, forward: bool) -> usize {
+        use unicode_normalization::UnicodeNormalization;
+        use unicode_normalization::char::canonical_combining_class;
+        let index = self.segments.partition_point(|segment| segment.end <= offset);
+        let Some(segment) = self.segments.get(index).filter(|segment| segment.start < offset) else {
+            return offset;
+        };
+        let (start, end) = (segment.start, segment.end);
+        let window = &self.text[start..end];
+        if window.chars().nth(MAX_COMPOSABLE_RUN_CHARS).is_some() {
+            return if forward { end } else { start };
+        }
+        let joins_previous = |offset: usize| {
+            if offset == start || offset == end {
+                return false;
+            }
+            let next = self.text[offset..].chars().next().unwrap_or_default();
+            canonical_combining_class(next) != 0
+                || !self.text[start..offset]
+                    .nfc()
+                    .chain(self.text[offset..end].nfc())
+                    .eq(window.nfc())
+        };
+        while joins_previous(offset) {
+            offset = if forward {
+                offset + self.text[offset..].chars().next().map_or(0, char::len_utf8)
+            } else {
+                offset - self.text[..offset].chars().next_back().map_or(0, char::len_utf8)
+            };
+        }
+        offset
+    }
 }
 
 /// Where each byte offset of `unnormalized` lands in its NFC form: after the NFC of the text

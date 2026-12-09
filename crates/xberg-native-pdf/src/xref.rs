@@ -945,7 +945,17 @@ fn parse_xref_stream<R: Read + Seek>(reader: &mut R, offset: u64) -> Result<Cros
             _ => return Err(Error::InvalidPdf("invalid /Filter in xref stream".to_string())),
         };
 
-        crate::decoders::decode_stream_with_params(&stream_data, &[filter_name], decode_params.as_ref())?
+        // The decoded size of an xref stream is known exactly: one row per declared entry, plus the tag
+        // byte a PNG predictor writes in front of every row. A stream of that exact size skips the ratio
+        // check, since its rows repeat and compress past 100:1; any other size keeps the check. ~keep
+        let tag_bytes = usize::from(decode_params.as_ref().is_some_and(|params| params.predictor >= 10));
+        let expected_size = declared_entries as usize * (entry_size + tag_bytes);
+        crate::decoders::decode_stream_with_params_and_expected_size(
+            &stream_data,
+            &[filter_name],
+            decode_params.as_ref(),
+            expected_size,
+        )?
     } else {
         stream_data.to_vec()
     };

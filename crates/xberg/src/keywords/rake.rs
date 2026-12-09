@@ -122,7 +122,12 @@ fn finalize_rake_keywords(
                 0.0
             };
 
-            Keyword::with_positions(keyword, normalized_score as f32, KeywordAlgorithm::Rake, source_text)
+            Keyword {
+                text: keyword,
+                score: normalized_score as f32,
+                algorithm: KeywordAlgorithm::Rake,
+                positions: None,
+            }
         })
         .collect();
 
@@ -133,6 +138,10 @@ fn finalize_rake_keywords(
     keywords.sort_by(|a, b| b.score.total_cmp(&a.score));
 
     keywords.truncate(config.max_keywords);
+
+    for keyword in &mut keywords {
+        keyword.locate_in(source_text);
+    }
 
     keywords
 }

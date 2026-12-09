@@ -32,6 +32,8 @@ mod redaction_projection;
 pub(crate) mod table_math;
 pub(crate) mod table_scripts;
 
+#[cfg(feature = "office")]
+pub(crate) use comrak_bridge::{escaped_math_text, inline_math_closes};
 pub(crate) use djot::{has_djot_plain_body, render_djot};
 pub(crate) use doctags::render_doctags;
 #[cfg(feature = "office")]

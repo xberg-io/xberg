@@ -4,7 +4,7 @@
 
 Data input may be supplied in one of two ways. If the user has a stand-alone program or hardware device which implements a RNG, the user may want to construct as many files of arbitrary length as desired. Files should contain binary sequences stored as either ASCII characters consisting of zeroes and ones, or as binary data where each byte contains eight bits worth of 0's and 1's. The NIST Statistical Test Suite can then independently examine these files.
 
-In the event that storage space is a problem, the user may want to modify the reference implementation and plug-in their implementation of the PRNG under evaluation. The bit streams will be stored directly in the ***epsilon*** data structure, which contains binary sequences.
+In the event that storage space is a problem, the user may want to modify the reference implementation and plug-in their implementation of the PRNG under evaluation. The bit streams will be stored directly in the **_epsilon_** data structure, which contains binary sequences.
 
 ## 5.4.2 Output of Empirical Results
 

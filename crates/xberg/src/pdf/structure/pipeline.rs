@@ -79,6 +79,7 @@ const SPARSE_FONT_TIER_TOLERANCE: f32 = 0.5;
 // unique document title; reserve H1 for a title and emit these sections as H2. ~keep
 const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
+mod column_edge;
 mod prose_rows;
 mod script_evidence;
 mod stray_scripts;
@@ -2016,13 +2017,242 @@ fn annotate_native_layout_classes(
     hints: &[LayoutHint],
     accepted_folio: Option<FolioBounds>,
 ) {
-    let start = usize::from(accepted_folio.is_some_and(|bounds| {
+    let start = usize::from(leads_with_accepted_folio(page, accepted_folio));
+    super::layout_classify::annotate_layout_classes(&mut page[start..], hints, 0.5, 0.2);
+}
+
+/// Whether `page[0]` is the page's accepted folio, which the layout passes leave alone.
+#[cfg(feature = "layout-detection")]
+fn leads_with_accepted_folio(page: &[PdfParagraph], accepted_folio: Option<FolioBounds>) -> bool {
+    accepted_folio.is_some_and(|bounds| {
         page.first().is_some_and(|paragraph| {
             paragraph.layout_class == Some(LayoutHintClass::PageHeader)
                 && rendering_artifact_bbox(paragraph) == Some(bounds)
         })
-    }));
-    super::layout_classify::annotate_layout_classes(&mut page[start..], hints, 0.5, 0.2);
+    })
+}
+
+/// Share of a line's box that must lie inside a formula region for the line to
+/// belong to the equation.
+#[cfg(feature = "layout-detection")]
+const FORMULA_LINE_CONTAINMENT: f32 = 0.6;
+
+/// Whether a segment has a usable position: not the all-zero placeholder, and no
+/// non-finite coordinate, which box arithmetic would carry into a region match.
+#[cfg(feature = "layout-detection")]
+fn segment_has_geometry(seg: &SegmentData) -> bool {
+    [seg.x, seg.y, seg.width, seg.height, seg.baseline_y]
+        .iter()
+        .all(|value| value.is_finite())
+        && !(seg.x == 0.0 && seg.width == 0.0 && seg.y == 0.0 && seg.height == 0.0)
+}
+
+/// A line's box in PDF points, `(left, bottom, right, top)`.
+#[cfg(feature = "layout-detection")]
+fn pdf_line_bbox(line: &PdfLine) -> Option<(f32, f32, f32, f32)> {
+    line.segments
+        .iter()
+        .filter(|seg| segment_has_geometry(seg))
+        .map(segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// Index of the formula region holding most of `bbox`, if any.
+#[cfg(feature = "layout-detection")]
+fn formula_region_of(bbox: (f32, f32, f32, f32), regions: &[(f32, f32, f32, f32)]) -> Option<usize> {
+    let area = ((bbox.2 - bbox.0) * (bbox.3 - bbox.1)).max(f32::EPSILON);
+    regions
+        .iter()
+        .map(|region| rectangle_overlap_area(bbox, *region) / area)
+        .enumerate()
+        .filter(|&(_, containment)| containment >= FORMULA_LINE_CONTAINMENT)
+        .reduce(|best, next| if next.1 > best.1 { next } else { best })
+        .map(|(index, _)| index)
+}
+
+/// Cut native paragraphs at display-formula layout regions.
+///
+/// Native paragraph assembly runs before the layout projection, so a display
+/// equation usually lands inside a body paragraph: its line joins the sentence
+/// above or below it, no element pairs with the formula region, and a formula
+/// model's LaTeX is added beside the paragraph while the equation's glyphs stay
+/// in it. Each run of lines mostly inside one `Formula` region becomes its own
+/// `is_formula` paragraph whose box pairs it with the region; the lines around it
+/// keep the parent's semantics.
+#[cfg(feature = "layout-detection")]
+fn split_display_formula_paragraphs(
+    page: &mut Vec<PdfParagraph>,
+    hints: &[LayoutHint],
+    accepted_folio: Option<FolioBounds>,
+) {
+    let regions: Vec<(f32, f32, f32, f32)> = hints
+        .iter()
+        .filter(|hint| hint.class_name == LayoutHintClass::Formula && hint.confidence >= 0.5)
+        .map(|hint| {
+            (
+                hint.left.min(hint.right),
+                hint.bottom.min(hint.top),
+                hint.left.max(hint.right),
+                hint.bottom.max(hint.top),
+            )
+        })
+        .collect();
+    if regions.is_empty() {
+        return;
+    }
+    let folio = usize::from(leads_with_accepted_folio(page, accepted_folio));
+    let mut parts: Vec<(Option<usize>, PdfParagraph)> = Vec::with_capacity(page.len());
+    for (index, paragraph) in page.drain(..).enumerate() {
+        let keep_whole = index < folio
+            || paragraph.heading_level.is_some()
+            || paragraph.is_formula
+            || paragraph.is_list_item
+            || paragraph.is_code_block
+            || paragraph.is_page_furniture
+            // OCR source spans carry text replacements that assembly keeps only while the
+            // element's text is the one they were computed against, which a part's is not.
+            || !paragraph.ocr_source_spans.is_empty();
+        if keep_whole {
+            parts.push((None, paragraph));
+        } else {
+            parts.extend(split_paragraph_at_regions(paragraph, &regions));
+        }
+    }
+    *page = fold_region_parts(parts);
+}
+
+/// One paragraph cut into runs of lines that share a formula region, each tagged
+/// with its region. A native line can run across a region and the text beside it
+/// (an equation and its "where" clause on one baseline), so lines are cut where
+/// their segments change region first.
+#[cfg(feature = "layout-detection")]
+fn split_paragraph_at_regions(
+    mut paragraph: PdfParagraph,
+    regions: &[(f32, f32, f32, f32)],
+) -> Vec<(Option<usize>, PdfParagraph)> {
+    let spills = |seg: &SegmentData| {
+        formula_region_of(segment_bbox(seg), regions).is_some_and(|region| spills_words_past(seg, regions[region]))
+    };
+    let segment_region = |seg: &SegmentData| formula_region_of(segment_bbox(seg), regions).filter(|_| !spills(seg));
+    let touches_region = paragraph
+        .lines
+        .iter()
+        .flat_map(|line| &line.segments)
+        .any(|seg| segment_region(seg).is_some());
+    if !touches_region {
+        return vec![(None, paragraph)];
+    }
+    let lines: Vec<PdfLine> = paragraph
+        .lines
+        .iter()
+        .cloned()
+        .flat_map(|line| split_line_by_region(line, &segment_region))
+        .collect();
+    let tags: Vec<Option<usize>> = lines
+        .iter()
+        .map(|line| {
+            pdf_line_bbox(line)
+                .filter(|_| !line.segments.iter().any(spills))
+                .and_then(|bbox| formula_region_of(bbox, regions))
+        })
+        .collect();
+    if tags.iter().all(Option::is_none) {
+        return vec![(None, paragraph)];
+    }
+    paragraph.lines.clear();
+    let mut runs: Vec<(Option<usize>, Vec<PdfLine>)> = Vec::new();
+    for (line, tag) in lines.into_iter().zip(tags) {
+        match runs.last_mut() {
+            Some((run_tag, run_lines)) if *run_tag == tag => run_lines.push(line),
+            _ => runs.push((tag, vec![line])),
+        }
+    }
+    runs.into_iter()
+        .map(|(tag, lines)| {
+            let mut part = paragraph.clone();
+            // Assembly rebuilds empty text from the lines.
+            part.text = String::new();
+            part.word_count = PdfParagraph::compute_word_count("", &lines);
+            part.block_bbox = lines_block_bbox(&lines);
+            part.lines = lines;
+            if tag.is_some() {
+                part.is_formula = true;
+                part.layout_class = Some(LayoutHintClass::Formula);
+            }
+            (tag, part)
+        })
+        .collect()
+}
+
+/// Whether a segment of several words reaches more than its font size past
+/// `region`'s left or right edge, so some of its words lie outside the crop a
+/// formula model reads and would be lost with the text it replaces. Segments
+/// carry no glyph positions to cut at, so such a segment stays prose.
+#[cfg(feature = "layout-detection")]
+fn spills_words_past(seg: &SegmentData, region: (f32, f32, f32, f32)) -> bool {
+    let (left, _, right, _) = segment_bbox(seg);
+    let overhang = (region.0 - left).max(right - region.2);
+    overhang > seg.font_size && seg.text.trim().contains(char::is_whitespace)
+}
+
+/// Fold every later part of a region into its first, so an equation split by an
+/// unrelated paragraph between its lines in reading order stays one element.
+#[cfg(feature = "layout-detection")]
+fn fold_region_parts(parts: Vec<(Option<usize>, PdfParagraph)>) -> Vec<PdfParagraph> {
+    let mut first_of_region: ahash::AHashMap<usize, usize> = ahash::AHashMap::new();
+    let mut merged: Vec<PdfParagraph> = Vec::with_capacity(parts.len());
+    for (tag, paragraph) in parts {
+        if let Some(region) = tag {
+            if let Some(&index) = first_of_region.get(&region) {
+                let first = &mut merged[index];
+                first.lines.extend(paragraph.lines);
+                first.word_count = PdfParagraph::compute_word_count("", &first.lines);
+                first.block_bbox = lines_block_bbox(&first.lines);
+                continue;
+            }
+            first_of_region.insert(region, merged.len());
+        }
+        merged.push(paragraph);
+    }
+    merged
+}
+
+/// Split a line into runs of segments that share a formula region; segments
+/// without geometry stay with the run before them.
+#[cfg(feature = "layout-detection")]
+fn split_line_by_region(line: PdfLine, segment_region: &impl Fn(&SegmentData) -> Option<usize>) -> Vec<PdfLine> {
+    let template = PdfLine {
+        segments: Vec::new(),
+        ..line.clone()
+    };
+    let mut runs: Vec<(Option<usize>, Vec<SegmentData>)> = Vec::new();
+    for segment in line.segments {
+        let tag = if segment_has_geometry(&segment) {
+            segment_region(&segment)
+        } else {
+            runs.last().and_then(|(tag, _)| *tag)
+        };
+        match runs.last_mut() {
+            Some((run_tag, segments)) if *run_tag == tag => segments.push(segment),
+            _ => runs.push((tag, vec![segment])),
+        }
+    }
+    runs.into_iter()
+        .map(|(_, segments)| PdfLine {
+            segments,
+            ..template.clone()
+        })
+        .collect()
+}
+
+/// Not [`paragraph_geometry_bbox`]: that folds zero-box placeholder segments in at
+/// the origin, and a formula part's box is what pairs it with its region.
+#[cfg(feature = "layout-detection")]
+fn lines_block_bbox(lines: &[PdfLine]) -> Option<(f32, f32, f32, f32)> {
+    lines
+        .iter()
+        .filter_map(pdf_line_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
 fn reorder_pages_by_layout_region(pages: &mut [Vec<PdfParagraph>]) {
@@ -2040,23 +2270,23 @@ fn paragraph_geometry_bbox(paragraph: &PdfParagraph) -> Option<(f32, f32, f32, f
     if let Some(block_bbox) = paragraph.block_bbox {
         return Some(block_bbox);
     }
-    let mut segments = paragraph.lines.iter().flat_map(|line| line.segments.iter());
-    let first = segments.next()?;
-    let mut bounds = (
-        first.x,
-        first.y.min(first.baseline_y),
-        first.x + first.width,
-        (first.y + first.height).max(first.baseline_y + first.height),
-    );
-    for segment in segments {
-        bounds.0 = bounds.0.min(segment.x);
-        bounds.1 = bounds.1.min(segment.y.min(segment.baseline_y));
-        bounds.2 = bounds.2.max(segment.x + segment.width);
-        bounds.3 = bounds
-            .3
-            .max((segment.y + segment.height).max(segment.baseline_y + segment.height));
-    }
-    Some(bounds)
+    paragraph
+        .lines
+        .iter()
+        .flat_map(|line| line.segments.iter())
+        .map(segment_bbox)
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+/// A segment's `(left, bottom, right, top)` box, its vertical extent taken from both `y` and
+/// `baseline_y`.
+fn segment_bbox(segment: &SegmentData) -> (f32, f32, f32, f32) {
+    (
+        segment.x,
+        segment.y.min(segment.baseline_y),
+        segment.x + segment.width,
+        (segment.y + segment.height).max(segment.baseline_y + segment.height),
+    )
 }
 
 #[cfg(feature = "layout-detection")]
@@ -2067,23 +2297,12 @@ fn layout_group_bounds(
     groups
         .iter()
         .map(|group| {
-            let mut group_segments = group.segment_indices.iter().filter_map(|index| segments.get(*index));
-            let first = group_segments.next()?;
-            let mut bounds = (
-                first.x,
-                first.y.min(first.baseline_y),
-                first.x + first.width,
-                (first.y + first.height).max(first.baseline_y + first.height),
-            );
-            for segment in group_segments {
-                bounds.0 = bounds.0.min(segment.x);
-                bounds.1 = bounds.1.min(segment.y.min(segment.baseline_y));
-                bounds.2 = bounds.2.max(segment.x + segment.width);
-                bounds.3 = bounds
-                    .3
-                    .max((segment.y + segment.height).max(segment.baseline_y + segment.height));
-            }
-            Some(bounds)
+            group
+                .segment_indices
+                .iter()
+                .filter_map(|index| segments.get(*index))
+                .map(segment_bbox)
+                .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
         })
         .collect()
 }
@@ -2163,8 +2382,9 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// two font sizes before it. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
-/// Fewest lines outside a loose run, in its column and continued by the next line of their
-/// paragraph and set at the size of the line whose end is the edge, that must end at that
+/// Fewest lines outside a loose run, in its column and near it as
+/// [`column_edge::wrapped_lines_in_run_column`] bounds them, continued by the next line of
+/// their paragraph and set at the size of the line whose end is the edge, that must end at that
 /// edge, at or up to two of its font sizes before it, for it to be the column edge; the edge
 /// is the widest such one. A line set at another size, a title's or one ending in a small
 /// superscript, does not confirm it. A line always ends at its own end, so one line does not
@@ -2179,7 +2399,10 @@ const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 /// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
 /// above a two-line note end around the note's first line alike. A block below a ragged
 /// paragraph whose wrapped lines end more than two font sizes apart has no edge either and
-/// breaks the same way, as it did before loose blocks were kept together. ~keep
+/// breaks the same way, as it did before loose blocks were kept together. Bounding the evidence
+/// to the run's column and its neighbourhood does not change that: the ragged paragraph is
+/// already next to the block, and its shorter line before a long word is as consistent with
+/// any edge up to that word's end as with the wider line's. ~keep
 const COLUMN_EDGE_MIN_WRAPPED_LINES: usize = 2;
 
 /// How far, as a multiple of the median line height, a line's left edge may sit from a loose
@@ -2366,13 +2589,21 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         let ran_out_of_room = |index: usize, edge: f32| {
             heading_line_ran_out_of_room(&segments[lines[index].last], &segments[lines[index + 1].first], edge)
         };
-        let continued: Vec<usize> = (0..advances.len())
+        let wrapped: Vec<usize> = (0..advances.len())
             .filter(|&index| {
                 !(run.start..=run.end).contains(&index)
                     && (left_of(&lines[index]) - run_left).abs() <= column_tolerance
                     && advances[index] <= leading + pair_height(index) * PARAGRAPH_SPACING_HEIGHT_FACTOR
             })
             .collect();
+        let continued = column_edge::wrapped_lines_in_run_column(
+            &wrapped,
+            run.start..=run.end,
+            &lines,
+            run_left,
+            |index| right_of(&lines[index]),
+            median_height,
+        );
         let size_of = |index: usize| segments[lines[index].last].font_size;
         let mut edge_lines = continued.clone();
         edge_lines.sort_by(|&a, &b| right_of(&lines[b]).total_cmp(&right_of(&lines[a])));
@@ -5239,6 +5470,11 @@ pub(crate) struct SegmentStructureConfig<'a> {
     pub acceleration: Option<&'a crate::core::config::acceleration::AccelerationConfig>,
     #[cfg(feature = "layout-detection")]
     pub session_thread_budget: usize,
+    /// Cut native paragraphs at `Formula` layout regions so each display equation
+    /// becomes its own formula paragraph (see [`split_display_formula_paragraphs`]).
+    /// Set when a formula model will recognise those regions.
+    #[cfg(feature = "layout-detection")]
+    pub split_at_formula_regions: bool,
 }
 
 #[cfg(feature = "layout-detection")]
@@ -5479,6 +5715,56 @@ fn document_page_band_frames(
         .collect()
 }
 
+/// Mark each formula element whose text the native math rebuild wrote, while its sentinels still
+/// show it: under `formula_model: vlm`, a formula the VLM does not answer keeps such TeX, where
+/// one holding a text layer's glyphs turns back into a paragraph.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn mark_native_math_formulas(doc: &mut crate::types::internal::InternalDocument) {
+    use crate::types::internal::{ElementKind, NATIVE_MATH_FORMULA_ATTRIBUTE};
+    for element in &mut doc.elements {
+        if element.kind == ElementKind::Formula
+            && crate::pdf::native::math_latex::sentinels::contains_sentinel(&element.text)
+        {
+            element
+                .attributes
+                .get_or_insert_with(Default::default)
+                .insert(NATIVE_MATH_FORMULA_ATTRIBUTE.to_string(), String::new());
+        }
+    }
+}
+
+#[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
+mod native_math_formula_tests {
+    use crate::pdf::native::math_latex::sentinels::{DISPLAY_CLOSE, DISPLAY_OPEN};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, NATIVE_MATH_FORMULA_ATTRIBUTE};
+
+    /// Only a formula whose text still carries the native math rebuild's sentinels is marked.
+    #[test]
+    fn only_a_formula_the_native_math_rebuild_wrote_is_marked() {
+        let rebuilt = format!("{DISPLAY_OPEN}x^{{2}}{DISPLAY_CLOSE}");
+        let mut doc = InternalDocument::default();
+        for (kind, text) in [
+            (ElementKind::Formula, rebuilt.as_str()),
+            (ElementKind::Formula, "x 2"),
+            (ElementKind::Paragraph, rebuilt.as_str()),
+        ] {
+            doc.elements.push(InternalElement::text(kind, text, 0));
+        }
+        super::mark_native_math_formulas(&mut doc);
+        let marked: Vec<bool> = doc
+            .elements
+            .iter()
+            .map(|element| {
+                element
+                    .attributes
+                    .as_ref()
+                    .is_some_and(|attributes| attributes.contains_key(NATIVE_MATH_FORMULA_ATTRIBUTE))
+            })
+            .collect();
+        assert_eq!(marked, [true, false, false]);
+    }
+}
+
 fn build_document_structure_with_native(
     mut all_page_segments: Vec<Vec<SegmentData>>,
     native_pages: Option<Vec<crate::pdf::native::hierarchy::script_evidence::NativePageSegments>>,
@@ -5522,6 +5808,8 @@ fn build_document_structure_with_native(
         acceleration,
         #[cfg(feature = "layout-detection")]
         session_thread_budget,
+        #[cfg(feature = "layout-detection")]
+        split_at_formula_regions,
     } = config;
     let page_count = all_page_segments.len();
     tracing::debug!(
@@ -6206,6 +6494,9 @@ fn build_document_structure_with_native(
         };
         assign_native_paragraph_layout(page, &projection.groups, &projection.group_bounds);
         annotate_native_layout_classes(page, &projection.classification_hints, accepted_folio);
+        if split_at_formula_regions {
+            split_display_formula_paragraphs(page, &projection.classification_hints, accepted_folio);
+        }
     }
     // Spill cleanup runs after deferred annotation so layout-only captions,
     // footnotes, and furniture retain their semantic provenance.
@@ -6327,6 +6618,8 @@ fn build_document_structure_with_native(
         &witnesses.hyphens,
         !ocr_text,
     );
+    #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+    mark_native_math_formulas(&mut doc);
     crate::pdf::native::math_latex::sentinels::strip_document(&mut doc);
     #[cfg(feature = "formula-recognition")]
     for element in &mut doc.elements {
@@ -7511,9 +7804,14 @@ struct TableCoverage {
     row_words: Vec<ahash::AHashSet<String>>,
     /// Every whitespace-separated word of every cell, normalized.
     words: ahash::AHashSet<String>,
+    /// How many times the cells print each normalized word, so the copies a page prints where the
+    /// grid holds them can be set against the cells that hold the word.
+    word_counts: ahash::AHashMap<String, usize>,
     /// Each cell's alphanumeric runs, kept apart per cell, so a piece is tested against one cell
     /// and never across the seam of two.
     cell_runs: Vec<Vec<TextRun>>,
+    /// One entry per table row: the range of `cell_runs` that holds that row's cells.
+    row_cells: Vec<std::ops::Range<usize>>,
     /// For each normalized word, the rows whose cells hold it, so a segment's words meet in one row
     /// by walking the shortest list instead of every row.
     word_rows: ahash::AHashMap<String, Vec<u32>>,
@@ -7538,20 +7836,32 @@ impl TableCoverage {
         let mut row_texts = Vec::new();
         let mut row_words = Vec::new();
         let mut words = ahash::AHashSet::new();
+        let mut word_counts: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
         let mut cell_runs = Vec::new();
+        let mut row_cells = Vec::new();
         let mut grid = Vec::new();
         for row in rows {
             grid.push(row.iter().map(|cell| ascii_runs(&alphanumeric_runs(cell))).collect());
+            let first_cell = cell_runs.len();
             cell_runs.extend(
                 row.iter()
                     .map(|cell| alphanumeric_runs(cell))
                     .filter(|runs| !runs.is_empty()),
             );
+            row_cells.push(first_cell..cell_runs.len());
             row_texts.push(
                 row.iter()
                     .map(|cell| normalize_for_table_coverage(cell))
                     .collect::<String>(),
             );
+            for word in row
+                .iter()
+                .flat_map(|cell| cell.split_whitespace())
+                .map(normalize_for_table_coverage)
+                .filter(|word| !word.is_empty())
+            {
+                *word_counts.entry(word).or_default() += 1;
+            }
             let this_row_words: ahash::AHashSet<String> = row
                 .iter()
                 .flat_map(|cell| cell.split_whitespace())
@@ -7582,7 +7892,9 @@ impl TableCoverage {
             rows: row_texts,
             row_words,
             words,
+            word_counts,
             cell_runs,
+            row_cells,
             word_rows,
             run_index,
             grid,
@@ -7750,6 +8062,39 @@ impl TableCoverage {
         })
     }
 
+    /// Whether a row that holds a word printed `beside` a short run also holds the run: as whole
+    /// words, or as whole glyph runs inside one cell of that row, as a row holds `π1` for a `π`
+    /// whose subscript is printed apart. A digit inside a number (`0` in `44,050`) or glyphs across
+    /// the seam of two cells do not place it. `None` when that cannot place the run: nothing is
+    /// printed beside it, or no row holds all of its words.
+    fn row_places(&self, words: &[String], piece: &[TextRun], beside: &ahash::AHashSet<String>) -> Option<bool> {
+        if beside.is_empty() {
+            return None;
+        }
+        let holds_words = |row: usize| words.iter().all(|word| self.row_words[row].contains(word));
+        let rows = words
+            .iter()
+            .filter_map(|word| self.word_rows.get(word))
+            .min_by_key(|rows| rows.len())?;
+        if !rows.iter().any(|&row| holds_words(row as usize)) {
+            return None;
+        }
+        let cell_spells = |row: usize| {
+            !piece.is_empty()
+                && self.cell_runs[self.row_cells[row].clone()].iter().any(|cell| {
+                    cell.windows(piece.len())
+                        .any(|window| window.iter().zip(piece).all(|(cell_run, run)| cell_run.run == run.run))
+                })
+        };
+        Some(
+            beside
+                .iter()
+                .filter_map(|word| self.word_rows.get(word))
+                .flatten()
+                .any(|&row| holds_words(row as usize) || cell_spells(row as usize)),
+        )
+    }
+
     /// Whether one row holds every word, read through the shortest list of rows that hold one.
     fn row_holds_every_word(&self, words: &[String]) -> bool {
         let mut shortest: Option<&Vec<u32>> = None;
@@ -7911,12 +8256,90 @@ fn filter_segments_by_table_bboxes(segments: Vec<SegmentData>, tables: &[TableCo
     }
     let split_numbers = carried_split_numbers(&segments, tables);
     let split_words = carried_split_words(&segments, tables);
+    let carried = carried_where_printed(&segments, tables);
     segments
         .into_iter()
         .enumerate()
-        .filter(|(index, seg)| !split_numbers[*index] && !split_words[*index] && !segment_is_carried(seg, tables))
+        .filter(|(index, _)| !split_numbers[*index] && !split_words[*index] && !carried[*index])
         .map(|(_, seg)| seg)
         .collect()
+}
+
+/// [`segment_is_carried`] for each segment, with a short run that is whole cell words placed
+/// where it is printed. Those words can occur in any cell, so a copy is placed when a row that
+/// holds them also holds a word printed beside it on its line. A copy no such row places is
+/// carried only while the copies placed in their rows leave a cell holding its words unused: a
+/// column head `0` above a grid whose body cells hold `0`, printed beside heads `1 2 3` that no
+/// row holds, is kept once every body `0` has its cell (#3983). A run with nothing beside it, or
+/// whose words no single row holds, is judged as before and takes no cell. ~keep
+fn carried_where_printed(segments: &[SegmentData], tables: &[TableCoverage]) -> Vec<bool> {
+    const SAME_LINE_EM: f32 = 0.3;
+    let mut by_baseline: Vec<usize> = (0..segments.len()).collect();
+    by_baseline.sort_by(|&a, &b| segments[a].baseline_y.total_cmp(&segments[b].baseline_y));
+    let reach = segments.iter().map(|seg| seg.font_size).fold(1.0_f32, f32::max) * SAME_LINE_EM;
+    let beside = |index: usize, table: &TableCoverage, own: &[String]| -> ahash::AHashSet<String> {
+        let seg = &segments[index];
+        let start = by_baseline.partition_point(|&other| segments[other].baseline_y < seg.baseline_y - reach);
+        by_baseline[start..]
+            .iter()
+            .take_while(|&&other| segments[other].baseline_y <= seg.baseline_y + reach)
+            .filter(|&&other| other != index)
+            .map(|&other| &segments[other])
+            .filter(|other| {
+                other.is_unrotated()
+                    && (other.baseline_y - seg.baseline_y).abs()
+                        <= other.font_size.max(seg.font_size).max(1.0) * SAME_LINE_EM
+                    && covers(other, table)
+            })
+            .flat_map(|other| other.text.split_whitespace())
+            .map(normalize_for_table_coverage)
+            .filter(|word| !word.is_empty() && !own.contains(word))
+            .collect()
+    };
+    let mut carried = vec![false; segments.len()];
+    for table in tables {
+        let mut unplaced: Vec<(usize, Vec<String>)> = Vec::new();
+        let mut taken: ahash::AHashMap<String, usize> = ahash::AHashMap::new();
+        for (index, seg) in segments.iter().enumerate() {
+            if carried[index] || !covers_and_carries(seg, table) {
+                continue;
+            }
+            let text = seg.text.trim();
+            let words: Vec<String> = text
+                .split_whitespace()
+                .map(normalize_for_table_coverage)
+                .filter(|word| !word.is_empty())
+                .collect();
+            let placeable = seg.is_unrotated()
+                && normalize_for_table_coverage(text).chars().count() < MIN_CROSS_CELL_RUN_GLYPHS
+                && !crate::pdf::native::math_latex::sentinels::contains_sentinel(text)
+                && !words.is_empty()
+                && words.iter().all(|word| table.words.contains(word));
+            let placed = if placeable {
+                table.row_places(&words, &alphanumeric_runs(text), &beside(index, table, &words))
+            } else {
+                None
+            };
+            if placed == Some(false) {
+                unplaced.push((index, words));
+                continue;
+            }
+            // Only a copy printed in its row is known to be a cell's print; a lone one may be
+            // a stray, which must not use up the cell a misplaced copy of the body stands for.
+            if placed == Some(true) {
+                for word in &words {
+                    *taken.entry(word.clone()).or_default() += 1;
+                }
+            }
+            carried[index] = true;
+        }
+        for (index, words) in unplaced {
+            carried[index] = words
+                .iter()
+                .all(|word| taken.get(word).copied().unwrap_or(0) < table.word_counts.get(word).copied().unwrap_or(0));
+        }
+    }
+    carried
 }
 
 /// Segments that print one word in two runs because a kerning pair split it: `Body T` +
@@ -7934,20 +8357,21 @@ fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Ve
         let [left, right] = [&segments[start], &segments[start + 1]];
         let font_size = left.font_size.max(right.font_size).max(1.0);
         let gap = right.x - (left.x + left.width);
+        let accent_over_left = accent_drawn_back_over(left, right);
         let splits_a_word = left.text.ends_with(char::is_alphabetic)
             && right.text.starts_with(char::is_alphabetic)
             && !right.text.trim().contains(char::is_whitespace);
-        if !splits_a_word
+        if !(splits_a_word || accent_over_left.is_some())
             || !left.is_unrotated()
             || !right.is_unrotated()
             || (left.baseline_y - right.baseline_y).abs() > font_size * MAX_TOUCH_GAP_EM
-            || gap < -font_size * MAX_KERN_OVERLAP_EM
+            || (accent_over_left.is_none() && gap < -font_size * MAX_KERN_OVERLAP_EM)
             || gap > font_size * MAX_TOUCH_GAP_EM
         {
             continue;
         }
         let joined = SegmentData {
-            text: format!("{}{}", left.text, right.text),
+            text: accent_over_left.unwrap_or_else(|| format!("{}{}", left.text, right.text)),
             width: right.x + right.width - left.x,
             ..left.clone()
         };
@@ -7956,6 +8380,20 @@ fn carried_split_words(segments: &[SegmentData], tables: &[TableCoverage]) -> Ve
         }
     }
     carried
+}
+
+/// The text of `left` and `right` read as one, when `right` opens with a spacing accent drawn
+/// back inside `left` and `left` ends in a letter: span extraction composes the accent into that
+/// letter, so a cell holds `Fröhlich` where the body holds `Fro` and `¨hlich` (#3979). ~keep
+fn accent_drawn_back_over(left: &SegmentData, right: &SegmentData) -> Option<String> {
+    let mut glyphs = right.text.chars();
+    let accent = glyphs.next()?;
+    let starts_inside_left = right.x >= left.x && right.x < left.x + left.width;
+    if !starts_inside_left || !glyphs.next().is_some_and(char::is_alphabetic) {
+        return None;
+    }
+    let composed = xberg_native_pdf::text::compose_onto_last_letter(&left.text, accent)?;
+    Some(composed + &right.text[accent.len_utf8()..])
 }
 
 /// Segments that print one number in three font runs, `8` `.` `63%`: TeX sets a math-mode
@@ -8042,10 +8480,15 @@ fn covers_and_carries(seg: &SegmentData, table: &TableCoverage) -> bool {
     })
 }
 
+/// Whether a table's box covers at least half of a segment that prints text.
+fn covers(seg: &SegmentData, table: &TableCoverage) -> bool {
+    !seg.text.trim().is_empty() && covered_fraction(seg, &table.bbox) >= 0.5
+}
+
 /// [`covers_and_carries`], with `row_holds` answering [`TableCoverage::carries_with`].
 fn covers_and_carries_with(seg: &SegmentData, table: &TableCoverage, row_holds: impl FnOnce(&str) -> bool) -> bool {
     let seg_text = seg.text.trim();
-    if seg_text.is_empty() || covered_fraction(seg, &table.bbox) < 0.5 {
+    if !covers(seg, table) {
         return false;
     }
     #[cfg(test)]

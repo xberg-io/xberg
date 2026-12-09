@@ -20,6 +20,10 @@ use std::sync::Arc;
 /// Expanded `cfirst clast` entries a single font's /W or /W2 may spend. ~keep
 const MAX_CID_RANGE_INSERTS: usize = 1_000_000;
 
+/// The advance of every spacing accent in the Helvetica and Times standard-14 faces, in
+/// thousandths of an em (Adobe Core-14 AFMs).
+const SPACING_ACCENT_WIDTH: f32 = 333.0;
+
 // Entries this thread expanded from /W and /W2 `cfirst clast` ranges, so a test can bound the expansion without
 // timing it. ~keep
 #[cfg(test)]
@@ -182,7 +186,7 @@ pub struct FontInfo {
     /// Index by byte value (0-255). '\0' means "use full char_to_unicode fallback".
     /// Built lazily on first text decode. Avoids per-byte HashMap lookups.
     pub byte_to_char_table: std::sync::OnceLock<[char; 256]>,
-    /// Per-font memo of `char_to_unicode`. Type0/CID fonts have no
+    /// Per-font memo of `char_to_unicode`, holding at most [`MAX_UNICODE_MEMO_ENTRIES`] codes. Type0/CID fonts have no
     /// `byte_to_char_table`, so without this each glyph re-runs the decode
     /// cascade. `Arc<RwLock<…>>` keeps `FontInfo: Clone` (clones share the memo) and lets
     /// threads decoding through one shared font read it together.
@@ -3490,7 +3494,34 @@ impl FontInfo {
         if let Some(w) = self.winansi_punctuation_width(std14, is_times, is_bold, code) {
             return Some(w);
         }
+        if self.decodes_to_spacing_accent(code) {
+            return Some(SPACING_ACCENT_WIDTH);
+        }
         self.std14_width(std14, is_times, is_bold, code)
+    }
+
+    /// Whether `code` decodes to a spacing accent glyph in this font's encoding, whichever
+    /// code the encoding gives it: `/BaseEncoding` dictionaries, StandardEncoding (acute at
+    /// 194) and MacRomanEncoding (acute at 171) place the accents elsewhere than WinAnsi.
+    /// ASCII `^` and `~` are full-width characters, not accents, and keep their widths.
+    fn decodes_to_spacing_accent(&self, code: u8) -> bool {
+        const ACCENTS: [char; 13] = [
+            '\u{0060}', '\u{00B4}', '\u{00A8}', '\u{00AF}', '\u{00B8}', '\u{02C6}', '\u{02DC}', '\u{02DA}', '\u{02D8}',
+            '\u{02D9}', '\u{02DD}', '\u{02DB}', '\u{02C7}',
+        ];
+        match &self.encoding {
+            // The per-family tables already measure the ASCII range of a named encoding, whose
+            // lookup reads code 96 as a grave even under StandardEncoding's `quoteleft`;
+            // MacRomanEncoding's 96 is the grave. ~keep
+            Encoding::Standard(name) if code > 126 || (code == 96 && name == "MacRomanEncoding") => {
+                standard_encoding_lookup(name, code).is_some_and(|glyph| {
+                    let mut glyphs = glyph.chars();
+                    matches!((glyphs.next(), glyphs.next()), (Some(accent), None) if ACCENTS.contains(&accent))
+                })
+            }
+            Encoding::Custom(map) => map.get(&code).is_some_and(|glyph| ACCENTS.contains(glyph)),
+            Encoding::Standard(_) | Encoding::Identity => false,
+        }
     }
 
     /// Standard-14 widths for the WinAnsi punctuation above ASCII.
@@ -4667,7 +4698,9 @@ impl FontInfo {
                 }
             });
         let output = f(result.as_deref());
-        if let Ok(mut memo) = self.type0_unicode_memo.write() {
+        if let Ok(mut memo) = self.type0_unicode_memo.write()
+            && memo.len() < MAX_UNICODE_MEMO_ENTRIES
+        {
             memo.insert(char_code, result);
         }
         output
@@ -7067,6 +7100,10 @@ fn standard_font_metrics(base_font: &str) -> Option<(f32, f32)> {
         _ => None,
     }
 }
+
+/// Distinct character codes one font memoizes: every two-byte code, so a hostile document that
+/// shows four-byte codes cannot grow a font that outlives it in the global font cache.
+const MAX_UNICODE_MEMO_ENTRIES: usize = 1 << 16;
 
 #[cfg(test)]
 mod tests;

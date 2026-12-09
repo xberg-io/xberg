@@ -153,8 +153,19 @@
 /// Invalidate cached PDFs whose equations in a `*Math` font glued the words of a phrase into one run (#3971). ~keep
 /// Invalidate cached PDFs whose `/Separation` page image was rendered and decoded as a negative (#3972). ~keep
 /// Invalidate cached zipped shapefiles that kept only 20 features and rows, one layer and none of the other members (#3964). ~keep
+/// Invalidate cached PDFs whose loose-pitch block edge was confirmed by lines outside its column or far from it (#3961). ~keep
+/// Invalidate cached PDFs whose margin note with a line run on into the body was moved without that line (#3965). ~keep
+/// Invalidate cached PDFs whose tracked words, broken into several `TJ` operators under a negative `Tc`, were split (#3967). ~keep
+/// Invalidate cached PDFs whose `/DeviceN` or Separation-based `/Indexed` image skipped its tint transform (#3975). ~keep
+/// Invalidate cached results whose annotation or entity range sat beside a mark that joins an earlier NFC composition (#3977). ~keep
+/// Invalidate cached results whose definition item annotations kept their offsets from before NFC (#3978). ~keep
+/// Invalidate cached PDFs whose short run, a cell word printed where no row of its table holds it, was dropped (#3983). ~keep
+/// Invalidate cached PDFs whose WinAnsi acute or dieresis kerned over its letter stayed a separate character (#3976). ~keep
+/// Invalidate cached PDFs whose table cell line opening with a composed accent was repeated as body text (#3979). ~keep
+/// Invalidate cached PDFs whose `layout.strategy: auto` pages were selected by the old geometry pre-screen. ~keep
+/// Invalidate cached Markdown whose emphasis, list items and trailing whitespace changed with comrak 1.4. ~keep
 /// Invalidate cached PDFs whose untyped pagination text split the reading order of a table page and whose thousands-grouped column numbers were split into tokens (#3784). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 51;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 62;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -357,7 +368,8 @@ mod tests {
         (42, "8927c55289a5e29433c45f9db3292eb0b54708f441e5b1748e9c7c6d91017c0d"),
         (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
         (48, "6e84b52004cd29017c887ab32a0c53abf18f061bceb5d9dbc1300da4c9c074f6"),
-        (51, "73662bc8a8667f8f866641da0357533dca948c0b066489b15d705438e80c5ec5"),
+        (59, "61323eb80272c0a89aedc475b07a8e87d3172b4b235f1152a10fc97275a1f463"),
+        (61, "1ba1673b7d7b53d7c6f623bc41ff0ac024e91b075ba6bc2b1e7595502e417f06"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

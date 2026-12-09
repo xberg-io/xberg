@@ -254,10 +254,12 @@ fn line_count(spans: &[TextSpan], column: &[usize]) -> usize {
 /// Whether a block of note lines reads as a margin column beside the body's `measure`: it carries
 /// a letter, is no wider than `MAX_NOTE_BLOCK_WIDTH_FRACTION` of the measure, no line of it runs on
 /// into the measure in its own size on its own baseline less than a tab stop (`is_tab_stop`) off it
-/// (text of its size deeper inside the measure is the body's), and no more than half its lines
-/// share a baseline with other lettered text in the same margin. A block whose lines do is a column
-/// of a table set in the margin (GH#1742), its cells level with the cells beside them; a column of
-/// line numbers beside a note is not.
+/// (text of its size deeper inside the measure is the body's), no line of its size set right above
+/// or below it and aligned with its outer edge runs on into the measure and stops inside it
+/// (GH#3965: that line is the note's own, so the note is not moved at all), and no more than half
+/// its lines share a baseline with other lettered text in the same margin. A block whose lines do is
+/// a column of a table set in the margin (GH#1742), its cells level with the cells beside them; a
+/// column of line numbers beside a note is not.
 fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right): (f32, f32)) -> bool {
     let (block_left, block_right) = line_extent(spans, block);
     let side_is_left = block_right < body_left;
@@ -303,7 +305,51 @@ fn is_margin_column(spans: &[TextSpan], block: &[usize], (body_left, body_right)
     block_right - block_left <= (body_right - body_left) * MAX_NOTE_BLOCK_WIDTH_FRACTION
         && has_letter(spans, block)
         && !block.iter().any(|&index| runs_into_measure(&spans[index]))
+        && !has_run_on_line(spans, block, &lines, side_is_left, (body_left, body_right))
         && lines_level_with_margin_text * 2 <= lines.len()
+}
+
+/// Whether an inked span of the size of a span of `block`, set right above or below the block
+/// (`follows_in_one_block`), is aligned with the block's outer edge on its `side_is_left` side of the
+/// body's `measure`, less than a tab stop (`MIN_TAB_STOP_GAP_EM`) off it, and runs on into the
+/// measure, stopping inside it: the note's own line, too long for the margin, that ends the block
+/// early when it is left out (GH#3965). A line of the note's size that starts elsewhere or runs
+/// across the whole measure, such as a full-width caption under a sidenote, is not the note's. `lines` are the block's lines, top to bottom.
+fn has_run_on_line(
+    spans: &[TextSpan],
+    block: &[usize],
+    lines: &[SpanLine],
+    side_is_left: bool,
+    (body_left, body_right): (f32, f32),
+) -> bool {
+    let (Some(top_line), Some(bottom_line)) = (lines.first(), lines.last()) else {
+        return false;
+    };
+    let (block_left, block_right) = line_extent(spans, block);
+    let top_line_lower = lower_edge(spans, top_line);
+    let top_line_height = height(spans, top_line);
+    let block_lower = lower_edge(spans, bottom_line);
+    let block_upper = top_edge(spans, block);
+    spans.iter().enumerate().any(|(index, other)| {
+        !block.contains(&index)
+            && span_has_ink(other)
+            && block
+                .iter()
+                .any(|&note| size_key(spans[note].font_size) == size_key(other.font_size))
+            && if side_is_left {
+                (other.bbox.left() - block_left).abs() < MIN_TAB_STOP_GAP_EM * other.font_size
+                    && other.bbox.right() >= body_left
+                    && other.bbox.right() < body_right
+            } else {
+                (other.bbox.right() - block_right).abs() < MIN_TAB_STOP_GAP_EM * other.font_size
+                    && other.bbox.left() <= body_right
+                    && other.bbox.left() > body_left
+            }
+            && (other.bbox.y < block_lower - super::LINE_Y_TOLERANCE_PTS
+                && follows_in_one_block(block_lower, upper_edge(other), other.bbox.height)
+                || other.bbox.y > top_line_lower + super::LINE_Y_TOLERANCE_PTS
+                    && follows_in_one_block(other.bbox.y, block_upper, top_line_height))
+    })
 }
 
 /// The upper edge of the highest span of `block`.
@@ -476,19 +522,7 @@ fn note_blocks(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
     let mut blocks: Vec<Vec<SpanLine>> = Vec::new();
     for line in lines {
         let continues = blocks.last().and_then(|block| block.last()).is_some_and(|above| {
-            let above_lower = above
-                .iter()
-                .map(|&index| spans[index].bbox.y)
-                .fold(f32::INFINITY, f32::min);
-            let upper = line
-                .iter()
-                .map(|&index| upper_edge(&spans[index]))
-                .fold(f32::NEG_INFINITY, f32::max);
-            let height = line
-                .iter()
-                .map(|&index| spans[index].bbox.height)
-                .fold(0.0_f32, f32::max);
-            above_lower - upper <= height * MAX_NOTE_LINE_GAP_FRACTION
+            follows_in_one_block(lower_edge(spans, above), top_edge(spans, &line), height(spans, &line))
         });
         match blocks.last_mut() {
             Some(block) if continues => block.push(line),
@@ -500,6 +534,27 @@ fn note_blocks(spans: &[TextSpan], notes: &[usize]) -> Vec<Vec<usize>> {
         .filter(|block| block.len() >= MIN_NOTE_BLOCK_LINES)
         .map(|block| block.into_iter().flatten().collect())
         .collect()
+}
+
+/// Whether a line whose lowest span's lower edge is `above_lower` and the line under it, whose upper
+/// edge is `below_upper` and whose tallest span is `below_height` tall, follow one another in one note
+/// block: the gap between them is at most `MAX_NOTE_LINE_GAP_FRACTION` of the lower line's height.
+fn follows_in_one_block(above_lower: f32, below_upper: f32, below_height: f32) -> bool {
+    above_lower - below_upper <= below_height * MAX_NOTE_LINE_GAP_FRACTION
+}
+
+/// The lower edge of the lowest span of `line`.
+fn lower_edge(spans: &[TextSpan], line: &[usize]) -> f32 {
+    line.iter()
+        .map(|&index| spans[index].bbox.y)
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// The height of the tallest span of `line`.
+fn height(spans: &[TextSpan], line: &[usize]) -> f32 {
+    line.iter()
+        .map(|&index| spans[index].bbox.height)
+        .fold(0.0_f32, f32::max)
 }
 
 impl Page<'_> {

@@ -92,6 +92,8 @@ fn document(mut spans: Vec<TextSpan>) -> InternalDocument {
             acceleration: None,
             #[cfg(feature = "layout-detection")]
             session_thread_budget: 1,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
         },
     )
     .unwrap()

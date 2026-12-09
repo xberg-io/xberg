@@ -17,6 +17,18 @@ struct TjCharacterMetrics {
     word_space: f32,
 }
 
+/// Primary's verdict on one `TJ` offset between two glyphs. ~keep
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PrimaryGap {
+    /// The offset is a word gap: the run ends and a space follows.
+    Word,
+    /// The offset kerns the glyphs: it folds into the run.
+    Kern,
+    /// An earlier offset of a word gap made of several: it moves the pen only, so the run before the
+    /// gap keeps the width of its glyphs.
+    LeadsWord,
+}
+
 impl<'doc> TextExtractor<'doc> {
     /// Get the current artifact type from the marked content stack.
     pub(super) fn current_artifact_type(&self) -> Option<ArtifactType> {
@@ -172,14 +184,12 @@ impl<'doc> TextExtractor<'doc> {
         (corrected, reordered)
     }
 
-    /// Calculate total width of TJ buffer using PDF spec formula.
-    ///
     /// Process TJ array according to configured word boundary detection mode.
     ///
-    /// Per PDF Spec ISO 32000-1:2008 Section 9.4.4,
-    /// this method dispatches to either:
-    /// - process_tj_array_tiebreaker(): WordBoundaryMode::Tiebreaker (default)
-    /// - process_tj_array_primary(): WordBoundaryMode::Primary
+    /// Both modes buffer the array through [`Self::process_tj_array_tiebreaker`]; they differ in who
+    /// judges a `TJ` offset between two glyphs a word gap. `WordBoundaryMode::Tiebreaker` (the default)
+    /// compares it with the adaptive threshold; `WordBoundaryMode::Primary` asks the word-boundary
+    /// detector about the array's own characters (see [`Self::primary_tj_offset_verdicts`]).
     ///
     /// `continues_pen` marks the array's first span as starting where the previous array left the
     /// pen (see [`PenSeam`]). Returns whether the array flushed a span at a word-boundary offset.
@@ -204,27 +214,22 @@ impl<'doc> TextExtractor<'doc> {
         } else {
             None
         };
-        let primary_boundaries = if self.word_boundary_mode == WordBoundaryMode::Primary {
-            self.primary_tj_boundaries()?
-        } else {
-            Vec::new()
-        };
-        self.prepare_tj_lead(array, primary_boundaries.is_empty());
+        self.prepare_tj_lead(array);
         self.flush_tj_span_buffer()?;
         match self.word_boundary_mode {
             WordBoundaryMode::Tiebreaker => self.process_tj_array_tiebreaker(array, carried, continues_pen),
             WordBoundaryMode::Primary => {
-                self.process_tj_array_primary(array, primary_boundaries)?;
+                self.process_tj_array_tiebreaker(array, None, false)?;
                 Ok(false)
             }
         }
     }
 
-    fn prepare_tj_lead(&mut self, array: &[TextElement], primary_fallback: bool) {
+    fn prepare_tj_lead(&mut self, array: &[TextElement]) {
         if let Some(TextElement::Offset(lead)) = array.first() {
-            // Primary's fallback records the lead before classifying it; preview that same distribution
-            // without recording twice. Successful Primary detection does not record the lead. ~keep
-            let threshold = if self.word_boundary_mode == WordBoundaryMode::Primary && primary_fallback {
+            // Primary records the lead before classifying it; preview that same distribution without
+            // recording twice. ~keep
+            let threshold = if self.word_boundary_mode == WordBoundaryMode::Primary {
                 self.calculate_tj_threshold_after_offset(*lead)
             } else {
                 self.calculate_adaptive_tj_threshold()
@@ -246,14 +251,11 @@ impl<'doc> TextExtractor<'doc> {
         matches!(array.get(index + 1), Some(TextElement::Offset(offset)) if *offset != 0.0)
     }
 
-    /// Process TJ array using tiebreaker mode (backward compatible).
+    /// Process a TJ array into buffered spans, in either word-boundary mode.
     ///
-    /// This is the legacy code path used when
-    /// WordBoundaryMode::Tiebreaker is configured.
-    ///
-    /// Maintains 100% backward compatibility with existing behavior.
-    /// Word boundaries are detected only as a tiebreaker when TJ offset
-    /// and geometric signals contradict each other.
+    /// In `WordBoundaryMode::Primary` the word-boundary detector judges the offsets between the
+    /// array's glyphs before any is shown; every other offset, and every offset in the default mode,
+    /// is compared with the adaptive threshold.
     ///
     /// Per PDF Spec ISO 32000-1:2008, Section 9.4.4 NOTE 6:
     /// "The performance of text searching (and other text extraction operations) is
@@ -287,6 +289,7 @@ impl<'doc> TextExtractor<'doc> {
         let char_space = self.state_stack.current().char_space;
         let word_space = self.state_stack.current().word_space;
         let pull = self.tj_compensated_pull(array);
+        self.tj_character_pull_taken_back = pull.glyph > 0.0;
 
         let mut buffer = carried.unwrap_or_else(|| {
             TjBuffer::new_with_provenance_cache(
@@ -299,20 +302,23 @@ impl<'doc> TextExtractor<'doc> {
         // Only the first run of the array starts at the pen the previous array left. ~keep
         buffer.pen_continuation = continues_pen;
         let mut word_boundary_flushed = false;
+        let metrics = TjCharacterMetrics {
+            font_size,
+            horizontal_scaling,
+            char_space,
+            word_space,
+        };
+        let verdicts = self.primary_tj_offset_verdicts(array, &metrics, font_name.as_deref(), pull)?;
 
         for (idx, element) in array.iter().enumerate() {
             match element {
                 TextElement::String(s) => {
-                    let metrics = TjCharacterMetrics {
-                        font_size,
-                        horizontal_scaling,
-                        char_space,
-                        word_space,
-                    };
-                    self.process_tj_string_element(array, idx, s, &metrics, font_name.as_deref(), &mut buffer)?;
+                    let repair_zero_widths = !Self::has_following_tj_displacement(array, idx);
+                    self.append_tj_string_with_tracking_boundaries(&mut buffer, s, repair_zero_widths)?;
                 }
                 TextElement::Offset(offset) => {
-                    let (next, flushed) = self.process_tj_offset_element(array, idx, *offset, pull, buffer)?;
+                    let verdict = verdicts.get(idx).copied().flatten();
+                    let (next, flushed) = self.process_tj_offset_element(array, idx, *offset, pull, verdict, buffer)?;
                     buffer = next;
                     word_boundary_flushed |= flushed;
                 }
@@ -326,19 +332,81 @@ impl<'doc> TextExtractor<'doc> {
         Ok(word_boundary_flushed)
     }
 
-    /// Track per-character info for one `TJ` show-string element and append
-    /// it to the accumulating buffer. `font_name` is the font to track
-    /// characters in, or `None` to track none. Split out of
-    /// [`Self::process_tj_array_tiebreaker`] to keep it short. ~keep
-    fn process_tj_string_element(
+    /// Primary's verdict on each `TJ` offset of `array`, indexed like it: whether the word-boundary
+    /// detector, judging the array's own characters, finds a word gap where the offset moves the pen.
+    /// `font_name` is the font to track characters in, or `None` to judge nothing, as in the default
+    /// mode. An offset before the first glyph or after the last has no verdict and is left to the
+    /// threshold. Every offset between two tracked glyphs gets the detector's verdict, also in an array
+    /// in which it finds no boundary, so a gap reads the same whatever else the array holds, unless
+    /// pattern protection holds a glyph beside it: the threshold judges that gap. Of several
+    /// offsets between two glyphs only the last can be a word gap, so the gap adds one space. A
+    /// boundary inside a string, as after a space glyph, needs no space: the string shows it. ~keep
+    fn primary_tj_offset_verdicts(
+        &mut self,
+        array: &[TextElement],
+        metrics: &TjCharacterMetrics,
+        font_name: Option<&str>,
+        pull: adaptive_spacing::TjPull,
+    ) -> Result<Vec<Option<PrimaryGap>>> {
+        if font_name.is_none() {
+            return Ok(Vec::new());
+        }
+        // Each glyph gap with offsets: the indices of those offsets and the index of the glyph after it. ~keep
+        let mut gaps: Vec<(Vec<usize>, usize)> = Vec::new();
+        let mut offsets = Vec::new();
+        for (idx, element) in array.iter().enumerate() {
+            match element {
+                TextElement::String(s) => {
+                    let before = self.tj_character_array.len();
+                    self.track_tj_characters(array, idx, s, metrics, font_name);
+                    if self.tj_character_array.len() > before && !offsets.is_empty() {
+                        gaps.push((std::mem::take(&mut offsets), before));
+                    }
+                }
+                TextElement::Offset(offset) => {
+                    let gap = Self::tj_offset_glyph_gap(array, idx, *offset, pull);
+                    self.record_tj_character_gap(array, idx, gap);
+                    if !self.tj_character_array.is_empty() {
+                        offsets.push(idx);
+                    }
+                }
+            }
+        }
+        let boundaries = self.primary_tj_boundaries()?;
+        let mut verdicts = vec![None; array.len()];
+        for (offsets, next_glyph) in gaps {
+            // Pattern protection runs over the array as one run, where an offset adds no space, so an
+            // e-mail address or URL reaches into the word after a gap and the detector refuses every
+            // protected pair. The threshold judges such a gap, as in the default mode. ~keep
+            let chars = &self.tj_character_array;
+            if chars[next_glyph - 1].protected_from_split || chars[next_glyph].protected_from_split {
+                continue;
+            }
+            let word_gap = boundaries.binary_search(&next_glyph).is_ok();
+            let (earlier, last) = if word_gap {
+                (PrimaryGap::LeadsWord, PrimaryGap::Word)
+            } else {
+                (PrimaryGap::Kern, PrimaryGap::Kern)
+            };
+            for &idx in &offsets {
+                verdicts[idx] = Some(earlier);
+            }
+            if let Some(&idx) = offsets.last() {
+                verdicts[idx] = Some(last);
+            }
+        }
+        Ok(verdicts)
+    }
+
+    /// Track per-character info for one `TJ` show-string element in `font_name`. ~keep
+    fn track_tj_characters(
         &mut self,
         array: &[TextElement],
         idx: usize,
         s: &[u8],
         metrics: &TjCharacterMetrics,
         font_name: Option<&str>,
-        buffer: &mut TjBuffer,
-    ) -> Result<()> {
+    ) {
         if let Some(name) = font_name
             && let Some(font) = self.fonts.get(name)
         {
@@ -380,9 +448,6 @@ impl<'doc> TextExtractor<'doc> {
                 self.current_x_position += char_advance;
             }
         }
-
-        let repair_zero_widths = !Self::has_following_tj_displacement(array, idx);
-        self.append_tj_string_with_tracking_boundaries(buffer, s, repair_zero_widths)
     }
 
     fn append_tj_string_with_tracking_boundaries(
@@ -435,16 +500,38 @@ impl<'doc> TextExtractor<'doc> {
         })
     }
 
+    /// Associate the `TJ` offset at `idx` with the last character: it applies after that character,
+    /// as `gap`, the glyph gap the word-boundary threshold judges past a taken-back `Tc` (#3963).
+    /// Offsets with no glyph between them move the pen once together, so their gaps add up. ~keep
+    fn record_tj_character_gap(&mut self, array: &[TextElement], idx: usize, gap: f32) {
+        let follows_offset = matches!(
+            array[..idx]
+                .iter()
+                .rev()
+                .find(|element| !matches!(element, TextElement::String(text) if text.is_empty())),
+            Some(TextElement::Offset(_))
+        );
+        if let Some(last) = self.tj_character_array.last_mut() {
+            last.tj_offset = match last.tj_offset {
+                Some(previous) if follows_offset => Some(previous.saturating_add(gap as i32)),
+                _ => Some(gap as i32),
+            };
+        }
+    }
+
     /// Apply one `TJ` numeric offset: update the running statistics, decide
     /// whether it is a word boundary, and either flush `buffer` into a span
-    /// (returning a fresh one and `true`) or fold the offset into it. Split out of
+    /// (returning a fresh one and `true`) or fold the offset into it. `verdict` is
+    /// Primary's decision, if it made one; otherwise the threshold decides. An offset that leads a
+    /// word gap only moves the pen. Split out of
     /// [`Self::process_tj_array_tiebreaker`] to keep it short. ~keep
     fn process_tj_offset_element(
         &mut self,
         array: &[TextElement],
         idx: usize,
         offset: f32,
-        pull: f32,
+        pull: adaptive_spacing::TjPull,
+        verdict: Option<PrimaryGap>,
         mut buffer: TjBuffer,
     ) -> Result<(TjBuffer, bool)> {
         // Track TJ offset for statistical analysis
@@ -460,23 +547,25 @@ impl<'doc> TextExtractor<'doc> {
             self.tj_stats_len = self.tj_offset_history.len();
         }
 
-        // Associate TJ offset with the last character
-        // The offset applies AFTER the previous string, affecting spacing to next string
-        // ~keep
-        if !self.tj_character_array.is_empty() {
-            let last_idx = self.tj_character_array.len() - 1;
-            self.tj_character_array[last_idx].tj_offset = Some(offset as i32);
-        }
-
         // Check if this offset indicates a word boundary
         // Per PDF spec: negative offsets increase spacing
         // Use geometry-based adaptive threshold ~keep
-        let threshold = match self.lead_threshold.take() {
-            Some(lead_threshold) if idx == 0 => lead_threshold,
-            _ => self.calculate_adaptive_tj_threshold(),
+        let word_gap = match verdict {
+            Some(PrimaryGap::LeadsWord) => {
+                self.advance_position_for_offset(offset)?;
+                return Ok((buffer, false));
+            }
+            Some(gap) => gap == PrimaryGap::Word,
+            None => {
+                let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
+                let threshold = match self.lead_threshold.take() {
+                    Some(lead_threshold) if idx == 0 => lead_threshold,
+                    _ => self.calculate_adaptive_tj_threshold(),
+                };
+                gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap)
+            }
         };
-        let gap = Self::tj_offset_glyph_gap(array, idx, offset, pull);
-        if gap < threshold && !self.is_monospace_letter_spacing(array, idx, gap) {
+        if word_gap {
             let fresh = self.flush_buffer_at_tj_word_boundary(array, idx, offset, buffer)?;
             Ok((fresh, true))
         } else {
@@ -691,11 +780,8 @@ impl<'doc> TextExtractor<'doc> {
         ((ex * dx + ey * dy) / scale, (ey * dx - ex * dy).abs() / scale, scale)
     }
 
-    /// Process TJ array using primary detection mode.
-    ///
-    /// Decide whether Primary will record offsets before the preceding run is flushed, so its lead
-    /// classification and width restoration use the same history. ~keep
-    fn primary_tj_boundaries(&mut self) -> Result<Vec<usize>> {
+    /// The word boundaries the word-boundary detector finds in the characters of the current `TJ`. ~keep
+    pub(super) fn primary_tj_boundaries(&mut self) -> Result<Vec<usize>> {
         if self.tj_character_array.is_empty() {
             return Ok(Vec::new());
         }
@@ -710,28 +796,12 @@ impl<'doc> TextExtractor<'doc> {
         // OPTIMIZATION: Detect document script profile to skip unnecessary detectors
         // ~keep
         let script = DocumentScript::detect_from_characters(&self.tj_character_array);
-        let detector = WordBoundaryDetector::new().with_document_script(script);
+        let detector = WordBoundaryDetector::new()
+            .with_document_script(script)
+            .with_tc_pull_taken_back(self.tj_character_pull_taken_back);
         let boundaries = detector.detect_word_boundaries(&self.tj_character_array, &context);
 
         Ok(boundaries)
-    }
-
-    fn process_tj_array_primary(&mut self, array: &[TextElement], boundaries: Vec<usize>) -> Result<()> {
-        if boundaries.is_empty() {
-            return self.process_tj_array_tiebreaker(array, None, false).map(|_| ());
-        }
-
-        self.apply_ligature_decisions()?;
-
-        let clusters = self.partition_characters_by_boundaries(&self.tj_character_array, boundaries);
-
-        for cluster in clusters {
-            if !cluster.is_empty() {
-                self.cluster_to_span(&cluster)?;
-            }
-        }
-
-        Ok(())
     }
 
     /// Create BoundaryContext from current graphics state.

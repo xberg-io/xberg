@@ -1,4 +1,4 @@
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 components = ["rust-src", "rustfmt", "clippy"]
 targets = ["wasm32-unknown-unknown"]

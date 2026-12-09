@@ -261,7 +261,7 @@ pub struct TextExtractionConfig {
     ///
     /// Controls whether WordBoundaryDetector is used as:
     /// - Tiebreaker: Only when TJ and geometric signals conflict (default)
-    /// - Primary: Before creating TextSpans from tj_character_array
+    /// - Primary: Judges the TJ offsets between an array's glyphs
     ///
     /// **Default**: WordBoundaryMode::Tiebreaker (backward compatible)
     pub word_boundary_mode: WordBoundaryMode,
@@ -1897,6 +1897,10 @@ struct TjBuffer {
     /// Where the run's visible glyphs lie along its pen, in the text-space units of
     /// `accumulated_width`. Read by `user_ink_range`.
     ink: PenInk,
+    /// How many `Tm` jumps continued the run, and the sum of their gaps past the pen, in the text-space
+    /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
+    tm_jumps: u32,
+    tm_gap_sum: f32,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2112,6 +2116,8 @@ impl TjBuffer {
             ligature_len: 0,
             tm_extension: None,
             ink: PenInk::Blank,
+            tm_jumps: 0,
+            tm_gap_sum: 0.0,
         }
     }
 
@@ -2659,6 +2665,8 @@ pub struct TextExtractor<'doc> {
     /// to WordBoundaryDetector for primary word boundary detection.
     /// Per ISO 32000-1:2008 Section 9.4.4, character-level analysis improves accuracy.
     tj_character_array: Vec<CharacterInfo>,
+    /// Whether the `TJ` gaps recorded in `tj_character_array` took back the pull of a negative `Tc`. ~keep
+    tj_character_pull_taken_back: bool,
     /// Current X position in text space for character tracking
     ///
     /// Updated as each character in a TJ array is processed. Used to calculate
@@ -2673,11 +2681,17 @@ pub struct TextExtractor<'doc> {
     /// The word-boundary threshold that classified the lead of the `TJ` array in progress, so that the run
     /// truncation and the offset handling read the same value. ~keep
     lead_threshold: Option<f32>,
+    /// The negative-`Tc` pull the last `TJ` array of the current `BT` took back, with the text state it
+    /// was taken back under (#3967). ~keep
+    tj_pull_carry: Option<adaptive_spacing::TjPullCarry>,
+    /// The text matrix right after the last glyph a `Tj` or `TJ` drew, when no offset followed it, and
+    /// the `Tc` that glyph moved the pen by. ~keep
+    glyph_pen: Option<(Matrix, f32)>,
     /// Word boundary detection mode
     ///
     /// Controls whether WordBoundaryDetector is used as:
     /// - Tiebreaker: Only when TJ and geometric signals conflict (default)
-    /// - Primary: Before creating TextSpans from tj_character_array
+    /// - Primary: Judges the TJ offsets between an array's glyphs
     word_boundary_mode: WordBoundaryMode,
     /// Cached current font (updated on Tf). Avoids per-Tj HashMap lookup
     /// in advance_position_for_string.

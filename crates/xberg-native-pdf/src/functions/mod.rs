@@ -380,6 +380,17 @@ fn resolve_conditionals(instructions: &mut Vec<Instruction>) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    static COMPILE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many Type 4 programs this thread has compiled.
+#[cfg(test)]
+pub(crate) fn compile_count() -> usize {
+    COMPILE_COUNT.with(std::cell::Cell::get)
+}
+
 /// A compiled Type 4 PostScript calculator program.
 ///
 /// Construct once via [`Program::compile`], then call [`Program::evaluate`]
@@ -412,6 +423,8 @@ impl Program {
     /// never by `compile`. The resulting `Program` is reusable across many
     /// `evaluate` calls.
     pub fn compile(bytes: &[u8]) -> Result<Self> {
+        #[cfg(test)]
+        COMPILE_COUNT.with(|count| count.set(count.get() + 1));
         Ok(Self {
             instructions: parse(bytes)?,
         })

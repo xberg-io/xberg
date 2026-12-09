@@ -488,9 +488,9 @@ fn probe6_first_descendant_on_page1_emits_on_page1_suppresses_page0() {
 
 fn fixture_probe7_skip_middle_page() -> Vec<u8> {
     let mut b = PdfBuilder::new();
-    b.add_page_content(b"BT\n/F1 12 Tf\n50 700 Td\n/Span << /MCID 0 >> BDC\n(P0) Tj\nEMC\nET\n".to_vec());
+    b.add_page_content(b"BT\n/F1 12 Tf\n50 700 Td\n/Span << /MCID 0 >> BDC\n(PA) Tj\nEMC\nET\n".to_vec());
     b.add_page_content(b"BT\n/F1 12 Tf\n50 700 Td\n/Span << /MCID 0 >> BDC\n(MIDDLE) Tj\nEMC\nET\n".to_vec());
-    b.add_page_content(b"BT\n/F1 12 Tf\n50 700 Td\n/Span << /MCID 0 >> BDC\n(P2) Tj\nEMC\nET\n".to_vec());
+    b.add_page_content(b"BT\n/F1 12 Tf\n50 700 Td\n/Span << /MCID 0 >> BDC\n(PC) Tj\nEMC\nET\n".to_vec());
     // For 3 pages: catalog=1, pages=2, font=3, page0=4, page1=5,
     // page2=6, content0=7, content1=8, content2=9, parent_tree=10,
     // struct_tree_root=11, first elem obj = 12. ~keep
@@ -518,7 +518,7 @@ fn probe7_skip_middle_page_keeps_middle_untouched() {
     let p2 = doc.extract_text(2).expect("extract_text 2");
 
     assert!(p0.contains("Span across"), "page 0 must emit replacement, got {:?}", p0);
-    assert!(!p0.contains("P0"), "page 0 raw glyphs must be suppressed, got {:?}", p0);
+    assert!(!p0.contains("PA"), "page 0 raw glyphs must be suppressed, got {:?}", p0);
 
     assert!(
         p1.contains("MIDDLE"),
@@ -538,7 +538,7 @@ fn probe7_skip_middle_page_keeps_middle_untouched() {
         "page 2 must NOT emit the replacement a second time, got {:?}",
         p2
     );
-    assert!(!p2.contains("P2"), "page 2 raw glyphs must be suppressed, got {:?}", p2);
+    assert!(!p2.contains("PC"), "page 2 raw glyphs must be suppressed, got {:?}", p2);
 }
 
 // =============================================================

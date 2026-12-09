@@ -88,9 +88,9 @@ pub struct PdfMetadata {
 
     /// Why the `auto` layout gate selected or skipped each page.
     ///
-    /// Index `i` is page `i + 1`. Snake_case values such as `multi_column`,
-    /// `table_grid`, or `plain_text` (the skip reason). `None` unless layout
-    /// detection ran with `LayoutStrategy::Auto`.
+    /// Index `i` is page `i + 1`. Snake_case values such as `math_text`,
+    /// `table_text`, or `plain_text` and `blank_page` (the skip reasons).
+    /// `None` unless layout detection ran with `LayoutStrategy::Auto`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout_gate_reasons: Option<Vec<String>>,
 }

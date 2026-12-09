@@ -292,7 +292,8 @@ jobs:
         run: |
           set -euo pipefail
           features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract"
-          route="extractors::pdf::ocr::tests::tests::implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes"
+          route="extractors::pdf::ocr::tests::tests::per_page_pipeline_routes"
+          route+="::implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes"
           cargo test --locked -p xberg --no-default-features --features "$features" --lib \
             -- --exact "$route" --color never 2>&1 | tee "$RUNNER_TEMP/khmer-paddle-route.log"
           grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/khmer-paddle-route.log"

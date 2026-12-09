@@ -23,7 +23,7 @@ use crate::candle_ocr::config::{
     GlmOcrBackendOptions, GlmOcrLayoutMode, GlmOcrTaskKind, parse_backend_options, validate_optional_non_empty,
 };
 use crate::core::config::OcrConfig;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -77,7 +77,8 @@ type EngineKey = (DevicePreference, DType, PathBuf, String);
 /// Caption) via `process_image_with_task`, so the key does not include the
 /// task. Two callers requesting the same device+dtype but different tasks will
 /// share one engine and avoid loading weights twice.
-static ENGINE_POOL: LazyLock<EngineCache<EngineKey, GlmOcrEngine>> = LazyLock::new(EngineCache::unbounded);
+static ENGINE_POOL: LazyLock<EngineCache<EngineKey, GlmOcrEngine>> =
+    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
 
 /// Key for the layout model cache: `(model_path, device_preference)`.
 #[cfg(feature = "layout-detection")]
@@ -95,7 +96,7 @@ type LayoutKey = (String, DevicePreference);
 #[cfg(feature = "layout-detection")]
 static LAYOUT_POOL: LazyLock<
     EngineCache<LayoutKey, Mutex<crate::layout::models::pp_doclayout_v3::PpDocLayoutV3Model>>,
-> = LazyLock::new(EngineCache::unbounded);
+> = LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
 
 /// Process-wide cache of the resolved, verified PP-DocLayout-V3 model path.
 ///

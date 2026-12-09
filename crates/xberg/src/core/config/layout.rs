@@ -12,6 +12,10 @@ pub enum FormulaModel {
     /// RapidLaTeXOCR (MIT, pix2tex-derived): resizer + encoder + decoder ONNX,
     /// ~180 MB total, downloaded on demand.
     LatexOcr,
+    /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
+    /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. PDF only: the image
+    /// route keeps the region's OCR text.
+    Vlm,
 }
 
 impl std::str::FromStr for FormulaModel {
@@ -20,7 +24,8 @@ impl std::str::FromStr for FormulaModel {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_ascii_lowercase().replace('-', "_").as_str() {
             "latex_ocr" | "latexocr" => Ok(Self::LatexOcr),
-            other => Err(format!("unknown formula model '{other}'; expected: latex_ocr")),
+            "vlm" => Ok(Self::Vlm),
+            other => Err(format!("unknown formula model '{other}'; expected: latex_ocr, vlm")),
         }
     }
 }
@@ -140,9 +145,12 @@ pub enum LayoutStrategy {
     /// Run layout detection unconditionally on every page.
     #[default]
     Always,
-    /// Pre-screen each page with cheap geometry signals and run the model
-    /// only on pages likely to benefit (multi-column, table-bearing,
-    /// figure-heavy, form-like, or rotated pages).
+    /// Pre-screen each page and run the model only where plain text
+    /// extraction visibly falls short: numbered or displayed equations,
+    /// aligned numeric columns, heavy ruling, damaged glyphs, scanned or
+    /// outlined pages and, unless
+    /// [`LayoutDetectionConfig::auto_graphics_pages`] is `false`, pages
+    /// covered by images and drawn shapes.
     ///
     /// Pages the pre-screen skips are processed exactly like pages where the
     /// model ran and found no regions. On the OCR path only inference is
@@ -213,6 +221,43 @@ impl fmt::Display for LayoutDetectionModel {
     }
 }
 
+/// Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`), tables with its task prompt
+/// and pictures with xberg's figure prompt, on pages read from their text layer, whatever
+/// `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
+/// regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
+/// native table only when it carries the native words.
+/// `formula_prompt` applies under `formula_model: vlm`, which needs no `vlm_regions` of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VlmRegionConfig {
+    /// Send table regions. Default `true`.
+    #[serde(default = "default_true")]
+    pub tables: bool,
+    /// Send picture regions as well. Default `false`: VLMs loop or drop labels on
+    /// diagrams, and the text layer already carries a figure's own labels.
+    #[serde(default)]
+    pub figures: bool,
+    /// Prompt for table crops. Default `Table Recognition:` (PaddleOCR-VL's task prompt,
+    /// answered in OTSL, which is turned into a Markdown table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_prompt: Option<String>,
+    /// Prompt for formula crops under `formula_model: vlm`. Default `Formula Recognition:`
+    /// (PaddleOCR-VL's task prompt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formula_prompt: Option<String>,
+}
+
+impl Default for VlmRegionConfig {
+    fn default() -> Self {
+        Self {
+            tables: true,
+            figures: false,
+            table_prompt: None,
+            formula_prompt: None,
+        }
+    }
+}
+
 /// Layout detection configuration.
 ///
 /// Controls layout detection behavior in the extraction pipeline.
@@ -262,7 +307,11 @@ pub struct LayoutDetectionConfig {
     ///
     /// `None` (the default) keeps the plain OCR text of the region. Setting a
     /// model converts each formula region crop to LaTeX. Requires the
-    /// `formula-recognition` feature; without it the setting is ignored.
+    /// `formula-recognition` feature; without it the setting is ignored. With `vlm`, a
+    /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer less than
+    /// 60% of whose letters and digits the region's text layer holds is refused: the text layer is
+    /// kept, as a paragraph. To read formulas only, set `vlm_regions.tables` to `false` and leave
+    /// `figures` off, or table crops go to the VLM too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_model: Option<FormulaModel>,
 
@@ -298,6 +347,20 @@ pub struct LayoutDetectionConfig {
     /// is experimental, ORT-only and bbox-only.
     #[serde(default)]
     pub model: LayoutDetectionModel,
+
+    /// With `strategy: auto`, also run the layout model on pages where the
+    /// bounding boxes of images and drawn shapes, page backgrounds left out,
+    /// add up to at least 15 percent of the page; `false` skips them unless
+    /// their text needs layout. Ignored by
+    /// [`LayoutStrategy::Always`] and by explicit page lists. Defaults to `true`.
+    #[serde(default = "default_true")]
+    pub auto_graphics_pages: bool,
+    /// Route native-page layout regions to `ocr.vlm_config` ([`VlmRegionConfig`]) in place of
+    /// `ocr.vlm_fallback`'s region selection, which then sends nothing, unclassified (`Other`)
+    /// regions included. `None` keeps that selection. Either way a document's region requests go
+    /// as one batch of `ocr.vlm_config.max_concurrency` (default 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlm_regions: Option<VlmRegionConfig>,
 }
 
 impl Default for LayoutDetectionConfig {
@@ -312,6 +375,8 @@ impl Default for LayoutDetectionConfig {
             acceleration: None,
             enable_chart_understanding: false,
             model: LayoutDetectionModel::default(),
+            auto_graphics_pages: true,
+            vlm_regions: None,
         }
     }
 }
@@ -321,8 +386,15 @@ impl LayoutDetectionConfig {
     ///
     /// PP-DocLayout-V3 needs the ORT-backed `layout-detection` feature; without it the
     /// layout runner is compiled out, so accepting the selection would silently skip layout.
+    /// `formula_model: vlm` needs `liter-llm` to reach a VLM.
     #[cfg(feature = "layout-types")]
     pub(crate) fn validate_backend(&self) -> Result<(), crate::XbergError> {
+        #[cfg(not(feature = "liter-llm"))]
+        if self.formula_model == Some(FormulaModel::Vlm) {
+            return Err(crate::XbergError::validation(
+                "layout.formula_model = vlm requires the `liter-llm` feature",
+            ));
+        }
         #[cfg(not(feature = "layout-detection"))]
         if self.model == LayoutDetectionModel::PpDocLayoutV3 {
             return Err(crate::XbergError::validation(
@@ -341,6 +413,28 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vlm_formula_model_and_formula_prompt_deserialize() {
+        let config: LayoutDetectionConfig =
+            serde_json::from_str(r#"{"formula_model": "vlm", "vlm_regions": {"formula_prompt": "LaTeX:"}}"#).unwrap();
+        assert_eq!(config.formula_model, Some(FormulaModel::Vlm));
+        assert_eq!(
+            config.vlm_regions.and_then(|regions| regions.formula_prompt).as_deref(),
+            Some("LaTeX:")
+        );
+        assert_eq!("vlm".parse::<FormulaModel>(), Ok(FormulaModel::Vlm));
+    }
+
+    #[cfg(all(feature = "layout-types", not(feature = "liter-llm")))]
+    #[test]
+    fn vlm_formula_model_needs_liter_llm() {
+        let config = LayoutDetectionConfig {
+            formula_model: Some(FormulaModel::Vlm),
+            ..Default::default()
+        };
+        assert!(config.validate_backend().is_err());
+    }
 
     #[test]
     fn test_default_config() {
@@ -400,9 +494,35 @@ mod tests {
     }
 
     #[test]
+    fn vlm_regions_deserialize_with_defaults_and_refuse_unknown_fields() {
+        let config: LayoutDetectionConfig = serde_json::from_str(r#"{"vlm_regions": {"figures": true}}"#).unwrap();
+        assert_eq!(
+            config.vlm_regions,
+            Some(VlmRegionConfig {
+                figures: true,
+                ..VlmRegionConfig::default()
+            })
+        );
+        let regions = VlmRegionConfig::default();
+        assert!(regions.tables && !regions.figures && regions.table_prompt.is_none());
+        assert!(serde_json::from_str::<VlmRegionConfig>(r#"{"stream": true}"#).is_err());
+        assert!(LayoutDetectionConfig::default().vlm_regions.is_none());
+    }
+
+    #[test]
     fn layout_strategy_defaults_to_always_when_field_absent() {
         let config: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
         assert_eq!(config.strategy, LayoutStrategy::Always);
+    }
+
+    #[test]
+    fn auto_graphics_pages_defaults_to_true_and_deserializes_false() {
+        let absent: LayoutDetectionConfig = serde_json::from_str("{}").expect("empty config must deserialize");
+        assert!(absent.auto_graphics_pages);
+        assert!(LayoutDetectionConfig::default().auto_graphics_pages);
+        let off: LayoutDetectionConfig =
+            toml::from_str("strategy = \"auto\"\nauto_graphics_pages = false").expect("toml config must deserialize");
+        assert!(!off.auto_graphics_pages);
     }
 
     #[test]

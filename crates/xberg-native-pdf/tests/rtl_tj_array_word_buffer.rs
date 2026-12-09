@@ -18,8 +18,8 @@
 //!    widths (`TJ` kerning offsets never modify it), the check was true
 //!    for nearly every non-empty RTL buffer — so this path didn't
 //!    *detect* direction, it unconditionally reversed every RTL `TJ`
-//!    buffer it flushed. Fixed by routing all three flush sites
-//!    (`flush_tj_buffer`, `flush_tj_span_buffer`, `cluster_to_span`)
+//!    buffer it flushed. Fixed by routing the flush sites
+//!    (`flush_tj_buffer`, `flush_tj_span_buffer`)
 //!    through the shared `bidi::apply_rtl_verdict`.
 //! 2. Even with the geometric detector wired in everywhere, it still
 //!    can't tell "already-logical content placed at plain ascending x"
