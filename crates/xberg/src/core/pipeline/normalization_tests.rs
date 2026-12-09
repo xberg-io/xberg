@@ -604,3 +604,49 @@ fn annotation_on_a_hangul_lead_grows_over_the_vowel_that_joins_it() {
         ("\u{ac00}\u{e9}".to_owned(), 0, 3)
     );
 }
+
+fn definition_item_after_nfc(term: &str, definition: &str) -> (NodeContent, (u32, u32)) {
+    let mut structure = DocumentStructure::new();
+    structure.nodes = vec![structure_node(
+        NodeContent::DefinitionItem {
+            term: term.to_owned(),
+            definition: definition.to_owned(),
+        },
+        vec![superscript(4, 5)],
+    )];
+    let mut result = ExtractedDocument {
+        content: "\u{e9}".into(),
+        document: Some(structure),
+        ..Default::default()
+    };
+    normalize_nfc(&mut result);
+    let node = result.document.unwrap().nodes.remove(0);
+    (node.content, (node.annotations[0].start, node.annotations[0].end))
+}
+
+#[test]
+fn normalize_nfc_moves_the_annotations_of_a_definition_term_with_the_term() {
+    let (content, range) = definition_item_after_nfc("e\u{301}x2", "the\u{301}");
+    assert_eq!(
+        content,
+        NodeContent::DefinitionItem {
+            term: "\u{e9}x2".to_owned(),
+            definition: "th\u{e9}".to_owned(),
+        }
+    );
+    assert_eq!(range, (3, 4));
+}
+
+/// A description without a term carries its own element's annotations, which index the definition.
+#[test]
+fn normalize_nfc_moves_the_annotations_of_a_definition_without_a_term_with_the_definition() {
+    let (content, range) = definition_item_after_nfc("", "e\u{301}x2");
+    assert_eq!(
+        content,
+        NodeContent::DefinitionItem {
+            term: String::new(),
+            definition: "\u{e9}x2".to_owned(),
+        }
+    );
+    assert_eq!(range, (3, 4));
+}

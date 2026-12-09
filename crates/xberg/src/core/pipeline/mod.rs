@@ -2096,8 +2096,15 @@ fn nfc_node(node: &mut crate::types::document_structure::DocumentNode) {
             title.iter_mut().for_each(nfc_in_place);
         }
         NodeContent::DefinitionItem { term, definition } => {
-            nfc_in_place(term);
-            nfc_in_place(definition);
+            // A description with no term keeps its own element's annotations, which index the
+            // definition (`extraction::derive`); otherwise they index the term. ~keep
+            let (annotated, plain) = if term.is_empty() {
+                (definition, term)
+            } else {
+                (term, definition)
+            };
+            nfc_annotated_text(annotated, &mut node.annotations);
+            nfc_in_place(plain);
         }
         NodeContent::List { .. }
         | NodeContent::Code { .. }

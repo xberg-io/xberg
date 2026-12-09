@@ -158,7 +158,8 @@
 /// Invalidate cached PDFs whose tracked words, broken into several `TJ` operators under a negative `Tc`, were split (#3967). ~keep
 /// Invalidate cached PDFs whose `/DeviceN` or Separation-based `/Indexed` image skipped its tint transform (#3975). ~keep
 /// Invalidate cached results whose annotation or entity range sat beside a mark that joins an earlier NFC composition (#3977). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 55;
+/// Invalidate cached results whose definition item annotations kept their offsets from before NFC (#3978). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 56;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
