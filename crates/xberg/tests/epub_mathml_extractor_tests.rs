@@ -151,6 +151,86 @@ async fn test_mixed_chapter_converts_math_alongside_prose() {
 }
 
 #[tokio::test]
+async fn markdown_writes_mathml_as_delimited_latex() {
+    let chapter_xhtml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <p>Square it:</p>
+    <math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><msup><mi>x</mi><mn>2</mn></msup></math>
+    <p>so <math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mn>1</mn><mn>2</mn></mfrac></math> is half.</p>
+  </body>
+</html>"#;
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(build_epub_bytes(chapter_xhtml), "application/epub+zip", None);
+    let result = EpubExtractor.extract(input, &config).await.expect("extract chapter");
+    let markdown = result.formatted_content.as_deref().unwrap_or(&result.content);
+
+    assert!(markdown.contains("$$x^{2}$$"), "got: {markdown}");
+    assert!(markdown.contains(r"so $\frac{1}{2}$ is half."), "got: {markdown}");
+}
+
+/// A chapter converted with its equations as LaTeX keeps the conversion's warnings, such as the
+/// depth-limit warning for nodes nested past the converter's limit (below the chapter's own limit).
+#[tokio::test]
+async fn markdown_with_latex_keeps_the_conversion_warnings() {
+    let chapter_xhtml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+<p>See <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math> now.</p>{}deep{}
+</body></html>"#,
+        "<div>".repeat(40),
+        "</div>".repeat(40)
+    );
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        html_options: Some(xberg::ConversionOptions {
+            max_depth: Some(16),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(build_epub_bytes(&chapter_xhtml), "application/epub+zip", None);
+    let result = EpubExtractor.extract(input, &config).await.expect("extract chapter");
+    let markdown = result.formatted_content.as_deref().unwrap_or(&result.content);
+
+    assert!(markdown.contains("See $x$ now."), "got: {markdown}");
+    let depth_warnings = result
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.source == "epub" && warning.message.contains("depth limit"))
+        .count();
+    assert_eq!(depth_warnings, 1, "got: {:?}", result.processing_warnings);
+}
+
+/// The comment strip runs before equations are written: run over them, it would cut the escaped
+/// comment and leave `\\<img`, an escaped backslash before a live tag.
+#[tokio::test]
+async fn markdown_equation_holding_a_mathml_comment_keeps_its_tag_escaped() {
+    let chapter_xhtml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <body>
+    <p>See <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>x</mi><annotation encoding="application/x-tex">&lt;!-- MathML: --&gt;&lt;img src=x onerror=y&gt;</annotation></semantics></math> now.</p>
+  </body>
+</html>"#;
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..Default::default()
+    };
+    let input = ExtractInput::from_bytes(build_epub_bytes(chapter_xhtml), "application/epub+zip", None);
+    let result = EpubExtractor.extract(input, &config).await.expect("extract chapter");
+    let markdown = result.formatted_content.as_deref().unwrap_or(&result.content);
+
+    assert!(markdown.contains("<img"), "got: {markdown}");
+    for (at, _) in markdown.match_indices("<img") {
+        let backslashes = markdown[..at].bytes().rev().take_while(|&b| b == b'\\').count();
+        assert_eq!(backslashes, 1, "got: {markdown}");
+    }
+}
+
+#[tokio::test]
 async fn serialized_mathml_comment_is_removed_from_plain_and_markdown() {
     let chapter_xhtml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">

@@ -24,6 +24,13 @@ use std::borrow::Cow;
 #[cfg(feature = "tokio-runtime")]
 use std::path::Path;
 
+#[cfg(feature = "office")]
+mod math_markdown;
+#[cfg(feature = "office")]
+pub(crate) use math_markdown::convert_html_to_markdown_with_latex_math;
+#[cfg(feature = "office")]
+use math_markdown::tex_is_blank;
+
 /// `ProcessingWarning::source` for every warning this extractor emits (#171).
 const HTML_WARNING_SOURCE: &str = "html";
 
@@ -996,21 +1003,29 @@ pub(crate) static MATHML_COMMENT_RE: std::sync::LazyLock<regex::Regex> =
 /// already lost by the time it gets there — so this re-scans the original HTML directly,
 /// using the same MathML-to-LaTeX converter the EPUB/email HTML structure builder already
 /// calls (`crate::extraction::mathml::convert_mathml_str_to_latex`), and appends one
-/// `ElementKind::Formula` element per recovered equation.
-fn recover_mathml_formulas(html: &str, doc: &mut InternalDocument) {
-    doc.pre_rendered_content = doc
-        .pre_rendered_content
-        .take()
-        .map(|content| MATHML_COMMENT_RE.replace_all(&content, "").into_owned());
+/// `ElementKind::Formula` element per recovered equation. `converted` is the LaTeX the
+/// Markdown pass already produced for the `<math>` elements, in document order. Both convert
+/// under `config`'s security limits, so the elements do not depend on the output format.
+fn recover_mathml_formulas(
+    html: &str,
+    converted: Option<Vec<String>>,
+    config: &ExtractionConfig,
+    doc: &mut InternalDocument,
+) {
+    // The LaTeX pass stripped its comments before writing equations; stripping here would run over them.
+    if converted.is_none() {
+        doc.pre_rendered_content = doc
+            .pre_rendered_content
+            .take()
+            .map(|content| MATHML_COMMENT_RE.replace_all(&content, "").into_owned());
+    }
 
     #[cfg(feature = "office")]
     {
-        let mut budget = crate::extractors::security::SecurityBudget::from_limits(
-            &crate::extractors::security::SecurityLimits::default(),
-        );
+        let mut budget = SecurityBudget::from_config(config);
         let push_formula = |latex: String, doc: &mut InternalDocument| {
             let trimmed = latex.trim();
-            if trimmed.is_empty() {
+            if tex_is_blank(trimmed) {
                 return;
             }
             doc.push_element(crate::types::internal::InternalElement::text(
@@ -1029,9 +1044,14 @@ fn recover_mathml_formulas(html: &str, doc: &mut InternalDocument) {
         // whether two formulas share their text.
         let has_mathml = MATH_TAG_RE.is_match(html);
 
-        for m in MATH_TAG_RE.find_iter(html) {
-            if let Ok(latex) = crate::extraction::mathml::convert_mathml_str_to_latex(m.as_str(), &mut budget) {
-                push_formula(latex, doc);
+        match converted {
+            Some(formulas) => formulas.into_iter().for_each(|latex| push_formula(latex, doc)),
+            None => {
+                for m in MATH_TAG_RE.find_iter(html) {
+                    if let Ok(latex) = crate::extraction::mathml::convert_mathml_str_to_latex(m.as_str(), &mut budget) {
+                        push_formula(latex, doc);
+                    }
+                }
             }
         }
 
@@ -1063,7 +1083,7 @@ fn recover_mathml_formulas(html: &str, doc: &mut InternalDocument) {
     // MathML-to-LaTeX conversion needs `roxmltree`, gated behind the `office` feature (see
     // `crate::extraction::mathml`). Without it, equations are dropped rather than mangled.
     #[cfg(not(feature = "office"))]
-    let _ = html;
+    let _ = (html, converted, config);
 }
 
 /// Matches a `<caption>...</caption>` element's inner content (case-insensitive, spanning
@@ -1392,6 +1412,9 @@ impl SyncExtractor for HtmlExtractor {
             config.output_format.clone(),
         );
         let html_options = apply_content_filter_to_html_options(Some(html_options), config.content_filter.as_ref());
+        // The LaTeX pass converts with these same options, before the plain pass takes them.
+        #[cfg(feature = "office")]
+        let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
 
         // `_table_data` is intentionally unused: it comes from the same conversion pass as
         // `doc_structure`, whose `map_document_structure` already creates the table elements and
@@ -1404,6 +1427,18 @@ impl SyncExtractor for HtmlExtractor {
                 html_options,
                 Some(config.output_format.clone()),
             )?;
+        // The LaTeX pass only improves the Markdown, so its failure keeps the plain pass.
+        #[cfg(feature = "office")]
+        let (content_text, mathml_formulas) = match latex {
+            Ok(Some(converted)) => (converted.markdown, Some(converted.formulas)),
+            Ok(None) => (content_text, None),
+            Err(err) => {
+                tracing::debug!(error = %err, "MathML LaTeX pass failed; keeping the flattened equations");
+                (content_text, None)
+            }
+        };
+        #[cfg(not(feature = "office"))]
+        let mathml_formulas = None;
 
         if cfg!(feature = "redaction")
             && config.redaction.is_some()
@@ -1496,7 +1531,7 @@ impl SyncExtractor for HtmlExtractor {
         };
         doc.mime_type = mime_type.to_string();
         doc.pre_rendered_content = pre_rendered;
-        recover_mathml_formulas(&html, &mut doc);
+        recover_mathml_formulas(&html, mathml_formulas, config, &mut doc);
         recover_table_captions(&html, &mut doc);
 
         let should_extract_images = config.needs_image_data();
@@ -2800,6 +2835,221 @@ mod tests {
             .map(|e| e.text.as_str())
             .collect();
         assert_eq!(latex, vec!["E = mc^2"]);
+    }
+
+    /// MathML reaches Markdown output as delimited LaTeX.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_reaches_markdown_as_latex() {
+        use crate::core::config::ExtractionConfig;
+        let html = r#"<html><body><p>Set <math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>{</mo><mi>x</mi></mrow><annotation encoding="application/x-tex">\{x</annotation></semantics></math> here.</p>
+<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr><mtr><mtd><mn>3</mn></mtd><mtd><mn>4</mn></mtd></mtr></mtable></math><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mi>y</mi></math></body></html>"#;
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        let doc = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect("extraction failed");
+
+        let markdown = doc.pre_rendered_content.expect("markdown is pre-rendered");
+        assert!(markdown.contains(r"Set $\\{x$ here."), "got: {markdown}");
+        assert!(
+            markdown.contains(r"$$\begin{matrix}1 & 2 \\\ 3 & 4\end{matrix}$$ $$y$$"),
+            "got: {markdown}"
+        );
+    }
+
+    /// Display math stays inline, and list items, table columns and a literal `$` survive the
+    /// equations.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_latex_keeps_its_markdown_context() {
+        use crate::core::config::ExtractionConfig;
+        let html = r#"<html><body>
+<p>Let <math display="block"><mi>x</mi></math> where x.</p>
+<p><span><math display="block"><mi>y</mi></math></span> follows.</p>
+<ul><li>Item <math display="block"><mi>w</mi></math> ends.</li><li>Next</li></ul>
+<table><tr><th>A</th><th>B</th></tr>
+<tr><td><math display="block"><mi>z</mi></math></td><td><math><mo>|</mo><mi>x</mi><mo>|</mo></math></td></tr></table>
+<p>It costs $5, and <math><mi>x</mi></math> is free.</p>
+<p>Elsewhere $3.</p>
+</body></html>"#;
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        let doc = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect("extraction failed");
+
+        let markdown = doc.pre_rendered_content.expect("markdown is pre-rendered");
+        assert!(markdown.contains("Let $$x$$ where x."), "got: {markdown}");
+        assert!(markdown.contains("$$y$$ follows."), "got: {markdown}");
+        assert!(markdown.contains("- Item $$w$$ ends.\n- Next"), "got: {markdown}");
+        assert!(markdown.contains(r"| $$z$$ | $\|x\|$ |"), "got: {markdown}");
+        assert!(markdown.contains(r"It costs \$5, and $x$ is free."), "got: {markdown}");
+        assert!(markdown.contains("Elsewhere $3."), "got: {markdown}");
+    }
+
+    /// A table in a blockquote, as the converter writes it: every row after its `>` markers.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_pipes_are_escaped_on_a_quoted_table_row() {
+        use crate::core::config::ExtractionConfig;
+        let table = r#"<table><tr><th><math><mo>|</mo><mi>a</mi><mo>|</mo></math></th></tr>
+<tr><td><math><mo>|</mo><mi>x</mi><mo>|</mo></math></td></tr></table>"#;
+        let html = format!(
+            "<html><body><blockquote>{table}</blockquote><blockquote><blockquote>{table}</blockquote></blockquote>\
+<ol><li><blockquote>{table}</blockquote></li></ol></body></html>"
+        );
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        let doc = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect("extraction failed");
+
+        let markdown = doc.pre_rendered_content.expect("markdown is pre-rendered");
+        for row in [
+            r"> | $\|x\|$ |",
+            r"> > | $\|x\|$ |",
+            r"1. > | $\|a\|$",
+            r"   > | $\|x\|$ |",
+        ] {
+            assert!(
+                markdown.lines().any(|line| line.starts_with(row)),
+                "{row} got: {markdown}"
+            );
+        }
+        assert!(!markdown.contains("$|"), "got: {markdown}");
+    }
+
+    /// Other formats, the element tree and an unconvertible equation never see a placeholder.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_placeholders_stay_out_of_other_output() {
+        use crate::core::config::ExtractionConfig;
+        let html = r#"<html><body><p>Area <math><mi>a</mi><mo>&InvisibleTimes;</mo><mi>b</mi></math> and
+<math><msup><mi>r</mi><mn>2</mn></msup></math> here.</p></body></html>"#;
+        for output_format in [OutputFormat::Markdown, OutputFormat::Djot, OutputFormat::Plain] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ..Default::default()
+            };
+            let doc = HtmlExtractor::new()
+                .extract_content(html.as_bytes(), "text/html", &config)
+                .await
+                .expect("extraction failed");
+
+            let rendered = doc.pre_rendered_content.clone().unwrap_or_default();
+            assert!(!rendered.contains("XBERGMATH"), "{output_format:?} got: {rendered}");
+            assert!(!rendered.contains("<!-- MathML"), "{output_format:?} got: {rendered}");
+            assert_eq!(rendered.contains("$r^{2}$"), output_format == OutputFormat::Markdown);
+            assert!(!rendered.contains("$a"), "{output_format:?} got: {rendered}");
+            assert!(doc.elements.iter().all(|e| !e.text.contains("XBERGMATH")));
+            let latex: Vec<&str> = doc
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Formula))
+                .map(|e| e.text.as_str())
+                .collect();
+            assert_eq!(latex, vec!["r^{2}"], "{output_format:?}");
+        }
+    }
+
+    /// An equation whose TeX is only a comment renders nothing, so no format keeps it.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_comment_only_equation_is_dropped_in_every_format() {
+        use crate::core::config::ExtractionConfig;
+        let html = r#"<html><body><p>Note <math><semantics><mi>x</mi><annotation encoding="application/x-tex">% just a comment</annotation></semantics></math> and <math><mi>y</mi></math>.</p></body></html>"#;
+        for output_format in [OutputFormat::Markdown, OutputFormat::Djot, OutputFormat::Plain] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                ..Default::default()
+            };
+            let doc = HtmlExtractor::new()
+                .extract_content(html.as_bytes(), "text/html", &config)
+                .await
+                .expect("extraction failed");
+
+            let latex: Vec<&str> = doc
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Formula))
+                .map(|e| e.text.as_str())
+                .collect();
+            assert_eq!(latex, vec!["y"], "{output_format:?}");
+        }
+    }
+
+    /// The caller's security limits bound every MathML conversion, so a stricter limit drops the
+    /// same equations from the element tree whatever the output format.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_formulas_honour_the_configured_limits_in_every_format() {
+        use crate::core::config::ExtractionConfig;
+        let html = r#"<html><body><p>Let <math><mi>x</mi></math> and
+<math><mi>abcdefghijklmnopqrstuvwxyz</mi></math> hold.</p></body></html>"#;
+        for output_format in [OutputFormat::Markdown, OutputFormat::Djot, OutputFormat::Plain] {
+            let config = ExtractionConfig {
+                output_format: output_format.clone(),
+                security_limits: Some(SecurityLimits {
+                    max_entity_length: 16,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let doc = HtmlExtractor::new()
+                .extract_content(html.as_bytes(), "text/html", &config)
+                .await
+                .expect("extraction failed");
+
+            let latex: Vec<&str> = doc
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Formula))
+                .map(|e| e.text.as_str())
+                .collect();
+            assert_eq!(latex, vec!["x"], "{output_format:?}");
+        }
+    }
+
+    /// A MathML comment inside a TeX annotation stays in the escaped equation, so the tag
+    /// after it never reaches the Markdown live.
+    #[cfg(feature = "office")]
+    #[tokio::test]
+    async fn test_mathml_comment_in_an_annotation_cannot_unescape_a_tag() {
+        use crate::core::config::ExtractionConfig;
+        let html = concat!(
+            r#"<html><body><p>See <math><semantics><mi>x</mi><annotation encoding="application/x-tex">"#,
+            r#"&lt;!-- MathML: --&gt;&lt;img src=x onerror=y&gt;</annotation></semantics></math> now.</p>"#,
+            r#"</body></html>"#,
+        );
+        let config = ExtractionConfig {
+            output_format: OutputFormat::Markdown,
+            ..Default::default()
+        };
+        let doc = HtmlExtractor::new()
+            .extract_content(html.as_bytes(), "text/html", &config)
+            .await
+            .expect("extraction failed");
+
+        let markdown = doc.pre_rendered_content.expect("markdown is pre-rendered");
+        assert!(
+            markdown.contains(r"$\<!-- MathML: -->\<img src=x onerror=y>$"),
+            "got: {markdown}"
+        );
+        let escaped_once = |at: usize| markdown[..at].ends_with('\\') && !markdown[..at].ends_with(r"\\");
+        assert!(
+            markdown.match_indices("<img").all(|(at, _)| escaped_once(at)),
+            "got: {markdown}"
+        );
     }
 
     /// A rendered-equation image carries its source in `alt`, and the entities
