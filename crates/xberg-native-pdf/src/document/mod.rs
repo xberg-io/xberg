@@ -1090,6 +1090,9 @@ pub struct PdfDocument {
     /// lifetime here. `Some(None)` means "checked once, no usable CMYK
     /// OutputIntent" — distinct from `None` (not yet checked).
     output_intent_cmyk_profile_cache: Mutex<Option<Option<std::sync::Arc<crate::color::IccProfile>>>>,
+    /// Tint tables of `/Separation` images, shared by every image painted in the same colour
+    /// space; see `extractors::separation_tints`.
+    pub(crate) separation_tint_cache: Mutex<crate::extractors::separation_tints::TintTableCache>,
     /// Accumulated extraction warnings for programmatic inspection.
     /// Populated when silent fallbacks occur (font not found, CMap absent, etc.).
     /// Retrieve with [`PdfDocument::warnings`]; drain with [`PdfDocument::take_warnings`].

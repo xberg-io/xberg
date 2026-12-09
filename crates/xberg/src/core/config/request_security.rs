@@ -403,6 +403,7 @@ fn tighten_security_limits(
         max_xml_depth,
         max_table_cells,
         max_pages,
+        max_html_elements,
     } = operator.cloned().unwrap_or_default();
     caller.max_archive_size = caller.max_archive_size.min(max_archive_size);
     caller.max_compression_ratio = caller.max_compression_ratio.min(max_compression_ratio);
@@ -414,6 +415,7 @@ fn tighten_security_limits(
     caller.max_xml_depth = caller.max_xml_depth.min(max_xml_depth);
     caller.max_table_cells = caller.max_table_cells.min(max_table_cells);
     caller.max_pages = stricter_cap(caller.max_pages, max_pages);
+    caller.max_html_elements = caller.max_html_elements.min(max_html_elements);
 }
 
 fn tighten_url_limits(url: &mut super::UrlExtractionConfig, operator: &super::UrlExtractionConfig) {

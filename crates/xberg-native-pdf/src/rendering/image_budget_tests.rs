@@ -7,6 +7,8 @@ mod in_place;
 mod native;
 #[path = "image_budget_tests/resize.rs"]
 mod resize;
+#[path = "image_budget_tests/separation.rs"]
+mod separation;
 #[path = "image_budget_tests/source.rs"]
 mod source;
 

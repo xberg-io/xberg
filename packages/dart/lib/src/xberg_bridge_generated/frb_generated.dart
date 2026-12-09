@@ -26412,8 +26412,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SecurityLimits dco_decode_security_limits(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return SecurityLimits(
       maxArchiveSize: dco_decode_i_64(arr[0]),
       maxCompressionRatio: dco_decode_i_64(arr[1]),
@@ -26425,6 +26425,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       maxXmlDepth: dco_decode_i_64(arr[7]),
       maxTableCells: dco_decode_i_64(arr[8]),
       maxPages: dco_decode_opt_box_autoadd_i_64(arr[9]),
+      maxHtmlElements: dco_decode_i_64(arr[10]),
     );
   }
 
@@ -38584,6 +38585,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_maxXmlDepth = sse_decode_i_64(deserializer);
     var var_maxTableCells = sse_decode_i_64(deserializer);
     var var_maxPages = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_maxHtmlElements = sse_decode_i_64(deserializer);
     return SecurityLimits(
       maxArchiveSize: var_maxArchiveSize,
       maxCompressionRatio: var_maxCompressionRatio,
@@ -38595,6 +38597,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       maxXmlDepth: var_maxXmlDepth,
       maxTableCells: var_maxTableCells,
       maxPages: var_maxPages,
+      maxHtmlElements: var_maxHtmlElements,
     );
   }
 
@@ -49726,6 +49729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_64(self.maxXmlDepth, serializer);
     sse_encode_i_64(self.maxTableCells, serializer);
     sse_encode_opt_box_autoadd_i_64(self.maxPages, serializer);
+    sse_encode_i_64(self.maxHtmlElements, serializer);
   }
 
   @protected

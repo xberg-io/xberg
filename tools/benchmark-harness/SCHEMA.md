@@ -631,7 +631,8 @@ line, and runs the first request as a discarded warmup.
 `timing_regime` is `warm_in_process` for these rows, the same regime the retained Xberg Engine
 rows use. The comparison builder partitions by timing regime: warm rows are ranked in
 `comparison.warm` against other warm rows, cold rows in `comparison.cold` against other cold rows,
-and the published `comparison.headline` is warm-first (warm whenever the run contains a warm lane).
+and the published `comparison.headline` is cold-first (cold whenever the run contains a cold lane,
+since xberg's release cells run cold; a warm-only run headlines its warm table).
 `cold_start_duration_ms` keeps the initialization cost visible in both regimes rather than
 dropping it.
 
@@ -657,7 +658,7 @@ accepts only the current version.
   `consolidate --omnidocbench-official` supplies them.
 - **`ComparisonData.headline_timing_regime` / `headline` / `warm` / `cold` / `excluded_timing_regimes`**:
   rankings are now partitioned by `timing_regime`. `headline` is the published table and is
-  warm-first; `warm` and `cold` keep each regime available separately. The flat ranking fields
+  cold-first (see [ComparisonData](#comparisondata)); `warm` and `cold` keep each regime available separately. The flat ranking fields
   (`throughput_ranking`, …) remain and mirror `cold` for older consumers, so a warm-only run has
   empty flat rankings but a populated `warm`/`headline` table. Mixed/Unknown lifecycles are listed
   in `excluded_timing_regimes` instead of silently disappearing.
@@ -772,7 +773,9 @@ disappearance).
   a measurement launches a fresh process (`cold_process`) or follows a discarded warmup in the
   same retained process (`warm_in_process`). Warm in-process diagnostics remain in detailed output
   but are excluded from competitive rankings and shared-corpus comparisons so unlike lifecycle
-  costs are never ranked together.
+  costs are never ranked together. Release validation expects each framework's declared regime
+  (`declared_timing_regime`): Docling, which runs on a persistent warm server, must report
+  `warm_in_process`; xberg and every other competitor must report `cold_process`.
 - **`FrameworkCapabilities.resource_measurement_scope`**: `isolated_process` means RSS/CPU target
   the framework process tree. `harness_process_latency_only` means an in-process adapter cannot
   isolate those resources; raw RSS/CPU fields are zero placeholders and aggregate memory/CPU
@@ -883,8 +886,9 @@ predate it.
 
 Contains all cross-framework rankings. Rankings are partitioned by timing regime first: `warm`
 contains retained-engine / persistent-server rows and `cold` contains fresh-process rows. The
-`headline` table is the published comparison and is warm-first — it equals `warm` whenever the run
-has a warm lane, otherwise `cold`. The flat ranking fields below mirror `cold` for older consumers.
+`headline` table is the published comparison and is cold-first — it equals `cold` whenever the run
+has a cold lane, otherwise `warm`. xberg's release cells run cold, so a warm-server competitor such
+as Docling appears in `warm` but not in the headline. The flat ranking fields below mirror `cold` for older consumers.
 
 ```json
 {
@@ -1133,8 +1137,9 @@ without it still load, and it does not change the schema version.
   `FrameworkProvenance.resource_measurement_scope`.
 - Missing fields still deserialize as `unknown` for diagnostics, but schema-2 sidecars are rejected
   by release validation rather than being interpreted as cold, isolated-process measurements.
-- Release artifacts require schema 3 with `cold_process` and `isolated_process`; warm in-process
-  diagnostics remain unranked and are not release-contract inputs.
+- Release artifacts require schema 3 with `isolated_process` and the framework's declared timing
+  regime: `warm_in_process` for Docling's warm server, `cold_process` for xberg and every other
+  competitor. Other warm in-process diagnostics remain unranked and are not release-contract inputs.
 
 #### Run provenance migration from schema 1 to schema 2
 

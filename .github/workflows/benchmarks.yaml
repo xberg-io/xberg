@@ -1028,7 +1028,6 @@ jobs:
             native-ebook-fast,
             native-data-fast,
             omnidocbench-native-v1,
-            omnidocbench-ocr-v1,
           ]
         exclude:
           - output_format: plaintext

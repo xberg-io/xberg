@@ -183,7 +183,7 @@ pub fn create_docling_adapter(ocr_enabled: bool) -> Result<SubprocessAdapter> {
     .with_configured_ocr(ocr_enabled)
     .with_format_aware(true)
     .with_single_file_args(single_file_args)
-    .with_warm_server(server_args, Some(server_batch_args))
+    .with_declared_warm_server(server_args, Some(server_batch_args))
     // Docling maps the forwarded Tesseract codes to EasyOCR (kor->ko, jpn->ja); the ~keep
     // ko/ja EasyOCR weights are prefetched and cached in the docling job.
     .with_ocr_language_arg("--ocr-lang")
