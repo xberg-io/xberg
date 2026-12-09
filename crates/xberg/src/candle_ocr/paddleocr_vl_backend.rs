@@ -36,7 +36,7 @@ use crate::candle_ocr::config::{
     PaddleOcrVlBackendOptions, PaddleOcrVlTaskKind, parse_backend_options, validate_optional_non_empty,
 };
 use crate::core::config::OcrConfig;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
@@ -57,7 +57,8 @@ type PooledEngine = Arc<Mutex<PaddleOcrVlEngine>>;
 ///
 /// Engines are wrapped in `Mutex` because `PaddleOcrVlEngine::process_image`
 /// takes `&mut self` (it manages an internal KV cache).
-static ENGINE_POOL: LazyLock<EngineCache<PoolKey, Mutex<PaddleOcrVlEngine>>> = LazyLock::new(EngineCache::unbounded);
+static ENGINE_POOL: LazyLock<EngineCache<PoolKey, Mutex<PaddleOcrVlEngine>>> =
+    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
 
 /// Return a cached engine for `(task, preference)`, initialising one on first use.
 ///
