@@ -6928,7 +6928,10 @@ mod tests {
         let words = crate::pdf::table_reconstruct::project_segment_words(segments, page_height, None);
         let regions = cluster_words_into_vertical_regions(&words);
         let paths = page_paths.take(&doc, 0);
-        let rule_count = crate::pdf::rules::count_rules(&paths).0;
+        let rule_count = paths
+            .iter()
+            .filter_map(crate::pdf::rules::horizontal_rule_extent)
+            .count();
 
         eprintln!("ruled count={} covered={covered:?}", ruled.tables.len());
         if let [left, right] = ruled.tables.as_slice() {
