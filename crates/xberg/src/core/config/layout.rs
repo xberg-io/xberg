@@ -308,9 +308,10 @@ pub struct LayoutDetectionConfig {
     /// `None` (the default) keeps the plain OCR text of the region. Setting a
     /// model converts each formula region crop to LaTeX. Requires the
     /// `formula-recognition` feature; without it the setting is ignored. With `vlm`, a
-    /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer that carries
-    /// less than 60% of the letters and digits of the region's text layer is refused: the text
-    /// layer is kept, as a paragraph.
+    /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer less than
+    /// 60% of whose letters and digits the region's text layer holds is refused: the text layer is
+    /// kept, as a paragraph. To read formulas only, set `vlm_regions.tables` to `false` and leave
+    /// `figures` off, or table crops go to the VLM too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub formula_model: Option<FormulaModel>,
 
