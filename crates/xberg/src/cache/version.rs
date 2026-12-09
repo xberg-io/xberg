@@ -161,7 +161,8 @@
 /// Invalidate cached results whose definition item annotations kept their offsets from before NFC (#3978). ~keep
 /// Invalidate cached PDFs whose short run, a cell word printed where no row of its table holds it, was dropped (#3983). ~keep
 /// Invalidate cached PDFs whose WinAnsi acute or dieresis kerned over its letter stayed a separate character (#3976). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 58;
+/// Invalidate cached PDFs whose table cell line opening with a composed accent was repeated as body text (#3979). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 59;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
