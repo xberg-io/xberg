@@ -141,8 +141,24 @@ fn primary_reads_the_word_gap_after_an_email_or_url() {
     }
 }
 
-/// A kern inside an e-mail address keeps it whole.
+/// A kern inside an e-mail address keeps it whole: -60 is past the detector's threshold, and only
+/// pattern protection keeps it from splitting the address.
 #[test]
 fn primary_keeps_a_kerned_email_whole() {
-    assert_eq!(primary_text("BT /F1 10 Tf [(a@b) -20 (.com)] TJ ET"), "a@b.com");
+    assert_eq!(primary_text("BT /F1 10 Tf [(a@b) -60 (.com)] TJ ET"), "a@b.com");
+}
+
+/// A period after the word that follows `x@y` makes no e-mail address of it, so the gap still splits.
+#[test]
+fn primary_reads_a_gap_after_an_at_sign_whatever_follows_later() {
+    for stream in [
+        "BT /F1 10 Tf [(x@y) -60 (z)] TJ ET",
+        "BT /F1 10 Tf [(x@y) -60 (z ends.)] TJ ET",
+    ] {
+        assert!(
+            primary_text(stream).starts_with("x@y z"),
+            "{stream}: {}",
+            primary_text(stream)
+        );
+    }
 }
