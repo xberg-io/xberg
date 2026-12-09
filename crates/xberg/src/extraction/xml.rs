@@ -211,7 +211,8 @@ fn record_open_tag(
     budget: &mut SecurityBudget,
     state: &mut XmlParseState,
 ) -> Result<()> {
-    let name: &str = e.name().as_ref();
+    let qname = e.name();
+    let name: &str = qname.as_ref();
     state.element_count += 1;
     if !state.unique_elements_set.contains(name) {
         state.unique_elements_set.insert(name.to_string());
