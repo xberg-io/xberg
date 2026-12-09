@@ -19,6 +19,7 @@ mod ligature_glyph;
 mod ocr_layer_words;
 mod pen_continuation;
 mod primary_lead_classification;
+mod primary_page_text;
 mod primary_tracked_gaps;
 mod run_continuation_bounds;
 mod script_gap_merge;

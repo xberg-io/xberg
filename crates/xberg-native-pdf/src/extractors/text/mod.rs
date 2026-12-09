@@ -261,7 +261,7 @@ pub struct TextExtractionConfig {
     ///
     /// Controls whether WordBoundaryDetector is used as:
     /// - Tiebreaker: Only when TJ and geometric signals conflict (default)
-    /// - Primary: Before creating TextSpans from tj_character_array
+    /// - Primary: Judges the TJ offsets between an array's glyphs
     ///
     /// **Default**: WordBoundaryMode::Tiebreaker (backward compatible)
     pub word_boundary_mode: WordBoundaryMode,
@@ -2685,7 +2685,7 @@ pub struct TextExtractor<'doc> {
     ///
     /// Controls whether WordBoundaryDetector is used as:
     /// - Tiebreaker: Only when TJ and geometric signals conflict (default)
-    /// - Primary: Before creating TextSpans from tj_character_array
+    /// - Primary: Judges the TJ offsets between an array's glyphs
     word_boundary_mode: WordBoundaryMode,
     /// Cached current font (updated on Tf). Avoids per-Tj HashMap lookup
     /// in advance_position_for_string.

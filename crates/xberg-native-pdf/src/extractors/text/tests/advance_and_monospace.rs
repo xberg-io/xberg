@@ -406,40 +406,6 @@ fn test_extractor_with_config_copies_word_boundary_mode() {
 }
 
 #[test]
-fn test_partition_boundary_at_start() {
-    let extractor = TextExtractor::new();
-    let chars = vec![
-        CharacterInfo {
-            code: 65,
-            glyph_id: None,
-            width: 10.0,
-            x_position: 0.0,
-            tj_offset: None,
-            font_size: 12.0,
-            is_ligature: false,
-            original_ligature: None,
-            protected_from_split: false,
-        },
-        CharacterInfo {
-            code: 66,
-            glyph_id: None,
-            width: 10.0,
-            x_position: 10.0,
-            tj_offset: None,
-            font_size: 12.0,
-            is_ligature: false,
-            original_ligature: None,
-            protected_from_split: false,
-        },
-    ];
-
-    // Boundary at 0 means empty first cluster ~keep
-    let clusters = extractor.partition_characters_by_boundaries(&chars, vec![0]);
-    // Should have just one cluster (boundary at 0 produces no items before it) ~keep
-    assert!(!clusters.is_empty());
-}
-
-#[test]
 fn test_fill_cmyk_then_change_color_space() {
     let mut extractor = TextExtractor::new();
     extractor

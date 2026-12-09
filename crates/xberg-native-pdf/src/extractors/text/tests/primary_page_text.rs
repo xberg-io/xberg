@@ -1,0 +1,85 @@
+//! `WordBoundaryMode::Primary` judges each `TJ` array's own characters and shows its text once, with a
+//! space at each word boundary it detects (#3981).
+
+use super::super::*;
+use super::extraction_and_rotation::create_test_font;
+
+/// The page text `stream` reads as under `mode`: its finished spans, joined.
+pub(super) fn page_text(mode: WordBoundaryMode, stream: &str) -> String {
+    let mut font = create_test_font();
+    font.widths = Some((32..=126).map(|code| if code == 32 { 250.0 } else { 500.0 }).collect());
+    font.first_char = Some(32);
+    font.last_char = Some(126);
+    let mut extractor = TextExtractor::with_config(TextExtractionConfig {
+        word_boundary_mode: mode,
+        ..Default::default()
+    });
+    extractor.add_font("F1".to_string(), font);
+    let spans = extractor.extract_text_spans(stream.as_bytes()).unwrap();
+    spans.iter().map(|span| span.text.as_str()).collect()
+}
+
+fn primary_text(stream: &str) -> String {
+    page_text(WordBoundaryMode::Primary, stream)
+}
+
+/// The second `TJ` shows its own text, not the first one's again. The arrays abut, so no space joins them,
+/// as in the default mode.
+#[test]
+fn primary_shows_each_tj_array_once() {
+    let stream = "BT /F1 12 Tf [(Plain) -250 (offset)] TJ [(gaps) -250 (here)] TJ ET";
+
+    assert_eq!(primary_text(stream), "Plain offsetgaps here");
+    assert_eq!(page_text(WordBoundaryMode::Tiebreaker, stream), "Plain offsetgaps here");
+}
+
+/// A lead word gap separates the second array from the first.
+#[test]
+fn primary_reads_a_lead_word_gap_between_arrays() {
+    let stream = "BT /F1 12 Tf [(Plain) -250 (offset)] TJ [-250 (gaps) -250 (here)] TJ ET";
+
+    assert_eq!(primary_text(stream), "Plain offset gaps here");
+}
+
+/// Word gaps in both arrays of a line split it into four words.
+#[test]
+fn primary_reads_the_word_gaps_of_each_array() {
+    let stream = "BT /F1 10 Tf 72 700 Td [(Ke) -20 (rn) -300 (gap)] TJ [-300 (two) -300 (words)] TJ ET";
+
+    assert_eq!(primary_text(stream), "Kern gap two words");
+}
+
+/// A line tracked by `-1 Tc` and split across two arrays: the per-glyph offsets take the pull back and
+/// leave no gap, the -400 after `d` leaves a word gap.
+#[test]
+fn primary_reads_a_tracked_negative_tc_line_split_across_arrays() {
+    let stream = "BT /F1 8.5 Tf -1 Tc 72 700 Td [(T) -120 (r) -120 (a) -120 (c) -120 (k)] TJ \
+                  [(e) -120 (d) -400 (l) -120 (i) -120 (n) -120 (e)] TJ ET";
+
+    assert_eq!(primary_text(stream), "Tracked line");
+}
+
+/// The carried pull of a tracked line takes back the lead of the next array: -400 still leaves a word gap.
+#[test]
+fn primary_reads_a_lead_word_gap_after_a_tracked_array() {
+    let stream = "BT /F1 8.5 Tf -1 Tc 72 700 Td [(T) -120 (r) -120 (a) -120 (c) -120 (k)] TJ \
+                  [-400 (n) -120 (e) -120 (w)] TJ ET";
+
+    assert_eq!(primary_text(stream), "Track new");
+}
+
+/// A literal space in the first array keeps its place, and the second array is still read.
+#[test]
+fn primary_reads_the_array_after_one_with_a_space_glyph() {
+    let stream = "BT /F1 12 Tf 72 700 Td [(a b)] TJ [(c) -300 (d)] TJ ET";
+
+    assert_eq!(primary_text(stream), "a bc d");
+}
+
+/// Two offsets between the same glyphs are one word gap, so they add one space.
+#[test]
+fn primary_adds_one_space_for_consecutive_offsets_between_two_glyphs() {
+    let stream = "BT /F1 10 Tf 20 170 Td [(a) -300 -300 (b)] TJ ET";
+
+    assert_eq!(primary_text(stream), "a b");
+}
