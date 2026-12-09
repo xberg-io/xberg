@@ -257,6 +257,17 @@ fn parse_otsl_cells(tokens: &[Token<'_>]) -> Vec<Vec<String>> {
     rows
 }
 
+/// The cell grid of a bare OTSL table, as a VLM's table answer gives it, or `None` when
+/// `input` holds no OTSL cell token.
+#[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
+pub(crate) fn otsl_table_cells(input: &str) -> Option<Vec<Vec<String>>> {
+    let tokens = tokenize(input);
+    tokens
+        .iter()
+        .any(|token| matches!(token, Token::Open(name) if OTSL_CELLS.contains(name)))
+        .then(|| parse_otsl_cells(&tokens))
+}
+
 /// Parse a DocTags stream into an `InternalDocument`.
 pub(crate) fn parse_doctags(input: &str) -> InternalDocument {
     let tokens = tokenize(input);

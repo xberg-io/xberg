@@ -297,10 +297,11 @@ fn lifted_tag(html: &str) -> Option<LiftedTag> {
     })
 }
 
-/// `<br>`, `<br/>`, `<br />` and any other run of whitespace before the optional slash.
-fn is_break_tag(tag: &str) -> bool {
-    tag.strip_prefix("<br")
-        .and_then(|rest| rest.strip_suffix('>'))
+/// `<br>`, `<br/>`, `<br />` and any other run of whitespace before the optional slash, in any case.
+pub(crate) fn is_break_tag(tag: &str) -> bool {
+    tag.get(..3)
+        .filter(|open| open.eq_ignore_ascii_case("<br"))
+        .and_then(|_| tag[3..].strip_suffix('>'))
         .map(|rest| rest.strip_suffix('/').unwrap_or(rest))
         .is_some_and(|rest| rest.chars().all(char::is_whitespace))
 }

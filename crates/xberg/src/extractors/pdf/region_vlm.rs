@@ -1,9 +1,9 @@
 //! Per-region VLM extraction for PDF layout regions.
 //!
-//! When `vlm_fallback != Disabled` and layout detection has identified
-//! `Picture` (figure), `Table` (dense table), or `Other` (unclassified complex
-//! layout) regions, this module crops those regions from the page raster, calls
-//! the VLM via [`crate::llm::region_extractor`], and splices the resulting
+//! [`region_plan`] picks the regions: `layout.vlm_regions` sends `Table` (and opt-in `Picture`)
+//! regions with PaddleOCR-VL's task prompts, otherwise `vlm_fallback != Disabled` sends
+//! `Picture`, `Table` and `Other` regions with xberg's prompts. This module crops them from the
+//! page raster, calls the VLM via [`crate::llm::region_extractor`], and splices the resulting
 //! markdown back into the assembled document at the region's original position.
 //! A table or other region's answer replaces the native tables and body paragraphs inside
 //! it, matched by box, when it carries at least 90% of their words; the rest stay and the
@@ -27,10 +27,11 @@ use std::io::Cursor;
 use image::{ExtendedColorType, ImageEncoder};
 
 use crate::RegionKind;
+use crate::core::config::layout::VlmRegionConfig;
 use crate::core::config::{ExtractionConfig, LlmConfig, VlmFallbackPolicy};
-use crate::extractors::security::SecurityLimits;
+use crate::extractors::security::{SecurityLimits, VlmEscalationBudget};
 use crate::layout::{DetectionResult, LayoutDetection};
-use crate::llm::region_extractor::extract_region_with_vlm;
+use crate::llm::region_extractor::extract_region_at_temperature;
 use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
 use crate::types::document_structure::ContentLayer;
@@ -102,44 +103,117 @@ const fn answer_replaces_native(class_name: LayoutHintClass) -> bool {
     matches!(class_name, LayoutHintClass::Table | LayoutHintClass::Other)
 }
 
-/// The VLM that layout regions are sent to, when the fallback policy is not `Disabled`.
-pub(crate) fn region_vlm_config(config: &ExtractionConfig) -> Option<&LlmConfig> {
-    config
-        .ocr
-        .as_ref()
-        .filter(|ocr| ocr.vlm_fallback != VlmFallbackPolicy::Disabled)
-        .and_then(|ocr| ocr.vlm_config.as_ref())
+/// PaddleOCR-VL's table task prompt; it answers in OTSL.
+pub(crate) const DEFAULT_TABLE_PROMPT: &str = "Table Recognition:";
+
+/// The VLM layout regions are sent to, which regions go, and the budget they draw from.
+pub(crate) struct RegionPlan<'a> {
+    pub llm: &'a LlmConfig,
+    pub regions: Option<&'a VlmRegionConfig>,
+    /// The escalation budget when region reads are escalation; a refused page keeps its native content.
+    pub budget: Option<&'a VlmEscalationBudget>,
 }
 
-/// Extract markdown from VLM for all figure / complex-layout regions across all pages.
+/// `None` without `ocr.vlm_config` or when nothing is selected; `vlm_regions` alone selects when
+/// both are set. Its reads are primary, so only `vlm_fallback`'s draw from the escalation budget.
+pub(crate) fn region_plan(config: &ExtractionConfig) -> Option<RegionPlan<'_>> {
+    let ocr = config.ocr.as_ref()?;
+    let llm = ocr.vlm_config.as_ref()?;
+    let regions = config.layout.as_ref().and_then(|layout| layout.vlm_regions.as_ref());
+    match regions {
+        Some(regions) if !regions.tables && !regions.figures => return None,
+        None if ocr.vlm_fallback == VlmFallbackPolicy::Disabled => return None,
+        _ => {}
+    }
+    let budget = if regions.is_none() {
+        super::ocr::region_budget(config)
+    } else {
+        None
+    };
+    Some(RegionPlan { llm, regions, budget })
+}
+
+impl<'a> RegionPlan<'a> {
+    /// The region kind and prompt override for `class_name`, or `None` to keep the text layer.
+    pub(crate) fn route(&self, class_name: LayoutHintClass) -> Option<(RegionKind, Option<&'a str>)> {
+        let Some(regions) = self.regions else {
+            return region_kind_for_hint(class_name).map(|kind| (kind, None));
+        };
+        match class_name {
+            LayoutHintClass::Table if regions.tables => Some((
+                RegionKind::DenseTable,
+                Some(regions.table_prompt.as_deref().unwrap_or(DEFAULT_TABLE_PROMPT)),
+            )),
+            LayoutHintClass::Picture if regions.figures => Some((RegionKind::Figure, None)),
+            _ => None,
+        }
+    }
+}
+
+/// One VLM request: a region crop as PNG and how to ask.
+pub(crate) struct VlmRequest {
+    pub png: Vec<u8>,
+    pub kind: RegionKind,
+    pub prompt: Option<String>,
+    pub reject_truncated: bool,
+}
+
+impl VlmRequest {
+    /// A table answer cut off at `max_tokens` misses the rows it never reached, so it is refused.
+    pub(crate) fn region(png: Vec<u8>, kind: RegionKind, prompt: Option<String>) -> Self {
+        Self {
+            png,
+            kind,
+            prompt,
+            reject_truncated: kind == RegionKind::DenseTable,
+        }
+    }
+}
+
+/// Ask the VLM one request; a task prompt (one of its own) has one right answer, so temperature 0.
+pub(crate) async fn ask_vlm_one(request: &VlmRequest, llm_config: &LlmConfig) -> crate::Result<String> {
+    let temperature = request.prompt.is_some().then_some(0.0);
+    let (text, usage) = extract_region_at_temperature(
+        &request.png,
+        "image/png",
+        request.kind,
+        llm_config,
+        request.prompt.as_deref(),
+        temperature,
+    )
+    .await?;
+    let truncated = usage.and_then(|usage| usage.finish_reason).as_deref() == Some("length");
+    if request.reject_truncated && truncated {
+        return Err(crate::XbergError::ocr(format!(
+            "VLM answer cut off at max_tokens={:?} (finish_reason=length); keeping the text layer",
+            llm_config.max_tokens
+        )));
+    }
+    Ok(text)
+}
+
+/// Extract markdown from the VLM for the regions `plan` routes, across all pages.
 ///
-/// Iterates the layout hints for each page. For hints whose class warrants VLM
-/// extraction ([`LayoutHintClass::Picture`] and, when requested, dense tables),
-/// crops the region from the page raster at the hint's pixel-space detection in
-/// `layout_detections`, encodes it as PNG, and calls
-/// [`extract_region_with_vlm`]. Results from all pages are collected and returned.
+/// Each routed region's crop is asked in turn ([`ask_vlm_one`]); whether an answer replaces
+/// native content is decided later, by [`inject_region_results`].
 ///
 /// # Arguments
 ///
 /// * `layout_images` — One rasterised `RgbImage` per page (same order as `layout_hints`).
 /// * `layout_hints` — Per-page layout detection results, each a `Vec<LayoutHint>`.
 /// * `layout_detections` — The pixel-space detections each page's hints were converted from, one to one.
-/// * `llm_config` — LLM provider configuration for the VLM calls.
-/// * `budget` — The document's VLM escalation budget when region reads are escalation. A page
-///   takes a slot before its first region is sent; a page refused one sends no region and keeps
-///   its native content.
+/// * `plan` - The VLM, the region selection and the escalation budget ([`region_plan`]).
 ///
 /// # Returns
 ///
-/// One [`RegionVlmResult`] per successfully extracted region, and the pages refused by `budget`.
+/// One [`RegionVlmResult`] per successfully extracted region, and the pages refused by the budget.
 /// Errors from individual regions are logged as warnings but do not propagate —
 /// a VLM failure on one region must not abort the whole extraction.
 pub(crate) async fn extract_vlm_regions(
     layout_images: &[image::RgbImage],
     layout_hints: &[Vec<LayoutHint>],
     layout_detections: &[DetectionResult],
-    llm_config: &LlmConfig,
-    budget: Option<&crate::extractors::security::VlmEscalationBudget>,
+    plan: &RegionPlan<'_>,
 ) -> RegionVlmReads {
     let mut results: Vec<RegionVlmResult> = Vec::new();
     let mut refused_pages: Vec<usize> = Vec::new();
@@ -154,10 +228,10 @@ pub(crate) async fn extract_vlm_regions(
             continue;
         };
         for (hint, det) in hints.iter().zip(detections) {
-            let Some((region_kind, crop)) = region_crop(page_index, page_image, hint, det) else {
+            let Some(crop) = region_crop(page_index, page_image, hint, det, plan) else {
                 continue;
             };
-            if budget.is_some_and(|budget| !budget.try_admit(page_index)) {
+            if plan.budget.is_some_and(|budget| !budget.try_admit(page_index)) {
                 tracing::debug!(
                     page = page_index,
                     "VLM region extraction skipped, per-document page limit reached"
@@ -165,11 +239,11 @@ pub(crate) async fn extract_vlm_regions(
                 refused_pages.push(page_index);
                 break;
             }
-            if let Some(result) =
-                extract_vlm_region(page_index, page_image, hint, (region_kind, crop), llm_config).await
-            {
-                results.push(result);
-            }
+            let Some(request) = region_request(page_index, page_image, hint, crop) else {
+                continue;
+            };
+            let answer = ask_vlm_one(&request, plan.llm).await;
+            results.extend(finish_region(page_index, hint, request.kind, answer));
         }
     }
 
@@ -195,8 +269,7 @@ fn paired_detections<'a>(
 }
 
 /// PNG-encodes a cropped region, logging and returning `None` on encode failure so a
-/// single bad crop suppresses only that region rather than aborting extraction. Split
-/// out of [`extract_vlm_region`] purely to shorten that function.
+/// single bad crop suppresses only that region rather than aborting extraction.
 fn encode_region_png(page_index: usize, crop: &image::RgbImage) -> Option<Vec<u8>> {
     let mut png_buf = Cursor::new(Vec::<u8>::new());
     let encode_result = image::codecs::png::PngEncoder::new(&mut png_buf).write_image(
@@ -216,20 +289,23 @@ fn encode_region_png(page_index: usize, crop: &image::RgbImage) -> Option<Vec<u8
     Some(png_buf.into_inner())
 }
 
-/// Returns the region kind and the pixel crop `(x, y, w, h)` for `hint`, cut from its detection `det`,
-/// or `None` when the hint is below confidence or ineligible for VLM handling, or the crop is empty
-/// or under `MIN_REGION_PIXEL_AREA`.
-fn region_crop(
+type RegionCrop<'a> = (RegionKind, Option<&'a str>, (u32, u32, u32, u32));
+
+/// Returns the region kind, the prompt override and the pixel crop `(x, y, w, h)` for `hint`, cut
+/// from its detection `det`, or `None` when the hint is below confidence or not routed by `plan`,
+/// or the crop is empty or under `MIN_REGION_PIXEL_AREA`.
+fn region_crop<'a>(
     page_index: usize,
     page_image: &image::RgbImage,
     hint: &LayoutHint,
     det: &LayoutDetection,
-) -> Option<(RegionKind, (u32, u32, u32, u32))> {
+    plan: &RegionPlan<'a>,
+) -> Option<RegionCrop<'a>> {
     if hint.confidence < MIN_REGION_CONFIDENCE {
         return None;
     }
 
-    let region_kind = region_kind_for_hint(hint.class_name)?;
+    let (region_kind, prompt) = plan.route(hint.class_name)?;
 
     let (x_left, y_top, crop_w, crop_h) = det.bbox.clamp_to_image(page_image.width(), page_image.height())?;
 
@@ -243,19 +319,18 @@ fn region_crop(
         return None;
     }
 
-    Some((region_kind, (x_left, y_top, crop_w, crop_h)))
+    Some((region_kind, prompt, (x_left, y_top, crop_w, crop_h)))
 }
 
-/// Extracts a single layout hint's region via VLM.
-async fn extract_vlm_region(
+/// The VLM request for a single routed region, or `None` when its crop fails to encode.
+fn region_request(
     page_index: usize,
     page_image: &image::RgbImage,
     hint: &LayoutHint,
-    (region_kind, (x_left, y_top, crop_w, crop_h)): (RegionKind, (u32, u32, u32, u32)),
-    llm_config: &LlmConfig,
-) -> Option<RegionVlmResult> {
+    (region_kind, prompt, (x_left, y_top, crop_w, crop_h)): RegionCrop<'_>,
+) -> Option<VlmRequest> {
     let crop = image::imageops::crop_imm(page_image, x_left, y_top, crop_w, crop_h).to_image();
-    let crop_bytes = encode_region_png(page_index, &crop)?;
+    let png = encode_region_png(page_index, &crop)?;
 
     tracing::debug!(
         page = page_index,
@@ -266,18 +341,30 @@ async fn extract_vlm_region(
         "sending region to VLM"
     );
 
-    match extract_region_with_vlm(&crop_bytes, "image/png", region_kind, llm_config, None).await {
+    Some(VlmRequest::region(png, region_kind, prompt.map(str::to_string)))
+}
+
+/// A region's answer as a result, or `None` when the call failed or came back empty.
+fn finish_region(
+    page_index: usize,
+    hint: &LayoutHint,
+    region_kind: RegionKind,
+    answer: crate::Result<String>,
+) -> Option<RegionVlmResult> {
+    match answer {
         Ok(markdown) => {
-            let trimmed = markdown.trim().to_string();
+            let trimmed = markdown.trim();
             if trimmed.is_empty() {
-                None
-            } else {
-                Some(RegionVlmResult {
-                    page_index,
-                    markdown: trimmed,
-                    hint: hint.clone(),
-                })
+                return None;
             }
+            let table = (region_kind == RegionKind::DenseTable)
+                .then(|| otsl_table_markdown(trimmed))
+                .flatten();
+            Some(RegionVlmResult {
+                page_index,
+                markdown: table.unwrap_or_else(|| trimmed.to_string()),
+                hint: hint.clone(),
+            })
         }
         Err(e) => {
             tracing::warn!(
@@ -289,6 +376,73 @@ async fn extract_vlm_region(
             None
         }
     }
+}
+
+/// An OTSL table answer as a GFM table, a merged cell's text repeated across its span. The
+/// tokenizer's worst case is quadratic, bounded here by the answer's `max_tokens`.
+fn otsl_table_markdown(answer: &str) -> Option<String> {
+    let mut cells = crate::extraction::doctags::otsl_table_cells(answer)?;
+    for cell in cells.iter_mut().flatten() {
+        *cell = escape_cell_markdown(&clean_otsl_cell(cell));
+    }
+    let markdown = crate::rendering::common::render_table_markdown(&cells);
+    (!markdown.is_empty()).then_some(markdown)
+}
+
+/// A cell's text as Markdown that [`parse_table_answer`] reads back as that text. `|` is left to
+/// the table writer; a `$..$` span is escaped too, as the parse writes a cell's math back in dollars.
+fn escape_cell_markdown(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len() + 8);
+    for c in cell.chars() {
+        if c.is_ascii_punctuation() && c != '|' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// PaddleOCR-VL breaks a cell's lines with a literal `\n` or a `<br>` and writes inline math as
+/// `\(...\)`; GFM wants none of them. Inside math a `\n` opens a command (`\nu`, `\neq`).
+fn clean_otsl_cell(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    let mut in_math = false;
+    let mut rest = cell;
+    while let Some(c) = rest.chars().next() {
+        if let Some(len) = break_tag_len(rest) {
+            out.push(' ');
+            rest = &rest[len..];
+            continue;
+        }
+        let after = &rest[c.len_utf8()..];
+        let consumed = match (c, after.chars().next()) {
+            ('\\', Some('(')) if !in_math => {
+                in_math = true;
+                out.push('$');
+                2
+            }
+            ('\\', Some(')')) if in_math => {
+                in_math = false;
+                out.push('$');
+                2
+            }
+            ('\\', Some('n')) if !in_math => {
+                out.push(' ');
+                2
+            }
+            _ => {
+                out.push(c);
+                c.len_utf8()
+            }
+        };
+        rest = &rest[consumed..];
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn break_tag_len(text: &str) -> Option<usize> {
+    let end = text.strip_prefix('<')?.find(['<', '>'])? + 1;
+    (text.as_bytes()[end] == b'>' && crate::extraction::ocr_markdown::is_break_tag(&text[..=end])).then_some(end + 1)
 }
 
 /// Finds the index in `elements` at which a region with top edge `hint_top` (PDF

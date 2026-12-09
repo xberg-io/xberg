@@ -89,7 +89,15 @@ impl OcrBackend for VlmOcrBackend {
         let languages = config.effective_languages();
         let lang_str = languages[0].as_str();
 
-        let (text, usage) = vlm_ocr(image_bytes, mime, lang_str, vlm_config, config.vlm_prompt.as_deref()).await?;
+        let (text, usage) = vlm_ocr(
+            image_bytes,
+            mime,
+            lang_str,
+            vlm_config,
+            config.vlm_prompt.as_deref(),
+            None,
+        )
+        .await?;
 
         let structure = crate::extraction::ocr_markdown::parses_ocr_markdown(config.output_format.as_ref());
         build_vlm_result(
@@ -158,6 +166,8 @@ impl OcrBackend for VlmOcrBackend {
 /// * `language` - ISO 639 language code or Tesseract language name
 ///   (e.g., `"eng"`, `"de"`, `"fra"`)
 /// * `config` - LLM provider/model configuration
+/// * `temperature` - Overrides `config.temperature` on this request only, so the request still
+///   goes through `config`'s client and its `max_concurrency` cap
 ///
 /// # Returns
 ///
@@ -174,6 +184,7 @@ pub(crate) async fn vlm_ocr(
     language: &str,
     config: &LlmConfig,
     vlm_prompt: Option<&str>,
+    temperature: Option<f64>,
 ) -> crate::Result<(String, Option<crate::types::LlmUsage>)> {
     // liter-llm applies its own 60s default when no timeout is set, which is too
     // short for full-page VLM transcription. Supply a VLM-appropriate default when
@@ -212,6 +223,7 @@ pub(crate) async fn vlm_ocr(
     request.model = super::client::request_model(config);
     request.messages = vec![message];
     super::client::apply_request_time_params(&mut request, config)?;
+    request.temperature = temperature.or(request.temperature);
 
     let response = client.chat(request).await.map_err(|e| {
         crate::XbergError::ocr(format!(
@@ -492,7 +504,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None)
+        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None, None)
             .await
             .expect("the mock endpoint answers the request");
         assert_eq!(text, "ok");
@@ -544,7 +556,7 @@ mod tests {
             ..Default::default()
         };
 
-        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None)
+        let (text, _) = super::vlm_ocr(b"not-an-image", "image/png", "eng", &config, None, None)
             .await
             .expect("the mock endpoint answers the request");
         assert_eq!(text, "ok");

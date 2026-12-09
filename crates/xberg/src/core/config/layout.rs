@@ -213,6 +213,36 @@ impl fmt::Display for LayoutDetectionModel {
     }
 }
 
+/// Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`) with its task prompts, on
+/// pages read from their text layer, whatever `ocr.vlm_fallback` says. Once set, `vlm_fallback`
+/// selects no region: unclassified (`Other`) regions, and pictures unless `figures`, stay on the
+/// text layer. A table answer replaces the native table only when it carries the native words.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VlmRegionConfig {
+    /// Send table regions. Default `true`.
+    #[serde(default = "default_true")]
+    pub tables: bool,
+    /// Send picture regions as well. Default `false`: VLMs loop or drop labels on
+    /// diagrams, and the text layer already carries a figure's own labels.
+    #[serde(default)]
+    pub figures: bool,
+    /// Prompt for table crops. Default `Table Recognition:` (PaddleOCR-VL's task prompt,
+    /// answered in OTSL, which is turned into a Markdown table).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_prompt: Option<String>,
+}
+
+impl Default for VlmRegionConfig {
+    fn default() -> Self {
+        Self {
+            tables: true,
+            figures: false,
+            table_prompt: None,
+        }
+    }
+}
+
 /// Layout detection configuration.
 ///
 /// Controls layout detection behavior in the extraction pipeline.
@@ -298,6 +328,12 @@ pub struct LayoutDetectionConfig {
     /// is experimental, ORT-only and bbox-only.
     #[serde(default)]
     pub model: LayoutDetectionModel,
+
+    /// Route native-page layout regions to `ocr.vlm_config` with its task prompts
+    /// ([`VlmRegionConfig`]) in place of `ocr.vlm_fallback`'s region selection, which then sends
+    /// nothing, unclassified (`Other`) regions included. `None` keeps that selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vlm_regions: Option<VlmRegionConfig>,
 }
 
 impl Default for LayoutDetectionConfig {
@@ -312,6 +348,7 @@ impl Default for LayoutDetectionConfig {
             acceleration: None,
             enable_chart_understanding: false,
             model: LayoutDetectionModel::default(),
+            vlm_regions: None,
         }
     }
 }
@@ -397,6 +434,22 @@ mod tests {
             Ok(LayoutDetectionModel::PpDocLayoutV3)
         );
         assert_eq!(LayoutDetectionModel::PpDocLayoutV3.to_string(), "pp_doc_layout_v3");
+    }
+
+    #[test]
+    fn vlm_regions_deserialize_with_defaults_and_refuse_unknown_fields() {
+        let config: LayoutDetectionConfig = serde_json::from_str(r#"{"vlm_regions": {"figures": true}}"#).unwrap();
+        assert_eq!(
+            config.vlm_regions,
+            Some(VlmRegionConfig {
+                figures: true,
+                ..VlmRegionConfig::default()
+            })
+        );
+        let regions = VlmRegionConfig::default();
+        assert!(regions.tables && !regions.figures && regions.table_prompt.is_none());
+        assert!(serde_json::from_str::<VlmRegionConfig>(r#"{"stream": true}"#).is_err());
+        assert!(LayoutDetectionConfig::default().vlm_regions.is_none());
     }
 
     #[test]
