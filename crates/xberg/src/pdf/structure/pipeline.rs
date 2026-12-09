@@ -79,6 +79,7 @@ const SPARSE_FONT_TIER_TOLERANCE: f32 = 0.5;
 // unique document title; reserve H1 for a title and emit these sections as H2. ~keep
 const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
+mod column_edge;
 mod prose_rows;
 mod script_evidence;
 mod stray_scripts;
@@ -2163,8 +2164,9 @@ const PARAGRAPH_SPACING_RECURRENCE_HEIGHT_FACTOR: f32 = 0.1;
 /// two font sizes before it. ~keep
 const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 
-/// Fewest lines outside a loose run, in its column and continued by the next line of their
-/// paragraph and set at the size of the line whose end is the edge, that must end at that
+/// Fewest lines outside a loose run, in its column and near it as
+/// [`column_edge::wrapped_lines_in_run_column`] bounds them, continued by the next line of
+/// their paragraph and set at the size of the line whose end is the edge, that must end at that
 /// edge, at or up to two of its font sizes before it, for it to be the column edge; the edge
 /// is the widest such one. A line set at another size, a title's or one ending in a small
 /// superscript, does not confirm it. A line always ends at its own end, so one line does not
@@ -2179,7 +2181,10 @@ const LOOSE_BLOCK_MIN_PITCH_ADVANCES: usize = 3;
 /// its lines break as one-line paragraphs do. Its lines and GH#3906's one-line paragraphs
 /// above a two-line note end around the note's first line alike. A block below a ragged
 /// paragraph whose wrapped lines end more than two font sizes apart has no edge either and
-/// breaks the same way, as it did before loose blocks were kept together. ~keep
+/// breaks the same way, as it did before loose blocks were kept together. Bounding the evidence
+/// to the run's column and its neighbourhood does not change that: the ragged paragraph is
+/// already next to the block, and its shorter line before a long word is as consistent with
+/// any edge up to that word's end as with the wider line's. ~keep
 const COLUMN_EDGE_MIN_WRAPPED_LINES: usize = 2;
 
 /// How far, as a multiple of the median line height, a line's left edge may sit from a loose
@@ -2366,13 +2371,21 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         let ran_out_of_room = |index: usize, edge: f32| {
             heading_line_ran_out_of_room(&segments[lines[index].last], &segments[lines[index + 1].first], edge)
         };
-        let continued: Vec<usize> = (0..advances.len())
+        let wrapped: Vec<usize> = (0..advances.len())
             .filter(|&index| {
                 !(run.start..=run.end).contains(&index)
                     && (left_of(&lines[index]) - run_left).abs() <= column_tolerance
                     && advances[index] <= leading + pair_height(index) * PARAGRAPH_SPACING_HEIGHT_FACTOR
             })
             .collect();
+        let continued = column_edge::wrapped_lines_in_run_column(
+            &wrapped,
+            run.start..=run.end,
+            &lines,
+            run_left,
+            |index| right_of(&lines[index]),
+            median_height,
+        );
         let size_of = |index: usize| segments[lines[index].last].font_size;
         let mut edge_lines = continued.clone();
         edge_lines.sort_by(|&a, &b| right_of(&lines[b]).total_cmp(&right_of(&lines[a])));
