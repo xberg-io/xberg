@@ -56,9 +56,9 @@ fn weigh(font: &FontInfo) -> usize {
 /// rather than LRU; the cache is correctness-neutral (a miss just re-parses the
 /// same font to the same result), so the policy only affects memory/perf.
 struct FifoFontCache {
-    entries: HashMap<u64, Arc<FontInfo>>,
+    entries: HashMap<u128, Arc<FontInfo>>,
     /// Keys in insertion order, for FIFO eviction.
-    order: VecDeque<u64>,
+    order: VecDeque<u128>,
     max_entries: usize,
     max_bytes: usize,
     used_bytes: usize,
@@ -80,11 +80,11 @@ impl FifoFontCache {
         }
     }
 
-    fn get(&self, key: u64) -> Option<Arc<FontInfo>> {
+    fn get(&self, key: u128) -> Option<Arc<FontInfo>> {
         self.entries.get(&key).map(Arc::clone)
     }
 
-    fn insert(&mut self, key: u64, font: Arc<FontInfo>) {
+    fn insert(&mut self, key: u128, font: Arc<FontInfo>) {
         // A font heavier than the whole byte budget is not stored and evicts nothing. ~keep
         let weight = weigh(&font);
         if weight > self.max_bytes {
@@ -151,7 +151,7 @@ fn cache() -> &'static RwLock<FifoFontCache> {
 ///
 /// This is called from `PdfDocument::load_fonts()` before attempting to parse
 /// a font from its dictionary.
-pub fn global_font_cache_get(identity_hash: u64) -> Option<Arc<FontInfo>> {
+pub fn global_font_cache_get(identity_hash: u128) -> Option<Arc<FontInfo>> {
     // Concurrent read lock; on poison (another thread panicked) skip the cache
     // rather than propagating the panic — font loading should still work. ~keep
     cache().read().ok()?.get(identity_hash)
@@ -162,7 +162,7 @@ pub fn global_font_cache_get(identity_hash: u64) -> Option<Arc<FontInfo>> {
 /// Called after successfully parsing a `FontInfo` from a font dictionary.
 /// The font is keyed by its identity hash so that structurally identical fonts
 /// in other documents will get a cache hit.
-pub fn global_font_cache_insert(identity_hash: u64, font: Arc<FontInfo>) {
+pub fn global_font_cache_insert(identity_hash: u128, font: Arc<FontInfo>) {
     if let Ok(mut guard) = cache().write() {
         guard.insert(identity_hash, font);
     }
@@ -412,7 +412,7 @@ mod tests {
     #[test]
     fn test_global_api_insert_get_clear_stats() {
         // Use very high unique keys to avoid collisions with other tests ~keep
-        let key_base = 9_000_000u64;
+        let key_base = 9_000_000u128;
 
         let font = Arc::new(make_test_font("GlobalTestFont"));
         global_font_cache_insert(key_base, Arc::clone(&font));

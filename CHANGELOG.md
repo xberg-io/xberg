@@ -132,6 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** a document or batch that is cancelled or reaches its time limit while waiting for a free Tesseract engine stops waiting at once instead of holding its blocking thread until another page releases one (#3858).
+- **pdf:** the process-wide font cache is keyed by a 128-bit BLAKE3 digest of the font's resolved content instead of a 64-bit hash, so unrelated fonts in different documents cannot collide on one key (#3855).
 - **structured:** JSON, JSONL, YAML and TOML input larger than `security_limits.max_content_size` is rejected before parsing instead of after the document was copied several times (#3866).
 - **pdf:** a formula region whose recognition fails now adds a `formula_recognition` processing warning, naming the page and, for an explicit GPU provider, that provider. Before, PDF extraction wrote only a log line and the page silently kept its OCR text (#3730).
 - **ocr:** the `layout-ocr` warning on an image whose layout-region OCR failed now names an explicit execution provider that had no CPU retry, as the PDF layout stage does (#3726).
