@@ -47,6 +47,7 @@ pub(crate) use converter::convert_html_to_markdown_text;
 pub(crate) use converter::convert_html_to_markdown_with_metadata;
 #[cfg(test)]
 pub(crate) use converter::convert_html_to_markdown_with_tables;
+#[cfg(feature = "email")]
 pub(crate) use converter::convert_html_to_text;
 pub(crate) use converter::extract_html_inline_images;
 #[cfg(feature = "url-ingestion")]
