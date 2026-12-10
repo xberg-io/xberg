@@ -379,25 +379,27 @@ fn source_with_array_comment(payload: &[u8]) -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn should_decline_array_comments_that_conceal_actual_text_from_admission() {
+fn should_decline_array_comments_although_native_reads_them_as_white_space() {
     let (input, _) = source_with_array_comment(b"] TJ /Span << /ActualText <FEFF17E0> >> BDC <02> Tj EMC");
     let document = PdfDocument::from_bytes(input.clone()).unwrap();
     assert!(
-        document.extract_chars(0).unwrap().iter().any(|glyph| glyph.char == '០'),
-        "Native actually executes the commented ActualText replacement"
+        document.extract_chars(0).unwrap().iter().all(|glyph| glyph.char != '០'),
+        "Native reads the bytes after the percent sign as a comment, so the ActualText replacement never runs"
     );
     declined(&input, BUDGET);
 }
 
 #[test]
-fn should_decline_array_comments_that_hide_character_allocation() {
+fn should_decline_array_comments_although_native_does_not_allocate_their_literals() {
     use xberg_native_pdf::content::{Operator, TextElement};
     let mut literal = vec![b'('; 1];
     literal.extend_from_slice(&vec![b'a'; 5000]);
     literal.push(b')');
     let (input, bytes) = source_with_array_comment(&literal);
+    let mut operations = 0;
     let mut oversized = false;
     xberg_native_pdf::content::parser::parse_and_execute_text_only(&bytes, |operation| {
+        operations += 1;
         oversized |= matches!(operation,
             Operator::TJ {array} if array.iter().any(|item| matches!(item,
                 TextElement::String(text) if text.len() == 5000)));
@@ -405,8 +407,12 @@ fn should_decline_array_comments_that_hide_character_allocation() {
     })
     .unwrap();
     assert!(
-        oversized,
-        "the real character extractor's parser consumes the commented literal"
+        operations > 0,
+        "the text parser still runs the stream around the comment"
+    );
+    assert!(
+        !oversized,
+        "the real character extractor's parser reads the commented literal as white space"
     );
     declined(&input, BUDGET);
 }
