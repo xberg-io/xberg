@@ -117,6 +117,7 @@ fn dominant_table_rotation_quadrant_requires_strict_majority_not_plurality() {
         has_header: false,
         col_count: 2,
         bbox: None,
+        closed_box: false,
     };
     assert_eq!(
         dominant_table_rotation_quadrant(&tied),
@@ -133,6 +134,7 @@ fn dominant_table_rotation_quadrant_requires_strict_majority_not_plurality() {
         has_header: false,
         col_count: 2,
         bbox: None,
+        closed_box: false,
     };
     assert_eq!(
         dominant_table_rotation_quadrant(&majority),
@@ -605,6 +607,7 @@ fn test_merge_vertically_adjacent_tables() {
         has_header: false,
         col_count: 3,
         bbox: Some(Rect::new(0.0, 100.0, 300.0, 50.0)),
+        closed_box: false,
     };
     let table2 = Table {
         rows: vec![TableRow {
@@ -642,6 +645,7 @@ fn test_merge_vertically_adjacent_tables() {
         has_header: false,
         col_count: 3,
         bbox: Some(Rect::new(0.0, 155.0, 300.0, 50.0)),
+        closed_box: false,
     };
 
     let mut tables = vec![table1, table2];
@@ -674,6 +678,7 @@ fn test_no_merge_when_gap_too_large() {
         has_header: false,
         col_count: 1,
         bbox: Some(Rect::new(0.0, 100.0, 300.0, 50.0)),
+        closed_box: false,
     };
     let table2 = Table {
         rows: vec![TableRow {
@@ -692,6 +697,7 @@ fn test_no_merge_when_gap_too_large() {
         col_count: 1,
         // Top at 200, gap = 200 - 150 = 50pt >> ADJACENT_TABLE_MERGE_GAP ~keep
         bbox: Some(Rect::new(0.0, 200.0, 300.0, 50.0)),
+        closed_box: false,
     };
 
     let mut tables = vec![table1, table2];
@@ -1196,6 +1202,7 @@ fn should_preserve_valid_sections_around_an_undersized_section() {
         col_count: 3,
         has_header: false,
         bbox: Some(Rect::new(10.0, 10.0, 90.0, 70.0)),
+        closed_box: false,
     };
     let original = header_source_diagnostic::rows(&table.rows);
     let horizontal: Vec<_> = [20.0, 40.0, 50.0]

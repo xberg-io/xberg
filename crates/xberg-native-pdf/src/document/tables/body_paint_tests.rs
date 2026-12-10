@@ -166,6 +166,7 @@ fn ruled_control() -> (Vec<Paint>, Table) {
             has_header: false,
             col_count: 2,
             bbox: Some(Rect::new(0., 16., 200., 84.)),
+            closed_box: false,
         },
     )
 }

@@ -19,6 +19,7 @@ fn merge_control_table(label: &str, page: u32, bounding_box: Option<BoundingBox>
         scripts: None,
         source_members: None,
         complete_leading_header: false,
+        closed_box: false,
         table: Table {
             cells,
             page_number: page,

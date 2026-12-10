@@ -138,7 +138,7 @@ fn cell_search_does_not_skip_a_rule_entering_its_interior() {
 }
 
 #[test]
-fn farther_corners_without_a_divider_ending_below_are_not_header_cells() {
+fn a_divider_stopping_inside_a_closed_box_does_not_split_it() {
     let points = [
         Intersection { x: 0., y: 0. },
         Intersection { x: 40., y: 0. },
@@ -175,7 +175,39 @@ fn farther_corners_without_a_divider_ending_below_are_not_header_cells() {
             end: 20.,
         },
     ];
-    assert!(build_cells_from_intersections(&points, &h, &v, &[]).is_empty());
+    // The divider at x = 40 rises from the lower rule and stops inside the box: the box is one closed-box cell.
+    let cells = build_cells_from_intersections(&points, &h, &v, &[]);
+    assert_eq!(cells.len(), 1, "{cells:?}");
+    let cell = cells[0];
+    assert!(
+        cell.closed_box && cell.x1 == 0. && cell.x2 == 80. && cell.y1 == 0. && cell.y2 == 20.,
+        "{cells:?}"
+    );
+}
+
+#[test]
+fn farther_corners_above_the_nearest_crossing_are_not_header_cells() {
+    let points = [
+        Intersection { x: 0., y: 0. },
+        Intersection { x: 40., y: 0. },
+        Intersection { x: 80., y: 0. },
+        Intersection { x: 0., y: 20. },
+        Intersection { x: 40., y: 20. },
+        Intersection { x: 80., y: 20. },
+    ];
+    let h = [0., 20.].map(|coord| Edge {
+        coord,
+        start: 0.,
+        end: 80.,
+    });
+    let v = [0., 40., 80.].map(|coord| Edge {
+        coord,
+        start: 0.,
+        end: 20.,
+    });
+    let cells = build_cells_from_intersections(&points, &h, &v, &[]);
+    assert!(!cells.iter().any(|cell| cell.x1 == 0. && cell.x2 == 80.), "{cells:?}");
+    assert!(cells.iter().all(|cell| !cell.closed_box), "{cells:?}");
 }
 
 #[test]
@@ -186,6 +218,7 @@ fn a_single_ruled_header_row_does_not_claim_the_unruled_body() {
             y1: 0.,
             x2: (column + 1) as f32 * 20.,
             y2: 20.,
+            closed_box: false,
         })
         .collect();
     cells.push(IntersectionCell {
@@ -193,6 +226,7 @@ fn a_single_ruled_header_row_does_not_claim_the_unruled_body() {
         y1: 20.,
         x2: 120.,
         y2: 40.,
+        closed_box: false,
     });
     let groups = attach_spanning_headers(&cells, group_cells_into_tables(&cells), 6);
     assert_eq!(groups.len(), 2);
@@ -671,18 +705,21 @@ fn sparse_header_boxes_do_not_form_a_new_table() {
             y1: 20.,
             x2: 80.,
             y2: 40.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 0.,
             y1: 0.,
             x2: 40.,
             y2: 20.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.,
             y1: 0.,
             x2: 80.,
             y2: 20.,
+            closed_box: false,
         },
     ];
     let groups = attach_spanning_headers(&cells, group_cells_into_tables(&cells), 6);
@@ -738,30 +775,35 @@ fn spanning_header_stays_in_body_group() {
             y1: 40.,
             x2: 80.,
             y2: 60.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 0.,
             y1: 0.,
             x2: 40.,
             y2: 20.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.,
             y1: 0.,
             x2: 80.,
             y2: 20.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 0.,
             y1: 20.,
             x2: 40.,
             y2: 40.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.,
             y1: 20.,
             x2: 80.,
             y2: 40.,
+            closed_box: false,
         },
     ];
     let groups = attach_spanning_headers(&cells, group_cells_into_tables(&cells), 2);
@@ -779,6 +821,7 @@ fn unrelated_cells_stay_separate_after_header_attachment() {
                 y1: row as f32 * 20.,
                 x2: (column + 1) as f32 * 40.,
                 y2: (row + 1) as f32 * 20.,
+                closed_box: false,
             })
         })
         .collect();
@@ -790,6 +833,7 @@ fn unrelated_cells_stay_separate_after_header_attachment() {
                 y1: 50.,
                 x2: 120.,
                 y2: 70.,
+                closed_box: false,
             },
         ),
         (
@@ -799,6 +843,7 @@ fn unrelated_cells_stay_separate_after_header_attachment() {
                 y1: 40.,
                 x2: 160.,
                 y2: 60.,
+                closed_box: false,
             },
         ),
     ] {
@@ -864,18 +909,21 @@ fn rowspan_preserves_label_once_and_rejects_outside_text() {
             y1: 0.,
             x2: 40.,
             y2: 40.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.,
             y1: 0.,
             x2: 80.,
             y2: 20.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.,
             y1: 20.,
             x2: 80.,
             y2: 40.,
+            closed_box: false,
         },
     ];
     let spans = [
@@ -902,18 +950,21 @@ fn colspan_preserves_off_center_header_once() {
             y1: 20.,
             x2: 80.,
             y2: 40.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 0.,
             y1: 0.,
             x2: 40.,
             y2: 20.,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.,
             y1: 0.,
             x2: 80.,
             y2: 20.,
+            closed_box: false,
         },
     ];
     let spans = [create_test_span("Heading", 50., 28., 20., 6.)];
@@ -942,6 +993,7 @@ fn grid_has_cell_skips_cell_with_reversed_boundaries() {
         y1: 40.,
         x2: 40.,
         y2: 0.,
+        closed_box: false,
     }];
     let result = assign_spans_to_intersection_grid(&cells, &[0., 40., 80.], &[0., 20., 40.], 2, &[], &[], true);
     assert!(result.is_some(), "malformed cell geometry must not panic");
@@ -977,18 +1029,21 @@ fn intersection_grid_keeps_superscripts_and_boundary_text_in_their_cells() {
             y1: 0.0,
             x2: 40.0,
             y2: 20.0,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 40.0,
             y1: 0.0,
             x2: 70.0,
             y2: 20.0,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 70.0,
             y1: 0.0,
             x2: 100.0,
             y2: 20.0,
+            closed_box: false,
         },
     ];
     let spans = vec![
@@ -1044,18 +1099,21 @@ fn unruled_band_between_ruled_bands_is_not_cut_at_phantom_columns() {
             y1: 525.9,
             x2: 289.2,
             y2: 585.9,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 289.2,
             y1: 525.9,
             x2: 317.6,
             y2: 585.9,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 317.6,
             y1: 525.9,
             x2: 551.5,
             y2: 585.9,
+            closed_box: false,
         },
         // Unruled band y[465.4, 525.9]: same corner grid, but no V rule spans it — the
         // corners only exist because the ruled band above terminates its dividers there.
@@ -1064,18 +1122,21 @@ fn unruled_band_between_ruled_bands_is_not_cut_at_phantom_columns() {
             y1: 465.4,
             x2: 289.2,
             y2: 525.9,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 289.2,
             y1: 465.4,
             x2: 317.6,
             y2: 525.9,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 317.6,
             y1: 465.4,
             x2: 551.5,
             y2: 525.9,
+            closed_box: false,
         },
     ];
     let xs = [44.8, 289.2, 317.6, 551.5];
@@ -1395,5 +1456,222 @@ fn test_line_clustering_multiple_tables() {
         clusters.len(),
         2,
         "Should find 2 separate table regions with optimized clustering"
+    );
+}
+
+/// A box drawn as one closed cell: two dividers rise from its lower rule and stop inside it, above a 2-row grid
+/// whose columns line up with the dividers. The box holds a title and a row of labels. ~keep
+fn closed_box_grid(dividers: bool) -> (Vec<TextSpan>, Vec<crate::elements::PathContent>) {
+    let mut paths = vec![make_rect_path(170., 180., 190., 40.)];
+    if dividers {
+        paths.extend([make_v_line(250., 180., 20.), make_v_line(320., 180., 20.)]);
+    }
+    paths.extend([100., 140., 180.].map(|y| make_h_line(100., y, 260.)));
+    paths.extend([100., 170., 250., 320., 360.].map(|x| make_v_line(x, 100., 80.)));
+    let spans = vec![
+        create_test_span("Predicted", 220., 204., 40., 10.),
+        create_test_span("class", 265., 204., 30., 10.),
+        create_test_span("Neg", 195., 184., 20., 10.),
+        create_test_span("Pos", 275., 184., 20., 10.),
+        create_test_span("Total", 335., 184., 20., 10.),
+        create_test_span("Alpha", 104., 154., 40., 10.),
+        create_test_span("10", 200., 154., 10., 10.),
+        create_test_span("3", 280., 154., 10., 10.),
+        create_test_span("13", 335., 154., 10., 10.),
+        create_test_span("Beta", 104., 114., 40., 10.),
+        create_test_span("4", 200., 114., 10., 10.),
+        create_test_span("8", 280., 114., 10., 10.),
+        create_test_span("12", 335., 114., 10., 10.),
+    ];
+    (spans, paths)
+}
+
+fn cell_words(table: &Table) -> Vec<String> {
+    let mut words: Vec<String> = table
+        .rows
+        .iter()
+        .flat_map(|row| &row.cells)
+        .flat_map(|cell| cell.text.split_whitespace().map(str::to_owned))
+        .collect();
+    words.sort();
+    words
+}
+
+#[test]
+fn a_box_whose_dividers_stop_inside_it_is_one_flagged_cell_with_one_label_band() {
+    let (spans, paths) = closed_box_grid(true);
+    let tables = detect_tables_with_lines(&spans, &paths, &TableDetectionConfig::strict());
+    let [table] = tables.as_slice() else {
+        panic!("one table expected, got {}", tables.len());
+    };
+    assert!(table.closed_box, "the box formed a closed-box cell");
+    let mut expected: Vec<String> = spans.iter().map(|span| span.text.clone()).collect();
+    expected.sort();
+    assert_eq!(
+        cell_words(table),
+        expected,
+        "every printed word stays in exactly one cell"
+    );
+    let band = table
+        .rows
+        .iter()
+        .find(|row| row.cells.iter().any(|cell| cell.text.contains("Predicted")))
+        .expect("the label band is a row");
+    assert!(band.is_header, "the label band is a header row");
+    assert!(
+        band.cells
+            .iter()
+            .any(|cell| cell.text.contains("Predicted") && cell.text.contains("Total") && cell.is_header),
+        "the title and the label row stay in one header cell: {:?}",
+        band.cells.iter().map(|cell| &cell.text).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_box_with_no_dividers_inside_it_is_not_flagged() {
+    let (spans, paths) = closed_box_grid(false);
+    let tables = detect_tables_with_lines(&spans, &paths, &TableDetectionConfig::strict());
+    assert!(!tables.is_empty(), "the grid is still found");
+    assert!(tables.iter().all(|table| !table.closed_box));
+}
+
+/// One ruled row: a closed box between plain cells, each cell with two lines of text. ~keep
+fn closed_box_label_band() -> (Vec<TextSpan>, Vec<crate::elements::PathContent>) {
+    let mut paths = vec![make_rect_path(170., 180., 190., 40.)];
+    paths.extend([make_v_line(250., 180., 20.), make_v_line(320., 180., 20.)]);
+    paths.extend([180., 220.].map(|y| make_h_line(100., y, 540.)));
+    paths.extend([100., 170., 360., 430., 500., 570., 640.].map(|x| make_v_line(x, 180., 40.)));
+    let mut spans = Vec::new();
+    for (x, name) in [(110., "A"), (370., "B"), (440., "C"), (510., "D"), (580., "E")] {
+        spans.push(create_test_span(&format!("{name}1"), x, 204., 20., 10.));
+        spans.push(create_test_span(&format!("{name}2"), x, 184., 20., 10.));
+    }
+    spans.push(create_test_span("Top", 220., 204., 30., 10.));
+    spans.push(create_test_span("Low", 220., 184., 30., 10.));
+    (spans, paths)
+}
+
+/// The label band of a closed box with no body rows under it stays one header row. A one-row grid is not a
+/// table: without the header mark the text-position split cuts the band into two rows and a table appears. ~keep
+#[test]
+fn a_closed_box_label_band_with_no_body_rows_is_not_a_table() {
+    let (spans, paths) = closed_box_label_band();
+    let tables = detect_tables_with_lines(&spans, &paths, &TableDetectionConfig::strict());
+    assert!(
+        tables.iter().all(|table| !table.is_real_grid()),
+        "no real grid expected, got {:?}",
+        tables
+            .iter()
+            .map(|table| table.rows.iter().map(|row| row.cells.len()).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    );
+}
+
+fn band_row(x: f32, y: f32, width: f32, height: f32) -> TableRow {
+    let cell = TableCell {
+        text: "Band".to_string(),
+        spans: Vec::new(),
+        colspan: 1,
+        rowspan: 1,
+        mcids: Vec::new(),
+        bbox: Some(Rect::new(x, y, width, height)),
+        is_header: false,
+    };
+    TableRow {
+        cells: vec![cell],
+        is_header: false,
+    }
+}
+
+fn boxed_cell() -> IntersectionCell {
+    IntersectionCell {
+        x1: 0.,
+        y1: 0.,
+        x2: 100.,
+        y2: 20.,
+        closed_box: true,
+    }
+}
+
+#[test]
+fn a_row_of_the_exact_size_of_a_closed_box_cell_is_its_label_band() {
+    let mut rows = [band_row(0., 0., 100., 20.)];
+    mark_closed_box_label_rows(&mut rows, &[boxed_cell()]);
+    assert!(rows[0].is_header && rows[0].cells[0].is_header);
+}
+
+#[test]
+fn a_row_that_misses_one_edge_of_a_closed_box_cell_is_not_its_label_band() {
+    let rows = [
+        ("left edge", band_row(10., 0., 90., 20.)),
+        ("right edge", band_row(0., 0., 90., 20.)),
+        ("top edge", band_row(0., 0., 100., 30.)),
+        ("bottom edge", band_row(0., -10., 100., 30.)),
+    ];
+    for (edge, row) in rows {
+        let mut rows = [row];
+        mark_closed_box_label_rows(&mut rows, &[boxed_cell()]);
+        assert!(!rows[0].is_header && !rows[0].cells[0].is_header, "{edge}");
+    }
+}
+
+fn table_at(x: f32, y: f32, width: f32, height: f32) -> Table {
+    let mut table = Table::new();
+    table.bbox = Some(Rect::new(x, y, width, height));
+    table
+}
+
+fn flagged_by(table: Table, group_box: [f32; 4]) -> bool {
+    mark_closed_box_tables(vec![table], &[group_box])[0].closed_box
+}
+
+#[test]
+fn a_table_sharing_half_of_its_smaller_area_with_a_closed_box_group_is_flagged() {
+    assert!(
+        flagged_by(table_at(0., 0., 10., 10.), [4., 0., 14., 10.]),
+        "just over half"
+    );
+    assert!(
+        flagged_by(table_at(10., 10., 10., 10.), [0., 0., 100., 100.]),
+        "a small table inside a large box"
+    );
+    assert!(
+        flagged_by(table_at(0., 0., 100., 100.), [10., 10., 20., 20.]),
+        "a large table around a small box"
+    );
+}
+
+#[test]
+fn a_table_sharing_less_than_half_of_its_smaller_area_with_a_closed_box_group_is_not_flagged() {
+    assert!(!flagged_by(table_at(0., 0., 10., 10.), [8., 0., 18., 10.]), "a fifth");
+    assert!(
+        !flagged_by(table_at(0., 0., 10., 10.), [20., 20., 30., 30.]),
+        "apart on both axes, where both extents are negative"
+    );
+}
+
+#[test]
+fn a_header_cell_with_no_body_cell_under_it_keeps_the_top_of_the_body_as_its_floor() {
+    let cell = |x1: f32, y1: f32, x2: f32, y2: f32, closed_box: bool| IntersectionCell {
+        x1,
+        y1,
+        x2,
+        y2,
+        closed_box,
+    };
+    let cells = [
+        cell(0., 0., 40., 20., true),
+        cell(40., 0., 80., 20., false),
+        cell(40., 20., 80., 60., false),
+        cell(0., 20., 38., 40., false),
+        cell(38., 20., 40., 40., false),
+    ];
+    let joined = attach_spanning_headers(&cells, vec![vec![0, 1, 2], vec![3]], 3);
+    assert_eq!(joined.len(), 1, "a header over the box cell joins the body: {joined:?}");
+    let apart = attach_spanning_headers(&cells, vec![vec![0, 1, 2], vec![3, 4]], 3);
+    assert_eq!(
+        apart.len(),
+        2,
+        "a sliver with no body cell under it keeps the group out: {apart:?}"
     );
 }
