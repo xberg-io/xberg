@@ -239,12 +239,33 @@ pub(crate) fn is_cjk_char(c: char) -> bool {
     )
 }
 
+/// Returns true for a Hangul syllable, the block [`is_cjk_char`] covers from U+AC00 to U+D7AF.
+fn is_hangul_syllable(c: char) -> bool {
+    matches!(c as u32, 0xAC00..=0xD7AF)
+}
+
+/// Returns true for a character of a script written with no space between words: a CJK
+/// ideograph, Hiragana or Katakana. Hangul is CJK but not one of these, because Korean is written
+/// with a space between words, as `xberg_native_pdf`'s `strip_cjk_digit_boundary_spaces` also
+/// records. ~keep
+fn is_unspaced_script_char(c: char) -> bool {
+    is_cjk_char(c) && !is_hangul_syllable(c)
+}
+
 /// Returns true if a space should be inserted between two adjacent text chunks.
-/// CJK text should not have spaces between them.
+/// Chinese and Japanese text should not have spaces between them; Korean keeps its word spaces.
 pub(super) fn needs_space_between(prev: &str, next: &str) -> bool {
-    let prev_ends_cjk = prev.chars().last().is_some_and(is_cjk_char);
-    let next_starts_cjk = next.chars().next().is_some_and(is_cjk_char);
-    !(prev_ends_cjk && next_starts_cjk)
+    let prev_ends_unspaced = prev.chars().last().is_some_and(is_unspaced_script_char);
+    let next_starts_unspaced = next.chars().next().is_some_and(is_unspaced_script_char);
+    !(prev_ends_unspaced && next_starts_unspaced)
+}
+
+/// Whether a line break with no space drawn at it falls between two Hangul syllables. Korean
+/// wraps inside a word as well as between words, and a wrap inside a word draws no separator, so
+/// its two halves rejoin with nothing, while a wrap between words keeps the space the page draws
+/// there. The same rule as `xberg_native_pdf`'s `hangul_midword_line_wrap`. ~keep
+fn wraps_inside_a_hangul_word(prev_word: &str, next_word: &str) -> bool {
+    prev_word.chars().last().is_some_and(is_hangul_syllable) && next_word.chars().next().is_some_and(is_hangul_syllable)
 }
 
 /// A raised number at the start of a paragraph can label a note definition.
@@ -270,7 +291,8 @@ pub(super) fn raised_numeric_prefix_has_word_gap(marker: &SegmentData, body: &Se
 /// boundaries (e.g. "elit" -> "eli" + "t"). Those spans are visually adjacent (or
 /// overlapping) on the same baseline, unlike spans separated by an actual space
 /// character. When the two segments sit on different lines (a wrapped-line reflow),
-/// geometry is not meaningful and a space is always inserted, matching prior behavior.
+/// geometry is not meaningful and a space is inserted, unless the wrap splits a Hangul
+/// word (`wraps_inside_a_hangul_word`).
 pub(super) fn segments_need_space(
     prev_seg: &SegmentData,
     prev_word: &str,
@@ -307,7 +329,7 @@ pub(super) fn segments_need_space(
     let eff_height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
     let same_line = (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() < eff_height * 0.5;
     if !same_line {
-        return true;
+        return !wraps_inside_a_hangul_word(prev_word, next_word);
     }
 
     let (prev_start, prev_end) = prev_seg.upright_advance_extent();
@@ -468,6 +490,28 @@ mod tests {
         let prev = segment("\u{4E00} ", 100.0, 12.0, 12.0, 700.0);
         let next = segment("\u{4E01}", 112.0, 12.0, 12.0, 700.0);
         assert!(!segments_need_space(&prev, "\u{4E00}", &next, "\u{4E01}"));
+    }
+
+    /// Korean is written with a space between words, unlike Chinese and Japanese: the space a line
+    /// draws between two Hangul words stays, and only a word a line break splits rejoins.
+    #[test]
+    fn should_keep_the_drawn_space_between_hangul_words() {
+        assert!(needs_space_between("오늘", "아침에"));
+        assert!(needs_space_between("大韓民國", "헌법"));
+        assert!(!needs_space_between("今日", "は"));
+        assert!(!needs_space_between("\u{4E00}", "\u{4E01}"));
+
+        let spaced = segment("오늘 ", 100.0, 30.0, 10.0, 700.0);
+        let next = segment("아침에", 130.0, 30.0, 10.0, 700.0);
+        assert!(segments_need_space(&spaced, "오늘", &next, "아침에"));
+
+        let line_end = segment("우리 집고양이와 ", 100.0, 90.0, 10.0, 700.0);
+        let line_start = segment("공원에서", 100.0, 40.0, 10.0, 686.0);
+        assert!(segments_need_space(&line_end, "집고양이와", &line_start, "공원에서"));
+
+        let wrapped = segment("우리 집고양", 100.0, 60.0, 10.0, 700.0);
+        let remainder = segment("이와 공원에서", 100.0, 70.0, 10.0, 686.0);
+        assert!(!segments_need_space(&wrapped, "집고양", &remainder, "이와"));
     }
 
     #[test]
