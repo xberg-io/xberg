@@ -794,3 +794,17 @@ fn separate_text_objects_break_script_adjacency_at_identical_positions() {
         assert_eq!(extract(stream), (base, suffix, false));
     }
 }
+
+/// A mirrored run (`a < 0`) keeps the old path: a `Tm` ten word spaces past its last glyph does not end it, while
+/// the same run upright ends there. ~keep
+#[test]
+fn tm_parts_words_leaves_a_mirrored_run_to_the_old_path() {
+    let mut buffer = run_of_width_10();
+    buffer.unicode = "xy".to_string();
+    buffer.char_widths = vec![5.0, 5.0];
+    buffer.cached_font = Some(Arc::new(create_test_font()));
+    let e = buffer.start_matrix.e + 40.0;
+    assert!(TextExtractor::tm_parts_words(&buffer, e, 10.0), "upright");
+    buffer.start_matrix.a = -1.0;
+    assert!(!TextExtractor::tm_parts_words(&buffer, e, 10.0), "mirrored");
+}

@@ -13,17 +13,6 @@ use super::*;
 /// of it. 0.85 sits between them and clears the rounding of a placed coordinate. ~keep
 const TM_WORD_GAP_OF_SPACE: f32 = 0.85;
 
-/// Whether `character` belongs to a script written without a space between words: Thai, Lao, Khmer and Burmese,
-/// as the text layer's script detector names them, and Han and kana. A gap between two clusters of such a script is
-/// no word break. ~keep
-fn is_spaceless_script_char(character: char) -> bool {
-    use crate::text::complex_script_detector::{ComplexScript, detect_complex_script, is_han_or_kana};
-    matches!(
-        detect_complex_script(character as u32),
-        Some(ComplexScript::Thai | ComplexScript::Lao | ComplexScript::Khmer | ComplexScript::Burmese)
-    ) || is_han_or_kana(character as u32)
-}
-
 /// The least gap, in word spaces, that ends a run, whatever its placement gap. Measured on synthetic
 /// glyph-placed words: words tracked at -0.05 em leave 0.82 of Helvetica's space and part, while a word
 /// gap near zero or below, as tighter tracking leaves, keeps letters drawn over each other in their run. ~keep
@@ -926,15 +915,17 @@ impl<'doc> TextExtractor<'doc> {
     /// the word break. The placement gap is the mean gap of the run's `Tm` jumps when at least half of
     /// its letter boundaries are jumps, else 0. A run of one letter ends only at
     /// `TM_LONE_LETTER_GAP_OF_SPACE` word spaces. Fixed-pitch, vertical, rotated and mirrored
-    /// (`a <= 0`) runs, runs that end in white space and runs with no cached font keep the old path. ~keep
+    /// (`a <= 0`) runs, runs that end in white space or in a letter of a script written without word
+    /// spaces, and runs with no cached font keep the old path. ~keep
     pub(super) fn tm_parts_words(buffer: &TjBuffer, e: f32, font_size: f32) -> bool {
+        use crate::text::complex_script_detector::ends_in_spaceless_script;
         let start = buffer.start_matrix;
         if buffer.wmode != 0
             || buffer.is_monospace
             || start.b != 0.0
             || start.a <= 0.0
             || buffer.unicode.ends_with(char::is_whitespace)
-            || buffer.unicode.chars().next_back().is_some_and(is_spaceless_script_char)
+            || ends_in_spaceless_script(&buffer.unicode)
         {
             return false;
         }

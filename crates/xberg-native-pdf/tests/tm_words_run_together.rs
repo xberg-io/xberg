@@ -209,7 +209,16 @@ fn pdf(content: &[u8], font: Font) -> Vec<u8> {
         let upper = (0..26u32).map(|i| (65 + i, 65 + i));
         let pairs: String = lower
             .chain(upper)
-            .map(|(from, to)| format!("<{from:02X}> <{to:04X}>\n"))
+            .map(|(from, to)| {
+                // A code past the BMP maps to its UTF-16 surrogate pair. ~keep
+                let units: String = char::from_u32(to)
+                    .expect("a scalar value")
+                    .encode_utf16(&mut [0; 2])
+                    .iter()
+                    .map(|unit| format!("{unit:04X}"))
+                    .collect();
+                format!("<{from:02X}> <{units}>\n")
+            })
             .collect();
         let cmap = format!(
             "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Adobe-Identity-UCS def \
@@ -690,6 +699,61 @@ fn tracked_words_part_only_at_a_word_gap_of_at_least_0_8_word_spaces() {
     assert_eq!(tokens_of(&together, Font::Helvetica), joined, "tracking -0.06 em");
 }
 
+/// Words a page places one by one at Helvetica 10 pt keep one run at a gap of 0.234 em (0.84 of the word space)
+/// and part at 0.238 em (0.86 of it): the bound is 0.85 of the word space.
+#[test]
+fn words_one_per_show_part_at_0_86_word_spaces_and_not_at_0_84() {
+    let joined: Vec<String> = (0..3).map(|_| VOCABULARY.concat()).collect();
+    assert_eq!(
+        tokens_at(
+            10.0,
+            Pieces::Words,
+            0.234,
+            Layout::OneTextObject,
+            Font::Helvetica,
+            100.0
+        ),
+        joined,
+        "gap 0.234 em"
+    );
+    assert_eq!(
+        tokens_at(
+            10.0,
+            Pieces::Words,
+            0.238,
+            Layout::OneTextObject,
+            Font::Helvetica,
+            100.0
+        ),
+        expected(),
+        "gap 0.238 em"
+    );
+}
+
+/// Letters placed one by one at a tracking that leaves a word gap of 0.81 of the word space part the words, and
+/// at 0.79 of it keep them in one run: the least gap is 0.8 of the word space, whatever the placement gap.
+#[test]
+fn tracked_words_part_at_0_81_word_spaces_and_not_at_0_79() {
+    let lines = pairs(|_, word| letters(word));
+    let tracking = |share: f32| share * 0.278 - 0.278;
+    let apart = pieces_content(10.0, &lines, |_, _| tracking(0.81), Font::Helvetica);
+    assert_eq!(
+        tokens_of(&apart, Font::Helvetica),
+        drawn(&lines),
+        "word gap 0.81 word spaces"
+    );
+    let joined: Vec<String> = lines
+        .iter()
+        .map(|line| drawn(std::slice::from_ref(line)).concat())
+        .collect();
+    let together = pieces_content(10.0, &lines, |_, _| tracking(0.79), Font::Helvetica);
+    assert_eq!(
+        tokens_of(&together, Font::Helvetica),
+        joined,
+        "word gap 0.79 word spaces"
+    );
+}
+
 /// Letters drawn over each other at a tight tracking, with or without jitter, keep one run per line: a
 /// word gap near zero or below is no word gap, whatever the run's placement gap. The first letter of a
 /// line keeps the pen right of its own origin: a matrix that sets the pen before the run began is a
@@ -809,8 +873,9 @@ fn a_run_in_a_font_the_page_does_not_define_keeps_its_old_path() {
     );
 }
 
-/// The scripts that write no space between words. Khmer, Thai, Burmese, Han and kana take 26 places in a
-/// row; Lao skips the places no letter holds.
+/// The scripts that write no space between words. Most take 26 places in a row; Lao and Tibetan skip the places
+/// no letter holds, the kana extension repeats its 16 letters, and the CJK marks take the marks of the Han and kana
+/// scripts.
 fn script_face(script: &str) -> Font {
     let codes = match script {
         "khmer" => std::array::from_fn(|i| 0x1780 + i as u32),
@@ -818,6 +883,24 @@ fn script_face(script: &str) -> Font {
         "burmese" => std::array::from_fn(|i| 0x1000 + i as u32),
         "han" => std::array::from_fn(|i| 0x4E00 + i as u32),
         "kana" => std::array::from_fn(|i| 0x3042 + i as u32),
+        "halfwidth-katakana" => std::array::from_fn(|i| 0xFF71 + i as u32),
+        "kana-extension" => std::array::from_fn(|i| 0x31F0 + (i % 16) as u32),
+        "han-extension-g" => std::array::from_fn(|i| 0x30000 + i as u32),
+        "han-extension-h" => std::array::from_fn(|i| 0x31350 + i as u32),
+        "han-extension-j" => std::array::from_fn(|i| 0x323B0 + i as u32),
+        "compatibility-ideographs" => std::array::from_fn(|i| 0xF900 + i as u32),
+        "bopomofo" => std::array::from_fn(|i| 0x3105 + i as u32),
+        "yi" => std::array::from_fn(|i| 0xA000 + i as u32),
+        "tangut" => std::array::from_fn(|i| 0x17000 + i as u32),
+        "javanese" => std::array::from_fn(|i| 0xA984 + i as u32),
+        // The consonants U+0F40..U+0F47 and U+0F49..U+0F5A: no letter holds U+0F48. ~keep
+        "tibetan" => std::array::from_fn(|i| 0x0F40 + i as u32 + u32::from(i >= 8)),
+        // The ideographic marks of the CJK symbols block, each of the Han or a kana script by its script
+        // extensions. ~keep
+        "cjk-marks" => [
+            0x3001, 0x3002, 0x3003, 0x3005, 0x3006, 0x3007, 0x3008, 0x3009, 0x300A, 0x300B, 0x300C, 0x300D, 0x300E,
+            0x300F, 0x3010, 0x3011, 0x3021, 0x3022, 0x3023, 0x3024, 0x3025, 0x3026, 0x3027, 0x3028, 0x3029, 0x3038,
+        ],
         "lao" => [
             0x0E81, 0x0E82, 0x0E84, 0x0E87, 0x0E88, 0x0E8A, 0x0E8D, 0x0E94, 0x0E95, 0x0E96, 0x0E97, 0x0E99, 0x0E9A,
             0x0E9B, 0x0E9C, 0x0E9D, 0x0E9E, 0x0E9F, 0x0EA1, 0x0EA2, 0x0EA3, 0x0EA5, 0x0EA7, 0x0EAA, 0x0EAB, 0x0EAD,
@@ -914,6 +997,18 @@ spaceless_script_rows!("lao": lao_clusters_stay_whole_at_every_gap, lao_words_on
 spaceless_script_rows!("burmese": burmese_clusters_stay_whole_at_every_gap, burmese_words_one_per_show_stay_glued);
 spaceless_script_rows!("han": han_clusters_stay_whole_at_every_gap, han_words_one_per_show_stay_glued);
 spaceless_script_rows!("kana": kana_clusters_stay_whole_at_every_gap, kana_words_one_per_show_stay_glued);
+spaceless_script_rows!("halfwidth-katakana": halfwidth_katakana_clusters_stay_whole_at_every_gap, halfwidth_katakana_words_one_per_show_stay_glued);
+spaceless_script_rows!("kana-extension": kana_extension_clusters_stay_whole_at_every_gap, kana_extension_words_one_per_show_stay_glued);
+spaceless_script_rows!("han-extension-g": han_extension_g_clusters_stay_whole_at_every_gap, han_extension_g_words_one_per_show_stay_glued);
+spaceless_script_rows!("han-extension-h": han_extension_h_clusters_stay_whole_at_every_gap, han_extension_h_words_one_per_show_stay_glued);
+spaceless_script_rows!("han-extension-j": han_extension_j_clusters_stay_whole_at_every_gap, han_extension_j_words_one_per_show_stay_glued);
+spaceless_script_rows!("compatibility-ideographs": compatibility_ideograph_clusters_stay_whole_at_every_gap, compatibility_ideograph_words_one_per_show_stay_glued);
+spaceless_script_rows!("cjk-marks": cjk_mark_clusters_stay_whole_at_every_gap, cjk_mark_words_one_per_show_stay_glued);
+spaceless_script_rows!("bopomofo": bopomofo_clusters_stay_whole_at_every_gap, bopomofo_words_one_per_show_stay_glued);
+spaceless_script_rows!("tibetan": tibetan_clusters_stay_whole_at_every_gap, tibetan_words_one_per_show_stay_glued);
+spaceless_script_rows!("yi": yi_clusters_stay_whole_at_every_gap, yi_words_one_per_show_stay_glued);
+spaceless_script_rows!("tangut": tangut_clusters_stay_whole_at_every_gap, tangut_words_one_per_show_stay_glued);
+spaceless_script_rows!("javanese": javanese_clusters_stay_whole_at_every_gap, javanese_words_one_per_show_stay_glued);
 
 /// A Latin word followed by a word of a script with no word spaces still parts at the word gap: the word before
 /// the gap is Latin, which writes a space.
