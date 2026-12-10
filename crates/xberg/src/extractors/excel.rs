@@ -13,7 +13,7 @@ use crate::types::internal::InternalDocument;
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::page::PageContent;
 use crate::types::tables::Table;
-use crate::types::{ExcelMetadata, Metadata, ProcessingWarning};
+use crate::types::{ExcelMetadata, ExcelSheet, Metadata, ProcessingWarning};
 use ahash::AHashMap;
 use async_trait::async_trait;
 use std::borrow::Cow;
@@ -180,11 +180,11 @@ impl ExcelExtractor {
     /// (xberg-io/xberg#119). A sheet's own content carries no visibility flag, so this
     /// is the only way `build_internal_document` can tell a hidden sheet from a visible
     /// one.
-    fn hidden_sheet_names(workbook: &crate::types::ExcelWorkbook) -> std::collections::HashSet<&str> {
+    fn hidden_sheet_names(workbook: &crate::types::ExcelWorkbook) -> std::collections::HashSet<String> {
         workbook
             .metadata
             .get("hidden_sheets")
-            .map(|names| names.split(", ").collect())
+            .map(|names| names.split(", ").map(str::to_owned).collect())
             .unwrap_or_default()
     }
 
@@ -204,45 +204,52 @@ impl ExcelExtractor {
     /// A sheet's first row is its table's header row only when an Excel table on the sheet
     /// declares a header row reading the same (`table_headers`).
     fn build_internal_document(
-        workbook: &crate::types::ExcelWorkbook,
+        workbook: crate::types::ExcelWorkbook,
         table_headers: &DeclaredTableHeaders,
     ) -> InternalDocument {
         let mut builder = InternalDocumentBuilder::new("excel");
         let mut pages: Vec<PageContent> = Vec::with_capacity(workbook.sheets.len());
-        let hidden_sheets = Self::hidden_sheet_names(workbook);
+        let hidden_sheets = Self::hidden_sheet_names(&workbook);
 
-        for (sheet_index, sheet) in workbook.sheets.iter().enumerate() {
+        for (sheet_index, sheet) in workbook.sheets.into_iter().enumerate() {
             let page_number = (sheet_index + 1) as u32;
-            let name_opt: Option<String> = if sheet.name.is_empty() {
-                None
-            } else {
-                Some(sheet.name.clone())
-            };
             let is_hidden = hidden_sheets.contains(sheet.name.as_str());
             let hidden_suffix = if is_hidden { " (hidden)" } else { "" };
 
-            if let Some(ref cells) = sheet.table_cells
+            let ExcelSheet {
+                name,
+                markdown,
+                table_cells,
+                ..
+            } = sheet;
+            let name_opt = (!name.is_empty()).then(|| name.clone());
+
+            if let Some(cells) = table_cells
                 && !cells.is_empty()
             {
-                if !sheet.name.is_empty() {
-                    builder.push_heading(2, &format!("{}{hidden_suffix}", sheet.name), Some(page_number), None);
+                if !name.is_empty() {
+                    builder.push_heading(2, &format!("{name}{hidden_suffix}"), Some(page_number), None);
                 }
-                let columns = table_headers.declares(&sheet.name, &cells[0]).then(|| cells[0].clone());
-                builder.push_table_from_cells_with_columns(cells, columns.clone(), Some(page_number), None);
+                let columns = table_headers.declares(&name, &cells[0]).then(|| cells[0].clone());
+                builder.push_table_from_owned_cells_with_columns(
+                    cells.clone(),
+                    columns.clone(),
+                    Some(page_number),
+                    None,
+                );
 
-                let page_content = if sheet.name.is_empty() {
-                    sheet.markdown.clone()
+                let page_content = if name.is_empty() {
+                    markdown.clone()
                 } else {
                     format!(
-                        "## {}{hidden_suffix}\n\n{}",
-                        Self::escape_sheet_name_for_heading(&sheet.name),
-                        sheet.markdown
+                        "## {}{hidden_suffix}\n\n{markdown}",
+                        Self::escape_sheet_name_for_heading(&name),
                     )
                 };
 
                 let arc_table = Arc::new(Table {
-                    cells: cells.clone(),
-                    markdown: sheet.markdown.clone(),
+                    cells,
+                    markdown,
                     page_number,
                     bounding_box: None,
                     columns,
@@ -319,11 +326,9 @@ impl Plugin for ExcelExtractor {
 impl ExcelExtractor {
     /// Build an InternalDocument from a workbook with metadata.
     fn workbook_to_internal_document(
-        workbook: &crate::types::ExcelWorkbook,
+        workbook: crate::types::ExcelWorkbook,
         table_headers: &DeclaredTableHeaders,
     ) -> InternalDocument {
-        let mut doc = Self::build_internal_document(workbook, table_headers);
-
         let sheet_names: Vec<String> = workbook.sheets.iter().map(|s| s.name.clone()).collect();
         let sheet_count = workbook.sheets.len() as u32;
         let excel_metadata = ExcelMetadata {
@@ -359,7 +364,7 @@ impl ExcelExtractor {
             }
         }
 
-        doc.metadata = Metadata {
+        let metadata = Metadata {
             title,
             subject,
             authors,
@@ -374,11 +379,13 @@ impl ExcelExtractor {
             ..Default::default()
         };
 
-        doc.revisions = workbook.revisions.clone();
+        let dde_warnings = scan_for_dde_warnings(&workbook);
+        let revisions = workbook.revisions.clone();
 
-        for warning in scan_for_dde_warnings(workbook) {
-            doc.processing_warnings.push(warning);
-        }
+        let mut doc = Self::build_internal_document(workbook, table_headers);
+        doc.metadata = metadata;
+        doc.revisions = revisions;
+        doc.processing_warnings.extend(dde_warnings);
 
         doc
     }
@@ -468,7 +475,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
 
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let mut doc = Self::workbook_to_internal_document(&workbook, &table_headers);
+        let mut doc = Self::workbook_to_internal_document(workbook, &table_headers);
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
 
@@ -556,7 +563,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
         drop(reader);
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let mut doc = Self::workbook_to_internal_document(&workbook, &table_headers);
+        let mut doc = Self::workbook_to_internal_document(workbook, &table_headers);
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
 
@@ -674,7 +681,7 @@ mod tests {
     #[test]
     fn test_prebuilt_pages_always_some() {
         let workbook = make_workbook(vec![]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
         assert!(doc.prebuilt_pages.is_some());
         assert_eq!(doc.prebuilt_pages.unwrap().len(), 0);
     }
@@ -686,7 +693,7 @@ mod tests {
             vec!["A".to_string(), "1".to_string()],
         ];
         let workbook = make_workbook(vec![make_sheet("Sheet1", Some(cells))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
@@ -705,7 +712,7 @@ mod tests {
             make_sheet("Budget", cells("10")),
             make_sheet("Notes", cells("20")),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
         let result =
             crate::extraction::derive::derive_extraction_result(doc, false, crate::core::config::OutputFormat::Plain);
         let pages = result.pages.expect("one page per sheet");
@@ -722,7 +729,7 @@ mod tests {
             vec!["r1".to_string(), "r2".to_string()],
         ];
         let workbook = make_workbook(vec![make_sheet("Data", Some(cells))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
@@ -744,7 +751,7 @@ mod tests {
             make_sheet("Second", Some(sheet2_cells)),
             make_sheet("Third", Some(sheet3_cells)),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 3);
@@ -788,7 +795,7 @@ mod tests {
             make_sheet("Beta", Some(sheet2_cells)),
             make_sheet("Gamma", Some(sheet3_cells)),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         assert_eq!(
             doc.tables.len(),
@@ -814,7 +821,7 @@ mod tests {
             make_sheet("Empty", None),
             make_sheet("Third", Some(sheet3_cells)),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 3);
@@ -843,7 +850,7 @@ mod tests {
             make_sheet("HasData", Some(vec![vec!["x".to_string()]])),
             make_sheet("EmptyCells", Some(vec![])),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 2);
@@ -860,7 +867,7 @@ mod tests {
             make_sheet("A", Some(vec![vec!["a".to_string()]])),
             make_sheet("M", Some(vec![vec!["m".to_string()]])),
         ]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages[0].sheet_name.as_deref(), Some("Z"));
@@ -965,7 +972,7 @@ mod tests {
                 vec!["normal".to_string()],
             ]),
         )]);
-        let doc = ExcelExtractor::workbook_to_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::workbook_to_internal_document(workbook, &DeclaredTableHeaders::default());
         let dde_warnings: Vec<_> = doc
             .processing_warnings
             .iter()
@@ -982,7 +989,7 @@ mod tests {
             vec!["100".to_string(), "80".to_string()],
         ];
         let workbook = make_workbook(vec![make_sheet("## Profit (2025) [Q1]", Some(cells))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
 
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert_eq!(pages.len(), 1);
@@ -1017,7 +1024,7 @@ mod tests {
             .metadata
             .insert("hidden_sheets".to_string(), "Hidden".to_string());
 
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
         let pages = doc.prebuilt_pages.as_ref().unwrap();
 
         assert!(pages[0].content.starts_with("## Visible\n"), "{:?}", pages[0].content);
@@ -1032,7 +1039,7 @@ mod tests {
     #[test]
     fn should_treat_no_sheets_as_hidden_when_metadata_key_is_absent() {
         let workbook = make_workbook(vec![make_sheet("Sheet1", Some(vec![vec!["A".to_string()]]))]);
-        let doc = ExcelExtractor::build_internal_document(&workbook, &DeclaredTableHeaders::default());
+        let doc = ExcelExtractor::build_internal_document(workbook, &DeclaredTableHeaders::default());
         let pages = doc.prebuilt_pages.as_ref().unwrap();
         assert!(pages[0].content.starts_with("## Sheet1\n"), "{:?}", pages[0].content);
     }
