@@ -517,3 +517,29 @@ async fn geojson_summary_honors_input_size_security_limit() {
         .expect_err("oversized GeoJSON must be rejected before parsing");
     assert!(matches!(error, crate::XbergError::Security { .. }));
 }
+
+#[tokio::test]
+async fn structured_input_over_max_content_size_is_rejected_before_parsing() {
+    let limits = SecurityLimits {
+        max_content_size: 16,
+        ..SecurityLimits::default()
+    };
+    let config = ExtractionConfig {
+        security_limits: Some(limits),
+        ..ExtractionConfig::default()
+    };
+    let oversized = br#"[{"name":"a"},{"name":"b"},{"name":"c"}]"#;
+
+    for mime in [
+        "application/json",
+        "application/jsonl",
+        "application/yaml",
+        "application/toml",
+    ] {
+        let error = StructuredExtractor::new()
+            .extract_content(oversized, mime, &config)
+            .await
+            .expect_err("oversized input must be rejected");
+        assert!(error.to_string().contains("max: 16 bytes"), "{mime}: {error}");
+    }
+}

@@ -333,7 +333,8 @@ fn decode_jp2_to_rgb_with_security_limits(bytes: &[u8], limits: &SecurityLimits)
     let pixels = jp2
         .decode(&mut decoder_context)
         .map_err(|e| XbergError::parsing(format!("JP2 pixel decode failed: {}", e)))?
-        .data_u8();
+        .data_u8()
+        .map_err(|e| XbergError::parsing(format!("JP2 pixel decode failed: {}", e)))?;
 
     let rgb_bytes = match (num_channels, has_alpha) {
         (1, false) => {
@@ -405,42 +406,7 @@ pub(crate) fn is_jbig2(bytes: &[u8]) -> bool {
 /// The decoder converts black/white pixels to grayscale (0/255) for OCR processing.
 #[cfg(feature = "ocr")]
 fn decode_jbig2_to_gray_with_security_limits(bytes: &[u8], limits: &SecurityLimits) -> Result<image::GrayImage> {
-    use hayro_jbig2::{DecodeSettings, Decoder, File, FormatError::MissingPageInfo};
-
-    struct GrayDecoder {
-        pixels: Vec<u8>,
-        max_pixels: usize,
-        exceeded_dimensions: bool,
-    }
-
-    impl Decoder for GrayDecoder {
-        fn push_pixel(&mut self, black: bool) {
-            if self.pixels.len() >= self.max_pixels {
-                self.exceeded_dimensions = true;
-                return;
-            }
-            self.pixels.push(if black { 0 } else { 255 });
-        }
-
-        fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-            let luma = if black { 0 } else { 255 };
-            let Some(count) = (chunk_count as usize).checked_mul(8) else {
-                self.exceeded_dimensions = true;
-                return;
-            };
-            let Some(new_len) = self.pixels.len().checked_add(count) else {
-                self.exceeded_dimensions = true;
-                return;
-            };
-            if new_len > self.max_pixels {
-                self.exceeded_dimensions = true;
-                return;
-            }
-            self.pixels.resize(new_len, luma);
-        }
-
-        fn next_line(&mut self) {}
-    }
+    use hayro_jbig2::{DecodeSettings, File, FormatError::MissingPageInfo};
 
     validate_encoded_image_input(bytes, limits)?;
     let jbig2_error = |e: hayro_jbig2::DecodeError| XbergError::parsing(format!("JBIG2 decode failed: {e}"));
@@ -448,30 +414,17 @@ fn decode_jbig2_to_gray_with_security_limits(bytes: &[u8], limits: &SecurityLimi
     let jbig2_image = jbig2_file.page(0).ok_or_else(|| jbig2_error(MissingPageInfo.into()))?;
     let width = jbig2_image.width();
     let height = jbig2_image.height();
-    let decoded_bytes = decoded_byte_count(width, height, u64::from(image::ColorType::L8.bytes_per_pixel()))?;
+    decoded_byte_count(width, height, u64::from(image::ColorType::L8.bytes_per_pixel()))?;
     let peak_live_bytes = jbig2_gray_peak_live_bytes(width, height, bytes.len())?;
     ImageDecodeBudget::from_security_limits(limits).validate(width, height, peak_live_bytes)?;
 
-    let max_pixels = usize::try_from(decoded_bytes)
-        .map_err(|_| image_dimension_error(width, height, decoded_bytes, decoded_bytes))?;
-    let mut pixels = Vec::new();
-    pixels
-        .try_reserve_exact(max_pixels)
-        .map_err(|error| XbergError::parsing(format!("Failed to reserve JBIG2 decoded image buffer: {error}")))?;
-    let mut decoder = GrayDecoder {
-        pixels,
-        max_pixels,
-        exceeded_dimensions: false,
-    };
-    jbig2_image.decode(&mut decoder).map_err(jbig2_error)?;
-    if decoder.exceeded_dimensions {
-        return Err(XbergError::Validation {
-            message: format!("JBIG2 decompressed beyond its declared {width}x{height} image dimensions"),
-            source: None,
-        });
-    }
+    let pixels = jbig2_image
+        .decode()
+        .map_err(jbig2_error)?
+        .data_u8()
+        .map_err(|e| XbergError::parsing(format!("JBIG2 decode failed: {e}")))?;
 
-    image::GrayImage::from_raw(width, height, decoder.pixels)
+    image::GrayImage::from_raw(width, height, pixels)
         .ok_or_else(|| XbergError::parsing("Failed to construct grayscale image from JBIG2 data".to_string()))
 }
 

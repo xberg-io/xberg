@@ -182,6 +182,24 @@ fn single_frame_tiff_keeps_exactly_the_chosen_frame_in_all_four_layouts() {
 }
 
 #[test]
+fn scratch_selection_matches_a_fresh_copy_in_any_order() {
+    for kind in KINDS {
+        let bytes = build(kind, 3, 2);
+        let offsets = directory_offsets(kind, 3, 2);
+        let mut scratch = SingleFrameScratch::new(&bytes).expect("tiff header");
+        for offset in [&offsets[0], &offsets[2], &offsets[1], &offsets[0], &offsets[2]] {
+            let fresh = single_frame_tiff(&bytes, *offset).unwrap();
+            assert_eq!(scratch.select(*offset).unwrap(), fresh.as_slice());
+        }
+        assert!(scratch.select(bytes.len() as u64 + 8).is_none());
+        assert_eq!(
+            scratch.select(offsets[1]).unwrap(),
+            single_frame_tiff(&bytes, offsets[1]).unwrap().as_slice()
+        );
+    }
+}
+
+#[test]
 fn single_frame_tiff_refuses_an_offset_past_the_end_and_a_cut_directory() {
     for kind in KINDS {
         let bytes = build(kind, 2, 2);

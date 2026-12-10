@@ -715,7 +715,7 @@ pdf-regression-pages)
   # ~keep The snapshots are written with the default features on, as the test's TEST_COMMAND
   # names, so this suite runs the whole test file rather than run_exact's --no-default-features.
   # ~keep The count is the tests that build with `pdf` alone; the OCR suite below runs the rest.
-  expected=26
+  expected=27
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --list --color never 2>&1 | tee "$log_dir/list.log"
   if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then

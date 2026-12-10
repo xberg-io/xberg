@@ -29,8 +29,10 @@
 use crate::error::{Error, Result};
 use crate::object::Object;
 use crate::parser::parse_object;
+use crate::parser_config::ParserOptions;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const MAX_OBJECT_STREAM_OBJECTS: i64 = 1_000_000;
 const MAX_OBJECT_STREAM_FIRST_OFFSET: i64 = 10_000_000;
@@ -142,11 +144,75 @@ pub fn parse_object_stream_with_decryption(
         .collect())
 }
 
+/// Output cap for one decoded object stream: the object cache budget.
+///
+/// An object stream that inflates past this cannot be cached, so no valid file needs it.
+pub(crate) const MAX_OBJECT_STREAM_DECODED_BYTES: usize = crate::document::DEFAULT_OBJECT_CACHE_MAX_BYTES;
+
+/// The inflate one document spends on object streams beyond the 100:1 ratio check.
+///
+/// An object stream packs many small dictionaries that repeat their keys, so a valid one compresses
+/// past 100:1. Each stream decodes freely up to 100 times its own size and draws the rest from this
+/// budget, so the total a document inflates past the ratio stays bounded however many streams claim
+/// `/Type /ObjStm`. A lower `XBERG_NATIVE_PDF_MAX_DECOMPRESS_MB` still wins.
+pub(crate) struct ObjectStreamInflateBudget {
+    remaining: AtomicUsize,
+}
+
+impl Default for ObjectStreamInflateBudget {
+    fn default() -> Self {
+        Self {
+            remaining: AtomicUsize::new(MAX_OBJECT_STREAM_DECODED_BYTES),
+        }
+    }
+}
+
+impl ObjectStreamInflateBudget {
+    const FREE_RATIO: usize = 100;
+
+    /// Decode limits for a stream of `compressed_len` bytes: the ratio check is off and the output
+    /// is capped at the free share plus what the budget still holds.
+    pub(crate) fn options_for(&self, compressed_len: usize) -> ParserOptions {
+        let allowed = compressed_len
+            .saturating_mul(Self::FREE_RATIO)
+            .saturating_add(self.remaining.load(Ordering::Acquire))
+            .min(MAX_OBJECT_STREAM_DECODED_BYTES);
+        ParserOptions {
+            max_decompression_ratio: 0,
+            max_decompressed_size: crate::decoders::default_max_decompressed_size().min(allowed),
+            ..ParserOptions::default()
+        }
+    }
+
+    /// Charge the output past the free share of a decoded stream to the budget.
+    pub(crate) fn charge(&self, compressed_len: usize, decoded_len: usize) {
+        let excess = decoded_len.saturating_sub(compressed_len.saturating_mul(Self::FREE_RATIO));
+        self.remaining
+            .update(Ordering::AcqRel, Ordering::Acquire, |left| left.saturating_sub(excess));
+    }
+}
+
 pub(crate) fn parse_object_stream_with_decryption_outcome(
     stream_obj: &Object,
     decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
     obj_num: u32,
     gen_num: u32,
+) -> Result<ObjectStreamParseOutcome> {
+    parse_object_stream_in_budget(
+        stream_obj,
+        decryption_fn,
+        obj_num,
+        gen_num,
+        &ObjectStreamInflateBudget::default(),
+    )
+}
+
+pub(crate) fn parse_object_stream_in_budget(
+    stream_obj: &Object,
+    decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+    obj_num: u32,
+    gen_num: u32,
+    budget: &ObjectStreamInflateBudget,
 ) -> Result<ObjectStreamParseOutcome> {
     let dict = match stream_obj {
         Object::Stream { dict, .. } => dict,
@@ -187,7 +253,7 @@ pub(crate) fn parse_object_stream_with_decryption_outcome(
     let n = n as usize;
     let first = first as usize;
 
-    let decoded_data = stream_obj.decode_stream_data_with_decryption(decryption_fn, obj_num, gen_num)?;
+    let decoded_data = stream_obj.decode_object_stream_data(decryption_fn, obj_num, gen_num, budget)?;
 
     if decoded_data.len() < first {
         return Err(Error::InvalidPdf(format!(
@@ -532,6 +598,55 @@ mod tests {
         assert_eq!(pairs[0], (10, 0));
         assert_eq!(pairs[1], (11, 15));
         assert_eq!(pairs[2], (12, 28));
+    }
+
+    fn flate_object_stream(typed: bool, decoded_len: usize) -> Object {
+        use std::io::Write;
+        let mut raw = b"12 0 << /K 1 >>".to_vec();
+        raw.resize(decoded_len, 0);
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        encoder.write_all(&raw).unwrap();
+        let mut dict = HashMap::new();
+        if typed {
+            dict.insert("Type".to_string(), Object::Name("ObjStm".to_string()));
+        }
+        dict.insert("Filter".to_string(), Object::Name("FlateDecode".to_string()));
+        dict.insert("N".to_string(), Object::Integer(1));
+        dict.insert("First".to_string(), Object::Integer(5));
+        let data = encoder.finish().unwrap();
+        assert!(
+            data.len() * 200 < decoded_len,
+            "the fixture must inflate well past 100:1"
+        );
+        Object::Stream {
+            dict,
+            data: Bytes::from(data),
+        }
+    }
+
+    #[test]
+    fn an_untyped_object_stream_keeps_the_ratio_check() {
+        let untyped = flate_object_stream(false, 4 * 1024 * 1024);
+        assert!(parse_object_stream(&untyped).is_err());
+        let typed = flate_object_stream(true, 4 * 1024 * 1024);
+        assert!(parse_object_stream(&typed).unwrap().contains_key(&12));
+    }
+
+    #[test]
+    fn object_streams_of_one_document_share_one_inflate_budget() {
+        const DECODED: usize = 40 * 1024 * 1024;
+        let budget = ObjectStreamInflateBudget::default();
+        let mut parsed = 0;
+        for _ in 0..16 {
+            let stream = flate_object_stream(true, DECODED);
+            if parse_object_stream_in_budget(&stream, None, 0, 0, &budget).is_ok() {
+                parsed += 1;
+            }
+        }
+        assert_eq!(
+            parsed, 1,
+            "the first stream spends the budget; later claimed streams keep the ratio check"
+        );
     }
 
     #[test]

@@ -145,15 +145,25 @@ pub(crate) fn re_encode(
         });
     }
 
-    let dynamic = decode_source(image, limits)?;
-    validate_reencode_peak(&dynamic, target, image.data.len(), limits)?;
-
-    let (new_bytes, new_format) = encode_to_target(&dynamic, target)?;
+    let (new_bytes, new_format) = transcode(&image.data, &image.format, target, limits)?;
 
     image.data = Bytes::from(new_bytes);
     image.format = Cow::Borrowed(new_format);
 
     Ok(true)
+}
+
+/// Decode `data` of the given source `format` and encode it as `target`, without taking
+/// ownership of the source bytes.
+pub(crate) fn transcode(
+    data: &[u8],
+    format: &str,
+    target: ImageOutputFormat,
+    limits: &SecurityLimits,
+) -> Result<(Vec<u8>, &'static str), EncodeWarning> {
+    let dynamic = decode_source(data, format, limits)?;
+    validate_reencode_peak(&dynamic, target, data.len(), limits)?;
+    encode_to_target(&dynamic, target)
 }
 
 const ENCODE_FIXED_OVERHEAD_BYTES: u64 = 256 * 1024;
@@ -272,14 +282,16 @@ fn sanitize_svg(data: &[u8]) -> Result<String, EncodeWarning> {
 
     let opts = usvg::Options {
         resources_dir: None,
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
         ..usvg::Options::default()
     };
 
-    let tree = usvg::Tree::from_data(data, &opts).map_err(|e| EncodeWarning::DecodeFailed {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = usvg::Tree::from_data(data, &opts, &resolvers).map_err(|e| EncodeWarning::DecodeFailed {
         source_format: "svg".to_string(),
         message: e.to_string(),
     })?;
@@ -312,14 +324,16 @@ fn rasterize_svg(
     let opts = usvg::Options {
         resources_dir: None,
         dpi: svg_options.render_dpi,
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
-        },
         ..usvg::Options::default()
     };
 
-    let tree = usvg::Tree::from_data(data, &opts).map_err(|e| EncodeWarning::DecodeFailed {
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
+        },
+    };
+    let tree = usvg::Tree::from_data(data, &opts, &resolvers).map_err(|e| EncodeWarning::DecodeFailed {
         source_format: "svg".to_string(),
         message: e.to_string(),
     })?;
@@ -362,18 +376,18 @@ fn rasterize_svg(
 /// 1. Known format strings → the format-specific `image` decoder
 /// 2. `"heic"` / `"heif"` / `"HEIC"` / `"HEIF"` → `heifer` (feature `heic`)
 /// 3. `"unknown"` or anything else → magic-byte auto-detect
-fn decode_source(image: &ExtractedImage, limits: &SecurityLimits) -> Result<DynamicImage, EncodeWarning> {
-    let format_lc = image.format.to_ascii_lowercase();
+fn decode_source(data: &[u8], format: &str, limits: &SecurityLimits) -> Result<DynamicImage, EncodeWarning> {
+    let format_lc = format.to_ascii_lowercase();
 
     #[cfg(feature = "heic")]
     if matches!(format_lc.as_str(), "heic" | "heif") {
-        return decode_heic(&image.data, &format_lc, limits);
+        return decode_heic(data, &format_lc, limits);
     }
 
     #[cfg(not(feature = "heic"))]
     if matches!(format_lc.as_str(), "heic" | "heif") {
         return Err(EncodeWarning::Undecodable {
-            source_format: image.format.to_string(),
+            source_format: format.to_string(),
         });
     }
 
@@ -389,21 +403,18 @@ fn decode_source(image: &ExtractedImage, limits: &SecurityLimits) -> Result<Dyna
     };
 
     match maybe_fmt {
-        Some(format) => {
-            decode_standard_image_with_format_and_security_limits(&image.data, format, limits).map_err(|error| {
-                EncodeWarning::DecodeFailed {
-                    source_format: image.format.to_string(),
-                    message: error.to_string(),
-                }
-            })
-        }
-        None => decode_standard_image_with_security_limits(&image.data, limits).map_err(|error| match error {
+        Some(image_format) => decode_standard_image_with_format_and_security_limits(data, image_format, limits)
+            .map_err(|error| EncodeWarning::DecodeFailed {
+                source_format: format.to_string(),
+                message: error.to_string(),
+            }),
+        None => decode_standard_image_with_security_limits(data, limits).map_err(|error| match error {
             XbergError::Validation { .. } => EncodeWarning::DecodeFailed {
-                source_format: image.format.to_string(),
+                source_format: format.to_string(),
                 message: error.to_string(),
             },
             _ => EncodeWarning::Undecodable {
-                source_format: image.format.to_string(),
+                source_format: format.to_string(),
             },
         }),
     }

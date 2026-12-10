@@ -25,6 +25,14 @@ pub(super) mod tests {
     ))]
     mod mixed_cell_only_tables;
 
+    #[cfg(all(
+        feature = "pdf",
+        feature = "ocr",
+        feature = "tokio-runtime",
+        not(target_arch = "wasm32")
+    ))]
+    mod mixed_table_page_number;
+
     #[cfg(feature = "pdf")]
     mod layout_page_frame;
 

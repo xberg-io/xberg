@@ -231,9 +231,33 @@ impl InternalDocumentBuilder {
         self.push_table_from_cells_with_roles(cells, &[], columns, page, bbox, None)
     }
 
+    /// [`Self::push_table_from_cells_with_columns`] for a caller that owns the grid: the cells move
+    /// into the table instead of being copied.
+    pub(crate) fn push_table_from_owned_cells_with_columns(
+        &mut self,
+        cells: Vec<Vec<String>>,
+        columns: Option<Vec<String>>,
+        page: Option<u32>,
+        bbox: Option<BoundingBox>,
+    ) -> u32 {
+        self.push_owned_table_with_roles(cells, &[], columns, page, bbox, None)
+    }
+
     fn push_table_from_cells_with_roles(
         &mut self,
         cells: &[Vec<String>],
+        cell_styles: &[crate::types::TableCellStyle],
+        columns: Option<Vec<String>>,
+        page: Option<u32>,
+        bbox: Option<BoundingBox>,
+        markdown: Option<String>,
+    ) -> u32 {
+        self.push_owned_table_with_roles(cells.to_vec(), cell_styles, columns, page, bbox, markdown)
+    }
+
+    fn push_owned_table_with_roles(
+        &mut self,
+        cells: Vec<Vec<String>>,
         cell_styles: &[crate::types::TableCellStyle],
         columns: Option<Vec<String>>,
         page: Option<u32>,
@@ -264,9 +288,9 @@ impl InternalDocumentBuilder {
             }
         }
 
-        let markdown = markdown.unwrap_or_else(|| crate::rendering::common::render_table_markdown(cells));
+        let markdown = markdown.unwrap_or_else(|| crate::rendering::common::render_table_markdown(&cells));
         let table = Table {
-            cells: cells.to_vec(),
+            cells,
             markdown,
             page_number: page.unwrap_or(0),
             bounding_box: bbox,
@@ -670,6 +694,12 @@ impl InternalDocumentBuilder {
     }
 
     /// Set the text content of an already-pushed element.
+    pub fn set_owned_text(&mut self, index: u32, text: String) {
+        if let Some(elem) = self.doc.elements.get_mut(index as usize) {
+            elem.text = text;
+        }
+    }
+
     pub fn set_text(&mut self, index: u32, text: &str) {
         if let Some(elem) = self.doc.elements.get_mut(index as usize) {
             elem.text = text.into();

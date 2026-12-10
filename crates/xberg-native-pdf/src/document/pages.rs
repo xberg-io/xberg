@@ -743,7 +743,7 @@ impl PdfDocument {
             return Err(Error::CircularReference(node_ref));
         }
 
-        let node = self.load_object(node_ref)?;
+        let node = self.load_object_shared(node_ref)?;
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => return Ok(()),
@@ -1429,7 +1429,7 @@ impl PdfDocument {
         if !walk.visited.insert(node_ref) {
             return Err(Error::CircularReference(node_ref));
         }
-        let node = self.load_object(node_ref)?;
+        let node = self.load_object_shared(node_ref)?;
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => {
@@ -1642,7 +1642,7 @@ impl PdfDocument {
         if !walk.visited.insert(node_ref) {
             return Err(Error::CircularReference(node_ref));
         }
-        let node = self.load_object(node_ref)?;
+        let node = self.load_object_shared(node_ref)?;
         let node_dict = match node.as_dict() {
             Some(d) => d,
             None => {

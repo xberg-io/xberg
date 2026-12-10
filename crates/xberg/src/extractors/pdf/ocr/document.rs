@@ -3056,9 +3056,18 @@ pub(super) fn destructive_ocr_information_loss(
     } else {
         (std::borrow::Cow::Borrowed(native_page), 0)
     };
-    let native_decision = evaluate_native_text_for_ocr(&readable, Some(1), thresholds);
+    let mut native_decision = evaluate_native_text_for_ocr(&readable, Some(1), thresholds);
     if native_decision.fallback {
-        return None;
+        // A page that fails only on its share of one- and two-letter words, as labels drawn one
+        // letter at a time do, holds readable text: the retention limit judges it. ~keep
+        let without_fragmentation = OcrQualityThresholds {
+            critical_fragmented_word_ratio: f64::INFINITY,
+            ..thresholds.clone()
+        };
+        native_decision = evaluate_native_text_for_ocr(&readable, Some(1), &without_fragmentation);
+        if native_decision.fallback {
+            return None;
+        }
     }
 
     let page_alnum = native_decision.stats.alnum.saturating_add(lost_glyphs);
@@ -5430,6 +5439,28 @@ mod tests {
     use crate::pdf::structure::types::PdfParagraph;
     use crate::types::internal::InternalDocument;
     use crate::types::internal_builder::InternalDocumentBuilder;
+
+    /// Labels drawn one letter at a time read as one-letter words and fail the native-text gate on
+    /// fragmentation alone, so OCR that keeps a fifth of their letters is a destructive replacement.
+    #[test]
+    fn destructive_loss_judges_a_page_that_fails_only_on_one_letter_words() {
+        let native = "O A K L E A F M A R L O W T E R N W I C K H O L L I S ".repeat(8);
+        let thresholds = OcrQualityThresholds::default();
+        assert!(evaluate_native_text_for_ocr(&native, Some(1), &thresholds).fallback);
+
+        let read_little = "OAKLEAF MARLOW";
+        assert!(destructive_ocr_information_loss(&native, read_little, &thresholds, false).is_some());
+
+        let read_most = native.replace(' ', "");
+        assert!(destructive_ocr_information_loss(&native, &read_most, &thresholds, false).is_none());
+    }
+
+    /// A page that fails the gate on something other than fragmentation is still not judged.
+    #[test]
+    fn destructive_loss_does_not_judge_a_page_with_no_alphanumerics() {
+        let thresholds = OcrQualityThresholds::default();
+        assert!(destructive_ocr_information_loss("- - - - -", "text", &thresholds, false).is_none());
+    }
 
     /// A geometry-backed paragraph (populated `lines`, empty `.text`), matching the shape
     /// `ocr_doc_to_layout_paragraphs` actually produces. `restructured_document_retains_prose`

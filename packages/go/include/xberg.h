@@ -3135,6 +3135,15 @@ typedef struct XBERGVectorSubpath XBERGVectorSubpath;
  */
 typedef struct XBERGVlmFallbackPolicy XBERGVlmFallbackPolicy;
 /**
+ * Native-PDF layout regions read by the OCR VLM (`ocr.vlm_config`), tables with its task prompt
+ * and pictures with xberg's figure prompt, on pages read from their text layer, whatever
+ * `ocr.vlm_fallback` says. Once set, `vlm_fallback` selects no region: unclassified (`Other`)
+ * regions, and pictures unless `figures`, stay on the text layer. A table answer replaces the
+ * native table only when it carries the native words.
+ * `formula_prompt` applies under `formula_model: vlm`, which needs no `vlm_regions` of its own.
+ */
+typedef struct XBERGVlmRegionConfig XBERGVlmRegionConfig;
+/**
  * Supported Whisper model sizes.
  *
  * These map to published ONNX exports on Hugging Face (onnx-community or
@@ -3564,8 +3573,8 @@ typedef struct XBERGXbergPostProcessorVTable {
      * }
      * ```
      */
-    int32_t (*process)(const void *user_data, const char *result, const char *config,
-                       char **out_error);
+    int32_t (*process)(const void *user_data, const char *result, char **out_result,
+                       const char *config, char **out_error);
     /**
      * Get the processing stage for this post-processor.
      *
@@ -4389,6 +4398,23 @@ char *xberg_attributes_classes(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_attributes_key_values(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `key_values` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_attributes_key_values_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `key_values` list as an owned `KeyValueAttribute` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_key_value_attribute_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_attributes_key_values_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_TRANSCRIPTION_TYPES)
 /**
@@ -5284,6 +5310,24 @@ char *xberg_chunk_classification_config_prompt_template(XBERGAlefHandle handle);
 char *xberg_chunk_classification_config_definitions(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `definitions` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_chunk_classification_config_definitions_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `definitions` list as an owned `ChunkClassificationDefinition` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_chunk_classification_definition_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_chunk_classification_config_definitions_get(XBERGAlefHandle handle,
+                                                                  uintptr_t index);
+
+/**
  * Get the `llm` field from a `ChunkClassificationConfig`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_llm_config_free`.
@@ -5602,6 +5646,23 @@ char *xberg_chunk_metadata_node_ids(XBERGAlefHandle handle);
 char *xberg_chunk_metadata_page_spans(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `page_spans` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_chunk_metadata_page_spans_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `page_spans` list as an owned `PageSpan` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_span_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_chunk_metadata_page_spans_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `classifications` field from a `ChunkMetadata`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -5609,6 +5670,23 @@ char *xberg_chunk_metadata_page_spans(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_chunk_metadata_classifications(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `classifications` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_chunk_metadata_classifications_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `classifications` list as an owned `ClassificationLabel` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_classification_label_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_chunk_metadata_classifications_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `ChunkingConfig` from a JSON string. Returns null on failure.
@@ -6165,6 +6243,23 @@ char *xberg_code_data_node_value(XBERGAlefHandle handle);
 char *xberg_code_data_node_attributes(XBERGAlefHandle handle);
 #endif
 
+/**
+ * Number of elements in the `attributes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_code_data_node_attributes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `attributes` list as an owned `CodeDataAttribute` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_code_data_attribute_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_code_data_node_attributes_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_TREE_SITTER)
 /**
  * Get the `children` field from a `CodeDataNode`.
@@ -6175,6 +6270,23 @@ char *xberg_code_data_node_attributes(XBERGAlefHandle handle);
  */
 char *xberg_code_data_node_children(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `children` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_code_data_node_children_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `children` list as an owned `CodeDataNode` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_code_data_node_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_code_data_node_children_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_TREE_SITTER)
 /**
@@ -6233,6 +6345,23 @@ void xberg_code_metadata_free(XBERGAlefHandle handle);
  */
 char *xberg_code_metadata_chunks(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `chunks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_code_metadata_chunks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `chunks` list as an owned `CodeChunkInfo` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_code_chunk_info_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_code_metadata_chunks_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_TREE_SITTER)
 /**
@@ -8115,6 +8244,23 @@ uintptr_t xberg_dbf_metadata_field_count(XBERGAlefHandle handle);
  */
 char *xberg_dbf_metadata_fields(XBERGAlefHandle handle);
 
+/**
+ * Number of elements in the `fields` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_dbf_metadata_fields_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `fields` list as an owned `DbfFieldInfo` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_dbf_field_info_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_dbf_metadata_fields_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_CANDLE_OCR)
 /**
  * Create a `DeepseekOcrBackendOptions` from a JSON string. Returns null on failure.
@@ -8342,6 +8488,23 @@ uint32_t xberg_detection_result_page_height(XBERGAlefHandle handle);
  */
 char *xberg_detection_result_detections(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `detections` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_detection_result_detections_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `detections` list as an owned `LayoutDetection` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_layout_detection_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_detection_result_detections_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
 /**
@@ -8581,6 +8744,23 @@ char *xberg_djot_content_plain_text(XBERGAlefHandle handle);
 char *xberg_djot_content_blocks(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `blocks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_djot_content_blocks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `blocks` list as an owned `FormattedBlock` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_formatted_block_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_djot_content_blocks_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `metadata` field from a `DjotContent`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_metadata_free`.
@@ -8599,6 +8779,23 @@ XBERGAlefHandle xberg_djot_content_metadata(XBERGAlefHandle handle);
 char *xberg_djot_content_tables(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `tables` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_djot_content_tables_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables` list as an owned `Table` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_djot_content_tables_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `images` field from a `DjotContent`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -8606,6 +8803,23 @@ char *xberg_djot_content_tables(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_djot_content_images(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `images` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_djot_content_images_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `images` list as an owned `DjotImage` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_djot_image_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_djot_content_images_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `links` field from a `DjotContent`.
@@ -8617,6 +8831,23 @@ char *xberg_djot_content_images(XBERGAlefHandle handle);
 char *xberg_djot_content_links(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `links` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_djot_content_links_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `links` list as an owned `DjotLink` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_djot_link_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_djot_content_links_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `footnotes` field from a `DjotContent`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -8626,6 +8857,23 @@ char *xberg_djot_content_links(XBERGAlefHandle handle);
 char *xberg_djot_content_footnotes(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `footnotes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_djot_content_footnotes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `footnotes` list as an owned `Footnote` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_footnote_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_djot_content_footnotes_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `attributes` field from a `DjotContent`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -8633,6 +8881,23 @@ char *xberg_djot_content_footnotes(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_djot_content_attributes(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `attributes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_djot_content_attributes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `attributes` list as an owned `DjotAttributeGroup` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_djot_attribute_group_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_djot_content_attributes_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `DjotImage` from a JSON string. Returns null on failure.
@@ -8865,6 +9130,23 @@ void xberg_doctor_report_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_doctor_report_checks(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `checks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_doctor_report_checks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `checks` list as an owned `DoctorCheck` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_doctor_check_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_doctor_report_checks_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Whether no check failed. Warnings and skips do not count as failures,
@@ -9225,6 +9507,23 @@ XBERGAlefHandle xberg_document_node_bbox(XBERGAlefHandle handle);
 char *xberg_document_node_annotations(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `annotations` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_document_node_annotations_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `annotations` list as an owned `TextAnnotation` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_text_annotation_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_document_node_annotations_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `attributes` field from a `DocumentNode`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -9389,6 +9688,23 @@ void xberg_document_structure_free(XBERGAlefHandle handle);
 char *xberg_document_structure_nodes(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `nodes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_document_structure_nodes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `nodes` list as an owned `DocumentNode` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_document_node_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_document_structure_nodes_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `source_format` field from a `DocumentStructure`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -9405,6 +9721,23 @@ char *xberg_document_structure_source_format(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_document_structure_relationships(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `relationships` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_document_structure_relationships_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `relationships` list as an owned `DocumentRelationship` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_document_relationship_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_document_structure_relationships_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `node_types` field from a `DocumentStructure`.
@@ -10417,6 +10750,24 @@ char *xberg_email_extraction_result_content(XBERGAlefHandle handle);
 char *xberg_email_extraction_result_attachments(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `attachments` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_email_extraction_result_attachments_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `attachments` list as an owned `EmailAttachment` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_email_attachment_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_email_extraction_result_attachments_get(XBERGAlefHandle handle,
+                                                              uintptr_t index);
+
+/**
  * Get the `metadata` field from a `EmailExtractionResult`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -10551,6 +10902,23 @@ void xberg_embedded_changes_free(XBERGAlefHandle handle);
 char *xberg_embedded_changes_added(XBERGAlefHandle handle);
 #endif
 
+/**
+ * Number of elements in the `added` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_embedded_changes_added_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `added` list as an owned `ArchiveEntry` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_archive_entry_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_embedded_changes_added_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_DIFF)
 /**
  * Get the `removed` field from a `EmbeddedChanges`.
@@ -10562,6 +10930,23 @@ char *xberg_embedded_changes_added(XBERGAlefHandle handle);
 char *xberg_embedded_changes_removed(XBERGAlefHandle handle);
 #endif
 
+/**
+ * Number of elements in the `removed` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_embedded_changes_removed_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `removed` list as an owned `ArchiveEntry` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_archive_entry_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_embedded_changes_removed_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_DIFF)
 /**
  * Get the `changed` field from a `EmbeddedChanges`.
@@ -10572,6 +10957,23 @@ char *xberg_embedded_changes_removed(XBERGAlefHandle handle);
  */
 char *xberg_embedded_changes_changed(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `changed` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_embedded_changes_changed_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `changed` list as an owned `EmbeddedDiff` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_embedded_diff_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_embedded_changes_changed_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
 /**
@@ -11152,6 +11554,23 @@ void xberg_excel_workbook_free(XBERGAlefHandle handle);
 char *xberg_excel_workbook_sheets(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `sheets` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_excel_workbook_sheets_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `sheets` list as an owned `ExcelSheet` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_excel_sheet_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_excel_workbook_sheets_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `metadata` field from a `ExcelWorkbook`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11168,6 +11587,23 @@ char *xberg_excel_workbook_metadata(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_excel_workbook_revisions(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `revisions` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_excel_workbook_revisions_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `revisions` list as an owned `DocumentRevision` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_document_revision_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_excel_workbook_revisions_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `ExternalRedactionFinding` from a JSON string. Returns null on failure.
@@ -11527,6 +11963,23 @@ XBERGAlefHandle xberg_extracted_document_extraction_method(XBERGAlefHandle handl
 char *xberg_extracted_document_tables(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `tables` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_tables_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables` list as an owned `Table` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_tables_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `counts` field from a `ExtractedDocument`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_document_counts_free`.
@@ -11554,6 +12007,24 @@ char *xberg_extracted_document_detected_languages(XBERGAlefHandle handle);
 char *xberg_extracted_document_detected_language_confidences(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `detected_language_confidences` list. Returns 0 for `None` or an
+ * invalid handle. # Safety `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_detected_language_confidences_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `detected_language_confidences` list as an owned `LanguageConfidence`
+ * handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_language_confidence_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_detected_language_confidences_get(XBERGAlefHandle handle,
+                                                                           uintptr_t index);
+
+/**
  * Get the `chunks` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11561,6 +12032,23 @@ char *xberg_extracted_document_detected_language_confidences(XBERGAlefHandle han
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_chunks(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `chunks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_chunks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `chunks` list as an owned `Chunk` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_chunk_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_chunks_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `images` field from a `ExtractedDocument`.
@@ -11572,6 +12060,23 @@ char *xberg_extracted_document_chunks(XBERGAlefHandle handle);
 char *xberg_extracted_document_images(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `images` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_images_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `images` list as an owned `ExtractedImage` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_extracted_image_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_images_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `pages` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11581,6 +12086,23 @@ char *xberg_extracted_document_images(XBERGAlefHandle handle);
 char *xberg_extracted_document_pages(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `pages` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_pages_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `pages` list as an owned `PageContent` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_content_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_pages_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `elements` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11588,6 +12110,23 @@ char *xberg_extracted_document_pages(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_elements(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `elements` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_elements_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `elements` list as an owned `Element` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_element_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_elements_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `djot_content` field from a `ExtractedDocument`.
@@ -11608,6 +12147,23 @@ XBERGAlefHandle xberg_extracted_document_djot_content(XBERGAlefHandle handle);
 char *xberg_extracted_document_ocr_elements(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `ocr_elements` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_ocr_elements_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `ocr_elements` list as an owned `OcrElement` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_ocr_element_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_ocr_elements_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `document` field from a `ExtractedDocument`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_document_structure_free`.
@@ -11624,6 +12180,24 @@ XBERGAlefHandle xberg_extracted_document_document(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_extracted_keywords(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `extracted_keywords` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_extracted_keywords_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `extracted_keywords` list as an owned `Keyword` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_keyword_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_extracted_keywords_get(XBERGAlefHandle handle,
+                                                                uintptr_t index);
 
 /**
  * Get the `quality_score` field from a `ExtractedDocument`.
@@ -11655,6 +12229,24 @@ int32_t xberg_extracted_document_has_quality_score(XBERGAlefHandle handle);
 char *xberg_extracted_document_processing_warnings(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `processing_warnings` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_processing_warnings_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `processing_warnings` list as an owned `ProcessingWarning` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_processing_warning_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_processing_warnings_get(XBERGAlefHandle handle,
+                                                                 uintptr_t index);
+
+/**
  * Get the `annotations` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11662,6 +12254,23 @@ char *xberg_extracted_document_processing_warnings(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_annotations(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `annotations` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_annotations_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `annotations` list as an owned `PdfAnnotation` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_pdf_annotation_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_annotations_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `children` field from a `ExtractedDocument`.
@@ -11673,6 +12282,23 @@ char *xberg_extracted_document_annotations(XBERGAlefHandle handle);
 char *xberg_extracted_document_children(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `children` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_children_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `children` list as an owned `ArchiveEntry` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_archive_entry_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_children_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `uris` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11682,6 +12308,23 @@ char *xberg_extracted_document_children(XBERGAlefHandle handle);
 char *xberg_extracted_document_uris(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `uris` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_uris_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `uris` list as an owned `ExtractedUri` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_extracted_uri_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_uris_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `revisions` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11689,6 +12332,23 @@ char *xberg_extracted_document_uris(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_revisions(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `revisions` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_revisions_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `revisions` list as an owned `DocumentRevision` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_document_revision_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_revisions_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `structured_output` field from a `ExtractedDocument`.
@@ -11718,6 +12378,23 @@ char *xberg_extracted_document_code_intelligence(XBERGAlefHandle handle);
 char *xberg_extracted_document_llm_usage(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `llm_usage` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_llm_usage_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `llm_usage` list as an owned `LlmUsage` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_llm_usage_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_llm_usage_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `entities` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11725,6 +12402,23 @@ char *xberg_extracted_document_llm_usage(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_entities(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `entities` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_entities_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `entities` list as an owned `Entity` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_entity_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_entities_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `summary` field from a `ExtractedDocument`.
@@ -11763,6 +12457,24 @@ XBERGAlefHandle xberg_extracted_document_translation(XBERGAlefHandle handle);
 char *xberg_extracted_document_page_classifications(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `page_classifications` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_page_classifications_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `page_classifications` list as an owned `PageClassification` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_classification_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_page_classifications_get(XBERGAlefHandle handle,
+                                                                  uintptr_t index);
+
+/**
  * Get the `redaction_report` field from a `ExtractedDocument`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_redaction_report_free`.
@@ -11781,6 +12493,23 @@ XBERGAlefHandle xberg_extracted_document_redaction_report(XBERGAlefHandle handle
 char *xberg_extracted_document_formulas(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `formulas` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_formulas_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `formulas` list as an owned `Formula` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_formula_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_formulas_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `form_fields` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11790,6 +12519,23 @@ char *xberg_extracted_document_formulas(XBERGAlefHandle handle);
 char *xberg_extracted_document_form_fields(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `form_fields` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_form_fields_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `form_fields` list as an owned `PdfFormField` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_pdf_form_field_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_form_fields_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `ocr_page_failures` field from a `ExtractedDocument`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -11797,6 +12543,24 @@ char *xberg_extracted_document_form_fields(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_document_ocr_page_failures(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `ocr_page_failures` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_document_ocr_page_failures_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `ocr_page_failures` list as an owned `OcrPageFailure` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_ocr_page_failure_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_document_ocr_page_failures_get(XBERGAlefHandle handle,
+                                                               uintptr_t index);
 
 /**
  * Create a `ExtractedImage` from a JSON string. Returns null on failure.
@@ -12044,6 +12808,23 @@ char *xberg_extracted_image_caption(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extracted_image_qr_codes(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `qr_codes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extracted_image_qr_codes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `qr_codes` list as an owned `QrCode` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_qr_code_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extracted_image_qr_codes_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `data_base64` field from a `ExtractedImage`.
@@ -13059,6 +13840,23 @@ void xberg_extraction_diff_free(XBERGAlefHandle handle);
 char *xberg_extraction_diff_content_diff(XBERGAlefHandle handle);
 #endif
 
+/**
+ * Number of elements in the `content_diff` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extraction_diff_content_diff_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `content_diff` list as an owned `DiffHunk` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_diff_hunk_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_diff_content_diff_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_DIFF)
 /**
  * Get the `tables_added` field from a `ExtractionDiff`.
@@ -13069,6 +13867,23 @@ char *xberg_extraction_diff_content_diff(XBERGAlefHandle handle);
  */
 char *xberg_extraction_diff_tables_added(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `tables_added` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extraction_diff_tables_added_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables_added` list as an owned `Table` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_diff_tables_added_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
 /**
@@ -13081,6 +13896,23 @@ char *xberg_extraction_diff_tables_added(XBERGAlefHandle handle);
 char *xberg_extraction_diff_tables_removed(XBERGAlefHandle handle);
 #endif
 
+/**
+ * Number of elements in the `tables_removed` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extraction_diff_tables_removed_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables_removed` list as an owned `Table` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_diff_tables_removed_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_DIFF)
 /**
  * Get the `tables_changed` field from a `ExtractionDiff`.
@@ -13091,6 +13923,23 @@ char *xberg_extraction_diff_tables_removed(XBERGAlefHandle handle);
  */
 char *xberg_extraction_diff_tables_changed(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `tables_changed` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extraction_diff_tables_changed_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables_changed` list as an owned `TableDiff` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_diff_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_diff_tables_changed_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_DIFF)
 /**
@@ -13211,6 +14060,23 @@ void xberg_extraction_result_free(XBERGAlefHandle handle);
 char *xberg_extraction_result_results(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `results` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extraction_result_results_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `results` list as an owned `ExtractedDocument` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_extracted_document_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_result_results_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `errors` field from a `ExtractionResult`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -13218,6 +14084,23 @@ char *xberg_extraction_result_results(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_extraction_result_errors(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `errors` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_extraction_result_errors_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `errors` list as an owned `ExtractionErrorItem` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_extraction_error_item_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_extraction_result_errors_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `summary` field from a `ExtractionResult`.
@@ -13849,6 +14732,23 @@ char *xberg_footnote_label(XBERGAlefHandle handle);
  */
 char *xberg_footnote_content(XBERGAlefHandle handle);
 
+/**
+ * Number of elements in the `content` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_footnote_content_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `content` list as an owned `FormattedBlock` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_formatted_block_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_footnote_content_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_MARKDOWN_FOOTNOTES)
 /**
  * Create a `FootnoteAnchor` from a JSON string. Returns null on failure.
@@ -14075,6 +14975,23 @@ int32_t xberg_formatted_block_has_level(XBERGAlefHandle handle);
 char *xberg_formatted_block_inline_content(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `inline_content` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_formatted_block_inline_content_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `inline_content` list as an owned `InlineElement` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_inline_element_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_formatted_block_inline_content_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `attributes` field from a `FormattedBlock`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_attributes_free`.
@@ -14109,6 +15026,23 @@ char *xberg_formatted_block_code(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_formatted_block_children(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `children` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_formatted_block_children_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `children` list as an owned `FormattedBlock` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_formatted_block_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_formatted_block_children_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `Formula` from a JSON string. Returns null on failure.
@@ -14496,6 +15430,23 @@ void xberg_heading_context_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_heading_context_headings(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `headings` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_heading_context_headings_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `headings` list as an owned `HeadingLevel` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_heading_level_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_heading_context_headings_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `HeadingLevel` from a JSON string. Returns null on failure.
@@ -14989,6 +15940,23 @@ char *xberg_html_metadata_meta_tags(XBERGAlefHandle handle);
 char *xberg_html_metadata_headers(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `headers` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_html_metadata_headers_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `headers` list as an owned `HeaderMetadata` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_header_metadata_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_html_metadata_headers_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `links` field from a `HtmlMetadata`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -14996,6 +15964,23 @@ char *xberg_html_metadata_headers(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_html_metadata_links(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `links` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_html_metadata_links_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `links` list as an owned `LinkMetadata` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_link_metadata_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_html_metadata_links_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `images` field from a `HtmlMetadata`.
@@ -15007,6 +15992,23 @@ char *xberg_html_metadata_links(XBERGAlefHandle handle);
 char *xberg_html_metadata_images(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `images` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_html_metadata_images_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `images` list as an owned `ImageMetadataType` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_image_metadata_type_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_html_metadata_images_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `structured_data` field from a `HtmlMetadata`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -15014,6 +16016,23 @@ char *xberg_html_metadata_images(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_html_metadata_structured_data(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `structured_data` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_html_metadata_structured_data_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `structured_data` list as an owned `StructuredData` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_structured_data_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_html_metadata_structured_data_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_HTML)
 /**
@@ -15470,6 +16489,23 @@ XBERGAlefHandle xberg_image_metadata_type_image_type(XBERGAlefHandle handle);
 char *xberg_image_metadata_type_attributes(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `attributes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_image_metadata_type_attributes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `attributes` list as an owned `KeyValueAttribute` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_key_value_attribute_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_image_metadata_type_attributes_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Create a `ImagePreprocessingConfig` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -15803,6 +16839,23 @@ char *xberg_jats_metadata_history_dates(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_jats_metadata_contributor_roles(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `contributor_roles` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_jats_metadata_contributor_roles_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `contributor_roles` list as an owned `ContributorRole` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_contributor_role_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_jats_metadata_contributor_roles_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `KeyValueAttribute` from a JSON string. Returns null on failure.
@@ -16615,6 +17668,26 @@ XBERGAlefHandle xberg_layout_detection_config_model(XBERGAlefHandle handle);
 
 #if defined(XBERG_FEATURE_LAYOUT_TYPES)
 /**
+ * Get the `auto_graphics_pages` field from a `LayoutDetectionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_layout_detection_config_auto_graphics_pages(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `vlm_regions` field from a `LayoutDetectionConfig`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_vlm_region_config_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_layout_detection_config_vlm_regions(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */
@@ -16752,6 +17825,23 @@ char *xberg_link_metadata_rel(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_link_metadata_attributes(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `attributes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_link_metadata_attributes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `attributes` list as an owned `KeyValueAttribute` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_key_value_attribute_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_link_metadata_attributes_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `LlmBudgetConfig` from a JSON string. Returns null on failure.
@@ -17169,6 +18259,23 @@ char *xberg_llm_config_headers(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_llm_config_providers(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `providers` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_llm_config_providers_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `providers` list as an owned `LlmProviderConfig` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_llm_provider_config_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_llm_config_providers_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `cache` field from a `LlmConfig`.
@@ -17652,6 +18759,23 @@ void xberg_map_result_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_map_result_urls(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `urls` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_map_result_urls_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `urls` list as an owned `SitemapUrl` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_sitemap_url_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_map_result_urls_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `MarkdownCodeBlock` from a JSON string. Returns null on failure.
@@ -18291,6 +19415,23 @@ uint32_t xberg_multidoc_input_page_count(XBERGAlefHandle handle);
  */
 char *xberg_multidoc_input_pages(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Number of elements in the `pages` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_multidoc_input_pages_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `pages` list as an owned `PageSignals` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_signals_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_multidoc_input_pages_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_HEURISTICS)
 /**
@@ -19001,6 +20142,23 @@ char *xberg_ocr_extraction_result_metadata(XBERGAlefHandle handle);
 char *xberg_ocr_extraction_result_tables(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `tables` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_ocr_extraction_result_tables_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables` list as an owned `OcrTable` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_ocr_table_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_extraction_result_tables_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `ocr_elements` field from a `OcrExtractionResult`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -19008,6 +20166,24 @@ char *xberg_ocr_extraction_result_tables(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_ocr_extraction_result_ocr_elements(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `ocr_elements` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_ocr_extraction_result_ocr_elements_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `ocr_elements` list as an owned `OcrElement` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_ocr_element_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_extraction_result_ocr_elements_get(XBERGAlefHandle handle,
+                                                             uintptr_t index);
 
 /**
  * Create a `OcrMetadata` from a JSON string. Returns null on failure.
@@ -19181,6 +20357,23 @@ void xberg_ocr_pipeline_config_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_ocr_pipeline_config_stages(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `stages` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_ocr_pipeline_config_stages_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `stages` list as an owned `OcrPipelineStage` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_ocr_pipeline_stage_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_pipeline_config_stages_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `quality_thresholds` field from a `OcrPipelineConfig`.
@@ -20240,6 +21433,23 @@ uint32_t xberg_page_classification_page_number(XBERGAlefHandle handle);
 char *xberg_page_classification_labels(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `labels` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_classification_labels_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `labels` list as an owned `ClassificationLabel` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_classification_label_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_classification_labels_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Create a `PageClassificationConfig` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -20404,6 +21614,23 @@ char *xberg_page_content_content(XBERGAlefHandle handle);
 char *xberg_page_content_tables(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `tables` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_content_tables_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `tables` list as an owned `Table` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_content_tables_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `image_indices` field from a `PageContent`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -20458,6 +21685,23 @@ int32_t xberg_page_content_has_is_blank(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_page_content_layout_regions(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `layout_regions` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_content_layout_regions_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `layout_regions` list as an owned `LayoutRegion` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_layout_region_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_content_layout_regions_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `speaker_notes` field from a `PageContent`.
@@ -20521,6 +21765,23 @@ XBERGAlefHandle xberg_page_content_geometry(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_page_content_viewports(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `viewports` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_content_viewports_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `viewports` list as an owned `PageViewport` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_viewport_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_content_viewports_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `PageDimensions` from a JSON string. Returns null on failure.
@@ -20592,6 +21853,23 @@ void xberg_page_geometry_free(XBERGAlefHandle handle);
 char *xberg_page_geometry_paths(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `paths` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_geometry_paths_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `paths` list as an owned `VectorPath` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_vector_path_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_geometry_paths_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `regions` field from a `PageGeometry`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -20599,6 +21877,23 @@ char *xberg_page_geometry_paths(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_page_geometry_regions(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `regions` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_geometry_regions_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `regions` list as an owned `PlanRegion` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_plan_region_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_geometry_regions_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `PageHierarchy` from a JSON string. Returns null on failure.
@@ -20638,6 +21933,23 @@ uint32_t xberg_page_hierarchy_block_count(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_page_hierarchy_blocks(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `blocks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_hierarchy_blocks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `blocks` list as an owned `HierarchicalBlock` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_hierarchical_block_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_hierarchy_blocks_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `PageInfo` from a JSON string. Returns null on failure.
@@ -21082,6 +22394,23 @@ XBERGAlefHandle xberg_page_structure_unit_type(XBERGAlefHandle handle);
 char *xberg_page_structure_boundaries(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `boundaries` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_structure_boundaries_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `boundaries` list as an owned `PageBoundary` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_boundary_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_structure_boundaries_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `pages` field from a `PageStructure`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -21089,6 +22418,23 @@ char *xberg_page_structure_boundaries(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_page_structure_pages(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `pages` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_page_structure_pages_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `pages` list as an owned `PageInfo` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_info_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_page_structure_pages_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `PageViewport` from a JSON string. Returns null on failure.
@@ -22682,6 +24028,23 @@ uintptr_t xberg_pptx_extraction_result_table_count(XBERGAlefHandle handle);
 char *xberg_pptx_extraction_result_images(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `images` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_pptx_extraction_result_images_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `images` list as an owned `ExtractedImage` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_extracted_image_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_pptx_extraction_result_images_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `page_structure` field from a `PptxExtractionResult`.
  * A non-null returned handle is owned by the caller.
  * It must be freed with `xberg_page_structure_free`.
@@ -22698,6 +24061,24 @@ XBERGAlefHandle xberg_pptx_extraction_result_page_structure(XBERGAlefHandle hand
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_pptx_extraction_result_page_contents(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `page_contents` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_pptx_extraction_result_page_contents_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `page_contents` list as an owned `PageContent` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_content_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_pptx_extraction_result_page_contents_get(XBERGAlefHandle handle,
+                                                               uintptr_t index);
 
 /**
  * Get the `document` field from a `PptxExtractionResult`.
@@ -22718,6 +24099,24 @@ XBERGAlefHandle xberg_pptx_extraction_result_document(XBERGAlefHandle handle);
 char *xberg_pptx_extraction_result_hyperlinks(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `hyperlinks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_pptx_extraction_result_hyperlinks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `hyperlinks` list as an owned `PresentationHyperlink` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_presentation_hyperlink_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_pptx_extraction_result_hyperlinks_get(XBERGAlefHandle handle,
+                                                            uintptr_t index);
+
+/**
  * Get the `office_metadata` field from a `PptxExtractionResult`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -22734,6 +24133,23 @@ char *xberg_pptx_extraction_result_office_metadata(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_pptx_extraction_result_revisions(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `revisions` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_pptx_extraction_result_revisions_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `revisions` list as an owned `DocumentRevision` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_document_revision_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_pptx_extraction_result_revisions_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `PptxMetadata` from a JSON string. Returns null on failure.
@@ -23733,6 +25149,23 @@ int32_t xberg_redaction_config_preserve_offsets(XBERGAlefHandle handle);
 char *xberg_redaction_config_custom_terms(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `custom_terms` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_redaction_config_custom_terms_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `custom_terms` list as an owned `RedactionTerm` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_redaction_term_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_redaction_config_custom_terms_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `custom_patterns` field from a `RedactionConfig`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -23742,6 +25175,23 @@ char *xberg_redaction_config_custom_terms(XBERGAlefHandle handle);
 char *xberg_redaction_config_custom_patterns(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `custom_patterns` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_redaction_config_custom_patterns_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `custom_patterns` list as an owned `RedactionPattern` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_redaction_pattern_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_redaction_config_custom_patterns_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `findings` field from a `RedactionConfig`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -23749,6 +25199,23 @@ char *xberg_redaction_config_custom_patterns(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_redaction_config_findings(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `findings` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_redaction_config_findings_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `findings` list as an owned `ExternalRedactionFinding` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_external_redaction_finding_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_redaction_config_findings_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `min_score` field from a `RedactionConfig`.
@@ -23984,6 +25451,23 @@ void xberg_redaction_report_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_redaction_report_findings(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `findings` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_redaction_report_findings_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `findings` list as an owned `RedactionFinding` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_redaction_finding_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_redaction_report_findings_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `total_redacted` field from a `RedactionReport`.
@@ -24479,6 +25963,23 @@ char *xberg_revision_delta_content(XBERGAlefHandle handle);
 char *xberg_revision_delta_table_changes(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `table_changes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_revision_delta_table_changes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `table_changes` list as an owned `CellChange` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_cell_change_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_revision_delta_table_changes_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `property_changes` field from a `RevisionDelta`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -24486,6 +25987,23 @@ char *xberg_revision_delta_table_changes(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_revision_delta_property_changes(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `property_changes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_revision_delta_property_changes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `property_changes` list as an owned `PropertyChange` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_property_change_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_revision_delta_property_changes_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `SecurityLimits` from a JSON string. Returns null on failure.
@@ -25694,6 +27212,23 @@ char *xberg_table_table_id(XBERGAlefHandle handle);
 char *xberg_table_cell_styles(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `cell_styles` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_table_cell_styles_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `cell_styles` list as an owned `TableCellStyle` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_table_cell_style_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_table_cell_styles_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `columns` field from a `Table`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -25880,6 +27415,23 @@ char *xberg_table_diff_cell_changes(XBERGAlefHandle handle);
 #endif
 
 /**
+ * Number of elements in the `cell_changes` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_table_diff_cell_changes_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `cell_changes` list as an owned `CellChange` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_cell_change_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_table_diff_cell_changes_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Create a `TableGrid` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -25924,6 +27476,23 @@ uint32_t xberg_table_grid_cols(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_table_grid_cells(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `cells` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_table_grid_cells_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `cells` list as an owned `GridCell` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_grid_cell_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_table_grid_cells_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Create a `TesseractConfig` from a JSON string. Returns null on failure.
@@ -26242,6 +27811,23 @@ char *xberg_text_extraction_result_headers(XBERGAlefHandle handle);
 char *xberg_text_extraction_result_links(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `links` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_text_extraction_result_links_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `links` list as an owned `MarkdownLink` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_markdown_link_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_text_extraction_result_links_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `code_blocks` field from a `TextExtractionResult`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -26249,6 +27835,24 @@ char *xberg_text_extraction_result_links(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_text_extraction_result_code_blocks(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `code_blocks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_text_extraction_result_code_blocks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `code_blocks` list as an owned `MarkdownCodeBlock` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_markdown_code_block_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_text_extraction_result_code_blocks_get(XBERGAlefHandle handle,
+                                                             uintptr_t index);
 
 /**
  * Create a `TextMetadata` from a JSON string. Returns null on failure.
@@ -26313,6 +27917,23 @@ char *xberg_text_metadata_headers(XBERGAlefHandle handle);
 char *xberg_text_metadata_links(XBERGAlefHandle handle);
 
 /**
+ * Number of elements in the `links` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_text_metadata_links_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `links` list as an owned `MarkdownLink` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_markdown_link_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_text_metadata_links_get(XBERGAlefHandle handle, uintptr_t index);
+
+/**
  * Get the `code_blocks` field from a `TextMetadata`.
  * A non-null returned pointer is owned by the caller.
  * It must be freed with `xberg_free_string`.
@@ -26320,6 +27941,23 @@ char *xberg_text_metadata_links(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_text_metadata_code_blocks(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `code_blocks` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_text_metadata_code_blocks_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `code_blocks` list as an owned `MarkdownCodeBlock` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_markdown_code_block_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_text_metadata_code_blocks_get(XBERGAlefHandle handle, uintptr_t index);
 
 #if defined(XBERG_FEATURE_REDACTION)
 /**
@@ -27310,6 +28948,23 @@ void xberg_user_chunk_config_free(XBERGAlefHandle handle);
 char *xberg_user_chunk_config_page_ranges(XBERGAlefHandle handle);
 #endif
 
+/**
+ * Number of elements in the `page_ranges` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_user_chunk_config_page_ranges_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `page_ranges` list as an owned `PageRange` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_page_range_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_user_chunk_config_page_ranges_get(XBERGAlefHandle handle, uintptr_t index);
+
 #if defined(XBERG_FEATURE_HEURISTICS)
 /**
  * Get the `pages_per_chunk` field from a `UserChunkConfig`.
@@ -27466,6 +29121,23 @@ void xberg_vector_path_free(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_vector_path_subpaths(XBERGAlefHandle handle);
+
+/**
+ * Number of elements in the `subpaths` list. Returns 0 for `None` or an invalid handle.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+uintptr_t xberg_vector_path_subpaths_len(XBERGAlefHandle handle);
+
+/**
+ * Get one element of the `subpaths` list as an owned `VectorSubpath` handle.
+ *
+ * Returns 0 when `index` is out of range, the list is `None`, or `handle` is invalid. The
+ * returned handle must be freed with `xberg_vector_subpath_free`.
+ * # Safety
+ * `handle` must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_vector_path_subpaths_get(XBERGAlefHandle handle, uintptr_t index);
 
 /**
  * Get the `bounding_box` field from a `VectorPath`.
@@ -27653,6 +29325,83 @@ char *xberg_vector_subpath_segments(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_vector_subpath_closed(XBERGAlefHandle handle);
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Create a `VlmRegionConfig` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_vlm_region_config_free`.
+ */
+XBERGAlefHandle xberg_vlm_region_config_from_json(const char *json);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Serialize a `VlmRegionConfig` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_vlm_region_config_to_json(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Free a `VlmRegionConfig` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_vlm_region_config_free(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `tables` field from a `VlmRegionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_vlm_region_config_tables(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `figures` field from a `VlmRegionConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_vlm_region_config_figures(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `table_prompt` field from a `VlmRegionConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_vlm_region_config_table_prompt(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * Get the `formula_prompt` field from a `VlmRegionConfig`.
+ * A non-null returned pointer is owned by the caller.
+ * It must be freed with `xberg_free_string`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+char *xberg_vlm_region_config_formula_prompt(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_LAYOUT_TYPES)
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_vlm_region_config_default(void);
+#endif
 
 /**
  * Create a `XlsxAppProperties` from a JSON string. Returns null on failure.
@@ -32088,6 +33837,19 @@ XBERGAlefHandle xberg_extract_cancellable(XBERGAlefHandle input, XBERGAlefHandle
  * be freed with the appropriate free function.
  */
 XBERGAlefHandle xberg_extract_batch(const char *inputs, XBERGAlefHandle config);
+
+/**
+ * Extract content from multiple bytes or URI inputs.
+ *
+ * The inputs pointer must address a writable array of `inputs_len` handle slots. Each consumed slot
+ * is set to zero when ownership transfers, even if extraction fails; a non-zero slot remains
+ * caller-owned and must be freed by the caller. A null array with a non-zero `inputs_len` is an
+ * error.
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_extract_batch_owned(XBERGAlefHandle *inputs, uintptr_t inputs_len,
+                                          XBERGAlefHandle config);
 
 /**
  * Cancellable variant of `xberg_extract_batch`.

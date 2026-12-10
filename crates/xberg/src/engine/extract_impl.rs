@@ -134,7 +134,7 @@ async fn extract_scoped(
     let cache_key = apply_context(cache_key, &context);
     if let Some(key) = cache_key.as_deref()
         && let Some(cached_bytes) = inner.cache.get(key).await
-        && let Ok(cached_result) = serde_json::from_slice::<ExtractionResult>(&cached_bytes)
+        && let Ok(cached_result) = decode_cached_result(&cached_bytes)
         && cacheability::is_cacheable()
     {
         inner.progress.emit(ProgressEvent {
@@ -171,7 +171,7 @@ async fn extract_scoped(
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
                 && cacheability::can_publish_outer_result()
-                && let Ok(serialized) = serde_json::to_vec(output)
+                && let Ok(serialized) = encode_cached_result(output)
             {
                 inner.cache.put(&key, serialized, None).await;
             }
@@ -390,7 +390,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     let cache_key = apply_context(cache_key, &context);
     if let Some(key) = cache_key.as_deref()
         && let Some(cached_bytes) = inner.cache.get(key).await
-        && let Ok(cached_result) = serde_json::from_slice::<ExtractionResult>(&cached_bytes)
+        && let Ok(cached_result) = decode_cached_result(&cached_bytes)
         && cacheability::is_cacheable()
     {
         inner.progress.emit(ProgressEvent {
@@ -409,7 +409,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
                 && cacheability::can_publish_outer_result()
-                && let Ok(serialized) = serde_json::to_vec(output)
+                && let Ok(serialized) = encode_cached_result(output)
             {
                 inner.cache.put(&key, serialized, None).await;
             }
@@ -595,7 +595,13 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     };
     let task_config = resolve_batch_base_config(&base_config, execution_plan.thread_budget);
     let progress = Arc::clone(&inner.progress);
-    let completed = run_bounded_batch_tasks(pending, execution_plan.workers, move |(index, input, source)| {
+    // The shared-URL group and the per-item group run concurrently; the group writes into its own slots
+    // because both phases would otherwise need `items` mutably at once.
+    #[cfg(feature = "url-ingestion")]
+    let mut url_items: Vec<Option<BatchItemResult>> = Vec::new();
+    #[cfg(feature = "url-ingestion")]
+    url_items.resize_with(input_count, || None);
+    let per_item_phase = run_bounded_batch_tasks(pending, execution_plan.workers, move |(index, input, source)| {
         let base_config = Arc::clone(&task_config);
         let progress = Arc::clone(&progress);
         async move {
@@ -634,8 +640,27 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                 item.await
             }
         }
-    })
-    .await?;
+    });
+
+    #[cfg(feature = "url-ingestion")]
+    let completed = {
+        let url_phase = async {
+            if !shared_items.is_empty() {
+                run_shared_url_group(inner, &base_config, shared_items, &mut url_items).await;
+            }
+        };
+        let (completed, ()) = tokio::join!(per_item_phase, url_phase);
+        completed?
+    };
+    #[cfg(not(feature = "url-ingestion"))]
+    let completed = per_item_phase.await?;
+
+    #[cfg(feature = "url-ingestion")]
+    for (slot, url_item) in items.iter_mut().zip(url_items) {
+        if url_item.is_some() {
+            *slot = url_item;
+        }
+    }
 
     for item in completed {
         let index = item.index;
@@ -646,10 +671,6 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
         }
     }
 
-    #[cfg(feature = "url-ingestion")]
-    if !shared_items.is_empty() {
-        run_shared_url_group(inner, &base_config, shared_items, &mut items).await;
-    }
     #[cfg(not(feature = "url-ingestion"))]
     let _ = inner;
 
@@ -2128,6 +2149,20 @@ fn error_code(error: &XbergError) -> u32 {
 
 fn error_type(error: &XbergError) -> &'static str {
     error.extraction_error_type()
+}
+
+/// Encode a result for the engine cache as named-field msgpack, so image bytes stay binary
+/// instead of becoming JSON arrays of numbers (about 3.5x their size).
+pub(super) fn encode_cached_result(
+    result: &ExtractionResult,
+) -> std::result::Result<Vec<u8>, rmp_serde::encode::Error> {
+    rmp_serde::to_vec_named(result)
+}
+
+/// Decode an engine-cache payload; a payload in any other encoding (such as a JSON entry written
+/// before this format) fails to decode and is treated as a miss by the callers.
+pub(super) fn decode_cached_result(bytes: &[u8]) -> std::result::Result<ExtractionResult, rmp_serde::decode::Error> {
+    rmp_serde::from_slice(bytes)
 }
 
 #[cfg(all(test, feature = "tokio-runtime"))]

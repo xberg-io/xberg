@@ -34,7 +34,7 @@ TABLES, AND
 
 *M,2+* **5**
 
-(96) *at* =_ *u2_+__* 1 *a22 M22"* 25" *M_* 1U12nt_ &#95;&#95;1 1 2 1 ***2*** -- (5" -- 1 )---&#95;7 *M,* 2- 1
+(96) *at* =_ *u2_+__* 1 *a22 M22"* 25" *M_* 1U12nt_ &#95;&#95;1 1 2 1 **_2_** -- (5" -- 1 )---&#95;7 *M,* 2- 1
 
 together with the requirement that the entropy does not *p_* 25" decrease:
 
@@ -74,9 +74,9 @@ sound and limiting speed:
 
 [adiab] (881)
 
-*htl:ht P____2=* ***P*** &#95;&#95;&#95;.&#95;&#95;&#95;2=
+*htl:ht P____2=* **_P_** &#95;&#95;&#95;.&#95;&#95;&#95;2=
 
-***e-_***
+**_e-__**
 
 *Pq Pq* .
 
@@ -116,7 +116,7 @@ p,2 F(5"+I)/,27_F 5"+1 i]'-' $p-7, =L-$
 
 *uau2--&#95;a,2=P2--P_* [adiab, per/] (89)
 
-***p_--Pl***
+**_p_--Pl_**
 
 which implies that the flow is supersonic ahead of the shock
 
@@ -137,11 +137,11 @@ wave and subsonic behind (the reverse possibility is ruled out by the requiremen
 | p, (5"+1) p,-(v-1) | p2 | lnF25"M?&#95;(5"&#95;1)l | 5"in [- (5"+I)M_ | 1 |
 |  |  | = L _ | J- L(5"- \|)M"+ | 2J |
 
-***P2***
+**_P2_**
 
 (5''&#95;- 1) *P2+(5"--* 1) *p,* [adiab, perf] (91)
 
-***p-&#95;--(&#95;+***
+**_p-&#95;--(&#95;+_**
 
 - 1\) *p1-&#95;-(5"--* 1) *p2* &#95;&#95;ln(7M6--1\\ *[* 6Mr' \\ (101)
 
@@ -149,7 +149,7 @@ wave and subsonic behind (the reverse possibility is ruled out by the requiremen
 
 __<sub>*p2--P,*</sub> 5"*p2+pt* [adiab, perf] (92) *p2--P,* 4(M, 2-1) 5(Mt2--1) (102)
 
-***p2--Pl P2qt-Pt***
+**_p2--Pl P2qt-Pt_**
 
 *q,* -- (-¢-}-1)M, &#95;=-
 
@@ -178,7 +178,7 @@ For weak expressed in terms of either upstream Mach number *M_* or the following
 
 35
 
-***p_ Ul***
+**_p_ Ul_**
 
 *U,* **2**
 

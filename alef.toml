@@ -6,7 +6,7 @@
 # for. 0.83.0 additionally fixes the php/napi/pyo3 mirror defaults, the elixir bytes
 # hop and the typescript/wasm mock-url builder that this repo's e2e legs were red on.
 # ~keep
-alef_version = "0.132.8"
+alef_version = "0.135.5"
 # Alef 0.115.5 emits a redundant PathBuf conversion closure in the Dart bridge. ~keep
 # This supported allow-list applies only to generated Rust bindings. ~keep
 extra_clippy_allows = ["redundant_closure"]
@@ -375,23 +375,12 @@ extra_paths = [
   "Cargo.toml",
 ]
 
-# Alef 0.132.8 emits these two page-limit boundary checks incorrectly. Apply
-# the narrow corrections after binding generation until its templates handle them. ~keep
+# Alef 0.135.5 returns -1 for a zero handle here without setting the last error.
+# Keep the presence check consistent with the other invalid-handle paths. ~keep
 [[workspace.sync.text_replacements]]
 path = "crates/xberg-ffi/src/lib.rs"
 search = '''(fn xberg_extract_input_with_options_has_pdf_page_limit\(handle: AlefHandle\) -> i32 \{\n    catch_ffi_panic\(-1, \|\| \{\n        if handle == 0 \{\n)(?:            set_handle_error\(&HandleError::InvalidZero\);\n)?(            return -1;)'''
 replace = '''${1}            set_handle_error(&HandleError::InvalidZero);
-${2}'''
-
-[[workspace.sync.text_replacements]]
-path = "packages/ruby/ext/xberg_rb/src/lib.rs"
-search = '''(pdf_page_limit: match kwargs\.get\(ruby\.to_symbol\("pdf_page_limit"\)\)\.filter\(\|v\| !v\.is_nil\(\)\) \{\n)(?:                Some\(v\) if magnus::Integer::from_value\(v\)\.is_none\(\) => \{[\s\S]*?\n                \}\n)?(                Some\(v\) => Some\(i64::try_convert)'''
-replace = '''${1}                Some(v) if magnus::Integer::from_value(v).is_none() => {
-                    return Err(magnus::Error::new(
-                        ruby.exception_type_error(),
-                        "invalid value for `pdf_page_limit`: expected an Integer",
-                    ));
-                }
 ${2}'''
 
 # Correct the page-limit entries whose public types differ from Alef's inferred types. ~keep
@@ -416,6 +405,9 @@ static Future<ExtractionResult> extractWithInputOptions(
 **Example:**
 
 ```dart
+// Call once at application startup before using XbergBridge.
+await RustLib.init();
+
 final input = ExtractInput(kind: ExtractInputKind.uri, uri: 'report.pdf');
 final result = await XbergBridge.extractWithInputOptions(
   ExtractInputWithOptions(input: input, pdfPageLimit: 2),
@@ -2740,6 +2732,7 @@ features = [
   "paddle-ocr",
   "paddle-ocr-types",
   "layout-detection",
+  "formula-recognition",
   "layout-types",
   "embedding-presets",
   "reranker-presets",

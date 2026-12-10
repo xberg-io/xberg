@@ -422,6 +422,34 @@ fn lower_standard_inline_html<'a>(
     }
 }
 
+/// comrak 1.4 writes a `-` that starts a Text node as `\-`, also inside a table cell where it cannot open a list,
+/// a thematic break or a setext underline. A table row starts with `|`, so a `\-` on such a line is unescaped; an
+/// escaped backslash before the dash (`\\-`) is kept as written.
+fn unescape_table_row_dashes(output: &str) -> String {
+    let mut out = String::with_capacity(output.len());
+    for (index, line) in output.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if !line.trim_start().starts_with('|') {
+            out.push_str(line);
+            continue;
+        }
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, chars.peek()) {
+                ('\\', Some('\\')) => {
+                    out.push_str("\\\\");
+                    chars.next();
+                }
+                ('\\', Some('-')) => {}
+                _ => out.push(c),
+            }
+        }
+    }
+    out
+}
+
 /// Apply the `escape_markdown`-dependent unescape pass to rendered output.
 fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String {
     if escape_markdown {
@@ -429,6 +457,10 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
         let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
         if let Cow::Owned(s) = cow {
             output = s;
+        }
+
+        if output.contains("\\-") {
+            output = unescape_table_row_dashes(&output);
         }
 
         if output.contains("\\*") || output.contains("\\#") {
@@ -1070,6 +1102,13 @@ mod tests {
         let rendered = render_markdown(&builder.build());
 
         assert!(rendered.contains("arXiv:2401.12345v2"), "{rendered}");
+    }
+
+    #[test]
+    fn table_row_dash_escape_is_removed_and_prose_keeps_it() {
+        let input = "- \\- item\n\n| a | \\- | \\\\-x | \\-1 |\n| --- | --- | --- | --- |\n\\- prose\n";
+        let expected = "- \\- item\n\n| a | - | \\\\-x | -1 |\n| --- | --- | --- | --- |\n\\- prose\n";
+        assert_eq!(unescape_markdown_output(input.to_string(), true), expected);
     }
 
     #[test]

@@ -6,7 +6,7 @@ penalties, provided that without unnecessary delay such tentative return is supp
 
 **Art.** 305. *Due date of return.* **—** The due date is the latest date on which a return is required to be filed in accordance with the provisions of the Act or the last day of the period covered by an extension of time granted by the Commissioner or a collector. When the due date falls on a Sunday or a legal holiday, the due date for filing returns will be the day following such Sunday or legal holiday. If placed in the mails, the return should be posted in ample time to reach the collector's office under ordinary handling of the mails, on or before the date on which the return is required to be filed. If a return is made and placed in for the tax. the mails in due course, properly addressed and postage
 
-**FEDERAL REGISTER,** ***M arch 14*** **,** ***1936*** **9**
+**FEDERAL REGISTER,** **_M arch 14_** **,** **_1936_** **9**
 
 *Section 1114* (a) *of the Revenue Act of 1926, matte applicable by section 905* (b) *of the act*
 

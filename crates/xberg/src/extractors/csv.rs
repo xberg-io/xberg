@@ -75,44 +75,20 @@ impl InternalDocumentExtractor for CsvExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        tracing::debug!(format = "csv", size_bytes = content.len(), "extraction starting");
-        let mut budget = SecurityBudget::from_config(config);
-        let (rows, delimiter) = parse_budgeted_csv(content, mime_type, config, &mut budget)?;
-        let (table, csv_metadata) = build_csv_table_and_metadata(rows, delimiter);
+        #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+        if content.len() >= INLINE_PARSE_LIMIT
+            && let Some(runtime) = crate::core::runtime::current_global_runtime()
+        {
+            let content = content.to_vec();
+            let mime_type = mime_type.to_string();
+            let config = config.clone();
+            return crate::core::runtime::run_blocking(&runtime, config.cancel_token.clone().as_ref(), move |_| {
+                extract_csv_document(&content, &mime_type, &config)
+            })
+            .await;
+        }
 
-        let mut builder = InternalDocumentBuilder::new("csv");
-
-        // Unlike the plain `from_utf8_lossy` used by html/rtf/text, `decode_csv_bytes`
-        // cannot leave a detectable "genuinely undecodable" signal in either build (#171):
-        // without `quality`, `decode_csv_bytes_fallback`'s encoding list ends in
-        // windows-1252/iso-8859-1, which the WHATWG Encoding Standard defines a mapping
-        // for every byte 0x00-0xFF, so it always succeeds -- the bytes are reinterpreted
-        // under a (possibly wrong) encoding, never dropped, and the trailing
-        // `String::from_utf8_lossy` fallback is unreachable dead code. With `quality`,
-        // `crate::utils::safe_decode` returns a string that has already had every
-        // replacement character stripped by its internal mojibake cleanup, so no
-        // marker of the loss survives to check for here either. Neither build can be
-        // told apart from a clean decode without changing that shared helper (out of
-        // this extractor's scope), so no lossy-decode warning is emitted for CSV. ~keep
-
-        let content_text = render_plain_text(&table.cells);
-        let table_element = builder.push_table(table, None, None);
-        builder.set_text(table_element, &content_text);
-
-        let mut doc = builder.build();
-        doc.mime_type = mime_type.to_string();
-
-        doc.metadata = Metadata {
-            format: Some(FormatMetadata::Csv(csv_metadata)),
-            ..Default::default()
-        };
-
-        tracing::debug!(
-            element_count = doc.elements.len(),
-            format = "csv",
-            "extraction complete"
-        );
-        Ok(doc)
+        extract_csv_document(content, mime_type, config)
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -122,6 +98,52 @@ impl InternalDocumentExtractor for CsvExtractor {
     fn priority(&self) -> i32 {
         60
     }
+}
+
+/// Inputs at or above this size are parsed on the blocking pool so a large table does not hold an
+/// async worker; smaller ones are cheaper inline than a copy plus a thread hop.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+const INLINE_PARSE_LIMIT: usize = 256 * 1024;
+
+fn extract_csv_document(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    tracing::debug!(format = "csv", size_bytes = content.len(), "extraction starting");
+    let mut budget = SecurityBudget::from_config(config);
+    let (rows, delimiter) = parse_budgeted_csv(content, mime_type, config, &mut budget)?;
+    let (table, csv_metadata) = build_csv_table_and_metadata(rows, delimiter);
+
+    let mut builder = InternalDocumentBuilder::new("csv");
+
+    // Unlike the plain `from_utf8_lossy` used by html/rtf/text, `decode_csv_bytes`
+    // cannot leave a detectable "genuinely undecodable" signal in either build (#171):
+    // without `quality`, `decode_csv_bytes_fallback`'s encoding list ends in
+    // windows-1252/iso-8859-1, which the WHATWG Encoding Standard defines a mapping
+    // for every byte 0x00-0xFF, so it always succeeds -- the bytes are reinterpreted
+    // under a (possibly wrong) encoding, never dropped, and the trailing
+    // `String::from_utf8_lossy` fallback is unreachable dead code. With `quality`,
+    // `crate::utils::safe_decode` returns a string that has already had every
+    // replacement character stripped by its internal mojibake cleanup, so no
+    // marker of the loss survives to check for here either. Neither build can be
+    // told apart from a clean decode without changing that shared helper (out of
+    // this extractor's scope), so no lossy-decode warning is emitted for CSV. ~keep
+
+    let content_text = render_plain_text(&table.cells);
+    let table_element = builder.push_table(table, None, None);
+    builder.set_owned_text(table_element, content_text);
+
+    let mut doc = builder.build();
+    doc.mime_type = mime_type.to_string();
+
+    doc.metadata = Metadata {
+        format: Some(FormatMetadata::Csv(csv_metadata)),
+        ..Default::default()
+    };
+
+    tracing::debug!(
+        element_count = doc.elements.len(),
+        format = "csv",
+        "extraction complete"
+    );
+    Ok(doc)
 }
 
 /// Decodes, strips comment lines, resolves the delimiter, parses the CSV rows, and

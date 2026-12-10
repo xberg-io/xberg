@@ -115,7 +115,7 @@ pub fn convert_html_to_markdown(
     options: Option<ConversionOptions>,
     output_format: Option<XbergOutputFormat>,
 ) -> Result<String> {
-    let (content, _, _, _, _) = convert_html_to_markdown_with_tables(html, options, output_format)?;
+    let (content, _, _) = convert_html_to_text(html, options, output_format)?;
     Ok(content)
 }
 
@@ -149,22 +149,31 @@ pub(crate) fn convert_html_to_markdown_with_metadata(
     options: Option<ConversionOptions>,
     output_format: Option<XbergOutputFormat>,
 ) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
-    let (content, metadata, _, _, warnings) = convert_html_to_markdown_with_tables(html, options, output_format)?;
-    Ok((content, metadata, warnings))
+    convert_html_to_text(html, options, output_format)
 }
 
 /// Convert HTML to Markdown text alone, without the document structure or inline images.
-///
-/// Pinned to Tier-2, where `convert_html_to_markdown_with_tables` always converts since
-/// html-to-markdown builds the document structure on Tier-2 only, so both produce the same text.
 #[cfg(feature = "office")]
 pub(crate) fn convert_html_to_markdown_text(
     html: &str,
     options: Option<ConversionOptions>,
 ) -> Result<(String, Vec<ConversionWarning>)> {
+    let (content, _, warnings) = convert_html_to_text(html, options, None)?;
+    Ok((content, warnings))
+}
+
+/// Convert HTML to text and metadata for callers that keep neither structure, tables nor images.
+///
+/// Pinned to Tier-2, where `convert_html_to_markdown_with_tables` always converts since
+/// html-to-markdown builds the document structure on Tier-2 only, so both produce the same text.
+pub(crate) fn convert_html_to_text(
+    html: &str,
+    options: Option<ConversionOptions>,
+    output_format: Option<XbergOutputFormat>,
+) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
     check_wasm_size_limit(html)?;
 
-    let mut opts = resolve_conversion_options(options, XbergOutputFormat::Markdown);
+    let mut opts = resolve_conversion_options(options, output_format.unwrap_or(XbergOutputFormat::Markdown));
     opts.include_document_structure = false;
     opts.extract_images = false;
     opts.tier_strategy = html_to_markdown_rs::TierStrategy::Tier2;
@@ -172,17 +181,20 @@ pub(crate) fn convert_html_to_markdown_text(
     #[cfg(not(target_arch = "wasm32"))]
     if html_requires_large_stack(html.len()) {
         let html_owned = html.to_string();
-        return run_on_dedicated_stack(move || markdown_pass(&html_owned, opts));
+        return run_on_dedicated_stack(move || text_pass(&html_owned, opts));
     }
 
-    markdown_pass(html, opts)
+    text_pass(html, opts)
 }
 
-#[cfg(feature = "office")]
-fn markdown_pass(html: &str, options: ConversionOptions) -> Result<(String, Vec<ConversionWarning>)> {
+fn text_pass(html: &str, options: ConversionOptions) -> Result<(String, Option<HtmlMetadata>, Vec<ConversionWarning>)> {
     let result =
         convert_html(html, Some(options)).map_err(|e| XbergError::parsing(format!("HTML conversion failed: {}", e)))?;
-    Ok((result.content.unwrap_or_default(), result.warnings))
+    let metadata = {
+        let m = HtmlMetadata::from(result.metadata.clone());
+        if m.is_empty() { None } else { Some(m) }
+    };
+    Ok((result.content.unwrap_or_default(), metadata, result.warnings))
 }
 
 /// Convert HTML to markdown/djot/plain with metadata, structured tables, and document structure.
@@ -193,6 +205,7 @@ fn markdown_pass(html: &str, options: ConversionOptions) -> Result<(String, Vec<
 ///
 /// Returns `(content, optional_metadata, tables, optional_document_structure, warnings)`; the
 /// warnings name content the conversion skipped or degraded (see [`push_conversion_warnings`]).
+#[cfg(test)]
 #[allow(clippy::type_complexity)]
 pub(crate) fn convert_html_to_markdown_with_tables(
     html: &str,
@@ -205,20 +218,53 @@ pub(crate) fn convert_html_to_markdown_with_tables(
     Option<html_to_markdown_rs::types::DocumentStructure>,
     Vec<ConversionWarning>,
 )> {
+    convert_html_structured(
+        html,
+        options,
+        output_format,
+        StructuredParts {
+            tables: true,
+            images: true,
+        },
+    )
+}
+
+/// Which by-products of the structured conversion the caller keeps.
+#[derive(Clone, Copy)]
+pub(crate) struct StructuredParts {
+    pub tables: bool,
+    pub images: bool,
+}
+
+/// The structured conversion of [`convert_html_to_markdown_with_tables`], doing only the work for
+/// the by-products named in `parts`: tables are rendered to Markdown and images decoded on request.
+#[allow(clippy::type_complexity)]
+pub(crate) fn convert_html_structured(
+    html: &str,
+    options: Option<ConversionOptions>,
+    output_format: Option<XbergOutputFormat>,
+    parts: StructuredParts,
+) -> Result<(
+    String,
+    Option<HtmlMetadata>,
+    Vec<TableData>,
+    Option<html_to_markdown_rs::types::DocumentStructure>,
+    Vec<ConversionWarning>,
+)> {
     check_wasm_size_limit(html)?;
 
     let format = output_format.unwrap_or(XbergOutputFormat::Markdown);
     let mut opts = resolve_conversion_options(options, format);
     opts.include_document_structure = true;
-    opts.extract_images = true;
+    opts.extract_images = parts.images;
 
     #[cfg(not(target_arch = "wasm32"))]
     if html_requires_large_stack(html.len()) {
         let html_owned = html.to_string();
-        return run_on_dedicated_stack(move || convert_single_pass(&html_owned, opts));
+        return run_on_dedicated_stack(move || convert_single_pass(&html_owned, opts, parts.tables));
     }
 
-    convert_single_pass(html, opts)
+    convert_single_pass(html, opts, parts.tables)
 }
 
 /// Internal helper: single-pass conversion that extracts everything at once.
@@ -226,6 +272,7 @@ pub(crate) fn convert_html_to_markdown_with_tables(
 fn convert_single_pass(
     html: &str,
     options: ConversionOptions,
+    want_tables: bool,
 ) -> Result<(
     String,
     Option<HtmlMetadata>,
@@ -241,7 +288,11 @@ fn convert_single_pass(
         if m.is_empty() { None } else { Some(m) }
     };
 
-    let tables = extract_tables_from_document(&result);
+    let tables = if want_tables {
+        extract_tables_from_document(&result)
+    } else {
+        Vec::new()
+    };
     let content = result.content.unwrap_or_default();
 
     Ok((content, metadata, tables, result.document, result.warnings))
@@ -388,25 +439,74 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "office")]
     #[test]
-    fn test_markdown_text_matches_the_structured_conversion() {
+    fn test_structured_conversion_without_tables_and_images_without_tables_keeps_content_and_structure() {
         let html = concat!(
+            "<html><head><title>T</title></head><body><h1>Title</h1><p>Text <img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"pic\"></p>",
+            "<svg width=\"4\" height=\"4\"><rect width=\"4\" height=\"4\"/></svg>",
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>",
+        );
+        for format in [
+            XbergOutputFormat::Markdown,
+            XbergOutputFormat::Djot,
+            XbergOutputFormat::Plain,
+        ] {
+            let full = convert_html_structured(
+                html,
+                None,
+                Some(format.clone()),
+                StructuredParts {
+                    tables: true,
+                    images: true,
+                },
+            )
+            .expect("full");
+            let lean = convert_html_structured(
+                html,
+                None,
+                Some(format.clone()),
+                StructuredParts {
+                    tables: false,
+                    images: true,
+                },
+            )
+            .expect("lean");
+            assert_eq!(full.0, lean.0, "{format:?} content");
+            assert_eq!(format!("{:?}", full.1), format!("{:?}", lean.1), "{format:?} metadata");
+            assert_eq!(format!("{:?}", full.3), format!("{:?}", lean.3), "{format:?} structure");
+            assert_eq!(format!("{:?}", full.4), format!("{:?}", lean.4), "{format:?} warnings");
+            assert!(!full.2.is_empty() && lean.2.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_text_conversion_matches_the_structured_conversion() {
+        let html = concat!(
+            "<html><head><title>T</title><meta name=\"author\" content=\"Ann\"></head><body>",
             "<h1>Title</h1><p>Some <em>emphasis</em>, <strong>strong</strong> and ",
             "<a href=\"https://example.com/a\">a link</a>.</p><h2>List</h2>",
             "<ul><li>One</li><li>Two <code>x</code></li></ul>",
-            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
+            "<img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"pic\">",
+            "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table></body></html>",
         );
         let tier_one_eligible = ConversionOptions {
             extract_metadata: false,
             ..Default::default()
         };
-        for options in [None, Some(tier_one_eligible)] {
-            let (text, _) = convert_html_to_markdown_text(html, options.clone()).expect("text conversion");
-            let (structured, ..) =
-                convert_html_to_markdown_with_tables(html, options, Some(XbergOutputFormat::Markdown))
-                    .expect("structured conversion");
-            assert_eq!(text, structured);
+        for format in [
+            XbergOutputFormat::Markdown,
+            XbergOutputFormat::Djot,
+            XbergOutputFormat::Plain,
+        ] {
+            for options in [None, Some(tier_one_eligible.clone())] {
+                let (text, text_metadata, _) =
+                    convert_html_to_text(html, options.clone(), Some(format.clone())).expect("text conversion");
+                let (structured, metadata, ..) =
+                    convert_html_to_markdown_with_tables(html, options, Some(format.clone()))
+                        .expect("structured conversion");
+                assert_eq!(text, structured, "{format:?}");
+                assert_eq!(format!("{text_metadata:?}"), format!("{metadata:?}"), "{format:?}");
+            }
         }
     }
 

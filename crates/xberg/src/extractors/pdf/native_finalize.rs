@@ -14,11 +14,11 @@ use super::layout_gate_metadata;
 #[cfg(all(feature = "liter-llm", feature = "layout-detection"))]
 use super::region_vlm;
 use super::unmapped_glyphs;
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+use super::{FormulaContext, recognize_pdf_formula_page_inputs, select_formula_page_inputs};
 use super::{assign_hierarchy_to_pages, reconcile_native_page_tables};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::{attach_ocr_text_page_marks, clear_blank_flag_of_unread_pages};
-#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-use super::{recognize_pdf_formula_page_inputs, select_formula_page_inputs};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::{replace_page_content_with_ocr_text, replace_pages_with_ocr_page_texts};
 use crate::core::config::ExtractionConfig;
@@ -444,10 +444,10 @@ pub(super) async fn recognize_native_formulas(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
     content: &[u8],
-    markdown_layout_inputs: Option<(&[image::RgbImage], &[crate::layout::DetectionResult])>,
+    markdown_layout_inputs: Option<(&[std::sync::Arc<image::RgbImage>], &[crate::layout::DetectionResult])>,
     mixed_formula_layout_inputs: &mut Option<(Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>)>,
 ) {
-    if let Some(layout) = config.layout.as_ref() {
+    if let Some(context) = FormulaContext::new(config, content) {
         let mut side_channel = std::mem::take(&mut doc.formulas);
         let mixed_inputs = mixed_formula_layout_inputs.take();
         let inputs = select_formula_page_inputs(
@@ -456,7 +456,7 @@ pub(super) async fn recognize_native_formulas(
                 .as_ref()
                 .map(|(images, detections)| (images.as_slice(), detections.as_slice())),
         );
-        recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, layout, content).await;
+        recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &context).await;
         doc.formulas = side_channel;
     }
 }
@@ -467,7 +467,7 @@ pub(super) async fn recognize_native_formulas(
 pub(super) async fn inject_vlm_region_results(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
-    markdown_layout_images: Option<&[image::RgbImage]>,
+    markdown_layout_images: Option<&[std::sync::Arc<image::RgbImage>]>,
     markdown_layout_hints: Option<&[Vec<crate::pdf::structure::types::LayoutHint>]>,
     markdown_layout_detections: Option<&[crate::layout::DetectionResult]>,
 ) -> bool {
