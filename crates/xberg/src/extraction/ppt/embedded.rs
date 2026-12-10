@@ -52,13 +52,15 @@ pub(crate) struct PptEmbeddedObject {
 ///
 /// `max_object_bytes` bounds one object's decompressed size (the declared
 /// `decompressedSize` is untrusted); an object over it is skipped with a warning rather than
-/// allocated. Objects are read through the persist chain, so a superseded save's storage is
+/// allocated. `max_objects` bounds how many objects are decompressed at all: the rest are
+/// counted in one warning and never inflated. Objects are read through the persist chain, so a superseded save's storage is
 /// never returned; when the chain cannot be resolved the stream's `ExOleObjStg` records are
 /// returned in stream order with no slide attribution, which is better than losing the
 /// tables outright. ~keep
 pub(crate) fn extract_ppt_embedded_objects(
     content: &[u8],
     max_object_bytes: usize,
+    max_objects: usize,
 ) -> Result<(Vec<PptEmbeddedObject>, Vec<ProcessingWarning>)> {
     let mut comp = cfb::CompoundFile::open(Cursor::new(content))
         .map_err(|e| XbergError::parsing(format!("Failed to open PPT as OLE container: {e}")))?;
@@ -67,9 +69,14 @@ pub(crate) fn extract_ppt_embedded_objects(
 
     let mut warnings = Vec::new();
     let mut objects = Vec::new();
+    let mut over_cap = 0usize;
 
     let Some(live) = live_slide_offsets(&ppt_stream, &current_user_stream) else {
         for (offset, rec_instance) in all_object_storages(&ppt_stream) {
+            if objects.len() >= max_objects {
+                over_cap += 1;
+                continue;
+            }
             let Some(data) = read_storage(&ppt_stream, offset, rec_instance, max_object_bytes, &mut warnings) else {
                 continue;
             };
@@ -79,6 +86,7 @@ pub(crate) fn extract_ppt_embedded_objects(
                 data,
             });
         }
+        push_over_cap_warning(&mut warnings, over_cap, max_objects);
         return Ok((objects, warnings));
     };
 
@@ -102,6 +110,10 @@ pub(crate) fn extract_ppt_embedded_objects(
             )));
             continue;
         }
+        if objects.len() >= max_objects {
+            over_cap += 1;
+            continue;
+        }
         let Some(data) = read_storage(&ppt_stream, offset, rec_instance, max_object_bytes, &mut warnings) else {
             continue;
         };
@@ -111,7 +123,16 @@ pub(crate) fn extract_ppt_embedded_objects(
             data,
         });
     }
+    push_over_cap_warning(&mut warnings, over_cap, max_objects);
     Ok((objects, warnings))
+}
+
+fn push_over_cap_warning(warnings: &mut Vec<ProcessingWarning>, skipped: usize, max_objects: usize) {
+    if skipped > 0 {
+        warnings.push(warning(format!(
+            "Skipped {skipped} embedded object(s): max_files_in_archive ({max_objects}) reached"
+        )));
+    }
 }
 
 fn warning(message: String) -> ProcessingWarning {
@@ -268,7 +289,7 @@ mod tests {
 
     #[test]
     fn extracts_the_embedded_word_storage_and_attributes_it_to_slide_two() {
-        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024).expect("parse");
+        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 100).expect("parse");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(objects.len(), 1);
         let object = &objects[0];
@@ -287,8 +308,19 @@ mod tests {
     }
 
     #[test]
+    fn stops_before_decompressing_objects_past_the_count_cap() {
+        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 50 * 1024 * 1024, 0).expect("parse");
+        assert!(objects.is_empty());
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(
+            warnings[0].message,
+            "Skipped 1 embedded object(s): max_files_in_archive (0) reached"
+        );
+    }
+
+    #[test]
     fn skips_an_object_whose_declared_size_exceeds_the_cap() {
-        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 1024).expect("parse");
+        let (objects, warnings) = extract_ppt_embedded_objects(&fixture(), 1024, 100).expect("parse");
         assert!(objects.is_empty());
         assert_eq!(warnings.len(), 1);
         assert!(

@@ -969,3 +969,59 @@ fn should_surface_comments_from_multiple_slides_with_correct_anchors() {
     assert_eq!(revisions[1].author.as_deref(), Some("Alice"));
     assert_eq!(revisions[2].author.as_deref(), Some("Bob"));
 }
+
+#[test]
+fn test_for_document_extraction_skips_whole_deck_markdown_without_page_config() {
+    let pptx_bytes = create_test_pptx_bytes(vec!["Slide 1", "Slide 2"]);
+    let options = PptxExtractionOptions {
+        extract_images: false,
+        ..Default::default()
+    };
+    let rendered = extract_pptx_from_bytes_with_slide_contents(&pptx_bytes, &options, &mut Vec::new()).unwrap();
+    let skipped = extract_pptx_from_bytes_for_document(&pptx_bytes, &options, &mut Vec::new(), None).unwrap();
+
+    assert!(rendered.result.content.contains("Slide 2"));
+    assert!(skipped.result.content.is_empty(), "{:?}", skipped.result.content);
+    assert!(skipped.result.page_contents.is_none());
+    assert_eq!(skipped.result.slide_count, 2);
+    assert_eq!(skipped.slide_contents.len(), rendered.slide_contents.len());
+    for (a, b) in skipped.slide_contents.iter().zip(&rendered.slide_contents) {
+        assert_eq!(a.slide_number, b.slide_number);
+        assert_eq!(a.elements.len(), b.elements.len());
+    }
+}
+
+#[test]
+fn test_for_document_extraction_keeps_page_contents_with_page_config() {
+    use crate::core::config::PageConfig;
+
+    let pptx_bytes = create_test_pptx_bytes(vec!["Slide 1", "Slide 2"]);
+    let options = PptxExtractionOptions {
+        extract_images: false,
+        page_config: Some(PageConfig::default()),
+        ..Default::default()
+    };
+    let skipped = extract_pptx_from_bytes_for_document(&pptx_bytes, &options, &mut Vec::new(), None).unwrap();
+
+    let pages = skipped.result.page_contents.expect("page contents");
+    assert_eq!(pages.len(), 2);
+    assert!(pages[1].content.contains("Slide 2"), "{:?}", pages[1].content);
+    assert!(skipped.result.content.contains("Slide 1"));
+}
+
+#[test]
+fn test_for_document_extraction_stops_with_cancelled_when_the_token_is_cancelled() {
+    let pptx_bytes = create_test_pptx_bytes(vec!["Slide 1", "Slide 2"]);
+    let options = PptxExtractionOptions {
+        extract_images: false,
+        ..Default::default()
+    };
+    let token = crate::cancellation::CancellationToken::new();
+    assert!(extract_pptx_from_bytes_for_document(&pptx_bytes, &options, &mut Vec::new(), Some(&token)).is_ok());
+
+    token.cancel();
+    assert!(matches!(
+        extract_pptx_from_bytes_for_document(&pptx_bytes, &options, &mut Vec::new(), Some(&token)),
+        Err(crate::XbergError::Cancelled)
+    ));
+}

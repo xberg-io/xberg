@@ -41,7 +41,7 @@ impl std::hash::Hasher for IdentityHasher {
     }
 }
 
-type FontSet = Vec<(String, Arc<crate::fonts::FontInfo>)>;
+pub(super) type FontSet = Arc<Vec<(String, Arc<crate::fonts::FontInfo>)>>;
 
 pub(super) struct NamedFontSet {
     identity: u128,
@@ -585,7 +585,7 @@ impl PdfDocument {
                     } else {
                         cached_set
                     };
-                    for (name, font_arc) in &to_add {
+                    for (name, font_arc) in to_add.iter() {
                         extractor.add_font_shared(name.clone(), Arc::clone(font_arc));
                     }
                     self.share_truetype_cmaps_counted(extractor);
@@ -638,7 +638,7 @@ impl PdfDocument {
                     } else {
                         cached_set
                     };
-                    for (name, font_arc) in &to_add {
+                    for (name, font_arc) in to_add.iter() {
                         extractor.add_font_shared(name.clone(), Arc::clone(font_arc));
                     }
                     self.share_truetype_cmaps_counted(extractor);
@@ -837,23 +837,24 @@ impl PdfDocument {
                 // the pre-donation set, under the same keys. See
                 // `donate_truetype_cmaps_within_set` for why this is safe to cache
                 // (it never reads any font outside `resolved`). ~keep
-                let donated = Self::donate_truetype_cmaps_within_set(&resolved);
+                let resolved: FontSet = Arc::new(resolved);
+                let donated: FontSet = Arc::new(Self::donate_truetype_cmaps_within_set(&resolved));
                 #[cfg(test)]
                 self.donation_call_count.fetch_add(1, Ordering::Relaxed);
 
                 if let Some(fdr) = font_dict_ref {
-                    self.font_set_cache.lock_or_recover().insert(fdr, resolved.clone());
+                    self.font_set_cache.lock_or_recover().insert(fdr, Arc::clone(&resolved));
                     self.font_set_donated_cache
                         .lock_or_recover()
-                        .insert(fdr, donated.clone());
+                        .insert(fdr, Arc::clone(&donated));
                 }
                 if let Some(key) = fingerprint {
                     self.font_fingerprint_cache
                         .lock_or_recover()
-                        .insert(key, resolved.clone());
+                        .insert(key, Arc::clone(&resolved));
                     self.font_fingerprint_donated_cache
                         .lock_or_recover()
-                        .insert(key, donated.clone());
+                        .insert(key, Arc::clone(&donated));
                 }
 
                 // Layer 4 is keyed by font NAMES alone, so it carries a combined

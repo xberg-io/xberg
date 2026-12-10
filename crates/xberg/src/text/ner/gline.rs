@@ -500,35 +500,22 @@ impl GlineBackend {
         let model_path = self.model_path.clone();
         let tokenizer_path = self.tokenizer_path.clone();
 
+        let cancel = current_cancel();
         let per_window = tokio::task::spawn_blocking(move || -> Result<Vec<Vec<Entity>>> {
             let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-            let mut per_window: Vec<Vec<Entity>> = Vec::with_capacity(windows.len());
-
-            for batch in windows.chunks(WINDOW_BATCH_SIZE) {
-                let texts: Vec<&str> = batch.iter().map(|window| window.text.as_str()).collect();
-                let input = TextInput::from_str(&texts, &label_refs).map_err(|error| crate::XbergError::Plugin {
-                    message: format!("Failed to build GLiNER input: {error}"),
-                    plugin_name: "ner-gliner".to_string(),
-                })?;
-                let output = backend.inference(input).map_err(|error| crate::XbergError::Plugin {
-                    message: format!(
-                        "GLiNER inference failed for model '{}' (tokenizer '{}'): {error}",
-                        model_path.display(),
-                        tokenizer_path.display()
-                    ),
-                    plugin_name: "ner-gliner".to_string(),
-                })?;
-
-                // One span list per batched window; pad if the engine returns fewer so
-                // window offsets stay aligned with their detections. ~keep
-                let mut batch_spans = output.spans;
-                batch_spans.resize_with(batch.len(), Vec::new);
-                for spans in batch_spans.into_iter().take(batch.len()) {
-                    per_window.push(spans_to_entities(spans)?);
-                }
-            }
-
-            Ok(per_window)
+            infer_windows(&windows, &label_refs, cancel.as_ref(), &mut |input| {
+                backend
+                    .inference(input)
+                    .map(|output| output.spans)
+                    .map_err(|error| crate::XbergError::Plugin {
+                        message: format!(
+                            "GLiNER inference failed for model '{}' (tokenizer '{}'): {error}",
+                            model_path.display(),
+                            tokenizer_path.display()
+                        ),
+                        plugin_name: "ner-gliner".to_string(),
+                    })
+            })
         })
         .await
         .map_err(|error| crate::XbergError::Plugin {
@@ -539,6 +526,54 @@ impl GlineBackend {
         let entities = offsets::merge_windowed_entities(&window_offsets, per_window);
         Ok(super::validation::drop_unanchored_emails(text, entities))
     }
+}
+
+tokio::task_local! {
+    static NER_CANCEL: Option<crate::cancellation::CancellationToken>;
+}
+
+/// Runs `future` so GLiNER inference stops between batches once `token` is cancelled or the
+/// extraction time limit is reached. A task-local keeps the public [`NerBackend`] methods
+/// unchanged.
+pub(crate) async fn with_cancel<F: std::future::Future>(
+    token: Option<crate::cancellation::CancellationToken>,
+    future: F,
+) -> F::Output {
+    NER_CANCEL.scope(token, future).await
+}
+
+fn current_cancel() -> Option<crate::cancellation::CancellationToken> {
+    NER_CANCEL.try_with(Clone::clone).ok().flatten()
+}
+
+/// Run `infer` over `windows` in batches of [`WINDOW_BATCH_SIZE`], asking `cancel` before each
+/// batch, and decode every window's spans.
+fn infer_windows(
+    windows: &[offsets::TextWindow],
+    labels: &[&str],
+    cancel: Option<&crate::cancellation::CancellationToken>,
+    infer: &mut dyn FnMut(TextInput) -> Result<Vec<Vec<xberg_gliner::Span>>>,
+) -> Result<Vec<Vec<Entity>>> {
+    let mut per_window: Vec<Vec<Entity>> = Vec::with_capacity(windows.len());
+
+    for batch in windows.chunks(WINDOW_BATCH_SIZE) {
+        crate::cancellation::check_stopped(cancel)?;
+        let texts: Vec<&str> = batch.iter().map(|window| window.text.as_str()).collect();
+        let input = TextInput::from_str(&texts, labels).map_err(|error| crate::XbergError::Plugin {
+            message: format!("Failed to build GLiNER input: {error}"),
+            plugin_name: "ner-gliner".to_string(),
+        })?;
+        let mut batch_spans = infer(input)?;
+
+        // One span list per batched window; pad if the engine returns fewer so
+        // window offsets stay aligned with their detections. ~keep
+        batch_spans.resize_with(batch.len(), Vec::new);
+        for spans in batch_spans.into_iter().take(batch.len()) {
+            per_window.push(spans_to_entities(spans)?);
+        }
+    }
+
+    Ok(per_window)
 }
 
 /// Convert one window's decoded spans into window-relative entities.
@@ -563,6 +598,72 @@ fn spans_to_entities(spans: Vec<xberg_gliner::Span>) -> Result<Vec<Entity>> {
 #[cfg(all(test, feature = "ner-onnx"))]
 mod tests {
     use super::*;
+
+    fn test_windows(count: usize) -> Vec<offsets::TextWindow> {
+        (0..count)
+            .map(|index| offsets::TextWindow {
+                byte_offset: index,
+                text: format!("window {index}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn infer_windows_stops_between_batches_once_the_token_is_cancelled() {
+        let windows = test_windows(WINDOW_BATCH_SIZE * 3);
+        let token = crate::cancellation::CancellationToken::new();
+        let mut calls = 0;
+
+        let result = infer_windows(&windows, &["person"], Some(&token), &mut |_| {
+            calls += 1;
+            token.cancel();
+            Ok(Vec::new())
+        });
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+        assert_eq!(calls, 1, "no batch may start after the token was cancelled");
+    }
+
+    #[test]
+    fn infer_windows_stops_between_batches_once_the_time_limit_is_reached() {
+        let windows = test_windows(WINDOW_BATCH_SIZE * 3);
+        let token = crate::cancellation::CancellationToken::new();
+        let mut calls = 0;
+
+        let result = infer_windows(&windows, &["person"], Some(&token), &mut |_| {
+            calls += 1;
+            token.request_stop();
+            Ok(Vec::new())
+        });
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn infer_windows_runs_every_batch_without_a_cancelled_token() {
+        let windows = test_windows(WINDOW_BATCH_SIZE * 2 + 1);
+        let token = crate::cancellation::CancellationToken::new();
+        let mut calls = 0;
+
+        let per_window = infer_windows(&windows, &["person"], Some(&token), &mut |_| {
+            calls += 1;
+            Ok(Vec::new())
+        })
+        .expect("an uncancelled run completes");
+
+        assert_eq!(calls, 3);
+        assert_eq!(per_window.len(), windows.len());
+    }
+
+    #[tokio::test]
+    async fn with_cancel_exposes_the_token_to_the_running_future_only() {
+        assert!(current_cancel().is_none());
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        let seen = with_cancel(Some(token), async { current_cancel() }).await;
+        assert!(seen.is_some_and(|token| token.is_cancelled()));
+    }
 
     #[test]
     fn category_to_label_maps_all_canonical_variants() {

@@ -478,14 +478,20 @@ fn decode_stream_with_options_and_expected_size(
             && let Some(Some(params)) = stages.get(filter_index)
             && params.predictor != 1
         {
-            current = Cow::Owned(decode_predictor(&current, params)?);
+            current = Cow::Owned(predictor::decode_predictor_owned(
+                std::mem::take(&mut current).into_owned(),
+                params,
+            )?);
         }
     }
 
     if let PredictorPlacement::AfterFilters(Some(params)) = predictors
         && params.predictor != 1
     {
-        current = Cow::Owned(decode_predictor(&current, params)?);
+        current = Cow::Owned(predictor::decode_predictor_owned(
+            std::mem::take(&mut current).into_owned(),
+            params,
+        )?);
     }
 
     Ok(current.into_owned())
