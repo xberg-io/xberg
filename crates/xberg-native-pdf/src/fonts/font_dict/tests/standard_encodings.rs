@@ -1265,6 +1265,7 @@ fn test_standard_font_width_times_roman() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1315,6 +1316,7 @@ fn test_standard_font_width_courier_monospace() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
