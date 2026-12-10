@@ -24,6 +24,7 @@ Every run prints `READ ok=<n> error=<n> timeout=<n>`, the count of its documents
 
 A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding.
 Each document is read twice. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
+A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
 A document that fails to read gets one more try.
 
 The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`. `config.json` has its own `ocr.tesseract_config.language`, so `--ocr-no-cache` takes effect. `tooling.json` lists the files of the corpus repository that are no test documents: every path with a dot component, the `scripts` and `mise-tasks` folders, root files of kind `*.md`, `*.toml`, `*.json` and `*.lock`, and the licence file of each `vendored` folder.
@@ -36,7 +37,7 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
-| `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it |
+| `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it, or its word list does not add up to the word total of the manifest |
 | `UNREAD only <n> of <m> documents read ok` | yes | fewer than 90% of the documents of the run read `ok` |
 | `FIXED <path> baseline=<a> now=ok` | no | the document did not read in the reference (`error` or `timeout`) and reads now |
 | `GAINED <path> <word> x<n>` | no | the document has `n` more copies of the word |
@@ -57,5 +58,6 @@ After the reference holds the loss, the line has no effect while the word stays 
 ## Local run
 
 Fetch the whole corpus (`python3 test_documents/scripts/fetch_corpus.py`), then run `mise run corpus:baseline:write`. It writes the lists to `target/corpus-baseline`, a folder that git ignores.
-Change the code, then run `mise run corpus:baseline:check` to compare with those lists. Add a shard such as `0/2` to read half of the documents.
+Change the code, then run `mise run corpus:baseline:check` to compare with those lists. If `target/corpus-baseline` does not exist, the check stops at once with a message and a nonzero exit code. Run the write task again, for example after `cargo clean`.
+Add a shard such as `0/2` to read half of the documents.
 The task needs the pinned Tesseract data of `scripts/ci/corpus-baseline-tessdata.sh` in `TESSDATA_PREFIX`.

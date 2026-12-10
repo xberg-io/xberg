@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Whole-document word check of every test document. Standard library only.
 
-  corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR] [--shard I/N] [--ledger F] [--jobs N]
+  corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--ledger F] [--jobs N]
   corpus-baseline.py merge --out DIR --commit SHA PART...
 
 A document is one test file read whole. Its text reduces to a word multiset: NFC text, runs of unicode word
@@ -149,12 +149,23 @@ def run_all(a: argparse.Namespace, files: list[str]) -> dict[str, Record]:
         return {r["path"]: r for r in pool.map(lambda f: extract_one(a, f), files)}
 
 
+def manifest_cells(line: str) -> list[str] | None:
+    """The cells of a document row; none for a blank line or a header. A name may start with `#`; a header has no tab."""
+    cells = line.split("\t")
+    if len(cells) == 6:
+        return cells
+    return None if not line.strip() or line.startswith("#") else cells
+
+
 def load_manifest(folder: Path) -> dict[str, Record]:
     man: dict[str, Record] = {}
     for line in (folder / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
-        if line.startswith("#") or not line.strip():
+        cells = manifest_cells(line)
+        if cells is None:
             continue
-        p, status, words, ocr, noise, cost = line.split("\t")
+        if len(cells) != 6:
+            sys.exit(f"manifest {folder / 'manifest.tsv'}: expected six cells split by tabs, got {line[:80]!r}")
+        p, status, words, ocr, noise, cost = cells
         man[p] = {"status": status, "words": int(words or 0), "ocr": int(ocr), "noise": int(noise), "cost": int(cost)}
     return man
 
@@ -191,9 +202,17 @@ def missing_files(root: Path, files: list[str]) -> list[str]:
 
 
 def stable_core(runs: list[dict[str, Record]], f: str) -> tuple[Record, Counter[str], bool]:
-    """The words every pass produced, at their lowest count; the flag is true when the passes agree."""
+    """The words every pass produced, at their lowest count; the flag is true when the passes agree.
+
+    A document reads `ok` only when every pass read it. The first pass that did not read gives the status and the
+    detail, and the document has no words. The core compares successful reads only.
+    """
     first = runs[0][f]
-    same = all(r[f]["status"] == first["status"] and r[f]["words"] == first["words"] for r in runs)
+    failed = next((r[f] for r in runs if r[f]["status"] != "ok"), None)
+    if failed is not None:
+        merged = {**first, "status": failed["status"], "detail": failed.get("detail", ""), "words": Counter()}
+        return merged, Counter(), all(r[f]["status"] == failed["status"] for r in runs)
+    same = all(r[f]["words"] == first["words"] for r in runs)
     if same:
         return first, first["words"], True
     shared = [w for w in first["words"] if all(w in r[f]["words"] for r in runs)]
@@ -277,6 +296,10 @@ def judge(
             found.append(f"INCOMPLETE {f} the reference lists it as ok but holds no word list for it")
             continue
         want = reference_words(a.reference, f)
+        if sum(want.values()) != ref[f]["words"]:
+            held = sum(want.values())
+            found.append(f"INCOMPLETE {f} the reference lists {ref[f]['words']} words but its word list holds {held}")
+            continue
         for w in sorted(want):
             if core[w] < want[w]:
                 if (f, w, want[w], core[w]) in ledger:
@@ -295,7 +318,13 @@ def judge(
 
 def cmd_run(a: argparse.Namespace) -> int:
     ledger = read_ledger(a.ledger)  # a malformed line ends the run before any document is read
+    if a.reference and a.reference.resolve() == a.out.resolve():
+        sys.exit(
+            f"--out and --reference are the same folder ({a.out}); the run would overwrite the reference it compares"
+        )
     ref = load_reference(a.reference)
+    if ref is None and a.require_reference:
+        sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
     everyone = universe(a.root, tooling_rules(a.tooling))
     mine = shard_of({f: r["cost"] for f, r in (ref or {}).items()}, everyone, a.shard) if a.shard else everyone
     gone = missing_files(a.root, mine)
@@ -303,7 +332,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root))
     found = [f"MISSING {f}" for f in gone]
-    reads = Counter(runs[0][f]["status"] for f in mine)
+    reads = Counter(stable_core(runs, f)[0]["status"] for f in mine)
     print(f"READ ok={reads['ok']} error={reads['error']} timeout={reads['timeout']}")
     if reads["ok"] * 100 < len(mine) * MIN_OK_PERCENT:  # a broken extractor must never become the reference
         found.append(f"UNREAD only {reads['ok']} of {len(mine)} documents read ok; at least {MIN_OK_PERCENT}% must")
@@ -326,10 +355,10 @@ def cmd_merge(a: argparse.Namespace) -> int:
     pin = "unknown"
     for part in a.parts:
         for line in (part / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
-            if line.startswith("# test_documents"):
-                pin = line.split(" ", 2)[2]
-            elif line.strip() and not line.startswith("#"):
+            if manifest_cells(line) is not None:
                 rows.append(line)
+            elif line.startswith("# test_documents"):
+                pin = line.split(" ", 2)[2]
         if (part / "words").is_dir():
             shutil.copytree(part / "words", a.out / "words", dirs_exist_ok=True)
     a.out.mkdir(parents=True, exist_ok=True)
@@ -352,6 +381,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--root", required=True, type=Path, help="the test_documents folder")
     s.add_argument("--out", required=True, type=Path, help="the folder that receives the new lists")
     s.add_argument("--reference", type=Path, help="the lists of the last good run; none: write only")
+    s.add_argument("--require-reference", action="store_true", help="end the run at once when no reference lists exist")
     s.add_argument("--ledger", default=DEFAULT_LEDGER, help="intended losses, see README")
     s.add_argument("--config", type=Path, default=HERE / "corpus-baseline" / "config.json")
     s.add_argument("--tooling", type=Path, default=HERE / "corpus-baseline" / "tooling.json")
