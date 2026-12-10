@@ -2987,6 +2987,12 @@ fn normalize_image_bytes_for_ocr(
             return Ok(unchanged_ocr_image());
         }
     };
+    if result.dimensions == (width as usize, height as usize) {
+        return Ok(NormalizedOcrImage {
+            bytes: None,
+            metadata: Some(result.metadata),
+        });
+    }
     let (new_width, new_height) = result.dimensions;
     let new_width = u32::try_from(new_width)
         .map_err(|_| crate::extraction::image_decode::image_dimension_error(u32::MAX, u32::MAX, u64::MAX, u64::MAX))?;
@@ -3030,9 +3036,14 @@ fn encode_rgb_as_png(rgb_data: &[u8], width: u32, height: u32) -> Result<Vec<u8>
     use image::ImageEncoder;
 
     let mut png = std::io::Cursor::new(Vec::new());
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(rgb_data, width, height, image::ExtendedColorType::Rgb8)
-        .map_err(|error| crate::XbergError::Other(format!("Failed to encode normalized image as PNG: {error}")))?;
+    // The PNG is a transient buffer decoded by the OCR backend, so compression ratio does not matter.
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut png,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(rgb_data, width, height, image::ExtendedColorType::Rgb8)
+    .map_err(|error| crate::XbergError::Other(format!("Failed to encode normalized image as PNG: {error}")))?;
     Ok(png.into_inner())
 }
 
@@ -5484,6 +5495,10 @@ mod tests {
             )
             .expect("normalization must succeed");
 
+            assert!(
+                normalized.bytes.is_none(),
+                "an unchanged image must reuse the input bytes instead of re-encoding a PNG"
+            );
             let metadata = normalized.metadata.expect("preprocessing metadata is recorded");
             assert!(
                 metadata.skipped_resize,
