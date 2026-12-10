@@ -7,20 +7,12 @@
 
 use super::*;
 
-/// The share of a word space that a `Tm` gap must reach, past the run's own placement gap, to part
-/// two words. Measured on synthetic seams: a word a producer sets in pieces leaves a seam of up to
-/// 0.79 of Helvetica's space (0.22 em), and the words of a line placed one by one leave 0.98 to 1.03
-/// of it. 0.85 sits between them and clears the rounding of a placed coordinate. ~keep
+/// The share of the font's word space that a gap between two shown strings must reach to part two
+/// words. Measured on the public corpus and on the synthetic seams: a word a producer sets in
+/// pieces leaves a seam of up to 0.70 of the face's word space (`table_cell_word_seam.rs`, 1.75 pt
+/// at 9 pt in Helvetica), and the words of a line placed one by one leave 0.98 to 1.03 of it. 0.85
+/// sits midway and clears the rounding of a placed coordinate. ~keep
 const TM_WORD_GAP_OF_SPACE: f32 = 0.85;
-
-/// The least word space of any face, in 1000ths of em: Helvetica's advance of the space glyph. A seam
-/// inside a word scales with the em and not with the space a face declares, which an embedded face
-/// can declare far narrower. ~keep
-const TM_WORD_SPACE_FLOOR: f32 = 278.0;
-
-/// A run of one letter is not ended by a gap under this many word spaces. A word placed glyph by
-/// glyph shows its first letter alone, and a lone letter has no placement gap to take off yet. ~keep
-const TM_LONE_LETTER_GAP_OF_SPACE: f32 = 1.5;
 
 impl<'doc> TextExtractor<'doc> {
     /// Advance text position for a string (used in TJ array processing).
@@ -903,15 +895,11 @@ impl<'doc> TextExtractor<'doc> {
     }
 
     /// Whether a `Tm` that continues a proportional run puts the next string a word space past the
-    /// run's last glyph, in the unit of the run's width. The word space is the face's declared space,
-    /// never under `TM_WORD_SPACE_FLOOR`. The run ends when the gap, less the run's own placement
-    /// gap, reaches `TM_WORD_GAP_OF_SPACE` of it, and the span merge then decides the word break, as
-    /// for strings a `Td` apart. The placement gap is the mean of the run's `Tm` jumps when every
-    /// letter boundary of the run was a jump (a word placed glyph by glyph), else 0. A seam under the
-    /// bound stays in the run (a word set in pieces). A run of one letter ends only at a gap of
-    /// `TM_LONE_LETTER_GAP_OF_SPACE` word spaces. These runs keep the old path: fixed-pitch, vertical,
-    /// rotated or skewed, flipped (`a <= 0`), already ending in white space, and with no cached
-    /// font. ~keep
+    /// run's last glyph: at least `TM_WORD_GAP_OF_SPACE` of the font's own word space, in the unit
+    /// of the run's width. The run ends there and the span merge decides the word break, as for
+    /// strings a `Td` apart. A seam under that gap stays in the run (a word set in pieces), and so
+    /// does a gap after a run that already ends in white space. A fixed-pitch run keeps its own
+    /// rule. ~keep
     pub(super) fn tm_parts_words(buffer: &TjBuffer, e: f32, font_size: f32) -> bool {
         let start = buffer.start_matrix;
         if buffer.wmode != 0
@@ -926,19 +914,8 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         };
         let gap = Self::text_space_advance(start, 0, e) - buffer.accumulated_width;
-        let declared = font.get_space_glyph_width().max(TM_WORD_SPACE_FLOOR);
-        let space = declared * font.font_matrix_a * font_size * buffer.horizontal_scaling / 100.0;
-        let letters = buffer.char_widths.len();
-        if letters < 2 && gap < TM_LONE_LETTER_GAP_OF_SPACE * space {
-            return false;
-        }
-        let jumps = buffer.tm_jumps as usize;
-        let placement = if jumps > 0 && jumps + 1 == letters {
-            buffer.tm_gap_sum / jumps as f32
-        } else {
-            0.0
-        };
-        gap - placement >= TM_WORD_GAP_OF_SPACE * space
+        let space = font.word_space_advance() * font.font_matrix_a * font_size * buffer.horizontal_scaling / 100.0;
+        gap >= TM_WORD_GAP_OF_SPACE * space
     }
 
     /// Restate the run in the unit of the new horizontal scale `a`, so that the glyphs it holds keep

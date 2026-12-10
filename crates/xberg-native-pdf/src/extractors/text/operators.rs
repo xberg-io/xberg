@@ -163,8 +163,6 @@ impl<'doc> TextExtractor<'doc> {
 
                             // Same line, same transform, LTR progression →
                             // update width to reflect actual visual extent ~keep
-                            buffer.tm_jumps += 1;
-                            buffer.tm_gap_sum += raw_gap;
                             buffer.extend_to_continuing_tm(advance, text_len);
                             // A new matrix sets the pen again: the pull-back after a ligature
                             // no longer refers to the glyph that ends the run. ~keep

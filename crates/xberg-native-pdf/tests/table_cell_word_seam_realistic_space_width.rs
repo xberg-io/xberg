@@ -34,11 +34,11 @@
 //! it holds at a realistic width too, so no space-width fix closes the gap
 //! without reintroducing that regression.
 //!
-//! Since GH#3992 the continuation arm ends a run at a gap of 0.85 of the word space (the space the
-//! font declares, never under 0.278 em), so words placed one by one come apart. The seams of this
-//! fixture stay in the run: 1.75 pt is 0.70 of Helvetica's 2.502 pt word space. The 170/1000 em
-//! sibling in `table_cell_word_seam.rs` stays green because the word space is never taken narrower
-//! than 0.278 em, whatever `/Widths` declares.
+//! Since GH#3992 the continuation arm ends a run at a gap of 0.85 of the font's word space
+//! (`TM_WORD_GAP_OF_SPACE`), so words placed one by one come apart. The seams of this fixture stay
+//! in the run: 1.75 pt is 0.70 of Helvetica's 2.502 pt word space. The 170/1000 em sibling in
+//! `table_cell_word_seam.rs` stays green because the word space of a standard-14 font is never
+//! taken narrower than the face's own, whatever `/Widths` declares.
 
 use xberg_native_pdf::document::PdfDocument;
 
