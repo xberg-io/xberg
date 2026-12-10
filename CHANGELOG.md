@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** the page probes, the script and picture-layer checks and the OCR page renderers reopen the PDF from the extraction's shared buffer instead of copying the whole file for each open (#3807).
 - **pdf:** the page rasterizer reads a system font file once and shares it across every face of a `.ttc` collection instead of copying the whole file per face, and the bundled CJK fallback font is held in memory once instead of three times (#3842)
 - **pdf:** an ICC profile is hashed once when it is parsed instead of on every transform-cache lookup, and a PNG-predicted stream (Predictor 10-15, TIFF Predictor 2, Predictor 1 inside the filter pipeline) is decoded in place instead of into a second buffer, halving the peak memory of a large raster. Output is unchanged.
 - **chunking:** the semantic chunker, sparse and late-interaction chunk vectors embed in engine-sized batches, shortest text first within each batch so the tokenizer pads less, and stop at the extraction time limit between batches; a topic-detection run the limit ends reports a `time_limit` warning and leaves the document without chunks (#3879)

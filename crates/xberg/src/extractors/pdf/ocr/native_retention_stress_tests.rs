@@ -1820,7 +1820,15 @@ async fn the_mixed_route_replaces_a_marked_page_its_ink_does_not_corroborate() {
     ] {
         let mut config = mixed_route_config(BACKEND, pipeline);
         config.force_ocr_pages = forced.then(|| vec![1]);
-        let run = extract_mixed_ocr_native(&page, &one_page(&page), &[1], &pdf, &config, None).await;
+        let run = extract_mixed_ocr_native(
+            &page,
+            &one_page(&page),
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config,
+            None,
+        )
+        .await;
         results.push((name, run));
     }
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
@@ -1912,7 +1920,15 @@ async fn a_long_marked_layer_nothing_corroborates_gives_way_to_the_short_correct
             ];
             let mut config = mixed_route_config(BACKEND, false);
             config.output_format = format.clone();
-            let run = extract_mixed_ocr_native(&native, &boundaries, &[marked_page], &pdf, &config, None).await;
+            let run = extract_mixed_ocr_native(
+                &native,
+                &boundaries,
+                &[marked_page],
+                &bytes::Bytes::copy_from_slice(&pdf),
+                &config,
+                None,
+            )
+            .await;
             runs.push((format!("{:?}", config.output_format), marked_first, marked_page, run));
         }
     }

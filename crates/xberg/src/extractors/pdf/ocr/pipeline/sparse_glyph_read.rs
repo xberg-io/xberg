@@ -905,7 +905,8 @@ fn implicit_trial_renderer_uses_the_resolved_page_rotation() {
             .set("Rotate", 90);
         let mut bytes = Vec::new();
         rotated.save_to(&mut bytes).unwrap();
-        let (pdf, _, rotations) = super::super::rendering::open_pdf_for_page_ocr(&bytes).unwrap();
+        let (pdf, _, rotations) =
+            super::super::rendering::open_pdf_for_page_ocr(&bytes::Bytes::copy_from_slice(&bytes)).unwrap();
         assert_eq!(rotations, [90]);
         let words = MarkedWords {
             media: pdf.get_page_info(0).unwrap().media_box,

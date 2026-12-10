@@ -443,7 +443,7 @@ pub(super) async fn attach_embedded_files(doc: &mut InternalDocument, content: &
 pub(super) async fn recognize_native_formulas(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
-    content: &[u8],
+    content: &bytes::Bytes,
     markdown_layout_inputs: Option<(&[std::sync::Arc<image::RgbImage>], &[crate::layout::DetectionResult])>,
     mixed_formula_layout_inputs: &mut Option<(Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>)>,
 ) {

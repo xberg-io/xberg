@@ -278,7 +278,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
         layout: &layout,
         model: layout.formula_model,
         vlm: None,
-        content: &[],
+        content: &bytes::Bytes::copy_from_slice(&[]),
     };
     let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
     super::recognize_pdf_formula_regions(
@@ -355,7 +355,7 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
         layout: &layout,
         model: layout.formula_model,
         vlm: None,
-        content: &[],
+        content: &bytes::Bytes::copy_from_slice(&[]),
     };
     let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
     super::recognize_pdf_formula_regions(
