@@ -19,7 +19,8 @@ SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 # path ends with the value, XBERG_FAKE_FAIL makes such a document exit 1 (`|` splits several paths), and
 # FAKE_COUNTER makes noisy.txt gain a different word on every call. XBERG_FAKE_FAIL_ONCE makes such a document fail
 # on its first call only, XBERG_FAKE_FAIL_ALL makes every call exit 127 like a binary that lacks a library, and
-# XBERG_FAKE_SLOW makes such a document sleep past any timeout.
+# XBERG_FAKE_SLOW makes such a document sleep past any timeout, and XBERG_FAKE_OK_FIRST makes such a document read ok
+# once (FAKE_OK_MARK names the file that records it) and exit 1 on every later call.
 # FAKE_CALLS names a file that receives the path of every call.
 FAKE = """#!/usr/bin/env python3
 import json, os, re, sys, time
@@ -41,6 +42,13 @@ if os.environ.get("XBERG_FAKE_FAIL_ALL"):
     sys.exit(127)
 if slow and any(path.endswith(s) for s in slow.split("|")):
     time.sleep(60)
+okfirst = os.environ.get("XBERG_FAKE_OK_FIRST")
+if okfirst and path.endswith(okfirst):
+    mark = os.environ["FAKE_OK_MARK"]
+    if os.path.exists(mark):
+        sys.stderr.write("fails after its first good read")
+        sys.exit(1)
+    open(mark, "w").close()
 if once and path.endswith(once) and not os.path.exists(os.environ["FAKE_ONCE_MARK"]):
     open(os.environ["FAKE_ONCE_MARK"], "w").close()
     sys.stderr.write("killed by a busy machine")
@@ -466,6 +474,95 @@ class CheckTests(unittest.TestCase):
         done = self.cli_full(self.tmp / "tabname", "--reference", str(self.ref))
         assert (done.returncode, "Traceback" in done.stderr, "file name" in done.stderr) == (1, False, True)
 
+    def test_should_read_a_document_as_error_when_a_later_pass_fails_after_a_good_first_pass(self) -> None:
+        env = {"XBERG_FAKE_OK_FIRST": "a.txt", "FAKE_OK_MARK": str(self.tmp / "okmark")}
+        first = self.tmp / "twopass"
+        code, out = self.cli(first, "--noise-passes", "2", env=env)
+        rows = [ln.split("\t") for ln in (first / "manifest.tsv").read_text().splitlines() if ln.startswith("a.txt\t")]
+        assert (code, "READ ok=18 error=2 timeout=0" in out) == (0, True)
+        assert (rows[0][1], rows[0][2], (first / "words" / "a.txt.tsv").exists()) == ("error", "0", False)
+
+    def test_should_fail_a_document_that_fails_in_a_later_pass_even_with_a_ledger_line_for_its_words(self) -> None:
+        self.ledger("a.txt\talpha\t1\t0\tintended", "a.txt\tbeta\t2\t0\tintended", "a.txt\tgamma\t1\t0\tintended")
+        env = {"XBERG_FAKE_OK_FIRST": "a.txt", "FAKE_OK_MARK": str(self.tmp / "okmark")}
+        code, lines = self.check("--noise-passes", "2", env=env)
+        assert code == 1
+        assert [x for x in lines if x.startswith("STATUS a.txt baseline=ok now=error")] != []
+        assert not [x for x in lines if x.startswith(("ACCEPTED", "LOST"))]
+
+    def test_should_keep_a_document_whose_name_starts_with_a_hash_in_the_reference(self) -> None:
+        self.put("#hash.txt", "some words here")
+        subprocess.run(["git", "-C", str(self.root), "add", "#hash.txt"], check=True)
+        withhash = self.tmp / "withhash"
+        code, _ = self.cli(withhash, "--noise-passes", "1")
+        assert code == 0
+        self.ref = withhash
+        assert self.check() == (0, [])
+        self.put("#hash.txt", "some words")
+        code, lines = self.check()
+        assert (code, "LOST #hash.txt here x1" in lines) == (1, True)
+
+    def test_should_fail_a_reference_whose_word_list_does_not_add_up_to_the_manifest_total(self) -> None:
+        with (self.ref / "words" / "a.txt.tsv").open("a", encoding="utf-8") as lst:
+            lst.write("1\textra\n")
+        code, lines = self.check()
+        assert code == 1
+        assert [x for x in lines if x.startswith("INCOMPLETE a.txt ")] != []
+
+    def test_should_pass_an_empty_word_list_whose_manifest_total_is_zero(self) -> None:
+        assert (self.ref / "words" / "empty.txt.tsv").read_text() == ""
+        assert [r for r in (self.ref / "manifest.tsv").read_text().splitlines() if r.startswith("empty.txt\tok\t0\t")]
+        assert self.check() == (0, [])
+
+    def test_should_refuse_an_output_folder_that_is_the_reference_before_it_writes(self) -> None:
+        before = (self.ref / "words" / "a.txt.tsv").read_text()
+        for alias in (str(self.ref), str(self.ref) + "/."):
+            done = self.cli_full(
+                self.ref, "--reference", alias, "--noise-passes", "1", env={"XBERG_PLANT_LOSS": "a.txt"}
+            )
+            assert (done.returncode, "same folder" in done.stderr, "Traceback" in done.stderr) == (1, True, False)
+            assert (self.ref / "words" / "a.txt.tsv").read_text() == before
+
+    def test_should_stop_a_check_that_requires_a_reference_when_none_exists(self) -> None:
+        out = self.tmp / "required"
+        done = self.cli_full(out, "--reference", str(self.tmp / "none"), "--require-reference")
+        assert (done.returncode, "NOREFERENCE" in done.stdout, out.exists()) == (1, False, False)
+        assert "no reference lists" in done.stderr
+        done = self.cli_full(out, "--reference", str(self.ref), "--require-reference", "--noise-passes", "1")
+        assert done.returncode == 0
+
+    def test_should_pass_the_require_reference_flag_in_the_local_check_task_only(self) -> None:
+        tasks = (SCRIPT.parents[2] / "mise-tasks" / "corpus.toml").read_text(encoding="utf-8").split('\n["')
+        flagged = {
+            block.split('"]', 1)[0]: "--require-reference" in block for block in tasks if "corpus:baseline" in block
+        }
+        assert flagged == {"corpus:baseline:write": False, "corpus:baseline:check": True, "corpus:baseline:test": False}
+
+
+class TessdataTests(unittest.TestCase):
+    def test_should_check_the_checksum_with_shasum_when_sha256sum_is_missing(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="corpus-tessdata-test-"))
+        self.addCleanup(shutil.rmtree, tmp)
+        fakes = tmp / "bin"
+        fakes.mkdir()
+        (fakes / "curl").write_text(
+            '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --output ] && echo data > "$2"; shift; done\n'
+        )
+        (fakes / "shasum").write_text(f'#!/bin/sh\necho "$@" >> {tmp / "calls"}\nwhile read -r _; do :; done\n')
+        (fakes / "mkdir").symlink_to(shutil.which("mkdir") or "/bin/mkdir")
+        for fake in ("curl", "shasum"):
+            (fakes / fake).chmod(0o700)
+        script = SCRIPT.with_name("corpus-baseline-tessdata.sh")
+        bash = shutil.which("bash") or "/bin/bash"
+        done = subprocess.run(
+            [bash, str(script), str(tmp / "data")],
+            capture_output=True,
+            text=True,
+            env={"PATH": str(fakes), "BASH_ENV": ""},
+            check=False,
+        )
+        assert (done.returncode, (tmp / "calls").read_text().count("-a 256 --check")) == (0, 2), done.stderr
+
 
 class MergeTests(unittest.TestCase):
     def test_should_merge_the_manifest_rows_sorted_and_keep_the_commit(self) -> None:
@@ -483,6 +580,17 @@ class MergeTests(unittest.TestCase):
         assert [r.split("\t")[0] for r in rows if not r.startswith("#")] == ["a.txt", "m.txt", "z.txt"]
         assert len(list((tmp / "m" / "words").glob("*.tsv"))) == 3
         assert rows[:2] == ["# commit c0ffee", "# test_documents pin1"]
+
+    def test_should_merge_a_row_whose_document_name_starts_with_a_hash(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="corpus-merge-test-"))
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / "p0").mkdir()
+        (tmp / "p0" / "manifest.tsv").write_text(
+            "# test_documents pin1\n#h.txt\tok\t1\t0\t0\t3\nb.txt\tok\t1\t0\t0\t3\n"
+        )
+        code, _ = run("merge", "--out", str(tmp / "m"), "--commit", "c0ffee", str(tmp / "p0"))
+        rows = (tmp / "m" / "manifest.tsv").read_text().splitlines()
+        assert (code, [r.split("\t")[0] for r in rows if "\t" in r]) == (0, ["#h.txt", "b.txt"])
 
 
 class WordTests(unittest.TestCase):
