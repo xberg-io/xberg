@@ -108,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **image:** the OCR bytes of a standalone image are moved into the shared buffer instead of copied, and an image that cannot be normalised no longer copies the original first (#3863)
+- **cli:** on macOS a mapped large block that is reallocated within the pages it already owns is returned as is, and a shrink unmaps the tail instead of copying into a new mapping (#3873)
+- **archive:** a member decoded through charset detection has its BOM removed in place instead of copied (#3835)
 - **csv,xlsx:** the CSV table's element text is moved in rather than copied, CSV inputs of 256 KiB or more parse on the blocking pool instead of an async worker, and a workbook's cells and sheet markdown are moved into the document instead of cloned
 - **json,jsonl:** documents whose root the structure builder walks no longer pretty-print a second copy of themselves
 - **cache:** the engine result cache (`Engine` with a cache backend) stores results as msgpack instead of JSON, so image bytes stay binary rather than becoming arrays of numbers about 3.5 times their size; entries written as JSON by an earlier build fail to decode and are re-extracted. The file extraction cache reads a source's `.meta` sidecar once per lookup instead of twice, and runs its periodic size and age cleanup on a background thread instead of inside the writing call (#3828, #3830).
