@@ -108,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** native structure assembly skips outline heading recovery when the document has no outline, borrows a paragraph's text instead of cloning it in the heading and changelog checks, and compares consecutive paragraphs' collapsed text only when their cheap shape checks already agree (#3853).
+- **pdf,cli:** appending a polygon annotation reserves its output buffer once instead of reallocating the whole PDF on the first write, and `xberg extract --format json` streams the envelope to stdout instead of building the whole string first (#3896).
+- **pdf:** layout page rasters are shared as `Arc<RgbImage>` through the layout pass, native formula and region-VLM readers and the OCR route, so the auto path holds them once instead of deep-cloning every page image (#3851).
 - **email,xml:** an email attachment's base64 body is decoded once instead of twice, and the XML and SVG extractor no longer allocates a name, text and trimmed-output copy per element (#3891).
 - **html:** under batch extraction the HTML extractor runs on a blocking thread instead of the async worker, so a large page no longer stalls other requests (#3862).
 - **pdf:** the global font cache also holds at most 128 MB of embedded font programs (oldest fonts leave first; a font larger than the cap is not cached), and a font's per-code Unicode memo stops growing at 65,536 entries, so a long-running server no longer accumulates full CJK fonts or adversarial CID codes. The 64-bit font identity hash is unchanged (GH#3855).
@@ -128,6 +131,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **runtime:** a forked child (gunicorn `--preload`, `multiprocessing` with the fork start method) builds its own Tokio runtime on first use instead of waiting forever on the parent's, which has no worker threads after `fork`. The global Rayon pool cannot be rebuilt, so initialise xberg after the fork or use the spawn start method.
+- **engine:** a batch that mixes http(s) URLs with files or bytes runs the shared-URL group and the per-item group concurrently instead of one after the other.
+- **api:** `POST /extract-async` answers 429 while the job store is full before reading its body, so a submission that would be refused no longer buffers and parses up to the body limit first; a full store now returns 429 ahead of any validation error. `/detect`, a MIME sniff, no longer takes an extraction concurrency slot, so it answers while every extraction slot is busy (#3877).
 - **pdf:** page text holding a bracketed address that ends in `/>`, such as `<www.example.org/data/>`, is no longer read as html, so the address and the lines between two such addresses stay in the output. Only a real self-closing tag (`<br/>`, `<img src="x" />`) marks a page as html (#4008).
 - **pipeline:** the divergence checks for the preserved element tree and the rendered output format keep a 64-bit fingerprint of the pre-processing text (and of its NFC form) instead of full copies of `content` and `formatted_content` through post-processing. The checks' decisions are unchanged. (#3880)
 - **language:** `detect_multiple` slices the text into 200-character chunks by byte offsets instead of decoding it into a `Vec<char>` and building a `String` per chunk. Detected languages are unchanged. (#3836)
