@@ -785,6 +785,60 @@ fn infer_paired_region(
     }
 }
 
+/// Carries the request's OCR cancellation context onto the blocking thread, so the region loop
+/// can observe a cancelled or timed-out extraction. Without the `ocr` feature nothing sets one.
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    crate::core::extractor::cacheability::blocking(operation)
+}
+
+#[cfg(all(feature = "layout-detection", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    operation
+}
+
+#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
+fn ocr_stop_requested() -> bool {
+    crate::core::extractor::cacheability::ocr_stop_requested()
+}
+
+#[cfg(all(feature = "layout-detection", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
+fn ocr_stop_requested() -> bool {
+    false
+}
+
+/// Runs every detected region through `infer`, one autoregressive generation each.
+///
+/// `stop` is asked before each region: a cancelled or timed-out extraction fails with
+/// [`crate::XbergError::Cancelled`] instead of generating text for the regions still to come.
+#[cfg(feature = "layout-detection")]
+fn run_paired_regions(
+    img: &image::RgbImage,
+    sorted: &[crate::layout::LayoutDetection],
+    enable_chart_understanding: bool,
+    security_limits: &SecurityLimits,
+    stop: impl Fn() -> bool,
+    mut infer: impl FnMut(&image::RgbImage, GlmOcrTask, &crate::layout::LayoutDetection) -> crate::Result<Option<String>>,
+) -> crate::Result<PairedResult> {
+    let mut page = PairedPage::new(sorted.len());
+    for detection in sorted {
+        if stop() {
+            return Err(crate::XbergError::Cancelled);
+        }
+        // The layout detector owns checkbox state; tiny-crop OCR cannot recover it (#190). ~keep
+        if let Some(marker) = checkbox_marker_for_class(detection.class_name) {
+            page.parts.push(marker.to_string());
+            continue;
+        }
+        let crop = copy_paired_crop(img, &detection.bbox, security_limits)?;
+        let region_task = task_for_label(detection.class_name, enable_chart_understanding);
+        if let Some(content) = infer(&crop, region_task, detection)? {
+            page.push_output(detection, region_task, &content);
+        }
+    }
+    Ok(page.finish())
+}
+
 /// Paired-mode dispatch returns Markdown, formula metadata and table bounds.
 /// Formula page numbers are filled in by the caller. ~keep
 #[cfg(feature = "layout-detection")]
@@ -796,7 +850,7 @@ async fn process_paired(
     cache_dir: PathBuf,
     security_limits: SecurityLimits,
 ) -> crate::Result<PairedResult> {
-    tokio::task::spawn_blocking(move || -> crate::Result<PairedResult> {
+    tokio::task::spawn_blocking(inherit_ocr_context(move || -> crate::Result<PairedResult> {
         let (img, sorted) = detect_paired_regions(&image_bytes, device, &security_limits)?;
         let revision = GlmOcrEngine::revision().to_string();
         let engine = get_or_init_engine(device, dtype, cache_dir, revision)?;
@@ -811,21 +865,15 @@ async fn process_paired(
                     })?;
             return Ok((output.content, Vec::new(), Vec::new()));
         }
-        let mut page = PairedPage::new(sorted.len());
-        for detection in &sorted {
-            // The layout detector owns checkbox state; tiny-crop OCR cannot recover it (#190). ~keep
-            if let Some(marker) = checkbox_marker_for_class(detection.class_name) {
-                page.parts.push(marker.to_string());
-                continue;
-            }
-            let crop = copy_paired_crop(&img, &detection.bbox, &security_limits)?;
-            let region_task = task_for_label(detection.class_name, enable_chart_understanding);
-            if let Some(content) = infer_paired_region(&engine, &crop, region_task, detection)? {
-                page.push_output(detection, region_task, &content);
-            }
-        }
-        Ok(page.finish())
-    })
+        run_paired_regions(
+            &img,
+            &sorted,
+            enable_chart_understanding,
+            &security_limits,
+            ocr_stop_requested,
+            |crop, task, detection| infer_paired_region(&engine, crop, task, detection),
+        )
+    }))
     .await
     .map_err(|e| crate::XbergError::Ocr {
         message: format!("GLM-OCR paired task execution failed: {e}"),

@@ -199,7 +199,7 @@ fn test_extract_from_store_warns_when_ipm_subtree_missing_issue_162() {
         properties: StoreProperties::default(),
     };
 
-    let (messages, warnings) = extract_from_store(&store);
+    let (messages, warnings) = extract_from_store(&store, None).expect("traversal is not cancelled");
 
     assert!(
         messages.is_empty(),
@@ -560,4 +560,23 @@ fn test_search_folder_contents_table_is_none_no_message_aliasing_issue_162() {
              folder -- this crate now exposes real search-folder contents, so walk_folder_tree's \
              'no aliasing risk' analysis is stale and de-duplication must be added"
     );
+}
+
+#[test]
+fn walk_folder_tree_stops_with_cancelled_once_the_token_is_cancelled() {
+    let token = crate::cancellation::CancellationToken::new();
+    let store = FakeStoreWithoutIpmSubtree {
+        properties: StoreProperties::default(),
+    };
+    let seed = || -> PstFolderSeed { (Rc::new(FolderWithNoHierarchyTable), 0, "Inbox".to_string()) };
+
+    let (messages, warnings) =
+        walk_folder_tree(&store, vec![seed()], Some(&token)).expect("an uncancelled token walks the tree");
+    assert!(messages.is_empty() && warnings.is_empty());
+
+    token.cancel();
+    assert!(matches!(
+        walk_folder_tree(&store, vec![seed()], Some(&token)),
+        Err(XbergError::Cancelled)
+    ));
 }

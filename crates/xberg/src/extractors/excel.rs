@@ -400,7 +400,8 @@ pub(crate) async fn run_excel_read<T: Send + 'static>(
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
     let batch = crate::core::batch_mode::is_batch_mode();
-    crate::core::runtime::run_blocking(runtime, cancel, move |_| {
+    crate::core::runtime::run_blocking(runtime, cancel, move |token| {
+        let _sheet_cancel = crate::extraction::excel::scope_sheet_cancel(token);
         if batch {
             // Keep a parser panic confined to its workbook's batch item. ~keep
             catch_unwind(AssertUnwindSafe(read))
@@ -1440,6 +1441,26 @@ mod tests {
         .await;
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
         assert_eq!(started_rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected));
+    }
+
+    #[cfg(all(feature = "excel", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn excel_parse_stops_at_the_next_sheet_once_the_token_is_cancelled() {
+        let cancel = crate::cancellation::CancellationToken::new();
+        let data = build_test_xlsx(&[]);
+        let worker_cancel = cancel.clone();
+        let (outcome_tx, outcome_rx) = std::sync::mpsc::channel();
+        let result = run_excel_read(&tokio::runtime::Handle::current(), Some(&cancel), move || {
+            worker_cancel.cancel();
+            let outcome = read_excel_bytes(&data, ".xlsx", &Default::default());
+            outcome_tx
+                .send(matches!(outcome, Err(crate::XbergError::Cancelled)))
+                .unwrap();
+            outcome
+        })
+        .await;
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+        assert!(outcome_rx.recv().unwrap(), "the parse itself must observe the cancel");
     }
 
     #[cfg(all(feature = "excel", feature = "tokio-runtime", not(target_arch = "wasm32")))]

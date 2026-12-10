@@ -842,3 +842,33 @@ fn should_keep_formula_metadata_and_repeated_paired_text() {
     );
     assert_eq!(table_bboxes.len(), 0);
 }
+
+/// A stop request fails the paired pass before the next region is generated.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn a_stop_request_ends_the_paired_region_loop_with_cancelled() {
+    use crate::layout::{BBox, LayoutClass, LayoutDetection};
+    let img = image::RgbImage::new(20, 20);
+    let regions = vec![
+        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, 0.0, 10.0, 10.0)),
+        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(0.0, 10.0, 10.0, 20.0)),
+        LayoutDetection::new(LayoutClass::Text, 0.9, BBox::new(10.0, 0.0, 20.0, 10.0)),
+    ];
+    let inferred = std::cell::Cell::new(0usize);
+
+    let error = run_paired_regions(
+        &img,
+        &regions,
+        false,
+        &SecurityLimits::default(),
+        || inferred.get() >= 1,
+        |_crop, _task, _detection| {
+            inferred.set(inferred.get() + 1);
+            Ok(Some("text".to_string()))
+        },
+    )
+    .expect_err("a stop request must fail the pass");
+
+    assert!(matches!(error, crate::XbergError::Cancelled), "got {error:?}");
+    assert_eq!(inferred.get(), 1, "no region may be generated after the stop");
+}

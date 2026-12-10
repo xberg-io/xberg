@@ -160,11 +160,13 @@ fn should_resolve_indirect_extgstate_once_for_many_distinct_names() {
         large < small * 3,
         "allocations grew superlinearly: N={small}, 2N={large}"
     );
-    // Measured at 4000 names: indirect 48156, inline 96153, a ratio of 0.50. A bound of 0.6 leaves
-    // room for unrelated changes and fails an indirect path that costs 1.25 times what it does now.
+    // Measured at 4000 names: indirect 48107, inline 60103, a ratio of 0.80. Sharing the page's
+    // resources cut the inline path's copies of the page dictionary, which narrowed the gap. A bound
+    // of 0.9 leaves room for unrelated changes and fails an indirect path that costs 1.12 times what
+    // it does now.
     assert!(
-        large * 5 <= inline * 3,
-        "indirect dictionary costs more than 0.6 of inline: indirect={large}, inline={inline}"
+        large * 10 <= inline * 9,
+        "indirect dictionary costs more than 0.9 of inline: indirect={large}, inline={inline}"
     );
 }
 

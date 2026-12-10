@@ -173,31 +173,22 @@ impl PptExtractor {
             .max_embedded_file_bytes
             .unwrap_or(security_limits.max_archive_size as u64) as usize;
 
-        let (mut objects, mut warnings) =
-            match crate::extraction::ppt::extract_ppt_embedded_objects(content, max_object_bytes) {
-                Ok(parsed) => parsed,
-                Err(e) => {
-                    return (
-                        Vec::new(),
-                        vec![crate::types::ProcessingWarning {
-                            source: Cow::Borrowed(SOURCE),
-                            message: Cow::Owned(format!("Failed to read embedded objects: {e}")),
-                        }],
-                    );
-                }
-            };
-        if objects.len() > security_limits.max_files_in_archive {
-            let skipped = objects.len() - security_limits.max_files_in_archive;
-            warnings.push(crate::types::ProcessingWarning {
-                source: Cow::Borrowed(SOURCE),
-                message: Cow::Owned(format!(
-                    "Skipped {skipped} embedded object(s): max_files_in_archive ({}) reached",
-                    security_limits.max_files_in_archive
-                )),
-            });
-            objects.truncate(security_limits.max_files_in_archive);
-        }
-
+        let (objects, mut warnings) = match crate::extraction::ppt::extract_ppt_embedded_objects(
+            content,
+            max_object_bytes,
+            security_limits.max_files_in_archive,
+        ) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                return (
+                    Vec::new(),
+                    vec![crate::types::ProcessingWarning {
+                        source: Cow::Borrowed(SOURCE),
+                        message: Cow::Owned(format!("Failed to read embedded objects: {e}")),
+                    }],
+                );
+            }
+        };
         let mut child_config = config.clone();
         child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
 

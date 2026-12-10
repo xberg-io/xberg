@@ -115,7 +115,10 @@ fn non_ipm_top_level_ids(top_level_ids: &[u32], ipm_node_id: Option<u32>) -> Vec
 /// Returns an error if the PST data cannot be written to a temporary file,
 /// or if the PST format is invalid.
 #[cfg(all(feature = "email", not(target_arch = "wasm32")))]
-pub(crate) fn extract_pst_messages(pst_data: &[u8]) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
+pub(crate) fn extract_pst_messages(
+    pst_data: &[u8],
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     use std::io::Write;
 
     let mut temp_file = tempfile::Builder::new()
@@ -127,13 +130,16 @@ pub(crate) fn extract_pst_messages(pst_data: &[u8]) -> Result<(Vec<EmailExtracti
     temp_file.write_all(pst_data).map_err(crate::XbergError::from)?;
     temp_file.flush().map_err(crate::XbergError::from)?;
 
-    let (messages, warnings) = extract_from_path(temp_file.path())?;
+    let (messages, warnings) = extract_from_path(temp_file.path(), cancel)?;
     Ok((messages, warnings))
 }
 
 /// WASM-safe fallback: PST extraction is not available on WASM due to tempfile incompatibility.
 #[cfg(all(feature = "email", target_arch = "wasm32"))]
-pub(crate) fn extract_pst_messages(_pst_data: &[u8]) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
+pub(crate) fn extract_pst_messages(
+    _pst_data: &[u8],
+    _cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     Err(XbergError::Validation {
         message: "PST extraction is not supported on WebAssembly targets".to_string(),
         source: None,
@@ -148,18 +154,22 @@ pub(crate) fn extract_pst_messages(_pst_data: &[u8]) -> Result<(Vec<EmailExtract
 #[cfg(all(feature = "email", feature = "tokio-runtime"))]
 pub(crate) fn extract_pst_from_path(
     path: &std::path::Path,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
-    extract_from_path(path)
+    extract_from_path(path, cancel)
 }
 
 #[cfg(feature = "email")]
-fn extract_from_path(path: &std::path::Path) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
+fn extract_from_path(
+    path: &std::path::Path,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     let store = outlook_pst::open_store(path).map_err(|e| XbergError::Validation {
         message: format!("Failed to open PST file: {e}"),
         source: None,
     })?;
 
-    Ok(extract_from_store(store.as_ref()))
+    extract_from_store(store.as_ref(), cancel)
 }
 
 /// Walk an already-opened PST `Store` and extract all messages, collecting
@@ -171,7 +181,8 @@ fn extract_from_path(path: &std::path::Path) -> Result<(Vec<EmailExtractionResul
 #[cfg(feature = "email")]
 fn extract_from_store(
     store: &dyn outlook_pst::messaging::store::Store,
-) -> (Vec<EmailExtractionResult>, Vec<ProcessingWarning>) {
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     let mut warnings = Vec::new();
 
     let ipm_entry = match store.properties().ipm_sub_tree_entry_id() {
@@ -181,7 +192,7 @@ fn extract_from_store(
                 source: Cow::Borrowed("pst_extraction"),
                 message: Cow::Owned(format!("Failed to locate IPM (mail) sub-tree in PST store: {e}")),
             });
-            return (Vec::new(), warnings);
+            return Ok((Vec::new(), warnings));
         }
     };
 
@@ -192,7 +203,7 @@ fn extract_from_store(
                 source: Cow::Borrowed("pst_extraction"),
                 message: Cow::Owned(format!("Failed to open IPM (mail) sub-tree root folder: {e}")),
             });
-            return (Vec::new(), warnings);
+            return Ok((Vec::new(), warnings));
         }
     };
 
@@ -207,10 +218,10 @@ fn extract_from_store(
     seeds.extend(non_ipm_seeds);
     warnings.append(&mut discovery_warnings);
 
-    let (messages, mut traversal_warnings) = walk_folder_tree(store, seeds);
+    let (messages, mut traversal_warnings) = walk_folder_tree(store, seeds, cancel)?;
     warnings.append(&mut traversal_warnings);
 
-    (messages, warnings)
+    Ok((messages, warnings))
 }
 
 /// Enumerate the PST store's true top-level folders and return every one
@@ -397,7 +408,8 @@ fn extract_folder_messages(
     contents: &dyn TableContext,
     folder_path: &str,
     warnings: &mut Vec<ProcessingWarning>,
-) -> Vec<EmailExtractionResult> {
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<Vec<EmailExtractionResult>> {
     let mut messages = Vec::new();
 
     let (ids, truncated) = collect_row_ids(contents);
@@ -410,6 +422,7 @@ fn extract_folder_messages(
         });
     }
     for id in ids {
+        crate::cancellation::check_stopped(cancel)?;
         let node = NodeId::from(id);
         let entry_id = match store.properties().make_entry_id(node) {
             Ok(e) => e,
@@ -434,7 +447,7 @@ fn extract_folder_messages(
         messages.push(extract_message_content(msg.as_ref(), &entry_id, folder_path, warnings));
     }
 
-    messages
+    Ok(messages)
 }
 
 /// Enqueue every subfolder in one folder's hierarchy table onto
@@ -491,11 +504,13 @@ fn enqueue_subfolders(
 fn walk_folder_tree(
     store: &dyn outlook_pst::messaging::store::Store,
     mut folder_stack: Vec<PstFolderSeed>,
-) -> (Vec<EmailExtractionResult>, Vec<ProcessingWarning>) {
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<(Vec<EmailExtractionResult>, Vec<ProcessingWarning>)> {
     let mut messages = Vec::new();
     let mut warnings = Vec::new();
 
     while let Some((folder, depth, folder_path)) = folder_stack.pop() {
+        crate::cancellation::check_stopped(cancel)?;
         if depth > 50 {
             warnings.push(ProcessingWarning {
                 source: Cow::Borrowed("pst_extraction"),
@@ -512,7 +527,8 @@ fn walk_folder_tree(
                 contents.as_ref(),
                 &folder_path,
                 &mut warnings,
-            ));
+                cancel,
+            )?);
         }
 
         if let Some(hierarchy) = folder.hierarchy_table() {
@@ -527,7 +543,7 @@ fn walk_folder_tree(
         }
     }
 
-    (messages, warnings)
+    Ok((messages, warnings))
 }
 
 /// Format an `EntryId` as the 48-char MAPI hex string (4 zero bytes + 16-byte
