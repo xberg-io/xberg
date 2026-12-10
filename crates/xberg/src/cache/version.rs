@@ -167,7 +167,8 @@
 /// Invalidate cached PDFs whose untyped pagination text split the reading order of a table page and whose thousands-grouped column numbers were split into tokens (#3784). ~keep
 /// Invalidate cached OCR results and PDFs whose scanned table text was written twice, in the page after the first of a batch and in Markdown and HTML (#4012). ~keep
 /// Invalidate cached PDFs whose native text was replaced by OCR although the page failed the native-text check only on one-letter words (#4015). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 64;
+/// Invalidate cached Markdown whose table cell opening with `-` was written `\-` since comrak 1.4. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
