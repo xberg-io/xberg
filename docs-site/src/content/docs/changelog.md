@@ -146,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** a line of names, surnames or product names that Tesseract reads with a mean word confidence of 88 or more is kept, however many of its words the dictionary rejects. Before, the dictionary-noise filter dropped it whole with no warning; random-letter lines read at lower confidence are still removed (#4044).
 - **formula-recognition:** `recognize_crop_blocking` is built only with `pdf`, its sole caller, so a build with `ocr` and `formula-recognition` but no `pdf` no longer fails `-D warnings` on dead code (#4050).
 - **pdf:** on a page whose content stream exceeds 256 KiB, a text region that follows a marked-content `BDC` now starts at the `BDC` operands instead of the start of its line, so a `cm` or properties dictionary wrapped onto that line is no longer cut and no longer builds a wrong matrix (#3697).
 - **pdf:** on a page whose content stream exceeds 256 KiB, the name before a `Do` is no longer lost when a NUL byte or a `%` comment stands between it and the operator, and a `Do` inside a comment is no longer read as an operator (#3973). The two array skippers in the content-stream scanners also treat `%` as a comment (#3974).
