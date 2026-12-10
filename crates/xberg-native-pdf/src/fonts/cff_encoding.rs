@@ -997,6 +997,16 @@ fn resolve_bytes_via_pdf_encoding(
     out
 }
 
+/// WinAnsiEncoding's glyph name for `byte`. The table behind `gid_to_standard_glyph_name` follows
+/// StandardEncoding's quotes (`quoteright`, `quoteleft`) where WinAnsi has `quotesingle` and `grave`.
+fn win_ansi_byte_to_name(byte: u8) -> Option<&'static str> {
+    match byte {
+        0x27 => Some("quotesingle"),
+        0x60 => Some("grave"),
+        _ => crate::fonts::font_dict::FontInfo::gid_to_standard_glyph_name(u16::from(byte)),
+    }
+}
+
 /// The glyph name that the base encoding of a simple font's PDF `/Encoding`
 /// gives `byte`, before any `/Differences` (ISO 32000-1 9.6.6).
 pub(crate) fn base_encoding_glyph_name(
@@ -1012,7 +1022,7 @@ pub(crate) fn base_encoding_glyph_name(
             // WinAnsiEncoding, MacExpertEncoding, PDFDocEncoding, and any
             // unrecognised string fall through to WinAnsi. Mac Expert is
             // a non-text variant; PDF Doc Encoding overlaps WinAnsi. ~keep
-            _ => FontInfo::gid_to_standard_glyph_name(byte as u16),
+            _ => win_ansi_byte_to_name(byte),
         },
         Encoding::Custom(_) => FontInfo::gid_to_standard_glyph_name(byte as u16),
         Encoding::Identity => None, // no byte -> name source; callers handle it first ~keep
