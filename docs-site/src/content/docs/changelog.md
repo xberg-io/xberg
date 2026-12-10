@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** the page annotation walks (widget spans, annotation content spans, non-widget annotation text) share the cached page, `/Annots` array and annotation dictionaries instead of deep-copying them per annotation (#3896)
 - **pdf:** the fallback LZW decoder keeps its string table as prefix links instead of a string per entry, and the corrupt-Flate header-correction retry no longer copies the stream (#3889)
 - **pdf:** the text-show operators move their strings and `TJ` elements out of the parsed operands instead of cloning them, and Type0 glyphs are classified (ink, letter count) from the memoised mapping without allocating a `String` per glyph (#3888)
+- **pdf:** the native layout projection of a page is planned on the page's own worker after the table filter runs once, instead of serially on a clone of its segments, and the native tables are moved into table emission rather than copied; paragraph text is joined without an intermediate vector. Extraction output is unchanged.
 - **image:** the OCR bytes of a standalone image are moved into the shared buffer instead of copied, and an image that cannot be normalised no longer copies the original first (#3863)
 - **cli:** on macOS a mapped large block that is reallocated within the pages it already owns is returned as is, and a shrink unmaps the tail instead of copying into a new mapping (#3873)
 - **archive:** a member decoded through charset detection has its BOM removed in place instead of copied (#3835)
@@ -144,6 +145,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **api:** a request that disconnects mid-extraction (`/extract`, `/process`, `/v1/convert/file`) keeps its `XBERG_MAX_CONCURRENT_REQUESTS` slot until its blocking work has stopped, and the two OpenWebUI routes now cancel that work on disconnect. An async job that hits its timeout keeps its execution slot until its extraction stops. Previously the slot freed at once, so aborted or timed-out work could run beyond the limit (#3876, #3877).
 - **markdown:** a table cell that starts with `-`, such as the `-` a spreadsheet's number format shows for zero, is written bare again; comrak 1.4 had made it `\-`.
 - **ocr:** a document or batch that is cancelled or reaches its time limit while waiting for a free Tesseract engine stops waiting at once instead of holding its blocking thread until another page releases one (#3858).
 - **pdf:** the process-wide font cache is keyed by a 128-bit BLAKE3 digest of the font's resolved content instead of a 64-bit hash, so unrelated fonts in different documents cannot collide on one key (#3855).
