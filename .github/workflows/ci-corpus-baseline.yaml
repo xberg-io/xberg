@@ -1,0 +1,180 @@
+name: CI Corpus Baseline
+
+# Reads every test document whole with the release CLI and writes its words to lists. Each run compares the new
+# lists with the lists of the last successful nightly run on main, so a lost word in any document fails the run.
+# The nightly run on main uploads its lists as the artifact corpus-words, which expires after 90 days. ~keep
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ci-corpus-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  # LTO off and 16 codegen units cut the build time; the output text does not depend on either. ~keep
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  RUST_BACKTRACE: short
+  RUST_MIN_STACK: "16777216"
+  OMP_THREAD_LIMIT: "1"
+  HF_HUB_OFFLINE: "1"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  test:
+    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
+    name: Test the word check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Test the baseline script
+        run: python3 -m unittest scripts/ci/test_corpus_baseline.py
+
+  build-cli:
+    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
+    name: Build the CLI
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Build the release CLI
+        run: cargo build --locked --release -p xberg-cli
+
+      # The binary finds its ONNX Runtime beside itself, so both travel in one folder. ~keep
+      - name: Stage the CLI
+        run: |
+          mkdir cli
+          cp target/release/xberg cli/
+          cp ort-libs/libonnxruntime*.so* cli/
+          ldd cli/xberg | tee ldd.log
+          ! grep -F 'not found' ldd.log
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: corpus-baseline-cli
+          path: cli
+          retention-days: 1
+          if-no-files-found: error
+
+  check:
+    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
+    needs: [test, build-cli]
+    name: Check shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["0/2", "1/2"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      # The lists cover every file of the corpus, so the whole corpus is fetched. ~keep
+      - name: Fetch the test documents
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: corpus-baseline-cli
+          path: cli
+
+      - name: Stage the pinned Tesseract data
+        run: |
+          chmod +x cli/xberg
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
+          echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
+
+      # No successful nightly run yet means no reference: the run writes its lists and compares nothing. A run that
+      # exists with an expired or missing artifact fails here, so a lost reference never passes in silence. ~keep
+      - name: Download the reference lists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run_id="$(gh run list --workflow ci-corpus-baseline.yaml --branch main --event schedule --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -z "$run_id" ]; then
+            echo "No successful nightly run exists, so there is no reference."
+            exit 0
+          fi
+          gh run download "$run_id" --name corpus-words --dir reference
+          test -s reference/manifest.tsv
+          test -s reference/commit.txt
+          echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
+
+      - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
+        run: |
+          echo "documents on disk: $(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
+          python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
+            --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)"
+
+      - name: Upload the lists of this shard
+        if: ${{ github.event_name == 'schedule' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: corpus-words-part-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/words
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.event_name == 'schedule' }}
+    needs: [check]
+    name: Publish the lists
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: corpus-words-part-*
+          path: parts
+
+      - name: Join the lists of the shards
+        run: python3 scripts/ci/corpus-baseline.py merge --out corpus-words --commit "$GITHUB_SHA" parts/*
+
+      # The artifact is the reference of the next run. It carries the commit in commit.txt and in the manifest. ~keep
+      - uses: actions/upload-artifact@v7
+        with:
+          name: corpus-words
+          path: corpus-words
+          retention-days: 90
+          if-no-files-found: error

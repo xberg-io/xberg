@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
-EXPECTED_WORKFLOWS = 19
-EXPECTED_JOBS = 85
-EXPECTED_CHECKOUTS = 84
+EXPECTED_WORKFLOWS = 20
+EXPECTED_JOBS = 89
+EXPECTED_CHECKOUTS = 88
 # The one sanctioned pull-request workflow: fixed regression tests, for same-repository branches only.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
@@ -120,7 +120,66 @@ def focused_pr_violations(workflow: dict) -> list[str]:
     return violations
 
 
+CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
+SCHEDULED_ONLY = "github.event_name == 'schedule'"
+
+
+def corpus_baseline_violations(workflow: dict) -> list[str]:
+    """Keep the word check on its two triggers, read-only, and the reference written by the nightly run alone."""
+    violations = []
+    if set(workflow.get("on", workflow.get(True))) != {"schedule", "workflow_dispatch"}:
+        violations.append("triggers must be schedule and workflow_dispatch")
+    if workflow.get("permissions") != {"actions": "read", "contents": "read"}:
+        violations.append("permissions must stay actions: read and contents: read")
+    for name, job in workflow["jobs"].items():
+        if "permissions" in job:
+            violations.append(f"{name}: a job must not widen the permissions")
+        for step in job["steps"]:
+            publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
+            keeps_to_nightly = SCHEDULED_ONLY in (job.get("if", "") + step.get("if", ""))
+            if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_nightly:
+                violations.append(f"{name}: only the nightly run may upload word lists")
+    return violations
+
+
 class MainOnlyCiTests(unittest.TestCase):
+    def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+        assert corpus_baseline_violations(workflow) == []
+
+    def test_corpus_baseline_check_rejects_each_widening(self) -> None:
+        def mutated(change: Callable[[dict], None]) -> dict:
+            workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+            change(workflow)
+            return workflow
+
+        def add_push_trigger(workflow: dict) -> None:
+            workflow[True]["push"] = {"branches": ["main"]}
+
+        def grant_write(workflow: dict) -> None:
+            workflow["permissions"]["contents"] = "write"
+
+        def grant_write_to_a_job(workflow: dict) -> None:
+            workflow["jobs"]["publish"]["permissions"] = {"actions": "write"}
+
+        def publish_from_a_manual_run(workflow: dict) -> None:
+            job = workflow["jobs"]["publish"]
+            job["if"] = job["if"].replace(f" && {SCHEDULED_ONLY}", "")
+
+        def upload_the_parts_from_a_manual_run(workflow: dict) -> None:
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "if" in s)
+            del step["if"]
+
+        for change in [
+            add_push_trigger,
+            grant_write,
+            grant_write_to_a_job,
+            publish_from_a_manual_run,
+            upload_the_parts_from_a_manual_run,
+        ]:
+            with self.subTest(change=change.__name__):
+                assert corpus_baseline_violations(mutated(change))
+
     def test_actions_bump_is_scheduled_maintenance_on_main(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / ACTIONS_BUMP_WORKFLOW).read_text())
         assert set(workflow[True]) == {"schedule", "workflow_dispatch"}

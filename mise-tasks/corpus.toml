@@ -1,0 +1,24 @@
+# Whole-document word check of every test document, included from mise.toml [task_config]. ~keep
+
+["corpus:baseline:write"]
+description = "Write the word lists of every test document to target/corpus-baseline (a local reference; needs the whole test_documents corpus)"
+depends = ["os:require linux darwin"]
+env = { CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
+run = [
+  "cargo build --release -p xberg-cli",
+  "python3 scripts/ci/corpus-baseline.py run --exe target/release/xberg --root test_documents --out target/corpus-baseline --jobs ${CORPUS_BASELINE_JOBS:-4}",
+]
+
+["corpus:baseline:check"]
+description = "Compare the words of every test document with the lists of the last local write (optional shard, for example 0/2)"
+depends = ["os:require linux darwin"]
+usage = 'arg "[shard]" help="Check shard I of N, written I/N; default: every document"'
+env = { CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
+run = [
+  "cargo build --release -p xberg-cli",
+  "python3 scripts/ci/corpus-baseline.py run --exe target/release/xberg --root test_documents --out target/corpus-baseline-new --reference target/corpus-baseline --jobs ${CORPUS_BASELINE_JOBS:-4} ${usage_shard:+--shard $usage_shard}",
+]
+
+["corpus:baseline:test"]
+description = "Run the unit tests of the corpus baseline script"
+run = "python3 -m unittest scripts/ci/test_corpus_baseline.py"
