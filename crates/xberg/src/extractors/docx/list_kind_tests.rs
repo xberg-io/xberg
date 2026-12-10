@@ -50,7 +50,7 @@ fn import_package(bytes: &[u8]) -> InternalDocument {
     let mut budget = SecurityBudget::from_limits(&limits);
     let (parsed, hyperlinks) =
         parse_document_with_hyperlinks(bytes, &mut budget, &limits).expect("minimal mixed list package must parse");
-    build_internal_document(&parsed, &hyperlinks, false, &[])
+    build_internal_document(&parsed, &hyperlinks, false, &[], &mut [])
 }
 
 fn assert_item_kinds(document: &InternalDocument, kinds: [bool; 3]) {
