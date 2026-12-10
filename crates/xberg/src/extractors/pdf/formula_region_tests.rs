@@ -305,3 +305,72 @@ fn a_tagged_formula_keeps_its_tag_in_display_math() {
     let markdown = crate::rendering::render_markdown(&doc);
     assert!(markdown.contains("$$\na=b \\tag{7}\n$$"), "{markdown}");
 }
+
+fn failing_recognizer(
+    _crop: &image::RgbImage,
+    _accel: Option<&crate::core::config::AccelerationConfig>,
+) -> Option<Result<Option<String>, String>> {
+    Some(Err("session build failed".to_string()))
+}
+
+struct StubAcceleratedRecognizer;
+
+impl Drop for StubAcceleratedRecognizer {
+    fn drop(&mut self) {
+        *crate::formula_recognition::STUB_ACCELERATED_RECOGNIZER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// A failed region keeps its text and the result says so, naming an explicit provider.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provider() {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let _stub = StubAcceleratedRecognizer;
+    *crate::formula_recognition::STUB_ACCELERATED_RECOGNIZER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failing_recognizer);
+    let bbox = pt_box(100.0, 652.0, 300.0, 692.0);
+    let mut doc = InternalDocument::default();
+    let mut element = InternalElement::text(ElementKind::Formula, "a = b", 0).with_page(1);
+    element.bbox = Some(bbox);
+    doc.elements.push(element);
+    let mut formulas = vec![crate::types::Formula {
+        latex: "a = b".to_string(),
+        bbox: Some(bbox),
+        page: Some(1),
+    }];
+    let layout = crate::core::config::LayoutDetectionConfig {
+        formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+        acceleration: Some(crate::core::config::AccelerationConfig {
+            provider: crate::core::config::ExecutionProviderType::CoreMl,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let context = super::FormulaContext {
+        layout: &layout,
+        model: layout.formula_model,
+        vlm: None,
+        content: &[],
+    };
+    let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
+    super::recognize_pdf_formula_regions(
+        Some(&mut doc),
+        &mut formulas,
+        &[image::RgbImage::new(612, 792)],
+        &[detection],
+        &context,
+    )
+    .await;
+
+    assert_eq!(doc.elements[0].text, "a = b");
+    assert_eq!(doc.processing_warnings.len(), 1, "{:?}", doc.processing_warnings);
+    let warning = &doc.processing_warnings[0];
+    assert_eq!(warning.source, "formula_recognition");
+    assert!(warning.message.contains("page 1"), "{}", warning.message);
+    assert!(warning.message.contains("coreml"), "{}", warning.message);
+}

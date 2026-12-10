@@ -2447,15 +2447,38 @@ async fn recognize_pdf_formula_page_inputs(
         ..FormulaSplice::default()
     };
     for plan in &plans {
-        splice_formula_page(ocr_doc.as_deref_mut(), formulas, plan, &mut answers, &mut splice);
+        splice_formula_page(
+            ocr_doc.as_deref_mut(),
+            formulas,
+            plan,
+            &mut answers,
+            &mut splice,
+            context.layout.acceleration.as_ref(),
+        );
     }
     if let Some(doc) = ocr_doc {
+        for warning in splice.warnings {
+            crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
+        }
         // Before the insert below, which shifts the indices `demoted` holds.
         for index in splice.demoted {
             doc.elements[index].kind = ElementKind::Paragraph;
         }
         insert_missing_formula_elements(doc, splice.missing_elements);
     }
+}
+
+/// A failed formula region's processing warning, naming an explicit provider that had no CPU retry.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+fn formula_failure_warning(
+    detail: String,
+    accel: Option<&crate::core::config::AccelerationConfig>,
+) -> crate::types::ProcessingWarning {
+    let message = match crate::ort_discovery::explicit_provider_note(accel) {
+        Some(note) => format!("{detail}; {note}"),
+        None => detail,
+    };
+    crate::core::diagnostics::warning("formula_recognition", message)
 }
 
 /// A formula region to recognize: its index among its page's regions in reading order, its
@@ -2850,6 +2873,7 @@ struct FormulaSplice {
     demote_unanswered: bool,
     missing_elements: Vec<(crate::types::Formula, bool)>,
     demoted: Vec<usize>,
+    warnings: Vec<crate::types::ProcessingWarning>,
 }
 
 /// `latex` tagged with the equation number the text it replaces ends with, when the model left it
@@ -2929,6 +2953,7 @@ fn splice_formula_page(
     plan: &FormulaPagePlan<'_>,
     answers: &mut impl Iterator<Item = FormulaAnswer>,
     splice: &mut FormulaSplice,
+    plan_acceleration: Option<&crate::core::config::AccelerationConfig>,
 ) {
     let page_number = (plan.page_idx + 1) as u32;
     let formula_slots: Vec<usize> = (0..formulas.len())
@@ -2981,12 +3006,16 @@ fn splice_formula_page(
                 }
             }
             Ok(None) => {}
-            Err(_) => {
+            Err(error) => {
                 tracing::warn!(
-                    error = "formula_recognition",
+                    error = %error,
                     page = page_number,
                     "pdf formula recognition failed; keeping OCR text"
                 );
+                splice.warnings.push(formula_failure_warning(
+                    format!("formula recognition failed on page {page_number} ({error}); kept the page text"),
+                    plan_acceleration,
+                ));
             }
         }
     }
