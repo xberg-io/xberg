@@ -66,6 +66,26 @@ fn map(size: usize) -> *mut u8 {
     }
 }
 
+/// The kernel's page size, which sets how far a mapping of a given size really extends.
+#[allow(unsafe_code)]
+fn page_size() -> usize {
+    use std::sync::OnceLock;
+    static PAGE_SIZE: OnceLock<usize> = OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        // SAFETY: `sysconf` reads a system constant and takes no pointers.
+        let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        usize::try_from(size)
+            .ok()
+            .filter(|size| size.is_power_of_two())
+            .unwrap_or(MIN_PAGE_ALIGN)
+    })
+}
+
+fn page_rounded(size: usize) -> usize {
+    let page = page_size();
+    size.div_ceil(page).saturating_mul(page)
+}
+
 /// # Safety
 ///
 /// `block` must be a live mapping that [`map`] returned for exactly `size` bytes.
@@ -116,6 +136,17 @@ unsafe impl GlobalAlloc for MappedLargeBlocks {
         if !is_mapped(layout) && !is_mapped(new_layout) {
             // SAFETY: both layouts belong to `System`, under the caller's `realloc` contract.
             return unsafe { System.realloc(block, layout, new_size) };
+        }
+        if is_mapped(layout) && is_mapped(new_layout) {
+            let (old_extent, new_extent) = (page_rounded(layout.size()), page_rounded(new_size));
+            if new_extent <= old_extent {
+                if new_extent < old_extent {
+                    // SAFETY: the tail lies inside the live mapping and past every byte the block
+                    // keeps; `dealloc` later unmaps `new_size` bytes, which round to `new_extent`.
+                    unsafe { unmap(block.add(new_extent), old_extent - new_extent) };
+                }
+                return block;
+            }
         }
         // SAFETY: `new_layout` has a non-zero size, as `alloc` requires.
         let moved = unsafe { self.alloc(new_layout) };
@@ -298,6 +329,31 @@ mod tests {
                 "shrinking below the threshold returns it to libmalloc"
             );
             allocator.dealloc(back, layout(MAPPED_THRESHOLD - 1));
+        }
+    }
+
+    #[test]
+    fn realloc_within_the_mapped_extent_keeps_the_block_and_shrinks_in_place() {
+        let allocator = MappedLargeBlocks;
+        let page = page_size();
+        let start = MAPPED_THRESHOLD + page * 3;
+        // SAFETY: every block is released with the layout it currently has.
+        unsafe {
+            let block = allocator.alloc(layout(start));
+            assert!(!block.is_null());
+            block.write(9);
+            block.add(MAPPED_THRESHOLD).write(7);
+            let same = allocator.realloc(block, layout(start), start - 1);
+            assert_eq!(same, block, "a size inside the same pages returns the same block");
+            let grown = allocator.realloc(same, layout(start - 1), start);
+            assert_eq!(grown, block, "growth inside the same pages returns the same block");
+            let shrunk = allocator.realloc(grown, layout(start), MAPPED_THRESHOLD + 1);
+            assert_eq!(shrunk, block, "a shrink keeps the block and unmaps the tail");
+            assert_eq!((shrunk.read(), shrunk.add(MAPPED_THRESHOLD).read()), (9, 7));
+            let grown_again = allocator.realloc(shrunk, layout(MAPPED_THRESHOLD + 1), start * 2);
+            assert!(!grown_again.is_null());
+            assert_eq!(grown_again.read(), 9, "growth past the extent copies the bytes");
+            allocator.dealloc(grown_again, layout(start * 2));
         }
     }
 
