@@ -279,8 +279,9 @@ impl PairedRows<'_> {
 /// Pairs each source row of `layer` with one OCR occurrence at most, and each OCR occurrence with one
 /// row at most: equal rows first, then marked rows, then (on a band page) the Markdown and lacking
 /// passes, then misreads. `band` is `None` off the band rule. On a band page it is `Some(structured)`:
-/// a native row with a literal pipe pairs by key only with an OCR row that holds a pipe, since a pipe
-/// the OCR row lacks is native content; and when `structured` is true, a table row of the OCR text (a
+/// a native row with a literal pipe pairs by key only with an OCR row that holds a pipe in its cell
+/// text (the outer pipes of a table row are delimiters), since a pipe the OCR row lacks is native
+/// content; and when `structured` is true, a table row of the OCR text (a
 /// row that opens and ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it,
 /// and only the table pass lets it cover a native row. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -298,7 +299,17 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
     let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
-    let holds_pipe = |row: usize, at: usize| band.is_none() || !rows[row].contains('|') || raw[lines[at]].contains('|');
+    let structured = band == Some(true);
+    let table_shaped = |at: usize| {
+        let row = raw[lines[at]].trim();
+        row.len() > 1 && row.starts_with('|') && row.ends_with('|')
+    };
+    let cell_text_holds_pipe = |at: usize| {
+        let row = raw[lines[at]].trim();
+        let cells = if table_shaped(at) { &row[1..row.len() - 1] } else { row };
+        cells.contains('|')
+    };
+    let holds_pipe = |row: usize, at: usize| band.is_none() || !rows[row].contains('|') || cell_text_holds_pipe(at);
     let mut used = vec![false; ocr.len()];
     let mut pairs = vec![None; rows.len()];
     for (row, key) in keys.iter().enumerate() {
@@ -307,7 +318,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
         };
         if let Some(at) = queue
             .iter()
-            .position(|at| holds_pipe(row, *at))
+            .position(|at| !(structured && table_shaped(*at)) && holds_pipe(row, *at))
             .and_then(|place| queue.remove(place))
         {
             used[at] = true;
@@ -328,10 +339,7 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
     );
     if let Some(structured) = band {
         let text: Vec<String> = ocr.iter().map(|key| markdown_text_key(key)).collect();
-        let table_row = |at: usize| {
-            let row = raw[lines[at]].trim();
-            structured && row.len() > 1 && row.starts_with('|') && row.ends_with('|')
-        };
+        let table_row = |at: usize| structured && table_shaped(at);
         let leaves = |at: usize| !table_row(at);
         pair_free_rows(
             &mut pairs,
@@ -1927,6 +1935,19 @@ fn without_paired_emphasis(native: &str) -> String {
         .map(|(_, c)| c)
         .collect()
 }
+/// Whether `c` is a sign that opens a number. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_sign(c: char) -> bool {
+    matches!(c, '-' | '+' | '\u{2212}' | '\u{2013}')
+}
+/// Whether the rest of a row opens with a number, after any currency prefix. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn number_follows(rest: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    const CURRENCY: &[char] = &['$', '€', '£', '¥', '₹', '₩', '₽', '₺', '₪', '₫', '₦', '₱', '฿'];
+    rest.clone()
+        .find(|c| !CURRENCY.contains(c))
+        .is_some_and(|c| c.is_numeric())
+}
 /// Whether `read` is `native` with only characters that are no letter or digit left out, and none
 /// of them before a digit once paired emphasis is formatting: a mark inside or before a number is
 /// content, so `Rev 12` is no read of `Rev 1.2` and `500` is no read of `-500`, while `2025` reads
@@ -1945,7 +1966,7 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
             if n == c {
                 return true;
             }
-            if rest.peek().is_some_and(|next| next.is_numeric()) {
+            if rest.peek().is_some_and(|next| next.is_numeric()) || (is_sign(n) && number_follows(&rest)) {
                 return false;
             }
         }
