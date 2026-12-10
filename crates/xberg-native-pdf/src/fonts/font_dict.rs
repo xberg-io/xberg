@@ -4277,16 +4277,6 @@ impl FontInfo {
         if w < 50.0 { 250.0 } else { w }
     }
 
-    /// The advance of the font's word space, in 1000ths of em. It is the declared advance of the
-    /// space glyph, and for a standard-14 font never less than the face's own space: a `/Widths`
-    /// entry that declares the space narrower than the face does not make the gap between two
-    /// words narrower. ~keep
-    pub fn word_space_advance(&self) -> f32 {
-        let declared = self.get_space_glyph_width();
-        self.get_standard_font_intrinsic_width(0x20)
-            .map_or(declared, |face| declared.max(face))
-    }
-
     /// Map a Glyph ID (GID) to a standard PostScript glyph name.
     ///
     /// This is used as a fallback for Type0 fonts without ToUnicode CMaps.
