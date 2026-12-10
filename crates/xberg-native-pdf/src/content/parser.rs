@@ -19,6 +19,7 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use crate::content::operators::{Operator, TextElement};
+use crate::content::skip::{StringEnd, literal_string_end, resync_len, skip_comment};
 use crate::error::Result;
 use crate::lexer::skip_ws;
 use crate::object::Object;
@@ -150,7 +151,7 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
                 // If we can't parse, skip the problematic byte and continue
                 // This makes us more resilient to malformed streams ~keep
                 if input.len() > 1 {
-                    input = &input[1..];
+                    input = &input[resync_len(input)..];
                 } else {
                     break;
                 }
@@ -555,28 +556,20 @@ fn skip_bracket_array_scan(data: &[u8], start: usize) -> usize {
         match data[i] {
             b'[' => depth += 1,
             b']' => depth -= 1,
-            b'(' => {
-                if let Some(end) = skip_literal_string_raw(data, i) {
+            b'%' => {
+                i = skip_comment(data, i);
+                continue;
+            }
+            b'(' => match literal_string_end(data, i) {
+                StringEnd::Closed(end) => {
                     i = end;
                     continue;
                 }
-            }
-            b'%' => {
-                i = skip_comment_raw(data, i);
-                continue;
-            }
+                StringEnd::Recovered(end) => return end,
+                StringEnd::Unclosed => {}
+            },
             _ => {}
         }
-        i += 1;
-    }
-    i
-}
-
-/// Offset of the end-of-line byte that ends the `%` comment starting at `i`, or
-/// `data.len()` when the comment runs to the end of the data. The EOL itself is
-/// white space and is left for the caller.
-fn skip_comment_raw(data: &[u8], mut i: usize) -> usize {
-    while i < data.len() && data[i] != b'\n' && data[i] != b'\r' {
         i += 1;
     }
     i
@@ -647,7 +640,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[1..];
+                        input = &input[resync_len(input)..];
                     } else {
                         break;
                     }
@@ -755,7 +748,7 @@ fn replay_deferred_operators(deferred_start: &[u8], trigger_start: &[u8], operat
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[1..];
+                    remaining = &remaining[resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -1077,17 +1070,10 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
         // kept: they may belong to a following `"`, and any other operator
         // resets the buffer itself. ~keep
         if b == b'(' {
-            i += 1;
-            let mut depth = 1u32;
-            while i < len && depth > 0 {
-                match data[i] {
-                    b'\\' => i += 1,
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-                i += 1;
-            }
+            i = match literal_string_end(data, i) {
+                StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
+                StringEnd::Unclosed => len,
+            };
             continue;
         }
         if b == b'<' {
@@ -1640,7 +1626,7 @@ fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
         match data[i] {
             b if is_whitespace(b) => i += 1,
             b'%' => {
-                i = skip_comment_raw(data, i);
+                i = skip_comment(data, i);
                 if i >= pos {
                     return DoContext::InComment;
                 }
@@ -1899,17 +1885,10 @@ fn has_unbalanced_restore(data: &[u8], start: usize, end: usize) -> bool {
     while i < end {
         match data[i] {
             b'(' => {
-                let mut nesting = 1u32;
-                i += 1;
-                while i < end && nesting > 0 {
-                    match data[i] {
-                        b'\\' => i += 1,
-                        b'(' => nesting += 1,
-                        b')' => nesting -= 1,
-                        _ => {}
-                    }
-                    i += 1;
-                }
+                i = match literal_string_end(&data[..end], i) {
+                    StringEnd::Closed(e) | StringEnd::Recovered(e) => e,
+                    StringEnd::Unclosed => end,
+                };
             }
             b'%' => {
                 while i < end && !matches!(data[i], b'\r' | b'\n') {
@@ -2146,7 +2125,7 @@ where
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[1..];
+                        input = &input[resync_len(input)..];
                     } else {
                         break;
                     }
@@ -2205,7 +2184,7 @@ fn replay_deferred_operators_with(
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[1..];
+                    remaining = &remaining[resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -2366,7 +2345,7 @@ where
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[1..];
+                        input = &input[resync_len(input)..];
                     } else {
                         break;
                     }
@@ -2428,7 +2407,7 @@ where
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[1..];
+                    remaining = &remaining[resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -2615,18 +2594,10 @@ fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
 /// honoring nested parens and backslash escapes so a `)` inside a string
 /// doesn't terminate it early. Pure code motion out of `scan_to_et`. ~keep
 fn skip_literal_string_for_et_scan(data: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    let mut depth = 1;
-    while i < data.len() && depth > 0 {
-        match data[i] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b'\\' => i += 1,
-            _ => {}
-        }
-        i += 1;
+    match literal_string_end(data, start) {
+        StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
+        StringEnd::Unclosed => data.len(),
     }
-    i
 }
 
 /// Skips a hex string starting at `<` (not `<<`) in `scan_to_et`'s ET
@@ -3220,7 +3191,7 @@ fn build_marked_content_operator(name: &str, operands: &[Object]) -> Option<Oper
 /// surplus operand left behind by an unknown operator ahead of it cannot shift
 /// what the operator reads (xberg-io/xberg#3383). Variable-operand operators
 /// (`sc`, `SC`, `scn`, `SCN`) are deliberately absent.
-fn fixed_arity(name: &str) -> Option<usize> {
+pub(super) fn fixed_arity(name: &str) -> Option<usize> {
     Some(match name {
         "cm" | "c" | "Tm" => 6,
         "re" | "v" | "y" | "k" | "K" => 4,
@@ -3410,12 +3381,12 @@ fn find_and_extract_image_data(input: &[u8]) -> IResult<&[u8], Vec<u8>> {
 }
 
 /// Check if a byte is whitespace (null, tab, LF, FF, CR, space — PDF spec Table 1).
-fn is_whitespace(byte: u8) -> bool {
+pub(super) fn is_whitespace(byte: u8) -> bool {
     matches!(byte, b'\x00' | b'\t' | b'\r' | b'\n' | b'\x0C' | b' ')
 }
 
 /// Check if a byte is whitespace or a PDF delimiter.
-fn is_whitespace_or_delimiter(byte: u8) -> bool {
+pub(super) fn is_whitespace_or_delimiter(byte: u8) -> bool {
     is_whitespace(byte)
         || matches!(
             byte,
@@ -3794,24 +3765,11 @@ fn is_color_op_bytes(op: &[u8]) -> bool {
 // return None so the caller can skip one byte (matching current error
 // recovery). ~keep
 
-fn skip_literal_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
-    i += 1;
-    let mut depth: u32 = 1;
-    while i < data.len() && depth > 0 {
-        match data[i] {
-            b'\\' if i + 1 < data.len() => i += 2,
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
-            b')' => {
-                depth -= 1;
-                i += 1;
-            }
-            _ => i += 1,
-        }
+fn skip_literal_string_raw(data: &[u8], i: usize) -> Option<usize> {
+    match literal_string_end(data, i) {
+        StringEnd::Closed(end) | StringEnd::Recovered(end) => Some(end),
+        StringEnd::Unclosed => None,
     }
-    if depth == 0 { Some(i) } else { None }
 }
 
 fn skip_hex_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
@@ -3847,24 +3805,12 @@ fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
                 depth -= 1;
                 pos += 1;
             }
-            b'(' => {
-                pos += 1;
-                let mut str_depth: u32 = 1;
-                while pos < data.len() && str_depth > 0 {
-                    match data[pos] {
-                        b'\\' if pos + 1 < data.len() => pos += 2,
-                        b'(' => {
-                            str_depth += 1;
-                            pos += 1;
-                        }
-                        b')' => {
-                            str_depth -= 1;
-                            pos += 1;
-                        }
-                        _ => pos += 1,
-                    }
-                }
-            }
+            b'%' => pos = skip_comment(data, pos),
+            b'(' => match literal_string_end(data, pos) {
+                StringEnd::Closed(end) => pos = end,
+                StringEnd::Recovered(end) => return Some(end),
+                StringEnd::Unclosed => pos = data.len(),
+            },
             b'<' if pos + 1 < data.len() && data[pos + 1] == b'<' => {
                 pos += 2;
                 let mut dict_depth: u32 = 1;
@@ -3889,7 +3835,6 @@ fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
                     pos += 1;
                 }
             }
-            b'%' => pos = skip_comment_raw(data, pos),
             _ => pos += 1,
         }
     }
@@ -3906,22 +3851,13 @@ fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
         } else if pos + 1 < data.len() && data[pos] == b'>' && data[pos + 1] == b'>' {
             depth -= 1;
             pos += 2;
+        } else if data[pos] == b'%' {
+            pos = skip_comment(data, pos);
         } else if data[pos] == b'(' {
-            pos += 1;
-            let mut str_depth: u32 = 1;
-            while pos < data.len() && str_depth > 0 {
-                match data[pos] {
-                    b'\\' if pos + 1 < data.len() => pos += 2,
-                    b'(' => {
-                        str_depth += 1;
-                        pos += 1;
-                    }
-                    b')' => {
-                        str_depth -= 1;
-                        pos += 1;
-                    }
-                    _ => pos += 1,
-                }
+            match literal_string_end(data, pos) {
+                StringEnd::Closed(end) => pos = end,
+                StringEnd::Recovered(end) => return Some(end),
+                StringEnd::Unclosed => pos = data.len(),
             }
         } else if data[pos] == b'<' {
             pos += 1;
@@ -4173,6 +4109,7 @@ fn parse_tj_array_fast(data: &[u8], start: usize) -> Option<(Vec<TextElement>, u
 
         match data[i] {
             b']' => return Some((elements, i + 1)),
+            b'%' => i = skip_comment(data, i),
             b'(' => {
                 if let Some((bytes, end)) = parse_literal_string_fast(data, i) {
                     elements.push(TextElement::String(bytes));
@@ -8411,3 +8348,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod unclosed_string_tests;
