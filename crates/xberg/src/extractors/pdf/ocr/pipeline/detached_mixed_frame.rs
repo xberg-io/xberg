@@ -174,13 +174,64 @@ pub(super) fn scale_tables_into_render(
     }
     let scale_x = f64::from(render.0) / f64::from(processed.0);
     let scale_y = f64::from(render.1) / f64::from(processed.1);
-    for bbox in tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
-        bbox.x0 *= scale_x;
-        bbox.x1 *= scale_x;
-        bbox.y0 *= scale_y;
-        bbox.y1 *= scale_y;
-    }
+    scale_table_rects(tables, (scale_x, scale_y));
     true
+}
+
+/// Scale the rectangle of each table by per-axis factors.
+pub(super) fn scale_table_rects(tables: &mut [crate::types::Table], (sx, sy): (f64, f64)) {
+    for bbox in tables.iter_mut().filter_map(|table| table.bounding_box.as_mut()) {
+        bbox.x0 *= sx;
+        bbox.x1 *= sx;
+        bbox.y0 *= sy;
+        bbox.y1 *= sy;
+    }
+}
+
+/// The factors that carry a page's table rectangles from page points into the raster pixels that
+/// its paragraphs are read in. A page read sideways keeps its rectangles, as its paragraphs do.
+pub(super) fn table_scale_into_raster(
+    (width_px, height_px): (u32, u32),
+    (width_pt, height_pt): (f32, f32),
+    sideways: bool,
+) -> Option<(f64, f64)> {
+    if sideways || width_px == 0 || height_px == 0 || width_pt <= 0.0 || height_pt <= 0.0 {
+        return None;
+    }
+    Some((
+        f64::from(width_px) / f64::from(width_pt),
+        f64::from(height_px) / f64::from(height_pt),
+    ))
+}
+
+/// Put the table rectangles of a page document back where [`scale_table_rects`] moved them. A
+/// rectangle that is none of the scaled originals is left alone.
+pub(super) fn restore_table_rects(
+    document: &mut crate::types::internal::InternalDocument,
+    originals: &[crate::types::Table],
+    (sx, sy): (f64, f64),
+) {
+    use crate::types::internal::ElementKind;
+    let original_of = |scaled: crate::types::BoundingBox| {
+        originals.iter().filter_map(|table| table.bounding_box).find(|bbox| {
+            scaled.x0 == bbox.x0 * sx
+                && scaled.x1 == bbox.x1 * sx
+                && scaled.y0 == bbox.y0 * sy
+                && scaled.y1 == bbox.y1 * sy
+        })
+    };
+    for table in &mut document.tables {
+        if let Some(original) = table.bounding_box.and_then(original_of) {
+            table.bounding_box = Some(original);
+        }
+    }
+    for element in &mut document.elements {
+        if matches!(element.kind, ElementKind::Table { .. })
+            && let Some(original) = element.bbox.and_then(original_of)
+        {
+            element.bbox = Some(original);
+        }
+    }
 }
 
 /// Whether recognition certified this page as read sideways (90 or 270 degrees) by auto-rotate.
@@ -540,6 +591,97 @@ mod tests {
         assert!(!scale_tables_into_render(&mut tables, (2550, 3298), (0, 2156)));
         assert!(!scale_tables_into_render(&mut tables, (0, 3298), (1667, 2156)));
         assert_eq!(boxes(&tables), placed);
+    }
+
+    #[test]
+    fn table_rectangles_scale_into_the_raster_and_back_exactly() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+        let bbox = BoundingBox {
+            x0: 43.5,
+            y0: 51.25,
+            x1: 568.0,
+            y1: 300.1,
+        };
+        let originals = vec![
+            Table {
+                bounding_box: Some(bbox),
+                ..Default::default()
+            },
+            Table::default(),
+        ];
+        let scale = table_scale_into_raster((2550, 3300), (612.0, 792.0), false).unwrap();
+        let mut scaled = originals.clone();
+        scale_table_rects(&mut scaled, scale);
+        let moved = scaled[0].bounding_box.unwrap();
+        assert!((moved.x1 - 568.0 * 2550.0 / 612.0).abs() < 1e-9, "{moved:?}");
+        assert_eq!(scaled[1].bounding_box, None);
+
+        let mut document = InternalDocument::new("pdf");
+        document.tables = scaled;
+        let mut element = InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0);
+        element.bbox = Some(moved);
+        let mut paragraph = InternalElement::text(ElementKind::Paragraph, "text", 0);
+        paragraph.bbox = Some(moved);
+        document.elements = vec![element, paragraph];
+        restore_table_rects(&mut document, &originals, scale);
+        assert_eq!(document.tables[0].bounding_box, Some(bbox));
+        assert_eq!(document.elements[0].bbox, Some(bbox), "a table element is put back");
+        assert_eq!(document.elements[1].bbox, Some(moved), "a paragraph is not a table");
+    }
+
+    /// A rectangle that differs from a scaled original on one side only is some other rectangle,
+    /// so each of the four sides decides the match alone.
+    #[test]
+    fn a_rectangle_that_differs_on_one_side_is_not_put_back() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+        let bbox = BoundingBox {
+            x0: 43.5,
+            y0: 51.25,
+            x1: 568.0,
+            y1: 300.1,
+        };
+        let originals = vec![Table {
+            bounding_box: Some(bbox),
+            ..Default::default()
+        }];
+        let scale = (2.0, 4.0);
+        for side in 0..4 {
+            let mut other = BoundingBox {
+                x0: bbox.x0 * scale.0,
+                y0: bbox.y0 * scale.1,
+                x1: bbox.x1 * scale.0,
+                y1: bbox.y1 * scale.1,
+            };
+            match side {
+                0 => other.x0 += 1.0,
+                1 => other.y0 += 1.0,
+                2 => other.x1 += 1.0,
+                _ => other.y1 += 1.0,
+            }
+            let mut document = InternalDocument::new("pdf");
+            document.tables = vec![Table {
+                bounding_box: Some(other),
+                ..Default::default()
+            }];
+            let mut element = InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0);
+            element.bbox = Some(other);
+            document.elements = vec![element];
+            restore_table_rects(&mut document, &originals, scale);
+            assert_eq!(document.tables[0].bounding_box, Some(other), "side {side}");
+            assert_eq!(document.elements[0].bbox, Some(other), "side {side}");
+        }
+    }
+
+    #[test]
+    fn a_sideways_or_degenerate_page_has_no_table_scale() {
+        assert!(table_scale_into_raster((2550, 3300), (612.0, 792.0), false).is_some());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, 792.0), true).is_none());
+        assert!(table_scale_into_raster((0, 3300), (612.0, 792.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 0), (612.0, 792.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (0.0, 792.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, 0.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (-612.0, 792.0), false).is_none());
+        assert!(table_scale_into_raster((2550, 3300), (612.0, -792.0), false).is_none());
     }
 
     #[test]

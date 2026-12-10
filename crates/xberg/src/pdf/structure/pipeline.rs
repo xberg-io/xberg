@@ -5459,7 +5459,7 @@ pub(crate) struct SegmentStructureConfig<'a> {
     pub allow_single_column: bool,
     pub cancel_token: Option<&'a crate::cancellation::CancellationToken>,
     #[cfg(feature = "layout-detection")]
-    pub layout_images: Option<&'a [image::RgbImage]>,
+    pub layout_images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
     #[cfg(feature = "layout-detection")]
     pub layout_results: Option<&'a [super::types::PageLayoutResult]>,
     #[cfg(feature = "layout-detection")]
@@ -11185,16 +11185,16 @@ fn deduplicate_paragraphs(
 
         let mut i = 0;
         while i + 1 < page.len() {
-            let a_text = paragraph_text_whitespace_collapsed(&page[i]);
-            let b_text = paragraph_text_whitespace_collapsed(&page[i + 1]);
-            if is_dedup_candidate(&page[i])
+            let same_artifact_slot = is_dedup_candidate(&page[i])
                 && is_dedup_candidate(&page[i + 1])
                 && page[i].layout_region_path == page[i + 1].layout_region_path
-                && a_text.len() >= 5
-                && a_text == b_text
                 && rendering_artifact_bbox(&page[i])
-                    .is_some_and(|bbox| Some(bbox) == rendering_artifact_bbox(&page[i + 1]))
-            {
+                    .is_some_and(|bbox| Some(bbox) == rendering_artifact_bbox(&page[i + 1]));
+            let duplicate_text = same_artifact_slot && {
+                let a_text = paragraph_text_whitespace_collapsed(&page[i]);
+                a_text.len() >= 5 && a_text == paragraph_text_whitespace_collapsed(&page[i + 1])
+            };
+            if duplicate_text {
                 page.remove(i + 1);
             } else {
                 i += 1;
@@ -11246,6 +11246,9 @@ struct OutlineParagraphMatch {
 }
 
 fn recover_headings_from_outline(all_pages: &mut [Vec<PdfParagraph>], outline_entries: &[PdfOutlineEntry]) {
+    if outline_entries.is_empty() {
+        return;
+    }
     split_stacked_outline_titles(all_pages, outline_entries);
     let matches = collect_unique_outline_matches(all_pages, outline_entries);
     let offset = calibrated_outline_heading_offset(all_pages, &matches);

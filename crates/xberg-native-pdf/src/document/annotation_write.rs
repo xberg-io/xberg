@@ -139,7 +139,10 @@ impl PdfDocument {
                     "the source PDF has no readable startxref offset to chain from".to_string(),
                 )
             })?;
-        let mut output = self.source_bytes.to_vec();
+        // Headroom for the newline, two objects and the xref section, so the appends do not
+        // reallocate and copy the whole source a second time. ~keep
+        let mut output = Vec::with_capacity(self.source_bytes.len() + APPEND_HEADROOM);
+        output.extend_from_slice(&self.source_bytes);
         if !output.ends_with(b"\n") {
             output.push(b'\n');
         }
@@ -176,6 +179,9 @@ impl PdfDocument {
         Ok(output)
     }
 }
+
+/// Spare capacity reserved after the source bytes for one incremental update.
+const APPEND_HEADROOM: usize = 64 * 1024;
 
 /// Reject a polygon whose geometry the PDF cannot represent.
 ///

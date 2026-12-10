@@ -5200,6 +5200,22 @@ impl MixedOcrContext<'_> {
         })
     }
 
+    /// The factors from page points to the raster pixels of this page's paragraphs, when the page
+    /// was read from a raster and its tables are still in points.
+    fn table_frame_scale(
+        &self,
+        page_number: u32,
+        page: &crate::types::internal::InternalDocument,
+    ) -> Option<(f64, f64)> {
+        let raster = *self.ocr_raster_by_page.get(&page_number)?;
+        let points = page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
+        detached_mixed_frame::table_scale_into_raster(
+            raster,
+            points,
+            detached_mixed_frame::read_sideways(&page.metadata),
+        )
+    }
+
     /// Document-global heading/list heuristic (same font-clustering pass the OCR-only
     /// route runs via `extract_with_ocr_for_page`, previously unreachable from this mixed
     /// route -- see `ocr_page_paragraphs`'s own comment above). Runs once, over every
@@ -5225,10 +5241,18 @@ impl MixedOcrContext<'_> {
                 ));
             }
         }
+        // The paragraphs of a raster-read page are in pixels and its tables in points: the pass drops
+        // a paragraph that a table carries only when both are in one frame. ~keep
         let tables_for_heuristic: Vec<crate::types::Table> = self
             .structured_ocr_pages
-            .values()
-            .flat_map(|doc| doc.tables.iter().cloned())
+            .iter()
+            .flat_map(|(&page_number, doc)| {
+                let mut tables = doc.tables.clone();
+                if let Some(scale) = self.table_frame_scale(page_number, doc) {
+                    detached_mixed_frame::scale_table_rects(&mut tables, scale);
+                }
+                tables
+            })
             .collect();
         let mut ocr_page_numbers: Vec<u32> = self.structured_ocr_pages.keys().copied().collect();
         ocr_page_numbers.sort_unstable();
@@ -5311,6 +5335,9 @@ impl MixedOcrContext<'_> {
                 // above (`carry_page_ocr_payload_forward`); only the *structural* elements
                 // (headings/paragraphs/list items/tables) come from the document-global pass.
                 Some(mut new_page_doc) => {
+                    if let Some(scale) = self.table_frame_scale(*page_number, existing) {
+                        detached_mixed_frame::restore_table_rects(&mut new_page_doc, &existing.tables, scale);
+                    }
                     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
                     if self.config.output_format == crate::core::config::OutputFormat::Markdown {
                         match self.ocr_raster_by_page.get(page_number) {
@@ -5382,12 +5409,10 @@ impl MixedOcrContext<'_> {
                             (width_pt / width_px as f32, height_pt / height_px as f32),
                         );
                     }
-                    let mut new_page_doc = crate::pdf::structure::assemble_internal_document(
-                        vec![paragraphs],
+                    let mut new_page_doc = crate::pdf::structure::assemble_single_page_document(
+                        paragraphs,
                         &existing.tables,
                         Some(&existing.images),
-                        &[],
-                        &Default::default(),
                     );
                     carry_page_ocr_payload_forward(existing, &mut new_page_doc);
                     #[cfg(all(
@@ -5709,7 +5734,7 @@ impl MixedOcrContext<'_> {
         let formula_layout_inputs = formula_layout_inputs_for_replaced_pages(
             self.resolved_layout_inputs.take(),
             &accepted_replacements,
-            self.config.layout.as_ref(),
+            self.config,
         );
         MixedOcrRun {
             output: (
@@ -5767,9 +5792,9 @@ impl MixedOcrRun {
 pub(super) fn formula_layout_inputs_for_replaced_pages(
     inputs: Option<PreparedLayoutInputs>,
     replaced_pages: &ahash::AHashMap<u32, String>,
-    layout: Option<&crate::core::config::LayoutDetectionConfig>,
+    config: &ExtractionConfig,
 ) -> Option<PreparedLayoutInputs> {
-    layout?.formula_model.as_ref()?;
+    crate::extractors::pdf::formula_model_in_effect(config)?;
     let (mut images, mut detections) = inputs?;
     let mut any_formula_page = false;
     for (page_idx, (image, detection)) in images.iter_mut().zip(&mut detections).enumerate() {

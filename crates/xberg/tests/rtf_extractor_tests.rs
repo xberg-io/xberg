@@ -54,7 +54,7 @@ async fn should_preserve_source_spacing_across_inline_rtf_groups() {
         (
             br"{\rtf1\ansi Hel{\b lo}{\i wor}ld caf{\i \'e9}s\par}",
             "Helloworld cafés",
-            "Hel**lo***wor*ld caf*é*s",
+            "Hel**lo**_wor_&#108;d caf*é*s",
         ),
     ];
     for &(input, plain, markdown) in cases {

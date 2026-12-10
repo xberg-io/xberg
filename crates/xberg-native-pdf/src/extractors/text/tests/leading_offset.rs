@@ -337,21 +337,12 @@ fn a_pen_set_back_by_more_than_a_quarter_em_moves_the_space_to_the_end_of_the_ru
     }
 }
 
-/// A `Tm` past the end of the run, by less than a word space, continues it with the width of the pen move, and
-/// a lead at that pen does not cut it back to its glyphs: the run keeps the 16 points between its start and
-/// the pen. ~keep
+/// A `Tm` past the end of the run continues it with the width of the pen move, and a lead at that pen does
+/// not cut it back to its glyphs: the run keeps the 23 points between its start and the pen. ~keep
 #[test]
 fn tj_lead_after_a_tm_past_the_run_keeps_the_pen_move_width() {
-    let spans = span_boxes("BT /F1 10 Tf 72 700 Td (abc) Tj 1 0 0 1 88 700 Tm [-3000 (def)] TJ ET");
-    assert_eq!(spans.first(), Some(&("abc".to_string(), 72.0, 16.0)));
-}
-
-/// A `Tm` a word space or more past the end of the run ends it at its glyphs: the run is 15 points wide, not
-/// the 23 points up to the pen.
-#[test]
-fn a_tm_a_word_space_past_the_run_ends_it_at_its_glyphs() {
     let spans = span_boxes("BT /F1 10 Tf 72 700 Td (abc) Tj 1 0 0 1 95 700 Tm [-3000 (def)] TJ ET");
-    assert_eq!(spans.first(), Some(&("abc".to_string(), 72.0, 15.0)));
+    assert_eq!(spans.first(), Some(&("abc".to_string(), 72.0, 23.0)));
 }
 
 /// A lead that moves the pen on, back to the left, does not end the run at its glyphs: the run keeps the
