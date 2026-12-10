@@ -231,9 +231,10 @@ pub(crate) fn extract_pptx_from_path_for_document(
     path: &str,
     options: &PptxExtractionOptions,
     warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     let container = PptxContainer::open(path, &options.security_limits)?;
-    extract_pptx_from_container(container, options, warnings, false)
+    extract_pptx_from_container(container, options, warnings, false, cancel)
 }
 
 /// Extract PPTX content from a byte buffer.
@@ -262,7 +263,7 @@ pub(crate) fn extract_pptx_from_bytes_with_slide_contents(
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<PptxInternalExtraction> {
     let container = PptxContainer::from_bytes(data, &options.security_limits)?;
-    extract_pptx_from_container(container, options, warnings, true)
+    extract_pptx_from_container(container, options, warnings, true, None)
 }
 
 /// Like [`extract_pptx_from_bytes_with_slide_contents`], but skips rendering the whole-deck
@@ -271,9 +272,10 @@ pub(crate) fn extract_pptx_from_bytes_for_document(
     data: &[u8],
     options: &PptxExtractionOptions,
     warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     let container = PptxContainer::from_bytes(data, &options.security_limits)?;
-    extract_pptx_from_container(container, options, warnings, false)
+    extract_pptx_from_container(container, options, warnings, false, cancel)
 }
 
 fn ordered_slide_images(slide: &elements::Slide) -> Vec<(&elements::ImageReference, &elements::ElementPosition)> {
@@ -538,6 +540,7 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
     options: &PptxExtractionOptions,
     warnings: &mut Vec<ProcessingWarning>,
     render_content: bool,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     enforce_slide_limit(container.slide_paths().len(), options.max_pages)?;
 
@@ -587,6 +590,7 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
         total_table_count: &mut total_table_count,
     };
     while let Some(slide) = iterator.next_slide(warnings)? {
+        crate::cancellation::check_stopped(cancel)?;
         process_one_slide(slide, &mut iterator, &mut ctx, warnings);
     }
 

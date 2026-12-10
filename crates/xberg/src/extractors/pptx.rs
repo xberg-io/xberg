@@ -543,6 +543,7 @@ impl InternalDocumentExtractor for PptxExtractor {
                         security_limits: security_limits.clone(),
                         max_pages,
                     };
+                    let cancel = config.cancel_token.clone();
                     let span = tracing::Span::current();
                     let (result, warnings) = tokio::task::spawn_blocking(move || {
                         let _guard = span.entered();
@@ -551,6 +552,7 @@ impl InternalDocumentExtractor for PptxExtractor {
                             &content_owned,
                             &options,
                             &mut warnings,
+                            cancel.as_ref(),
                         );
                         (result, warnings)
                     })
@@ -572,6 +574,7 @@ impl InternalDocumentExtractor for PptxExtractor {
                         content,
                         &options,
                         &mut pptx_warnings,
+                        config.cancel_token.as_ref(),
                     )?
                 }
             }
@@ -587,7 +590,12 @@ impl InternalDocumentExtractor for PptxExtractor {
                     security_limits: security_limits.clone(),
                     max_pages,
                 };
-                crate::extraction::pptx::extract_pptx_from_bytes_for_document(content, &options, &mut pptx_warnings)?
+                crate::extraction::pptx::extract_pptx_from_bytes_for_document(
+                    content,
+                    &options,
+                    &mut pptx_warnings,
+                    config.cancel_token.as_ref(),
+                )?
             }
         };
 
@@ -653,8 +661,12 @@ impl InternalDocumentExtractor for PptxExtractor {
             max_pages: security_limits.max_pages,
         };
         let mut pptx_warnings: Vec<crate::types::ProcessingWarning> = Vec::new();
-        let pptx_internal =
-            crate::extraction::pptx::extract_pptx_from_path_for_document(path_str, &options, &mut pptx_warnings)?;
+        let pptx_internal = crate::extraction::pptx::extract_pptx_from_path_for_document(
+            path_str,
+            &options,
+            &mut pptx_warnings,
+            config.cancel_token.as_ref(),
+        )?;
 
         let mut budget = SecurityBudget::from_config(config);
         let mut doc = Self::build_document_from_result(
