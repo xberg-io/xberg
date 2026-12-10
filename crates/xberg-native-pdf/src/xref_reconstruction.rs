@@ -677,6 +677,7 @@ fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
     let mut pages_any: Option<u32> = None;
     let mut page_objs: Vec<u32> = Vec::new();
 
+    let budget = crate::objstm::ObjectStreamInflateBudget::default();
     for obj_num in xref.smallest_object_numbers(MAX_SCAN) {
         let Some(entry) = xref.get(obj_num) else {
             continue;
@@ -696,13 +697,18 @@ fn scan_objstms_for_catalog_and_pages<R: Read + Seek>(
         if !is_objstm {
             continue;
         }
-        let Ok(contained) = crate::objstm::parse_object_stream(&container) else {
+        let Ok(outcome) = crate::objstm::parse_object_stream_in_budget(&container, None, 0, 0, &budget) else {
             continue;
         };
+        outcome.trace_recovery();
+        let contained = outcome.objects;
         // `get_or_insert` below keeps the first candidate it meets, and
         // `parse_object_stream` returns a `HashMap` whose iteration order Rust
         // randomizes per instance — so the walk has to be ordered. ~keep
-        let mut contained: Vec<(u32, Object)> = contained.into_iter().collect();
+        let mut contained: Vec<(u32, Object)> = contained
+            .into_iter()
+            .map(|(number, object)| (number, std::sync::Arc::unwrap_or_clone(object)))
+            .collect();
         contained.sort_by_key(|(num, _)| *num);
         for (num, obj) in contained {
             classify_objstm_member(num, &obj, &mut catalog, &mut pages_root, &mut pages_any, &mut page_objs);

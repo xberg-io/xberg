@@ -76,11 +76,12 @@ async fn resolve_openweb_bytes(
 )]
 #[cfg_attr(
     feature = "otel",
-    tracing::instrument(name = "api.openweb_process", skip(state, headers, body))
+    tracing::instrument(name = "api.openweb_process", skip(state, headers, permit, body))
 )]
 pub(crate) async fn openweb_external_handler(
     State(state): State<ApiState>,
     headers: HeaderMap,
+    permit: Option<axum::Extension<super::admission::AdmissionPermit>>,
     body: Bytes,
 ) -> Result<Json<OpenWebDocumentResponse>, ApiError> {
     if body.is_empty() {
@@ -114,13 +115,18 @@ pub(crate) async fn openweb_external_handler(
     }
 
     let (data, mime_type) = resolve_openweb_bytes(body.to_vec(), mime_type, filename_hint, &config).await?;
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
     let request = ExtractionRequest::bytes(data, mime_type, config);
     let mut svc = state
         .extraction_service
         .lock()
         .expect("extraction service lock poisoned")
         .clone();
-    let result = svc.call(request).await?;
+    let result = super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), async move {
+        svc.call(request).await
+    })
+    .await??;
+    cancel_on_drop.disarm();
 
     Ok(Json(OpenWebDocumentResponse {
         page_content: result.content,
@@ -149,10 +155,11 @@ pub(crate) async fn openweb_external_handler(
 )]
 #[cfg_attr(
     feature = "otel",
-    tracing::instrument(name = "api.openweb_docling", skip(state, multipart))
+    tracing::instrument(name = "api.openweb_docling", skip(state, permit, multipart))
 )]
 pub(crate) async fn openweb_docling_handler(
     State(state): State<ApiState>,
+    permit: Option<axum::Extension<super::admission::AdmissionPermit>>,
     MultipartApi(multipart): MultipartApi,
 ) -> Result<Json<DoclingCompatResponse>, ApiError> {
     let DoclingFormParts { file_data, config_json } =
@@ -172,13 +179,18 @@ pub(crate) async fn openweb_docling_handler(
     }
 
     let (data, mime_type) = resolve_openweb_bytes(data, mime_type, filename, &config).await?;
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
     let request = ExtractionRequest::bytes(data, mime_type, config);
     let mut svc = state
         .extraction_service
         .lock()
         .expect("extraction service lock poisoned")
         .clone();
-    let result = svc.call(request).await?;
+    let result = super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), async move {
+        svc.call(request).await
+    })
+    .await??;
+    cancel_on_drop.disarm();
 
     Ok(Json(DoclingCompatResponse {
         document: DoclingCompatDocument {

@@ -81,6 +81,7 @@ fn test_font_info_is_bold() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert!(font.is_bold());
@@ -124,6 +125,7 @@ fn test_font_info_is_bold() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert!(!font2.is_bold());
@@ -170,6 +172,7 @@ fn test_font_info_is_italic() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert!(font.is_italic());
@@ -213,6 +216,7 @@ fn test_font_info_is_italic() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert!(font2.is_italic());
@@ -261,6 +265,7 @@ fn test_char_to_unicode_with_tounicode() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -455,6 +460,7 @@ fn unparseable_tounicode_cmap_warns_once_across_many_character_codes() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -516,6 +522,7 @@ fn test_char_to_unicode_standard_encoding() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -564,6 +571,7 @@ fn test_char_to_unicode_identity() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -609,6 +617,7 @@ fn test_char_to_unicode_identity() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -754,6 +763,7 @@ fn test_font_info_clone() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -886,6 +896,7 @@ fn test_char_to_unicode_custom_encoding() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -936,6 +947,7 @@ fn test_get_font_weight_force_bold_flag() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -981,6 +993,7 @@ fn test_get_font_weight_force_bold_flag() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1030,6 +1043,7 @@ fn test_get_font_weight_stem_v_analysis() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1075,6 +1089,7 @@ fn test_get_font_weight_stem_v_analysis() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1120,6 +1135,7 @@ fn test_get_font_weight_stem_v_analysis() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1169,6 +1185,7 @@ fn test_get_font_weight_priority_cascade() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1214,6 +1231,7 @@ fn test_get_font_weight_priority_cascade() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1259,6 +1277,7 @@ fn test_get_font_weight_priority_cascade() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -1308,6 +1327,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_black.get_font_weight(), FontWeight::Black);
@@ -1352,6 +1372,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_extrabold.get_font_weight(), FontWeight::ExtraBold);
@@ -1396,6 +1417,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_bold.get_font_weight(), FontWeight::Bold);
@@ -1440,6 +1462,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_semibold.get_font_weight(), FontWeight::SemiBold);
@@ -1484,6 +1507,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_medium.get_font_weight(), FontWeight::Medium);
@@ -1528,6 +1552,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_light.get_font_weight(), FontWeight::Light);
@@ -1572,6 +1597,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_extralight.get_font_weight(), FontWeight::ExtraLight);
@@ -1616,6 +1642,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_thin.get_font_weight(), FontWeight::Thin);
@@ -1660,6 +1687,7 @@ fn test_get_font_weight_name_heuristics() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     assert_eq!(font_normal.get_font_weight(), FontWeight::Normal);

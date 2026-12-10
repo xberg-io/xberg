@@ -339,6 +339,7 @@ impl PdfDocument {
             page_tree_reports: Mutex::new(HashSet::new()),
             scanned_object_offsets: Mutex::new(prepopulated_scan),
             objstm_recovery_done: Mutex::new(false),
+            objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget::default(),
             xref_reconstructed,
             image_xobject_cache: Mutex::new(HashSet::new()),
             xobject_text_free_cache: Mutex::new(HashSet::new()),

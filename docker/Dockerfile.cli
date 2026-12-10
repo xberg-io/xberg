@@ -91,7 +91,7 @@ RUN sed -i '/xberg-py/d; /xberg_rb/d; /xberg-node/d; /xberg-ffi/d; /xberg-jni/d;
 ARG XBERG_BUILD_ID
 
 RUN : "${XBERG_BUILD_ID:?must be passed: --build-arg XBERG_BUILD_ID=<commit sha>; see crates/xberg/build.rs}" && \
-    cargo build --profile release-musl --package xberg-cli --features all && \
+    cargo build --profile release-musl --package xberg-cli --features all,mimalloc && \
     cp target/release-musl/xberg /build/xberg && \
     strip /build/xberg
 

@@ -75,6 +75,10 @@ pub struct FontInfo {
     pub subtype: String,
     /// Encoding information
     pub encoding: Encoding,
+    /// Whether `/Encoding` names a base encoding: it is a name, or a dictionary with
+    /// `/BaseEncoding`. Without one a simple font's base encoding is its embedded program's
+    /// built-in encoding (ISO 32000-1 9.6.6.1), even where `encoding` guesses StandardEncoding.
+    pub has_explicit_base_encoding: bool,
     /// ToUnicode CMap (character code to Unicode mapping)
     /// Lazily parsed on first character lookup for improved performance
     pub to_unicode: Option<LazyCMap>,
@@ -963,15 +967,21 @@ impl FontInfo {
             None
         };
 
-        let (encoding_wmode, mut encoding, diff_multi_char_map, diff_glyph_names, embedded_cid_map) =
-            Self::resolve_encoding_fields(
-                font_dict,
-                doc,
-                &base_font,
-                flags,
-                font_program_enc_cache,
-                subtype == "Type3",
-            )?;
+        let (
+            encoding_wmode,
+            mut encoding,
+            has_explicit_base_encoding,
+            diff_multi_char_map,
+            diff_glyph_names,
+            embedded_cid_map,
+        ) = Self::resolve_encoding_fields(
+            font_dict,
+            doc,
+            &base_font,
+            flags,
+            font_program_enc_cache,
+            subtype == "Type3",
+        )?;
         if subtype == "Type3" {
             Self::map_blank_type3_charprocs(font_dict, doc, &diff_glyph_names, &mut encoding);
         }
@@ -1385,6 +1395,7 @@ impl FontInfo {
             base_font,
             subtype,
             encoding,
+            has_explicit_base_encoding,
             to_unicode,
             font_weight,
             flags,
@@ -1681,7 +1692,8 @@ impl FontInfo {
     }
 
     /// Resolves the encoding-related fields used by [`Self::from_dict`]: the writing
-    /// mode, the [`Encoding`], and the two `/Differences`-derived side maps. Code moved
+    /// mode, the [`Encoding`], whether `/Encoding` names a base encoding, the two
+    /// `/Differences`-derived side maps and the embedded CID map. Code moved
     /// verbatim out of `from_dict`; `encoding_wmode` was previously mutated in place via
     /// a captured local and is now returned instead — same value, same only-set-when-an-
     /// `/Encoding` entry-is-present behavior. ~keep
@@ -1695,6 +1707,7 @@ impl FontInfo {
     ) -> Result<(
         u8,
         Encoding,
+        bool,
         HashMap<u8, String>,
         HashMap<u8, String>,
         Option<Arc<super::cid_cmap::CidCMap>>,
@@ -1716,6 +1729,7 @@ impl FontInfo {
         // when no encoding object is present. ~keep
         let mut encoding_wmode: u8 = 0;
         let mut embedded_cid_map: Option<Arc<super::cid_cmap::CidCMap>> = None;
+        let mut has_explicit_base_encoding = false;
         let (encoding, diff_multi_char_map, diff_glyph_names) = if let Some(enc_obj) = font_dict.get("Encoding") {
             let resolved_enc_obj = if let Some(obj_ref) = enc_obj.as_reference() {
                 doc.load_object(obj_ref)?
@@ -1727,6 +1741,10 @@ impl FontInfo {
             // before parse_encoding flattens the variant. ~keep
             let (_enc_name, wm) = Self::resolve_encoding_writing_mode(&resolved_enc_obj, doc);
             encoding_wmode = wm;
+            has_explicit_base_encoding = resolved_enc_obj.as_name().is_some()
+                || resolved_enc_obj
+                    .as_dict()
+                    .is_some_and(|dict| dict.contains_key("BaseEncoding"));
 
             // GH #1631: when `/Encoding` is a genuine CMap stream, attempt
             // to parse its real charcode→CID data (`begincidrange`/
@@ -1865,6 +1883,7 @@ impl FontInfo {
         Ok((
             encoding_wmode,
             encoding,
+            has_explicit_base_encoding,
             diff_multi_char_map,
             diff_glyph_names,
             embedded_cid_map,

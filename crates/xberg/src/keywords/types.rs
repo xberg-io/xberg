@@ -47,15 +47,45 @@ pub struct Keyword {
     pub positions: Option<Vec<usize>>,
 }
 
-impl Keyword {
-    /// Populate `positions` with every character offset at which `text`
-    /// occurs (case-insensitively) in `source` (#266).
-    ///
-    /// `positions` is `None` when `text` cannot be located in `source` at
-    /// all — e.g. an algorithm normalised or stemmed the keyword text before
-    /// returning it — rather than a misleading empty list.
-    pub(crate) fn locate_in(&mut self, source: &str) {
-        self.positions = find_positions(source, &self.text);
+/// Populate `positions` on every keyword with each character offset at which its
+/// text occurs (case-insensitively, ASCII folding only) in `source` (#266).
+///
+/// One Aho-Corasick pass over `source` serves all keywords instead of one scan per
+/// keyword. `positions` is `None` when a keyword cannot be located verbatim (an
+/// algorithm may have normalised or stemmed it), never a misleading empty list.
+pub(crate) fn locate_all(keywords: &mut [Keyword], source: &str) {
+    use aho_corasick::{AhoCorasick, MatchKind};
+
+    let mut per_keyword: Vec<Vec<usize>> = vec![Vec::new(); keywords.len()];
+    let searchable: Vec<usize> = (0..keywords.len()).filter(|&i| !keywords[i].text.is_empty()).collect();
+
+    if !searchable.is_empty()
+        && let Ok(automaton) = AhoCorasick::builder()
+            .ascii_case_insensitive(true)
+            .match_kind(MatchKind::Standard)
+            .build(searchable.iter().map(|&i| keywords[i].text.as_bytes()))
+    {
+        // Overlapping matches arrive ordered by end offset, so sort by start to let one
+        // running character counter convert every byte offset. A valid UTF-8 needle only
+        // matches at a character boundary.
+        let mut hits: Vec<(usize, usize)> = automaton
+            .find_overlapping_iter(source.as_bytes())
+            .map(|m| (m.start(), searchable[m.pattern().as_usize()]))
+            .collect();
+        hits.sort_unstable();
+
+        let bytes = source.as_bytes();
+        let mut byte_cursor = 0usize;
+        let mut char_index = 0usize;
+        for (start, keyword_idx) in hits {
+            char_index += bytes[byte_cursor..start].iter().filter(|&&b| (b as i8) >= -64).count();
+            byte_cursor = start;
+            per_keyword[keyword_idx].push(char_index);
+        }
+    }
+
+    for (keyword, positions) in keywords.iter_mut().zip(per_keyword) {
+        keyword.positions = if positions.is_empty() { None } else { Some(positions) };
     }
 }
 
@@ -65,7 +95,9 @@ impl Keyword {
 /// which can change a match's character count for some scripts).
 ///
 /// Returns `None` when there is no match, and `Some` with one entry per
-/// (possibly overlapping) occurrence otherwise, in ascending order.
+/// (possibly overlapping) occurrence otherwise, in ascending order. Reference
+/// implementation that [`locate_all`] must agree with.
+#[cfg(test)]
 pub(crate) fn find_positions(haystack: &str, needle: &str) -> Option<Vec<usize>> {
     let needle = needle.as_bytes();
     let haystack = haystack.as_bytes();
@@ -73,8 +105,6 @@ pub(crate) fn find_positions(haystack: &str, needle: &str) -> Option<Vec<usize>>
         return None;
     }
 
-    // Matching on UTF-8 bytes is exact for non-ASCII and case-insensitive for ASCII, and a valid
-    // needle can only match at a character boundary, so the running counter yields char offsets.
     let mut positions = Vec::new();
     let mut char_index = 0usize;
     for start in 0..=(haystack.len() - needle.len()) {
@@ -131,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn should_locate_in_populates_offsets() {
+    fn should_locate_all_populates_offsets() {
         let mut keyword = Keyword {
             text: "learning".to_string(),
             score: 0.5,
@@ -140,12 +170,12 @@ mod tests {
             algorithm: KeywordAlgorithm::default(),
             positions: None,
         };
-        keyword.locate_in("machine learning is great");
+        locate_all(std::slice::from_mut(&mut keyword), "machine learning is great");
         assert_eq!(keyword.positions, Some(vec![8]));
     }
 
     #[test]
-    fn should_locate_in_is_none_when_keyword_not_found_verbatim() {
+    fn should_locate_all_is_none_when_keyword_not_found_verbatim() {
         let mut keyword = Keyword {
             text: "learn*".to_string(),
             score: 0.5,
@@ -154,7 +184,38 @@ mod tests {
             algorithm: KeywordAlgorithm::default(),
             positions: None,
         };
-        keyword.locate_in("machine learning is great");
+        locate_all(std::slice::from_mut(&mut keyword), "machine learning is great");
         assert_eq!(keyword.positions, None);
+    }
+
+    #[test]
+    fn should_locate_all_agree_with_per_keyword_scan_on_multibyte_text() {
+        let source = "Héllo wörld ✓ 日本語 日本 rust Rust RUST, aaa aaaa éé É wörld";
+        let texts = [
+            "wörld", "日本", "rust", "aa", "aaa", "é", "éé", "", "absent", "ö", "✓ 日",
+        ];
+        let mut keywords: Vec<Keyword> = texts
+            .iter()
+            .map(|t| Keyword {
+                text: (*t).to_string(),
+                score: 0.0,
+                algorithm: KeywordAlgorithm::default(),
+                positions: None,
+            })
+            .collect();
+        locate_all(&mut keywords, source);
+        for keyword in &keywords {
+            assert_eq!(
+                keyword.positions,
+                find_positions(source, &keyword.text),
+                "{:?}",
+                keyword.text
+            );
+        }
+        assert!(
+            keywords
+                .iter()
+                .any(|k| k.positions.as_ref().is_some_and(|p| p.len() > 1))
+        );
     }
 }

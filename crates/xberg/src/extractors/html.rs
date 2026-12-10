@@ -1419,16 +1419,18 @@ impl SyncExtractor for HtmlExtractor {
         #[cfg(feature = "office")]
         let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
 
-        // `_table_data` is intentionally unused: it comes from the same conversion pass as
-        // `doc_structure`, whose `map_document_structure` already creates the table elements and
-        // their `doc.tables` entries. Converting it a second time only added duplicate,
-        // unreferenced entries to `doc.tables` (and double-counted cells against the security
-        // budget) without adding anything to rendered output.
-        let (content_text, mut html_metadata, _table_data, doc_structure, conversion_warnings) =
-            crate::extraction::html::convert_html_to_markdown_with_tables(
+        // The structure's own conversion builds the table elements and their `doc.tables` entries,
+        // so the separately rendered table data is not requested. Images stay on: they set the
+        // structure's `image_index`.
+        let (content_text, mut html_metadata, _, doc_structure, conversion_warnings) =
+            crate::extraction::html::convert_html_structured(
                 &html,
                 html_options,
                 Some(config.output_format.clone()),
+                crate::extraction::html::StructuredParts {
+                    tables: false,
+                    images: true,
+                },
             )?;
         // The LaTeX pass only improves the Markdown, so its failure keeps the plain pass.
         #[cfg(feature = "office")]
@@ -1625,6 +1627,11 @@ impl SyncExtractor for HtmlExtractor {
     }
 }
 
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn html_extract_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    HtmlExtractor::new().extract_sync(content, mime_type, config)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for HtmlExtractor {
@@ -1658,8 +1665,15 @@ impl InternalDocumentExtractor for HtmlExtractor {
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-        let bytes = crate::core::io::read_file_async(path).await?;
-        self.extract_content(&bytes, mime_type, config).await
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            crate::core::io::extract_path_blocking(path, mime_type, config, html_extract_sync).await
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let bytes = crate::core::io::read_file_async(path).await?;
+            self.extract_content(&bytes, mime_type, config).await
+        }
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -1689,6 +1703,22 @@ mod tests {
         assert!(!inline.elements.is_empty());
         let texts = |doc: &InternalDocument| doc.elements.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
         assert_eq!(texts(&inline), texts(&batch));
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn extract_path_matches_extract_content() {
+        let html = b"<html><body><h1>Title</h1><p>Body <b>text</b></p></body></html>";
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("page.html");
+        std::fs::write(&path, html).unwrap();
+        let extractor = HtmlExtractor::new();
+        let config = ExtractionConfig::default();
+        let from_bytes = extractor.extract_content(html, "text/html", &config).await.unwrap();
+        let from_path = extractor.extract_path(&path, "text/html", &config).await.unwrap();
+        let texts = |doc: &InternalDocument| doc.elements.iter().map(|e| e.text.clone()).collect::<Vec<_>>();
+        assert!(!from_bytes.elements.is_empty());
+        assert_eq!(texts(&from_bytes), texts(&from_path));
     }
 
     #[test]

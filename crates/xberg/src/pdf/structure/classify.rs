@@ -335,14 +335,13 @@ fn demote_matrix_fragment_headings(paragraphs: &mut [PdfParagraph]) {
     // them. A lone `U S` is a title, and demoting it loses a real heading.
     let fragments = paragraphs
         .iter()
-        .filter(|para| is_matrix_fragment(effective_text(para).trim()))
+        .filter(|para| is_matrix_fragment(effective_text_cow(para).trim()))
         .count();
     if fragments < 2 {
         return;
     }
     for para in paragraphs {
-        let text = effective_text(para);
-        if para.heading_level.is_some() && is_matrix_fragment(text.trim()) {
+        if para.heading_level.is_some() && is_matrix_fragment(effective_text_cow(para).trim()) {
             para.heading_level = None;
         }
     }
@@ -537,7 +536,7 @@ fn detect_indentation_based_lists(paragraphs: &mut [PdfParagraph]) {
             || para.is_code_block
             || para.is_formula
             || para.heading_level.is_some()
-            || is_matrix_fragment(effective_text(para).trim())
+            || is_matrix_fragment(effective_text_cow(para).trim())
         {
             continue;
         }
@@ -1002,7 +1001,7 @@ fn split_combined_changelog_version_headings(all_pages: &mut [Vec<PdfParagraph>]
 }
 
 fn combined_changelog_version(paragraph: &PdfParagraph) -> Option<String> {
-    let text = effective_text(paragraph);
+    let text = effective_text_cow(paragraph);
     let text = text.trim();
     let version = if let Some(version) = text.strip_prefix("Recent Change Log\n") {
         version
@@ -1074,9 +1073,9 @@ fn promote_changelog_version_headings(all_pages: &mut [Vec<PdfParagraph>]) {
 
 fn is_changelog_version_pair(parent: &PdfParagraph, version: &PdfParagraph) -> bool {
     parent.heading_level.is_some()
-        && effective_text(parent).trim() == "Recent Change Log"
+        && effective_text_cow(parent).trim() == "Recent Change Log"
         && version.is_bold
-        && is_semantic_version(effective_text(version).trim())
+        && is_semantic_version(effective_text_cow(version).trim())
         && !version.is_list_item
         && !version.is_code_block
         && !version.is_formula
@@ -1988,12 +1987,14 @@ fn other_paragraphs_font_size(
 
 /// A paragraph's segments joined by single spaces, ignoring any recorded `text`.
 pub(super) fn paragraph_plain_text(para: &PdfParagraph) -> String {
-    para.lines
-        .iter()
-        .flat_map(|l| l.segments.iter())
-        .map(|s| s.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut text = String::new();
+    for (index, segment) in para.lines.iter().flat_map(|l| l.segments.iter()).enumerate() {
+        if index > 0 {
+            text.push(' ');
+        }
+        text.push_str(&segment.text);
+    }
+    text
 }
 
 /// A body-size bold title wraps in a narrow column: the Federal Register's three-column
@@ -2303,11 +2304,11 @@ fn merge_consecutive_h1s(page: &mut Vec<PdfParagraph>) {
 /// under-merging of unusually long company names for zero false merges on cover-page
 /// model-code lists — the class of bug this function was introduced to fix.
 fn looks_like_title_continuation(prev: &PdfParagraph, next: &PdfParagraph) -> bool {
-    let next_text = effective_text(next);
+    let next_text = effective_text_cow(next);
     if looks_like_standalone_heading_text(&next_text) {
         return false;
     }
-    let prev_text = effective_text(prev);
+    let prev_text = effective_text_cow(prev);
     if prev_text.trim_end().ends_with(['.', '!', '?', ':']) {
         return false;
     }
@@ -2344,10 +2345,15 @@ fn wraps_onto_next_line(prev: &PdfParagraph, next: &PdfParagraph, word_count: us
 /// Mirrors the `get_text` closure in `assembly::push_paragraph_element` so that
 /// classification helpers and rendering always agree on what a paragraph says.
 pub(super) fn effective_text(para: &PdfParagraph) -> String {
+    effective_text_cow(para).into_owned()
+}
+
+/// [`effective_text`] borrowing `para.text` when it is populated.
+fn effective_text_cow(para: &PdfParagraph) -> std::borrow::Cow<'_, str> {
     if !para.text.is_empty() {
-        para.text.clone()
+        std::borrow::Cow::Borrowed(para.text.as_str())
     } else {
-        paragraph_plain_text(para)
+        std::borrow::Cow::Owned(paragraph_plain_text(para))
     }
 }
 
@@ -2940,7 +2946,39 @@ pub(super) fn mark_cross_page_repeating_short_text(all_pages: &mut [Vec<PdfParag
 
 #[cfg(test)]
 mod tests {
-    use super::reads_as_body_content;
+    use super::PdfParagraph;
+    use super::{effective_text, effective_text_cow, reads_as_body_content};
+
+    fn plain_paragraph(text: &str) -> PdfParagraph {
+        PdfParagraph {
+            text: text.to_string(),
+            lines: Vec::new(),
+            dominant_font_size: 12.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: None,
+            word_count: 0,
+        }
+    }
+
+    #[test]
+    fn effective_text_cow_borrows_populated_text_and_matches_the_owned_form() {
+        let populated = plain_paragraph("Recent Change Log");
+        let borrowed = effective_text_cow(&populated);
+        assert!(matches!(borrowed, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(borrowed, effective_text(&populated));
+
+        let empty = plain_paragraph("");
+        assert_eq!(effective_text_cow(&empty), effective_text(&empty));
+    }
 
     /// GH#1599: the font-size heading gates had no shape test, so a block whose cluster landed above
     /// the body font became a heading on word count alone. On the Intel SDM that promoted 1852
@@ -3127,6 +3165,14 @@ mod tests {
         let mut pages = vec![vec![paragraph_with_text(text)]];
         mark_arxiv_noise(&mut pages);
         (pages[0][0].is_page_furniture, paragraph_plain_text(&pages[0][0]))
+    }
+
+    #[test]
+    fn paragraph_plain_text_joins_every_segment_with_one_space() {
+        assert_eq!(paragraph_plain_text(&paragraph_of_segments(&["a", "", "b"])), "a  b");
+        assert_eq!(paragraph_plain_text(&paragraph_of_segments(&["", ""])), " ");
+        assert_eq!(paragraph_plain_text(&paragraph_of_segments(&["solo"])), "solo");
+        assert_eq!(paragraph_plain_text(&make_paragraph(10.0, 0)), "");
     }
 
     #[test]

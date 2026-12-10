@@ -688,7 +688,7 @@ fn should_render_adjacent_bold_runs_as_one_emphasis_span() {
 #[test]
 fn should_keep_adjacent_runs_with_different_formats_separate() {
     let doc = RtfExtractor::build_internal_document(r"{\rtf1\ansi{\b a}{\i b}}", false);
-    assert_eq!(crate::rendering::render_markdown(&doc).trim(), "**a***b*");
+    assert_eq!(crate::rendering::render_markdown(&doc).trim(), "**a**_b_");
 }
 
 #[test]
@@ -910,4 +910,30 @@ fn rtf_text_box_inside_a_header_stays_out_of_the_body() {
     let (text, ..) = extract_text_from_rtf(r"{\rtf1{\header {\shptxt Header box}}Body}", false);
     assert!(!text.contains("Header box"), "{text}");
     assert!(text.contains("Body"), "{text}");
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn extract_path_matches_extract_content() {
+    let rtf = br"{\rtf1\ansi Hello {\b bold} World\par Second paragraph}";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("doc.rtf");
+    std::fs::write(&path, rtf).unwrap();
+    let extractor = RtfExtractor::new();
+    let config = ExtractionConfig::default();
+
+    let from_bytes = extractor
+        .extract_content(rtf, "application/rtf", &config)
+        .await
+        .unwrap();
+    let from_path = extractor.extract_path(&path, "application/rtf", &config).await.unwrap();
+
+    let texts = |doc: &InternalDocument| {
+        doc.elements
+            .iter()
+            .map(|e| (e.text.clone(), e.depth))
+            .collect::<Vec<_>>()
+    };
+    assert!(!from_bytes.elements.is_empty());
+    assert_eq!(texts(&from_bytes), texts(&from_path));
 }

@@ -63,11 +63,13 @@ impl RetryApiPools {
             RetryStage::Khmer => &self.khmer,
             RetryStage::Quantity => &self.quantity,
         };
-        let mut lease = RetryLease(resources.checkout((models.clone(), oem), || {
-            let files = RetryModelFiles::capture(models)?;
-            let api = initialize(files.directory()?, &models.languages, oem)?;
-            Ok::<_, OcrError>(RetryEngine { api, _files: files })
-        })?);
+        let mut lease = RetryLease(
+            resources.checkout_until((models.clone(), oem), super::wait_stopped, || {
+                let files = RetryModelFiles::capture(models)?;
+                let api = initialize(files.directory()?, &models.languages, oem)?;
+                Ok::<_, OcrError>(RetryEngine { api, _files: files })
+            })?,
+        );
         lease
             .0
             .api

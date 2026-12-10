@@ -7,7 +7,6 @@ use axum::{
     extract::DefaultBodyLimit,
     routing::{delete, get, post, put},
 };
-use tower::limit::GlobalConcurrencyLimitLayer;
 use tower_http::{
     catch_panic::CatchPanicLayer,
     compression::CompressionLayer,
@@ -213,15 +212,18 @@ fn build_cors_layer(server_config: &ServerConfig) -> CorsLayer {
 
 /// Cap how many extraction requests process concurrently so a burst of large
 /// uploads applies backpressure instead of exhausting memory (#1368). Applied to the
-/// extraction routes only: `/health`, `/info` and `/version` must keep answering while
-/// every slot is busy, or orchestrator probes fail on a saturated but healthy pod. ~keep
+/// extraction routes only: `/health`, `/info`, `/version` and `/detect` (a MIME sniff, not an
+/// extraction) must keep answering while every slot is busy, or orchestrator probes fail on a saturated but healthy pod. ~keep
 fn apply_concurrency_limit(router: Router<ApiState>, max_concurrent_requests: usize) -> Router<ApiState> {
     if max_concurrent_requests > 0 {
         tracing::info!(
             max_concurrent_requests,
             "API global concurrency limit active (set {MAX_CONCURRENT_REQUESTS_ENV}=0 to disable)"
         );
-        router.layer(GlobalConcurrencyLimitLayer::new(max_concurrent_requests))
+        router.layer(axum::middleware::from_fn_with_state(
+            Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests)),
+            super::admission::admit,
+        ))
     } else {
         tracing::warn!(
             "API global concurrency limit DISABLED ({MAX_CONCURRENT_REQUESTS_ENV}=0); \
@@ -292,7 +294,6 @@ fn build_router(
         Router::new()
             .route("/extract", post(extract_handler))
             .route("/extract-async", post(extract_async_handler))
-            .route("/detect", post(detect_handler))
             .route("/process", put(openweb_external_handler))
             .route("/v1/convert/file", post(openweb_docling_handler))
             .route("/cache/clear", delete(cache_clear_handler))
@@ -303,6 +304,7 @@ fn build_router(
     let mut protected = Router::new()
         .merge(limited_routes)
         .route("/jobs/{job_id}", get(job_status_handler).delete(cancel_job_handler))
+        .route("/detect", post(detect_handler))
         .route("/formats", get(formats_handler))
         .route("/info", get(info_handler))
         .route("/version", get(version_handler))
@@ -409,13 +411,29 @@ mod tests {
             router.clone().oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/detect")
+                    .uri("/extract")
+                    .header("content-type", "multipart/form-data; boundary=x")
                     .body(Body::empty())
                     .unwrap(),
             ),
         )
         .await;
         assert!(queued.is_err(), "extraction routes must still queue behind the limit");
+
+        let detect = tokio::time::timeout(
+            Duration::from_secs(2),
+            router.clone().oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/detect")
+                    .body(Body::empty())
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("/detect must not queue behind the extraction limit")
+        .unwrap();
+        assert_ne!(detect.status(), axum::http::StatusCode::OK);
         holder.abort();
     }
 

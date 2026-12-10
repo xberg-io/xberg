@@ -44,6 +44,25 @@ pub(crate) fn assemble_internal_document(
     document
 }
 
+/// Assemble one page of a document as a document of its own. The page is page 1 of the result, so
+/// its tables, which carry their number in the whole document, are numbered 1 to match. A table
+/// left under another number finds no page and its text is written beside the page text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn assemble_single_page_document(
+    paragraphs: Vec<PdfParagraph>,
+    page_tables: &[crate::types::Table],
+    images: Option<&[crate::types::ExtractedImage]>,
+) -> InternalDocument {
+    let tables: Vec<crate::types::Table> = page_tables
+        .iter()
+        .map(|table| crate::types::Table {
+            page_number: 1,
+            ..table.clone()
+        })
+        .collect();
+    assemble_internal_document(vec![paragraphs], &tables, images, &[], &Default::default())
+}
+
 /// [`assemble_internal_document`] with inline math written into native paragraph text.
 ///
 /// OCR text is excluded: recognition output is checked against the native ink it
@@ -6066,6 +6085,24 @@ mod tests {
         }
     }
 
+    /// A table that carries the page number of the whole document finds no page in a one-page
+    /// assembly, so its text is written beside the paragraph that already holds it.
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[test]
+    fn should_number_the_tables_of_a_single_page_as_that_page() {
+        let mut table = cells_table(&[&["Site", "42", "north"]]);
+        table.page_number = 3;
+        let paragraph = || make_paragraph_in_box("Site 42 north", 760.0, 40.0, 560.0);
+
+        let tables = std::slice::from_ref(&table);
+        let unnumbered = assemble_internal_document(vec![vec![paragraph()]], tables, None, &[], &Default::default());
+        assert_eq!(page_element_labels(&unnumbered), ["Site 42 north", "<table>"]);
+
+        let document = assemble_single_page_document(vec![paragraph()], tables, None);
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+        assert_eq!(table.page_number, 3, "the caller's table keeps its number");
+    }
+
     fn cells_table(rows: &[&[&str]]) -> crate::types::Table {
         let mut table = make_table_in_box("| placeholder |", 40.0, 560.0, 800.0);
         table.cells = rows
@@ -6160,6 +6197,80 @@ mod tests {
             labels.contains(&"0 Enable PEBS on PMC0 R/W"),
             "row 0's R/W must stay on the page: {labels:?}"
         );
+    }
+
+    /// Each line is carried by the one row, yet counted over the whole table the paragraph prints
+    /// `Alpha` and `Beta` twice, and the table holds them once.
+    #[test]
+    fn should_keep_paragraph_that_repeats_a_row_the_table_holds_once() {
+        let table = cells_table(&[&["Alpha", "Beta"]]);
+        let lines = vec![
+            line_of(vec![positioned_segment("Alpha Beta", 40.0, 100.0, 760.0)]),
+            line_of(vec![positioned_segment("Alpha Beta", 40.0, 100.0, 748.0)]),
+        ];
+        let paragraph = paragraph_of_lines(lines, 736.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert_eq!(labels.len(), 2, "the table and the paragraph: {labels:?}");
+        assert!(labels.contains(&"<table>"), "{labels:?}");
+    }
+
+    /// The first line is row 0's, the second no row holds whole: `R/W` is in row 2 only. One carried
+    /// line does not carry the paragraph.
+    #[test]
+    fn should_keep_paragraph_with_one_carried_line_and_one_that_no_row_carries() {
+        let table = cells_table(&[
+            &["0", "Enable PEBS PMC0"],
+            &["1", "Enable PEBS PMC1"],
+            &["32", "Load Latency (R/W)"],
+        ]);
+        let lines = vec![
+            line_of(vec![positioned_segment("0 Enable PEBS PMC0", 40.0, 200.0, 760.0)]),
+            line_of(vec![positioned_segment("1 Enable PEBS PMC1 R/W", 40.0, 200.0, 748.0)]),
+        ];
+        let paragraph = paragraph_of_lines(lines, 736.0, 760.0);
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert_eq!(labels.len(), 2, "the table and the paragraph: {labels:?}");
+        assert!(labels.contains(&"<table>"), "{labels:?}");
+    }
+
+    /// A paragraph with no lines is judged as one line of its text: both words are in the table, no
+    /// row holds them together.
+    #[test]
+    fn should_keep_paragraph_without_lines_whose_words_no_single_row_holds() {
+        let table = make_table_in_box("| Site | 01 |\n| Status | Complete |", 40.0, 560.0, 800.0);
+        let mut paragraph = make_paragraph_in_box("Site Complete", 760.0, 40.0, 560.0);
+        paragraph.lines.clear();
+        paragraph.text = "Site Complete".to_string();
+
+        let document = assemble_internal_document(vec![vec![paragraph]], &[table], None, &[], &Default::default());
+
+        let labels = page_element_labels(&document);
+        assert!(labels.contains(&"Site Complete"), "{labels:?}");
+        assert!(labels.contains(&"<table>"), "{labels:?}");
+    }
+
+    fn rows_of(rows: &[&[&str]]) -> Vec<TokenCounts> {
+        rows.iter().map(|row| token_counts(row.iter().copied())).collect()
+    }
+
+    #[test]
+    fn a_line_with_no_token_is_carried_by_a_table_with_no_rows() {
+        assert!(line_is_carried_by_rows("-- ..", &[]));
+        assert!(!line_is_carried_by_rows("Alpha", &[]));
+    }
+
+    #[test]
+    fn a_line_is_carried_as_whole_rows_read_across_only_when_it_holds_no_other_word() {
+        let rows = rows_of(&[&["a1", "b1"], &["c1", "d1"]]);
+
+        assert!(line_is_carried_by_rows("a1 b1 c1 d1", &rows));
+        assert!(!line_is_carried_by_rows("a1 b1 c1 d1 e1", &rows));
     }
 
     /// Text-only match is not sufficient: a paragraph carrying the same words as a table but

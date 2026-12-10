@@ -7,9 +7,6 @@ use xberg_native_pdf::layout::TextSpan;
 
 const SIZE: f32 = 12.0;
 const GLYPH: f32 = 7.2;
-/// A gap under the word gap: 0.1 em is 1.2 pt, under 0.85 of the 3.3 pt space of the font. A `Tm` this far
-/// past a run continues it (#3992); a `Tm` one word gap (0.278 em) past it ends it.
-const SEAM_EM: f32 = 0.1;
 
 /// `A` at x = 100 with its own `Tm`; `after_a` follows it, before `ET`.
 fn page(after_a: &str) -> PdfDocument {
@@ -61,12 +58,12 @@ fn same_font_tf_after_continuing_tm_stays_joined_at_gap_zero() {
 
 #[test]
 fn tz_only_after_continuing_tm_stays_joined() {
-    assert_eq!(text("100 Tz ", SEAM_EM), "AB");
+    assert_eq!(text("100 Tz ", 0.278), "AB");
 }
 
 #[test]
 fn bare_continuing_tm_stays_joined() {
-    assert_eq!(text("", SEAM_EM), "AB");
+    assert_eq!(text("", 0.278), "AB");
 }
 
 /// Two continuing `Tm`s with no glyph between them, the first a tenth of an em before `B`, keep the
@@ -82,7 +79,7 @@ fn second_continuing_tm_before_tf_keeps_the_run_at_its_last_glyph() {
 /// after it does not end the run, as at the base.
 #[test]
 fn zero_width_glyph_after_continuing_tm_ends_the_record() {
-    let x_b = x_after_a(SEAM_EM);
+    let x_b = x_after_a(0.278);
     assert_eq!(
         show(&format!("1 0 0 1 {x_b} 500 Tm (C) Tj /F1 12 Tf 100 Tz (B) Tj")),
         "ACB"
@@ -138,7 +135,7 @@ fn actualtext_later_tj_array_after_continuing_tm_keeps_the_run() {
 /// the text. It ends the record too, so `B` joins the run, as at the base.
 #[test]
 fn actualtext_offset_only_tj_after_continuing_tm_keeps_the_run() {
-    let x_b = x_after_a(SEAM_EM);
+    let x_b = x_after_a(0.278);
     let content = format!(
         "BT /F1 12 Tf /Span <</ActualText (A)>> BDC 1 0 0 1 100 500 Tm (A) Tj \
          1 0 0 1 {x_b} 500 Tm [-600] TJ EMC /F1 12 Tf 100 Tz (B) Tj ET"
@@ -155,7 +152,7 @@ fn glyph_without_text_after_continuing_tm_ends_the_record() {
     let control = "BT /F3 12 Tf 1 0 0 1 100 500 Tm (A) Tj (D) Tj ET";
     let doc = PdfDocument::from_bytes(build(control.as_bytes())).expect("open fixture");
     assert_eq!(doc.extract_text(0).expect("extract_text").trim(), "A");
-    let x_b = x_after_a(SEAM_EM);
+    let x_b = x_after_a(0.278);
     let content =
         format!("BT /F3 12 Tf 1 0 0 1 100 500 Tm (A) Tj 1 0 0 1 {x_b} 500 Tm (D) Tj /F3 12 Tf 100 Tz (B) Tj ET");
     let doc = PdfDocument::from_bytes(build(content.as_bytes())).expect("open fixture");
@@ -212,7 +209,7 @@ fn actualtext_nested_scope_after_continuing_tm_reads_joined() {
 /// a run `AB` of 14.4 pt and an `A` at 110 that the span merge joins.
 #[test]
 fn set_back_tm_after_continuing_tm_drops_the_record_before_same_font_tf() {
-    let content = "BT /F1 12 Tf 1 0 0 1 100 500 Tm (AB) Tj 1 0 0 1 116 500 Tm 1 0 0 1 110 500 Tm \
+    let content = "BT /F1 12 Tf 1 0 0 1 100 500 Tm (AB) Tj 1 0 0 1 120 500 Tm 1 0 0 1 110 500 Tm \
                    /F1 12 Tf 100 Tz (A) Tj ET";
     let doc = PdfDocument::from_bytes(build(content.as_bytes())).expect("open fixture");
     let spans = doc.extract_spans(0).expect("extract_spans");
@@ -284,7 +281,7 @@ fn type0_glyph_without_text_after_continuing_tm_ends_the_record() {
     let control = "BT /F4 12 Tf 1 0 0 1 100 500 Tm <0041> Tj <0002> Tj ET";
     let doc = PdfDocument::from_bytes(build(control.as_bytes())).expect("open fixture");
     assert_eq!(doc.extract_text(0).expect("extract_text").trim(), "A");
-    let x_b = x_after_a(SEAM_EM);
+    let x_b = x_after_a(0.278);
     let content = format!(
         "BT /F4 12 Tf 1 0 0 1 100 500 Tm <0041> Tj 1 0 0 1 {x_b} 500 Tm <0002> Tj /F4 12 Tf 100 Tz <0042> Tj ET"
     );

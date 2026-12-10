@@ -139,9 +139,7 @@ fn finalize_rake_keywords(
 
     keywords.truncate(config.max_keywords);
 
-    for keyword in &mut keywords {
-        keyword.locate_in(source_text);
-    }
+    super::types::locate_all(&mut keywords, source_text);
 
     keywords
 }

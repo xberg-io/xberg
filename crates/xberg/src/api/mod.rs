@@ -85,6 +85,7 @@
 //!
 //! ```
 
+mod admission;
 pub(crate) mod auth;
 mod config;
 mod error;

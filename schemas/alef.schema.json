@@ -2826,7 +2826,7 @@
         },
         "cpu_bound_functions": {
           "default": [],
-          "description": "Functions that should be scheduled on the dirty CPU scheduler.\nHTML parsing and other CPU-intensive NIFs should be listed here to avoid\nblocking BEAM scheduler threads.",
+          "description": "Functions that should be scheduled on the dirty CPU scheduler.\nHTML parsing and other CPU-intensive NIFs should be listed here to avoid\nblocking BEAM scheduler threads.\n\nEvery synchronous NIF that calls into the core crate -- a free function or a method on a\nvalue type -- is scheduled on the dirty CPU scheduler automatically, because the generator\ncannot see how much work that call does; list it here only to force the choice for a NIF\nthe generator leaves plain.",
           "items": {
             "type": "string"
           },
@@ -2888,6 +2888,14 @@
             "null"
           ]
         },
+        "io_bound_functions": {
+          "default": [],
+          "description": "Functions that block on the network or the filesystem rather than on the CPU.\n\nDownloads and other IO-bound NIFs belong on the dirty IO scheduler: they can wait much\nlonger than a scheduler slice, but they do not need a CPU thread while they wait. Wins over\n[`Self::cpu_bound_functions`] and the automatic dirty-CPU default;\n[`Self::normal_scheduler_functions`] still wins over this list.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "nif_features": {
           "default": null,
           "description": "NIF crate `[features]` to forward to the core crate. If not set, defaults to\nthe core crate's own declared `[features] default = [...]` list (read from its\n`Cargo.toml`), so a consumer whose core crate declares no defaults gets no\nimplicit forwarding. Set to an empty list to disable default feature forwarding\noutright regardless of what the core crate declares.",
@@ -2902,6 +2910,14 @@
         "nif_targets": {
           "default": [],
           "description": "Rust target triples for which precompiled NIFs are uploaded to the\nGitHub release. `RustlerPrecompiled` reads this list to know which\narchives to download at install time. Must agree with the consumer's\nCI build matrix and the `generate-elixir-checksums` action's targets\ninput. When empty, falls back to [`DEFAULT_NIF_TARGETS`]:\n`aarch64-apple-darwin, aarch64-unknown-linux-gnu, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc`.\nWindows is msvc, not gnu -- `RustlerPrecompiled` resolves the msvc triple at install time\nand rejects any triple this list omits.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "normal_scheduler_functions": {
+          "default": [],
+          "description": "Functions the automatic dirty-CPU default must leave on a normal BEAM scheduler.\nUse this to undo the default for a cheap NIF -- a free function or a method on a value\ntype -- that only reads a field. Named with the generated NIF name (`pack_process`).",
           "items": {
             "type": "string"
           },
@@ -5113,7 +5129,7 @@
             "type": "string"
           },
           "default": {},
-          "description": "Platform-specific Zig package hashes keyed by platform suffix\n(`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`).\n\nWhen present in registry mode, alef emits one lazy dependency per platform.",
+          "description": "Platform-specific Zig package hashes keyed by platform suffix\n(`linux-x86_64`, `linux-aarch64`, `macos-arm64`, `windows-x86_64`).\n\nWhen present in registry mode, alef emits one lazy dependency per platform.",
           "type": "object"
         },
         "tap": {
@@ -8757,7 +8773,7 @@
             "type": "boolean"
           },
           "default": {},
-          "description": "Per-target build opt-out toggles, shared across all crates.\n\nKeys are canonical target families — `linux_x64`, `linux_arm64`,\n`linux_x64_musl`, `linux_arm64_musl`, `mac_intel`, `mac_arm`,\n`windows_x64`, `windows_arm64` (see\n[`crate::publish::platform::CANONICAL_TARGET_KEYS`]). Setting a key to\n`false` drops every matching target triple from every language's\ngenerated target list (napi platforms, elixir nif targets, C# RIDs,\nruby cross-platforms, dart native RIDs). Absent keys default to enabled,\nso an empty table leaves generated output unchanged. A per-crate\n`[[crates]] targets` table overrides individual keys.",
+          "description": "Per-target build opt-out toggles, shared across all crates.\n\nKeys are canonical target families — `linux_x64`, `linux_arm64`,\n`linux_x64_musl`, `linux_arm64_musl`, `mac_intel`, `mac_arm`,\n`windows_x64`, `windows_arm64` (see\n[`crate::publish::platform::CANONICAL_TARGET_KEYS`]). Setting a key to\n`false` drops every matching target triple from every language's\ngenerated target list (napi platforms, elixir nif targets, C# RIDs,\nruby cross-platforms, dart native RIDs). The toggles only filter: they\ncannot add a target the generated default lists omit, so `mac_intel = true`\ndoes not restore Intel macOS, which the defaults no longer contain. Name\nsuch a target in an explicit per-language platform list instead. Absent\nkeys leave the default lists unchanged. A per-crate `[[crates]] targets`\ntable overrides individual keys.",
           "type": "object"
         },
         "test": {
@@ -8896,7 +8912,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v0.132.8/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v0.135.5/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9031,6 +9047,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "0.132.8",
-  "x-alef-version": "0.132.8"
+  "version": "0.135.5",
+  "x-alef-version": "0.135.5"
 }

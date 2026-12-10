@@ -260,14 +260,15 @@ impl Object {
 
     /// Decode a stream the reader parses as an object stream.
     ///
-    /// The object cache budget replaces the 100:1 ratio check, because the packed dictionaries repeat their
-    /// keys and a valid stream compresses past 100:1. Only the object stream parser calls this: the
-    /// stream's own `/Type` does not choose it, so a content stream that claims `/Type /ObjStm` keeps the check.
+    /// A stream with `/Type /ObjStm` draws its inflate past 100:1 from the document's budget, because the
+    /// packed dictionaries repeat their keys and a valid stream compresses past 100:1. A stream without
+    /// that type keeps the check. Only the object stream parser calls this.
     pub(crate) fn decode_object_stream_data(
         &self,
         decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
         obj_num: u32,
         gen_num: u32,
+        budget: &crate::objstm::ObjectStreamInflateBudget,
     ) -> Result<Vec<u8>> {
         let Object::Stream { dict, data } = self else {
             return Err(Error::InvalidObjectType {
@@ -281,8 +282,22 @@ impl Object {
             return Ok(decrypted_data.into_owned());
         }
         let decode_params = extract_decode_params(dict.get("DecodeParms"));
-        let options = crate::objstm::object_stream_decode_options();
-        crate::decoders::decode_stream_with_options(&decrypted_data, &filters, decode_params.as_ref(), Some(&options))
+        let typed = dict.get("Type").and_then(|t| t.as_name()) == Some("ObjStm");
+        let options = if typed {
+            budget.options_for(decrypted_data.len())
+        } else {
+            ParserOptions::default()
+        };
+        let decoded = crate::decoders::decode_stream_with_options(
+            &decrypted_data,
+            &filters,
+            decode_params.as_ref(),
+            Some(&options),
+        )?;
+        if typed {
+            budget.charge(decrypted_data.len(), decoded.len());
+        }
+        Ok(decoded)
     }
 
     pub(crate) fn decode_image_stream_data(&self, expected_filter_output_size: Option<usize>) -> Result<Vec<u8>> {

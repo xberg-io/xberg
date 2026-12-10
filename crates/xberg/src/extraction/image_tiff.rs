@@ -162,18 +162,49 @@ pub(crate) fn frame_count(bytes: &[u8]) -> Result<usize> {
 /// they are, so every colour type and compression the decoder reads is kept unchanged.
 ///
 /// Returns `None` for a header or directory that does not parse.
+#[cfg(test)]
 pub(crate) fn single_frame_tiff(bytes: &[u8], ifd_offset: u64) -> Option<Vec<u8>> {
-    let layout = Layout::parse(bytes)?;
-    let link = layout.next_link_at(bytes, usize::try_from(ifd_offset).ok()?).ok()?;
-    let mut patched = bytes.to_vec();
-    layout.write(
-        &mut patched,
-        layout.header_pointer_at(),
-        layout.pointer_width(),
-        ifd_offset,
-    )?;
-    layout.write(&mut patched, link, layout.pointer_width(), 0)?;
-    Some(patched)
+    let mut scratch = SingleFrameScratch::new(bytes)?;
+    scratch.select(ifd_offset).map(<[u8]>::to_vec)
+}
+
+/// One copy of a TIFF that is re-pointed at each frame in turn, so reading every frame of an
+/// N-frame file costs one file copy instead of N. The slice returned by
+/// [`select`](Self::select) is valid until the next call.
+pub(crate) struct SingleFrameScratch {
+    layout: Layout,
+    bytes: Vec<u8>,
+    /// The next-frame link last cleared, with the value it held in the source file.
+    cleared: Option<(usize, u64)>,
+}
+
+impl SingleFrameScratch {
+    /// `None` when `bytes` has no TIFF header.
+    pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
+        Some(Self {
+            layout: Layout::parse(bytes)?,
+            bytes: bytes.to_vec(),
+            cleared: None,
+        })
+    }
+
+    /// The TIFF whose only frame is the directory at `ifd_offset`, or `None` for a directory that
+    /// does not parse.
+    pub(crate) fn select(&mut self, ifd_offset: u64) -> Option<&[u8]> {
+        let layout = self.layout;
+        let width = layout.pointer_width();
+        let link = layout
+            .next_link_at(&self.bytes, usize::try_from(ifd_offset).ok()?)
+            .ok()?;
+        if let Some((previous, value)) = self.cleared.take() {
+            layout.write(&mut self.bytes, previous, width, value)?;
+        }
+        let original = layout.read(&self.bytes, link, width)?;
+        layout.write(&mut self.bytes, layout.header_pointer_at(), width, ifd_offset)?;
+        layout.write(&mut self.bytes, link, width, 0)?;
+        self.cleared = Some((link, original));
+        Some(&self.bytes)
+    }
 }
 
 #[cfg(test)]

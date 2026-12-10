@@ -444,7 +444,7 @@ pub(super) async fn recognize_native_formulas(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
     content: &[u8],
-    markdown_layout_inputs: Option<(&[image::RgbImage], &[crate::layout::DetectionResult])>,
+    markdown_layout_inputs: Option<(&[std::sync::Arc<image::RgbImage>], &[crate::layout::DetectionResult])>,
     mixed_formula_layout_inputs: &mut Option<(Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>)>,
 ) {
     if let Some(context) = FormulaContext::new(config, content) {
@@ -467,7 +467,7 @@ pub(super) async fn recognize_native_formulas(
 pub(super) async fn inject_vlm_region_results(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
-    markdown_layout_images: Option<&[image::RgbImage]>,
+    markdown_layout_images: Option<&[std::sync::Arc<image::RgbImage>]>,
     markdown_layout_hints: Option<&[Vec<crate::pdf::structure::types::LayoutHint>]>,
     markdown_layout_detections: Option<&[crate::layout::DetectionResult]>,
 ) -> bool {

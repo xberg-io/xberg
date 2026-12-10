@@ -6,11 +6,17 @@
 
 /// Annex D Table D.2 (MacRomanEncoding) byte → glyph name.
 ///
-/// ASCII range 0x20-0x7E shares glyph names with WinAnsi; 0x80-0xFF is
+/// ASCII range 0x20-0x7E shares glyph names with WinAnsi, `quotesingle` and
+/// `grave` at 0x27 and 0x60 included; 0x80-0xFF is
 /// the Mac OS Roman repertoire (which is *not* ISO-8859-1). The Apple-logo
 /// glyph at 0xF0 (PUA U+F8FF) has no portable glyph name and returns `None`.
 pub(super) fn mac_roman_byte_to_name(byte: u8) -> Option<&'static str> {
     use crate::fonts::font_dict::FontInfo;
+    match byte {
+        0x27 => return Some("quotesingle"),
+        0x60 => return Some("grave"),
+        _ => {}
+    }
     if (0x20..=0x7E).contains(&byte) {
         return FontInfo::gid_to_standard_glyph_name(byte as u16);
     }

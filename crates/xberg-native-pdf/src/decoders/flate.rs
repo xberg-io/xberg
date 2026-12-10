@@ -483,12 +483,11 @@ fn try_corrected_header(input: &[u8], limit: u64) -> Result<Option<Vec<u8>>> {
         header_byte = format_args!("0x{:02x}", first_byte),
         "invalid compression method in header byte, trying corrected header"
     );
-    let mut corrected = input.to_vec();
     // Replace CM bits (0-3) with 8 (deflate), keep CINFO bits (4-7) ~keep
-    corrected[0] = (first_byte & 0xF0) | 0x08;
+    let corrected_first = [(first_byte & 0xF0) | 0x08];
 
     let mut output = Vec::new();
-    let mut decoder = ZlibDecoder::new(&corrected[..]).take(limit);
+    let mut decoder = ZlibDecoder::new((&corrected_first[..]).chain(&input[1..])).take(limit);
     let read_ok = decoder.read_to_end(&mut output).is_ok();
     if read_ok && !output.is_empty() {
         check_limit(&output, limit)?;

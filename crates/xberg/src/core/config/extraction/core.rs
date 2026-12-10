@@ -1215,13 +1215,6 @@ impl ExtractionConfig {
         #[cfg(feature = "layout-types")]
         if let Some(ref layout) = self.layout {
             layout.validate_backend()?;
-            if layout.formula_model == Some(crate::core::config::layout::FormulaModel::Vlm)
-                && self.ocr.as_ref().is_none_or(|ocr| ocr.vlm_config.is_none())
-            {
-                return Err(crate::XbergError::validation(
-                    "layout.formula_model = vlm requires ocr.vlm_config (model endpoint configuration)",
-                ));
-            }
         }
 
         // Layout detection produces headings, lists and table structure, and plaintext rendering
@@ -1883,34 +1876,6 @@ mod tests {
             .expect_err("plaintext cannot carry the structure layout detection produces");
         assert!(error.to_string().contains("plaintext"), "unexpected message: {error}");
         assert!(error.to_string().contains("layout"), "unexpected message: {error}");
-    }
-
-    #[cfg(all(feature = "layout-types", feature = "liter-llm"))]
-    #[test]
-    fn should_require_a_vlm_config_for_the_vlm_formula_model() {
-        let layout = crate::core::config::LayoutDetectionConfig {
-            formula_model: Some(crate::core::config::layout::FormulaModel::Vlm),
-            ..Default::default()
-        };
-        let mut config = ExtractionConfig {
-            layout: Some(layout),
-            output_format: OutputFormat::Markdown,
-            ..Default::default()
-        };
-        let error = config.validate().expect_err("no model endpoint to read formulas with");
-        assert!(
-            error.to_string().contains("ocr.vlm_config"),
-            "unexpected message: {error}"
-        );
-
-        config.ocr = Some(OcrConfig {
-            vlm_config: Some(LlmConfig {
-                model: "test/model".to_string(),
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
-        config.validate().expect("a vlm_config is all the formula model needs");
     }
 
     #[cfg(feature = "layout-types")]

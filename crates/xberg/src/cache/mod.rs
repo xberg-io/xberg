@@ -308,6 +308,79 @@ mod tests {
         assert_eq!(result, None);
     }
 
+    #[test]
+    fn meta_ttl_overrides_the_default_age_and_a_source_change_still_invalidates() {
+        let temp_dir = tempdir().unwrap();
+        let source = temp_dir.path().join("source.txt");
+        std::fs::write(&source, b"one").unwrap();
+        let source = source.to_str().unwrap();
+        let cache = GenericCache::new(
+            "test".to_string(),
+            Some(temp_dir.path().to_str().unwrap().to_string()),
+            30.0,
+            500.0,
+            1000.0,
+        )
+        .unwrap();
+
+        cache
+            .set("ttl_key", b"data".to_vec(), Some(source), None, Some(5))
+            .unwrap();
+        assert!(cache.get("ttl_key", Some(source), None, None).unwrap().is_some());
+
+        let entry = cache
+            .cache_dir()
+            .join(format!("{}.msgpack", version::versioned_cache_key("ttl_key")));
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        filetime::set_file_mtime(&entry, filetime::FileTime::from_system_time(old)).unwrap();
+        assert_eq!(
+            cache.get("ttl_key", Some(source), None, None).unwrap(),
+            None,
+            "the TTL stored in the sidecar (5s) must expire a 60s-old entry well inside the 30-day default"
+        );
+        assert!(
+            cache.get("ttl_key", Some(source), None, Some(3600)).unwrap().is_some(),
+            "a caller TTL override must win over the sidecar TTL"
+        );
+
+        std::fs::write(source, b"changed length").unwrap();
+        assert_eq!(cache.get("ttl_key", Some(source), None, Some(3600)).unwrap(), None);
+    }
+
+    #[test]
+    fn set_enforces_the_size_limit_in_the_background() {
+        let temp_dir = tempdir().unwrap();
+        let cache = GenericCache::new(
+            "test".to_string(),
+            Some(temp_dir.path().to_str().unwrap().to_string()),
+            30.0,
+            0.001,
+            0.0,
+        )
+        .unwrap();
+
+        for i in 0..8 {
+            cache.set(&format!("k{i}"), vec![7u8; 4096], None, None, None).unwrap();
+        }
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let remaining = std::fs::read_dir(cache.cache_dir())
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "msgpack"))
+                .count();
+            if remaining < 8 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "cleanup never evicted: {remaining} left"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// Build a cache rooted at `dir` with limits that never trigger cleanup.
     fn cache_at(dir: &std::path::Path) -> GenericCache {
         GenericCache::new(

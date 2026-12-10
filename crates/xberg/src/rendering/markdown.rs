@@ -130,7 +130,7 @@ pub(crate) fn render_markdown_observed(
         strip_arxiv_watermark_noise(root);
     }
     keep_underscore_lines_as_text(root, &arena);
-    keep_code_literal(root, &arena);
+    keep_code_literal(root, &arena, doc.escape_markdown);
     let mut nodes = tag_budget.as_deref().is_some_and(|budget| *budget > 0).then(Vec::new);
     lower_standard_inline_html(root, &arena, &mut nodes, tag_budget.as_deref_mut());
     if !doc.escape_markdown {
@@ -263,9 +263,10 @@ fn keep_text_script_markers_unescaped<'a>(root: &'a AstNode<'a>, arena: &'a Aren
 /// ~keep With escaping off the caller has given up CommonMark round-tripping, so an underscore written as `&#95;` to keep
 /// it from opening emphasis or a thematic break is written as `_`, like the other prose escapes this mode drops. Only
 /// that `Raw` node changes: a `&#95;` in the source is Text, which this mode writes as `&#95;` too, so a pass over the
-/// finished string could not tell them apart. Math keeps its references, and so does a run of underscores after a
-/// backslash: comrak doubles that backslash, and `unescape_markdown_output` would read its second half and a bare `_`
-/// as `\_`. The whole run keeps them, since a bare `_` after the entity's `;` could open emphasis.
+/// finished string could not tell them apart. Math is written by `keep_code_literal`, which leaves its underscores bare
+/// in this mode. A run of underscores after a backslash keeps its references: comrak doubles that backslash, and
+/// `unescape_markdown_output` would read its second half and a bare `_` as `\_`. The whole run keeps them, since a bare
+/// `_` after the entity's `;` could open emphasis.
 fn write_underscores_literally<'a>(root: &'a AstNode<'a>) {
     for node in root.descendants() {
         if is_underscore_reference(node) && !run_follows_backslash(node) {
@@ -422,6 +423,34 @@ fn lower_standard_inline_html<'a>(
     }
 }
 
+/// comrak 1.4 writes a `-` that starts a Text node as `\-`, also inside a table cell where it cannot open a list,
+/// a thematic break or a setext underline. A table row starts with `|`, so a `\-` on such a line is unescaped; an
+/// escaped backslash before the dash (`\\-`) is kept as written.
+fn unescape_table_row_dashes(output: &str) -> String {
+    let mut out = String::with_capacity(output.len());
+    for (index, line) in output.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        if !line.trim_start().starts_with('|') {
+            out.push_str(line);
+            continue;
+        }
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            match (c, chars.peek()) {
+                ('\\', Some('\\')) => {
+                    out.push_str("\\\\");
+                    chars.next();
+                }
+                ('\\', Some('-')) => {}
+                _ => out.push(c),
+            }
+        }
+    }
+    out
+}
+
 /// Apply the `escape_markdown`-dependent unescape pass to rendered output.
 fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String {
     if escape_markdown {
@@ -429,6 +458,10 @@ fn unescape_markdown_output(mut output: String, escape_markdown: bool) -> String
         let cow = unescape_backslash_sequences(&output, UNESCAPE_TARGETS);
         if let Cow::Owned(s) = cow {
             output = s;
+        }
+
+        if output.contains("\\-") {
+            output = unescape_table_row_dashes(&output);
         }
 
         if output.contains("\\*") || output.contains("\\#") {
@@ -823,36 +856,61 @@ mod tests {
     }
 
     /// With escaping off, an underscore that could open emphasis or a thematic break is `_` in prose and table cells
-    /// alike; by default it stays `&#95;`. In both modes a `&#95;` in the source stays one, and math keeps its references.
+    /// alike; by default it stays `&#95;`. In both modes a `&#95;` in the source stays one. Math in prose and display
+    /// math on one line (a line opening with `=` would start a block) follow the same rule.
     #[test]
     fn escape_markdown_false_writes_underscores_literally() {
         use crate::types::document_structure::{AnnotationKind, TextAnnotation};
-        let math = "$x^{2}_{3}$";
         let mut builder = InternalDocumentBuilder::new("pdf");
         builder.push_paragraph("uau2--_a,2=P2--P_ and _x_", vec![], None, None);
         builder.push_paragraph("1) ___", vec![], None, None);
         builder.push_paragraph("source &#95; stays", vec![], None, None);
-        let span = TextAnnotation {
-            start: 0,
-            end: math.len() as u32,
-            kind: AnnotationKind::math(false),
-        };
-        builder.push_paragraph(math, vec![span], None, None);
+        for (text, math, display) in [
+            ("$x^{2}_{3}$", "$x^{2}_{3}$", false),
+            ("ratio $\u{2327}_{p}$ here", "$\u{2327}_{p}$", false),
+            ("$$=\\mathrm{R}_{e}$$", "$$=\\mathrm{R}_{e}$$", true),
+        ] {
+            let start = text.find(math).unwrap() as u32;
+            let span = TextAnnotation {
+                start,
+                end: start + math.len() as u32,
+                kind: AnnotationKind::math(display),
+            };
+            builder.push_paragraph(text, vec![span], None, None);
+        }
         builder.push_table_from_cells(&[vec!["Value".into()], vec!["_x_".into()]], None, None);
         let mut doc = builder.build();
+        let math = "$x^{2}_{3}$\n\nratio $\u{2327}_{p}$ here\n\n$$=\\mathrm{R}_{e}$$";
+        let escaped_math = math.replace("}_", "}&#95;").replace("\u{2327}_", "\u{2327}&#95;");
         for (escape_markdown, expected) in [
             (
                 false,
-                "uau2--_a,2=P2--P_ and _x_\n\n1) ___\n\nsource &#95; stays\n\n$x^{2}&#95;{3}$\n\n| Value |\n| --- |\n| _x_ |\n",
+                format!(
+                    "uau2--_a,2=P2--P_ and _x_\n\n1) ___\n\nsource &#95; stays\n\n{math}\n\n| Value |\n| --- |\n| _x_ |\n"
+                ),
             ),
             (
                 true,
-                "uau2--&#95;a,2=P2--P_ and &#95;x_\n\n1\\) &#95;&#95;&#95;\n\nsource &\\#95; stays\n\n$x^{2}&#95;{3}$\n\n| Value |\n| --- |\n| &#95;x_ |\n",
+                format!(
+                    "uau2--&#95;a,2=P2--P_ and &#95;x_\n\n1\\) &#95;&#95;&#95;\n\nsource &\\#95; stays\n\n{escaped_math}\n\n| Value |\n| --- |\n| &#95;x_ |\n"
+                ),
             ),
         ] {
             doc.escape_markdown = escape_markdown;
             assert_eq!(render_markdown(&doc), expected, "escape_markdown={escape_markdown}");
         }
+        // A bare `_` after a raw backslash would be read back as `\_`, so the backslash is a reference.
+        let math = "$a\\_b$";
+        let span = TextAnnotation {
+            start: 0,
+            end: math.len() as u32,
+            kind: AnnotationKind::math(false),
+        };
+        let mut builder = InternalDocumentBuilder::new("pdf");
+        builder.push_paragraph(math, vec![span], None, None);
+        let mut doc = builder.build();
+        doc.escape_markdown = false;
+        assert_eq!(render_markdown(&doc), "$a&#92;_b$\n");
     }
 
     /// Issue #3802: `escape_markdown = false` also strips the escapes of `<`, `>`, `!`,
@@ -1070,6 +1128,13 @@ mod tests {
         let rendered = render_markdown(&builder.build());
 
         assert!(rendered.contains("arXiv:2401.12345v2"), "{rendered}");
+    }
+
+    #[test]
+    fn table_row_dash_escape_is_removed_and_prose_keeps_it() {
+        let input = "- \\- item\n\n| a | \\- | \\\\-x | \\-1 |\n| --- | --- | --- | --- |\n\\- prose\n";
+        let expected = "- \\- item\n\n| a | - | \\\\-x | -1 |\n| --- | --- | --- | --- |\n\\- prose\n";
+        assert_eq!(unescape_markdown_output(input.to_string(), true), expected);
     }
 
     #[test]

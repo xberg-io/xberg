@@ -314,7 +314,7 @@ fn xref_stream_with_png_predictor_past_100_to_1_is_read_not_rebuilt() {
 
 #[test]
 fn xref_stream_with_every_png_predictor_past_100_to_1_is_read_not_rebuilt() {
-    for predictor in [10, 11, 12, 15] {
+    for predictor in [10, 11, 12, 13, 14, 15] {
         let spec = Spec {
             xref_size: 150_000,
             predictor: Some(predictor),
