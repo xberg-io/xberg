@@ -20,7 +20,7 @@ The
 
 **ENTROPY**
 
-The entropy is defined by (21) (10a) It follows that (lOb) *ds [&#95;du+dw'_ iZdu+pdv'_ dT. [Sp\* , =\\. _ *./,,,=\* &#95;- -),,=c.-&#95;--i.-&#95;a_,) *av* (22a) *dT.* _ *dr" ds=C,* --T-+ _ --ffspecific heats at constant pressure and constant volume are defined by *dT R dp* ***/bq*** "_ *[bh'_*
+The entropy is defined by (21) (10a) It follows that (lOb) *ds [&#95;du+dw'_ iZdu+pdv'_ dT. [Sp\* , =\\. _ *./,,,=\* &#95;- -),,=c.-&#95;--i.-&#95;a_,) *av* (22a) *dT.* _ *dr" ds=C,* --T-+ _ --ffspecific heats at constant pressure and constant volume are defined by *dT R dp* **_/bq_** "_ *[bh'_*
 
 =c°&#95;-- --;
 
@@ -48,7 +48,7 @@ n
 
 where *n* is the number of effective degrees of freedom of the gas molecule. Useful relations for thermally perfect gases are *P-P-= P" e('-',* )/', [peril (24)
 
-***p_***
+**_p__**
 
 *dh* _ n *.yR pr* _ *c_=&#95;T=C,&#95;=&#95;-* 1 [therm perf] (16) The second law of thermodynamics requires that *du R* [therm peril
 
@@ -72,6 +72,6 @@ It follows that
 
 equation **of** state *dh---du+p dv+v dp=dq+v dp*
 
-***P=RT*** **[therm perfl (26) p**
+**_P=RT_** **[therm perfl (26) p**
 
 i_p &#95;p Dynamic equation *dh=(c,+R)dT=c,dT* [therm perf] (19b) 1 *dp-&#95;VdV=O* (27) *h=(c,-t-R)T-t-u,=c,T+u,* [peril (20) *p*
