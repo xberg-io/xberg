@@ -116,6 +116,7 @@ tracing = "0.1"
 # feature on, so it is declared here rather than relied on by unification.
 unicode-bidi = { version = "0.3", default-features = false, features = ["hardcoded-data"] }
 unicode-normalization = "0.1"
+unicode-script = "0.5"
 uuid = { version = "1.29", features = ["v4", "js"] }
 weezl = "0.2"
 zeroize = "1"
