@@ -125,6 +125,54 @@ fn maybe_increase_code_size(code_bits: &mut u8, next_code: u16, max_code_bits: u
     }
 }
 
+/// LZW string table stored as prefix links: entry `code` is the string of entry `prefix[code]`
+/// followed by the byte `suffix[code]`, so a new entry costs four small writes, not a string copy.
+struct LzwTable {
+    prefix: Vec<u16>,
+    suffix: Vec<u8>,
+    first: Vec<u8>,
+    len: Vec<u16>,
+}
+
+impl LzwTable {
+    const CAPACITY: usize = 4096;
+
+    fn new() -> Self {
+        let mut table = Self {
+            prefix: vec![0; Self::CAPACITY],
+            suffix: vec![0; Self::CAPACITY],
+            first: vec![0; Self::CAPACITY],
+            len: vec![0; Self::CAPACITY],
+        };
+        for i in 0..=255usize {
+            table.suffix[i] = i as u8;
+            table.first[i] = i as u8;
+            table.len[i] = 1;
+        }
+        table
+    }
+
+    fn insert(&mut self, code: u16, prefix: u16, suffix: u8) {
+        let code = usize::from(code);
+        self.prefix[code] = prefix;
+        self.suffix[code] = suffix;
+        self.first[code] = self.first[usize::from(prefix)];
+        self.len[code] = self.len[usize::from(prefix)] + 1;
+    }
+
+    /// Appends the string of `code` to `output`.
+    fn append_to(&self, code: u16, output: &mut Vec<u8>) {
+        let len = usize::from(self.len[usize::from(code)]);
+        let start = output.len();
+        output.resize(start + len, 0);
+        let mut current = code;
+        for slot in output[start..].iter_mut().rev() {
+            *slot = self.suffix[usize::from(current)];
+            current = self.prefix[usize::from(current)];
+        }
+    }
+}
+
 /// Custom LZW decoder for PDF (handles edge cases).
 ///
 /// This implementation follows the PDF spec exactly, including EarlyChange behavior.
@@ -135,7 +183,7 @@ fn decode_lzw_custom(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
     const MAX_CODE_BITS: u8 = 12;
 
     let mut output = Vec::new();
-    let mut table = init_lzw_table();
+    let mut table = LzwTable::new();
     let mut code_bits = 9;
     let mut next_code = FIRST_CODE;
     let mut bit_reader = BitReader::new(input);
@@ -154,33 +202,30 @@ fn decode_lzw_custom(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
         }
 
         if code == CLEAR_CODE {
-            table = init_lzw_table();
+            table = LzwTable::new();
             code_bits = 9;
             next_code = FIRST_CODE;
             prev_code = None;
             continue;
         }
 
-        let string = if code < next_code {
-            table
-                .get(&code)
-                .ok_or_else(|| Error::Decode(format!("Invalid LZW code: {} (table size: {})", code, table.len())))?
-                .clone()
+        let first_byte = if code < next_code {
+            table.append_to(code, &mut output);
+            table.first[usize::from(code)]
         } else if code == next_code && prev_code.is_some() {
             // Special case: code == next_code
             // String is prev_string + prev_string[0] ~keep
-            let prev_string = table.get(&prev_code.unwrap()).unwrap();
-            let mut s = prev_string.clone();
-            s.push(prev_string[0]);
-            s
+            let prev = prev_code.unwrap();
+            table.append_to(prev, &mut output);
+            let first_byte = table.first[usize::from(prev)];
+            output.push(first_byte);
+            first_byte
         } else {
             return Err(Error::Decode(format!(
                 "Invalid LZW code: {} (next_code={}, code_bits={})",
                 code, next_code, code_bits
             )));
         };
-
-        output.extend_from_slice(&string);
 
         // GH#1764: a table entry can be as long as the whole 4096-code table allows, so
         // checking after every emitted code (rather than only at the end) bounds a bounded
@@ -190,10 +235,7 @@ fn decode_lzw_custom(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
         if let Some(prev) = prev_code
             && next_code < 4096
         {
-            let prev_string = table.get(&prev).unwrap();
-            let mut new_string = prev_string.clone();
-            new_string.push(string[0]);
-            table.insert(next_code, new_string);
+            table.insert(next_code, prev, first_byte);
             next_code += 1;
         }
 
@@ -201,15 +243,6 @@ fn decode_lzw_custom(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
     }
 
     Ok(output)
-}
-
-/// Initialize the LZW string table with single-byte strings.
-fn init_lzw_table() -> std::collections::HashMap<u16, Vec<u8>> {
-    let mut table = std::collections::HashMap::new();
-    for i in 0..=255u16 {
-        table.insert(i, vec![i as u8]);
-    }
-    table
 }
 
 /// Bit reader for MSB-first bit ordering.
@@ -272,6 +305,93 @@ impl<'a> BitReader<'a> {
 mod tests {
     use super::*;
     use weezl::{BitOrder, encode::Encoder as LzwEncoder};
+
+    fn reference_table() -> std::collections::HashMap<u16, Vec<u8>> {
+        (0..=255u16).map(|i| (i, vec![i as u8])).collect()
+    }
+
+    /// The prior string-per-entry decoder, kept as the oracle for the prefix-table decoder.
+    fn decode_lzw_reference(input: &[u8], max_output_bytes: usize) -> Result<Vec<u8>> {
+        let mut output = Vec::new();
+        let mut table = reference_table();
+        let mut code_bits = 9;
+        let mut next_code = 258u16;
+        let mut bit_reader = BitReader::new(input);
+        let mut prev_code: Option<u16> = None;
+        loop {
+            maybe_increase_code_size(&mut code_bits, next_code, 12);
+            let Some(code) = bit_reader.read_bits(code_bits).map(|c| c as u16) else {
+                break;
+            };
+            if code == 257 {
+                break;
+            }
+            if code == 256 {
+                table = reference_table();
+                code_bits = 9;
+                next_code = 258;
+                prev_code = None;
+                continue;
+            }
+            let string = if code < next_code {
+                table.get(&code).unwrap().clone()
+            } else if code == next_code && prev_code.is_some() {
+                let prev_string = table.get(&prev_code.unwrap()).unwrap();
+                let mut s = prev_string.clone();
+                s.push(prev_string[0]);
+                s
+            } else {
+                return Err(Error::Decode("invalid".into()));
+            };
+            output.extend_from_slice(&string);
+            check_output_cap("LZWDecode", output.len(), max_output_bytes)?;
+            if let Some(prev) = prev_code
+                && next_code < 4096
+            {
+                let mut new_string = table.get(&prev).unwrap().clone();
+                new_string.push(string[0]);
+                table.insert(next_code, new_string);
+                next_code += 1;
+            }
+            prev_code = Some(code);
+        }
+        Ok(output)
+    }
+
+    #[test]
+    fn custom_decoder_matches_the_string_table_reference() {
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut compared = 0;
+        for round in 0..40 {
+            let len = 1 + (next() % 20_000) as usize;
+            let alphabet = [2u64, 4, 16, 256][round % 4];
+            let data: Vec<u8> = (0..len).map(|_| (next() % alphabet) as u8).collect();
+            let compressed = LzwEncoder::with_tiff_size_switch(BitOrder::Msb, 8)
+                .encode(&data)
+                .unwrap();
+            let expected = decode_lzw_reference(&compressed, 0).unwrap();
+            assert_eq!(decode_lzw_custom(&compressed, 0).unwrap(), expected, "round {round}");
+            compared += 1;
+        }
+        for round in 0..200 {
+            let garbage: Vec<u8> = (0..(1 + next() % 600)).map(|_| next() as u8).collect();
+            let reference = decode_lzw_reference(&garbage, 1 << 20);
+            let custom = decode_lzw_custom(&garbage, 1 << 20);
+            match (reference, custom) {
+                (Ok(a), Ok(b)) => assert_eq!(a, b, "garbage {round}"),
+                (Err(_), Err(_)) => {}
+                (a, b) => panic!("garbage {round}: reference {:?} vs custom {:?}", a.is_ok(), b.is_ok()),
+            }
+            compared += 1;
+        }
+        assert_eq!(compared, 240);
+    }
 
     #[test]
     fn test_lzw_decode_simple() {
