@@ -1684,6 +1684,84 @@ fn is_bounded_top_level_cm(region: &[u8], tok_start: usize, i: usize) -> bool {
     before_ok && after_ok
 }
 
+/// Start of the `<< ... >>` dictionary ending at `end`, matching nested pairs, or
+/// `None` when it is not closed above `floor`.
+fn dict_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut p = end;
+    while p > floor {
+        let pair = if p >= floor + 2 {
+            &data[p - 2..p]
+        } else {
+            &data[p - 1..p]
+        };
+        match pair {
+            b">>" => {
+                depth += 1;
+                p -= 2;
+            }
+            b"<<" => {
+                depth -= 1;
+                p -= 2;
+                if depth == 0 {
+                    return Some(p);
+                }
+            }
+            _ => p -= 1,
+        }
+    }
+    None
+}
+
+/// Start of the operands of the BDC/BMC at `op_start`: the tag name and, for BDC,
+/// the properties name or `<< ... >>` dictionary. Walking back over operands
+/// rather than to the line start keeps a preceding operator whose operand list
+/// wraps onto this line (`1 0 0 1\n4 4.29 cm /P BDC`) out of the region. Falls
+/// back to the line start when the operands do not parse, and never goes below
+/// `floor`.
+fn marked_content_operands_start(data: &[u8], op_start: usize, floor: usize) -> usize {
+    let skip_ws = |mut p: usize| {
+        while p > floor && data[p - 1].is_ascii_whitespace() {
+            p -= 1;
+        }
+        p
+    };
+    let name_start = |end: usize| {
+        let mut p = end;
+        while p > floor
+            && !data[p - 1].is_ascii_whitespace()
+            && !matches!(data[p - 1], b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')')
+        {
+            p -= 1;
+        }
+        (p > floor && data[p - 1] == b'/').then(|| p - 1)
+    };
+    let is_bdc = data[op_start + 1] == b'D';
+    let operands = (|| {
+        let mut p = skip_ws(op_start);
+        if !is_bdc {
+            return name_start(p);
+        }
+        if p >= floor + 2 && &data[p - 2..p] == b">>" {
+            p = dict_start(data, p, floor)?;
+        } else {
+            p = name_start(p)?;
+        }
+        let tag_end = skip_ws(p);
+        if tag_end == p {
+            return None;
+        }
+        name_start(tag_end)
+    })();
+    operands.unwrap_or_else(|| {
+        let mut line_start = op_start;
+        while line_start > floor && data[line_start - 1] != b'\n' && data[line_start - 1] != b'\r' {
+            line_start -= 1;
+        }
+        line_start
+    })
+}
+
 /// Scan backward from `pos` to find any immediately preceding BDC/BMC operator.
 /// Returns the position of the BDC/BMC if found within 256 bytes, otherwise `pos`.
 fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
@@ -1696,14 +1774,7 @@ fn find_preceding_marked_content(data: &[u8], pos: usize) -> usize {
             let before_ok = op_start == 0 || !data[op_start - 1].is_ascii_alphanumeric();
             let after_ok = i + 1 >= data.len() || !data[i + 1].is_ascii_alphanumeric();
             if before_ok && after_ok {
-                // For BDC, scan further back to include the tag and properties dict
-                // e.g., "/Span << /MCID 0 >> BDC"
-                // Find the start of the line/command ~keep
-                let mut line_start = op_start;
-                while line_start > scan_start && data[line_start - 1] != b'\n' && data[line_start - 1] != b'\r' {
-                    line_start -= 1;
-                }
-                return line_start;
+                return marked_content_operands_start(data, op_start, scan_start);
             }
         }
     }
@@ -8087,5 +8158,52 @@ mod tests {
 
         let has_emc = ops.iter().any(|op| matches!(op, Operator::EndMarkedContent));
         assert!(has_emc, "EndMarkedContent (EMC) must be preserved in tagged PDF output");
+    }
+
+    fn text_only_ops_debug(stream: &[u8]) -> Vec<String> {
+        let mut ops = Vec::new();
+        parse_and_execute_text_only(stream, |op| {
+            ops.push(format!("{op:?}"));
+            Ok(())
+        })
+        .unwrap();
+        ops
+    }
+
+    fn large_stream_with_tail(tail: &[u8]) -> Vec<u8> {
+        let mut cs = b"0 0 m 1 1 l S\n".repeat(20_000);
+        cs.extend_from_slice(tail);
+        assert!(cs.len() > 256 * 1024, "stream must exceed 256KB prescan threshold");
+        cs
+    }
+
+    #[test]
+    fn wrapped_cm_before_bdc_parses_like_the_one_line_form() {
+        let text = b"/P << /MCID 1 >> BDC\nBT /F1 12 Tf 1 0 0 1 100 700 Tm (beta) Tj ET\nEMC\n";
+        let wrapped = large_stream_with_tail(&[b"1 0 0 1\n4 4.29 cm ".as_slice(), text].concat());
+        let oneline = large_stream_with_tail(&[b"1 0 0 1 4 4.29 cm ".as_slice(), text].concat());
+
+        let expected = text_only_ops_debug(&oneline);
+        assert!(
+            expected.iter().any(|op| op.contains("Cm") && op.contains("4.29")),
+            "one-line control must apply the translation, got: {expected:?}"
+        );
+        assert_eq!(text_only_ops_debug(&wrapped), expected);
+    }
+
+    #[test]
+    fn wrapped_properties_dict_before_bdc_parses_like_the_one_line_form() {
+        let tail = |sep: &[u8]| {
+            let mut t = b"1 0 0 1 4 4.29 cm /P << /MCID 1".to_vec();
+            t.extend_from_slice(sep);
+            t.extend_from_slice(b">> BDC\nBT /F1 12 Tf 1 0 0 1 100 700 Tm (beta) Tj ET\nEMC\n");
+            large_stream_with_tail(&t)
+        };
+        let expected = text_only_ops_debug(&tail(b" "));
+        assert!(
+            expected.iter().any(|op| op.contains("Tj")),
+            "one-line control must keep the text, got: {expected:?}"
+        );
+        assert_eq!(text_only_ops_debug(&tail(b"\n")), expected);
     }
 }
