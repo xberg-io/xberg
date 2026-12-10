@@ -409,19 +409,75 @@ impl InternalDocumentExtractor for EmailExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "email", size_bytes = content.len(), "extraction starting");
-        let fallback_codepage = config.email.as_ref().and_then(|email| email.msg_fallback_codepage);
-        let security_limits = config.security_limits.clone().unwrap_or_default();
-        let parsed = if config.max_archive_depth > 0 {
-            crate::extraction::email::extract_email_content_with_nested(
-                content,
-                mime_type,
-                fallback_codepage,
-                config.max_embedded_file_bytes,
-                &security_limits,
-            )?
-        } else {
-            crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage, &security_limits)?
+        let parsed = parse_email(content, mime_type, config)?;
+        Self::finish_extraction(parsed, mime_type, config).await
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[cfg_attr(feature = "otel", tracing::instrument(
+        skip(self, path, config),
+        fields(
+            extractor.name = self.name(),
+        )
+    ))]
+    async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let parsed = {
+            let owned_path = path.to_path_buf();
+            let owned_mime = mime_type.to_owned();
+            let owned_config = config.clone();
+            let span = tracing::Span::current();
+            tokio::task::spawn_blocking(move || {
+                let _guard = span.entered();
+                let bytes = crate::core::io::open_file_bytes(&owned_path)?;
+                parse_email(&bytes, &owned_mime, &owned_config)
+            })
+            .await
+            .map_err(|error| crate::XbergError::parsing(format!("Email extraction task failed: {error}")))??
         };
+        #[cfg(target_arch = "wasm32")]
+        let parsed = {
+            let bytes = crate::core::io::read_file_async(path).await?;
+            parse_email(&bytes, mime_type, config)?
+        };
+        Self::finish_extraction(parsed, mime_type, config).await
+    }
+
+    fn supported_mime_types(&self) -> &[&str] {
+        &["message/rfc822", "application/vnd.ms-outlook"]
+    }
+
+    fn priority(&self) -> i32 {
+        50
+    }
+}
+
+fn parse_email(
+    content: &[u8],
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<crate::extraction::email::ParsedEmailContent> {
+    let fallback_codepage = config.email.as_ref().and_then(|email| email.msg_fallback_codepage);
+    let security_limits = config.security_limits.clone().unwrap_or_default();
+    if config.max_archive_depth > 0 {
+        crate::extraction::email::extract_email_content_with_nested(
+            content,
+            mime_type,
+            fallback_codepage,
+            config.max_embedded_file_bytes,
+            &security_limits,
+        )
+    } else {
+        crate::extraction::email::extract_email_content(content, mime_type, fallback_codepage, &security_limits)
+    }
+}
+
+impl EmailExtractor {
+    async fn finish_extraction(
+        parsed: crate::extraction::email::ParsedEmailContent,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
         let mut children = Vec::new();
         let mut warnings = parsed.warnings;
 
@@ -470,26 +526,6 @@ impl InternalDocumentExtractor for EmailExtractor {
             "extraction complete"
         );
         Ok(doc)
-    }
-
-    #[cfg(feature = "tokio-runtime")]
-    #[cfg_attr(feature = "otel", tracing::instrument(
-        skip(self, path, config),
-        fields(
-            extractor.name = self.name(),
-        )
-    ))]
-    async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-        let bytes = crate::core::io::read_file_async(path).await?;
-        self.extract_content(&bytes, mime_type, config).await
-    }
-
-    fn supported_mime_types(&self) -> &[&str] {
-        &["message/rfc822", "application/vnd.ms-outlook"]
-    }
-
-    fn priority(&self) -> i32 {
-        50
     }
 }
 

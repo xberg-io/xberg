@@ -674,3 +674,32 @@ fn an_msg_shaped_html_body_over_the_element_cap_uses_the_plain_body() {
     let over = EmailExtractor::build_internal_document(&result, &limits, &[]);
     assert_eq!(paragraph_texts(&over), vec!["plain body"]);
 }
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn extract_path_matches_extract_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("digest.eml");
+    std::fs::write(&path, NESTED_MESSAGE_EML).unwrap();
+    let extractor = EmailExtractor::new();
+    let config = ExtractionConfig::default();
+
+    let from_bytes = extractor
+        .extract_content(NESTED_MESSAGE_EML, "message/rfc822", &config)
+        .await
+        .unwrap();
+    let from_path = extractor.extract_path(&path, "message/rfc822", &config).await.unwrap();
+
+    let texts = |doc: &InternalDocument| {
+        doc.elements
+            .iter()
+            .map(|e| (e.text.clone(), e.depth))
+            .collect::<Vec<_>>()
+    };
+    assert!(!from_bytes.elements.is_empty());
+    assert_eq!(texts(&from_bytes), texts(&from_path));
+    assert_eq!(
+        from_bytes.children.as_ref().map(Vec::len),
+        from_path.children.as_ref().map(Vec::len)
+    );
+}
