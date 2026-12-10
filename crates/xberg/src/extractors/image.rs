@@ -4511,9 +4511,10 @@ fn metadata_from_a_later_tiff_frame(
     config: &ExtractionConfig,
 ) -> Option<crate::extraction::image::ExtractedImageMetadata> {
     let walk = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk))?;
+    let mut scratch = crate::extraction::image_tiff::SingleFrameScratch::new(content)?;
     walk.offsets.iter().skip(1).find_map(|offset| {
-        let frame = crate::extraction::image_tiff::single_frame_tiff(content, *offset)?;
-        metadata_for_ocr_route(&frame, limits, config).ok()
+        let frame = scratch.select(*offset)?;
+        metadata_for_ocr_route(frame, limits, config).ok()
     })
 }
 
