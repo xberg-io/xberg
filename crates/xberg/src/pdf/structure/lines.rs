@@ -260,14 +260,6 @@ pub(super) fn needs_space_between(prev: &str, next: &str) -> bool {
     !(prev_ends_unspaced && next_starts_unspaced)
 }
 
-/// Whether a line break with no space drawn at it falls between two Hangul syllables. Korean
-/// wraps inside a word as well as between words, and a wrap inside a word draws no separator, so
-/// its two halves rejoin with nothing, while a wrap between words keeps the space the page draws
-/// there. The same rule as `xberg_native_pdf`'s `hangul_midword_line_wrap`. ~keep
-fn wraps_inside_a_hangul_word(prev_word: &str, next_word: &str) -> bool {
-    prev_word.chars().last().is_some_and(is_hangul_syllable) && next_word.chars().next().is_some_and(is_hangul_syllable)
-}
-
 /// A raised number at the start of a paragraph can label a note definition.
 pub(super) fn raised_numeric_prefix_has_word_gap(marker: &SegmentData, body: &SegmentData) -> bool {
     const MAX_MARKER_DIGITS: usize = 3;
@@ -291,8 +283,11 @@ pub(super) fn raised_numeric_prefix_has_word_gap(marker: &SegmentData, body: &Se
 /// boundaries (e.g. "elit" -> "eli" + "t"). Those spans are visually adjacent (or
 /// overlapping) on the same baseline, unlike spans separated by an actual space
 /// character. When the two segments sit on different lines (a wrapped-line reflow),
-/// geometry is not meaningful and a space is inserted, unless the wrap splits a Hangul
-/// word (`wraps_inside_a_hangul_word`).
+/// geometry is not meaningful and the break reads as a space. Only two characters of a script
+/// written without word spaces join across a break ([`needs_space_between`]). Korean is written
+/// with word spaces, and a break with no space drawn at it may fall between two words or inside
+/// one, which the page does not tell apart, so a break between two Hangul syllables reads as a
+/// space as well.
 pub(super) fn segments_need_space(
     prev_seg: &SegmentData,
     prev_word: &str,
@@ -329,7 +324,7 @@ pub(super) fn segments_need_space(
     let eff_height = next_seg.height.max(prev_seg.height).max(next_seg.font_size * 0.5);
     let same_line = (prev_seg.upright_baseline() - next_seg.upright_baseline()).abs() < eff_height * 0.5;
     if !same_line {
-        return !wraps_inside_a_hangul_word(prev_word, next_word);
+        return true;
     }
 
     let (prev_start, prev_end) = prev_seg.upright_advance_extent();
@@ -493,13 +488,17 @@ mod tests {
     }
 
     /// Korean is written with a space between words, unlike Chinese and Japanese: the space a line
-    /// draws between two Hangul words stays, and only a word a line break splits rejoins.
+    /// draws between two Hangul words stays.
     #[test]
     fn should_keep_the_drawn_space_between_hangul_words() {
         assert!(needs_space_between("오늘", "아침에"));
         assert!(needs_space_between("大韓民國", "헌법"));
+        assert!(needs_space_between("헌법", "大韓民國"));
         assert!(!needs_space_between("今日", "は"));
         assert!(!needs_space_between("\u{4E00}", "\u{4E01}"));
+        // The first and the last Hangul syllable, U+AC00 and U+D7A3, on both sides.
+        assert!(needs_space_between("우리가", "가을에"));
+        assert!(needs_space_between("\u{D7A3}", "\u{D7A3}"));
 
         let spaced = segment("오늘 ", 100.0, 30.0, 10.0, 700.0);
         let next = segment("아침에", 130.0, 30.0, 10.0, 700.0);
@@ -508,10 +507,63 @@ mod tests {
         let line_end = segment("우리 집고양이와 ", 100.0, 90.0, 10.0, 700.0);
         let line_start = segment("공원에서", 100.0, 40.0, 10.0, 686.0);
         assert!(segments_need_space(&line_end, "집고양이와", &line_start, "공원에서"));
+    }
 
-        let wrapped = segment("우리 집고양", 100.0, 60.0, 10.0, 700.0);
-        let remainder = segment("이와 공원에서", 100.0, 70.0, 10.0, 686.0);
-        assert!(!segments_need_space(&wrapped, "집고양", &remainder, "이와"));
+    /// A line break with no space drawn at it reads as a space next to Hangul, as next to Latin:
+    /// between two words (`시원했다` / `아이들은`), inside one (`집고양` / `이와`), which the page
+    /// does not tell apart, across a style change, and between Hangul and Latin or Hanja.
+    #[test]
+    fn should_read_a_line_break_next_to_hangul_as_a_space() {
+        let below = |text: &str, x: f32| segment(text, x, 48.0, 12.0, 683.0);
+        for (prev_word, next_word) in [
+            ("시원했다", "아이들은"),
+            ("집고양", "이와"),
+            ("시원했다", "Seoul"),
+            ("Seoul", "아이들은"),
+            ("大韓民國", "헌법"),
+            ("헌법", "大韓民國"),
+        ] {
+            let line_end = segment(prev_word, 400.0, 48.0, 12.0, 700.0);
+            assert!(
+                segments_need_space(&line_end, prev_word, &below(next_word, 72.0), next_word),
+                "{prev_word} / {next_word}"
+            );
+            // A continuation indented past the start of the line above, where the geometry
+            // alone would join the two.
+            let short_line = segment(prev_word, 72.0, 48.0, 12.0, 700.0);
+            assert!(
+                segments_need_space(&short_line, prev_word, &below(next_word, 96.0), next_word),
+                "{prev_word} / {next_word}, indented"
+            );
+        }
+
+        let mut bold = segment("시원했다", 400.0, 48.0, 12.0, 700.0);
+        bold.is_bold = true;
+        assert!(segments_need_space(
+            &bold,
+            "시원했다",
+            &below("아이들은", 72.0),
+            "아이들은"
+        ));
+    }
+
+    /// Chinese and Japanese are written without word spaces, so their text joins across a line
+    /// break with no space drawn at it.
+    #[test]
+    fn should_join_chinese_and_japanese_across_a_line_break() {
+        for (prev_word, next_word) in [
+            ("散步", "天气"),
+            ("公園", "を散歩"),
+            ("遊び", "大人"),
+            ("天気が", "よくて"),
+        ] {
+            let line_end = segment(prev_word, 400.0, 48.0, 12.0, 700.0);
+            let line_start = segment(next_word, 72.0, 48.0, 12.0, 683.0);
+            assert!(
+                !segments_need_space(&line_end, prev_word, &line_start, next_word),
+                "{prev_word} / {next_word}"
+            );
+        }
     }
 
     #[test]

@@ -5749,13 +5749,13 @@ mod tests {
 
     // Korean is written with a space between words. Both joins (`extract_text_and_annotations` for
     // a paragraph, `join_line_texts_plain` for a list item) keep the spaces a line draws between
-    // Hangul words, at a line break as inside a line, and rejoin a word a line break splits with no
-    // space drawn there.
+    // Hangul words, and a line break between two Hangul words reads as a space whether or not the
+    // page draws one there.
     #[test]
-    fn hangul_words_keep_their_spaces_and_a_wrapped_word_rejoins() {
+    fn hangul_words_keep_their_spaces_across_a_line_break() {
         for (trailing, leading, is_list_item) in [
-            ("오늘 아침에 우리 집고양", "이와 공원에서 산책을 했다.", false),
-            ("오늘 아침에 우리 집고양", "이와 공원에서 산책을 했다.", true),
+            ("오늘 아침에 우리 집고양이와", "공원에서 산책을 했다.", false),
+            ("오늘 아침에 우리 집고양이와", "공원에서 산책을 했다.", true),
             ("오늘 아침에 우리 집고양이와 ", "공원에서 산책을 했다.", false),
             ("오늘 아침에 우리 집고양이와 ", "공원에서 산책을 했다.", true),
         ] {
