@@ -308,8 +308,9 @@ pub struct LayoutDetectionConfig {
     /// Formula recognition model for layout-detected formula regions.
     ///
     /// `None` (the default) keeps the plain OCR text of the region. Setting a
-    /// model converts each formula region crop to LaTeX. Requires the
-    /// `formula-recognition` feature; without it the setting is ignored. With `vlm`, a
+    /// model converts each formula region crop to LaTeX. Without `formula-recognition`,
+    /// `latex_ocr` is ignored. Selecting `vlm` requires `formula-recognition`,
+    /// `layout-detection`, and `liter-llm`; a build missing any returns a validation error. With `vlm`, a
     /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer cut off at its
     /// token limit, or one with fewer than 60% of its letters and digits found in the region's
     /// text layer, is refused: the text layer is kept, as a paragraph. A text layer with no
@@ -390,13 +391,13 @@ impl LayoutDetectionConfig {
     ///
     /// PP-DocLayout-V3 needs the ORT-backed `layout-detection` feature; without it the
     /// layout runner is compiled out, so accepting the selection would silently skip layout.
-    /// `formula_model: vlm` needs `liter-llm` to reach a VLM.
+    /// `formula_model: vlm` requires the PDF formula recognition path and the VLM client.
     #[cfg(feature = "layout-types")]
     pub(crate) fn validate_backend(&self) -> Result<(), crate::XbergError> {
-        #[cfg(not(feature = "liter-llm"))]
+        #[cfg(not(all(feature = "formula-recognition", feature = "layout-detection", feature = "liter-llm")))]
         if self.formula_model == Some(FormulaModel::Vlm) {
             return Err(crate::XbergError::validation(
-                "layout.formula_model = vlm requires the `liter-llm` feature",
+                "layout.formula_model = vlm requires the `formula-recognition`, `layout-detection`, and `liter-llm` features",
             ));
         }
         #[cfg(not(feature = "layout-detection"))]
@@ -430,14 +431,24 @@ mod tests {
         assert_eq!("vlm".parse::<FormulaModel>(), Ok(FormulaModel::Vlm));
     }
 
-    #[cfg(all(feature = "layout-types", not(feature = "liter-llm")))]
+    #[cfg(feature = "layout-types")]
     #[test]
-    fn vlm_formula_model_needs_liter_llm() {
+    fn vlm_formula_model_requires_the_pdf_formula_features() {
         let config = LayoutDetectionConfig {
             formula_model: Some(FormulaModel::Vlm),
             ..Default::default()
         };
-        assert!(config.validate_backend().is_err());
+
+        if cfg!(all(
+            feature = "formula-recognition",
+            feature = "layout-detection",
+            feature = "liter-llm"
+        )) {
+            assert!(config.validate_backend().is_ok());
+        } else {
+            let error = config.validate_backend().unwrap_err();
+            assert!(error.to_string().contains("formula-recognition"), "{error}");
+        }
     }
 
     #[test]

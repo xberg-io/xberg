@@ -10082,8 +10082,10 @@ enum FormulaModel {
   latexOcr,
 
   /// The OCR VLM in `ocr.vlm_config`, asked about each formula crop with its task prompt
-  /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. PDF only: the image
-  /// route keeps the region's OCR text.
+  /// ([`VlmRegionConfig::formula_prompt`]). Needs the `liter-llm` feature. With no
+  /// `ocr.vlm_config` it reads nothing: formula regions keep their text layer and a warning is
+  /// logged. `disable_ocr` stops only page OCR, not these reads. PDF only: the image route
+  /// keeps the region's OCR text.
   vlm,
 }
 
@@ -12218,12 +12220,14 @@ class LayoutDetectionConfig {
   /// Formula recognition model for layout-detected formula regions.
   ///
   /// `None` (the default) keeps the plain OCR text of the region. Setting a
-  /// model converts each formula region crop to LaTeX. Requires the
-  /// `formula-recognition` feature; without it the setting is ignored. With `vlm`, a
-  /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer less than
-  /// 60% of whose letters and digits the region's text layer holds is refused: the text layer is
-  /// kept, as a paragraph. To read formulas only, set `vlm_regions.tables` to `false` and leave
-  /// `figures` off, or table crops go to the VLM too.
+  /// model converts each formula region crop to LaTeX. Without `formula-recognition`,
+  /// `latex_ocr` is ignored. Selecting `vlm` requires `formula-recognition`,
+  /// `layout-detection`, and `liter-llm`; a build missing any returns a validation error. With `vlm`, a
+  /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer cut off at its
+  /// token limit, or one with fewer than 60% of its letters and digits found in the region's
+  /// text layer, is refused: the text layer is kept, as a paragraph. A text layer with no
+  /// letters or digits is not checked. To read formulas only, set `vlm_regions.tables` to
+  /// `false` and leave `figures` off, or table crops go to the VLM too.
   final FormulaModel? formulaModel;
 
   /// How to resolve overlapping native vs layout tables.
@@ -12265,7 +12269,8 @@ class LayoutDetectionConfig {
   /// Route native-page layout regions to `ocr.vlm_config` ([`VlmRegionConfig`]) in place of
   /// `ocr.vlm_fallback`'s region selection, which then sends nothing, unclassified (`Other`)
   /// regions included. `None` keeps that selection. Either way a document's region requests go
-  /// as one batch of `ocr.vlm_config.max_concurrency` (default 1).
+  /// as one batch of `ocr.vlm_config.max_concurrency` (default 1). `disable_ocr` stops only page
+  /// OCR, not these reads.
   final VlmRegionConfig? vlmRegions;
 
   const LayoutDetectionConfig({
