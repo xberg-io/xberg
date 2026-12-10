@@ -322,6 +322,7 @@ fn test_get_glyph_width_uses_cid_widths() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -376,6 +377,7 @@ fn test_get_glyph_width_cid_default_width() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -428,6 +430,7 @@ fn test_get_glyph_width_no_cid_widths_uses_default() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -487,6 +490,7 @@ fn test_cid_widths_large_range() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 

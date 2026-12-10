@@ -41,6 +41,7 @@ fn test_standard_font_width_not_applied_with_widths_array() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -88,6 +89,7 @@ fn test_standard_font_width_not_applied_to_unknown_font() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 
@@ -141,6 +143,7 @@ fn fallback_uses_standard_14_metrics_when_widths_absent() {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
 

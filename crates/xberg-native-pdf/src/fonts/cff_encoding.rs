@@ -964,8 +964,6 @@ fn resolve_bytes_via_pdf_encoding(
     pdf_encoding: &crate::fonts::font_dict::Encoding,
     differences: &HashMap<u8, String>,
 ) -> HashMap<u8, u16> {
-    use crate::fonts::font_dict::{Encoding, FontInfo};
-
     // Glyph name → GID (lowest GID wins on duplicate names — first occurrence
     // in the Charset reflects the subsetter's primary mapping). ~keep
     let mut name_to_gid: HashMap<String, u16> = HashMap::new();
@@ -977,21 +975,6 @@ fn resolve_bytes_via_pdf_encoding(
             name_to_gid.entry(name).or_insert(gid as u16);
         }
     }
-
-    let resolve_base_byte = |byte: u8| -> Option<&'static str> {
-        match pdf_encoding {
-            Encoding::Standard(name) => match name.as_str() {
-                "MacRomanEncoding" => mac_roman_byte_to_name(byte),
-                "StandardEncoding" => standard_encoding_byte_to_name(byte),
-                // WinAnsiEncoding, MacExpertEncoding, PDFDocEncoding, and any
-                // unrecognised string fall through to WinAnsi. Mac Expert is
-                // a non-text variant; PDF Doc Encoding overlaps WinAnsi. ~keep
-                _ => FontInfo::gid_to_standard_glyph_name(byte as u16),
-            },
-            Encoding::Custom(_) => FontInfo::gid_to_standard_glyph_name(byte as u16),
-            Encoding::Identity => None, // handled by the outer guard already ~keep
-        }
-    };
 
     let mut out: HashMap<u8, u16> = HashMap::new();
     for byte_code in 0u16..256 {
@@ -1005,13 +988,35 @@ fn resolve_bytes_via_pdf_encoding(
             continue;
         }
 
-        if let Some(name) = resolve_base_byte(byte)
+        if let Some(name) = base_encoding_glyph_name(pdf_encoding, byte)
             && let Some(&gid) = name_to_gid.get(name)
         {
             out.insert(byte, gid);
         }
     }
     out
+}
+
+/// The glyph name that the base encoding of a simple font's PDF `/Encoding`
+/// gives `byte`, before any `/Differences` (ISO 32000-1 9.6.6).
+pub(crate) fn base_encoding_glyph_name(
+    pdf_encoding: &crate::fonts::font_dict::Encoding,
+    byte: u8,
+) -> Option<&'static str> {
+    use crate::fonts::font_dict::{Encoding, FontInfo};
+
+    match pdf_encoding {
+        Encoding::Standard(name) => match name.as_str() {
+            "MacRomanEncoding" => mac_roman_byte_to_name(byte),
+            "StandardEncoding" => standard_encoding_byte_to_name(byte),
+            // WinAnsiEncoding, MacExpertEncoding, PDFDocEncoding, and any
+            // unrecognised string fall through to WinAnsi. Mac Expert is
+            // a non-text variant; PDF Doc Encoding overlaps WinAnsi. ~keep
+            _ => FontInfo::gid_to_standard_glyph_name(byte as u16),
+        },
+        Encoding::Custom(_) => FontInfo::gid_to_standard_glyph_name(byte as u16),
+        Encoding::Identity => None, // no byte -> name source; callers handle it first ~keep
+    }
 }
 
 #[cfg(test)]
