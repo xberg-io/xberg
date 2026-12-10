@@ -139,6 +139,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **api:** a request that disconnects mid-extraction (`/extract`, `/process`, `/v1/convert/file`) keeps its `XBERG_MAX_CONCURRENT_REQUESTS` slot until its blocking work has stopped, and the two OpenWebUI routes now cancel that work on disconnect. An async job that hits its timeout keeps its execution slot until its extraction stops. Previously the slot freed at once, so aborted or timed-out work could run beyond the limit (#3876, #3877).
 - **markdown:** a table cell that starts with `-`, such as the `-` a spreadsheet's number format shows for zero, is written bare again; comrak 1.4 had made it `\-`.
 - **ocr:** a document or batch that is cancelled or reaches its time limit while waiting for a free Tesseract engine stops waiting at once instead of holding its blocking thread until another page releases one (#3858).
 - **pdf:** the process-wide font cache is keyed by a 128-bit BLAKE3 digest of the font's resolved content instead of a 64-bit hash, so unrelated fonts in different documents cannot collide on one key (#3855).
