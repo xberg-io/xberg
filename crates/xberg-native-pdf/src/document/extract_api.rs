@@ -962,7 +962,7 @@ impl PdfDocument {
         }
         use crate::extractors::TextExtractor;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -1807,7 +1807,7 @@ impl PdfDocument {
     ) -> Result<Vec<crate::layout::TextSpan>> {
         use crate::extractors::TextExtractor;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -1948,7 +1948,7 @@ impl PdfDocument {
     /// resources, use [`Self::get_page_inks_deep`] — that is what the
     /// separation renderer uses to allocate plates.
     pub fn get_page_inks(&self, page_index: usize) -> Result<Vec<String>> {
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -2050,7 +2050,7 @@ impl PdfDocument {
     /// [`Self::get_page_inks`]. Internal helper that does not depend on
     /// [`Self::get_page_resources`].
     fn page_resources_for_inks(&self, page_index: usize) -> Result<Object> {
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -2282,7 +2282,7 @@ impl PdfDocument {
     ) -> Result<Vec<crate::layout::TextChar>> {
         use crate::extractors::TextExtractor;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -3196,7 +3196,7 @@ impl PdfDocument {
 
         self.ensure_encryption_initialized()?;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
