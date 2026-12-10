@@ -43,7 +43,13 @@ class Spec:
     repo_archive: str = ""
     # Texts required by license terms even when no pin names them.
     always: bool = False
+    # (url, display name, sha256): upstream license files that no archive or committed path carries.
+    url_texts: tuple[tuple[str, str, str], ...] = ()
+    # File name patterns of the shared libraries the component ships beside a native library.
+    files: tuple[str, ...] = ()
 
+
+PROTOBUF_TEXTS = "https://raw.githubusercontent.com/protocolbuffers/protobuf/v31.1"
 
 SPECS = (
     Spec(
@@ -79,7 +85,73 @@ SPECS = (
         "PDF rendering engine",
         repo_texts=(("crates/xberg-pdfium-render/include/LICENSE.pdfium", "LICENSE"),),
     ),
-    Spec("onnxruntime", "MIT", "ONNX Runtime inference engine", (("LICENSE", "LICENSE"),)),
+    Spec(
+        "onnxruntime",
+        "MIT",
+        "ONNX Runtime inference engine",
+        (("LICENSE", "LICENSE"),),
+        files=("libonnxruntime*.so*",),
+    ),
+    # The Alpine packages that onnxruntime needs. The Java musl jars ship their libraries beside the ONNX
+    # Runtime, so each one has a row here. The texts come from the upstream tag of the packaged version. ~keep
+    Spec(
+        "abseil",
+        "Apache-2.0",
+        "Abseil C++ libraries, needed by the ONNX Runtime on Alpine",
+        spdx=("Apache-2.0",),
+        files=("libabsl_*.so*",),
+    ),
+    Spec(
+        "protobuf",
+        "BSD-3-Clause",
+        "Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine",
+        url_texts=(
+            (
+                f"{PROTOBUF_TEXTS}/LICENSE",
+                "LICENSE",
+                "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d",
+            ),
+            (
+                f"{PROTOBUF_TEXTS}/third_party/utf8_range/LICENSE",
+                "LICENSE-utf8_range",
+                "02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074",
+            ),
+        ),
+        files=("libprotobuf-lite.so*", "libutf8_validity.so*"),
+    ),
+    Spec(
+        "re2",
+        "BSD-3-Clause",
+        "RE2 regular expression library, needed by the ONNX Runtime on Alpine",
+        url_texts=(
+            (
+                "https://raw.githubusercontent.com/google/re2/2025-11-05/LICENSE",
+                "LICENSE",
+                "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449",
+            ),
+        ),
+        files=("libre2.so*",),
+    ),
+    Spec(
+        "icu",
+        "Unicode-3.0",
+        "ICU Unicode libraries, needed by the ONNX Runtime on Alpine",
+        url_texts=(
+            (
+                "https://raw.githubusercontent.com/unicode-org/icu/release-78.3/LICENSE",
+                "LICENSE",
+                "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af",
+            ),
+        ),
+        files=("libicu*.so*",),
+    ),
+    Spec(
+        "gcc-runtime",
+        "GPL-3.0-or-later WITH GCC-exception-3.1",
+        "GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception)",
+        spdx=("GPL-3.0-or-later", "GCC-exception-3.1"),
+        files=("libstdc++.so*", "libgcc_s.so*"),
+    ),
     Spec(
         "dejavu",
         "Bitstream-Vera",
@@ -193,6 +265,11 @@ def component_texts(
     if spec.repo_texts:
         for path, name in spec.repo_texts:
             texts.setdefault("", []).append((name, path, sources.digest(root / path)))
+    for url, name, expected in spec.url_texts:
+        content = fetch_archive(url, expected, cache).read_bytes()
+        target = root / VENDORED / spec.id / name
+        write_text(target, content)
+        texts.setdefault("", []).append((name, target.relative_to(root).as_posix(), sha256_bytes(content)))
     if spec.repo_texts and not spec.archive_texts:
         return texts
     if not pins:
@@ -273,6 +350,8 @@ def component_rows(root: Path, spec: Spec, pins: list[sources.Pin], cache: Path)
     rows.append(f"summary = {toml_value(spec.summary)}")
     if spec.always:
         rows.append("always = true")
+    if spec.files:
+        rows.extend(toml_array("files", list(spec.files)))
     for name, path, digest in fallback:
         rows.extend(
             [
