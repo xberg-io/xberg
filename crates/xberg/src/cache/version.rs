@@ -172,7 +172,8 @@
 /// Invalidate cached PDFs whose native text was kept over OCR because a wrong-mapped layer in a script OCR cannot read was counted as text OCR discarded. ~keep
 /// Invalidate cached PDFs whose text on a page over 256 KiB was placed under a `cm` cut by a line break before its `BDC` (#3697). ~keep
 /// Invalidate cached PDFs whose `Do` operand was lost on a page over 256 KiB when a NUL or a comment stood between the name and the operator (#3973). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 69;
+/// Invalidate cached OCR results that dropped a line of out-of-dictionary names Tesseract read with high confidence (#4044). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 70;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
