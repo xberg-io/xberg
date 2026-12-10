@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -81,12 +82,15 @@ TOOLING = {"dirs": ["scripts"], "root_globs": ["*.md", "*.toml"], "globs": ["ven
 NOISE = "ACCEPTED"
 
 
-def run_full(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_full(
+    *args: str, env: dict[str, str] | None = None, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-I", str(SCRIPT), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
+        cwd=cwd,
         env=dict(os.environ, **(env or {})),
         check=False,
     )
@@ -122,10 +126,12 @@ class CheckTests(unittest.TestCase):
         code, out = self.cli(self.ref, "--noise-passes", "1")
         assert code == 0, out
 
-    def cli_full(self, out: Path, *extra: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    def cli_full(
+        self, out: Path | str, *extra: str, env: dict[str, str] | None = None, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         args = ["--exe", str(self.exe), "--root", str(self.root), "--jobs", "2", "--tooling", str(self.tooling)]
         args += ["--config", str(self.config), "--ledger", str(self.ledger_path), "--out", str(out)]
-        return run_full("run", *args, *extra, env=env)
+        return run_full("run", *args, *extra, env=env, cwd=cwd)
 
     def put(self, rel: str, text: str) -> None:
         path = self.root / rel
@@ -269,6 +275,15 @@ class CheckTests(unittest.TestCase):
         assert "bad.bin\tok\t3\t" in (night1 / "manifest.tsv").read_text()
         self.ref = night1
         assert self.check() == (0, [])
+
+    def test_should_print_and_pass_a_document_that_read_timeout_and_now_reads(self) -> None:
+        timed_out = self.tmp / "timed-out"
+        code, _ = self.cli(timed_out, "--noise-passes", "1", "--timeout", "3", env={"XBERG_FAKE_SLOW": "dir/b.txt"})
+        assert code == 0
+        assert "dir/b.txt\ttimeout\t" in (timed_out / "manifest.tsv").read_text()
+        self.ref = timed_out
+        code, lines = self.check()
+        assert (code, [x for x in lines if "dir/b.txt" in x]) == (0, ["FIXED dir/b.txt baseline=timeout now=ok"])
 
     def test_should_pass_a_document_that_read_error_and_still_does_not_read(self) -> None:
         # error to timeout is no loss: the reference holds no words of the document
@@ -420,6 +435,18 @@ class CheckTests(unittest.TestCase):
         done = self.cli_full(self.tmp / "count-only", "--reference", str(self.ref), env={"XBERG_PLANT_LOSS": "a.txt"})
         assert (done.returncode, "ACCEPTED" in done.stdout, "ledger" in done.stderr) == (1, False, True)
 
+    def test_should_read_a_ledger_line_of_a_document_whose_name_starts_with_a_hash(self) -> None:
+        self.put("#hash.txt", "some words here")
+        subprocess.run(["git", "-C", str(self.root), "add", "#hash.txt"], check=True)
+        withhash = self.tmp / "withhash"
+        assert self.cli(withhash, "--noise-passes", "1")[0] == 0
+        self.ref = withhash
+        self.put("#hash.txt", "some words")
+        self.ledger("# a comment line", "", "#hash.txt\there\t1\t0\tthe last word is a footer")
+        code, out = self.cli(self.tmp / "hash-out", "--reference", str(self.ref), "--noise-passes", "1")
+        assert (code, "ACCEPTED #hash.txt here 1->0 (ledger line)" in out.splitlines()) == (0, True)
+        assert "LOST" not in out
+
     def test_should_pass_a_ledger_line_for_a_document_that_lost_nothing(self) -> None:
         self.ledger("a.txt\tpossible\t1\t0\tan old loss that is part of the reference now")
         assert self.check() == (0, [])
@@ -509,6 +536,17 @@ class CheckTests(unittest.TestCase):
         assert code == 1
         assert [x for x in lines if x.startswith("INCOMPLETE a.txt ")] != []
 
+    def test_should_fail_a_truncated_word_list_that_would_hide_a_loss(self) -> None:
+        words = self.ref / "words" / "a.txt.tsv"
+        rows = words.read_text(encoding="utf-8").splitlines()
+        kept = [row for row in rows if not row.endswith("\tpossible")]
+        assert len(kept) == len(rows) - 1
+        words.write_text("".join(f"{row}\n" for row in kept), encoding="utf-8")
+        code, lines = self.check(env={"XBERG_PLANT_LOSS": "a.txt"})
+        assert code == 1
+        assert [x for x in lines if x.startswith("INCOMPLETE a.txt ")] != []
+        assert not [x for x in lines if x.startswith("LOST")]
+
     def test_should_pass_an_empty_word_list_whose_manifest_total_is_zero(self) -> None:
         assert (self.ref / "words" / "empty.txt.tsv").read_text() == ""
         assert [r for r in (self.ref / "manifest.tsv").read_text().splitlines() if r.startswith("empty.txt\tok\t0\t")]
@@ -523,6 +561,20 @@ class CheckTests(unittest.TestCase):
             assert (done.returncode, "same folder" in done.stderr, "Traceback" in done.stderr) == (1, True, False)
             assert (self.ref / "words" / "a.txt.tsv").read_text() == before
 
+    def test_should_refuse_an_output_folder_that_reaches_the_reference_by_a_link_or_a_relative_path(self) -> None:
+        before = (self.ref / "words" / "a.txt.tsv").read_text()
+        link = self.tmp / "link-to-reference"
+        link.symlink_to(self.ref, target_is_directory=True)
+        plant = {"XBERG_PLANT_LOSS": "a.txt"}
+        for out, reference, cwd in [
+            (self.ref, link, None),
+            (link, self.ref, None),
+            ("reference", "td/../reference", self.tmp),
+        ]:
+            done = self.cli_full(out, "--reference", str(reference), "--noise-passes", "1", env=plant, cwd=cwd)
+            assert (done.returncode, "same folder" in done.stderr, "Traceback" in done.stderr) == (1, True, False)
+            assert (self.ref / "words" / "a.txt.tsv").read_text() == before
+
     def test_should_stop_a_check_that_requires_a_reference_when_none_exists(self) -> None:
         out = self.tmp / "required"
         done = self.cli_full(out, "--reference", str(self.tmp / "none"), "--require-reference")
@@ -531,16 +583,28 @@ class CheckTests(unittest.TestCase):
         done = self.cli_full(out, "--reference", str(self.ref), "--require-reference", "--noise-passes", "1")
         assert done.returncode == 0
 
-    def test_should_pass_the_require_reference_flag_in_the_local_check_task_only(self) -> None:
-        tasks = (SCRIPT.parents[2] / "mise-tasks" / "corpus.toml").read_text(encoding="utf-8").split('\n["')
+    def test_should_pass_the_require_reference_flag_in_the_command_of_the_local_check_task_only(self) -> None:
+        tasks = tomllib.loads((SCRIPT.parents[2] / "mise-tasks" / "corpus.toml").read_text(encoding="utf-8"))
         flagged = {
-            block.split('"]', 1)[0]: "--require-reference" in block for block in tasks if "corpus:baseline" in block
+            name: "--require-reference" in " ".join([task["run"]] if isinstance(task["run"], str) else task["run"])
+            for name, task in tasks.items()
+            if name.startswith("corpus:baseline")
         }
         assert flagged == {"corpus:baseline:write": False, "corpus:baseline:check": True, "corpus:baseline:test": False}
 
 
 class TessdataTests(unittest.TestCase):
+    def test_should_fail_when_the_checksum_through_shasum_does_not_match(self) -> None:
+        done, calls = self.stage(1)
+        assert (done.returncode != 0, calls.read_text().count("-a 256 --check")) == (True, 1), done.stderr
+        assert done.stdout == ""
+
     def test_should_check_the_checksum_with_shasum_when_sha256sum_is_missing(self) -> None:
+        done, calls = self.stage(0)
+        assert (done.returncode, calls.read_text().count("-a 256 --check")) == (0, 2), done.stderr
+
+    def stage(self, shasum_exit: int) -> tuple[subprocess.CompletedProcess[str], Path]:
+        """Run the helper with a fake curl and a fake `shasum` that drains its input and exits `shasum_exit`."""
         tmp = Path(tempfile.mkdtemp(prefix="corpus-tessdata-test-"))
         self.addCleanup(shutil.rmtree, tmp)
         fakes = tmp / "bin"
@@ -548,7 +612,9 @@ class TessdataTests(unittest.TestCase):
         (fakes / "curl").write_text(
             '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --output ] && echo data > "$2"; shift; done\n'
         )
-        (fakes / "shasum").write_text(f'#!/bin/sh\necho "$@" >> {tmp / "calls"}\nwhile read -r _; do :; done\n')
+        (fakes / "shasum").write_text(
+            f'#!/bin/sh\necho "$@" >> {tmp / "calls"}\nwhile read -r _; do :; done\nexit {shasum_exit}\n'
+        )
         (fakes / "mkdir").symlink_to(shutil.which("mkdir") or "/bin/mkdir")
         for fake in ("curl", "shasum"):
             (fakes / fake).chmod(0o700)
@@ -561,7 +627,7 @@ class TessdataTests(unittest.TestCase):
             env={"PATH": str(fakes), "BASH_ENV": ""},
             check=False,
         )
-        assert (done.returncode, (tmp / "calls").read_text().count("-a 256 --check")) == (0, 2), done.stderr
+        return done, tmp / "calls"
 
 
 class MergeTests(unittest.TestCase):

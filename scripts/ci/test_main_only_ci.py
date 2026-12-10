@@ -135,6 +135,8 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
         if "permissions" in job:
             violations.append(f"{name}: a job must not widen the permissions")
         for step in job["steps"]:
+            if "--require-reference" in step.get("run", ""):
+                violations.append(f"{name}: the nightly run must not require a reference, the first run has none")
             publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
             keeps_to_nightly = SCHEDULED_ONLY in (job.get("if", "") + step.get("if", ""))
             if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_nightly:
@@ -170,12 +172,17 @@ class MainOnlyCiTests(unittest.TestCase):
             step = next(s for s in workflow["jobs"]["check"]["steps"] if "if" in s)
             del step["if"]
 
+        def require_a_reference(workflow: dict) -> None:
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+            step["run"] += " --require-reference"
+
         for change in [
             add_push_trigger,
             grant_write,
             grant_write_to_a_job,
             publish_from_a_manual_run,
             upload_the_parts_from_a_manual_run,
+            require_a_reference,
         ]:
             with self.subTest(change=change.__name__):
                 assert corpus_baseline_violations(mutated(change))
