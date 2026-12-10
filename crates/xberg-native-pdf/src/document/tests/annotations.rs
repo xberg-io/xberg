@@ -161,3 +161,37 @@ fn test_oc_name_ocg_utf16le_bom() {
     let dict = ocg_dict(utf16_string("ÁREA-Ø", false));
     assert_eq!(doc.read_oc_name(dict.as_dict().unwrap(), 8).as_deref(), Some("ÁREA-Ø"));
 }
+
+#[test]
+fn warm_annotation_walks_borrow_the_cached_page_and_annotation_dictionaries() {
+    let pdf = super::common::pdf_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>",
+        "<< /Type /Page /Parent 2 0 R /Annots 4 0 R >>",
+        "[5 0 R 6 0 R]",
+        "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /Contents (Stamped note) >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /V (Typed value) /Rect [10 60 150 90] >>",
+    ]);
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+
+    let walk = |doc: &PdfDocument| {
+        let mut text = String::new();
+        doc.append_non_widget_annotation_text(0, &mut text);
+        (
+            text,
+            doc.annotation_content_spans(0).len(),
+            doc.extract_widget_spans(0).len(),
+        )
+    };
+    let cold = walk(&doc);
+    assert_eq!(cold.0.trim(), "Stamped note");
+    assert_eq!((cold.1, cold.2), (1, 1));
+
+    let copies_before = doc.cached_object_clone_count();
+    assert_eq!(walk(&doc), cold);
+    assert_eq!(
+        doc.cached_object_clone_count(),
+        copies_before,
+        "warm annotation walks must not deep-copy the cached annotation array or dictionaries"
+    );
+}
