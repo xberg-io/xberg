@@ -530,7 +530,12 @@ async fn structured_input_over_max_content_size_is_rejected_before_parsing() {
     };
     let oversized = br#"[{"name":"a"},{"name":"b"},{"name":"c"}]"#;
 
-    for mime in ["application/json", "application/jsonl", "application/yaml", "application/toml"] {
+    for mime in [
+        "application/json",
+        "application/jsonl",
+        "application/yaml",
+        "application/toml",
+    ] {
         let error = StructuredExtractor::new()
             .extract_content(oversized, mime, &config)
             .await

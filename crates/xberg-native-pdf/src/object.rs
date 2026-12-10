@@ -288,8 +288,12 @@ impl Object {
         } else {
             ParserOptions::default()
         };
-        let decoded =
-            crate::decoders::decode_stream_with_options(&decrypted_data, &filters, decode_params.as_ref(), Some(&options))?;
+        let decoded = crate::decoders::decode_stream_with_options(
+            &decrypted_data,
+            &filters,
+            decode_params.as_ref(),
+            Some(&options),
+        )?;
         if typed {
             budget.charge(decrypted_data.len(), decoded.len());
         }
