@@ -228,3 +228,125 @@ fn glyph_at_the_pen_on_another_line_is_not_joined() {
     read.sort_unstable();
     assert_eq!(read, ["A", "B"], "{spans:?}");
 }
+
+/// The angle of the labels below: a label turned this far drops 2 points over each glyph, more than
+/// the width a page line allows, so the page fold alone never joins its glyphs. ~keep
+const LABEL_DEGREES: f32 = 20.0;
+
+/// The label `x   + 6x`, one show per glyph with drawn spaces, from (300, 300).
+fn spaced_label() -> String {
+    glyph_run("x   + 6x", 300.0, 300.0, |_| LABEL_DEGREES, (usize::MAX, 0.0))
+}
+
+/// One show of `glyph`, drawn after the label and turned `degrees`, at `along` the label's
+/// baseline and `across` it, in the label's frame.
+fn beside_label(glyph: char, degrees: f32, along: f32, across: f32) -> String {
+    let (sin, cos) = LABEL_DEGREES.to_radians().sin_cos();
+    let x = 300.0 + along * cos - across * sin;
+    let y = 300.0 + along * sin + across * cos;
+    let (turn_sin, turn_cos) = degrees.to_radians().sin_cos();
+    let matrix = format!("{turn_cos:.4} {turn_sin:.4} {:.4} {turn_cos:.4}", -turn_sin);
+    format!("/F1 7 Tf\n{matrix} {x:.2} {y:.2} Tm ({glyph}) Tj\n/F1 {SIZE} Tf\n")
+}
+
+/// Whether one span holds the label's first and last signs: the label folded into one run.
+fn label_is_folded(spans: &[TextSpan]) -> bool {
+    spans
+        .iter()
+        .any(|span| span.text.contains('x') && span.text.contains('+'))
+}
+
+#[test]
+fn spaced_label_alone_folds_into_one_span() {
+    let spans = extract(&spaced_label());
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn upright_span_starting_inside_a_turned_label_leaves_it_unfolded() {
+    // The subscript starts inside a drawn space of the label. A folded label would put it after
+    // the whole label, so the label stays unfolded and the page reads it as it did before runs. ~keep
+    let stream = spaced_label() + &beside_label('1', 0.0, 6.3, -2.5);
+    let spans = extract(&stream);
+    assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn upright_span_starting_inside_a_turned_glyph_leaves_the_label_unfolded() {
+    let stream = spaced_label() + &beside_label('1', 0.0, 0.5, -2.5);
+    let spans = extract(&stream);
+    assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn upright_span_beyond_the_end_of_a_turned_label_leaves_it_folded() {
+    let stream = spaced_label() + &beside_label('1', 0.0, 60.0, -2.5);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn upright_span_on_another_line_leaves_a_turned_label_folded() {
+    let stream = spaced_label() + &beside_label('1', 0.0, 6.3, -40.0);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn span_turned_with_the_label_starting_inside_it_leaves_it_unfolded() {
+    // A subscript below the baseline would land after the whole folded label at any angle. ~keep
+    let stream = spaced_label() + &beside_label('1', LABEL_DEGREES, 6.3, -2.5);
+    let spans = extract(&stream);
+    assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn span_turned_with_the_label_beyond_its_end_leaves_it_folded() {
+    let stream = spaced_label() + &beside_label('1', LABEL_DEGREES, 60.0, -2.5);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn span_before_the_start_of_a_turned_label_leaves_it_folded() {
+    let stream = spaced_label() + &beside_label('1', 0.0, -20.0, -2.5);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn space_drawn_inside_a_turned_label_leaves_it_folded() {
+    // A space holds no glyph to order, so it never keeps a label from folding. ~keep
+    let stream = spaced_label() + &beside_label(' ', 0.0, 6.3, -2.5);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn upright_span_above_the_baseline_inside_a_turned_label_leaves_it_unfolded() {
+    let stream = spaced_label() + &beside_label('1', 0.0, 6.3, 3.5);
+    let spans = extract(&stream);
+    assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn script_turned_with_the_label_above_its_baseline_inside_it_leaves_it_folded() {
+    // A raised script at the label's angle reads after the label as its own word. ~keep
+    let stream = spaced_label() + &beside_label('1', LABEL_DEGREES, 6.3, 3.5);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn script_a_hair_off_the_label_angle_above_its_baseline_leaves_it_folded() {
+    let stream = spaced_label() + &beside_label('1', LABEL_DEGREES + 0.5, 6.3, 3.5);
+    let spans = extract(&stream);
+    assert!(label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn script_turned_two_degrees_off_the_label_above_its_baseline_leaves_it_unfolded() {
+    let stream = spaced_label() + &beside_label('1', LABEL_DEGREES + 2.0, 6.3, 3.5);
+    let spans = extract(&stream);
+    assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
+}

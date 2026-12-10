@@ -14,6 +14,15 @@ pub(super) const SAME_LINE_TOLERANCE_PT: f32 = 1.0;
 /// of the matrix that drew it, which is far less than any word gap. ~keep
 pub(super) const PEN_TOLERANCE_EM: f32 = 0.01;
 
+/// How far across a turned piece, in its font size, another span can start and still sit on
+/// the piece's line. A subscript hangs about a quarter of an em below the baseline and a
+/// superscript rises about half an em above it; a span farther off is another line. ~keep
+const INSIDE_LINE_EM: f32 = 1.5;
+
+/// How far, in degrees, a span can turn away from a piece of a run and still be drawn at the
+/// piece's angle. Two glyphs set on one baseline differ by the rounding of their matrices only. ~keep
+const SAME_TURN_DEGREES: f32 = 1.0;
+
 /// The marks of a span the fold reads by page position, taken before a run moves the span. ~keep
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct FoldMarks {
@@ -60,7 +69,8 @@ impl RunAnchor {
 /// placements, such as an axis title and a tick label, never join, whatever their gap. The frame
 /// of each span is its own, so a baseline that bends from glyph to glyph stays one run. A chain of
 /// two or more spans that holds a turned span is a run; upright chains stay in the page fold.
-/// Spans in vertical writing mode never join. ~keep
+/// Spans in vertical writing mode never join. A run that a span at another angle, or a span below
+/// its baseline, starts inside is no run: the page fold reads it. ~keep
 pub(super) fn turned_runs(spans: &[TextSpan], marks: &[FoldMarks]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..spans.len()).collect();
     order.sort_by_key(|&index| spans[index].sequence);
@@ -76,7 +86,53 @@ pub(super) fn turned_runs(spans: &[TextSpan], marks: &[FoldMarks]) -> Vec<Vec<us
         chain.push(index);
     }
     push_turned_run(&mut runs, chain, spans);
+    let mut in_run = vec![false; spans.len()];
+    for &index in runs.iter().flatten() {
+        in_run[index] = true;
+    }
+    let loose: Vec<usize> = (0..spans.len())
+        .filter(|&index| !in_run[index] && draws_ink(&spans[index]))
+        .collect();
+    runs.retain(|run| !loose.iter().any(|&index| breaks_run(run, &spans[index], spans)));
     runs
+}
+
+/// A span in horizontal writing mode that draws something. ~keep
+fn draws_ink(span: &TextSpan) -> bool {
+    span.wmode == 0 && !span.text.trim().is_empty()
+}
+
+/// Whether the span `other`, which is in no run, keeps `run` from folding. The fold sets a joined
+/// span at the start of its run, so a span that starts inside a piece would land after the whole
+/// run. That breaks the line for a span at another angle, such as an upright index drawn over a
+/// turned label, and for a span below the piece's baseline, such as a subscript. A script above
+/// the baseline at the run's angle reads after the run as its own word, so the run still folds.
+/// A span in a run of its own is another line, so it never counts. The run that does not fold
+/// reaches the page as it does without runs. ~keep
+fn breaks_run(run: &[usize], other: &TextSpan, spans: &[TextSpan]) -> bool {
+    let Some(piece) = run
+        .iter()
+        .map(|&index| &spans[index])
+        .find(|piece| starts_inside(piece, other))
+    else {
+        return false;
+    };
+    let (_, across) = RunAnchor::of(piece, 0.0).offset_to(other);
+    turn_between(piece.rotation_degrees, other.rotation_degrees) > SAME_TURN_DEGREES || across < 0.0
+}
+
+/// Whether `other` starts inside `piece`, on the piece's line. ~keep
+fn starts_inside(piece: &TextSpan, other: &TextSpan) -> bool {
+    let (along, across) = RunAnchor::of(piece, 0.0).offset_to(other);
+    along >= -PEN_TOLERANCE_EM * piece.font_size
+        && along < piece.bbox.width
+        && across.abs() < INSIDE_LINE_EM * piece.font_size
+}
+
+/// The smaller of the two angles between two rotations, in degrees. ~keep
+fn turn_between(first: f32, second: f32) -> f32 {
+    let turn = (first - second).rem_euclid(360.0);
+    turn.min(360.0 - turn)
 }
 
 /// Keeps `chain` as a run without the blank spans at its ends: a space shown at the pen after a
