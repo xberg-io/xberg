@@ -32,6 +32,10 @@ pub struct Table {
 
     /// Bounding box of the table region (used to exclude table spans from normal rendering)
     pub bbox: Option<Rect>,
+
+    /// Whether a closed box formed a cell of this table: a ruled box whose dividers rise from its
+    /// lower rule and stop inside it. ~keep
+    pub closed_box: bool,
 }
 
 /// A single row in a table.
@@ -84,6 +88,7 @@ impl Table {
             has_header: false,
             col_count: 0,
             bbox: None,
+            closed_box: false,
         }
     }
 

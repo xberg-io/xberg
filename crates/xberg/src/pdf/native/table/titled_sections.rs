@@ -64,6 +64,7 @@ pub(super) fn split_ruled_sections(table: NativeTable) -> Vec<NativeTable> {
             rows,
             col_count: table.col_count,
             bbox: section_bounds(&table, *start, end),
+            closed_box: table.closed_box,
         });
     }
     sections
@@ -615,6 +616,7 @@ mod tests {
             has_header: false,
             col_count: 4,
             bbox: None,
+            closed_box: false,
         }
     }
 
