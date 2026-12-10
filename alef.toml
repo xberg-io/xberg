@@ -2730,6 +2730,7 @@ features = [
   "paddle-ocr",
   "paddle-ocr-types",
   "layout-detection",
+  "formula-recognition",
   "layout-types",
   "embedding-presets",
   "reranker-presets",
