@@ -237,9 +237,9 @@ fn compute_paragraph_gap_ys_lets_run_lines_end_up_to_fifteen_percent_past_the_co
 #[test]
 fn compute_paragraph_gap_ys_takes_the_run_left_edge_from_the_line_below_its_last_advance() {
     let mut segments = loose_page();
-    for index in 3..=5 {
-        segments[index].x = 102.0;
-        segments[index].width -= 30.0;
+    for segment in &mut segments[3..=5] {
+        segment.x = 102.0;
+        segment.width -= 30.0;
     }
 
     let gaps = compute_paragraph_gap_ys(&segments);
