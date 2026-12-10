@@ -1402,7 +1402,10 @@ fn prescan_text_regions(data: &[u8]) -> Option<PrescanResult> {
 
                 let is_match = match data[pos] {
                     b'B' => is_bounded_two_byte_operator(data, pos, b'T'),
-                    b'D' => is_bounded_two_byte_operator(data, pos, b'o'),
+                    b'D' => {
+                        is_bounded_two_byte_operator(data, pos, b'o')
+                            && !matches!(lex_do_context(data, pos), DoContext::InComment | DoContext::InName)
+                    }
                     _ => false,
                 };
                 if is_match {
@@ -1480,7 +1483,11 @@ fn prescan_text_regions(data: &[u8]) -> Option<PrescanResult> {
 /// substring inside another token. Pure code motion out of
 /// prescan_text_regions. ~keep
 fn is_boundary(b: u8) -> bool {
-    b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
+    b.is_ascii_whitespace()
+        || matches!(
+            b,
+            b'\0' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+        )
 }
 
 /// Checks whether `data[pos..pos+2]` is a boundary-delimited two-byte
@@ -1594,8 +1601,86 @@ fn build_ctm_regions(data: &[u8], text_positions: &[usize]) -> Option<PrescanRes
 /// executed and its text is lost (xberg-io/xberg#3384). Returns `pos` when no
 /// name precedes the operator.
 fn do_operand_start(data: &[u8], pos: usize) -> usize {
+    match lex_do_context(data, pos) {
+        DoContext::Operator(Some(start)) => start,
+        DoContext::Operator(None) | DoContext::InComment | DoContext::InName => pos,
+        DoContext::Unknown => backward_do_operand_start(data, pos),
+    }
+}
+
+/// What the `Do` candidate at a position is, per a forward lex of the lines before it.
+enum DoContext {
+    /// An operator; holds the start of the `/Name` operand directly before it.
+    Operator(Option<usize>),
+    /// The two bytes sit inside a `%` comment, so they are not an operator.
+    InComment,
+    /// The two bytes are the tail of a name token such as `/Do`.
+    InName,
+    /// No line boundary within the window, so the lex has no safe starting point.
+    Unknown,
+}
+
+/// Bytes before a `Do` that the forward lex reads.
+const DO_LEX_WINDOW: usize = 1024;
+
+/// Lexes forward from a line start shortly before `pos` with the lexer's own
+/// white space (NUL included) and comment rules, which a backward walk cannot
+/// apply: a `%` is only a comment start when read from its line's start.
+fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
+    let floor = pos.saturating_sub(DO_LEX_WINDOW);
+    let mut i = floor;
+    if floor > 0 {
+        match data[floor..pos].iter().position(|&b| b == b'\n' || b == b'\r') {
+            Some(rel) => i = floor + rel + 1,
+            None => return DoContext::Unknown,
+        }
+    }
+    let mut name: Option<usize> = None;
+    while i < pos {
+        match data[i] {
+            b if is_whitespace(b) => i += 1,
+            b'%' => {
+                i = skip_comment_raw(data, i);
+                if i >= pos {
+                    return DoContext::InComment;
+                }
+            }
+            b'/' => {
+                let start = i;
+                i = skip_name_raw(data, i);
+                if i > pos {
+                    return DoContext::InName;
+                }
+                name = Some(start);
+            }
+            b'(' => {
+                name = None;
+                i = skip_literal_string_raw(data, i).unwrap_or(i + 1);
+            }
+            b'[' => {
+                name = None;
+                i = skip_array_raw(data, i).unwrap_or(i + 1);
+            }
+            b'<' | b'>' | b']' | b')' | b'{' | b'}' => {
+                name = None;
+                i += 1;
+            }
+            _ => {
+                name = None;
+                while i < pos && !is_whitespace_or_delimiter(data[i]) {
+                    i += 1;
+                }
+            }
+        }
+    }
+    DoContext::Operator(name)
+}
+
+/// Backward walk used when `lex_do_context` has no line start to begin from. It
+/// cannot see a comment between the name and the operator.
+fn backward_do_operand_start(data: &[u8], pos: usize) -> usize {
     let mut end = pos;
-    while end > 0 && data[end - 1].is_ascii_whitespace() {
+    while end > 0 && is_whitespace(data[end - 1]) {
         end -= 1;
     }
     let mut start = end;
@@ -8222,6 +8307,18 @@ mod tests {
         assert_eq!(text_only_ops_debug(&tail(b"\n")), expected);
     }
 
+    fn do_names(stream: &[u8]) -> Vec<String> {
+        let mut names = Vec::new();
+        parse_and_execute_text_only(stream, |op| {
+            if let Operator::Do { name } = op {
+                names.push(name);
+            }
+            Ok(())
+        })
+        .unwrap();
+        names
+    }
+
     fn shown_strings(stream: &[u8]) -> Vec<Vec<u8>> {
         let mut shown = Vec::new();
         parse_and_execute_text_only(stream, |op| {
@@ -8251,6 +8348,36 @@ mod tests {
         }
         assert!(pad.len() > 256 * 1024);
         pad
+    }
+
+    #[test]
+    fn do_name_survives_nul_and_comment_separators_in_a_large_stream() {
+        let pad = path_padding();
+        let seps: [(&str, &str); 7] = [
+            ("space", " "),
+            ("NUL", "\0"),
+            ("two NUL", "\0\0"),
+            ("form feed", "\x0c"),
+            ("comment LF", " % c\n"),
+            ("comment CR", " % c\r"),
+            ("comment holding Do", " % /X Do\n"),
+        ];
+        for (label, sep) in seps {
+            let tail = format!("q 1 0 0 1 4 4 cm /Fm0{sep}Do Q\n");
+            let small = do_names(tail.as_bytes());
+            let mut large_stream = pad.clone();
+            large_stream.extend_from_slice(tail.as_bytes());
+            let large = do_names(&large_stream);
+            assert_eq!(small, ["Fm0"], "small stream, separator {label}");
+            assert_eq!(large, ["Fm0"], "large stream, separator {label}");
+        }
+    }
+
+    #[test]
+    fn do_name_before_a_comment_naming_another_xobject_is_the_real_operand() {
+        let mut stream = path_padding();
+        stream.extend_from_slice(b"q /Real % /Decoy\nDo Q\n");
+        assert_eq!(do_names(&stream), ["Real"]);
     }
 
     #[test]
