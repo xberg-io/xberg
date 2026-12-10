@@ -66,6 +66,48 @@ const MAX_SEQ_LEN: usize = 512;
 /// Reject the decode after this many consecutive identical tokens.
 const REPETITION_CUTOFF: usize = 8;
 
+/// Why a formula crop produced no answer.
+#[derive(Debug)]
+pub(crate) enum FormulaError {
+    /// The extraction was cancelled or hit its time limit while the crop was waiting or decoding.
+    Cancelled,
+    /// Model download, load or inference failed; callers degrade to the plain OCR text.
+    Failed(String),
+}
+
+impl std::fmt::Display for FormulaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("formula recognition cancelled"),
+            Self::Failed(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl From<String> for FormulaError {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+/// A recognizer run that failed, or that a stop request ended between decode steps.
+#[derive(Debug)]
+pub(crate) enum RecognizeError {
+    Stopped,
+    Layout(LayoutError),
+}
+
+impl From<LayoutError> for RecognizeError {
+    fn from(error: LayoutError) -> Self {
+        Self::Layout(error)
+    }
+}
+
+/// Whether the extraction owning `token` was cancelled or ran out of time.
+fn stop_requested(token: Option<&crate::cancellation::CancellationToken>) -> bool {
+    token.is_some_and(|token| token.is_cancelled() || token.time_limit_reached())
+}
+
 /// Grayscale normalization from the upstream preprocessing, applied after
 /// min-max contrast normalization.
 const NORM_MEAN: f32 = 0.7931;
@@ -294,14 +336,24 @@ fn models_for_load() -> Result<FormulaModelPaths, String> {
 /// The recognizer is borrowed out of the process-wide pool for the decode, so
 /// the pool lock never spans inference. Callers on an async runtime must still
 /// wrap this in `spawn_blocking`.
-pub(crate) fn recognize_crop(crop: &RgbImage, accel: Option<&AccelerationConfig>) -> Result<Option<String>, String> {
+///
+/// `stop` is checked before the crop and before every decode step; a cancelled or timed-out
+/// extraction fails with [`FormulaError::Cancelled`] instead of decoding up to `MAX_SEQ_LEN` steps.
+pub(crate) fn recognize_crop(
+    crop: &RgbImage,
+    accel: Option<&AccelerationConfig>,
+    stop: Option<&crate::cancellation::CancellationToken>,
+) -> Result<Option<String>, FormulaError> {
+    if stop_requested(stop) {
+        return Err(FormulaError::Cancelled);
+    }
     #[cfg(test)]
     if let Some(stub) = *STUB_ACCELERATED_RECOGNIZER
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         && let Some(answer) = stub(crop, accel)
     {
-        return answer;
+        return answer.map_err(FormulaError::Failed);
     }
     #[cfg(test)]
     if let Some(stub) = *STUB_RECOGNIZER
@@ -310,31 +362,39 @@ pub(crate) fn recognize_crop(crop: &RgbImage, accel: Option<&AccelerationConfig>
     {
         return Ok(stub(crop));
     }
-    recognize_crop_pooled(crop, accel)
+    recognize_crop_pooled(crop, accel, stop)
 }
 
 /// [`recognize_crop`] without the test stubs: the cooldown check, then the pooled recognizer.
-fn recognize_crop_pooled(crop: &RgbImage, accel: Option<&AccelerationConfig>) -> Result<Option<String>, String> {
-    recognize_crop_pooled_with(crop, accel, FormulaRecognizer::recognize)
+fn recognize_crop_pooled(
+    crop: &RgbImage,
+    accel: Option<&AccelerationConfig>,
+    stop: Option<&crate::cancellation::CancellationToken>,
+) -> Result<Option<String>, FormulaError> {
+    recognize_crop_pooled_with(crop, accel, |recognizer, crop| {
+        recognizer.recognize(crop, &|| stop_requested(stop))
+    })
 }
 
 fn recognize_crop_pooled_with(
     crop: &RgbImage,
     accel: Option<&AccelerationConfig>,
-    recognize: impl FnOnce(&mut FormulaRecognizer, &RgbImage) -> Result<Option<String>, LayoutError>,
-) -> Result<Option<String>, String> {
+    recognize: impl FnOnce(&mut FormulaRecognizer, &RgbImage) -> Result<Option<String>, RecognizeError>,
+) -> Result<Option<String>, FormulaError> {
     if let Some(reason) = cooldown_reason(accel) {
-        return Err(reason.to_owned());
+        return Err(FormulaError::Failed(reason.to_owned()));
     }
 
     let mut lease = acquire_recognizer(accel)?;
-    recognize(lease.recognizer(), crop)
-        .inspect_err(|error| {
-            if provider_inference_failure(error) && uses_automatic_provider(accel) {
+    recognize(lease.recognizer(), crop).map_err(|error| match error {
+        RecognizeError::Stopped => FormulaError::Cancelled,
+        RecognizeError::Layout(error) => {
+            if provider_inference_failure(&error) && uses_automatic_provider(accel) {
                 record_init_failure(FailureScope::AutoInference(accel.cloned()));
             }
-        })
-        .map_err(|error| format!("formula recognition failed: {error}"))
+            FormulaError::Failed(format!("formula recognition failed: {error}"))
+        }
+    })
 }
 
 fn uses_automatic_provider(accel: Option<&AccelerationConfig>) -> bool {
@@ -429,8 +489,9 @@ fn record_init_failure(scope: FailureScope) {
 pub(crate) async fn recognize_crop_blocking(
     crop: RgbImage,
     accel: Option<AccelerationConfig>,
-) -> Result<Option<String>, String> {
-    in_formula_slot(move || recognize_crop(&crop, accel.as_ref())).await?
+    stop: Option<crate::cancellation::CancellationToken>,
+) -> Result<Option<String>, FormulaError> {
+    in_formula_slot(move || recognize_crop(&crop, accel.as_ref(), stop.as_ref())).await?
 }
 
 /// [`recognize_crop_blocking`] that recovers a failure under the automatic provider on CPU.
@@ -442,16 +503,18 @@ pub(crate) async fn recognize_crop_blocking(
 pub(crate) async fn recognize_crop_recovering_blocking(
     crop: RgbImage,
     accel: Option<AccelerationConfig>,
-) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), String> {
-    in_formula_slot(move || recognize_crop_with_cpu_retry(&crop, accel.as_ref())).await?
+    stop: Option<crate::cancellation::CancellationToken>,
+) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), FormulaError> {
+    in_formula_slot(move || recognize_crop_with_cpu_retry(&crop, accel.as_ref(), stop.as_ref())).await?
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 fn recognize_crop_with_cpu_retry(
     crop: &RgbImage,
     accel: Option<&AccelerationConfig>,
-) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), String> {
-    recognize_with_cpu_retry(accel, |attempt| recognize_crop(crop, attempt))
+    stop: Option<&crate::cancellation::CancellationToken>,
+) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), FormulaError> {
+    recognize_with_cpu_retry(accel, |attempt| recognize_crop(crop, attempt, stop))
 }
 
 /// Run `recognize` with `accel` and, under the automatic provider only, once more on CPU. The
@@ -459,27 +522,35 @@ fn recognize_crop_with_cpu_retry(
 #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
 fn recognize_with_cpu_retry(
     accel: Option<&AccelerationConfig>,
-    recognize: impl FnMut(Option<&AccelerationConfig>) -> Result<Option<String>, String>,
-) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), String> {
+    recognize: impl FnMut(Option<&AccelerationConfig>) -> Result<Option<String>, FormulaError>,
+) -> Result<(Option<String>, Option<crate::types::ProcessingWarning>), FormulaError> {
     use crate::ort_discovery::{CpuRetryFailure, cpu_recovery_warning, execution_provider_override};
 
-    crate::ort_discovery::run_with_auto_cpu_retry(accel, execution_provider_override().is_some(), |_| true, recognize)
-        .map(|(latex, recovered)| {
-            let warning =
-                recovered.map(|error| cpu_recovery_warning("formula_recognition", "formula recognition", &error));
-            (latex, warning)
-        })
-        .map_err(|failure| match failure {
-            CpuRetryFailure::Initial(error) => error,
-            CpuRetryFailure::Retried { initial, cpu } => {
-                format!("{initial}; CPU retry failed: {cpu}")
-            }
-        })
+    crate::ort_discovery::run_with_auto_cpu_retry(
+        accel,
+        execution_provider_override().is_some(),
+        |error| !matches!(error, FormulaError::Cancelled),
+        recognize,
+    )
+    .map(|(latex, recovered)| {
+        let warning = recovered.map(|error| cpu_recovery_warning("formula_recognition", "formula recognition", &error));
+        (latex, warning)
+    })
+    .map_err(|failure| match failure {
+        CpuRetryFailure::Initial(error) => error,
+        CpuRetryFailure::Retried {
+            cpu: FormulaError::Cancelled,
+            ..
+        } => FormulaError::Cancelled,
+        CpuRetryFailure::Retried { initial, cpu } => {
+            FormulaError::Failed(format!("{initial}; CPU retry failed: {cpu}"))
+        }
+    })
 }
 
 /// Run `work` on the shared formula worker, off the async executor.
 #[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
-async fn in_formula_slot<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+async fn in_formula_slot<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, FormulaError> {
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     {
         use std::sync::{Arc, LazyLock};
@@ -487,7 +558,9 @@ async fn in_formula_slot<T: Send + 'static>(work: impl FnOnce() -> T + Send + 's
         // One permit matches the single recognizer slot in RECOGNIZERS. ~keep
         static SLOT: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(1)));
 
-        run_with_formula_slot(Arc::clone(&SLOT), work).await
+        run_with_formula_slot(Arc::clone(&SLOT), work)
+            .await
+            .map_err(FormulaError::Failed)
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
@@ -543,7 +616,7 @@ mod pool;
 /// download-load-recognize pipeline through this.
 #[cfg_attr(alef, alef(skip))]
 pub fn recognize_for_test(crop: &RgbImage) -> Result<Option<String>, String> {
-    recognize_crop(crop, None)
+    recognize_crop(crop, None, None).map_err(|error| error.to_string())
 }
 
 /// A loaded recognizer: three ONNX sessions plus the BPE tokenizer.
@@ -582,13 +655,20 @@ impl FormulaRecognizer {
     ///
     /// Returns `Ok(None)` when the crop carries no ink or the model produces
     /// no complete formula.
-    pub(crate) fn recognize(&mut self, crop: &RgbImage) -> Result<Option<String>, LayoutError> {
+    ///
+    /// `should_stop` is asked before every decode step; once it returns `true` the run fails with
+    /// [`RecognizeError::Stopped`].
+    pub(crate) fn recognize(
+        &mut self,
+        crop: &RgbImage,
+        should_stop: &dyn Fn() -> bool,
+    ) -> Result<Option<String>, RecognizeError> {
         let Some(gray) = preprocess_gray(crop) else {
             return Ok(None);
         };
         let sized = self.resize_to_model_width(&gray)?;
         let context = self.encode(&sized)?;
-        let ids = self.greedy_decode(&context)?;
+        let ids = self.greedy_decode(&context, should_stop)?;
         if ids.is_empty() {
             return Ok(None);
         }
@@ -643,8 +723,12 @@ impl FormulaRecognizer {
 
     /// Greedy decode without KV cache: each step feeds the full prefix. The
     /// encoder context is passed as a zero-copy view each step.
-    fn greedy_decode(&mut self, context: &ndarray::Array3<f32>) -> Result<Vec<i64>, LayoutError> {
-        decode_tokens(|window| {
+    fn greedy_decode(
+        &mut self,
+        context: &ndarray::Array3<f32>,
+        should_stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<i64>, RecognizeError> {
+        decode_tokens(should_stop, |window| {
             let len = window.len();
             let x = Array2::from_shape_vec((1, len), window.to_vec())
                 .map_err(|e| LayoutError::InvalidOutput(format!("decoder input build failed: {e}")))?;
@@ -663,11 +747,17 @@ impl FormulaRecognizer {
     }
 }
 
-fn decode_tokens(mut next_token: impl FnMut(&[i64]) -> Result<i64, LayoutError>) -> Result<Vec<i64>, LayoutError> {
+fn decode_tokens(
+    should_stop: &dyn Fn() -> bool,
+    mut next_token: impl FnMut(&[i64]) -> Result<i64, LayoutError>,
+) -> Result<Vec<i64>, RecognizeError> {
     let mut out = vec![BOS_TOKEN];
     let mut repeats = 1;
 
     for _ in 0..MAX_SEQ_LEN {
+        if should_stop() {
+            return Err(RecognizeError::Stopped);
+        }
         let window = &out[out.len().saturating_sub(MAX_SEQ_LEN)..];
         let next = next_token(window)?;
         if next == EOS_TOKEN {
@@ -920,7 +1010,7 @@ mod tests {
     #[test]
     fn formula_decode_rejects_prefix_at_token_limit() {
         let mut calls = 0;
-        let tokens = decode_tokens(|_| {
+        let tokens = decode_tokens(&|| false, |_| {
             calls += 1;
             Ok(FIRST_CONTENT_TOKEN + (calls % 2) as i64)
         })
@@ -935,7 +1025,7 @@ mod tests {
     #[test]
     fn formula_decode_rejects_prefix_before_runaway_repetition() {
         let mut calls = 0;
-        let tokens = decode_tokens(|_| {
+        let tokens = decode_tokens(&|| false, |_| {
             calls += 1;
             Ok(FIRST_CONTENT_TOKEN + i64::from(calls > 1))
         })
@@ -948,10 +1038,46 @@ mod tests {
     }
 
     #[test]
+    fn formula_decode_stops_between_steps_once_asked() {
+        let mut calls = 0;
+        let stop_after_three = std::cell::Cell::new(false);
+        let result = decode_tokens(&|| stop_after_three.get(), |_| {
+            calls += 1;
+            stop_after_three.set(calls == 3);
+            Ok(FIRST_CONTENT_TOKEN + (calls % 2) as i64)
+        });
+        assert!(matches!(result, Err(RecognizeError::Stopped)));
+        assert_eq!(calls, 3, "no decode step runs after the stop request");
+    }
+
+    #[test]
+    fn a_cancelled_token_fails_the_crop_before_any_recognizer_work() {
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        let crop = RgbImage::from_pixel(32, 32, image::Rgb([255; 3]));
+        assert!(matches!(
+            recognize_crop(&crop, None, Some(&token)),
+            Err(FormulaError::Cancelled)
+        ));
+    }
+
+    #[cfg(any(feature = "ocr", feature = "ocr-wasm"))]
+    #[test]
+    fn a_cancelled_crop_is_not_retried_on_cpu() {
+        let mut attempts = 0;
+        let outcome = recognize_with_cpu_retry(None, |_| {
+            attempts += 1;
+            Err(FormulaError::Cancelled)
+        });
+        assert!(matches!(outcome, Err(FormulaError::Cancelled)));
+        assert_eq!(attempts, 1, "a stopped extraction must not start a second decode");
+    }
+
+    #[test]
     fn formula_decode_keeps_completed_equation() {
         let expected = [FIRST_CONTENT_TOKEN, FIRST_CONTENT_TOKEN + 1];
         let mut next = expected.into_iter().chain([EOS_TOKEN]);
-        let tokens = decode_tokens(|_| Ok(next.next().expect("decode must stop at EOS"))).unwrap();
+        let tokens = decode_tokens(&|| false, |_| Ok(next.next().expect("decode must stop at EOS"))).unwrap();
         assert_eq!(tokens, expected);
     }
 
@@ -1172,7 +1298,8 @@ mod cooldown_tests {
 
         // Three regions, each with the automatic provider and its CPU retry.
         for region in 1..=3 {
-            let outcome = super::recognize_with_cpu_retry(None, |attempt| recognize_crop_pooled(&crop(), attempt));
+            let outcome =
+                super::recognize_with_cpu_retry(None, |attempt| recognize_crop_pooled(&crop(), attempt, None));
             assert!(outcome.is_err(), "region {region} cannot recognize without the models");
         }
         assert_eq!(
@@ -1185,7 +1312,7 @@ mod cooldown_tests {
         for (at, _) in INIT_FAILURES.lock().unwrap().iter_mut() {
             *at = std::time::Instant::now() - super::INIT_RETRY_COOLDOWN - std::time::Duration::from_secs(1);
         }
-        assert!(recognize_crop_pooled(&crop(), None).is_err());
+        assert!(recognize_crop_pooled(&crop(), None, None).is_err());
         assert_eq!(DOWNLOADS.load(Ordering::SeqCst), 2, "the cooldown ends");
     }
 
@@ -1209,11 +1336,15 @@ mod cooldown_tests {
         let coreml = accel(ExecutionProviderType::CoreMl);
         let cpu = accel(ExecutionProviderType::Cpu);
 
-        let first = recognize_crop_pooled(&crop(), coreml.as_ref()).expect_err("the load fails");
+        let first = recognize_crop_pooled(&crop(), coreml.as_ref(), None)
+            .expect_err("the load fails")
+            .to_string();
         assert!(first.contains("formula model load failed"), "{first}");
         assert_eq!(LOADS.load(Ordering::SeqCst), 1);
 
-        let again = recognize_crop_pooled(&crop(), coreml.as_ref()).expect_err("Core ML waits");
+        let again = recognize_crop_pooled(&crop(), coreml.as_ref(), None)
+            .expect_err("Core ML waits")
+            .to_string();
         assert!(again.contains("failed recently"), "{again}");
         assert_eq!(
             LOADS.load(Ordering::SeqCst),
@@ -1221,7 +1352,9 @@ mod cooldown_tests {
             "Core ML does not load again inside the window"
         );
 
-        let retry = recognize_crop_pooled(&crop(), cpu.as_ref()).expect_err("the stub models do not load");
+        let retry = recognize_crop_pooled(&crop(), cpu.as_ref(), None)
+            .expect_err("the stub models do not load")
+            .to_string();
         assert!(retry.contains("formula model load failed"), "{retry}");
         assert_eq!(
             LOADS.load(Ordering::SeqCst),
@@ -1302,13 +1435,13 @@ mod cooldown_tests {
         let mut attempts = 0;
         let outcome = super::recognize_with_cpu_retry(None, |_| {
             attempts += 1;
-            Err("session failed".to_string())
+            Err(super::FormulaError::Failed("session failed".to_string()))
         });
         #[allow(unsafe_code)]
         unsafe {
             std::env::remove_var("XBERG_ORT_EP");
         }
-        assert_eq!(outcome.expect_err("both fail"), "session failed");
+        assert_eq!(outcome.expect_err("both fail").to_string(), "session failed");
         assert_eq!(attempts, 1, "an override is an explicit provider: no CPU retry");
     }
 }

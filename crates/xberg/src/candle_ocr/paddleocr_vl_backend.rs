@@ -255,7 +255,7 @@ impl PaddleOcrVlBackend {
                 source: Some(Box::new(error)),
             },
         };
-        let (content, image_bytes) = tokio::task::spawn_blocking(move || {
+        let (content, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, true).map_err(decode_error)?;
             let model_path = match options.model_path {
                 Some(p) => p,
@@ -275,14 +275,11 @@ impl PaddleOcrVlBackend {
             let mut engine_guard = engine.lock();
             let img = decode.decode().map_err(decode_error)?.into_rgb8();
             let output = engine_guard
-                .process_rgb_image_with_task(img, options.task)
-                .map_err(|e| crate::XbergError::Ocr {
-                    message: format!("PaddleOCR-VL inference failed: {e}"),
-                    source: Some(Box::new(e)),
-                })?;
+                .process_rgb_image_with_task(img, options.task, &super::ocr_stop_requested)
+                .map_err(|e| super::engine_error("PaddleOCR-VL inference failed", e))?;
 
             Ok::<_, crate::XbergError>((output.content, image_bytes))
-        })
+        }))
         .await
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("PaddleOCR-VL task execution failed: {e}"),
