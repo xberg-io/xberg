@@ -106,6 +106,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** the page annotation walks (widget spans, annotation content spans, non-widget annotation text) share the cached page, `/Annots` array and annotation dictionaries instead of deep-copying them per annotation (#3896)
+- **pdf:** the fallback LZW decoder keeps its string table as prefix links instead of a string per entry, and the corrupt-Flate header-correction retry no longer copies the stream (#3889)
+- **pdf:** the text-show operators move their strings and `TJ` elements out of the parsed operands instead of cloning them, and Type0 glyphs are classified (ink, letter count) from the memoised mapping without allocating a `String` per glyph (#3888)
 - **pdf:** the native layout projection of a page is planned on the page's own worker after the table filter runs once, instead of serially on a clone of its segments, and the native tables are moved into table emission rather than copied; paragraph text is joined without an intermediate vector. Extraction output is unchanged.
 - **image:** the OCR bytes of a standalone image are moved into the shared buffer instead of copied, and an image that cannot be normalised no longer copies the original first (#3863)
 - **cli:** on macOS a mapped large block that is reallocated within the pages it already owns is returned as is, and a shrink unmaps the tail instead of copying into a new mapping (#3873)
