@@ -144,6 +144,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **ocr:** formula recognition on the image layout route uses the same provider as layout detection: `XBERG_ORT_EP`, then `layout.acceleration`, then the top-level `acceleration`, then `auto`; a global `acceleration` with no `layout.acceleration` no longer leaves it on `auto` (#3725).
 - **pdf:** an embedded Type 1 font with `MacRomanEncoding` draws `quotesingle` and `grave` for codes 39 and 96 instead of StandardEncoding's `quoteright` and `quoteleft`; WinAnsi and PDFDoc already did, and a test now pins all four named encodings (#4038).
 - **api:** a request that disconnects mid-extraction (`/extract`, `/process`, `/v1/convert/file`) keeps its `XBERG_MAX_CONCURRENT_REQUESTS` slot until its blocking work has stopped, and the two OpenWebUI routes now cancel that work on disconnect. An async job that hits its timeout keeps its execution slot until its extraction stops. Previously the slot freed at once, so aborted or timed-out work could run beyond the limit (#3876, #3877).
 - **markdown:** a table cell that starts with `-`, such as the `-` a spreadsheet's number format shows for zero, is written bare again; comrak 1.4 had made it `\-`.
