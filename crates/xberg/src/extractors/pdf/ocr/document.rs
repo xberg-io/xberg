@@ -5451,7 +5451,7 @@ mod tests {
         let read_little = "OAKLEAF MARLOW";
         assert!(destructive_ocr_information_loss(&native, read_little, &thresholds, false).is_some());
 
-        let read_most = native.replace(' ', "").repeat(1);
+        let read_most = native.replace(' ', "");
         assert!(destructive_ocr_information_loss(&native, &read_most, &thresholds, false).is_none());
     }
 
