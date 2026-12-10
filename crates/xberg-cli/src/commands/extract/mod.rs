@@ -77,6 +77,15 @@ pub enum ExtractInputSource {
     Stdin,
 }
 
+/// Streams the pretty-printed envelope plus a trailing newline without building the whole string.
+fn write_json_envelope<W: Write, T: serde::Serialize>(out: W, envelope: &T) -> Result<()> {
+    let mut out = std::io::BufWriter::new(out);
+    serde_json::to_writer_pretty(&mut out, envelope).context("Failed to serialize extraction result to JSON")?;
+    writeln!(out).context("Failed to write extraction result to stdout")?;
+    out.flush().context("Failed to write extraction result to stdout")?;
+    Ok(())
+}
+
 /// Where a single-document extraction writes its extracted images and its output document.
 #[derive(Debug, Clone, Default)]
 pub struct ExtractDestinations {
@@ -149,10 +158,7 @@ pub fn extract_command(
                 peak_memory_bytes,
                 stage_timings,
             };
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&envelope).context("Failed to serialize extraction result to JSON")?
-            );
+            write_json_envelope(std::io::stdout().lock(), &envelope)?;
         }
         WireFormat::Toon => {
             write_result_images(&result, output_dir.as_deref())?;
@@ -315,6 +321,15 @@ mod ocr_diagnostic_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_envelope_stream_matches_the_buffered_string() {
+        let envelope = serde_json::json!({"content": "a\nb", "nested": {"n": [1, 2, 3]}, "empty": []});
+        let mut streamed = Vec::new();
+        write_json_envelope(&mut streamed, &envelope).unwrap();
+        let buffered = format!("{}\n", serde_json::to_string_pretty(&envelope).unwrap());
+        assert_eq!(String::from_utf8(streamed).unwrap(), buffered);
+    }
 
     #[test]
     fn uri_to_local_path_strips_file_scheme() {

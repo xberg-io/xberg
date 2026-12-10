@@ -976,3 +976,14 @@ fn replacing_cmap_on_font_clone_detaches_cached_unicode() {
     assert_eq!(original.char_to_unicode(3).as_deref(), Some("B"));
     assert_eq!(original.get_byte_to_char_table()[3], 'B');
 }
+
+#[test]
+fn font_identity_hash_carries_128_bits_of_digest() {
+    let doc = PdfDocument::from_bytes(build_minimal_pdf(b"")).unwrap();
+    let font = Object::Dictionary(std::collections::HashMap::from([
+        ("BaseFont".to_string(), Object::Name("Probe".to_string())),
+        ("Subtype".to_string(), Object::Name("Type1".to_string())),
+    ]));
+    let hash = doc.font_identity_hash_with_descendants(&font);
+    assert!(hash >> 64 != 0, "the key must use more than the low 64 bits");
+}

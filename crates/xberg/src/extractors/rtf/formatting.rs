@@ -65,6 +65,18 @@ fn join_kept_lines(s: &str, kept_lines: &[LineInfo<'_>]) -> (String, Vec<(usize,
     (joined, mapping)
 }
 
+/// Append `(old, new)` unless it continues the previous entry's shift, so a run of unchanged
+/// text costs one entry. [`apply_mapping`] interpolates between entries, which makes the
+/// omitted ones redundant.
+fn push_entry(mapping: &mut Vec<(usize, usize)>, old: usize, new: usize) {
+    if let Some(&(last_old, last_new)) = mapping.last()
+        && old.wrapping_sub(new) == last_old.wrapping_sub(last_new)
+    {
+        return;
+    }
+    mapping.push((old, new));
+}
+
 /// Collapse consecutive spaces/tabs into a single space, producing an offset mapping.
 fn collapse_inline_whitespace(joined: &str) -> (String, Vec<(usize, usize)>) {
     let mut result = String::with_capacity(joined.len());
@@ -74,98 +86,103 @@ fn collapse_inline_whitespace(joined: &str) -> (String, Vec<(usize, usize)>) {
     let mut result_byte = 0usize;
     for ch in joined.chars() {
         if ch == '\n' {
-            mapping2.push((joined_byte, result_byte));
+            push_entry(&mut mapping2, joined_byte, result_byte);
             result.push('\n');
             joined_byte += 1;
             result_byte += 1;
             last_was_space = false;
         } else if ch == ' ' || ch == '\t' {
             if !last_was_space {
-                mapping2.push((joined_byte, result_byte));
+                push_entry(&mut mapping2, joined_byte, result_byte);
                 result.push(' ');
                 result_byte += 1;
                 last_was_space = true;
             }
             joined_byte += ch.len_utf8();
         } else {
-            mapping2.push((joined_byte, result_byte));
+            push_entry(&mut mapping2, joined_byte, result_byte);
             result.push(ch);
             joined_byte += ch.len_utf8();
             result_byte += ch.len_utf8();
             last_was_space = false;
         }
     }
-    mapping2.push((joined_byte, result_byte));
+    push_entry(&mut mapping2, joined_byte, result_byte);
     (result, mapping2)
 }
 
 /// Drop a single space immediately before punctuation (or after `|`), producing an offset
-/// mapping from `trimmed_owned`.
-fn strip_space_before_punctuation(trimmed_owned: &str) -> (String, Vec<(usize, usize)>) {
-    let chars_vec: Vec<char> = trimmed_owned.chars().collect();
-    let mut cleaned = String::with_capacity(trimmed_owned.len());
+/// mapping from `trimmed`.
+fn strip_space_before_punctuation(trimmed: &str) -> (String, Vec<(usize, usize)>) {
+    let mut cleaned = String::with_capacity(trimmed.len());
     let mut mapping3: Vec<(usize, usize)> = Vec::new();
     let mut trimmed_byte = 0usize;
     let mut cleaned_byte = 0usize;
-    let mut ci = 0;
-    while ci < chars_vec.len() {
-        let skip = if chars_vec[ci] == ' '
-            && ci + 1 < chars_vec.len()
-            && matches!(chars_vec[ci + 1], '.' | ',' | ';' | ':' | '!' | '?' | '|')
-            && (ci == 0 || chars_vec[ci - 1] != ' ')
-        {
-            true
-        } else {
-            chars_vec[ci] == ' ' && ci > 0 && chars_vec[ci - 1] == '|'
-        };
+    let mut previous: Option<char> = None;
+    let mut chars = trimmed.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let skip = ch == ' '
+            && ((chars
+                .peek()
+                .is_some_and(|next| matches!(next, '.' | ',' | ';' | ':' | '!' | '?' | '|'))
+                && previous != Some(' '))
+                || previous == Some('|'));
+        previous = Some(ch);
+        trimmed_byte += ch.len_utf8();
         if skip {
-            trimmed_byte += chars_vec[ci].len_utf8();
-            ci += 1;
             continue;
         }
-        mapping3.push((trimmed_byte, cleaned_byte));
-        cleaned.push(chars_vec[ci]);
-        trimmed_byte += chars_vec[ci].len_utf8();
-        cleaned_byte += chars_vec[ci].len_utf8();
-        ci += 1;
+        push_entry(&mut mapping3, trimmed_byte - ch.len_utf8(), cleaned_byte);
+        cleaned.push(ch);
+        cleaned_byte += ch.len_utf8();
     }
-    mapping3.push((trimmed_byte, cleaned_byte));
+    push_entry(&mut mapping3, trimmed_byte, cleaned_byte);
     (cleaned, mapping3)
 }
 
-/// Compose the three stage mappings into a single `s`-to-`cleaned` offset mapping.
+/// Compose the three stage mappings into a single `s`-to-`cleaned` offset mapping, rewriting
+/// the dense first-stage mapping in place and keeping only the entries where the shift changes.
 fn compose_final_mapping(
-    mapping: &[(usize, usize)],
+    mut mapping: Vec<(usize, usize)>,
     mapping2: &[(usize, usize)],
     mapping3: &[(usize, usize)],
     trim_start: usize,
 ) -> Vec<(usize, usize)> {
-    let mut final_mapping: Vec<(usize, usize)> = Vec::new();
-    for &(s_off, joined_off) in mapping {
+    let mut kept = 0usize;
+    for index in 0..mapping.len() {
+        let (s_off, joined_off) = mapping[index];
         let result_off = apply_mapping(mapping2, joined_off);
-        if result_off < trim_start {
-            final_mapping.push((s_off, 0));
-            continue;
+        let cleaned_off = match result_off.checked_sub(trim_start) {
+            Some(trimmed_off) => apply_mapping(mapping3, trimmed_off),
+            None => 0,
+        };
+        let continues_shift = kept > 0 && {
+            let (last_old, last_new) = mapping[kept - 1];
+            s_off.wrapping_sub(cleaned_off) == last_old.wrapping_sub(last_new)
+        };
+        if !continues_shift {
+            mapping[kept] = (s_off, cleaned_off);
+            kept += 1;
         }
-        let trimmed_off = result_off - trim_start;
-        let cleaned_off = apply_mapping(mapping3, trimmed_off);
-        final_mapping.push((s_off, cleaned_off));
     }
-    final_mapping
+    mapping.truncate(kept);
+    mapping.shrink_to_fit();
+    mapping
 }
 
 pub(crate) fn normalize_whitespace_with_mapping(s: &str) -> (String, Vec<(usize, usize)>) {
     let kept_lines = collect_kept_lines(s);
     let (joined, mapping) = join_kept_lines(s, &kept_lines);
+    drop(kept_lines);
     let (result, mapping2) = collapse_inline_whitespace(&joined);
+    drop(joined);
 
     let trimmed_result = result.trim();
     let trim_start = result.len() - result.trim_start().len();
-    let trimmed_owned = trimmed_result.to_string();
 
-    let (cleaned, mapping3) = strip_space_before_punctuation(&trimmed_owned);
+    let (cleaned, mapping3) = strip_space_before_punctuation(trimmed_result);
 
-    let final_mapping = compose_final_mapping(&mapping, &mapping2, &mapping3, trim_start);
+    let final_mapping = compose_final_mapping(mapping, &mapping2, &mapping3, trim_start);
 
     (cleaned, final_mapping)
 }
@@ -269,3 +286,7 @@ pub fn normalize_whitespace(s: &str) -> String {
     }
     cleaned
 }
+
+#[cfg(test)]
+#[path = "formatting_tests.rs"]
+mod tests;

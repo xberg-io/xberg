@@ -352,6 +352,37 @@ fn trim_paragraph_start<'a>(node: &'a AstNode<'a>) {
     }
 }
 
+fn trim_inline_ends<'a>(root: &'a AstNode<'a>) {
+    for node in root.descendants().collect::<Vec<_>>() {
+        trim_inline_end(node);
+    }
+}
+
+/// comrak 1.4 writes whitespace at the end of an inline run as `&#32;` so it survives a round trip,
+/// where 1.3 dropped it. Trailing blanks carry no content here, so they are trimmed first.
+fn trim_inline_end<'a>(node: &'a AstNode<'a>) {
+    if !matches!(
+        node.data.borrow().value,
+        NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
+    ) {
+        return;
+    }
+    while let Some(child) = node.last_child() {
+        let empty = match &mut child.data.borrow_mut().value {
+            NodeValue::Text(text) => {
+                let kept = text.trim_end_matches([' ', '\t', '\r', '\n']).len();
+                text.to_mut().truncate(kept);
+                text.is_empty()
+            }
+            _ => false,
+        };
+        if !empty {
+            return;
+        }
+        child.detach();
+    }
+}
+
 /// comrak writes a tight item's blocks one newline apart, which a reader reads back only if each
 /// item is one paragraph, optionally followed by a list that can interrupt it: CommonMark 5.2 lets
 /// a list interrupt a paragraph only if its first item is not empty and, when ordered, starts at 1.
@@ -1540,12 +1571,16 @@ enum ContainerKind {
 /// body content.  Footnotes are appended after body elements.  Non-body
 /// elements (headers, footers) are excluded.
 pub(crate) fn build_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
-    build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown)
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Markdown);
+    trim_inline_ends(root);
+    root
 }
 
 /// Build HTML tables without the header rows required by GFM syntax.
 pub(crate) fn build_html_comrak_ast<'a>(doc: &InternalDocument, arena: &'a comrak::Arena<'a>) -> &'a AstNode<'a> {
-    build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html)
+    let root = build_comrak_ast_with_table_mode(doc, arena, TableRenderMode::Html);
+    trim_inline_ends(root);
+    root
 }
 
 fn build_comrak_ast_with_table_mode<'a>(

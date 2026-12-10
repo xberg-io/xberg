@@ -789,6 +789,17 @@ impl InternalDocumentExtractor for StructuredExtractor {
         // A UTF-8 byte order mark is not part of the data. `serde_json` and the YAML parser reject
         // it, so a document saved with one fell back to plain text. ~keep
         let content = content.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(content);
+        let max_content_size = config.security_limits.as_ref().map_or_else(
+            || SecurityLimits::default().max_content_size,
+            |limits| limits.max_content_size,
+        );
+        if content.len() > max_content_size {
+            return Err(SecurityError::ContentTooLarge {
+                size: content.len(),
+                max: max_content_size,
+            }
+            .into());
+        }
         let is_geojson = matches!(mime_type, GEOJSON_MIME_TYPE | "application/vnd.geo+json");
         let summarize_geojson = is_geojson
             && !config
@@ -803,9 +814,9 @@ impl InternalDocumentExtractor for StructuredExtractor {
             | "text/json"
             | "application/csl+json"
             | GEOJSON_MIME_TYPE
-            | "application/vnd.geo+json" => crate::extraction::structured::parse_json(content, None)?,
+            | "application/vnd.geo+json" => crate::extraction::structured::parse_json_rendering(content, None, false)?,
             "application/x-ndjson" | "application/jsonl" | "application/x-jsonlines" => {
-                crate::extraction::structured::parse_jsonl(content, None)?
+                crate::extraction::structured::parse_jsonl_rendering(content, None, false)?
             }
             "application/yaml" | "application/x-yaml" | "text/yaml" | "text/x-yaml" => {
                 crate::extraction::structured::parse_yaml(content)?

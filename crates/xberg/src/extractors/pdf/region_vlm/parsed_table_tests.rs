@@ -56,7 +56,7 @@ fn should_keep_what_follows_a_table_answer_with_an_unterminated_fence() {
 
     assert_eq!(
         markdown,
-        "above\n\n\\`\\`\\`\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nafter\n\n## Next\n"
+        "above\n\n\\`\\`\\`\n| A | B |\n\\| --- | --- |\n| 1 | 2 |\n\nafter\n\n## Next\n"
     );
 }
 
@@ -584,7 +584,7 @@ fn should_keep_an_over_limit_answer_for_a_region_without_native_content_as_text(
     assert!(document.tables.is_empty());
     assert_eq!(
         crate::rendering::render_markdown(&document),
-        "above\n\n| Name | Qty |\n| --- | --- |\n| Bolts | 12 |\n"
+        "above\n\n| Name | Qty |\n\\| --- | --- |\n| Bolts | 12 |\n"
     );
     assert_eq!(document.processing_warnings.len(), 1);
     assert!(

@@ -163,7 +163,12 @@
 /// Invalidate cached PDFs whose WinAnsi acute or dieresis kerned over its letter stayed a separate character (#3976). ~keep
 /// Invalidate cached PDFs whose table cell line opening with a composed accent was repeated as body text (#3979). ~keep
 /// Invalidate cached PDFs whose `layout.strategy: auto` pages were selected by the old geometry pre-screen. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 60;
+/// Invalidate cached Markdown whose emphasis, list items and trailing whitespace changed with comrak 1.4. ~keep
+/// Invalidate cached PDFs whose untyped pagination text split the reading order of a table page and whose thousands-grouped column numbers were split into tokens (#3784). ~keep
+/// Invalidate cached OCR results and PDFs whose scanned table text was written twice, in the page after the first of a batch and in Markdown and HTML (#4012). ~keep
+/// Invalidate cached PDFs whose native text was replaced by OCR although the page failed the native-text check only on one-letter words (#4015). ~keep
+/// Invalidate cached Markdown whose table cell opening with `-` was written `\-` since comrak 1.4. ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 65;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -367,6 +372,8 @@ mod tests {
         (44, "b54680106b4902c0de2a5fcb5e61e71277c586a818e8aca53ec761f8002e5494"),
         (48, "6e84b52004cd29017c887ab32a0c53abf18f061bceb5d9dbc1300da4c9c074f6"),
         (59, "61323eb80272c0a89aedc475b07a8e87d3172b4b235f1152a10fc97275a1f463"),
+        (61, "1ba1673b7d7b53d7c6f623bc41ff0ac024e91b075ba6bc2b1e7595502e417f06"),
+        (62, "928fdb28f0b2840cb71f5f97a3c8fb1a6a84b72b2de391bfd749e3f03456332a"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

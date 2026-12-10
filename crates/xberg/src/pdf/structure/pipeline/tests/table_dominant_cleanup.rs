@@ -409,6 +409,18 @@ fn outline_recovery_is_page_scoped_and_uses_root_h2() {
 }
 
 #[test]
+fn outline_recovery_without_entries_leaves_every_paragraph_unchanged() {
+    let mut heading = outline_para("Introduction");
+    heading.heading_level = Some(2);
+    let mut pages = vec![vec![heading, outline_para("Methods")], vec![outline_para("Results")]];
+    let before = format!("{pages:?}");
+
+    recover_headings_from_outline(&mut pages, &[]);
+
+    assert_eq!(format!("{pages:?}"), before);
+}
+
+#[test]
 fn outline_recovery_calibrates_from_two_consistent_anchors() {
     let mut first = outline_para("First anchor");
     first.heading_level = Some(1);

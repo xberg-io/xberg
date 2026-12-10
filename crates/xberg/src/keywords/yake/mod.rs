@@ -427,9 +427,7 @@ pub(crate) fn extract_keywords_yake(text: &str, config: &KeywordConfig) -> Resul
         keywords.retain(|k| k.score >= config.min_score);
     }
 
-    for keyword in &mut keywords {
-        keyword.locate_in(text);
-    }
+    super::types::locate_all(&mut keywords, text);
 
     keywords.sort_by(|a, b| b.score.total_cmp(&a.score));
 

@@ -305,7 +305,7 @@ fn task_for_label(label: crate::layout::LayoutClass, enable_chart_understanding:
 ///
 /// Used to normalize formula content that may have been wrapped by the model.
 /// Delegates to the shared math-delimiter stripper, which removes one pair of
-/// `$$..$$`, `\[..\]`, or `$..$` delimiters and trims the result.
+/// `$$..$$`, `\[..\]`, `\(..\)`, or `$..$` delimiters and trims the result.
 fn strip_formula_delimiters(content: &str) -> String {
     crate::extraction::derive::strip_math_delimiters(content).to_string()
 }
@@ -662,13 +662,17 @@ impl PairedPage {
             x1: bbox.x2 as f64,
             y1: bbox.y2 as f64,
         };
-        let latex_clean = if detection.class_name == crate::layout::LayoutClass::Formula {
+        let is_formula = detection.class_name == crate::layout::LayoutClass::Formula;
+        let latex_clean = if is_formula {
             strip_formula_delimiters(content)
         } else {
             content.to_string()
         };
+        if is_formula && latex_clean.is_empty() {
+            return;
+        }
         let wrapped = wrap_output(task, &latex_clean);
-        if detection.class_name == crate::layout::LayoutClass::Formula && !latex_clean.is_empty() {
+        if is_formula {
             self.formulas.push(crate::types::Formula {
                 latex: latex_clean,
                 bbox: Some(region_bbox),

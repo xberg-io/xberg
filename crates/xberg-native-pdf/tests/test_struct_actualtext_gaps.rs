@@ -311,7 +311,7 @@ fn actualtext_on_various_struct_types_emits_replacement() {
 fn actualtext_long_string_round_trips() {
     let mut long = String::with_capacity(4500);
     for i in 0..1500 {
-        long.push_str(&format!("[{i:04}]"));
+        long.push_str(&format!("[w{i:04}]"));
     }
     assert!(long.len() > 4000);
 

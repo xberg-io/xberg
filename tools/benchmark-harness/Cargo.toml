@@ -62,7 +62,7 @@ futures = { workspace = true }
 image = { workspace = true, features = ["jpeg", "png"] }
 inferno = { version = "0.12.8", default-features = false, features = ["nameattr"], optional = true }
 jiff = { workspace = true }
-jsonschema = "0.64"
+jsonschema = "0.65"
 libc = { workspace = true }
 num_cpus = { workspace = true }
 pprof = { version = "0.15", optional = true }
@@ -79,8 +79,8 @@ shellexpand = "3"
 sysinfo = "0.40"
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tikv-jemalloc-ctl = { version = "0.7", features = ["stats"], optional = true }
-tikv-jemallocator = { version = "0.7", optional = true }
+tikv-jemalloc-ctl = { version = "0.8", features = ["stats"], optional = true }
+tikv-jemallocator = { version = "0.8", optional = true }
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

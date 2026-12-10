@@ -32,10 +32,10 @@ Appendix A 603
 |  | .010 7.31 | 5.18 | 4.31 | 3.83 | 3.51 | 3.29 | 3.12 | 2.99 | 2.89 |
 |  | .001 12.61 | 8.25 | 6.59 | 5.70 | 5.13 | 4.73 | 4.44 | 4.21 | 4.02 |
 
-**Table A7** ***F*** **critical values (continued)**
+**Table A7** **_F_** **critical values (continued)**
 
-**Degrees offreedom in the numerator Degrees offreedom** ***p*** **10 12 15 20 25 30 40 50 60 120 1000 in the denominator**
+**Degrees offreedom in the numerator Degrees offreedom** **_p_** **10 12 15 20 25 30 40 50 60 120 1000 in the denominator**
 
 .100 1.88 1.83 1.78 1.73 1.70 1.67 1.64 1.62 1.61 1.57 1.54 24 .050 2.25 2.18 2.11 2.03 1.97 1.94 1.89 1.86 1.84 1.79 1.74 .025 2.64 2.54 2.44 2.33 2.26 2.21 2.15 2.11 2.08 2.01 1.94
 
-**Table A8** ***F*** **critical values (continued)**
+**Table A8** **_F_** **critical values (continued)**

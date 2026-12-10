@@ -3362,7 +3362,7 @@ fn decode_jbig2_image(
     // "successfully", after which nothing else in this function would have
     // caught the size before allocating. Fail fast on the dictionary values
     // alone rather than doing wasted decode work first. ~keep
-    let pixel_count = checked_jbig2_pixel_capacity(width, height)?;
+    checked_jbig2_pixel_capacity(width, height)?;
 
     // The Jbig2Decoder in src/decoders/jbig2.rs is a pass-through: it returns
     // the raw compressed bitstream unchanged, which is exactly what hayro-jbig2
@@ -3395,69 +3395,15 @@ fn decode_jbig2_image(
     // The codestream's page-information segment sizes the decoded page independently of the dictionary. ~keep
     let page_pixel_count = checked_jbig2_pixel_capacity(image.width(), image.height())?;
 
-    struct PixelCollector {
-        pixels: Vec<u8>,
-        row_buf: Vec<u8>,
-        limit: usize,
-        overflowed: bool,
-    }
-
-    impl PixelCollector {
-        fn has_room(&mut self, extra: usize) -> bool {
-            if self
-                .pixels
-                .len()
-                .saturating_add(self.row_buf.len())
-                .saturating_add(extra)
-                > self.limit
-            {
-                self.overflowed = true;
-            }
-            !self.overflowed
-        }
-    }
-
-    impl hayro_jbig2::Decoder for PixelCollector {
-        fn push_pixel(&mut self, black: bool) {
-            if self.has_room(1) {
-                self.row_buf.push(if black { 0 } else { 255 });
-            }
-        }
-
-        // chunk_count is the number of 8-pixel groups, not individual pixels. ~keep
-        fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-            let v = if black { 0u8 } else { 255u8 };
-            let n = chunk_count as usize * 8;
-            if self.has_room(n) {
-                self.row_buf.extend(std::iter::repeat_n(v, n));
-            }
-        }
-
-        fn next_line(&mut self) {
-            if !self.overflowed {
-                self.pixels.append(&mut self.row_buf);
-            }
-        }
-    }
-
-    let mut collector = PixelCollector {
-        pixels: Vec::with_capacity(pixel_count.min(page_pixel_count)),
-        row_buf: Vec::with_capacity(width as usize),
-        limit: pixel_count.max(page_pixel_count),
-        overflowed: false,
-    };
-
-    image
-        .decode(&mut collector)
+    let pixels = image
+        .decode()
+        .map_err(|e| Error::Image(format!("JBIG2 pixel decode error: {e}")))?
+        .data_u8()
         .map_err(|e| Error::Image(format!("JBIG2 pixel decode error: {e}")))?;
-    if collector.overflowed {
-        return Err(Error::Image(
-            "JBIG2 decode produced more pixels than the page bound".to_string(),
-        ));
-    }
+    debug_assert_eq!(pixels.len(), page_pixel_count);
 
     Ok(ImageData::Raw {
-        pixels: collector.pixels,
+        pixels,
         format: PixelFormat::Grayscale,
     })
 }

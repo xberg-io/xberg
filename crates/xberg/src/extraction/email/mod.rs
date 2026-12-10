@@ -276,12 +276,8 @@ pub(crate) fn clean_html_content_within(
                 "HTML body was not converted: {error}; its tags were stripped instead"
             )),
         });
-    } else if let Ok((text, _, _, _, conversion_warnings)) =
-        crate::extraction::html::convert_html_to_markdown_with_tables(
-            html,
-            None,
-            Some(crate::core::config::OutputFormat::Plain),
-        )
+    } else if let Ok((text, _, conversion_warnings)) =
+        crate::extraction::html::convert_html_to_text(html, None, Some(crate::core::config::OutputFormat::Plain))
     {
         let trimmed = text.trim().to_string();
         if !trimmed.is_empty() {

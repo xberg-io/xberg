@@ -688,7 +688,7 @@ fn should_render_adjacent_bold_runs_as_one_emphasis_span() {
 #[test]
 fn should_keep_adjacent_runs_with_different_formats_separate() {
     let doc = RtfExtractor::build_internal_document(r"{\rtf1\ansi{\b a}{\i b}}", false);
-    assert_eq!(crate::rendering::render_markdown(&doc).trim(), "**a***b*");
+    assert_eq!(crate::rendering::render_markdown(&doc).trim(), "**a**_b_");
 }
 
 #[test]

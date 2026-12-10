@@ -256,6 +256,7 @@ fn carry_formula_warnings(from: &InternalDocument, to: &mut InternalDocument) {
 fn cached_whole_image_after_layout_error(
     whole_image_result: &Result<InternalDocument>,
     error: crate::XbergError,
+    accel: Option<&crate::core::config::AccelerationConfig>,
 ) -> Result<InternalDocument> {
     let whole_image_doc = match whole_image_result {
         Ok(doc) => doc,
@@ -270,12 +271,15 @@ fn cached_whole_image_after_layout_error(
         "Layout-region OCR failed after whole-image OCR succeeded; retaining whole-image output"
     );
     let mut retained = whole_image_doc.clone();
-    retained.processing_warnings.push(crate::types::ProcessingWarning {
-        source: std::borrow::Cow::Borrowed("layout-ocr"),
-        message: std::borrow::Cow::Borrowed(
-            "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output",
-        ),
-    });
+    let mut message =
+        String::from("Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output");
+    if let Some(note) = crate::ort_discovery::explicit_provider_note(accel) {
+        message.push_str("; ");
+        message.push_str(&note);
+    }
+    retained
+        .processing_warnings
+        .push(crate::core::diagnostics::warning("layout-ocr", message));
     Ok(retained)
 }
 
@@ -1072,7 +1076,7 @@ async fn recognize_assembled_formula_regions(
     detections: &[crate::layout::LayoutDetection],
     layout: &crate::core::config::LayoutDetectionConfig,
 ) {
-    if layout.formula_model.is_none() {
+    if layout.formula_model != Some(crate::core::config::layout::FormulaModel::LatexOcr) {
         return;
     }
     for detection in detections
@@ -1207,7 +1211,7 @@ async fn extract_layout_regions(
         #[cfg(feature = "formula-recognition")]
         if matches!(detection.class_name, crate::layout::LayoutClass::Formula)
             && let Some(layout) = layout_config
-            && layout.formula_model.is_some()
+            && layout.formula_model == Some(crate::core::config::layout::FormulaModel::LatexOcr)
             && let Some(crop) = crop_layout_region(rgb, detection)
         {
             match recognize_formula_crop_blocking(crop, layout.acceleration.clone()).await {
@@ -1301,6 +1305,7 @@ async fn prepare_layout_ocr(
     layout_config: crate::core::config::LayoutDetectionConfig,
 ) -> Result<LayoutOcrPreparation> {
     let whole_image_config = layout_route_whole_image_config(config);
+    let acceleration = layout_config.acceleration.clone();
     let whole_image_result = extractor
         .extract_with_ocr(content, mime_type, &whole_image_config)
         .await;
@@ -1309,7 +1314,7 @@ async fn prepare_layout_ocr(
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
         Ok(result) => result,
         Err(error) => {
-            return cached_whole_image_after_layout_error(&whole_image_result, error)
+            return cached_whole_image_after_layout_error(&whole_image_result, error, acceleration.as_ref())
                 .map(LayoutOcrPreparation::Complete);
         }
     };
@@ -4282,6 +4287,11 @@ fn retain_whole_image_when_cached_layout_reads_less(
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn layout_acceleration(config: &ExtractionConfig) -> Option<&crate::core::config::AccelerationConfig> {
+    config.layout.as_ref().and_then(|layout| layout.acceleration.as_ref())
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn complete_region_layout_ocr(
     whole_image_result: Result<InternalDocument>,
     rgb: &image::RgbImage,
@@ -4298,7 +4308,9 @@ async fn complete_region_layout_ocr(
         .and_then(|ocr_config| configured_region_ocr(config, ocr_config));
     let (backend, region_ocr_config) = match configured {
         Ok(configured) => configured,
-        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error),
+        Err(error) => {
+            return cached_whole_image_after_layout_error(&whole_image_result, error, layout_acceleration(config));
+        }
     };
     let region_doc = match extract_layout_regions(
         backend,
@@ -4311,7 +4323,9 @@ async fn complete_region_layout_ocr(
     .await
     {
         Ok(doc) => doc,
-        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error),
+        Err(error) => {
+            return cached_whole_image_after_layout_error(&whole_image_result, error, layout_acceleration(config));
+        }
     };
     Ok(select_image_ocr_result(region_doc, whole_image_result))
 }
@@ -4511,9 +4525,10 @@ fn metadata_from_a_later_tiff_frame(
     config: &ExtractionConfig,
 ) -> Option<crate::extraction::image::ExtractedImageMetadata> {
     let walk = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk))?;
+    let mut scratch = crate::extraction::image_tiff::SingleFrameScratch::new(content)?;
     walk.offsets.iter().skip(1).find_map(|offset| {
-        let frame = crate::extraction::image_tiff::single_frame_tiff(content, *offset)?;
-        metadata_for_ocr_route(&frame, limits, config).ok()
+        let frame = scratch.select(*offset)?;
+        metadata_for_ocr_route(frame, limits, config).ok()
     })
 }
 
@@ -8686,6 +8701,7 @@ mod tests {
         let retained = cached_whole_image_after_layout_error(
             &Ok(whole),
             crate::XbergError::Other("region backend failed".to_string()),
+            None,
         )
         .expect("cached whole-image OCR must remain usable");
 
@@ -8703,10 +8719,31 @@ mod tests {
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
     #[test]
+    fn should_name_the_explicit_provider_in_the_layout_ocr_warning() {
+        let accel = crate::core::config::AccelerationConfig {
+            provider: crate::core::config::ExecutionProviderType::CoreMl,
+            ..Default::default()
+        };
+
+        let retained = cached_whole_image_after_layout_error(
+            &Ok(image_ocr_document("cached whole-image text")),
+            crate::XbergError::Other("region backend failed".to_string()),
+            Some(&accel),
+        )
+        .expect("cached whole-image OCR must remain usable");
+
+        let warning = &retained.processing_warnings[0];
+        assert_eq!(warning.source, "layout-ocr");
+        assert!(warning.message.contains("coreml"), "{}", warning.message);
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
     fn should_report_both_ocr_failures() {
         let result = cached_whole_image_after_layout_error(
             &Err(crate::XbergError::Other("whole backend failed".to_string())),
             crate::XbergError::Other("region backend failed".to_string()),
+            None,
         );
 
         let message = result

@@ -119,6 +119,7 @@ pub(crate) fn greek_command(c: char) -> Option<&'static str> {
         'ϑ' => "vartheta",
         'ι' => "iota",
         'κ' => "kappa",
+        'ϰ' => "varkappa",
         'λ' => "lambda",
         'μ' | 'µ' => "mu",
         'ν' => "nu",

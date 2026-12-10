@@ -1,5 +1,6 @@
 use super::{Error, Limits, Range, Work, projection};
 use crate::extractors::security::SecurityLimits;
+use crate::text::redaction::ner_terms::NerTerms;
 use crate::text::redaction::patterns::national::{self, Detector};
 use crate::text::redaction::patterns::{BorrowedMatch, visit_category_in};
 use crate::text::redaction::strategy::category_label_str;
@@ -11,7 +12,7 @@ pub(in crate::text::redaction) struct Matchers<'a> {
     pub countries: &'a [String],
     pub requested: &'a HashSet<PiiCategory>,
     pub custom: &'a [(String, regex::Regex)],
-    pub ner: &'a [(PiiCategory, regex::Regex)],
+    pub ner: &'a NerTerms,
     pub external: &'a [(PiiCategory, regex::Regex)],
     pub builtins: bool,
 }
@@ -129,30 +130,62 @@ impl<'a> Matchers<'a> {
             }
         }
         let custom = self.custom.iter().map(|(label, re)| (Category::Custom(label), re));
-        let other = self
-            .ner
+        let external = self
+            .external
             .iter()
-            .chain(self.external)
             .map(|(category, re)| (Category::Known(category), re));
-        for (category, regex) in custom.chain(other) {
+        for (category, regex) in custom {
+            self.scan_regex(text, category, regex, limits, work, eligible)?;
+        }
+        if !self.ner.is_empty() {
             work.borrow_mut().charge(text.len(), limits)?;
-            for hit in regex.find_iter(text) {
+            for (category, span) in self.ner.find(text) {
                 work.borrow_mut().charge(1, limits)?;
-                if !hit.is_empty()
-                    && (category.custom().is_some()
-                        || self.requested.is_empty()
-                        || matches!(category, Category::Known(value) if self.requested.contains(value)))
-                {
+                if self.requested.is_empty() || self.requested.contains(category) {
                     eligible(
                         BorrowedMatch {
-                            start: hit.start(),
-                            end: hit.end(),
-                            text: hit.as_str(),
+                            start: span.start,
+                            end: span.end,
+                            text: &text[span],
                             detector: None,
                         },
-                        category,
+                        Category::Known(category),
                     )?;
                 }
+            }
+        }
+        for (category, regex) in external {
+            self.scan_regex(text, category, regex, limits, work, eligible)?;
+        }
+        Ok(())
+    }
+
+    fn scan_regex<'s>(
+        &self,
+        text: &'s str,
+        category: Category<'a>,
+        regex: &regex::Regex,
+        limits: Limits,
+        work: &RefCell<Work>,
+        eligible: &mut impl FnMut(BorrowedMatch<'s>, Category<'a>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        work.borrow_mut().charge(text.len(), limits)?;
+        for hit in regex.find_iter(text) {
+            work.borrow_mut().charge(1, limits)?;
+            if !hit.is_empty()
+                && (category.custom().is_some()
+                    || self.requested.is_empty()
+                    || matches!(category, Category::Known(value) if self.requested.contains(value)))
+            {
+                eligible(
+                    BorrowedMatch {
+                        start: hit.start(),
+                        end: hit.end(),
+                        text: hit.as_str(),
+                        detector: None,
+                    },
+                    category,
+                )?;
             }
         }
         Ok(())
@@ -624,7 +657,7 @@ mod tests {
             countries: &[],
             requested: &requested,
             custom: &[],
-            ner: &[],
+            ner: &NerTerms::default(),
             external: &[],
             builtins: true,
         };
@@ -677,7 +710,7 @@ mod tests {
                 countries: &[],
                 requested: &requested,
                 custom: &[],
-                ner: &[],
+                ner: &NerTerms::default(),
                 external: &[],
                 builtins: true,
             };

@@ -45,6 +45,7 @@ use super::external::compile_configured_findings_async;
 use super::external::{ExternalRedactionRequest, compile_configured_findings, compile_external_findings};
 use super::literal_leaf::plan::{self as literal_plan, LiteralPlan, Matchers};
 use super::literal_matcher::{LiteralMatcher, compile_literal};
+use super::ner_terms::NerTerms;
 use super::patterns::{
     BorrowedMatch, PatternMatch, default_pattern_categories, scan_text_normalized, visit_category_in,
 };
@@ -336,9 +337,9 @@ fn redact_pass(
         CompiledCustom::default()
     };
     let ner_terms = if include_configured_sources {
-        compile_ner_terms(entities, config)
+        compile_ner_terms(entities, config)?
     } else {
-        Vec::new()
+        NerTerms::default()
     };
 
     let mut pass = RedactionPass {
@@ -492,7 +493,7 @@ struct RedactionPass<'a> {
     custom_literals: Option<&'a LiteralMatcher<'a>>,
     custom_literal_count: usize,
     html_pattern_caps: &'a [usize],
-    ner_terms: &'a [(PiiCategory, regex::Regex)],
+    ner_terms: &'a NerTerms,
     external_terms: &'a [(PiiCategory, regex::Regex)],
     include_configured_sources: bool,
     counter: TokenCounter,
@@ -717,17 +718,40 @@ impl<'a> RedactionPass<'a> {
                     .map(|index| self.html_pattern_caps[index]),
             )
         });
-        let detected = self
-            .ner_terms
-            .iter()
-            .chain(self.external_terms)
-            .map(|(category, regex)| (category.clone(), regex, None));
         let requested = &self.config.categories;
-        for (category, regex, pattern_cap) in custom.chain(detected) {
-            if !requested.is_empty() && !matches!(category, PiiCategory::Custom(_)) && !requested.contains(&category) {
+        let excluded = |category: &PiiCategory| {
+            !requested.is_empty() && !matches!(category, PiiCategory::Custom(_)) && !requested.contains(category)
+        };
+        for (category, regex, pattern_cap) in custom {
+            if excluded(&category) {
                 continue;
             }
             append_html_regex_matches(text, &category, regex, pattern_cap, budget, &mut matches)?;
+        }
+        if !self.ner_terms.is_empty() {
+            budget.charge(text.len().saturating_add(1))?;
+            for (category, span) in self.ner_terms.find(text) {
+                if excluded(category) {
+                    continue;
+                }
+                budget.charge(1)?;
+                budget.record(
+                    &mut matches,
+                    BorrowedMatch {
+                        start: span.start,
+                        end: span.end,
+                        text: &text[span],
+                        detector: None,
+                    },
+                    category,
+                )?;
+            }
+        }
+        for (category, regex) in self.external_terms {
+            if excluded(category) {
+                continue;
+            }
+            append_html_regex_matches(text, category, regex, None, budget, &mut matches)?;
         }
         let sort_work = (usize::BITS - matches.len().leading_zeros()) as usize;
         budget.charge(matches.len().checked_mul(sort_work).ok_or_else(html_budget_error)?)?;
@@ -785,8 +809,19 @@ impl<'a> RedactionPass<'a> {
             .map(|(label, regex)| (PiiCategory::Custom(label.clone()), regex));
         matches.extend(scan_regexes(text, custom));
 
-        let detected = self.ner_terms.iter().map(|(category, regex)| (category.clone(), regex));
-        matches.extend(scan_regexes(text, detected));
+        matches.extend(
+            self.ner_terms
+                .find(text)
+                .into_iter()
+                .map(|(category, span)| PatternMatch {
+                    start: span.start,
+                    end: span.end,
+                    category: category.clone(),
+                    text: text[span].to_string(),
+                    country: None,
+                    identifier: None,
+                }),
+        );
 
         let external = self
             .external_terms
@@ -1801,7 +1836,7 @@ fn compile_html_pattern(pattern: &str) -> Result<(regex::Regex, usize)> {
 /// caller actually asked for that label: a backend is free to invent a category
 /// string, and an allowlist keeps an invented one from silently widening
 /// redaction.
-fn compile_ner_terms(entities: &[Entity], config: &RedactionConfig) -> Vec<(PiiCategory, regex::Regex)> {
+fn compile_ner_terms(entities: &[Entity], config: &RedactionConfig) -> Result<NerTerms> {
     let mut allowed_custom: HashSet<String> = config
         .ner
         .as_ref()
@@ -1819,7 +1854,7 @@ fn compile_ner_terms(entities: &[Entity], config: &RedactionConfig) -> Vec<(PiiC
     }
 
     let mut seen: HashSet<(PiiCategory, String)> = HashSet::new();
-    let mut out: Vec<(PiiCategory, regex::Regex)> = Vec::new();
+    let mut out: Vec<(PiiCategory, String)> = Vec::new();
     for entity in entities {
         let Some(category) = redactable_category(&entity.category, &allowed_custom) else {
             continue;
@@ -1831,11 +1866,9 @@ fn compile_ner_terms(entities: &[Entity], config: &RedactionConfig) -> Vec<(PiiC
         if !seen.insert((category.clone(), mention.to_string())) {
             continue;
         }
-        if let Some(regex) = literal_regex(mention) {
-            out.push((category, regex));
-        }
+        out.push((category, mention.to_string()));
     }
-    out
+    NerTerms::build(out)
 }
 
 /// Map an NER category onto the PII category it redacts as, or `None` when the
@@ -1887,7 +1920,7 @@ pub(super) fn literal_regex(mention: &str) -> Option<regex::Regex> {
     regex::Regex::new(&format!("{prefix}{escaped}{suffix}")).ok()
 }
 
-fn is_word_char(character: char) -> bool {
+pub(super) fn is_word_char(character: char) -> bool {
     character.is_alphanumeric() || character == '_'
 }
 

@@ -736,24 +736,26 @@ fn warm_tree_sitter_grammars(
     downloaded: &mut Vec<String>,
     already_cached: &mut Vec<String>,
 ) -> Result<()> {
+    let pack = tree_sitter_language_pack::Pack::new();
     if all_grammars {
-        let count = tree_sitter_language_pack::download_all().context("Failed to download all tree-sitter grammars")?;
+        let count = pack
+            .download_all()
+            .context("Failed to download all tree-sitter grammars")?;
         if count > 0 {
             downloaded.push(format!("tree-sitter grammars ({count} languages)"));
         } else {
             already_cached.push("tree-sitter grammars (all)".to_string());
         }
     } else if let Some(ref groups) = grammar_groups {
-        let config = tree_sitter_language_pack::PackConfig {
-            cache_dir: None,
-            languages: None,
-            groups: Some(groups.clone()),
-        };
-        tree_sitter_language_pack::init(&config).context("Failed to download tree-sitter grammar groups")?;
+        for group in groups {
+            pack.download_group(group)
+                .context("Failed to download tree-sitter grammar groups")?;
+        }
         downloaded.push(format!("tree-sitter grammars (groups: {})", groups.join(", ")));
     } else if let Some(ref langs) = grammars {
-        let refs: Vec<&str> = langs.iter().map(String::as_str).collect();
-        let count = tree_sitter_language_pack::download(&refs).context("Failed to download tree-sitter grammars")?;
+        let count = pack
+            .download(langs.clone())
+            .context("Failed to download tree-sitter grammars")?;
         if count > 0 {
             downloaded.push(format!("tree-sitter grammars ({count} languages)"));
         } else {

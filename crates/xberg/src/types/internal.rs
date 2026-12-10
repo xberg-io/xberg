@@ -44,6 +44,9 @@ pub(crate) const MARKDOWN_ROW_LINES_ATTRIBUTE: &str = "xberg:internal:markdown-r
 pub(crate) const HARD_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:hard-line-breaks";
 /// Marks a paragraph whose line breaks Markdown output keeps as soft breaks; a blank line ends the paragraph.
 pub(crate) const MARKDOWN_LINE_BREAKS_ATTRIBUTE: &str = "xberg:internal:markdown-line-breaks";
+/// Marks a PDF formula element whose text is the TeX the native math rebuild wrote, not the
+/// glyphs of its text layer.
+pub(crate) const NATIVE_MATH_FORMULA_ATTRIBUTE: &str = "xberg:internal:native-math-formula";
 pub(crate) const MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE: &str = "xberg:internal:markdown-image-reference";
 pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:render-retained-furniture";
 
@@ -934,6 +937,7 @@ fn is_internal_only_attribute(key: &str) -> bool {
         || key == MARKDOWN_ROW_LINES_ATTRIBUTE
         || key == HARD_LINE_BREAKS_ATTRIBUTE
         || key == MARKDOWN_LINE_BREAKS_ATTRIBUTE
+        || key == NATIVE_MATH_FORMULA_ATTRIBUTE
         || key == MARKDOWN_IMAGE_REFERENCE_ATTRIBUTE
         || key == RETAINED_FURNITURE_RENDER_ATTRIBUTE
         || key == SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE

@@ -12,10 +12,39 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// Streams everything a font identity covers into BLAKE3 and keeps 128 bits of the digest.
+///
+/// The process-wide font cache is shared by every document, so a 64-bit key would let two
+/// unrelated fonts (or a crafted pair) collide and serve one document another's font program.
+struct IdentityHasher(blake3::Hasher);
+
+impl IdentityHasher {
+    fn new() -> Self {
+        Self(blake3::Hasher::new())
+    }
+
+    fn finish128(&self) -> u128 {
+        let digest = self.0.finalize();
+        let mut head = [0u8; 16];
+        head.copy_from_slice(&digest.as_bytes()[..16]);
+        u128::from_le_bytes(head)
+    }
+}
+
+impl std::hash::Hasher for IdentityHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    fn finish(&self) -> u64 {
+        self.finish128() as u64
+    }
+}
+
 type FontSet = Vec<(String, Arc<crate::fonts::FontInfo>)>;
 
 pub(super) struct NamedFontSet {
-    identity: u64,
+    identity: u128,
     resolved: FontSet,
     donated: FontSet,
 }
@@ -75,7 +104,7 @@ impl PdfDocument {
     /// between fonts with vs without these features.
     /// `font_identity_hash_cheap` of `font_ref`'s object, memoized (an object's
     /// content is fixed within a document).
-    fn cached_font_identity_hash(&self, font_ref: ObjectRef) -> Option<u64> {
+    fn cached_font_identity_hash(&self, font_ref: ObjectRef) -> Option<u128> {
         if !self.font_identity_shared_cache_enabled.load(Ordering::Acquire) {
             return None;
         }
@@ -89,39 +118,39 @@ impl PdfDocument {
         cached
     }
 
-    fn font_set_identity_hash(&self, entries: &[(&String, &Object)]) -> Option<u64> {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    fn font_set_identity_hash(&self, entries: &[(&String, &Object)]) -> Option<u128> {
+        use std::hash::Hash;
+        let mut hasher = IdentityHasher::new();
         for (name, font_obj) in entries {
             let font_ref = font_obj.as_reference()?;
             let font_hash = self.cached_font_identity_hash(font_ref)?;
             name.as_str().hash(&mut hasher);
             font_hash.hash(&mut hasher);
         }
-        Some(hasher.finish())
+        Some(hasher.finish128())
     }
 
     /// Document-aware font identity that follows every indirect object consumed
     /// by `FontInfo::from_dict`. PDF object numbers are local to one document;
     /// only resolved content can safely key the process-wide cache. ~keep
     #[cfg(test)]
-    pub(super) fn font_identity_hash_with_descendants(&self, font_obj: &Object) -> u64 {
+    pub(super) fn font_identity_hash_with_descendants(&self, font_obj: &Object) -> u128 {
         self.font_identity_hash_details(font_obj).value
     }
 
     pub(super) fn font_identity_hash_details(&self, font_obj: &Object) -> FontIdentityHash {
-        use std::hash::{Hash, Hasher};
+        use std::hash::Hash;
         let base = Self::font_identity_hash_cheap(font_obj);
         // Encrypted stream bytes are document-key-dependent ciphertext, so
         // neither hashing nor cross-document identity reuse is safe. ~keep
         if self.is_encrypted() || !self.font_identity_shared_cache_enabled.load(Ordering::Acquire) {
             return FontIdentityHash {
-                value: base,
+                value: u128::from(base),
                 cacheable: false,
                 subtree_depth: 0,
             };
         }
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let mut hasher = IdentityHasher::new();
         base.hash(&mut hasher);
         let mut cacheable = true;
 
@@ -136,7 +165,7 @@ impl PdfDocument {
         }
 
         FontIdentityHash {
-            value: hasher.finish(),
+            value: hasher.finish128(),
             cacheable: cacheable && self.font_identity_shared_cache_enabled.load(Ordering::Acquire),
             subtree_depth: 0,
         }
@@ -293,8 +322,8 @@ impl PdfDocument {
         traversal: &mut FontHashTraversal,
         depth: usize,
     ) -> FontIdentityHash {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::Hash;
+        let mut hasher = IdentityHasher::new();
         traversal.begin_reference(depth);
         let cacheable = match self.load_object(reference) {
             Ok(resolved) => self.hash_pdf_object_resolved(&resolved, &mut hasher, traversal, depth),
@@ -305,7 +334,7 @@ impl PdfDocument {
         };
         let subtree_depth = traversal.end_reference();
         FontIdentityHash {
-            value: hasher.finish(),
+            value: hasher.finish128(),
             cacheable,
             subtree_depth,
         }

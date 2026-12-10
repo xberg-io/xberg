@@ -805,7 +805,7 @@ async fn formula_recognition_updates_a_real_paired_element_without_duplication()
     crate::extractors::pdf::recognize_formula_regions_for_test(
         &mut doc,
         &mut formulas,
-        &[image],
+        &[std::sync::Arc::new(image)],
         &[detection],
         &layout,
     )
@@ -859,7 +859,7 @@ async fn formula_recognition_inserts_a_sidechannel_only_formula_before_later_pag
     crate::extractors::pdf::recognize_formula_regions_for_test(
         &mut doc,
         &mut formulas,
-        &[RgbImage::new(20, 20)],
+        &[std::sync::Arc::new(RgbImage::new(20, 20))],
         &[detection],
         &layout,
     )

@@ -45,12 +45,16 @@ pub use converter::convert_html_to_markdown;
 pub(crate) use converter::convert_html_to_markdown_text;
 #[cfg(feature = "office")]
 pub(crate) use converter::convert_html_to_markdown_with_metadata;
+#[cfg(test)]
 pub(crate) use converter::convert_html_to_markdown_with_tables;
+#[cfg(feature = "email")]
+pub(crate) use converter::convert_html_to_text;
 pub(crate) use converter::extract_html_inline_images;
 #[cfg(feature = "url-ingestion")]
 pub(crate) use converter::extract_html_metadata_only;
 pub(crate) use converter::push_conversion_warnings;
 pub(crate) use converter::resolve_conversion_options;
+pub(crate) use converter::{StructuredParts, convert_html_structured};
 #[cfg(feature = "office")]
 pub(crate) use element_cap::HtmlElementCap;
 pub(crate) use element_cap::enforce_html_element_cap;

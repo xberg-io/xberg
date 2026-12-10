@@ -175,10 +175,16 @@ fn test_strip_math_delimiters_cases() {
     assert_eq!(strip_math_delimiters("$$a$$"), "a");
     assert_eq!(strip_math_delimiters("\\[ x \\]"), "x");
     assert_eq!(strip_math_delimiters("$x$"), "x");
+    assert_eq!(strip_math_delimiters("\\( x \\)"), "x");
     // Multi-formula text keeps its delimiters: stripping the outer pair
     // would splice unrelated math together.
     assert_eq!(strip_math_delimiters("$x$ and $y$"), "$x$ and $y$");
     assert_eq!(strip_math_delimiters("$$a$$ text $$b$$"), "$$a$$ text $$b$$");
+    assert_eq!(strip_math_delimiters("\\(a\\) and \\(b\\)"), "\\(a\\) and \\(b\\)");
+    // An empty pair holds no formula.
+    assert_eq!(strip_math_delimiters("$$$$"), "");
+    assert_eq!(strip_math_delimiters("\\[\\]"), "");
+    assert_eq!(strip_math_delimiters("\\(\\)"), "");
     assert_eq!(strip_math_delimiters("$"), "$");
     assert_eq!(strip_math_delimiters("$$"), "$$");
     assert_eq!(strip_math_delimiters("plain"), "plain");

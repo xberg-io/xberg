@@ -258,6 +258,48 @@ impl Object {
         self.decode_stream_data_with_decryption(None, 0, 0)
     }
 
+    /// Decode a stream the reader parses as an object stream.
+    ///
+    /// A stream with `/Type /ObjStm` draws its inflate past 100:1 from the document's budget, because the
+    /// packed dictionaries repeat their keys and a valid stream compresses past 100:1. A stream without
+    /// that type keeps the check. Only the object stream parser calls this.
+    pub(crate) fn decode_object_stream_data(
+        &self,
+        decryption_fn: Option<&dyn Fn(&[u8]) -> Result<Vec<u8>>>,
+        obj_num: u32,
+        gen_num: u32,
+        budget: &crate::objstm::ObjectStreamInflateBudget,
+    ) -> Result<Vec<u8>> {
+        let Object::Stream { dict, data } = self else {
+            return Err(Error::InvalidObjectType {
+                expected: "Stream".to_string(),
+                found: self.type_name().to_string(),
+            });
+        };
+        let decrypted_data = decrypt_stream_data(data, decryption_fn, obj_num, gen_num)?;
+        let filters = dict.get("Filter").map(extract_filter_names).unwrap_or_default();
+        if filters.is_empty() {
+            return Ok(decrypted_data.into_owned());
+        }
+        let decode_params = extract_decode_params(dict.get("DecodeParms"));
+        let typed = dict.get("Type").and_then(|t| t.as_name()) == Some("ObjStm");
+        let options = if typed {
+            budget.options_for(decrypted_data.len())
+        } else {
+            ParserOptions::default()
+        };
+        let decoded = crate::decoders::decode_stream_with_options(
+            &decrypted_data,
+            &filters,
+            decode_params.as_ref(),
+            Some(&options),
+        )?;
+        if typed {
+            budget.charge(decrypted_data.len(), decoded.len());
+        }
+        Ok(decoded)
+    }
+
     pub(crate) fn decode_image_stream_data(&self, expected_filter_output_size: Option<usize>) -> Result<Vec<u8>> {
         self.decode_stream_data_with_decryption_and_expected_size(None, 0, 0, expected_filter_output_size, true, None)
     }

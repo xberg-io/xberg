@@ -13,7 +13,7 @@
 
 mod binding;
 mod evidence;
-mod glyphs;
+pub(crate) mod glyphs;
 mod layout;
 #[cfg(test)]
 mod refusal_tests;
@@ -677,7 +677,7 @@ fn in_math_row(base: &Piece<'_>, pieces: &[Piece<'_>]) -> bool {
 }
 
 /// `(4)`, `(2.13)`, `(A.1)`, `(3b)`: a display equation's number, kept outside the math.
-fn is_equation_number(text: &str) -> bool {
+pub(crate) fn is_equation_number(text: &str) -> bool {
     let Some(inner) = text.trim().strip_prefix('(').and_then(|rest| rest.strip_suffix(')')) else {
         return false;
     };

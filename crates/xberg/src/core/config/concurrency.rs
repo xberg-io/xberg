@@ -703,7 +703,13 @@ pub(crate) fn resolve_batch_execution_plan(
 /// Resolve concurrency for model-level batches outside document extraction.
 #[cfg(all(
     not(target_arch = "wasm32"),
-    any(feature = "late-interaction", feature = "reranker", feature = "sparse-embeddings")
+    any(
+        feature = "late-interaction",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "embeddings",
+        feature = "static-embeddings"
+    )
 ))]
 pub(crate) fn resolve_batch_concurrency(config: Option<&ConcurrencyConfig>, model_threads_active: bool) -> usize {
     let budget = resolve_thread_budget(config);
