@@ -127,6 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **candle-ocr:** the DeepSeek-OCR, GLM-OCR, TrOCR and PaddleOCR-VL engine pools keep at most two engines resident each and drop the least recently used one, instead of holding every distinct model path, revision and dtype for the life of the process (GH#3856).
 - **llm:** the LLM client pool evicts the least recently used client once 256 distinct configurations are held, instead of leaving later configurations unpooled, so the provider in-flight limit keeps applying to them. The local embedding semaphore admits the number of model sessions the thread budget supports, as the reranker does, rather than the full budget (GH#3858; pool waits that ignore cancellation are unchanged).
 - **keywords:** keyword positions for all of a document's keywords come from one Aho-Corasick pass over the text instead of one scan per keyword; offsets are unchanged (#3834).
+- **quality:** the script and style penalty matches `<script>` and `<style>` tags case-insensitively in place instead of lowercasing a copy of the whole text; scores are unchanged (#3881).
 
 ### Fixed
 
