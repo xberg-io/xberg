@@ -10,6 +10,15 @@ pub(super) use retry::{RetryApiPools, RetryStage};
 use crate::ocr::error::OcrError;
 use xberg_tesseract::TesseractAPI;
 
+/// How often a caller waiting for a pooled handle re-checks whether its extraction stopped.
+const WAIT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The error a waiter returns once its extraction was cancelled or hit its time limit.
+fn wait_stopped() -> Option<OcrError> {
+    crate::core::extractor::cacheability::ocr_stop_requested()
+        .then(|| OcrError::ProcessingFailed("OCR stopped while waiting for a Tesseract engine".to_string()))
+}
+
 /// Recognition sessions this process runs at once.
 ///
 /// Two limiters enforce it: the admission semaphore in
@@ -78,7 +87,23 @@ impl<K: PartialEq, V> ResourcePool<K, V> {
         })
     }
 
+    #[cfg(test)]
     fn checkout<E, F>(self: &Arc<Self>, key: K, constructor: F) -> Result<ResourceLease<K, V>, E>
+    where
+        F: FnOnce() -> Result<V, E>,
+    {
+        self.checkout_until(key, || None, constructor)
+    }
+
+    /// Like [`Self::checkout`], but a caller waiting for a free slot polls `stop` every
+    /// [`WAIT_POLL_INTERVAL`] and gives up with its error, so a cancelled extraction does not
+    /// hold a blocking thread behind other pages.
+    fn checkout_until<E, F>(
+        self: &Arc<Self>,
+        key: K,
+        stop: impl Fn() -> Option<E>,
+        constructor: F,
+    ) -> Result<ResourceLease<K, V>, E>
     where
         F: FnOnce() -> Result<V, E>,
     {
@@ -104,10 +129,14 @@ impl<K: PartialEq, V> ResourcePool<K, V> {
                 return Ok(reservation.finish(key, value));
             }
 
+            if let Some(error) = stop() {
+                return Err(error);
+            }
             state = self
                 .available
-                .wait(state)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .wait_timeout(state, WAIT_POLL_INTERVAL)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
 
@@ -325,7 +354,7 @@ impl TesseractApiPool {
         crate::core::config_validation::validate_tesseract_oem(i32::from(oem))
             .map_err(|error| OcrError::InvalidConfiguration(error.to_string()))?;
         let key = ApiKey::for_models(models, language, oem);
-        let lease = self.resources.checkout(key, || {
+        let lease = self.resources.checkout_until(key, wait_stopped, || {
             let files = models.capture_primary(language)?;
             let tessdata_path = match &files {
                 Some(files) => files.directory()?,
@@ -772,6 +801,27 @@ mod tests {
         let automatic = pool.checkout::<(), _>(key(3), || Ok(3)).unwrap();
         assert_eq!(*automatic, 3);
         assert_eq!(pool.counts(), (1, 0));
+    }
+
+    #[test]
+    fn a_waiter_gives_up_when_its_stop_condition_fires_while_the_pool_is_full() {
+        let pool = ResourcePool::new(1);
+        let _held = pool.checkout::<(), _>("eng", || Ok(1)).unwrap();
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        let started = std::time::Instant::now();
+        let result = std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                pool.checkout_until("deu", || stopped.load(Ordering::SeqCst).then_some("stopped"), || Ok(2))
+                    .map(|lease| *lease)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            assert!(!waiter.is_finished(), "the waiter must block while nothing stops it");
+            stopped.store(true, Ordering::SeqCst);
+            waiter.join().unwrap()
+        });
+        assert_eq!(result, Err("stopped"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(pool.counts(), (1, 0), "an abandoned wait must not take a slot");
     }
 
     #[cfg(feature = "bundle-tessdata-eng")]
