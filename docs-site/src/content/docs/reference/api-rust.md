@@ -11751,6 +11751,32 @@ let result = instance.extract_content(b"data", "value", &todo!()).await?;
 
 **Errors:** Returns `Err(XbergError)`.
 
+###### extract_path()
+
+**Signature:**
+
+```rust
+pub async fn extract_path(&self, path: &PathBuf, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument, XbergError>
+```
+
+**Example:**
+
+```rust
+let result = instance.extract_path("value", "value", &todo!()).await?;
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `path` | `&PathBuf` | Yes | Path to the file |
+| `mime_type` | `&str` | Yes | The mime type |
+| `config` | `&ExtractionConfig` | Yes | The configuration options |
+
+**Returns:** `InternalDocument`
+
+**Errors:** Returns `Err(XbergError)`.
+
 ###### supported_mime_types()
 
 **Signature:**
@@ -14739,6 +14765,32 @@ let result = instance.extract_content(b"data", "value", &todo!()).await?;
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `content` | `&\[u8\]` | Yes | The content to process |
+| `mime_type` | `&str` | Yes | The mime type |
+| `config` | `&ExtractionConfig` | Yes | The configuration options |
+
+**Returns:** `InternalDocument`
+
+**Errors:** Returns `Err(XbergError)`.
+
+###### extract_path()
+
+**Signature:**
+
+```rust
+pub async fn extract_path(&self, path: &PathBuf, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument, XbergError>
+```
+
+**Example:**
+
+```rust
+let result = instance.extract_path("value", "value", &todo!()).await?;
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `path` | `&PathBuf` | Yes | Path to the file |
 | `mime_type` | `&str` | Yes | The mime type |
 | `config` | `&ExtractionConfig` | Yes | The configuration options |
 
@@ -20417,6 +20469,32 @@ let result = instance.extract_content(b"data", "value", &todo!()).await?;
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `content` | `&\[u8\]` | Yes | The content to process |
+| `mime_type` | `&str` | Yes | The mime type |
+| `config` | `&ExtractionConfig` | Yes | The configuration options |
+
+**Returns:** `InternalDocument`
+
+**Errors:** Returns `Err(XbergError)`.
+
+###### extract_path()
+
+**Signature:**
+
+```rust
+pub async fn extract_path(&self, path: &PathBuf, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument, XbergError>
+```
+
+**Example:**
+
+```rust
+let result = instance.extract_path("value", "value", &todo!()).await?;
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `path` | `&PathBuf` | Yes | Path to the file |
 | `mime_type` | `&str` | Yes | The mime type |
 | `config` | `&ExtractionConfig` | Yes | The configuration options |
 
@@ -26610,6 +26688,32 @@ let result = instance.extract_content(b"data", "value", &todo!()).await?;
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
 | `content` | `&\[u8\]` | Yes | The content to process |
+| `mime_type` | `&str` | Yes | The mime type |
+| `config` | `&ExtractionConfig` | Yes | The configuration options |
+
+**Returns:** `InternalDocument`
+
+**Errors:** Returns `Err(XbergError)`.
+
+###### extract_path()
+
+**Signature:**
+
+```rust
+pub async fn extract_path(&self, path: &PathBuf, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument, XbergError>
+```
+
+**Example:**
+
+```rust
+let result = instance.extract_path("value", "value", &todo!()).await?;
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `path` | `&PathBuf` | Yes | Path to the file |
 | `mime_type` | `&str` | Yes | The mime type |
 | `config` | `&ExtractionConfig` | Yes | The configuration options |
 
