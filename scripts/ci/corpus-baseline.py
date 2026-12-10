@@ -248,9 +248,9 @@ def read_ledger(path: str | Path | None) -> Ledger:
     entries: Ledger = set()
     if path and Path(path).exists():
         for n, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):
-            if not line.strip() or line.startswith("#"):
-                continue
             cells = line.split("\t")
+            if not line.strip() or (line.startswith("#") and len(cells) < 4):  # a name may start with `#`
+                continue
             try:
                 if len(cells) < 4:
                     raise ValueError
