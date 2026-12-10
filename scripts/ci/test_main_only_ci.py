@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -124,6 +125,14 @@ CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 SCHEDULED_ONLY = "github.event_name == 'schedule'"
 
 
+REQUIRE_REFERENCE = "--require-reference"
+
+
+def shell_words(script: str) -> list[str]:
+    """The words of a shell script without its comments, so a comment that names a flag is not a flag."""
+    return shlex.split(script.replace("\\\n", " "), comments=True)
+
+
 def corpus_baseline_violations(workflow: dict) -> list[str]:
     """Keep the word check on its two triggers, read-only, and the reference written by the nightly run alone."""
     violations = []
@@ -135,7 +144,7 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
         if "permissions" in job:
             violations.append(f"{name}: a job must not widen the permissions")
         for step in job["steps"]:
-            if "--require-reference" in step.get("run", ""):
+            if REQUIRE_REFERENCE in shell_words(step.get("run", "")):
                 violations.append(f"{name}: the nightly run must not require a reference, the first run has none")
             publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
             keeps_to_nightly = SCHEDULED_ONLY in (job.get("if", "") + step.get("if", ""))
@@ -144,9 +153,16 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
     return violations
 
 
-class MainOnlyCiTests(unittest.TestCase):
+class CorpusBaselineWorkflowTests(unittest.TestCase):
     def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+        assert corpus_baseline_violations(workflow) == []
+
+    def test_corpus_baseline_check_ignores_a_comment_that_names_the_reference_flag(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+        step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+        step["run"] = f"# Never add {REQUIRE_REFERENCE} here, the first run has no reference.\n" + step["run"]
+        assert "# Never add" in step["run"]
         assert corpus_baseline_violations(workflow) == []
 
     def test_corpus_baseline_check_rejects_each_widening(self) -> None:
@@ -174,7 +190,9 @@ class MainOnlyCiTests(unittest.TestCase):
 
         def require_a_reference(workflow: dict) -> None:
             step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
-            step["run"] += " --require-reference"
+            step["run"] = step["run"].rstrip("\n") + f" {REQUIRE_REFERENCE}\n"
+            own_line = any(ln.strip().startswith(REQUIRE_REFERENCE) for ln in step["run"].splitlines())
+            assert not own_line, "the flag sits on the corpus command"
 
         for change in [
             add_push_trigger,
@@ -187,6 +205,8 @@ class MainOnlyCiTests(unittest.TestCase):
             with self.subTest(change=change.__name__):
                 assert corpus_baseline_violations(mutated(change))
 
+
+class MainOnlyCiTests(unittest.TestCase):
     def test_actions_bump_is_scheduled_maintenance_on_main(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / ACTIONS_BUMP_WORKFLOW).read_text())
         assert set(workflow[True]) == {"schedule", "workflow_dispatch"}

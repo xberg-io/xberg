@@ -447,6 +447,11 @@ class CheckTests(unittest.TestCase):
         assert (code, "ACCEPTED #hash.txt here 1->0 (ledger line)" in out.splitlines()) == (0, True)
         assert "LOST" not in out
 
+    def test_should_read_a_hash_line_that_names_the_columns_with_tabs_as_a_comment(self) -> None:
+        self.ledger("# path\tword\tcount before\tcount now\treason", "#\t#\t#\t#", "a.txt\tpossible\t1\t0\tan old loss")
+        done = self.cli_full(self.tmp / "tab-comment", "--reference", str(self.ref))
+        assert (done.returncode, "ledger" in done.stderr) == (0, False)
+
     def test_should_pass_a_ledger_line_for_a_document_that_lost_nothing(self) -> None:
         self.ledger("a.txt\tpossible\t1\t0\tan old loss that is part of the reference now")
         assert self.check() == (0, [])

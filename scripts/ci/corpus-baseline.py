@@ -249,14 +249,16 @@ def read_ledger(path: str | Path | None) -> Ledger:
     if path and Path(path).exists():
         for n, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):
             cells = line.split("\t")
-            if not line.strip() or (line.startswith("#") and len(cells) < 4):  # a name may start with `#`
-                continue
             try:
                 if len(cells) < 4:
                     raise ValueError
-                entries.add((cells[0], cells[1], int(cells[2]), int(cells[3])))
+                entry = (cells[0], cells[1], int(cells[2]), int(cells[3]))
             except ValueError:
-                sys.exit(f"ledger {path} line {n}: expected path, word, count before, count now, split by tabs")
+                # a name may start with `#`, so a `#` line is a comment only when it is not a row
+                if line.strip() and not line.startswith("#"):
+                    sys.exit(f"ledger {path} line {n}: expected path, word, count before, count now, split by tabs")
+                continue
+            entries.add(entry)
     return entries
 
 
