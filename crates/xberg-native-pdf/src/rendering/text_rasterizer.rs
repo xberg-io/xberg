@@ -309,12 +309,18 @@ fn system_fontdb() -> std::sync::Arc<fontdb::Database> {
             // processor shall support the Adobe predefined character
             // collections even when the PDF embeds no outlines for them. ~keep
             #[cfg(feature = "cjk-render-fallback")]
-            db.load_font_data(
-                crate::fonts::form_fallback::font_bytes(crate::fonts::form_fallback::Fallback::Cjk).to_vec(),
-            );
+            db.load_font_shared(bundled_cjk_bytes());
             std::sync::Arc::new(db)
         })
         .clone()
+}
+
+/// The bundled Droid Sans Fallback bytes, copied out of the binary once and
+/// shared by the system font database and the render-time CJK fallback face.
+#[cfg(feature = "cjk-render-fallback")]
+fn bundled_cjk_bytes() -> Arc<Vec<u8>> {
+    static BYTES: std::sync::OnceLock<Arc<Vec<u8>>> = std::sync::OnceLock::new();
+    Arc::clone(BYTES.get_or_init(|| Arc::new(crate::fonts::form_fallback::render_cjk_fallback_bytes().to_vec())))
 }
 
 fn bundled_latin_face(text: &str, bold: bool) -> Option<Arc<Vec<u8>>> {
@@ -336,34 +342,32 @@ fn bundled_latin_face(text: &str, bold: bool) -> Option<Arc<Vec<u8>>> {
     Some(Arc::clone(cached.get_or_init(|| Arc::new(bytes.to_vec()))))
 }
 
-/// Process-wide cache mapping fontdb::ID → (font bytes, face index).
+/// Process-wide cache of whole-file font bytes, keyed by file path.
 ///
-/// Without this cache, `load_font_data` calls `with_face_data(...to_vec())`
-/// which clones the entire font binary (often 300–500 KB for Liberation Serif
-/// or Times New Roman) on every `render_text` call. A two-page text PDF can
-/// trigger hundreds of such clones per render pass. This cache reduces each
-/// subsequent access to a cheap `Arc::clone`.
-static FONT_BYTES_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<std::collections::HashMap<fontdb::ID, (Arc<Vec<u8>>, u32)>>,
+/// Every face of a `.ttc` collection resolves to the same path, so the file is
+/// read and held once rather than once per face (20-70 MB for CJK
+/// collections). Embedded sources (`Source::Binary`) bypass the cache: the
+/// database already owns their bytes and the `Arc` is shared as is. Retained
+/// for the process lifetime, bounded by the faces installed on the host.
+static FONT_FILE_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Arc<Vec<u8>>>>,
 > = std::sync::OnceLock::new();
 
 fn cached_font_bytes(id: fontdb::ID, db: &fontdb::Database) -> Option<(Arc<Vec<u8>>, u32)> {
-    let cache = FONT_BYTES_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    {
-        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.get(&id) {
-            return Some(entry.clone());
+    let info = db.face(id)?;
+    match &info.source {
+        fontdb::Source::Binary(data) => Some((Arc::clone(data), info.index)),
+        fontdb::Source::File(path) => {
+            let cache = FONT_FILE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+            if let Some(data) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+                return Some((Arc::clone(data), info.index));
+            }
+            let data = Arc::new(std::fs::read(path).ok()?);
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            let shared = guard.entry(path.clone()).or_insert(data);
+            Some((Arc::clone(shared), info.index))
         }
     }
-    let mut result: Option<(Arc<Vec<u8>>, u32)> = None;
-    db.with_face_data(id, |data, index| {
-        result = Some((Arc::new(data.to_vec()), index));
-    });
-    if let Some(ref entry) = result {
-        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(id, entry.clone());
-    }
-    result
 }
 
 /// Parsed font faces cached by fontdb ID.
@@ -521,15 +525,7 @@ static RENDER_CJK_FALLBACK_FACE: std::sync::OnceLock<Option<Arc<CachedFace>>> = 
 #[cfg(feature = "cjk-render-fallback")]
 fn render_cjk_fallback_face() -> Option<Arc<CachedFace>> {
     RENDER_CJK_FALLBACK_FACE
-        .get_or_init(|| {
-            let bytes: &'static [u8] = crate::fonts::form_fallback::render_cjk_fallback_bytes();
-            // `CachedFace::new` takes `Arc<Vec<u8>>`. The bundled font is
-            // `'static` data baked into the binary by `include_bytes!`;
-            // copying it into a `Vec<u8>` once at first use is acceptable
-            // because it happens at most once per process. After that the
-            // `Arc<CachedFace>` is shared via the `OnceLock`. ~keep
-            CachedFace::new(Arc::new(bytes.to_vec()), 0).map(Arc::new)
-        })
+        .get_or_init(|| CachedFace::new(bundled_cjk_bytes(), 0).map(Arc::new))
         .clone()
 }
 
@@ -2764,6 +2760,35 @@ mod tests {
             })
             .expect("bundled face data must be present");
         assert!(covered, "bundled CJK fallback must cover representative CJK glyphs");
+    }
+
+    /// Faces resolved from one font file (every face of a `.ttc`) must share a
+    /// single in-memory copy of the file, not one copy per face.
+    #[test]
+    fn faces_of_one_font_file_share_one_byte_buffer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("shared.ttf");
+        std::fs::write(&path, crate::fonts::bundled::DEJAVU_SANS).expect("write font");
+        let mut db = fontdb::Database::new();
+        db.load_font_file(&path);
+        db.load_font_file(&path);
+        let ids = db.face_ids();
+        assert_eq!(ids.len(), 2);
+        let (first, _) = cached_font_bytes(ids[0], &db).expect("first face bytes");
+        let (second, _) = cached_font_bytes(ids[1], &db).expect("second face bytes");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first.as_slice(), crate::fonts::bundled::DEJAVU_SANS);
+    }
+
+    /// Embedded sources already own their bytes, so the cache hands back the
+    /// database's own allocation instead of copying it.
+    #[test]
+    fn embedded_face_bytes_are_shared_not_copied() {
+        let bytes = Arc::new(crate::fonts::bundled::DEJAVU_SANS.to_vec());
+        let mut db = fontdb::Database::new();
+        db.load_font_shared(Arc::clone(&bytes));
+        let (got, _) = cached_font_bytes(db.face_ids()[0], &db).expect("face bytes");
+        assert!(Arc::ptr_eq(&bytes, &got));
     }
 
     /// The process-wide system font database must always expose a CJK-capable
