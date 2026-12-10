@@ -4153,17 +4153,19 @@ impl ImageExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let layout_config = config.layout.as_ref().ok_or_else(|| crate::XbergError::Parsing {
-            message: "Layout config required for layout-enhanced OCR".to_string(),
-            source: None,
-        })?;
+        let layout_config = config
+            .resolved_layout_config()
+            .ok_or_else(|| crate::XbergError::Parsing {
+                message: "Layout config required for layout-enhanced OCR".to_string(),
+                source: None,
+            })?;
 
         config.ocr.as_ref().ok_or_else(|| crate::XbergError::Parsing {
             message: "OCR config required for layout-enhanced OCR".to_string(),
             source: None,
         })?;
 
-        let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.clone()).await?;
+        let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.into_owned()).await?;
         self.complete_layout_ocr(content, mime_type, config, preparation).await
     }
 
@@ -4267,8 +4269,8 @@ async fn finish_cached_layout_ocr(
     #[cfg(feature = "formula-recognition")]
     let mut structured = structured;
     #[cfg(feature = "formula-recognition")]
-    if let Some(layout) = config.layout.as_ref() {
-        recognize_assembled_formula_regions(&mut structured, rgb, detections, layout).await;
+    if let Some(layout) = config.resolved_layout_config() {
+        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout).await;
     }
     #[cfg(not(feature = "formula-recognition"))]
     let _ = config;
@@ -4295,7 +4297,7 @@ fn retain_whole_image_when_cached_layout_reads_less(
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 fn layout_acceleration(config: &ExtractionConfig) -> Option<&crate::core::config::AccelerationConfig> {
-    config.layout.as_ref().and_then(|layout| layout.acceleration.as_ref())
+    config.resolved_layout_acceleration()
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -4324,7 +4326,7 @@ async fn complete_region_layout_ocr(
         rgb,
         detections,
         &region_ocr_config,
-        config.layout.as_ref(),
+        config.resolved_layout_config().as_deref(),
         config.cancel_token.as_ref(),
     )
     .await
@@ -9847,6 +9849,39 @@ mod tests {
             doc
         }
 
+        struct NamedOcrText;
+
+        #[async_trait::async_trait]
+        impl OcrBackend for NamedOcrText {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+                Ok(ExtractedDocument {
+                    content: "ocr text".to_string(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        impl Plugin for NamedOcrText {
+            fn name(&self) -> &str {
+                "ocr-text-global-acceleration-test"
+            }
+            fn version(&self) -> String {
+                "0.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+
         fn warnings_from(doc: &InternalDocument, source: &str) -> Vec<String> {
             doc.processing_warnings
                 .iter()
@@ -9891,6 +9926,44 @@ mod tests {
             assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
             assert!(warnings[0].contains("stub auto load failed") && warnings[0].contains("CPU retry failed"));
             assert_eq!(calls_of(12), [ExecutionProviderType::Auto, ExecutionProviderType::Cpu]);
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn region_path_uses_the_global_acceleration_when_layout_sets_none() {
+            install_stub();
+            crate::plugins::ensure_ocr_backends_initialized();
+            crate::plugins::registry::get_ocr_backend_registry()
+                .write()
+                .register(Arc::new(NamedOcrText))
+                .expect("test backend registers");
+            let config = ExtractionConfig {
+                acceleration: Some(AccelerationConfig {
+                    provider: ExecutionProviderType::Cpu,
+                    ..Default::default()
+                }),
+                layout: Some(LayoutDetectionConfig {
+                    formula_model: Some(FormulaModel::LatexOcr),
+                    ..Default::default()
+                }),
+                ocr: Some(OcrConfig {
+                    backend: "ocr-text-global-acceleration-test".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let doc = complete_region_layout_ocr(
+                Ok(InternalDocument::new("image")),
+                &page(17),
+                &[formula_detection()],
+                &config,
+            )
+            .await
+            .expect("the region pass succeeds");
+
+            assert_eq!(calls_of(17), [ExecutionProviderType::Cpu]);
+            assert_eq!(doc.formulas[0].latex, STUB_LATEX);
         }
 
         #[tokio::test]

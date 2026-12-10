@@ -422,12 +422,10 @@ fn record_init_failure(scope: FailureScope) {
 /// caller is live. The inline arm is unreachable today (the feature implies `tokio-runtime`
 /// and cannot be enabled on wasm32).
 ///
-/// Both callers are themselves feature-gated entry points -- the PDF layout route
-/// (`extractors::pdf`, so `pdf`) and the image route (`any(ocr, ocr-wasm)`). With
-/// `formula-recognition` alone the recognizer has no entry point at all, so without this
-/// gate the wrapper is dead code. `recognize_crop` stays live either way via
-/// `recognize_for_test`. ~keep
-#[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
+/// The only caller is the PDF layout route (`extractors::pdf`, so `pdf`); the image route uses
+/// [`recognize_crop_recovering_blocking`]. Without `pdf` the wrapper is dead code, while
+/// `recognize_crop` stays live via `recognize_for_test`. ~keep
+#[cfg(feature = "pdf")]
 pub(crate) async fn recognize_crop_blocking(
     crop: RgbImage,
     accel: Option<AccelerationConfig>,

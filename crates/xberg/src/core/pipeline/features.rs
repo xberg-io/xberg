@@ -399,10 +399,7 @@ fn try_code_chunks(
 }
 
 /// Whether the extraction time limit was reached: model stages poll this between batches.
-#[cfg(all(
-    feature = "chunking",
-    any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction")
-))]
+#[cfg(feature = "chunking")]
 fn time_limit_reached(config: &ExtractionConfig) -> bool {
     config
         .cancel_token
@@ -472,14 +469,18 @@ fn attach_chunk_vectors(
     if let Some(ref sparse_config) = chunking_config.sparse_embedding
         && let Some(ref mut chunks) = result.chunks
     {
-        if time_limit_reached(config) {
-            report_stage_cut(&mut result.processing_warnings, config, "sparse chunk embeddings");
-        } else if let Err(e) = crate::chunking::vectors::generate_sparse_vectors_for_chunks(chunks, sparse_config) {
-            tracing::warn!("Sparse-embedding generation failed: {e}. Check that ONNX Runtime is installed.");
-            result.processing_warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("sparse_embedding"),
-                message: Cow::Owned(e.to_string()),
-            });
+        match crate::chunking::vectors::generate_sparse_vectors_for_chunks(chunks, sparse_config, &|| {
+            time_limit_reached(config)
+        }) {
+            Ok(true) => {}
+            Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "sparse chunk embeddings"),
+            Err(e) => {
+                tracing::warn!("Sparse-embedding generation failed: {e}. Check that ONNX Runtime is installed.");
+                result.processing_warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("sparse_embedding"),
+                    message: Cow::Owned(e.to_string()),
+                });
+            }
         }
     }
 
@@ -498,20 +499,22 @@ fn attach_chunk_vectors(
     if let Some(ref late_config) = chunking_config.late_interaction
         && let Some(ref mut chunks) = result.chunks
     {
-        if time_limit_reached(config) {
-            report_stage_cut(
+        match crate::chunking::vectors::generate_late_interaction_vectors_for_chunks(chunks, late_config, &|| {
+            time_limit_reached(config)
+        }) {
+            Ok(true) => {}
+            Ok(false) => report_stage_cut(
                 &mut result.processing_warnings,
                 config,
                 "late-interaction chunk vectors",
-            );
-        } else if let Err(e) =
-            crate::chunking::vectors::generate_late_interaction_vectors_for_chunks(chunks, late_config)
-        {
-            tracing::warn!("Late-interaction generation failed: {e}. Check that ONNX Runtime is installed.");
-            result.processing_warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("late_interaction"),
-                message: Cow::Owned(e.to_string()),
-            });
+            ),
+            Err(e) => {
+                tracing::warn!("Late-interaction generation failed: {e}. Check that ONNX Runtime is installed.");
+                result.processing_warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("late_interaction"),
+                    message: Cow::Owned(e.to_string()),
+                });
+            }
         }
     }
 
@@ -648,6 +651,7 @@ pub(super) fn execute_chunking(
             chunking_config,
             effective_page_boundaries,
             heading_source,
+            &|| time_limit_reached(config),
         ) {
             Ok(chunking_result) => {
                 result.chunks = Some(chunking_result.chunks);
@@ -707,6 +711,7 @@ pub(super) fn execute_chunking(
 
                 attach_chunk_vectors(result, chunking_config, config);
             }
+            Err(crate::XbergError::Cancelled) => report_stage_cut(&mut result.processing_warnings, config, "chunking"),
             Err(e) => {
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("chunking"),

@@ -170,8 +170,11 @@
 /// Invalidate cached Markdown whose table cell opening with `-` was written `\-` since comrak 1.4. ~keep
 /// Invalidate cached PDFs whose formula region answered by the VLM was refused unless 60% of its letters and digits were in the text layer, and whose Type 1 font text was drawn from a substitute face in the formula crop (#4027). ~keep
 /// Invalidate cached PDFs whose native text was kept over OCR because a wrong-mapped layer in a script OCR cannot read was counted as text OCR discarded. ~keep
+/// Invalidate cached PDFs whose text on a page over 256 KiB was placed under a `cm` cut by a line break before its `BDC` (#3697). ~keep
+/// Invalidate cached PDFs whose `Do` operand was lost on a page over 256 KiB when a NUL or a comment stood between the name and the operator (#3973). ~keep
+/// Invalidate cached OCR results that dropped a line of out-of-dictionary names Tesseract read with high confidence (#4044). ~keep
 /// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 68;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 71;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
