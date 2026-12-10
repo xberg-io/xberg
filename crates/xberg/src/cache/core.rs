@@ -92,6 +92,11 @@ fn write_atomically(path: &Path, data: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// TTL recorded in a sidecar (bytes 16-23), `None` when the sidecar predates TTLs.
+fn meta_ttl_secs(bytes: &[u8]) -> Option<u64> {
+    (bytes.len() >= 24).then(|| u64::from_le_bytes(bytes[16..24].try_into().unwrap()))
+}
+
 impl GenericCache {
     pub(crate) fn new(
         cache_type: String,
@@ -164,17 +169,21 @@ impl GenericCache {
     }
 
     fn is_valid(&self, cache_path: &Path, source_file: Option<&str>, ttl_override_secs: Option<u64>) -> bool {
-        if !cache_path.exists() {
+        let Ok(metadata) = fs::metadata(cache_path) else {
             return false;
-        }
+        };
 
-        if let Ok(metadata) = fs::metadata(cache_path)
-            && let Ok(modified) = metadata.modified()
+        // One read of the sidecar serves both the TTL and the source-file checks.
+        let meta_bytes = (ttl_override_secs.is_none() || source_file.is_some())
+            .then(|| self.read_meta(cache_path))
+            .flatten();
+
+        if let Ok(modified) = metadata.modified()
             && let Ok(elapsed) = SystemTime::now().duration_since(modified)
         {
             let max_age_secs = if let Some(ttl) = ttl_override_secs {
                 ttl as f64
-            } else if let Some(meta_ttl) = self.read_meta_ttl(cache_path) {
+            } else if let Some(meta_ttl) = meta_bytes.as_deref().and_then(meta_ttl_secs) {
                 if meta_ttl > 0 {
                     meta_ttl as f64
                 } else {
@@ -189,51 +198,42 @@ impl GenericCache {
             }
         }
 
-        if let Some(source_path) = source_file {
-            let Some(file_stem) = cache_path.file_stem().and_then(|s| s.to_str()) else {
-                return false;
-            };
-            let namespace = self.infer_namespace(cache_path);
-            let meta_path = self.get_metadata_path(file_stem, namespace.as_deref());
+        if let Some(source_path) = source_file
+            && let Some(cached_meta_bytes) = meta_bytes
+        {
+            if cached_meta_bytes.len() >= 16 {
+                let cached_size = u64::from_le_bytes(cached_meta_bytes[0..8].try_into().unwrap());
+                let cached_mtime = u64::from_le_bytes(cached_meta_bytes[8..16].try_into().unwrap());
 
-            if meta_path.exists() {
-                if let Ok(cached_meta_bytes) = fs::read(&meta_path)
-                    && cached_meta_bytes.len() >= 16
-                {
-                    let cached_size = u64::from_le_bytes(cached_meta_bytes[0..8].try_into().unwrap());
-                    let cached_mtime = u64::from_le_bytes(cached_meta_bytes[8..16].try_into().unwrap());
+                if let Ok(source_metadata) = fs::metadata(source_path) {
+                    let current_size = source_metadata.len();
+                    let Some(current_mtime) = source_metadata
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                    else {
+                        return false;
+                    };
 
-                    if let Ok(source_metadata) = fs::metadata(source_path) {
-                        let current_size = source_metadata.len();
-                        let Some(current_mtime) = source_metadata
-                            .modified()
-                            .ok()
-                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs())
-                        else {
-                            return false;
-                        };
-
-                        return cached_size == current_size && cached_mtime == current_mtime;
-                    }
+                    return cached_size == current_size && cached_mtime == current_mtime;
                 }
-                return false;
             }
+            return false;
         }
 
         true
     }
 
-    /// Read TTL from .meta file (bytes 16-23). Returns None if not present.
-    fn read_meta_ttl(&self, cache_path: &Path) -> Option<u64> {
+    /// Read the `.meta` sidecar next to a cache entry. `None` means there is none; a sidecar that
+    /// exists but cannot be read comes back empty, which fails source-file validation.
+    fn read_meta(&self, cache_path: &Path) -> Option<Vec<u8>> {
         let file_stem = cache_path.file_stem()?.to_str()?;
         let namespace = self.infer_namespace(cache_path);
-        let meta_path = self.get_metadata_path(file_stem, namespace.as_deref());
-        let bytes = fs::read(&meta_path).ok()?;
-        if bytes.len() >= 24 {
-            Some(u64::from_le_bytes(bytes[16..24].try_into().unwrap()))
-        } else {
-            None
+        match fs::read(self.get_metadata_path(file_stem, namespace.as_deref())) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(Vec::new()),
         }
     }
 
@@ -448,22 +448,9 @@ impl GenericCache {
         );
 
         if self.should_run_cleanup() {
-            if let Some(cache_path_str) = self.cache_dir.to_str()
-                && let Err(e) = smart_cleanup_cache(
-                    cache_path_str,
-                    self.max_age_days,
-                    self.max_cache_size_mb,
-                    self.min_free_space_mb,
-                )
-            {
-                // Swallowing this hides an unbounded cache from the operator.
-                tracing::warn!(
-                    { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
-                    error = %e,
-                    "Cache cleanup failed; the cache may exceed its configured size and age limits"
-                );
-            }
+            // The marker is touched first so concurrent writers do not each start a scan.
             self.touch_cleanup_marker();
+            self.run_cleanup_in_background();
         }
 
         Ok(())
@@ -478,6 +465,47 @@ impl GenericCache {
     /// Check if cleanup should run based on filesystem marker timestamp.
     ///
     /// Multi-worker safe: uses filesystem mtime instead of in-memory counter.
+    /// Enforce the age and size limits off the writer's thread: the scan walks the whole directory.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_cleanup_in_background(&self) {
+        let cache_dir = self.cache_dir.clone();
+        let (max_age_days, max_cache_size_mb, min_free_space_mb) =
+            (self.max_age_days, self.max_cache_size_mb, self.min_free_space_mb);
+        let spawned = std::thread::Builder::new()
+            .name("xberg-cache-cleanup".to_string())
+            .spawn(move || Self::cleanup_dir(&cache_dir, max_age_days, max_cache_size_mb, min_free_space_mb));
+        if let Err(e) = spawned {
+            tracing::warn!(
+                { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
+                error = %e,
+                "Could not start the cache cleanup thread; the cache may exceed its configured size and age limits"
+            );
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn run_cleanup_in_background(&self) {
+        Self::cleanup_dir(
+            &self.cache_dir,
+            self.max_age_days,
+            self.max_cache_size_mb,
+            self.min_free_space_mb,
+        );
+    }
+
+    fn cleanup_dir(cache_dir: &Path, max_age_days: f64, max_cache_size_mb: f64, min_free_space_mb: f64) {
+        if let Some(cache_path_str) = cache_dir.to_str()
+            && let Err(e) = smart_cleanup_cache(cache_path_str, max_age_days, max_cache_size_mb, min_free_space_mb)
+        {
+            // Swallowing this hides an unbounded cache from the operator.
+            tracing::warn!(
+                { conventions::OPERATION } = conventions::operations::CACHE_WRITE,
+                error = %e,
+                "Cache cleanup failed; the cache may exceed its configured size and age limits"
+            );
+        }
+    }
+
     fn should_run_cleanup(&self) -> bool {
         let marker = self.cache_dir.join(".last_cleanup");
         match fs::metadata(&marker) {
