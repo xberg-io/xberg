@@ -468,6 +468,40 @@ mod tests {
     use seams::ProgressEvent;
 
     #[test]
+    fn cached_result_round_trips_image_bytes_without_json_array_bloat() {
+        let data = bytes::Bytes::from(vec![0xAB_u8; 4096]);
+        let result = ExtractionResult::single(ExtractedDocument {
+            content: "with image".to_string(),
+            images: Some(vec![crate::types::ExtractedImage {
+                data: data.clone(),
+                format: "png".into(),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        });
+
+        let encoded = extract_impl::encode_cached_result(&result).unwrap();
+        let json = serde_json::to_vec(&result).unwrap();
+        assert!(encoded.len() < 5_000, "msgpack payload was {} bytes", encoded.len());
+        assert!(
+            json.len() > 3 * encoded.len(),
+            "json {} vs msgpack {}",
+            json.len(),
+            encoded.len()
+        );
+
+        let decoded = extract_impl::decode_cached_result(&encoded).unwrap();
+        assert_eq!(decoded.results[0].content, "with image");
+        assert_eq!(decoded.results[0].images.as_ref().unwrap()[0].data, data);
+    }
+
+    #[test]
+    fn json_encoded_cache_entry_is_a_decode_miss() {
+        let json = serde_json::to_vec(&ExtractionResult::single(ExtractedDocument::default())).unwrap();
+        assert!(extract_impl::decode_cached_result(&json).is_err());
+    }
+
+    #[test]
     fn default_engine_disables_the_engine_cache_seam() {
         let engine = Engine::new_default();
 
@@ -636,7 +670,7 @@ mod tests {
             ..Default::default()
         });
         let cache = Arc::new(StubCacheBackend {
-            cached_payload: serde_json::to_vec(&cached_result).unwrap(),
+            cached_payload: extract_impl::encode_cached_result(&cached_result).unwrap(),
             gets: AtomicUsize::new(0),
             puts: AtomicUsize::new(0),
         });
@@ -726,7 +760,7 @@ mod tests {
 
         let legacy_single = legacy_item_key(&input, &config);
         let legacy_batch = legacy_batch_key(&legacy_single);
-        let stale = serde_json::to_vec(&ExtractionResult::single(ExtractedDocument {
+        let stale = extract_impl::encode_cached_result(&ExtractionResult::single(ExtractedDocument {
             content: STALE.to_owned(),
             ..Default::default()
         }))
@@ -864,7 +898,7 @@ mod tests {
             ..Default::default()
         });
         let cache = Arc::new(StubCacheBackend {
-            cached_payload: serde_json::to_vec(&cached_result).unwrap(),
+            cached_payload: extract_impl::encode_cached_result(&cached_result).unwrap(),
             gets: AtomicUsize::new(0),
             puts: AtomicUsize::new(0),
         });

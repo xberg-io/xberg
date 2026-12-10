@@ -598,3 +598,26 @@ async fn should_enforce_rectangular_cells_on_the_extractor_path_gh2296() {
     let error = extractor.extract_content(input, "text/csv", &config).await.unwrap_err();
     assert!(error.to_string().contains("observed 9 cells"), "{error}");
 }
+
+#[tokio::test]
+async fn should_keep_the_table_and_its_element_text_for_a_large_input() {
+    let mut input = String::from("id,name,score\n");
+    let mut row = 0usize;
+    while input.len() < 256 * 1024 + 1024 {
+        row += 1;
+        input.push_str(&format!("{row},name {row},{}.5\n", row % 97));
+    }
+    let config = ExtractionConfig::default();
+
+    let extracted = CsvExtractor::new()
+        .extract_content(input.as_bytes(), "text/csv", &config)
+        .await
+        .unwrap();
+    let direct = extract_csv_document(input.as_bytes(), "text/csv", &config).unwrap();
+
+    assert_eq!(extracted.tables[0].cells, direct.tables[0].cells);
+    assert_eq!(extracted.tables[0].markdown, direct.tables[0].markdown);
+    let table_text = &extracted.elements.last().unwrap().text;
+    assert!(table_text.starts_with("id name score\n1 name 1 "), "{table_text}");
+    assert!(table_text.ends_with('\n'));
+}

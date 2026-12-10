@@ -134,7 +134,7 @@ async fn extract_scoped(
     let cache_key = apply_context(cache_key, &context);
     if let Some(key) = cache_key.as_deref()
         && let Some(cached_bytes) = inner.cache.get(key).await
-        && let Ok(cached_result) = serde_json::from_slice::<ExtractionResult>(&cached_bytes)
+        && let Ok(cached_result) = decode_cached_result(&cached_bytes)
         && cacheability::is_cacheable()
     {
         inner.progress.emit(ProgressEvent {
@@ -171,7 +171,7 @@ async fn extract_scoped(
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
                 && cacheability::can_publish_outer_result()
-                && let Ok(serialized) = serde_json::to_vec(output)
+                && let Ok(serialized) = encode_cached_result(output)
             {
                 inner.cache.put(&key, serialized, None).await;
             }
@@ -390,7 +390,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     let cache_key = apply_context(cache_key, &context);
     if let Some(key) = cache_key.as_deref()
         && let Some(cached_bytes) = inner.cache.get(key).await
-        && let Ok(cached_result) = serde_json::from_slice::<ExtractionResult>(&cached_bytes)
+        && let Ok(cached_result) = decode_cached_result(&cached_bytes)
         && cacheability::is_cacheable()
     {
         inner.progress.emit(ProgressEvent {
@@ -409,7 +409,7 @@ async fn extract_batch_scoped<I: BatchInputRef>(
                 && let Some(key) = cache_key
                 && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
                 && cacheability::can_publish_outer_result()
-                && let Ok(serialized) = serde_json::to_vec(output)
+                && let Ok(serialized) = encode_cached_result(output)
             {
                 inner.cache.put(&key, serialized, None).await;
             }
@@ -2149,6 +2149,20 @@ fn error_code(error: &XbergError) -> u32 {
 
 fn error_type(error: &XbergError) -> &'static str {
     error.extraction_error_type()
+}
+
+/// Encode a result for the engine cache as named-field msgpack, so image bytes stay binary
+/// instead of becoming JSON arrays of numbers (about 3.5x their size).
+pub(super) fn encode_cached_result(
+    result: &ExtractionResult,
+) -> std::result::Result<Vec<u8>, rmp_serde::encode::Error> {
+    rmp_serde::to_vec_named(result)
+}
+
+/// Decode an engine-cache payload; a payload in any other encoding (such as a JSON entry written
+/// before this format) fails to decode and is treated as a miss by the callers.
+pub(super) fn decode_cached_result(bytes: &[u8]) -> std::result::Result<ExtractionResult, rmp_serde::decode::Error> {
+    rmp_serde::from_slice(bytes)
 }
 
 #[cfg(all(test, feature = "tokio-runtime"))]
