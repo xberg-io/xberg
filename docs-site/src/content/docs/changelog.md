@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** the page probes, the script and picture-layer checks and the OCR page renderers reopen the PDF from the extraction's shared buffer instead of copying the whole file for each open (#3807).
 - **ocr:** the WebAssembly Tesseract backend borrows the caller's `tessdata_bytes` entry or the bundled English model instead of copying several megabytes per request, and a standalone image that needs no resize is passed to OCR as-is instead of being re-encoded as PNG; a resized one is re-encoded with fast compression (#3829, #3863).
 - **pdf:** the page rasterizer's font file cache is bounded by a 128 MiB least-recently-used budget (`set_global_font_file_cache_budget`), evicts the parsed faces built over an evicted file, and is released by `clear_global_font_cache`. The unused `load_unicode_fallback_bytes` and `load_cjk_fallback_bytes` helpers are removed. (#3842)
 - **pdf:** the page rasterizer reads a system font file once and shares it across every face of a `.ttc` collection instead of copying the whole file per face, and the bundled CJK fallback font is held in memory once instead of three times (#3842)

@@ -13,7 +13,7 @@ pub(super) enum PageOcrStart<'a> {
 /// back the document-level answer when the backend read the whole document itself.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare<'a>(
-    content: Option<&'a [u8]>,
+    content: Option<&'a bytes::Bytes>,
     images: Option<&'a [image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&'a [crate::layout::DetectionResult]>,
     config: &'a ExtractionConfig,
@@ -380,7 +380,7 @@ pub(super) async fn prepare<'a>(
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let background_noise = ahash::AHashMap::<usize, super::symbol_noise_background::Evidence>::new();
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-    let certified_background = content.is_some_and(super::symbol_noise_background::certified_source);
+    let certified_background = content.is_some_and(|bytes| super::symbol_noise_background::certified_source(bytes));
     #[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let certified_background = certified_background && !super::symbol_noise_lines::texture::replay_disabled();
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

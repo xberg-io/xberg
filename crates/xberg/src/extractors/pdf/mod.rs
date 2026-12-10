@@ -515,16 +515,6 @@ impl<'a> PdfSource<'a> {
             source => source,
         }
     }
-
-    /// The shared buffer the native engine takes over, and the caller's slice when the
-    /// source was borrowed.
-    fn into_parts(self) -> (bytes::Bytes, Option<&'a [u8]>) {
-        match self {
-            Self::Borrowed(bytes) => (bytes::Bytes::copy_from_slice(bytes), Some(bytes)),
-            Self::Copied(bytes, shared) => (shared, Some(bytes)),
-            Self::Shared(bytes) => (bytes, None),
-        }
-    }
 }
 
 impl<'a> From<&'a [u8]> for PdfSource<'a> {
@@ -1581,7 +1571,7 @@ type WholePageOcrOutput = (
 
 #[cfg(all(test, paddle_ocr, feature = "ocr"))]
 async fn run_ocr_with_layout(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<ocr::PageOcrHints>,
@@ -1626,7 +1616,7 @@ struct PageOcrLayoutContext<'a> {
 /// OCR. Layout failures are logged and OCR continues without layout hints.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 async fn run_ocr_with_layout_pages(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     context: PageOcrLayoutContext<'_>,
@@ -2287,8 +2277,8 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
 /// rasters are normalized, and a rotated page's markdown raster is replaced by
 /// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn pdf_page_sizes_pt(content: &[u8], page_count: usize) -> Option<Vec<(f32, f32)>> {
-    let doc = crate::pdf::native::open_page_prefix(content.to_vec(), Some(page_count)).ok()?;
+fn pdf_page_sizes_pt(content: &bytes::Bytes, page_count: usize) -> Option<Vec<(f32, f32)>> {
+    let doc = crate::pdf::native::open_page_prefix(content.clone(), Some(page_count)).ok()?;
     Some(
         (0..page_count)
             .map(|index| crate::pdf::render::get_page_dimensions_pt(&doc, index))
@@ -2362,7 +2352,7 @@ struct FormulaContext<'a> {
     model: Option<crate::core::config::layout::FormulaModel>,
     #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
     vlm: Option<&'a crate::core::config::LlmConfig>,
-    content: &'a [u8],
+    content: &'a bytes::Bytes,
     /// The request's cancellation token; recognition stops between crops and decode steps once it fires.
     cancel_token: Option<crate::cancellation::CancellationToken>,
 }
@@ -2370,7 +2360,7 @@ struct FormulaContext<'a> {
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 impl<'a> FormulaContext<'a> {
     /// `None` without `config.layout`.
-    fn new(config: &'a ExtractionConfig, content: &'a [u8]) -> Option<Self> {
+    fn new(config: &'a ExtractionConfig, content: &'a bytes::Bytes) -> Option<Self> {
         let layout = config.layout.as_ref()?;
         let model = formula_model_in_effect(config);
         let vlm = config
@@ -3272,7 +3262,7 @@ pub(crate) async fn recognize_formula_regions_for_test(
         layout,
         model: layout.formula_model,
         vlm: None,
-        content: &[],
+        content: &bytes::Bytes::copy_from_slice(&[]),
         cancel_token: None,
     };
     recognize_pdf_formula_regions(Some(doc), formulas, images, detections, &context)
@@ -3961,7 +3951,7 @@ impl PdfExtractor {
             mut markdown_rendered_pages,
         ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
-        let (blocking_content, borrowed_content) = content.into_parts();
+        let blocking_content = content.to_shared();
         // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
         let blocking_config = Box::new(config.clone());
         #[cfg(feature = "layout-detection")]
@@ -3995,7 +3985,7 @@ impl PdfExtractor {
         })
         .await?;
         #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
-        let content = borrowed_content.unwrap_or(&native_output.source);
+        let content = &native_output.source;
         let bookmark_uris = native_output.bookmark_uris;
         let pdf_revisions = native_output.pdf_revisions;
         let diagrams = native_output.diagrams;

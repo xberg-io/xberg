@@ -111,7 +111,7 @@ async fn recognize(
         layout: &layout,
         model: layout.formula_model,
         vlm: Some(llm),
-        content: &content,
+        content: &bytes::Bytes::copy_from_slice(&content),
         cancel_token: None,
     };
     super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context)
@@ -300,7 +300,8 @@ fn a_vlm_formula_model_is_in_effect_exactly_when_a_vlm_config_is_set() {
         ..with_vlm.ocr.clone().unwrap_or_default()
     };
     let in_effect = |config: &ExtractionConfig| {
-        let context = FormulaContext::new(config, &[]).expect("a layout config");
+        let shared_pdf = bytes::Bytes::copy_from_slice(&[]);
+        let context = FormulaContext::new(config, &shared_pdf).expect("a layout config");
         assert_eq!(context.vlm.is_some(), context.model == Some(FormulaModel::Vlm));
         assert_eq!(super::formula_model_configured(config), context.model.is_some());
         assert_eq!(super::native_layout_readers_configured(config), context.model.is_some());
@@ -374,7 +375,8 @@ async fn a_formula_is_read_by_the_vlm_exactly_when_a_vlm_config_is_set() {
     };
     let content = letter_pdf(1);
     for (config, read) in [(ocr_disabled, "x^{2} + y^{2}"), (no_vlm_config, "x 2 + y 2")] {
-        let context = FormulaContext::new(&config, &content).expect("a layout config");
+        let shared_pdf = bytes::Bytes::copy_from_slice(&content);
+        let context = FormulaContext::new(&config, &shared_pdf).expect("a layout config");
         let mut doc = InternalDocument::default();
         doc.elements
             .push(element(ElementKind::Formula, "x 2 + y 2", REGION_PTS));

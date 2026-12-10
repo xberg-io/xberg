@@ -84,7 +84,8 @@ async fn check_images_driven_ocr_page_frame() {
     crate::plugins::register_ocr_backend(backend.clone()).unwrap();
 
     let content = rotated_landscape_pdf(270);
-    let rendered = render_selected_pages_for_ocr(&content, &[0]).expect("rotated fixture page must render for OCR");
+    let rendered = render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&content), &[0])
+        .expect("rotated fixture page must render for OCR");
     let images: Vec<image::DynamicImage> = rendered.into_iter().map(|(_, image)| image).collect();
 
     assert!(pre_rendered_page_source_dpi((200.0, 100.0), images[0].width(), images[0].height()).is_some());
@@ -111,7 +112,7 @@ async fn check_images_driven_ocr_page_frame() {
     };
     for (layout_rasters_in_page_frame, expected) in [(false, table_pixels), (true, table_points)] {
         let (_, _, tables, ..) = Box::pin(extract_with_ocr_with_page_hints(
-            Some(&content),
+            Some(&bytes::Bytes::copy_from_slice(&content)),
             Some(&images),
             #[cfg(feature = "layout-detection")]
             None,
@@ -240,7 +241,7 @@ mod handoff {
             .scope(
                 DetectionResult::new(600, 300, Vec::new()),
                 Box::pin(run_ocr_with_layout_pages(
-                    &content,
+                    &bytes::Bytes::copy_from_slice(&content),
                     &config,
                     None,
                     PageOcrLayoutContext {
