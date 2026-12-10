@@ -239,12 +239,24 @@ pub(crate) fn is_cjk_char(c: char) -> bool {
     )
 }
 
+/// Returns true for a Hangul syllable (U+AC00..=U+D7AF).
+fn is_hangul_syllable(c: char) -> bool {
+    matches!(c as u32, 0xAC00..=0xD7AF)
+}
+
+/// Han ideographs and kana: scripts written without spaces between words.
+/// Hangul is excluded because Korean separates words with spaces.
+fn is_unspaced_script_char(c: char) -> bool {
+    is_cjk_char(c) && !is_hangul_syllable(c)
+}
+
 /// Returns true if a space should be inserted between two adjacent text chunks.
-/// CJK text should not have spaces between them.
+/// Han and kana text should not have spaces between them; Hangul keeps the
+/// spaces the page draws.
 pub(super) fn needs_space_between(prev: &str, next: &str) -> bool {
-    let prev_ends_cjk = prev.chars().last().is_some_and(is_cjk_char);
-    let next_starts_cjk = next.chars().next().is_some_and(is_cjk_char);
-    !(prev_ends_cjk && next_starts_cjk)
+    let prev_ends_unspaced = prev.chars().last().is_some_and(is_unspaced_script_char);
+    let next_starts_unspaced = next.chars().next().is_some_and(is_unspaced_script_char);
+    !(prev_ends_unspaced && next_starts_unspaced)
 }
 
 /// A raised number at the start of a paragraph can label a note definition.
@@ -291,6 +303,14 @@ pub(super) fn segments_need_space(
         || next_seg.text.chars().next().is_some_and(char::is_whitespace);
     if has_explicit_boundary_space {
         return true;
+    }
+
+    // A line break inside a Hangul word with no space drawn at the boundary
+    // rejoins the word, as `hangul_midword_line_wrap` does for the text pass.
+    let hangul_pair = prev_word.chars().last().is_some_and(is_hangul_syllable)
+        && next_word.chars().next().is_some_and(is_hangul_syllable);
+    if hangul_pair && crosses_visual_line_break(prev_seg, next_seg) {
+        return false;
     }
 
     if !prev_seg.has_same_rotation(next_seg) {
@@ -468,6 +488,37 @@ mod tests {
         let prev = segment("\u{4E00} ", 100.0, 12.0, 12.0, 700.0);
         let next = segment("\u{4E01}", 112.0, 12.0, 12.0, 700.0);
         assert!(!segments_need_space(&prev, "\u{4E00}", &next, "\u{4E01}"));
+    }
+
+    #[test]
+    fn test_needs_space_between_keeps_hangul_word_spaces() {
+        assert!(needs_space_between("\u{C624}\u{B298}", "\u{C544}\u{CE68}"));
+        assert!(needs_space_between("\u{C624}", "\u{4E00}"));
+        assert!(!needs_space_between("\u{3042}", "\u{4E00}"));
+    }
+
+    #[test]
+    fn test_segments_need_space_hangul_words_keep_drawn_space() {
+        let prev = segment("\u{C624}\u{B298} ", 100.0, 24.0, 12.0, 700.0);
+        let next = segment("\u{C544}\u{CE68}", 124.0, 24.0, 12.0, 700.0);
+        assert!(segments_need_space(
+            &prev,
+            "\u{C624}\u{B298}",
+            &next,
+            "\u{C544}\u{CE68}"
+        ));
+    }
+
+    #[test]
+    fn test_segments_need_space_hangul_line_break_without_space_rejoins() {
+        let prev = segment("\u{C624}\u{B298}", 500.0, 24.0, 12.0, 700.0);
+        let next = segment("\u{C544}\u{CE68}", 40.0, 24.0, 12.0, 685.0);
+        assert!(!segments_need_space(
+            &prev,
+            "\u{C624}\u{B298}",
+            &next,
+            "\u{C544}\u{CE68}"
+        ));
     }
 
     #[test]
