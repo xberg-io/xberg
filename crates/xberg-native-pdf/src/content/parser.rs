@@ -561,8 +561,22 @@ fn skip_bracket_array_scan(data: &[u8], start: usize) -> usize {
                     continue;
                 }
             }
+            b'%' => {
+                i = skip_comment_raw(data, i);
+                continue;
+            }
             _ => {}
         }
+        i += 1;
+    }
+    i
+}
+
+/// Offset of the end-of-line byte that ends the `%` comment starting at `i`, or
+/// `data.len()` when the comment runs to the end of the data. The EOL itself is
+/// white space and is left for the caller.
+fn skip_comment_raw(data: &[u8], mut i: usize) -> usize {
+    while i < data.len() && data[i] != b'\n' && data[i] != b'\r' {
         i += 1;
     }
     i
@@ -3790,6 +3804,7 @@ fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
                     pos += 1;
                 }
             }
+            b'%' => pos = skip_comment_raw(data, pos),
             _ => pos += 1,
         }
     }
@@ -8205,5 +8220,67 @@ mod tests {
             "one-line control must keep the text, got: {expected:?}"
         );
         assert_eq!(text_only_ops_debug(&tail(b"\n")), expected);
+    }
+
+    fn shown_strings(stream: &[u8]) -> Vec<Vec<u8>> {
+        let mut shown = Vec::new();
+        parse_and_execute_text_only(stream, |op| {
+            match op {
+                Operator::Tj { text } | Operator::Quote { text } => shown.push(text),
+                Operator::TJ { array } => {
+                    for el in array {
+                        if let TextElement::String(s) = el {
+                            shown.push(s);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        })
+        .unwrap();
+        shown
+    }
+
+    fn path_padding() -> Vec<u8> {
+        let mut pad = Vec::new();
+        for i in 0..14000u32 {
+            pad.extend_from_slice(
+                format!("{}.0 {}.0 m {}.0 {}.0 l n\n", i % 500, (i * 7) % 500, i % 97, i % 89).as_bytes(),
+            );
+        }
+        assert!(pad.len() > 256 * 1024);
+        pad
+    }
+
+    #[test]
+    fn a_comment_in_a_skipped_array_does_not_end_it_early() {
+        let cases: [(&str, &[u8]); 3] = [
+            ("bracket in comment", b"[ (a) % ]\n (b) ] TJ"),
+            ("paren in comment", b"[ (a) % (\n ] TJ"),
+            ("dash array", b"[ 3 % ]\n 2 ] 0 d"),
+        ];
+        for (label, src) in cases {
+            let end = src.iter().rposition(|&b| b == b']').unwrap() + 1;
+            assert_eq!(skip_array_raw(src, 0), Some(end), "skip_array_raw, {label}");
+            assert_eq!(skip_bracket_array_scan(src, 0), end, "skip_bracket_array_scan, {label}");
+        }
+    }
+
+    #[test]
+    fn a_comment_in_a_text_array_keeps_the_shown_strings_in_a_large_stream() {
+        let tails: [&[u8]; 3] = [
+            b"BT /F1 12 Tf [ (alpha) % ]\n ] TJ ET\n",
+            b"BT /F1 12 Tf [ (alpha) % (\n ] TJ ET\n",
+            b"[ 3 % ]\n 2 ] 0 d BT /F1 12 Tf (alpha) Tj ET\n",
+        ];
+        let pad = path_padding();
+        for tail in tails {
+            let small = shown_strings(tail);
+            assert_eq!(small, [b"alpha".to_vec()], "small stream");
+            let mut large_stream = pad.clone();
+            large_stream.extend_from_slice(tail);
+            assert_eq!(shown_strings(&large_stream), small, "large stream");
+        }
     }
 }
