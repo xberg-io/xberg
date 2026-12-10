@@ -753,6 +753,98 @@ impl Plugin for EpubExtractor {
 }
 
 #[cfg(feature = "office")]
+fn extract_epub_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    tracing::debug!(format = "epub", size_bytes = content.len(), "extraction starting");
+    let mut budget = SecurityBudget::from_config(config);
+    let cursor = Cursor::new(content);
+
+    let mut archive = ZipArchive::new(cursor).map_err(|e| crate::XbergError::Parsing {
+        message: format!("Failed to open EPUB as ZIP: {}", e),
+        source: None,
+    })?;
+
+    let security_limits = config.security_limits.clone().unwrap_or_default();
+    ZipBombValidator::new(security_limits.clone())
+        .validate(&mut archive)
+        .map_err(|e| crate::XbergError::validation(e.to_string()))?;
+
+    let container_xml = read_file_from_zip(&mut archive, "META-INF/container.xml")?;
+    let opf_path = parse_container_xml(&container_xml)?;
+
+    let manifest_dir = if let Some(last_slash) = opf_path.rfind('/') {
+        opf_path[..last_slash].to_string()
+    } else {
+        String::new()
+    };
+
+    let opf_xml = read_file_from_zip(&mut archive, &opf_path)?;
+    let (package, mut processing_warnings) = parse_opf(&opf_xml, &manifest_dir, &mut budget)?;
+    let additional_metadata = build_additional_metadata(&package.metadata);
+    let epub_format_metadata = FormatMetadata::Epub(EpubMetadata {
+        coverage: package.metadata.coverage.clone(),
+        dc_format: package.metadata.format.clone(),
+        relation: package.metadata.relation.clone(),
+        source: package.metadata.source.clone(),
+        dc_type: package.metadata.dc_type.clone(),
+        cover_image: package.metadata.cover_image_href.clone(),
+    });
+
+    let mut encrypted_members = std::collections::BTreeSet::new();
+    if archive.index_for_name("META-INF/encryption.xml").is_some() {
+        match read_file_from_zip(&mut archive, "META-INF/encryption.xml") {
+            Ok(xml) => encrypted_members = parse_encrypted_members(&xml),
+            Err(error) => processing_warnings.push(ProcessingWarning {
+                source: Cow::Borrowed(EPUB_WARNING_SOURCE),
+                message: Cow::Owned(format!(
+                    "META-INF/encryption.xml could not be read ({}); encrypted members are not detected",
+                    error
+                )),
+            }),
+        }
+    }
+    let (spine_documents, mut body_warnings) =
+        content::read_body_documents(&mut archive, &package, &encrypted_members, &security_limits)?;
+    processing_warnings.append(&mut body_warnings);
+
+    let metadata_map: AHashMap<Cow<'static, str>, serde_json::Value> = additional_metadata
+        .into_iter()
+        .map(|(k, v)| (Cow::Owned(k), v))
+        .collect();
+
+    let cover_image_path = package.metadata.cover_image_href.as_deref();
+    let mut doc =
+        EpubExtractor::build_internal_document(&mut archive, &spine_documents, cover_image_path, &mut budget, config)
+            .unwrap_or_else(|| InternalDocumentBuilder::new("epub").build());
+    doc.mime_type = mime_type.to_string();
+    doc.processing_warnings.extend(processing_warnings);
+
+    let output_format = doc.metadata.output_format.take();
+    let creators = package.metadata.creators;
+    let subjects = package.metadata.subjects;
+    doc.metadata = Metadata {
+        title: package.metadata.title,
+        authors: (!creators.is_empty()).then_some(creators),
+        keywords: (!subjects.is_empty()).then_some(subjects),
+        language: package.metadata.language,
+        created_at: package.metadata.date,
+        format: Some(epub_format_metadata),
+        additional: metadata_map,
+        output_format,
+        ..Default::default()
+    };
+    if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
+        doc.pre_rendered_content = None;
+        doc.metadata.output_format = None;
+    }
+
+    tracing::debug!(
+        element_count = doc.elements.len(),
+        format = "epub",
+        "extraction complete"
+    );
+    Ok(doc)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for EpubExtractor {
@@ -772,95 +864,17 @@ impl InternalDocumentExtractor for EpubExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        tracing::debug!(format = "epub", size_bytes = content.len(), "extraction starting");
-        let mut budget = SecurityBudget::from_config(config);
-        let cursor = Cursor::new(content);
+        extract_epub_sync(content, mime_type, config)
+    }
 
-        let mut archive = ZipArchive::new(cursor).map_err(|e| crate::XbergError::Parsing {
-            message: format!("Failed to open EPUB as ZIP: {}", e),
-            source: None,
-        })?;
-
-        let security_limits = config.security_limits.clone().unwrap_or_default();
-        ZipBombValidator::new(security_limits.clone())
-            .validate(&mut archive)
-            .map_err(|e| crate::XbergError::validation(e.to_string()))?;
-
-        let container_xml = read_file_from_zip(&mut archive, "META-INF/container.xml")?;
-        let opf_path = parse_container_xml(&container_xml)?;
-
-        let manifest_dir = if let Some(last_slash) = opf_path.rfind('/') {
-            opf_path[..last_slash].to_string()
-        } else {
-            String::new()
-        };
-
-        let opf_xml = read_file_from_zip(&mut archive, &opf_path)?;
-        let (package, mut processing_warnings) = parse_opf(&opf_xml, &manifest_dir, &mut budget)?;
-        let additional_metadata = build_additional_metadata(&package.metadata);
-        let epub_format_metadata = FormatMetadata::Epub(EpubMetadata {
-            coverage: package.metadata.coverage.clone(),
-            dc_format: package.metadata.format.clone(),
-            relation: package.metadata.relation.clone(),
-            source: package.metadata.source.clone(),
-            dc_type: package.metadata.dc_type.clone(),
-            cover_image: package.metadata.cover_image_href.clone(),
-        });
-
-        let mut encrypted_members = std::collections::BTreeSet::new();
-        if archive.index_for_name("META-INF/encryption.xml").is_some() {
-            match read_file_from_zip(&mut archive, "META-INF/encryption.xml") {
-                Ok(xml) => encrypted_members = parse_encrypted_members(&xml),
-                Err(error) => processing_warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed(EPUB_WARNING_SOURCE),
-                    message: Cow::Owned(format!(
-                        "META-INF/encryption.xml could not be read ({}); encrypted members are not detected",
-                        error
-                    )),
-                }),
-            }
-        }
-        let (spine_documents, mut body_warnings) =
-            content::read_body_documents(&mut archive, &package, &encrypted_members, &security_limits)?;
-        processing_warnings.append(&mut body_warnings);
-
-        let metadata_map: AHashMap<Cow<'static, str>, serde_json::Value> = additional_metadata
-            .into_iter()
-            .map(|(k, v)| (Cow::Owned(k), v))
-            .collect();
-
-        let cover_image_path = package.metadata.cover_image_href.as_deref();
-        let mut doc =
-            Self::build_internal_document(&mut archive, &spine_documents, cover_image_path, &mut budget, config)
-                .unwrap_or_else(|| InternalDocumentBuilder::new("epub").build());
-        doc.mime_type = mime_type.to_string();
-        doc.processing_warnings.extend(processing_warnings);
-
-        let output_format = doc.metadata.output_format.take();
-        let creators = package.metadata.creators;
-        let subjects = package.metadata.subjects;
-        doc.metadata = Metadata {
-            title: package.metadata.title,
-            authors: (!creators.is_empty()).then_some(creators),
-            keywords: (!subjects.is_empty()).then_some(subjects),
-            language: package.metadata.language,
-            created_at: package.metadata.date,
-            format: Some(epub_format_metadata),
-            additional: metadata_map,
-            output_format,
-            ..Default::default()
-        };
-        if config.runs_ocr_on_embedded_images() && !doc.images.is_empty() {
-            doc.pre_rendered_content = None;
-            doc.metadata.output_format = None;
-        }
-
-        tracing::debug!(
-            element_count = doc.elements.len(),
-            format = "epub",
-            "extraction complete"
-        );
-        Ok(doc)
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_epub_sync).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
