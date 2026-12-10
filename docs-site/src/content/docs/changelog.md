@@ -146,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **formula-recognition:** `recognize_crop_blocking` is built only with `pdf`, its sole caller, so a build with `ocr` and `formula-recognition` but no `pdf` no longer fails `-D warnings` on dead code (#4050).
 - **pdf:** on a page whose content stream exceeds 256 KiB, a text region that follows a marked-content `BDC` now starts at the `BDC` operands instead of the start of its line, so a `cm` or properties dictionary wrapped onto that line is no longer cut and no longer builds a wrong matrix (#3697).
 - **ocr:** formula recognition on the image layout route uses the same provider as layout detection: `XBERG_ORT_EP`, then `layout.acceleration`, then the top-level `acceleration`, then `auto`; a global `acceleration` with no `layout.acceleration` no longer leaves it on `auto` (#3725).
 - **pdf:** an embedded Type 1 font with `MacRomanEncoding` draws `quotesingle` and `grave` for codes 39 and 96 instead of StandardEncoding's `quoteright` and `quoteleft`; WinAnsi and PDFDoc already did, and a test now pins all four named encodings (#4038).
