@@ -814,9 +814,9 @@ impl InternalDocumentExtractor for StructuredExtractor {
             | "text/json"
             | "application/csl+json"
             | GEOJSON_MIME_TYPE
-            | "application/vnd.geo+json" => crate::extraction::structured::parse_json(content, None)?,
+            | "application/vnd.geo+json" => crate::extraction::structured::parse_json_rendering(content, None, false)?,
             "application/x-ndjson" | "application/jsonl" | "application/x-jsonlines" => {
-                crate::extraction::structured::parse_jsonl(content, None)?
+                crate::extraction::structured::parse_jsonl_rendering(content, None, false)?
             }
             "application/yaml" | "application/x-yaml" | "text/yaml" | "text/x-yaml" => {
                 crate::extraction::structured::parse_yaml(content)?

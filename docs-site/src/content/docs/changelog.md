@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **json,jsonl:** documents whose root the structure builder walks no longer pretty-print a second copy of themselves
 - **pdf:** resolving a page by walking the page tree reads each node it passes without deep-copying it, so reaching one of the first pages of a flat tree no longer copies every earlier leaf dictionary (#3844).
 - **pdf:** native structure assembly skips outline heading recovery when the document has no outline, borrows a paragraph's text instead of cloning it in the heading and changelog checks, and compares consecutive paragraphs' collapsed text only when their cheap shape checks already agree (#3853).
 - **pdf,cli:** appending a polygon annotation reserves its output buffer once instead of reallocating the whole PDF on the first write, and `xberg extract --format json` streams the envelope to stdout instead of building the whole string first (#3896).
