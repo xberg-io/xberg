@@ -165,7 +165,8 @@
 /// Invalidate cached PDFs whose `layout.strategy: auto` pages were selected by the old geometry pre-screen. ~keep
 /// Invalidate cached Markdown whose emphasis, list items and trailing whitespace changed with comrak 1.4. ~keep
 /// Invalidate cached PDFs whose untyped pagination text split the reading order of a table page and whose thousands-grouped column numbers were split into tokens (#3784). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 62;
+/// Invalidate cached OCR results and PDFs whose scanned table text was written twice, in the page after the first of a batch and in Markdown and HTML (#4012). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 63;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
