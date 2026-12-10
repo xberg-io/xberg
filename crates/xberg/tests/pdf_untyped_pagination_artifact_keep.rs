@@ -639,3 +639,188 @@ fn a_prime_inside_an_untyped_tag_in_the_body_stays_with_its_operands() {
         );
     }
 }
+
+const TABLE_HEADER: &str = "And your filing status is-";
+const TABLE_PAGE_NUMBER: &str = "(Continued)";
+const TABLE_RUNNING_HEAD: &str = "Harbor Ledger Annual Digest";
+/// The top of a spanning line that the table takes in as a cell of its first row.
+const NEAR_TOP: f32 = 60.0;
+/// The top of a spanning line that sits above the table text and outside the table box, so that the line
+/// stays a paragraph of its own and is not a table cell.
+const ABOVE_TOP: f32 = 58.0;
+
+/// Draws one line of text `top` points below the top edge of a 612 by 792 page. A line with a `tag` is wrapped in
+/// that artifact tag.
+fn table_line(content: &mut String, tag: Option<&str>, bold: bool, x: f32, top: f32, size: f32, text: &str) {
+    let font = if bold { "F2" } else { "F1" };
+    let show = format!("BT /{font} {size} Tf {x:.2} {:.2} Td ({text}) Tj ET\n", 792.0 - top);
+    match tag {
+        Some(tag) => content.push_str(&format!("/Artifact << {tag} >> BDC {show}EMC\n")),
+        None => content.push_str(&show),
+    }
+}
+
+/// One panel of a printed credit table: a spanning header line 2 points above the first label row, three
+/// label rows, a row of group numbers and thirty rows of amounts. The table text carries the untyped tag.
+fn table_panel(content: &mut String, x0: f32, first_amount: i32, header: Option<(&str, f32)>) {
+    if let Some((tag, top)) = header {
+        table_line(content, Some(tag), false, x0 + 120.0, top, 9.0, TABLE_HEADER);
+    }
+    for (top, left, middle, right) in [
+        (
+            71.0,
+            "If the amount you",
+            "Single, head of household,",
+            "Married filing jointly",
+        ),
+        (78.0, "are looking up from", "or qualifying surviving", "and you have-"),
+        (85.0, "the worksheet is-", "spouse and you have-", ""),
+    ] {
+        table_line(content, None, false, x0, top, 6.5, left);
+        table_line(content, None, true, x0 + 75.0, top, 6.5, middle);
+        if !right.is_empty() {
+            table_line(content, None, true, x0 + 175.0, top, 6.5, right);
+        }
+    }
+    for group_x in [x0 + 80.0, x0 + 175.0] {
+        for index in 0..4 {
+            table_line(
+                content,
+                Some(UNTYPED),
+                false,
+                group_x + 22.0 * index as f32,
+                95.0,
+                6.5,
+                &index.to_string(),
+            );
+        }
+    }
+    table_line(content, Some(UNTYPED), false, x0, 107.0, 6.5, "At least But less");
+    table_line(content, Some(UNTYPED), false, x0 + 120.0, 107.0, 6.5, "Your credit is-");
+    table_line(content, Some(UNTYPED), false, x0 + 215.0, 107.0, 6.5, "Your credit is-");
+    table_line(content, Some(UNTYPED), false, x0 + 40.0, 114.0, 6.5, "than");
+    for row in 0..30 {
+        let top = 125.0 + 7.0 * row as f32;
+        let amount = first_amount + 50 * row;
+        table_line(content, Some(UNTYPED), false, x0, top, 6.5, &format!("{amount}"));
+        table_line(
+            content,
+            Some(UNTYPED),
+            false,
+            x0 + 40.0,
+            top,
+            6.5,
+            &format!("{}", amount + 50),
+        );
+        for index in 0..4 {
+            let left = (900 - 8 * row - 700 * i32::from(index == 0)).max(0);
+            let right = 1900 + 8 * row + 1000 * index;
+            table_line(
+                content,
+                Some(UNTYPED),
+                false,
+                x0 + 80.0 + 22.0 * index as f32,
+                top,
+                6.5,
+                &left.to_string(),
+            );
+            table_line(
+                content,
+                Some(UNTYPED),
+                false,
+                x0 + 175.0 + 22.0 * index as f32,
+                top,
+                6.5,
+                &right.to_string(),
+            );
+        }
+    }
+}
+
+/// A page with two table panels, a title, a bottom band that holds the untyped words `(Continued)` and a page
+/// number, and optionally a running head far above the table. `header` is the tag and the top of the
+/// spanning line of each panel, or `None` for no such line.
+fn table_pdf(header: Option<(&str, f32)>, running_head: bool) -> Vec<u8> {
+    let mut content = String::new();
+    table_line(
+        &mut content,
+        None,
+        true,
+        42.0,
+        31.0,
+        9.0,
+        "Earned Income Credit (EIC) Table - Continued",
+    );
+    if running_head {
+        table_line(&mut content, Some(UNTYPED), false, 400.0, 18.0, 8.0, TABLE_RUNNING_HEAD);
+    }
+    table_panel(&mut content, 42.0, 44000, header);
+    table_panel(&mut content, 310.0, 47200, header);
+    table_line(&mut content, Some(UNTYPED), false, 280.0, 760.0, 6.5, TABLE_PAGE_NUMBER);
+    table_line(&mut content, Some(UNTYPED), false, 300.0, 774.0, 6.5, "23");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [5 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R \
+         /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+    ];
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+    }
+    let xref = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for offset in offsets {
+        out.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    out.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    out.into_bytes()
+}
+
+/// How often `text` occurs in the Markdown of `pdf` in each of the four modes.
+fn table_counts(pdf: &[u8], text: &str) -> [usize; 4] {
+    MODES.map(|mode| extract(pdf, mode).matches(text).count())
+}
+
+#[test]
+fn a_header_line_that_a_table_claims_is_kept_in_every_mode() {
+    // Both spanning lines sit 3 points above the table box, less than one line height, and carry the untyped
+    // tag in the top band. The table claims them, so they are table text and not page furniture.
+    let bytes = table_pdf(Some((UNTYPED, NEAR_TOP)), false);
+    assert_eq!(table_counts(&bytes, "filing status"), [2, 2, 2, 2]);
+}
+
+#[test]
+fn a_typed_header_line_above_a_table_follows_only_the_header_setting() {
+    let bytes = table_pdf(Some((TYPED_HEADER, NEAR_TOP)), false);
+    assert_eq!(table_counts(&bytes, "filing status"), [0, 2, 0, 2]);
+}
+
+#[test]
+fn a_running_head_far_above_a_table_follows_only_the_header_setting() {
+    let bytes = table_pdf(None, true);
+    assert_eq!(table_counts(&bytes, TABLE_RUNNING_HEAD), [0, 1, 0, 1]);
+}
+
+#[test]
+fn a_page_number_in_the_bottom_band_below_a_table_follows_the_band_rule() {
+    let bytes = table_pdf(Some((UNTYPED, NEAR_TOP)), false);
+    assert_eq!(table_counts(&bytes, TABLE_PAGE_NUMBER), [0, 1, 1, 1]);
+}
+
+#[test]
+fn a_kept_header_line_above_a_table_box_is_not_added_a_second_time() {
+    // The line is a paragraph above the table box. With the headers shown, the content filter already keeps it,
+    // so the table must not claim it again: each of the two lines shows once in every mode.
+    let bytes = table_pdf(Some((UNTYPED, ABOVE_TOP)), false);
+    assert_eq!(table_counts(&bytes, "filing status"), [2, 2, 2, 2]);
+}

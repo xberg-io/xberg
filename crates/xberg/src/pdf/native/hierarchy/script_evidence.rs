@@ -110,6 +110,9 @@ pub(crate) struct NativePageSegments {
     pub(crate) segments: Vec<SegmentData>,
     owners: Vec<ScriptOwner>,
     prose_rows: Vec<Vec<SegmentKey>>,
+    /// The runs that an untyped pagination tag put in a margin band and the content filter drops. They are
+    /// not in `segments`; a table that claims one adds it back.
+    pub(crate) band_untyped: Vec<SegmentData>,
     #[cfg(feature = "formula-recognition")]
     pub(crate) inline_math_glyphs: Vec<SegmentKey>,
 }
@@ -164,6 +167,7 @@ impl NativePageSegments {
             segments,
             owners,
             prose_rows,
+            band_untyped: Vec::new(),
         }
     }
 
@@ -679,14 +683,19 @@ fn extract_page(
 ) -> crate::pdf::error::Result<NativePageSegments> {
     let mut prime_witnesses = Vec::new();
     let mut cmsy = Vec::new();
+    let mut band_spans = Vec::new();
     let capture = (cfg!(feature = "formula-recognition") && matches!(doc.doc.get_page_rotation(page), Ok(0)))
         .then_some(&mut cmsy);
+    let captures = super::PageCaptures {
+        prime_witnesses: Some(&mut prime_witnesses),
+        cmsy_witnesses: capture,
+        band_spans: Some(&mut band_spans),
+    };
     let spans = super::extract_final_spans_from_page_with_primes(
         doc,
         page,
         geometry,
-        Some(&mut prime_witnesses),
-        capture,
+        captures,
         Some(super::super::math_latex::Delimiters::Sentinels),
     )?;
     #[cfg(feature = "formula-recognition")]
@@ -701,6 +710,15 @@ fn extract_page(
     {
         captured.inline_math_glyphs = inline_math_glyphs;
     }
+    captured.band_untyped = band_spans
+        .into_iter()
+        .filter(|span| {
+            span.artifact_type
+                .as_ref()
+                .is_some_and(|artifact| !artifacts.keeps(artifact))
+        })
+        .map(|span| super::project_final_span(span, roles, geometry))
+        .collect();
     if !captured.prose_rows.is_empty()
         && (!doc
             .doc

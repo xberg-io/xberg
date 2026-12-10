@@ -6259,6 +6259,19 @@ fn build_document_structure_with_native(
         pages_with_bboxes = extracted_table_bboxes_by_page.len(),
         "native table bbox suppression map built"
     );
+    if let Some(pages) = &native_pages {
+        for (page_index, page) in pages.iter().enumerate() {
+            let (Some(tables), Some(segments)) = (
+                extracted_table_bboxes_by_page.get(&page_index),
+                all_page_segments.get_mut(page_index),
+            ) else {
+                continue;
+            };
+            let upright =
+                native_document.is_some_and(|document| matches!(document.get_page_rotation(page_index), Ok(0)));
+            restore_table_claimed_band_runs(segments, &page.band_untyped, tables, upright);
+        }
+    }
 
     #[cfg(feature = "layout-detection")]
     let validations_by_page: ahash::AHashMap<usize, Vec<super::regions::layout_validation::RegionValidation>> = {
@@ -8471,6 +8484,45 @@ fn covered_fraction(seg: &SegmentData, bb: &crate::types::BoundingBox) -> f32 {
         return 0.0;
     }
     (inter_right - inter_left) / seg.width * height_share
+}
+
+/// Adds to `segments` each run of `band_runs` that a table of the page claims. A band run is a run that an
+/// untyped pagination tag put in a margin band and the content filter dropped. The run goes before the first
+/// segment that lies wholly below it, so it keeps its place in the reading order.
+fn restore_table_claimed_band_runs(
+    segments: &mut Vec<SegmentData>,
+    band_runs: &[SegmentData],
+    tables: &[TableCoverage],
+    upright: bool,
+) {
+    for run in band_runs
+        .iter()
+        .filter(|run| tables.iter().any(|table| table_claims_band_run(run, table, upright)))
+    {
+        let at = segments
+            .iter()
+            .position(|segment| segment.y + segment.height <= run.y)
+            .unwrap_or(segments.len());
+        segments.insert(at, run.clone());
+    }
+}
+
+/// Whether a table claims a run of an untyped pagination tag: the table's box covers at least half of the run,
+/// or, on an upright page, the run lies above the box's top edge with a gap no larger than its own height and
+/// overlaps the box's width.
+fn table_claims_band_run(run: &SegmentData, table: &TableCoverage, upright: bool) -> bool {
+    covers(run, table) || (upright && sits_just_above(run, &table.bbox))
+}
+
+/// Whether a run with text lies above the top edge of `bb` by no more than its own height and shares width
+/// with `bb`.
+fn sits_just_above(run: &SegmentData, bb: &crate::types::BoundingBox) -> bool {
+    let gap = run.y - bb.y1 as f32;
+    !run.text.trim().is_empty()
+        && run.height > 0.0
+        && (0.0..=run.height).contains(&gap)
+        && run.x < bb.x1 as f32
+        && run.x + run.width > bb.x0 as f32
 }
 
 /// Whether a table covers at least half of a segment and carries its text.

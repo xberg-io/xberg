@@ -1136,17 +1136,32 @@ fn extract_final_spans_from_page(
     page_index: usize,
     script_geometry: ScriptGeometry,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
-    extract_final_spans_from_page_with_primes(doc, page_index, script_geometry, None, None, None)
+    extract_final_spans_from_page_with_primes(doc, page_index, script_geometry, PageCaptures::default(), None)
 }
 
+/// The side outputs of one page extraction. A field left `None` is not captured.
+#[derive(Default)]
+struct PageCaptures<'a> {
+    prime_witnesses: Option<&'a mut Vec<script_evidence::LiteralPrimeWitness>>,
+    cmsy_witnesses: Option<&'a mut Vec<xberg_native_pdf::layout::TextSpan>>,
+    /// A copy of every span that carried an untyped pagination tag and now has a header or page-number type
+    /// from its band.
+    band_spans: Option<&'a mut Vec<xberg_native_pdf::layout::TextSpan>>,
+}
+
+/// The spans of one page, in reading order, and the side outputs that `captures` asks for.
 fn extract_final_spans_from_page_with_primes(
     doc: &NativeDocument,
     page_index: usize,
     script_geometry: ScriptGeometry,
-    prime_witnesses: Option<&mut Vec<script_evidence::LiteralPrimeWitness>>,
-    cmsy_witnesses: Option<&mut Vec<xberg_native_pdf::layout::TextSpan>>,
+    captures: PageCaptures<'_>,
     math: Option<super::math_latex::Delimiters>,
 ) -> Result<Vec<xberg_native_pdf::layout::TextSpan>> {
+    let PageCaptures {
+        prime_witnesses,
+        cmsy_witnesses,
+        band_spans,
+    } = captures;
     let reading_order = xberg_native_pdf::document::ReadingOrder::TopToBottom;
     // Only the spans and the page size are read below, so the per-character list is not built. ~keep
     let extracted = if script_geometry == ScriptGeometry::Preserve {
@@ -1189,7 +1204,10 @@ fn extract_final_spans_from_page_with_primes(
     }
     // ~keep The reading-order passes read the untyped tags as extracted: a retyped span joins the flow that the
     // stream-column test judges, and its position can split a column that the stream order reads whole.
-    resolve_untyped_pagination(doc, page_index, &mut page_text_data);
+    let band_typed = resolve_untyped_pagination(doc, page_index, &mut page_text_data);
+    if let Some(band_spans) = band_spans {
+        *band_spans = band_typed;
+    }
     // Formulas are rebuilt before script rejoining folds their scripts into base text. ~keep
     let spans = math
         .and_then(|delimiters| super::math_latex::rewrite_math_spans_with(&page_text_data.spans, delimiters))
@@ -1224,12 +1242,13 @@ fn capture_literal_primes_as_typed(
 /// has no finite extent, keeps its untyped value and is dropped in every mode. The band is the one the structure
 /// pipeline applies to a typed header or footer, measured on the visible box and the display's vertical
 /// axis, which is the horizontal axis of a page turned by 90 or 270 degrees. It runs after the reading-order
-/// passes, which see the tag as extracted.
+/// passes, which see the tag as extracted. It returns a copy of each span that took a header or page-number type
+/// from its band, so that a table which claims the span can take it back.
 fn resolve_untyped_pagination(
     doc: &NativeDocument,
     page_index: usize,
     page_text_data: &mut xberg_native_pdf::layout::PageText,
-) {
+) -> Vec<xberg_native_pdf::layout::TextSpan> {
     use crate::pdf::structure::pipeline::PageBandFrame;
     use xberg_native_pdf::extractors::text::{ArtifactType, PaginationSubtype};
 
@@ -1239,7 +1258,7 @@ fn resolve_untyped_pagination(
         .iter()
         .any(|span| span.artifact_type.as_ref() == Some(&untyped))
     {
-        return;
+        return Vec::new();
     }
     let rotation = doc.doc.get_page_rotation(page_index).unwrap_or(0);
     let (left, bottom, right, top) = doc.doc.get_page_visible_box(page_index).unwrap_or((
@@ -1257,15 +1276,25 @@ fn resolve_untyped_pagination(
         _ => (PageBandFrame::new(top, bottom), |r| (r.y, r.y + r.height)),
     };
     if !(frame.height().is_finite() && frame.height() > 0.0) {
-        return;
+        return Vec::new();
     }
+    let mut band_typed = Vec::new();
     for span in &mut page_text_data.spans {
         if span.artifact_type.as_ref() != Some(&untyped) {
             continue;
         }
         let (low, high) = display_rows(&span.page_bbox());
         span.artifact_type = untyped_tag_at_rows(low, high, frame);
+        if matches!(
+            span.artifact_type,
+            Some(ArtifactType::Pagination(
+                PaginationSubtype::Header | PaginationSubtype::PageNumber
+            ))
+        ) {
+            band_typed.push(span.clone());
+        }
     }
+    band_typed
 }
 
 /// ~keep The tag that replaces an untyped pagination tag on the display rows `low..high`: a header in the top

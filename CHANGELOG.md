@@ -136,6 +136,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **markdown:** a table cell that starts with `-`, such as the `-` a spreadsheet's number format shows for zero, is written bare again; comrak 1.4 had made it `\-`.
+- **pdf:** a header line of a table that the page tags as an untyped pagination artifact (`/Artifact << /Type /Pagination >>`) stays in the table text and is no longer dropped as a running header. A table claims the line when at least half of the line lies inside the table's box. On an upright page, a table also claims a line that shares width with it and lies above its top edge with a gap no larger than the line's own height. Other text in the top and bottom margin bands keeps the band rule, and the page number stays dropped (#3982).
 - **ocr:** a document or batch that is cancelled or reaches its time limit while waiting for a free Tesseract engine stops waiting at once instead of holding its blocking thread until another page releases one (#3858).
 - **pdf:** the process-wide font cache is keyed by a 128-bit BLAKE3 digest of the font's resolved content instead of a 64-bit hash, so unrelated fonts in different documents cannot collide on one key (#3855).
 - **structured:** JSON, JSONL, YAML and TOML input larger than `security_limits.max_content_size` is rejected before parsing instead of after the document was copied several times (#3866).

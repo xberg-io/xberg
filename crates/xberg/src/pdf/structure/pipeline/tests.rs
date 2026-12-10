@@ -1747,6 +1747,7 @@ fn assert_issue_3650_margins(
     );
 }
 
+mod band_claims;
 mod column_edge;
 mod column_heads;
 mod heading_promotion;
