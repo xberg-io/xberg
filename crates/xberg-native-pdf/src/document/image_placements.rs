@@ -35,7 +35,7 @@ impl PdfDocument {
                 }
                 Operator::Do { ref name } if !image_names.contains(name) => {
                     let is_image = resources
-                        .get_or_insert_with(|| self.get_page_resources(page_index).ok())
+                        .get_or_insert_with(|| self.get_page_resources_shared(page_index).ok())
                         .as_ref()
                         .is_some_and(|resources| self.is_image_xobject(resources, name));
                     if !is_image {
@@ -67,7 +67,7 @@ impl PdfDocument {
         const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
         const MAX_PAGE_STREAMS: usize = 256;
         self.ensure_encryption_initialized().ok()?;
-        let page = self.get_page(page_index).ok()?;
+        let page = self.get_page_shared(page_index).ok()?;
         let contents = page.as_dict()?.get("Contents")?;
         let resolved = self.deref_object(contents)?;
         let mut content = Vec::new();

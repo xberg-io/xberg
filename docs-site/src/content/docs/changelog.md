@@ -143,6 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **llm:** the LLM client pool evicts the least recently used client once 256 distinct configurations are held, instead of leaving later configurations unpooled, so the provider in-flight limit keeps applying to them. The local embedding semaphore admits the number of model sessions the thread budget supports, as the reranker does, rather than the full budget (GH#3858; pool waits that ignore cancellation are unchanged).
 - **keywords:** keyword positions for all of a document's keywords come from one Aho-Corasick pass over the text instead of one scan per keyword; offsets are unchanged (#3834).
 - **quality:** the script and style penalty matches `<script>` and `<style>` tags case-insensitively in place instead of lowercasing a copy of the whole text; scores are unchanged (#3881).
+- **pdf:** the native PDF engine shares a page's cached `/Resources` dictionary, page dictionary and font sets between readers instead of deep-copying them on every page read, so a document whose pages point at one large `/Resources` object no longer copies it per page and per XObject lookup; extracted output is unchanged (#3840).
 
 ### Fixed
 
