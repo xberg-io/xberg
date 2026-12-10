@@ -350,3 +350,22 @@ fn script_turned_two_degrees_off_the_label_above_its_baseline_leaves_it_unfolded
     let spans = extract(&stream);
     assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
 }
+
+#[test]
+fn upright_span_drawn_before_a_turned_label_inside_it_leaves_it_unfolded() {
+    let stream = beside_label('1', 0.0, 6.3, 3.5) + &spaced_label();
+    let spans = extract(&stream);
+    assert!(!label_is_folded(&spans), "{:?}", texts(&spans));
+}
+
+#[test]
+fn span_inside_one_label_leaves_a_second_label_folded() {
+    let second = glyph_run("x   + 6x", 300.0, 400.0, |_| LABEL_DEGREES, (usize::MAX, 0.0));
+    let stream = spaced_label() + &second + &beside_label('1', 0.0, 6.3, -2.5);
+    let spans = extract(&stream);
+    let folded = spans
+        .iter()
+        .filter(|span| span.text.contains('x') && span.text.contains('+'))
+        .count();
+    assert_eq!(folded, 1, "{:?}", texts(&spans));
+}
