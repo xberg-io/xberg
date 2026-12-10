@@ -9092,6 +9092,7 @@ dependencies = [
  "aes",
  "ahash",
  "base64 0.23.1",
+ "blake3",
  "brotli",
  "byteorder",
  "bytes",
