@@ -112,8 +112,11 @@ async fn recognize(
         model: layout.formula_model,
         vlm: Some(llm),
         content: &content,
+        cancel_token: None,
     };
-    super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context).await;
+    super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context)
+        .await
+        .expect("recognition is not cancelled");
 }
 
 /// A refused answer turns its own element back into a paragraph even when an accepted formula is
@@ -377,7 +380,9 @@ async fn a_formula_is_read_by_the_vlm_exactly_when_a_vlm_config_is_set() {
             .push(element(ElementKind::Formula, "x 2 + y 2", REGION_PTS));
         let pages = [image::RgbImage::new(612, 792)];
         let detections = [formula_regions(&[REGION])];
-        super::recognize_pdf_formula_regions(Some(&mut doc), &mut Vec::new(), &pages, &detections, &context).await;
+        super::recognize_pdf_formula_regions(Some(&mut doc), &mut Vec::new(), &pages, &detections, &context)
+            .await
+            .expect("recognition is not cancelled");
 
         let elements: Vec<(ElementKind, &str)> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
         assert_eq!(elements, [(ElementKind::Formula, read)]);
