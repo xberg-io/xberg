@@ -2920,14 +2920,15 @@ async fn process_whole_image_ocr(
 /// aborting the extraction.
 #[cfg(feature = "ocr-pipeline")]
 struct NormalizedOcrImage {
-    bytes: Vec<u8>,
+    /// `None` when the original bytes are used as-is.
+    bytes: Option<Vec<u8>>,
     metadata: Option<crate::types::ImagePreprocessingMetadata>,
 }
 
 #[cfg(feature = "ocr-pipeline")]
-fn unchanged_ocr_image(content: &[u8]) -> NormalizedOcrImage {
+fn unchanged_ocr_image() -> NormalizedOcrImage {
     NormalizedOcrImage {
-        bytes: content.to_vec(),
+        bytes: None,
         metadata: None,
     }
 }
@@ -2942,7 +2943,7 @@ fn normalize_image_bytes_for_ocr(
     let rgb = match crate::extraction::image::decode_image_to_rgb8_with_security_limits(content, security_limits) {
         Ok(decoded) => decoded,
         Err(error @ crate::XbergError::Validation { .. }) => return Err(error),
-        Err(_) => return Ok(unchanged_ocr_image(content)),
+        Err(_) => return Ok(unchanged_ocr_image()),
     };
     let (width, height) = rgb.dimensions();
     let dpi_config = crate::types::ImageDpiConfig::from(images_config);
@@ -2980,7 +2981,7 @@ fn normalize_image_bytes_for_ocr(
         Ok(result) => result,
         Err((error, _)) => {
             tracing::warn!(%error, "failed to normalize OCR image; using original image");
-            return Ok(unchanged_ocr_image(content));
+            return Ok(unchanged_ocr_image());
         }
     };
     let (new_width, new_height) = result.dimensions;
@@ -3012,11 +3013,11 @@ fn normalize_image_bytes_for_ocr(
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::warn!(%error, "failed to encode normalized OCR image; using original image");
-            return Ok(unchanged_ocr_image(content));
+            return Ok(unchanged_ocr_image());
         }
     };
     Ok(NormalizedOcrImage {
-        bytes,
+        bytes: Some(bytes),
         metadata: Some(result.metadata),
     })
 }
@@ -3622,15 +3623,21 @@ impl ImageExtractor {
             .map(|images_config| normalize_image_bytes_for_ocr(content, images_config, security_limits, ocr_config))
             .transpose()?;
         #[cfg(feature = "ocr-pipeline")]
-        let ocr_input: &[u8] = normalized_ocr_bytes
-            .as_ref()
-            .map(|normalized| normalized.bytes.as_slice())
-            .unwrap_or(content);
+        let (normalized_bytes, preprocessing_metadata) = match normalized_ocr_bytes {
+            Some(normalized) => (normalized.bytes, normalized.metadata),
+            None => (None, None),
+        };
+        #[cfg(target_arch = "wasm32")]
+        #[cfg(feature = "ocr-pipeline")]
+        let ocr_input: &[u8] = normalized_bytes.as_deref().unwrap_or(content);
+        #[cfg(target_arch = "wasm32")]
         #[cfg(not(feature = "ocr-pipeline"))]
         let ocr_input: &[u8] = content;
 
-        #[cfg(not(target_arch = "wasm32"))]
-        let ocr_bytes = std::sync::Arc::new(ocr_input.to_vec());
+        #[cfg(all(not(target_arch = "wasm32"), feature = "ocr-pipeline"))]
+        let ocr_bytes = std::sync::Arc::new(normalized_bytes.unwrap_or_else(|| content.to_vec()));
+        #[cfg(all(not(target_arch = "wasm32"), not(feature = "ocr-pipeline")))]
+        let ocr_bytes = std::sync::Arc::new(content.to_vec());
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let title_source = standalone_tesseract
             .as_deref()
@@ -3699,7 +3706,7 @@ impl ImageExtractor {
         #[cfg(feature = "ocr-pipeline")]
         let ocr_result = {
             let mut ocr_result = ocr_result;
-            if let Some(metadata) = normalized_ocr_bytes.and_then(|normalized| normalized.metadata) {
+            if let Some(metadata) = preprocessing_metadata {
                 ocr_result.metadata.image_preprocessing = Some(metadata);
             }
             ocr_result
@@ -5218,6 +5225,20 @@ mod tests {
     /// function did not exist in such a build at all.
     #[cfg(feature = "ocr-pipeline")]
     #[test]
+    fn undecodable_standalone_image_keeps_the_original_bytes_without_a_copy() {
+        let normalized = normalize_image_bytes_for_ocr(
+            b"not an image",
+            &crate::core::config::ImageExtractionConfig::default(),
+            &crate::extractors::security::SecurityLimits::default(),
+            &crate::core::config::OcrConfig::default(),
+        )
+        .expect("an undecodable image falls back to the original bytes");
+        assert!(normalized.bytes.is_none());
+        assert!(normalized.metadata.is_none());
+    }
+
+    #[cfg(feature = "ocr-pipeline")]
+    #[test]
     fn normalizes_a_standalone_image_to_the_configured_maximum_dimension() {
         let oversized = image::RgbImage::from_pixel(1200, 600, image::Rgb([255, 255, 255]));
         let png = encode_rgb_as_png(oversized.as_raw(), 1200, 600).expect("encode the fixture");
@@ -5235,11 +5256,12 @@ mod tests {
         )
         .expect("normal image should remain within the default decode budget");
 
-        assert_ne!(
-            normalized.bytes, png,
-            "the oversized image should not pass through unchanged"
-        );
-        let decoded = image::load_from_memory(&normalized.bytes).expect("decode the normalized image");
+        let normalized_bytes = normalized
+            .bytes
+            .as_deref()
+            .expect("the oversized image should not pass through unchanged");
+        assert_ne!(normalized_bytes, png.as_slice());
+        let decoded = image::load_from_memory(normalized_bytes).expect("decode the normalized image");
         assert_eq!(
             (decoded.width(), decoded.height()),
             (300, 150),
