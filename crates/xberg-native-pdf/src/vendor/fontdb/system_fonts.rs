@@ -56,7 +56,7 @@ impl Database {
     /// Reads only the table directories and the tables the face parse needs
     /// (`scan::read_face_infos`), not the whole file. ~keep
     #[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
-    fn load_font_file(&mut self, path: &Path) {
+    pub(crate) fn load_font_file(&mut self, path: &Path) {
         let faces = match scan::read_face_infos(path) {
             Ok(faces) => faces,
             Err(error) => {

@@ -175,7 +175,7 @@ impl PdfDocument {
                 // nothing, such as a running header, leaves them complete too. ~keep
                 Operator::Do { name } => {
                     let scope = *page_scope.get_or_insert_with(|| {
-                        let resources = self.get_page_resources(page_index).ok()?;
+                        let resources = self.get_page_resources_shared(page_index).ok()?;
                         self.form_scope(FormScope::Page, &resources, &mut forms)
                     });
                     scope.is_some_and(|scope| self.paint_passes(scope, &name, &mut forms, 0).is_some())
@@ -451,7 +451,7 @@ impl PdfDocument {
         use crate::layout::Color;
         use std::ops::ControlFlow;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),

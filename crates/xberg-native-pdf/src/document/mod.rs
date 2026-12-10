@@ -767,6 +767,9 @@ impl FontHashTraversal {
     }
 }
 
+/// A page's merged spans with the raw read's MC-scope /ActualText entry.
+pub(crate) type PageSpans = (Vec<crate::layout::TextSpan>, Option<HashSet<u32>>);
+
 /// PDF document.
 ///
 /// This structure represents an open PDF document, providing access to:
@@ -844,11 +847,11 @@ pub struct PdfDocument {
     /// Cached font sets keyed by /Font dictionary ObjectRef.
     /// Pages sharing the same /Font dict skip the entire load_fonts() loop.
     /// Bounded at 256 entries.
-    font_set_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_set_cache: Mutex<BoundedEntryCache<ObjectRef, fonts::FontSet>>,
     /// Fingerprint-based font set cache for direct /Font dictionaries.
     /// Keyed by sorted font ObjectRefs hash, catches pages with different
     /// /Resources but same font references. Bounded at 256 entries.
-    font_fingerprint_cache: Mutex<BoundedEntryCache<u64, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_fingerprint_cache: Mutex<BoundedEntryCache<u64, fonts::FontSet>>,
     /// Name-based font set cache keyed by hash of sorted font names.
     /// Catches pages with different font ObjectRefs but the same font name→base font
     /// mapping (common in PDFs that create new font objects per page).
@@ -864,9 +867,9 @@ pub struct PdfDocument {
     /// read before it. Donation that depends on a donor OUTSIDE this dictionary is not
     /// cached here; `TextExtractor::share_truetype_cmaps` still runs on every `load_fonts`
     /// call to cover that case, and is cheap when these fonts already carry a cmap. ~keep
-    font_set_donated_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_set_donated_cache: Mutex<BoundedEntryCache<ObjectRef, fonts::FontSet>>,
     /// Donated companion to `font_fingerprint_cache`. See `font_set_donated_cache`.
-    font_fingerprint_donated_cache: Mutex<BoundedEntryCache<u64, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_fingerprint_donated_cache: Mutex<BoundedEntryCache<u64, fonts::FontSet>>,
     /// Counts calls to `donate_truetype_cmaps_within_set`, i.e. actual donation
     /// work rather than a cache hit. Test-only: proves donation runs once per
     /// font set across repeated page reads instead of once per page. ~keep
@@ -1022,8 +1025,7 @@ pub struct PdfDocument {
     /// `extract_page_tables` → `extract_words` → `page_reading_order`; this serves
     /// the second from cache. Cleared by redaction (`erase_region` /
     /// `clear_erase_regions`), the only span-affecting mutation.
-    page_spans_cache:
-        Mutex<BoundedEntryCache<usize, std::sync::Arc<(Vec<crate::layout::TextSpan>, Option<HashSet<u32>>)>>>,
+    page_spans_cache: Mutex<BoundedEntryCache<usize, std::sync::Arc<PageSpans>>>,
     /// Unfiltered, default-config content interpretations per page, before any
     /// ordering or postprocessing. One extraction reads the same page through the
     /// text pass, the ruled-table words, the heuristic table segments, the table

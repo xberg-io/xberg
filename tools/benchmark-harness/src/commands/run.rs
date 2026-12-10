@@ -99,6 +99,12 @@ pub(crate) struct RunArgs {
     #[arg(long, default_value = "1.0", value_parser = parse_success_rate)]
     pub(crate) min_success_rate: f64,
 
+    /// Fail the run, after its artifacts are written, when any row's peak memory was not measured
+    /// with `wait4` `ru_maxrss` (`memory_method` other than `rusage_max_rss`). Sampled and
+    /// self-reported peaks miss short-lived processes, so a per-document RSS A/B must not use them.
+    #[arg(long)]
+    pub(crate) require_rusage_max_rss: bool,
+
     /// PDF backends to benchmark (comma-separated: native, pdfium). Only the `baseline`
     /// xberg pipeline honors more than `native` -- the pdfium engine has no OCR fallback
     /// path, so every other pipeline always runs `native` regardless of this flag. Defaults
@@ -806,7 +812,38 @@ fn finalize_run(
     // for every framework) BEFORE evaluating min_success_rate. A run that falls below the
     // threshold still leaves a complete, inspectable artifact on disk; only then does the
     // process exit non-zero. ~keep
-    write_run_artifacts_and_check_gate(results, provenance, &args.output, args.min_success_rate)
+    write_run_artifacts_and_check_gate(results, provenance, &args.output, args.min_success_rate)?;
+    if args.require_rusage_max_rss {
+        require_rusage_max_rss(results)?;
+    }
+    Ok(())
+}
+
+/// Rejects a run in which any row's `peak_memory_bytes` came from a method other than
+/// `rusage_max_rss`, naming up to the first few offending framework/file pairs.
+pub(crate) fn require_rusage_max_rss(results: &[benchmark_harness::BenchmarkResult]) -> Result<()> {
+    const SHOWN: usize = 5;
+    let offenders: Vec<String> = results
+        .iter()
+        .filter(|result| result.metrics.memory_method != benchmark_harness::types::MemoryMethod::RusageMaxRss)
+        .map(|result| {
+            format!(
+                "{} {} ({})",
+                result.framework,
+                result.file_path.display(),
+                result.metrics.memory_method.as_str()
+            )
+        })
+        .collect();
+    if offenders.is_empty() {
+        return Ok(());
+    }
+    Err(benchmark_harness::Error::Benchmark(format!(
+        "{} of {} row(s) have a memory_method other than rusage_max_rss: {}",
+        offenders.len(),
+        results.len(),
+        offenders.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ")
+    )))
 }
 
 pub(crate) async fn execute(args: RunArgs) -> Result<()> {
