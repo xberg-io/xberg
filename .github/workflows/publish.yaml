@@ -3006,12 +3006,17 @@ jobs:
             --build-arg XBERG_BUILD_ID=${{ steps.build_id.outputs.value }} \
             --output type=local,dest=./build-output .
 
+      # `*.so*` stages the whole closure the Dockerfile vendors beside libxberg_ffi.so, including the
+      # versioned ONNX Runtime (libonnxruntime.so.1) that the library names in NEEDED. Copying the one
+      # library left a jar that fails to load on every musl host without a matching system runtime. ~keep
       - name: Stage native lib for Java classifier layout
         env:
           CLASSIFIER: ${{ matrix.classifier }}
         run: |
+          set -euo pipefail
+          test -f build-output/libxberg_ffi.so
           mkdir -p "dist/java-natives/${CLASSIFIER}"
-          cp build-output/libxberg_ffi.so "dist/java-natives/${CLASSIFIER}/libxberg_ffi.so"
+          cp build-output/*.so* "dist/java-natives/${CLASSIFIER}/"
 
       # The step above only proves libxberg_ffi.so was produced -- never that
       # a JVM can load it and call into it correctly. io.xberg.NativeLib
@@ -5731,6 +5736,12 @@ jobs:
           mkdir -p packages/java/src/main/resources/META-INF
           cp LICENSE THIRD_PARTY_LICENSES.md packages/java/src/main/resources/META-INF/
 
+      # THIRD_PARTY_LICENSES.md has to name every library the jar ships. A library without a row
+      # fails the release here, before the jar is built. ~keep
+      - name: Verify each staged native library has a licence row
+        shell: bash
+        run: python3 scripts/ci/package-notices.py libraries packages/java/src/main/resources/natives
+
       # The publish action runs `mvn clean deploy` itself, so the uploaded JARs are rebuilt from
       # these same sources. Build that JAR here first so the shared verifier can gate its bytes
       # before deploy.
@@ -5741,6 +5752,17 @@ jobs:
           mvn -B --no-transfer-progress -f packages/java/pom.xml -P publish \
             -DskipTests -Dgpg.skip=true -Djacoco.skip=true package
           test -f "packages/java/target/xberg-${{ needs.prepare.outputs.version }}.jar"
+
+      # Every library under natives/<classifier>/ extracts to one temporary directory at run time, so
+      # each library that another one links against must sit beside it in the jar: the ONNX Runtime
+      # and the libraries it needs in turn. This step reads the finished jar, so a stage glob or a
+      # packaging rule that drops one fails the release instead of a host with no system copy (#3801). ~keep
+      - name: Verify each native library in the jar has the libraries it needs
+        shell: bash
+        run: >-
+          bash scripts/ci/verify-java-natives-closure.sh
+          "packages/java/target/xberg-${{ needs.prepare.outputs.version }}.jar"
+          linux-x86_64 linux-aarch64 linux-musl-x86_64 linux-musl-aarch64
 
       - name: Verify jar notice bytes
         uses: xberg-io/actions/verify-package-contents@v1

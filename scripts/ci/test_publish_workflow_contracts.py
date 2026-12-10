@@ -2417,6 +2417,149 @@ def test_no_release_job_builds_or_ships_libheif() -> None:
         assert needle not in workflow, needle
 
 
+JAVA_NATIVES_STAGE = "xberg-io/actions/stage-java-natives@v1"
+JAVA_JAR_BUILD = "Build jar before deploy"
+JAVA_PUBLISH = "xberg-io/actions/publish-maven@v1"
+JAVA_LINUX_CLASSIFIERS = ("linux-x86_64", "linux-aarch64", "linux-musl-x86_64", "linux-musl-aarch64")
+JAVA_JAR = '"packages/java/target/xberg-${{ needs.prepare.outputs.version }}.jar"'
+# Gate step name -> the command it must run and where it sits. A `before` gate runs after the stage action and
+# before the jar build, with the stage action's resources-dir in place of {resources}. An `after` gate runs
+# after the jar build and before the publish action, which rebuilds the same jar and uploads it.
+JAVA_NATIVES_GATES = {
+    "Verify each native library in the jar has the libraries it needs": {
+        "run": f"bash scripts/ci/verify-java-natives-closure.sh {JAVA_JAR} {' '.join(JAVA_LINUX_CLASSIFIERS)}",
+        "phase": "after",
+        "script": "scripts/ci/verify-java-natives-closure.sh",
+        "wrong_path": ('.jar"', '-nowhere.jar"'),
+    },
+    "Verify each staged native library has a licence row": {
+        "run": "python3 scripts/ci/package-notices.py libraries {resources}",
+        "phase": "before",
+        "script": "scripts/ci/package-notices.py",
+        "wrong_path": ("/natives", "/natives-nowhere"),
+    },
+}
+
+
+def assert_java_natives_gates(workflow: str) -> None:
+    """Each Java natives gate is one plain step, exactly as expected, in its place around the jar build.
+
+    The expected record has no `if`, no `continue-on-error`, no `env` and no extra command, and its path is
+    the one the stage action fills or the jar the job builds, so a gate that runs on another path or never
+    fails the job is rejected. A gate whose name is in the file but whose step is commented out or has a
+    different name is missing.
+    """
+    job = yaml.safe_load(workflow)["jobs"]["publish-maven"]
+    steps = job["steps"]
+    assert "continue-on-error" not in job, "the Maven publish job must not continue on error"
+    stages = [index for index, step in enumerate(steps) if step.get("uses") == JAVA_NATIVES_STAGE]
+    builds = [index for index, step in enumerate(steps) if step.get("name") == JAVA_JAR_BUILD]
+    publishes = [index for index, step in enumerate(steps) if step.get("uses") == JAVA_PUBLISH]
+    assert len(stages) == len(builds) == len(publishes) == 1, (
+        "the Java natives stage action, the jar build step or the publish action is missing"
+    )
+    stage = steps[stages[0]]
+    assert set(stage) == {"uses", "with"}, "the Java natives stage action must have no condition"
+    assert set(JAVA_LINUX_CLASSIFIERS) <= set(stage["with"]["required-classifiers"].split()), (
+        "the Java natives stage action must require every Linux classifier"
+    )
+    resources = stage["with"]["resources-dir"]
+    for name, gate in JAVA_NATIVES_GATES.items():
+        found = [index for index, step in enumerate(steps) if step.get("name") == name]
+        assert len(found) == 1, f"exactly one Java natives gate step named {name!r} is required"
+        if gate["phase"] == "before":
+            place = f"{name!r} must run after the stage action and before the jar build"
+            assert stages[0] < found[0] < builds[0], place
+        else:
+            assert builds[0] < found[0] < publishes[0], f"{name!r} must run after the jar build and before the publish"
+        command = gate["run"].replace("{resources}", resources)
+        expected = {"name": name, "shell": "bash", "run": command}
+        assert steps[found[0]] == expected, f"{name!r} must be exactly the plain step {command!r}"
+        runners = [step for step in steps if gate["script"] in str(step.get("run", ""))]
+        assert runners == [expected], f"only the {name!r} step may run {gate['script']}"
+
+
+def test_publish_maven_runs_each_java_natives_gate_as_a_plain_step() -> None:
+    assert_java_natives_gates(WORKFLOW.read_text())
+
+
+def java_natives_gate_block(workflow: str, name: str) -> str:
+    """The text of one gate step, from its name line to the blank line that ends the step."""
+    start = workflow.index(f"      - name: {name}\n")
+    return workflow[start : workflow.index("\n\n", start)]
+
+
+def java_natives_gate_mutations(workflow: str, name: str) -> dict[str, str]:
+    """The ways a gate step is weakened without changing its name: each must leave the job able to pass."""
+    gate = JAVA_NATIVES_GATES[name]
+    block = java_natives_gate_block(workflow, name)
+    head = block.split("\n", 1)[0] + "\n"
+    old, new = gate["wrong_path"]
+    commented = "\n".join(f"      # {line.strip()}" for line in block.splitlines())
+    mutations = {
+        "or-true": block + " || true",
+        "if-false": block.replace(head, head + "        if: ${{ false }}\n", 1),
+        "continue-on-error": block.replace(head, head + "        continue-on-error: true\n", 1),
+        "wrong-path": block.replace(old, new),
+        "echo-only": re.sub(r"\b(bash|python3) (scripts/ci/)", r"echo \2", block),
+        "commented-out": commented,
+        "removed": "",
+        "duplicated": block + "\n\n" + block,
+    }
+    if name.startswith("Verify each native library in the jar"):
+        mutations["one-classifier-dropped"] = block.replace(" linux-musl-aarch64", "")
+    return {arm: workflow.replace(block, text) for arm, text in mutations.items()}
+
+
+def java_natives_gate_error(workflow: str) -> str | None:
+    """Return the message of the failed contract, or None when the workflow passes it."""
+    try:
+        assert_java_natives_gates(workflow)
+    except AssertionError as error:
+        return str(error)
+    return None
+
+
+def test_java_natives_gate_contract_rejects_every_weakened_step() -> None:
+    workflow = WORKFLOW.read_text()
+    for name, gate in JAVA_NATIVES_GATES.items():
+        run = gate["run"].replace("{resources}", "packages/java/src/main/resources/natives")
+        expected = f"must be exactly the plain step {run!r}"
+        arms = java_natives_gate_mutations(workflow, name)
+        assert {"or-true", "if-false", "continue-on-error", "echo-only", "commented-out", "removed"} <= set(arms)
+        for arm, mutated in arms.items():
+            assert mutated != workflow, f"{arm} changed nothing for {name!r}"
+            message = java_natives_gate_error(mutated)
+            assert message is not None, f"the {arm} arm was accepted for {name!r}"
+            if arm in {"removed", "duplicated", "commented-out"}:
+                assert f"exactly one Java natives gate step named {name!r}" in message, (arm, message)
+            else:
+                assert expected in message, (arm, name, message)
+
+
+def test_java_natives_gates_must_keep_their_place_around_the_jar_build() -> None:
+    workflow = WORKFLOW.read_text()
+    jar_gate, licence_gate = JAVA_NATIVES_GATES
+    jar_block = java_natives_gate_block(workflow, jar_gate) + "\n\n"
+    licence_block = java_natives_gate_block(workflow, licence_gate) + "\n\n"
+    # The jar gate moved ahead of the jar build, and the licence gate moved behind it.
+    build_step = "      - name: Build jar before deploy\n"
+    notice_step = "      - name: Verify jar notice bytes\n"
+    for moved, message in (
+        (
+            workflow.replace(jar_block, "").replace(build_step, jar_block + build_step),
+            f"{jar_gate!r} must run after the jar build and before the publish",
+        ),
+        (
+            workflow.replace(licence_block, "").replace(notice_step, licence_block + notice_step),
+            f"{licence_gate!r} must run after the stage action and before the jar build",
+        ),
+    ):
+        assert moved != workflow
+        with rejected_contract(message):
+            assert_java_natives_gates(moved)
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_") and callable(test):
