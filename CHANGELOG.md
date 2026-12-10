@@ -107,6 +107,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **pdf:** the page annotation walks (widget spans, annotation content spans, non-widget annotation text) share the cached page, `/Annots` array and annotation dictionaries instead of deep-copying them per annotation (#3896)
+- **pdf:** the fallback LZW decoder keeps its string table as prefix links instead of a string per entry, and the corrupt-Flate header-correction retry no longer copies the stream (#3889)
 - **image:** the OCR bytes of a standalone image are moved into the shared buffer instead of copied, and an image that cannot be normalised no longer copies the original first (#3863)
 - **cli:** on macOS a mapped large block that is reallocated within the pages it already owns is returned as is, and a shrink unmaps the tail instead of copying into a new mapping (#3873)
 - **archive:** a member decoded through charset detection has its BOM removed in place instead of copied (#3835)
