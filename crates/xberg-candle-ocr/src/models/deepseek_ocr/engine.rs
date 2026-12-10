@@ -316,7 +316,12 @@ impl DeepseekOCREngine {
     /// `max_new_tokens`. Returns the full token sequence (`prompt_ids` prefix included). Split
     /// out of [`Self::process_image`] to keep that function under the workspace line-count
     /// limit. ~keep
-    fn decode_loop(&mut self, mut logits: Tensor, prompt_ids: &[i64]) -> Result<Vec<u32>> {
+    fn decode_loop(
+        &mut self,
+        mut logits: Tensor,
+        prompt_ids: &[i64],
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<u32>> {
         let max_new_tokens = self.config.max_new_tokens;
         let stop_ids = self.model.stop_token_ids();
         let mut output_tokens = prompt_ids.iter().map(|&id| id as u32).collect::<Vec<_>>();
@@ -328,6 +333,7 @@ impl DeepseekOCREngine {
         );
 
         for step in 0..max_new_tokens {
+            crate::error::check_stop(should_stop)?;
             let seq_len = logits
                 .dim(1)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Output seq len: {}", e)))?;
@@ -444,13 +450,14 @@ impl DeepseekOCREngine {
 
     /// Run recognition on a decoded raster with the default local-crop resize budget.
     pub fn process_decoded_image(&mut self, img: &image::DynamicImage, prompt: Option<&str>) -> Result<String> {
-        self.process_decoded_image_with_crop_budget(img, prompt, DEFAULT_IMAGE_DECODE_BUDGET)
+        self.process_decoded_image_with_crop_budget(img, prompt, DEFAULT_IMAGE_DECODE_BUDGET, &|| false)
     }
 
     /// Run recognition on a decoded raster with the caller's image-processing budget.
     ///
     /// # Errors
-    /// Returns a typed image limit error when the raster and local-crop buffers exceed the budget.
+    /// Returns a typed image limit error when the raster and local-crop buffers exceed the budget,
+    /// and [`CandleOcrError::Cancelled`] when `should_stop` fires between generated tokens.
     /// Propagates preprocessing and recognition errors.
     #[doc(hidden)]
     pub fn process_decoded_image_with_crop_budget(
@@ -458,6 +465,7 @@ impl DeepseekOCREngine {
         img: &image::DynamicImage,
         prompt: Option<&str>,
         budget: u64,
+        should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<String> {
         let working = Self::crop_resize_working_bytes(img.width(), img.height(), img.color().bytes_per_pixel());
         let peak = working.and_then(|bytes| bytes.checked_add(u64::try_from(img.as_bytes().len()).ok()?));
@@ -467,10 +475,15 @@ impl DeepseekOCREngine {
             ))
             .into());
         }
-        self.recognize_preflighted_image(img, prompt)
+        self.recognize_preflighted_image(img, prompt, should_stop)
     }
 
-    fn recognize_preflighted_image(&mut self, img: &image::DynamicImage, prompt: Option<&str>) -> Result<String> {
+    fn recognize_preflighted_image(
+        &mut self,
+        img: &image::DynamicImage,
+        prompt: Option<&str>,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<String> {
         let (img_width, img_height) = (img.width(), img.height());
         tracing::debug!(width = img_width, height = img_height, "DeepSeek-OCR: image dimensions");
 
@@ -511,7 +524,7 @@ impl DeepseekOCREngine {
             .forward_initial(&input_ids, 0, mm_data)
             .map_err(|e| CandleOcrError::InferenceFailed(format!("Initial forward: {}", e)))?;
 
-        let output_tokens = self.decode_loop(logits, &prompt_ids)?;
+        let output_tokens = self.decode_loop(logits, &prompt_ids, should_stop)?;
 
         let generated = output_tokens.get(prompt_ids.len()..).unwrap_or(&[]);
         let output_text = self
