@@ -59,9 +59,11 @@ impl PostProcessor for NerProcessor {
         );
 
         let backend = make_backend(ner_config)?;
-        let entities = backend
-            .detect_with_custom(&result.content, &ner_config.categories, &ner_config.custom_labels)
-            .await?;
+        let detection = backend.detect_with_custom(&result.content, &ner_config.categories, &ner_config.custom_labels);
+        #[cfg(feature = "ner-onnx")]
+        let entities = crate::text::ner::gline::with_cancel(config.cancel_token.clone(), detection).await?;
+        #[cfg(not(feature = "ner-onnx"))]
+        let entities = detection.await?;
 
         result.entities = Some(entities);
         Ok(())
