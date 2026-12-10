@@ -79,6 +79,14 @@ pub fn detect_complex_script(code: u32) -> Option<ComplexScript> {
     }
 }
 
+/// Whether a character code is Han or kana: Hiragana and Katakana (U+3040..U+30FF), CJK Unified Ideographs
+/// Extension A and the main block (U+3400..U+4DBF, U+4E00..U+9FFF) and the supplementary ideograph planes
+/// (U+20000..U+2FA1F). Han and kana write no space between words, as Thai, Lao, Khmer and Burmese do. ~keep
+#[inline]
+pub fn is_han_or_kana(code: u32) -> bool {
+    matches!(code, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0x20000..=0x2FA1F)
+}
+
 /// Check if a character code is any complex script
 ///
 /// This is a convenience function that returns true if the character
@@ -513,5 +521,20 @@ mod tests {
         assert!(is_indic_diacritic(0x0CCD));
         // Malayalam ~keep
         assert!(is_indic_diacritic(0x0D4D));
+    }
+
+    /// The edges of every block that `is_han_or_kana` covers, and the first code on each side of it. ~keep
+    #[test]
+    fn test_han_or_kana_covers_each_block_and_stops_at_its_edges() {
+        for code in [
+            0x3040, 0x309F, 0x30A0, 0x30FF, 0x3400, 0x4DBF, 0x4E00, 0x9FFF, 0x20000, 0x2A6DF, 0x2A6E0, 0x2FA1F,
+        ] {
+            assert!(is_han_or_kana(code), "U+{code:04X}");
+        }
+        for code in [
+            0x303F, 0x3100, 0x33FF, 0x4DC0, 0x4DFF, 0xA000, 0xAC00, 0x1FFFF, 0x2FA20, 0x30000,
+        ] {
+            assert!(!is_han_or_kana(code), "U+{code:04X}");
+        }
     }
 }
