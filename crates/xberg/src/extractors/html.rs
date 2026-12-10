@@ -1419,16 +1419,18 @@ impl SyncExtractor for HtmlExtractor {
         #[cfg(feature = "office")]
         let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
 
-        // `_table_data` is intentionally unused: it comes from the same conversion pass as
-        // `doc_structure`, whose `map_document_structure` already creates the table elements and
-        // their `doc.tables` entries. Converting it a second time only added duplicate,
-        // unreferenced entries to `doc.tables` (and double-counted cells against the security
-        // budget) without adding anything to rendered output.
-        let (content_text, mut html_metadata, _table_data, doc_structure, conversion_warnings) =
-            crate::extraction::html::convert_html_to_markdown_with_tables(
+        // The structure's own conversion builds the table elements and their `doc.tables` entries,
+        // so the separately rendered table data is not requested. Images stay on: they set the
+        // structure's `image_index`.
+        let (content_text, mut html_metadata, _, doc_structure, conversion_warnings) =
+            crate::extraction::html::convert_html_structured(
                 &html,
                 html_options,
                 Some(config.output_format.clone()),
+                crate::extraction::html::StructuredParts {
+                    tables: false,
+                    images: true,
+                },
             )?;
         // The LaTeX pass only improves the Markdown, so its failure keeps the plain pass.
         #[cfg(feature = "office")]
