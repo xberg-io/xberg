@@ -2313,7 +2313,10 @@ struct FormulaPageInputs<'a> {
 // own raster. Original Markdown inputs remain untouched for VLM region extraction.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 fn select_formula_page_inputs<'a>(
-    native: Option<(&'a [std::sync::Arc<image::RgbImage>], &'a [crate::layout::DetectionResult])>,
+    native: Option<(
+        &'a [std::sync::Arc<image::RgbImage>],
+        &'a [crate::layout::DetectionResult],
+    )>,
     mixed: Option<(&'a [image::DynamicImage], &'a [crate::layout::DetectionResult])>,
 ) -> FormulaPageInputs<'a> {
     let page_count = native

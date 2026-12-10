@@ -1191,7 +1191,11 @@ pub(super) fn chat_answer(content: &str) -> serde_json::Value {
 }
 
 /// Three pages: two table regions on the first, one on each of the others.
-fn three_region_pages() -> (Vec<std::sync::Arc<image::RgbImage>>, Vec<Vec<LayoutHint>>, Vec<DetectionResult>) {
+fn three_region_pages() -> (
+    Vec<std::sync::Arc<image::RgbImage>>,
+    Vec<Vec<LayoutHint>>,
+    Vec<DetectionResult>,
+) {
     let detection = |boxes: &[BBox]| {
         DetectionResult::new(
             1_275,
@@ -1315,7 +1319,8 @@ async fn operator_regions_charge_distinct_source_pages_and_keep_the_denied_nativ
 
     let first_pixel = image::Rgb([197, 15, 123]);
     let second_pixel = image::Rgb([12, 144, 209]);
-    let rasters = [first_pixel, second_pixel].map(|pixel| std::sync::Arc::new(image::RgbImage::from_pixel(800, 900, pixel)));
+    let rasters =
+        [first_pixel, second_pixel].map(|pixel| std::sync::Arc::new(image::RgbImage::from_pixel(800, 900, pixel)));
     let table = || LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(100.0, 100.0, 600.0, 400.0));
     let extra = LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(100.0, 450.0, 600.0, 750.0));
     let hint = || region_hint(LayoutHintClass::Table, 300.0, 600.0);

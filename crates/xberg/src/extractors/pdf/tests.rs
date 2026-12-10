@@ -917,7 +917,11 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
     use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
     use native_routing::usable_native_layout_inputs;
 
-    type PageLayout = (Vec<std::sync::Arc<image::RgbImage>>, Vec<DetectionResult>, Vec<Vec<LayoutHint>>);
+    type PageLayout = (
+        Vec<std::sync::Arc<image::RgbImage>>,
+        Vec<DetectionResult>,
+        Vec<Vec<LayoutHint>>,
+    );
     // One table region on every page, each page's raster a shade of its own.
     let layout = |pages: usize| -> PageLayout {
         let table = LayoutDetection::new(LayoutClass::Table, 0.9, BBox::new(10.0, 20.0, 190.0, 120.0));
@@ -931,7 +935,13 @@ fn rotated_pages_alone_are_withheld_from_native_layout_readers() {
         };
         (
             (0..pages)
-                .map(|page| std::sync::Arc::new(image::RgbImage::from_pixel(200, 300, image::Rgb([10 + 40 * page as u8; 3]))))
+                .map(|page| {
+                    std::sync::Arc::new(image::RgbImage::from_pixel(
+                        200,
+                        300,
+                        image::Rgb([10 + 40 * page as u8; 3]),
+                    ))
+                })
                 .collect(),
             (0..pages)
                 .map(|_| DetectionResult::new(200, 300, vec![table.clone()]))

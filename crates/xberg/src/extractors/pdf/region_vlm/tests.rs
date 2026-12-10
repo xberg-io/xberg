@@ -480,7 +480,10 @@ async fn regions_on_different_pages_are_asked_together_up_to_max_concurrency() {
             ..table_region_llm_config(url)
         };
         let reads = extract_vlm_regions(
-            &[std::sync::Arc::new(image::RgbImage::new(1_275, 1_650)), std::sync::Arc::new(image::RgbImage::new(1_275, 1_650))],
+            &[
+                std::sync::Arc::new(image::RgbImage::new(1_275, 1_650)),
+                std::sync::Arc::new(image::RgbImage::new(1_275, 1_650)),
+            ],
             &[
                 vec![make_hint(LayoutHintClass::Table, 0.9)],
                 vec![make_hint(LayoutHintClass::Table, 0.9)],

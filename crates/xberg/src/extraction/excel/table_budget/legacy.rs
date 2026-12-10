@@ -1122,9 +1122,17 @@ mod tests {
     ) {
         let (workbook, warnings) = result.unwrap_or_else(|error| panic!("{label}: {error}"));
         assert_eq!(workbook.sheets.len(), 2, "{label}");
-        let kept: Vec<_> = workbook.sheets.iter().filter(|sheet| sheet.table_cells.is_some()).collect();
+        let kept: Vec<_> = workbook
+            .sheets
+            .iter()
+            .filter(|sheet| sheet.table_cells.is_some())
+            .collect();
         assert_eq!(kept.len(), 1, "{label}");
-        assert_eq!(kept[0].table_cells.as_deref(), Some(&[vec!["1".to_string(), "2".to_string()]][..]), "{label}");
+        assert_eq!(
+            kept[0].table_cells.as_deref(),
+            Some(&[vec!["1".to_string(), "2".to_string()]][..]),
+            "{label}"
+        );
         assert_eq!(warnings.len(), 1, "{label}: {warnings:?}");
     }
 
