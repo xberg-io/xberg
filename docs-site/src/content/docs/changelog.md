@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **pdf:** the native layout projection of a page is planned on the page's own worker after the table filter runs once, instead of serially on a clone of its segments, and the native tables are moved into table emission rather than copied; paragraph text is joined without an intermediate vector. Extraction output is unchanged.
 - **image:** the OCR bytes of a standalone image are moved into the shared buffer instead of copied, and an image that cannot be normalised no longer copies the original first (#3863)
 - **cli:** on macOS a mapped large block that is reallocated within the pages it already owns is returned as is, and a shrink unmaps the tail instead of copying into a new mapping (#3873)
 - **archive:** a member decoded through charset detection has its BOM removed in place instead of copied (#3835)

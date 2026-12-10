@@ -1870,6 +1870,35 @@ struct NativeLayoutProjection {
     classification_hints: Vec<LayoutHint>,
 }
 
+/// The geometry projection of one native page, or `None` when no layout hint is eligible to reorder it.
+/// `segments` are the page's segments after table-covered ones are removed.
+#[cfg(feature = "layout-detection")]
+fn native_layout_projection(
+    segments: &[SegmentData],
+    hints: &[LayoutHint],
+    validations: &[super::regions::layout_validation::RegionValidation],
+    page_width_pts: Option<f32>,
+) -> Option<NativeLayoutProjection> {
+    let wrapper_ownership = wrapper_ownership_by_hint(hints, validations);
+    if !crate::extractors::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership) {
+        return None;
+    }
+    let no_reorder = super::layout_debug::layout_debug_flags().no_reorder;
+    let groups = crate::extractors::pdf::reading_order::plan_segment_groups_by_layout(
+        segments,
+        hints,
+        &wrapper_ownership,
+        no_reorder,
+        page_width_pts,
+    );
+    let group_bounds = layout_group_bounds(&groups, segments);
+    Some(NativeLayoutProjection {
+        groups,
+        group_bounds,
+        classification_hints: regular_layout_hints(hints),
+    })
+}
+
 #[cfg(feature = "layout-detection")]
 fn process_layout_segment_groups(
     segments: Vec<SegmentData>,
@@ -6218,8 +6247,8 @@ fn build_document_structure_with_native(
         ruled_table_count,
         complete_table_mask,
     );
-    let mut emitted_tables = prepare_emitted_tables(
-        &stitched_native_tables,
+    let mut emitted_tables = emit_tables(
+        stitched_native_tables,
         layout_tables,
         overlap_preference,
         &all_page_segments,
@@ -6285,46 +6314,6 @@ fn build_document_structure_with_native(
         }
         map
     };
-    #[cfg(feature = "layout-detection")]
-    let effective_layout_hints = layout_hints;
-    #[cfg(feature = "layout-detection")]
-    let native_layout_projections: Vec<Option<NativeLayoutProjection>> = (0..page_count)
-        .map(|page_index| {
-            let hints = effective_layout_hints.and_then(|pages| pages.get(page_index))?;
-            let validations = validations_by_page
-                .get(&page_index)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let wrapper_ownership = wrapper_ownership_by_hint(hints, validations);
-            if !crate::extractors::pdf::reading_order::has_eligible_layout_hints(hints, &wrapper_ownership) {
-                return None;
-            }
-
-            let table_bboxes = extracted_table_bboxes_by_page
-                .get(&page_index)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            let projected_segments =
-                filter_segments_by_table_bboxes(all_page_segments[page_index].clone(), table_bboxes);
-            let no_reorder = super::layout_debug::layout_debug_flags().no_reorder;
-            let page_width_pts = layout_results
-                .and_then(|results| results.get(page_index))
-                .map(|result| result.page_width_pts);
-            let groups = crate::extractors::pdf::reading_order::plan_segment_groups_by_layout(
-                &projected_segments,
-                hints,
-                &wrapper_ownership,
-                no_reorder,
-                page_width_pts,
-            );
-            let group_bounds = layout_group_bounds(&groups, &projected_segments);
-            Some(NativeLayoutProjection {
-                groups,
-                group_bounds,
-                classification_hints: regular_layout_hints(hints),
-            })
-        })
-        .collect();
     let witnesses = TextRepairWitnesses {
         hyphens: collect_hyphen_witnesses(&all_page_segments),
         words: collect_word_witnesses(&all_page_segments),
@@ -6388,7 +6377,28 @@ fn build_document_structure_with_native(
     let worker_context = crate::core::worker_context::WorkerContext::capture();
     let process_page = |mut input: PageInput| {
         let page_work = || {
+            // Measured on the unfiltered segments, as before the table filter moved above it. ~keep
             input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            #[cfg(not(feature = "layout-detection"))]
+            let projection = ();
+            // The projection reads the segments the page keeps, so the table filter runs once, here,
+            // and `process_single_page_with_folio` finds no table left to filter by. ~keep
+            #[cfg(feature = "layout-detection")]
+            let projection = {
+                input.heuristic_segments =
+                    filter_segments_by_table_bboxes(std::mem::take(&mut input.heuristic_segments), &input.table_bboxes);
+                input.table_bboxes.clear();
+                layout_hints
+                    .and_then(|pages| pages.get(input.page_index))
+                    .and_then(|hints| {
+                        native_layout_projection(
+                            &input.heuristic_segments,
+                            hints,
+                            &input.hint_validations,
+                            input.page_width_pts,
+                        )
+                    })
+            };
             let mut accepted_folio = None;
             let paragraphs = process_single_page_with_folio(
                 input,
@@ -6397,7 +6407,7 @@ fn build_document_structure_with_native(
                 &witnesses,
                 &mut accepted_folio,
             );
-            (paragraphs, accepted_folio)
+            (paragraphs, accepted_folio, projection)
         };
         // wasm32 runs the pages on the calling thread, which already has both. ~keep
         #[cfg(not(target_arch = "wasm32"))]
@@ -6410,13 +6420,22 @@ fn build_document_structure_with_native(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let (mut all_page_paragraphs, accepted_folios): (Vec<_>, Vec<_>) =
-        page_inputs.into_par_iter().map(process_page).unzip();
+    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).collect();
     #[cfg(target_arch = "wasm32")]
-    let (mut all_page_paragraphs, accepted_folios): (Vec<_>, Vec<_>) =
-        page_inputs.into_iter().map(process_page).unzip();
-    #[cfg(not(feature = "layout-detection"))]
-    let _ = accepted_folios;
+    let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
+    let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
+    #[cfg(feature = "layout-detection")]
+    let mut accepted_folios = Vec::with_capacity(processed_pages.len());
+    #[cfg(feature = "layout-detection")]
+    let mut native_layout_projections = Vec::with_capacity(processed_pages.len());
+    for processed in processed_pages {
+        all_page_paragraphs.push(processed.0);
+        #[cfg(feature = "layout-detection")]
+        {
+            accepted_folios.push(processed.1);
+            native_layout_projections.push(processed.2);
+        }
+    }
 
     if !used_structure_tree {
         for (page_index, paragraphs) in all_page_paragraphs.iter_mut().enumerate() {
@@ -7459,23 +7478,34 @@ fn take_next_entity_band(
 ///
 /// Suppression must consume this same set so a duplicate or empty table cannot
 /// remove source text without contributing a corresponding table element.
+#[cfg(test)]
 fn prepare_emitted_tables(
     native_tables: &[crate::types::Table],
     layout_tables: Vec<crate::types::Table>,
     overlap_preference: crate::core::config::layout::TableOverlapPreference,
     page_segments: &[Vec<SegmentData>],
 ) -> Vec<crate::types::Table> {
-    let mut emitted_tables: Vec<crate::types::Table> = native_tables.iter().cloned().chain(layout_tables).collect();
+    emit_tables(native_tables.to_vec(), layout_tables, overlap_preference, page_segments)
+}
+
+/// [`prepare_emitted_tables`] over native tables the caller no longer needs, which are moved rather than copied.
+fn emit_tables(
+    native_tables: Vec<crate::types::Table>,
+    layout_tables: Vec<crate::types::Table>,
+    overlap_preference: crate::core::config::layout::TableOverlapPreference,
+    page_segments: &[Vec<SegmentData>],
+) -> Vec<crate::types::Table> {
+    let native_count = native_tables
+        .iter()
+        .filter(|table| !table.markdown.trim().is_empty())
+        .count();
+    let mut emitted_tables: Vec<crate::types::Table> = native_tables.into_iter().chain(layout_tables).collect();
     emitted_tables.retain(|table| !table.markdown.trim().is_empty());
     for table in &mut emitted_tables {
         table.bounding_box = table
             .bounding_box
             .filter(|&bounds| crate::pdf::native::table::finite_table_bounds(bounds));
     }
-    let native_count = native_tables
-        .iter()
-        .filter(|table| !table.markdown.trim().is_empty())
-        .count();
     let protected =
         deduplicate_overlapping_tables(&mut emitted_tables, native_count, overlap_preference, page_segments);
     normalize_sparse_currency_affix_columns(&mut emitted_tables);
