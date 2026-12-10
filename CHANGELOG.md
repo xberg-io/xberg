@@ -129,6 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **structured:** JSON, JSONL, YAML and TOML input larger than `security_limits.max_content_size` is rejected before parsing instead of after the document was copied several times (#3866).
 - **runtime:** a forked child (gunicorn `--preload`, `multiprocessing` with the fork start method) builds its own Tokio runtime on first use instead of waiting forever on the parent's, which has no worker threads after `fork`. The global Rayon pool cannot be rebuilt, so initialise xberg after the fork or use the spawn start method.
 - **engine:** a batch that mixes http(s) URLs with files or bytes runs the shared-URL group and the per-item group concurrently instead of one after the other.
 - **api:** `POST /extract-async` answers 429 while the job store is full before reading its body, so a submission that would be refused no longer buffers and parses up to the body limit first; a full store now returns 429 ahead of any validation error. `/detect`, a MIME sniff, no longer takes an extraction concurrency slot, so it answers while every extraction slot is busy (#3877).
