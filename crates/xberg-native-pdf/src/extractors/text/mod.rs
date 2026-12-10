@@ -2496,7 +2496,7 @@ pub struct TextExtractor<'doc> {
     /// Whether the last glyph that was not a space stood for more than one letter (a ligature).
     after_ligature: bool,
     /// Resources dictionary (for accessing XObjects and fonts)
-    resources: Option<Object>,
+    resources: Option<Arc<Object>>,
     /// Reference to the document (for loading XObjects)
     document: Option<&'doc crate::document::PdfDocument>,
     /// Set of processed XObject references to avoid duplicates.
@@ -2777,7 +2777,7 @@ impl<'doc> TextExtractor<'doc> {
         self.cmsy_proof_budget -= 1;
         let Some((doc, resources, resource)) = self
             .document
-            .zip(self.resources.as_ref())
+            .zip(self.resources.as_deref())
             .zip(resource)
             .map(|((doc, resources), resource)| (doc, resources, resource))
         else {

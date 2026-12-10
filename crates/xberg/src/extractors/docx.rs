@@ -96,6 +96,7 @@ fn build_internal_document(
     hyperlinks: &crate::extraction::docx::parser::BodyHyperlinks,
     inject_placeholders: bool,
     tables: &[Table],
+    annotations: &mut [crate::rendering::table_math::EncodedCellAnnotations],
 ) -> InternalDocument {
     use crate::types::document_structure::ContentLayer;
     use crate::types::extraction::BoundingBox;
@@ -348,29 +349,33 @@ fn build_internal_document(
                 // consumer sees must not diverge from the one `Table::to_markdown` already
                 // renders correctly (xberg-io/xberg#1549). ~keep
                 let table_note_refs = doc.note_refs_by_table.get(idx);
-                let without_note_markers;
-                let grid_table = match table_note_refs {
-                    Some(_) => {
-                        without_note_markers = table_without_note_markers(table);
-                        &without_note_markers
-                    }
-                    None => table,
+                // With no note markers to remove, `tables[idx]` was written from this same table by the
+                // same grid writer: its cells, Markdown, header and styles are the grid, and `annotations`
+                // its equations and scripts, so nothing is rendered a second time. ~keep
+                let converted = &tables[*idx];
+                let without_note_markers = table_note_refs.map(|_| table_without_note_markers(table));
+                let grid_table = without_note_markers.as_ref().unwrap_or(table);
+                let rerendered = without_note_markers.as_ref().map(|marker_free| {
+                    let (cells, annotations) = crate::rendering::table_math::split_cell_grid(
+                        marker_free.to_markdown_cell_grid_with_annotations(),
+                    );
+                    let columns = table.declares_header_row().then(|| cells.first().cloned()).flatten();
+                    (cells, annotations, columns)
+                });
+                let (cells, annotations, columns, markdown) = match rerendered {
+                    Some((cells, annotations, columns)) => (cells, annotations, columns, None),
+                    None => (
+                        converted.cells.clone(),
+                        std::mem::take(&mut annotations[*idx]),
+                        converted.columns.clone(),
+                        Some(converted.markdown.clone()),
+                    ),
                 };
-                let grid = grid_table.to_markdown_cell_grid_with_annotations();
-                let (cells, annotations) = crate::rendering::table_math::split_cell_grid(grid);
                 if !cells.is_empty() {
-                    let cell_styles = resolve_table_cell_styles(doc, table);
-                    // `tables[idx]` was written from this same table by the same grid writer, so with no
-                    // note markers removed its cells, annotations and Markdown are this table's. ~keep
-                    let markdown = tables
-                        .get(*idx)
-                        .filter(|rendered| table_note_refs.is_none() && rendered.cells == cells)
-                        .map(|rendered| rendered.markdown.clone());
-                    let columns = table.declares_header_row().then(|| cells[0].clone());
                     let element_index = builder.push_annotated_table(
                         &cells,
                         annotations,
-                        &cell_styles,
+                        &converted.cell_styles,
                         columns,
                         Some(current_page),
                         markdown,
@@ -924,15 +929,15 @@ fn parse_docx_core(
     check_cancelled(cancel)?;
 
     let table_page_nums = doc.table_page_numbers();
-    let tables: Vec<Table> = doc
+    let (tables, mut table_annotations): (Vec<Table>, Vec<_>) = doc
         .tables
         .iter()
         .enumerate()
         .map(|(idx, table)| {
             let page_number = table_page_nums.get(idx).copied().unwrap_or(1) as u32;
-            convert_docx_table_to_table(&doc, table, page_number)
+            convert_docx_table(&doc, table, page_number)
         })
-        .collect();
+        .unzip();
 
     let page_boundaries = if page_boundaries.len() > 1 || !text.trim().is_empty() {
         Some(page_boundaries)
@@ -941,7 +946,8 @@ fn parse_docx_core(
     };
 
     check_cancelled(cancel)?;
-    let mut internal_doc = build_internal_document(&doc, &hyperlinks, inject_placeholders, &tables);
+    let mut internal_doc =
+        build_internal_document(&doc, &hyperlinks, inject_placeholders, &tables, &mut table_annotations);
     if !doc.revisions.is_empty() {
         internal_doc.revisions = Some(std::mem::take(&mut doc.revisions));
     }
@@ -1032,11 +1038,22 @@ fn resolve_table_cell_styles(
 
 /// # Returns
 /// * `Table` - Converted table with cells and markdown representation
+#[cfg(test)]
 fn convert_docx_table_to_table(
     doc: &crate::extraction::docx::parser::Document,
     docx_table: &crate::extraction::docx::parser::Table,
     page_number: u32,
 ) -> Table {
+    convert_docx_table(doc, docx_table, page_number).0
+}
+
+/// The converted table and its encoded cell equations and scripts, which the element
+/// builder attaches to the table element without rendering the grid again.
+fn convert_docx_table(
+    doc: &crate::extraction::docx::parser::Document,
+    docx_table: &crate::extraction::docx::parser::Table,
+    page_number: u32,
+) -> (Table, crate::rendering::table_math::EncodedCellAnnotations) {
     // Same grid as the element builder's Table arm above, and the same reason: a
     // gridSpan/vMerge cell must appear once, not cloned per covered column/row
     // (xberg-io/xberg#1549). ~keep
@@ -1048,7 +1065,7 @@ fn convert_docx_table_to_table(
         .then(|| cells.first().cloned())
         .flatten();
 
-    Table {
+    let table = Table {
         columns,
         cells,
         markdown,
@@ -1056,7 +1073,8 @@ fn convert_docx_table_to_table(
         bounding_box: None,
         cell_styles: resolve_table_cell_styles(doc, docx_table),
         ..Default::default()
-    }
+    };
+    (table, annotations)
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
