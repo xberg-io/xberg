@@ -596,8 +596,7 @@ impl<'doc> TextExtractor<'doc> {
         let font_size = state.font_size;
         let text_matrix = state.text_matrix;
         let ctm = state.ctm;
-        let combined = ctm.multiply(&text_matrix);
-        let effective_font_size = font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
+        let effective_font_size = font_size * Matrix::text_scales(&text_matrix, &ctm).1;
         let word_space = state.word_space;
         let horizontal_scaling = state.horizontal_scaling;
         let wmode = state.text_wmode;
@@ -842,19 +841,27 @@ impl<'doc> TextExtractor<'doc> {
         (along - accumulated <= limit).then_some(along)
     }
 
-    /// How far the pen at `e` lies from `start`'s origin along an upright run, in text space.
+    /// How far the pen at `(e, f)` lies from `start`'s origin along the run, in text space.
     ///
-    /// `e` is a user-space coordinate, while a run's `accumulated_width` is in text space and the
-    /// flush scales it by the run's matrix. A text matrix that scales the glyphs (`a = 0.75`) needs the
-    /// user-space move divided by that scale, or the run comes out narrower than the glyphs it holds.
-    /// For `a = 1` this is `e - start.e`. A turned or mirrored matrix and WMode 1 keep the raw
-    /// difference, as before. ~keep
-    pub(super) fn text_space_advance(start: Matrix, wmode: u8, e: f32) -> f32 {
+    /// `e` and `f` are user-space coordinates, while a run's `accumulated_width` is in text space and
+    /// the flush scales it by the run's matrix. A text matrix that scales the glyphs (`a = 0.75`) needs
+    /// the user-space move divided by that scale, or the run comes out narrower than the glyphs it
+    /// holds. For `a = 1` this is `e - start.e`. A turned matrix takes the move along its writing axis
+    /// `(a, b)` (ISO 32000-1 §9.4.4), in the same unit. WMode 1 and a matrix with no writing axis keep
+    /// the raw difference, as before. ~keep
+    pub(super) fn text_space_advance(start: Matrix, wmode: u8, e: f32, f: f32) -> f32 {
         let dx = e - start.e;
-        if wmode != 0 || start.b != 0.0 || start.a <= 0.0 {
+        if wmode != 0 {
             return dx;
         }
-        dx / start.a
+        if start.b == 0.0 && start.a > 0.0 {
+            return dx / start.a;
+        }
+        let axis = start.a * start.a + start.b * start.b;
+        if axis == 0.0 {
+            return dx;
+        }
+        (dx * start.a + (f - start.f) * start.b) / axis
     }
 
     /// Whether a `Tm` that changes the horizontal scale of an upright run from `start.a` to `a` puts its
@@ -870,7 +877,7 @@ impl<'doc> TextExtractor<'doc> {
         if e < start.e {
             return false;
         }
-        let gap = (Self::text_space_advance(start, 0, e) - buffer.accumulated_width) * buffer.user_h_scale;
+        let gap = (Self::text_space_advance(start, 0, e, start.f) - buffer.accumulated_width) * buffer.user_h_scale;
         gap >= severe_overlap_pt && gap <= edge_rounding_error(e)
     }
 
@@ -884,7 +891,7 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         }
         let end = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
-        let gap = (Self::text_space_advance(start, 0, e) - end) * buffer.user_h_scale;
+        let gap = (Self::text_space_advance(start, 0, e, start.f) - end) * buffer.user_h_scale;
         gap >= super::span_merging::OCR_LAYER_MIN_WORD_GAP_EM * buffer.effective_font_size
     }
 
@@ -901,7 +908,7 @@ impl<'doc> TextExtractor<'doc> {
         }
         buffer.user_h_scale /= ratio;
         buffer.start_matrix.a = a;
-        let pen = Self::text_space_advance(buffer.start_matrix, 0, e);
+        let pen = Self::text_space_advance(buffer.start_matrix, 0, e, buffer.start_matrix.f);
         buffer.restate_width_under_stretched_tm(ratio, pen);
         // A new matrix sets the pen again: the pull-back after a ligature no longer refers to the
         // glyph that ends the run. ~keep
@@ -1115,9 +1122,11 @@ impl<'doc> TextExtractor<'doc> {
             let text_pos = text_matrix.transform_point(0.0, 0.0);
             let pos = ctm.transform_point(text_pos.x, text_pos.y);
 
-            let combined_char = ctm.multiply(&text_matrix);
-            let effective_font_size =
-                font_size * (combined_char.d * combined_char.d + combined_char.b * combined_char.b).sqrt();
+            let across_scale = Matrix::text_scales(&text_matrix, &ctm).1;
+            let effective_font_size = font_size * across_scale;
+            // A character advances along the baseline: the length of the image of the x unit vector
+            // under `Tm × CTM` (ISO 32000-1 §9.4.4). A horizontal shear leaves it at `|a|`. ~keep
+            let advance_scale = text_matrix.multiply(&ctm).advance_scale();
 
             let glyph_width_font_units = if let Some(widths) = simple_widths.as_ref() {
                 widths[char_code as usize]
@@ -1161,8 +1170,8 @@ impl<'doc> TextExtractor<'doc> {
                 w1y * fs_factor + char_space + if ws_applies { word_space } else { 0.0 }
             };
 
-            let glyph_width_device_space = glyph_width_user_space * combined_char.a.abs();
-            let tx_device_space = tx * combined_char.a.abs();
+            let glyph_width_device_space = glyph_width_user_space * advance_scale;
+            let tx_device_space = tx * advance_scale;
             let height_device_space = effective_font_size;
             // Quiet unused-mut warning when wmode != 0 and tx is read-only after this point. ~keep
             let _ = &mut tx;

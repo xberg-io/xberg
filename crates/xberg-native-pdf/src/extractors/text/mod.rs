@@ -2044,9 +2044,9 @@ impl TjBuffer {
         let unmapped_type3 = cached_font.as_ref().is_some_and(|font| {
             font.subtype == "Type3" && provenance_cache.resolve(font) == crate::fonts::MappingProvenance::Fallback
         });
+        let (user_h_scale, size_scale) = Matrix::text_scales(&state.text_matrix, &state.ctm);
+        let effective_font_size = state.font_size * size_scale;
         let combined = state.ctm.multiply(&state.text_matrix);
-        let effective_font_size = state.font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
-        let user_h_scale = (combined.a * combined.a + combined.c * combined.c).sqrt();
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,
