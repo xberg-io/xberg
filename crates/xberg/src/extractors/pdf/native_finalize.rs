@@ -438,27 +438,46 @@ pub(super) async fn attach_embedded_files(doc: &mut InternalDocument, content: &
 // Native pages with layout hints carry formula elements holding the
 // region's glyph text; a configured model replaces it with LaTeX.
 // Accepted mixed OCR pages use their own layout inputs; untouched pages
-// retain their Markdown inputs. Each page has one formula owner. ~keep
+// retain their Markdown inputs. Each page has one formula owner. Each input batch is read on the provider
+// that its own layout run ended on: the Markdown run's override and the mixed run's override are separate. ~keep
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 pub(super) async fn recognize_native_formulas(
     doc: &mut InternalDocument,
     config: &ExtractionConfig,
     content: &bytes::Bytes,
     markdown_layout_inputs: Option<(&[std::sync::Arc<image::RgbImage>], &[crate::layout::DetectionResult])>,
-    mixed_formula_layout_inputs: &mut Option<(Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>)>,
+    mixed_formula_layout_inputs: &mut Option<super::ocr::MixedFormulaLayout>,
+    markdown_acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
 ) -> crate::Result<()> {
-    if let Some(context) = FormulaContext::new(config, content) {
-        let mut side_channel = std::mem::take(&mut doc.formulas);
-        let mixed_inputs = mixed_formula_layout_inputs.take();
-        let inputs = select_formula_page_inputs(
-            markdown_layout_inputs,
+    let mixed_inputs = mixed_formula_layout_inputs.take();
+    let formula_override = |acceleration| super::layout_runner::formula_acceleration_override(config, acceleration);
+    let markdown_config =
+        super::config_with_layout_acceleration_override(config, formula_override(markdown_acceleration_override));
+    let mixed_config = super::config_with_layout_acceleration_override(
+        config,
+        formula_override(
             mixed_inputs
                 .as_ref()
-                .map(|(images, detections)| (images.as_slice(), detections.as_slice())),
+                .and_then(|mixed| mixed.acceleration_override.clone()),
+        ),
+    );
+    if let (Some(context), Some(markdown_layout), Some(mixed_layout)) = (
+        FormulaContext::new(config, content),
+        markdown_config.resolved_layout_config(),
+        mixed_config.resolved_layout_config(),
+    ) {
+        let mut side_channel = std::mem::take(&mut doc.formulas);
+        let inputs = select_formula_page_inputs(
+            markdown_layout_inputs,
+            &markdown_layout,
+            mixed_inputs
+                .as_ref()
+                .map(|mixed| (mixed.images.as_slice(), mixed.detections.as_slice())),
+            &mixed_layout,
         );
         let recognized = recognize_pdf_formula_page_inputs(Some(&mut *doc), &mut side_channel, &inputs, &context).await;
         doc.formulas = side_channel;
-        recognized?;
+        crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, recognized?);
     }
     Ok(())
 }

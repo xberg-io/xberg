@@ -375,7 +375,7 @@ fn hold_markdown_inputs(route: &mut OcrRouteInputs<'_>, gate: &AutoGate) -> Held
         drop(route.layout.native_only.take());
         None
     } else if route.layout.native_only.is_none() && native_layout_readers_configured(config) {
-        Some((route.layout.images.clone(), route.layout.detections.clone()))
+        Some(route.layout.clone_for_native_reads())
     } else {
         None
     }
@@ -984,5 +984,97 @@ mod outlined_pages_tests {
         apply_outlined_pages(&mut outlined, &mut decision, true);
         assert!(outlined.sparse_body.is_empty());
         assert!(decision.failing_pages.is_empty());
+    }
+}
+
+/// The automatic route holds a copy of the Markdown layout inputs while it decides the retry of the pages
+/// that keep their native text. The copy keeps the provider the layout run ended on, so those pages read
+/// their formulas where the layout stage ended, as the route does when it holds nothing. ~keep
+#[cfg(all(
+    test,
+    feature = "layout-detection",
+    feature = "formula-recognition",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+mod held_inputs_tests {
+    use super::super::extraction::OutlinedPages;
+    use super::super::native_routing::MarkdownLayoutInputs;
+    use super::*;
+    use crate::core::config::ExtractionConfig;
+    use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+    use crate::core::config::layout::{FormulaModel, LayoutDetectionConfig};
+    use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
+
+    fn held_provider(native_script_pages: Vec<u32>) -> Option<Option<ExecutionProviderType>> {
+        let config = ExtractionConfig {
+            layout: Some(LayoutDetectionConfig {
+                formula_model: Some(FormulaModel::LatexOcr),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let content = bytes::Bytes::new();
+        let metadata = PdfExtractionMetadata {
+            title: None,
+            subject: None,
+            authors: None,
+            keywords: None,
+            created_at: None,
+            modified_at: None,
+            created_by: None,
+            pdf_specific: PdfMetadata::default(),
+            page_structure: None,
+        };
+        let mut outlined = OutlinedPages::default();
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(20, 30))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(20, 30, Vec::new())]);
+        // The provider the Markdown layout run ended on after its CPU retry.
+        let mut acceleration = Some(AccelerationConfig {
+            provider: ExecutionProviderType::Cpu,
+            ..Default::default()
+        });
+        let mut rendered_pages = vec![true];
+        let mut native_only = None;
+        let mut route = OcrRouteInputs {
+            content: &content,
+            config: &config,
+            path: None,
+            layout_pages: None,
+            pdf_metadata: &metadata,
+            boundaries: None,
+            page_contents: None,
+            has_pre_rendered_doc: false,
+            outlined_ocr_pages: &mut outlined,
+            layout: MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration,
+                rendered_pages: &mut rendered_pages,
+                native_only: &mut native_only,
+            },
+        };
+        let gate = AutoGate {
+            failing_pages: Vec::new(),
+            fallback: false,
+            native_script_pages,
+            total_chars: 0,
+            alnum_ws_chars: 0,
+            alnum_ws_ratio: 0.0,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            probe_reads: None,
+            #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+            picture_candidates: Vec::new(),
+        };
+        hold_markdown_inputs(&mut route, &gate).map(|(_, _, held)| held.map(|held| held.provider))
+    }
+
+    #[test]
+    fn the_automatic_route_holds_the_provider_of_its_layout_run_for_the_pages_that_keep_native_text() {
+        assert_eq!(held_provider(vec![2]), Some(Some(ExecutionProviderType::Cpu)));
+    }
+
+    #[test]
+    fn the_automatic_route_holds_nothing_when_no_page_keeps_native_text() {
+        assert_eq!(held_provider(Vec::new()), None);
     }
 }

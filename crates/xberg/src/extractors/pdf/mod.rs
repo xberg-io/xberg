@@ -1858,7 +1858,10 @@ async fn run_ocr_with_layout_pages(
             if let (Some((images, detections)), Some(context)) =
                 (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
             {
-                recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, &context).await?;
+                let warnings =
+                    recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, &context)
+                        .await?;
+                crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
             }
             return Ok((
                 text,
@@ -1921,7 +1924,7 @@ async fn run_ocr_with_layout_pages(
         if let (Some((images, detections)), Some(context)) =
             (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
         {
-            recognize_pdf_formula_regions(
+            let warnings = recognize_pdf_formula_regions(
                 pipeline_doc.as_mut(),
                 &mut pipeline_formulas,
                 images,
@@ -1929,6 +1932,7 @@ async fn run_ocr_with_layout_pages(
                 &context,
             )
             .await?;
+            crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
         }
         return Ok((
             text,
@@ -2016,7 +2020,9 @@ async fn run_ocr_with_layout_pages(
     if let (Some((images, detections)), Some(context)) =
         (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
     {
-        recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &context).await?;
+        let warnings =
+            recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &context).await?;
+        crate::core::diagnostics::dedup_extend_warnings(&mut layout_glyph_drop_warnings, warnings);
     }
     Ok((
         text,
@@ -2291,6 +2297,8 @@ struct FormulaPageInput<'a> {
     page_index: usize,
     image: &'a dyn AsPageRgb,
     detection: &'a crate::layout::DetectionResult,
+    /// The layout setting with the provider the layout run of this page's input ended on. ~keep
+    layout: &'a crate::core::config::LayoutDetectionConfig,
 }
 
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
@@ -2307,7 +2315,9 @@ fn select_formula_page_inputs<'a>(
         &'a [std::sync::Arc<image::RgbImage>],
         &'a [crate::layout::DetectionResult],
     )>,
+    native_layout: &'a crate::core::config::LayoutDetectionConfig,
     mixed: Option<(&'a [image::DynamicImage], &'a [crate::layout::DetectionResult])>,
+    mixed_layout: &'a crate::core::config::LayoutDetectionConfig,
 ) -> FormulaPageInputs<'a> {
     let page_count = native
         .map_or(0, |(images, _)| images.len())
@@ -2328,6 +2338,7 @@ fn select_formula_page_inputs<'a>(
                     page_index,
                     image: image.as_rgb8().map_or(image as &dyn AsPageRgb, |rgb| rgb),
                     detection,
+                    layout: mixed_layout,
                 })
             });
             mixed_page.or_else(|| {
@@ -2336,6 +2347,7 @@ fn select_formula_page_inputs<'a>(
                     page_index,
                     image: images.get(page_index)?,
                     detection: detections.get(page_index)?,
+                    layout: native_layout,
                 })
             })
         })
@@ -2345,10 +2357,11 @@ fn select_formula_page_inputs<'a>(
 
 /// What formula recognition reads beside the pages: the layout settings, the model in effect
 /// ([`formula_model_in_effect`]), the VLM `formula_model: vlm` asks, and the PDF bytes the page
-/// sizes come from.
+/// sizes come from. `layout` is the resolved setting, so the global acceleration setting is its
+/// fallback; a page input carries the provider that its own layout run ended on. ~keep
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 struct FormulaContext<'a> {
-    layout: &'a crate::core::config::LayoutDetectionConfig,
+    layout: std::borrow::Cow<'a, crate::core::config::LayoutDetectionConfig>,
     model: Option<crate::core::config::layout::FormulaModel>,
     #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
     vlm: Option<&'a crate::core::config::LlmConfig>,
@@ -2361,7 +2374,7 @@ struct FormulaContext<'a> {
 impl<'a> FormulaContext<'a> {
     /// `None` without `config.layout`.
     fn new(config: &'a ExtractionConfig, content: &'a bytes::Bytes) -> Option<Self> {
-        let layout = config.layout.as_ref()?;
+        let layout = config.resolved_layout_config()?;
         let model = formula_model_in_effect(config);
         let vlm = config
             .ocr
@@ -2399,7 +2412,7 @@ async fn recognize_pdf_formula_regions(
     images: &[impl AsPageRgb],
     detections: &[crate::layout::DetectionResult],
     context: &FormulaContext<'_>,
-) -> Result<()> {
+) -> Result<Vec<crate::types::ProcessingWarning>> {
     let pages = images
         .iter()
         .zip(detections)
@@ -2408,6 +2421,7 @@ async fn recognize_pdf_formula_regions(
             page_index,
             image,
             detection,
+            layout: &context.layout,
         })
         .collect();
     let inputs = FormulaPageInputs {
@@ -2419,19 +2433,20 @@ async fn recognize_pdf_formula_regions(
 
 /// Plans every page's regions, recognizes them all, then splices each page's answers. A formula
 /// synthesized on page p carries page p, so a later page's plan never sees it and planning every
-/// page ahead of the splice pairs as a page-by-page pass would.
+/// page ahead of the splice pairs as a page-by-page pass would. Returns one warning for each distinct
+/// recognition failure; the caller moves them onto its sink. ~keep
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 async fn recognize_pdf_formula_page_inputs(
     mut ocr_doc: Option<&mut crate::types::internal::InternalDocument>,
     formulas: &mut Vec<crate::types::Formula>,
     inputs: &FormulaPageInputs<'_>,
     context: &FormulaContext<'_>,
-) -> Result<()> {
+) -> Result<Vec<crate::types::ProcessingWarning>> {
     if context.model.is_none() {
         if context.layout.formula_model == Some(crate::core::config::layout::FormulaModel::Vlm) {
             tracing::warn!("formula_model `vlm` needs ocr.vlm_config; formulas keep their text layer");
         }
-        return Ok(());
+        return Ok(Vec::new());
     }
     let plans = FormulaPlanner::new(ocr_doc.as_deref(), formulas.as_slice(), context, inputs.page_count).plan(inputs);
     let mut answers = recognize_formula_jobs(&plans, context).await?.into_iter();
@@ -2440,39 +2455,16 @@ async fn recognize_pdf_formula_page_inputs(
         ..FormulaSplice::default()
     };
     for plan in &plans {
-        splice_formula_page(
-            ocr_doc.as_deref_mut(),
-            formulas,
-            plan,
-            &mut answers,
-            &mut splice,
-            context.layout.acceleration.as_ref(),
-        );
+        splice_formula_page(ocr_doc.as_deref_mut(), formulas, plan, &mut answers, &mut splice);
     }
     if let Some(doc) = ocr_doc {
-        for warning in splice.warnings {
-            crate::core::diagnostics::push_warning_deduped(&mut doc.processing_warnings, warning);
-        }
         // Before the insert below, which shifts the indices `demoted` holds.
         for index in splice.demoted {
             doc.elements[index].kind = ElementKind::Paragraph;
         }
         insert_missing_formula_elements(doc, splice.missing_elements);
     }
-    Ok(())
-}
-
-/// A failed formula region's processing warning, naming an explicit provider that had no CPU retry.
-#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn formula_failure_warning(
-    detail: String,
-    accel: Option<&crate::core::config::AccelerationConfig>,
-) -> crate::types::ProcessingWarning {
-    let message = match crate::ort_discovery::explicit_provider_note(accel) {
-        Some(note) => format!("{detail}; {note}"),
-        None => detail,
-    };
-    crate::core::diagnostics::warning("formula_recognition", message)
+    Ok(splice.warnings)
 }
 
 /// A formula region to recognize: its index among its page's regions in reading order, its
@@ -2492,6 +2484,8 @@ struct FormulaJob {
 struct FormulaPagePlan<'a> {
     page_idx: usize,
     image: &'a dyn AsPageRgb,
+    /// The layout setting with the provider the layout run of this page's input ended on. ~keep
+    layout: &'a crate::core::config::LayoutDetectionConfig,
     elements: Vec<usize>,
     regions_pts: Option<Vec<crate::types::BoundingBox>>,
     formula_assign: Vec<Option<usize>>,
@@ -2665,6 +2659,7 @@ impl<'d> FormulaPlanner<'d> {
         Some(FormulaPagePlan {
             page_idx: input.page_index,
             image: input.image,
+            layout: input.layout,
             elements,
             regions_pts,
             formula_assign,
@@ -2765,6 +2760,15 @@ async fn recognize_formula_jobs(
     if let Some(vlm) = context.vlm {
         return Ok(ask_vlm_formulas(plans, context, vlm).await);
     }
+    recognize_formula_crops(plans, context).await
+}
+
+/// LaTeX-OCR on every planned region, one crop at a time, each on its page's provider.
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+async fn recognize_formula_crops(
+    plans: &[FormulaPagePlan<'_>],
+    context: &FormulaContext<'_>,
+) -> Result<Vec<FormulaAnswer>> {
     let mut answers = Vec::new();
     for plan in plans {
         let rgb = plan.image.page_rgb();
@@ -2774,7 +2778,7 @@ async fn recognize_formula_jobs(
             crate::cancellation::check_stopped(context.cancel_token.as_ref())?;
             let answer = crate::formula_recognition::recognize_crop_blocking(
                 crop,
-                context.layout.acceleration.clone(),
+                plan.layout.acceleration.clone(),
                 context.cancel_token.clone(),
             )
             .await;
@@ -2812,7 +2816,7 @@ async fn ask_vlm_formulas(
         .iter()
         .flat_map(|plan| plan.jobs.iter().map(move |job| (plan, job)))
         .collect();
-    let prompt = region_vlm::formula_prompt(context.layout);
+    let prompt = region_vlm::formula_prompt(&context.layout);
     let mut raster = None;
     let requests = jobs.iter().map(|&(plan, job)| {
         let (x, y, w, h) = job.rect;
@@ -2959,7 +2963,6 @@ fn splice_formula_page(
     plan: &FormulaPagePlan<'_>,
     answers: &mut impl Iterator<Item = FormulaAnswer>,
     splice: &mut FormulaSplice,
-    plan_acceleration: Option<&crate::core::config::AccelerationConfig>,
 ) {
     let page_number = (plan.page_idx + 1) as u32;
     let formula_slots: Vec<usize> = (0..formulas.len())
@@ -3018,10 +3021,14 @@ fn splice_formula_page(
                     page = page_number,
                     "pdf formula recognition failed; keeping OCR text"
                 );
-                splice.warnings.push(formula_failure_warning(
-                    format!("formula recognition failed on page {page_number} ({error}); kept the page text"),
-                    plan_acceleration,
-                ));
+                crate::core::diagnostics::push_warning_deduped(
+                    &mut splice.warnings,
+                    crate::ort_discovery::provider_failure_warning(
+                        "formula_recognition",
+                        format!("formula recognition failed on page {page_number} ({error}); kept the page text"),
+                        plan.layout.acceleration.as_ref(),
+                    ),
+                );
             }
         }
     }
@@ -3259,15 +3266,16 @@ pub(crate) async fn recognize_formula_regions_for_test(
     layout: &crate::core::config::LayoutDetectionConfig,
 ) {
     let context = FormulaContext {
-        layout,
+        layout: std::borrow::Cow::Borrowed(layout),
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
         cancel_token: None,
     };
-    recognize_pdf_formula_regions(Some(doc), formulas, images, detections, &context)
+    let warnings = recognize_pdf_formula_regions(Some(&mut *doc), formulas, images, detections, &context)
         .await
         .expect("formula recognition is not cancelled");
+    crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
 }
 
 /// Whether the caller actually asked for the recovered diagram, i.e. the
@@ -4125,9 +4133,15 @@ impl PdfExtractor {
             any(feature = "ocr", feature = "ocr-pipeline"),
             any(feature = "formula-recognition", feature = "liter-llm")
         ))]
-        if let Some((images, detections)) = native_only_layout_inputs {
+        if let Some((images, detections, acceleration)) = native_only_layout_inputs {
             markdown_layout_images = images;
             markdown_layout_detections = detections;
+            #[cfg(feature = "formula-recognition")]
+            {
+                markdown_layout_acceleration_override = acceleration;
+            }
+            #[cfg(not(feature = "formula-recognition"))]
+            let _ = acceleration;
         }
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -4426,6 +4440,7 @@ impl PdfExtractor {
                 .as_deref()
                 .zip(markdown_layout_detections.as_deref()),
             &mut routing.mixed_formula_layout_inputs,
+            markdown_layout_acceleration_override.clone(),
         )
         .await?;
 

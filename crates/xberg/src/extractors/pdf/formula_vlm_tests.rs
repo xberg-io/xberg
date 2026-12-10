@@ -108,7 +108,7 @@ async fn recognize(
     };
     let content = letter_pdf(pages.len());
     let context = FormulaContext {
-        layout: &layout,
+        layout: std::borrow::Cow::Borrowed(&layout),
         model: layout.formula_model,
         vlm: Some(llm),
         content: &bytes::Bytes::copy_from_slice(&content),
