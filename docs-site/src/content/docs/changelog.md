@@ -137,6 +137,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **markdown:** a table cell that starts with `-`, such as the `-` a spreadsheet's number format shows for zero, is written bare again; comrak 1.4 had made it `\-`.
 - **structured:** JSON, JSONL, YAML and TOML input larger than `security_limits.max_content_size` is rejected before parsing instead of after the document was copied several times (#3866).
 - **pdf:** a formula region whose recognition fails now adds a `formula_recognition` processing warning, naming the page and, for an explicit GPU provider, that provider. Before, PDF extraction wrote only a log line and the page silently kept its OCR text (#3730).
 - **ocr:** the `layout-ocr` warning on an image whose layout-region OCR failed now names an explicit execution provider that had no CPU retry, as the PDF layout stage does (#3726).
