@@ -600,8 +600,10 @@ pub(crate) fn provider_name(provider: &crate::core::config::acceleration::Execut
 /// CPU retry ran. `None` for `auto` and `cpu`.
 #[cfg(any(
     test,
-    all(feature = "pdf", feature = "layout-detection"),
-    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
+    all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ),
     all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
 ))]
 pub(crate) fn explicit_provider_note(
@@ -617,6 +619,24 @@ pub(crate) fn explicit_provider_note(
         "the {} execution provider was requested explicitly, so there was no CPU retry",
         provider_name(&provider)
     ))
+}
+
+/// The processing warning for a failed layout or formula read: `detail`, then the sentence of
+/// [`explicit_provider_note`] when an explicit GPU provider was in effect.
+#[cfg(any(
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
+    all(feature = "pdf", feature = "formula-recognition")
+))]
+pub(crate) fn provider_failure_warning(
+    source: &'static str,
+    detail: String,
+    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+) -> crate::types::ProcessingWarning {
+    let message = match explicit_provider_note(accel) {
+        Some(note) => format!("{detail}; {note}"),
+        None => detail,
+    };
+    crate::core::diagnostics::warning(source, message)
 }
 
 #[cfg(all(test, ort_session_providers))]

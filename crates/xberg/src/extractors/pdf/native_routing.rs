@@ -57,7 +57,7 @@ pub(super) struct OcrRoutingState {
     pub(super) page_failures: Vec<crate::types::OcrPageFailure>,
     pub(super) layout_gate_audit: OcrLayoutGateDecisions,
     #[cfg(feature = "formula-recognition")]
-    pub(super) mixed_formula_layout_inputs: Option<(Vec<image::DynamicImage>, Vec<crate::layout::DetectionResult>)>,
+    pub(super) mixed_formula_layout_inputs: Option<ocr::MixedFormulaLayout>,
 }
 
 #[cfg(all(
@@ -67,6 +67,7 @@ pub(super) struct OcrRoutingState {
 pub(super) type NativeOnlyLayoutInputs = (
     Option<Vec<std::sync::Arc<image::RgbImage>>>,
     Option<Vec<crate::layout::DetectionResult>>,
+    Option<crate::core::config::acceleration::AccelerationConfig>,
 );
 
 #[cfg(feature = "layout-detection")]
@@ -77,6 +78,21 @@ pub(super) struct MarkdownLayoutInputs<'a> {
     pub(super) rendered_pages: &'a mut Vec<bool>,
     #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
     pub(super) native_only: &'a mut Option<NativeOnlyLayoutInputs>,
+}
+
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "formula-recognition", feature = "liter-llm")
+))]
+impl MarkdownLayoutInputs<'_> {
+    /// Copies the reusable Markdown inputs together with the provider their layout run ended on. ~keep
+    pub(super) fn clone_for_native_reads(&self) -> NativeOnlyLayoutInputs {
+        (
+            self.images.clone(),
+            self.detections.clone(),
+            self.acceleration_override.clone(),
+        )
+    }
 }
 
 /// The native extraction's view the OCR routes decide from.
@@ -468,8 +484,12 @@ pub(super) fn withhold_unreusable_layout(
         })
         .unwrap_or_default();
     if !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations) {
-        let native_inputs = (layout.images.take(), layout.detections.take());
-        *layout.acceleration_override = None;
+        // The held rasters keep the provider that their layout run ended on; OCR reuses neither. ~keep
+        let native_inputs = (
+            layout.images.take(),
+            layout.detections.take(),
+            layout.acceleration_override.take(),
+        );
         #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
         {
             // Keep the rasters only when this run configures a native reader of them.
@@ -493,7 +513,7 @@ pub(super) fn withhold_unreusable_layout(
     any(feature = "formula-recognition", feature = "liter-llm")
 ))]
 pub(super) fn usable_native_layout_inputs(
-    (mut images, mut detections): NativeOnlyLayoutInputs,
+    (mut images, mut detections, acceleration): NativeOnlyLayoutInputs,
     mut hints: Option<&mut [Vec<LayoutHint>]>,
     page_rotations: &[u32],
 ) -> Option<NativeOnlyLayoutInputs> {
@@ -533,5 +553,5 @@ pub(super) fn usable_native_layout_inputs(
             "rotated pages withheld from layout formula recognition and region VLM"
         );
     }
-    Some((images, detections))
+    Some((images, detections, acceleration))
 }
