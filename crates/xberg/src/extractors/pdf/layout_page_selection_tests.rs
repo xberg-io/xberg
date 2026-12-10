@@ -135,7 +135,7 @@ impl CacheBackend for CountingCache {
             content: "WRONG CACHED DOCUMENT".to_string(),
             ..Default::default()
         };
-        Some(serde_json::to_vec(&crate::ExtractionResult::single(document)).unwrap())
+        Some(rmp_serde::to_vec_named(&crate::ExtractionResult::single(document)).unwrap())
     }
 
     async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {
