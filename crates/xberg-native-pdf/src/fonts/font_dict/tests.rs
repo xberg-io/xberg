@@ -108,6 +108,7 @@ fn make_font(overrides: impl FnOnce(&mut FontInfo)) -> FontInfo {
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     };
     overrides(&mut f);
@@ -246,6 +247,7 @@ fn make_type0_font(
         cid_vertical_metrics: None,
         cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
         cjk_substitution: None,
+        has_explicit_base_encoding: false,
         embedded_cid_map: None,
     }
 }

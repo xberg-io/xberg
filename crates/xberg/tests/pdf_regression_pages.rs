@@ -1068,9 +1068,9 @@ mod route_witnesses {
 
     /// A page of scanned print: only OCR yields most of its text.
     pub(super) const SCAN: &str = "usgs-ofr20221090-p7.pdf";
-    /// A page whose third table exists only when the staged layout model loads and finds it.
+    /// A page whose tables exist only when the staged layout model loads and finds them.
     const TABLE_PAGE: &str = "nist-fips-197-upd1-p31.pdf";
-    const TABLE_PAGE_TABLES: usize = 3;
+    const TABLE_PAGE_TABLES: usize = 4;
     /// The two backend names that the Tesseract conversion writes on an OCR element.
     const TESSERACT_BACKENDS: [&str; 2] = ["tesseract", "tesseract-iterator"];
 

@@ -198,7 +198,8 @@ fn normalize_text(text: &str) -> String {
 /// `$tex$` or `$$tex$$` otherwise, the form GitHub, Pandoc, Obsidian and MathJax read. Math whose
 /// TeX holds a backtick, or that shares a block (widened to its outermost tight list item) with
 /// code holding `$`, is written as code instead. The HTML writer escapes all of these itself.
-pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>) {
+/// Without `escape_markdown`, an underscore in math is written as `_`, as `write_underscores_literally` writes prose.
+pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Arena<'a>, escape_markdown: bool) {
     for node in root.descendants().collect::<Vec<_>>() {
         // Before anything is marked: math is marked as it is written, below.
         clear_span_markers(node);
@@ -264,7 +265,7 @@ pub(crate) fn keep_code_literal<'a>(root: &'a AstNode<'a>, arena: &'a comrak::Ar
         }
     }
     for node in root.descendants().collect::<Vec<_>>() {
-        sanitize_dollar_math(node);
+        sanitize_dollar_math(node, escape_markdown);
     }
     // comrak writes no "**" for a Strong inside a Strong, so code spans either side of one are
     // adjacent in the output. Flatten it, as the writer does, so the merge below sees them.
@@ -494,7 +495,7 @@ fn write_math_as_code<'a>(node: &'a AstNode<'a>, math: NodeMath) {
 /// A GitHub-style reader applies the CommonMark escapes and the inline rules to the TeX before it
 /// looks for math, so inline and one-line math is written as escaped text between `$` delimiters.
 /// Only math between `$$` lines is read as it is.
-fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
+fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>, escape_markdown: bool) {
     let paragraph = node.parent().filter(|parent| holds_only(parent, node));
     let block_ok = paragraph
         .and_then(|paragraph| paragraph.parent())
@@ -512,7 +513,7 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
         } else {
             let tex = dollar_math_inline(&math.literal);
             drop(data);
-            write_escaped_math(node, delimiter, &tex);
+            write_escaped_math(node, delimiter, &tex, escape_markdown);
         }
     } else {
         let tex = std::mem::take(&mut math.literal);
@@ -524,7 +525,7 @@ fn sanitize_dollar_math<'a>(node: &'a AstNode<'a>) {
             }
             Some(DisplayTex::Line(tex)) => {
                 drop(data);
-                write_escaped_math(node, "$$", &tex);
+                write_escaped_math(node, "$$", &tex, escape_markdown);
             }
             None => {
                 let math = configured(std::mem::take(math), |math| math.literal = tex);
@@ -562,8 +563,8 @@ pub(crate) fn inline_math_closes(tex: &str, next: Option<char>) -> bool {
 /// `tex` must already have passed `escape_math_dollars`: the escaper writes every `$` as `\$`, so a
 /// `\$` made there becomes `\\\$` (an odd run before the dollar), which keeps the dollar escaped for
 /// a reader that unescapes before it looks for math.
-fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
-    node.data.borrow_mut().value = NodeValue::Raw(delimited_math(delimiter, tex));
+fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str, escape_markdown: bool) {
+    node.data.borrow_mut().value = NodeValue::Raw(delimited_math(delimiter, tex, escape_markdown));
 }
 
 /// TeX on one line between `$` or `$$`, escaped as Markdown text a reader turns back into the TeX,
@@ -571,11 +572,11 @@ fn write_escaped_math<'a>(node: &'a AstNode<'a>, delimiter: &str, tex: &str) {
 /// wrote; the caller asks `inline_math_closes` whether single-dollar math can close where it goes.
 #[cfg(any(feature = "office", test))]
 pub(crate) fn escaped_math_text(tex: &str, display: bool) -> String {
-    delimited_math(if display { "$$" } else { "$" }, &dollar_math_inline(tex))
+    delimited_math(if display { "$$" } else { "$" }, &dollar_math_inline(tex), true)
 }
 
-fn delimited_math(delimiter: &str, tex: &str) -> String {
-    let escaped = escape_tex_for_markdown(tex);
+fn delimited_math(delimiter: &str, tex: &str, escape_markdown: bool) -> String {
+    let escaped = escape_tex_for_markdown(tex, escape_markdown);
     // Comrak scans for two consecutive dollars even when the first one is escaped. ~keep
     let separator = if delimiter == "$$" && tex.ends_with('$') {
         " "
@@ -594,8 +595,9 @@ fn delimited_math(delimiter: &str, tex: &str) -> String {
 /// table cell is escaped by comrak's table writer. `*`, `[`, `]`, `_` and a backslash before one of
 /// `_[]()*=-#` are written as numeric character references, which a reader decodes after the inline rules:
 /// this text is not a literal span, so these references are what keep `finish_markdown`'s unescape pass
-/// from changing it. A backtick is one too: `\`` still closes a code span opened before the math.
-fn escape_tex_for_markdown(tex: &str) -> String {
+/// from changing it. A backtick is one too: `\`` still closes a code span opened before the math. Without
+/// `escape_markdown` an underscore is written as `_`: no backslash precedes it, since the escaper writes one as `&#92;`.
+fn escape_tex_for_markdown(tex: &str, escape_markdown: bool) -> String {
     let chars: Vec<char> = tex.chars().collect();
     let mut out = String::with_capacity(tex.len() + 8);
     for (index, &ch) in chars.iter().enumerate() {
@@ -609,7 +611,7 @@ fn escape_tex_for_markdown(tex: &str) -> String {
             // A dollar must stay escaped for a reader that unescapes before it looks for math.
             '$' => out.push_str("\\$"),
             '*' | '[' | ']' | '`' => out.push_str(&format!("&#{};", ch as u32)),
-            '_' if !before.is_some_and(char::is_alphanumeric) => out.push_str("&#95;"),
+            '_' if escape_markdown && !before.is_some_and(char::is_alphanumeric) => out.push_str("&#95;"),
             '~' => out.push_str("\\~"),
             '<' if next.is_some_and(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?')) => {
                 out.push_str("\\<");
@@ -4448,7 +4450,7 @@ mod tests {
         let doc = builder.build();
         let arena = comrak::Arena::new();
         let root = build_comrak_ast(&doc, &arena);
-        keep_code_literal(root, &arena);
+        keep_code_literal(root, &arena, true);
         let mut raw = String::new();
         format_commonmark(root, &Options::default(), &mut raw).unwrap();
         assert_eq!(

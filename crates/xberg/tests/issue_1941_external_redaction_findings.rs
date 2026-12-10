@@ -703,7 +703,7 @@ fn should_bypass_engine_and_extraction_caches_for_scoped_findings() {
     run_extraction_test(async {
         let cached = xberg::ExtractionResult::single(document("CACHED UNREDACTED RESULT"));
         let cache = Arc::new(CountingCache {
-            cached: Some(serde_json::to_vec(&cached).expect("cached result JSON")),
+            cached: Some(rmp_serde::to_vec_named(&cached).expect("cached result msgpack")),
             ..Default::default()
         });
         let engine = Engine::builder().with_cache_backend(cache.clone()).build();

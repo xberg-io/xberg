@@ -829,13 +829,14 @@ fn toon_response(results: &impl serde::Serialize) -> Result<axum::response::Resp
     feature = "otel",
     tracing::instrument(
         name = "api.extract",
-        skip(state, headers, request),
+        skip(state, headers, permit, request),
         fields(files_count = tracing::field::Empty)
     )
 )]
 pub(crate) async fn extract_handler(
     State(state): State<ApiState>,
     headers: HeaderMap,
+    permit: Option<axum::Extension<super::admission::AdmissionPermit>>,
     mut request: UnifiedExtractRequest,
 ) -> Result<axum::response::Response<axum::body::Body>, ApiError> {
     let use_toon = wants_toon(&headers) || request.use_toon;
@@ -848,7 +849,11 @@ pub(crate) async fn extract_handler(
     apply_multipart_config_fields(&mut final_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &final_config)?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut final_config);
-    let results = extract_unified_inputs(inputs, final_config).await?;
+    let results = super::admission::run_holding_admission(
+        permit.map(|axum::Extension(permit)| permit),
+        extract_unified_inputs(inputs, final_config),
+    )
+    .await??;
     cancel_on_drop.disarm();
 
     if !request.include_image_data {
@@ -1555,14 +1560,35 @@ async fn run_extraction_job(
             .map_err(|e| format!("failed to serialize results: {e}"))
     };
 
-    match timeout_extraction(timeout_dur, cancel_token, extraction_fut).await {
-        Ok(Ok(value)) => store.complete(&jid, value, super::jobs::now_rfc3339()),
-        Ok(Err(e)) => store.fail(&jid, e, super::jobs::now_rfc3339()),
-        Err(_elapsed) => store.fail(
-            &jid,
-            format!("extraction timed out after {}s", timeout_secs),
-            super::jobs::now_rfc3339(),
-        ),
+    settle_job(&store, &jid, timeout_dur, cancel_token, extraction_fut).await;
+}
+
+/// Drive `extraction` to its terminal job state. On timeout the token is cancelled and the job
+/// fails at once, but the extraction is then polled to the end: dropping it would free the
+/// caller's execution slot while the blocking work it started still runs, so a timed-out job
+/// would exceed the slot limit.
+#[cfg(feature = "api")]
+async fn settle_job<F>(
+    store: &super::jobs::JobStore,
+    job_id: &str,
+    timeout: std::time::Duration,
+    cancel_token: Option<crate::cancellation::CancellationToken>,
+    extraction: F,
+) where
+    F: std::future::Future<Output = Result<serde_json::Value, String>>,
+{
+    tokio::pin!(extraction);
+    match timeout_extraction(timeout, cancel_token, &mut extraction).await {
+        Ok(Ok(value)) => store.complete(job_id, value, super::jobs::now_rfc3339()),
+        Ok(Err(e)) => store.fail(job_id, e, super::jobs::now_rfc3339()),
+        Err(_elapsed) => {
+            store.fail(
+                job_id,
+                format!("extraction timed out after {}s", timeout.as_secs()),
+                super::jobs::now_rfc3339(),
+            );
+            let _ = extraction.await;
+        }
     }
 }
 
@@ -2762,6 +2788,55 @@ mod tests {
 
         assert!(result.is_err(), "the pending extraction should time out");
         assert!(token.is_cancelled(), "the timeout must cancel the extraction token");
+    }
+
+    #[cfg(feature = "api")]
+    #[tokio::test]
+    async fn timed_out_job_keeps_its_execution_slot_until_the_work_stops() {
+        use crate::api::types::JobState;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let slots = Arc::new(tokio::sync::Semaphore::new(1));
+        let store = Arc::new(crate::api::jobs::JobStore::with_execution_slots(Some(Arc::clone(
+            &slots,
+        ))));
+        let job_id = store.create_job().expect("capacity available");
+        let token = store.cancellation_token(&job_id).expect("token registered");
+        let stopped = Arc::new(AtomicBool::new(false));
+
+        let task = {
+            let (store, job_id, token, stopped) =
+                (Arc::clone(&store), job_id.clone(), token.clone(), Arc::clone(&stopped));
+            tokio::spawn(async move {
+                let _slot = store.acquire_execution_slot(&job_id).await.expect("slot free");
+                let work_token = token.clone();
+                let work = async move {
+                    while !work_token.is_cancelled() {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                    stopped.store(true, Ordering::SeqCst);
+                    Err("cancelled".to_string())
+                };
+                settle_job(&store, &job_id, std::time::Duration::from_millis(20), Some(token), work).await;
+            })
+        };
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while store.get(&job_id).is_none_or(|s| s.state != JobState::Failed) {
+            assert!(std::time::Instant::now() < deadline, "the job never failed on timeout");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert!(!stopped.load(Ordering::SeqCst), "the work must still be running");
+        assert_eq!(
+            slots.available_permits(),
+            0,
+            "the slot must stay held while the work runs"
+        );
+
+        task.await.expect("the job task finishes");
+        assert!(stopped.load(Ordering::SeqCst));
+        assert_eq!(slots.available_permits(), 1, "the slot returns once the work stops");
     }
 
     #[cfg(feature = "api")]
