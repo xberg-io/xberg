@@ -151,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** the document structure keeps the spaces a page draws between Korean words. It treated Hangul as a script without word spaces, so `오늘 아침에` came out as `오늘아침에`, and a page of 20 words or more then failed the structure/text coverage check and fell back to flat text with no bounding boxes or headings (#4059).
 - **ocr:** a line of names, surnames or product names that Tesseract reads with a mean word confidence of 88 or more is kept, however many of its words the dictionary rejects. Before, the dictionary-noise filter dropped it whole with no warning; random-letter lines read at lower confidence are still removed (#4044).
 - **formula-recognition:** `recognize_crop_blocking` is built only with `pdf`, its sole caller, so a build with `ocr` and `formula-recognition` but no `pdf` no longer fails `-D warnings` on dead code (#4050).
 - **excel:** a cancelled or timed-out extraction now stops the workbook parse at the next sheet instead of finishing every remaining sheet; the token was checked only before and after the whole parse (#3875).
