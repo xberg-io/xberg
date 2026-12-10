@@ -735,3 +735,63 @@ fn the_bracket_check_rejects_a_closer_of_another_kind_and_an_unclosed_opener() {
         assert!(bracket_fault(faulty).is_some(), "{faulty:?} passes the bracket check");
     }
 }
+
+/// A number with a thousands group, such as `18,900`, with nothing around it.
+fn is_grouped_value(word: &str) -> bool {
+    word.split_once(',').is_some_and(|(head, tail)| {
+        (1..=3).contains(&head.len()) && tail.len() == 3 && head.chars().chain(tail.chars()).all(|c| c.is_ascii_digit())
+    })
+}
+
+/// The grouped values that a table row holds and a line outside every table row repeats.
+fn table_values_repeated_outside_tables(markdown: &str) -> Vec<String> {
+    let (table, prose): (Vec<&str>, Vec<&str>) = markdown.lines().partition(|line| line.starts_with('|'));
+    let held: BTreeSet<&str> = table
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .filter(|word| is_grouped_value(word))
+        .collect();
+    prose
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .map(|word| word.trim_matches('*'))
+        .filter(|word| is_grouped_value(word) && held.contains(word))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The band boundary values of the six tax-table pages are the row labels of the table. A heading
+/// that is read in one piece must not bring them back as text after the table.
+#[test]
+fn tax_band_values_appear_only_in_the_table_on_the_six_irs_pages() {
+    if switch(SKIP_VAR) {
+        assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+        return;
+    }
+    assert_eq!(
+        table_values_repeated_outside_tables("| 18,900 18,950 |\n\n**18,900 18,950 19,100**"),
+        ["18,900", "18,950"],
+        "the check finds a value repeated outside the table"
+    );
+    assert!(table_values_repeated_outside_tables("| 18,900 |\n\nat least $18,900 or 7,830").is_empty());
+    for number in [19, 20, 23, 24, 25, 26] {
+        let name = format!("irs-i1040tt--2024-p{number}.pdf");
+        let page = get_test_documents_dir().join("pdf/regression_pages").join(&name);
+        let (_, content) = extract_all(&[page]).pop().expect("one extracted page");
+        let content = content.unwrap_or_else(|error| panic!("{name}: {error}. {FETCH_HINT}"));
+        let in_table = content
+            .lines()
+            .filter(|line| line.starts_with('|'))
+            .flat_map(|line| line.split_whitespace())
+            .filter(|word| is_grouped_value(word))
+            .count();
+        assert!(in_table > 100, "{name}: the table holds {in_table} grouped values");
+        let repeated = table_values_repeated_outside_tables(&content);
+        assert!(
+            repeated.is_empty(),
+            "{name}: {} table values are repeated outside the table, first {:?}",
+            repeated.len(),
+            &repeated[..repeated.len().min(6)]
+        );
+    }
+}
