@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **chunking:** the semantic chunker, sparse and late-interaction chunk vectors embed in engine-sized batches, shortest text first within each batch so the tokenizer pads less, and stop at the extraction time limit between batches; a topic-detection run the limit ends reports a `time_limit` warning and leaves the document without chunks (#3879)
 - **pdf:** the page annotation walks (widget spans, annotation content spans, non-widget annotation text) share the cached page, `/Annots` array and annotation dictionaries instead of deep-copying them per annotation (#3896)
 - **pdf:** the fallback LZW decoder keeps its string table as prefix links instead of a string per entry, and the corrupt-Flate header-correction retry no longer copies the stream (#3889)
 - **pdf:** the text-show operators move their strings and `TJ` elements out of the parsed operands instead of cloning them, and Type0 glyphs are classified (ink, letter count) from the memoised mapping without allocating a `String` per glyph (#3888)

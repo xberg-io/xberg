@@ -27,6 +27,53 @@
 use crate::error::{Result, XbergError};
 use crate::types::Chunk;
 
+/// Embed `texts` `window` at a time through `embed`, asking `stop` before every window.
+/// `None` when `stop` ended the run: no partial vector list is returned.
+///
+/// With `sort_by_length`, each window is handed to `embed` shortest text first, because a
+/// tokenizer pads a batch to its longest text and a window of similar lengths wastes less
+/// padding. The vectors come back in the order of `texts` either way.
+#[cfg(any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction"))]
+pub(crate) fn embed_in_windows<V>(
+    texts: &[&str],
+    window: usize,
+    sort_by_length: bool,
+    stop: &dyn Fn() -> bool,
+    embed: &mut dyn FnMut(&[&str]) -> Result<Vec<V>>,
+) -> Result<Option<Vec<V>>> {
+    let mut vectors = Vec::with_capacity(texts.len());
+    for window_texts in texts.chunks(window.max(1)) {
+        if stop() {
+            return Ok(None);
+        }
+        if !sort_by_length || window_texts.len() < 2 {
+            vectors.extend(embed(window_texts)?);
+            continue;
+        }
+        let mut order: Vec<usize> = (0..window_texts.len()).collect();
+        order.sort_by_key(|&i| window_texts[i].len());
+        let sorted: Vec<&str> = order.iter().map(|&i| window_texts[i]).collect();
+        let embedded = embed(&sorted)?;
+        if embedded.len() != sorted.len() {
+            return Err(XbergError::validation(format!(
+                "Embedding returned {got} vectors for {expected} texts; refusing to restore their order",
+                got = embedded.len(),
+                expected = sorted.len(),
+            )));
+        }
+        let mut slots: Vec<Option<V>> = std::iter::repeat_with(|| None).take(sorted.len()).collect();
+        for (index, vector) in order.into_iter().zip(embedded) {
+            slots[index] = Some(vector);
+        }
+        vectors.extend(slots.into_iter().flatten());
+    }
+    Ok(Some(vectors))
+}
+
+/// The batch size the sparse and late-interaction engines fall back to for a `batch_size` of zero.
+#[cfg(any(feature = "sparse-embeddings", feature = "late-interaction"))]
+const DEFAULT_VECTOR_BATCH_SIZE: usize = 16;
+
 /// Assign one precomputed [`crate::SparseEmbedding`] to each chunk, in order.
 ///
 /// # Errors
@@ -70,18 +117,33 @@ pub(crate) fn apply_sparse_vectors(chunks: &mut [Chunk], vectors: Vec<crate::Spa
 ///
 /// Returns an error if sparse-embedding generation fails (model load, ONNX Runtime
 /// unavailable, etc.) or if the returned vector count does not match `chunks.len()`.
+///
+/// `stop` is asked before every batch. Returns `Ok(false)`, with no vector attached, when it
+/// ended the stage, and `Ok(true)` once every chunk holds its vector.
 #[cfg(feature = "sparse-embeddings")]
 pub(crate) fn generate_sparse_vectors_for_chunks(
     chunks: &mut [Chunk],
     config: &crate::core::config::SparseEmbeddingConfig,
-) -> Result<()> {
+    stop: &dyn Fn() -> bool,
+) -> Result<bool> {
     if chunks.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
 
+    let window = if config.batch_size == 0 {
+        DEFAULT_VECTOR_BATCH_SIZE
+    } else {
+        config.batch_size
+    };
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
-    let vectors = crate::sparse_embeddings::embed_sparse(&texts, config)?;
-    apply_sparse_vectors(chunks, vectors)
+    let Some(vectors) = embed_in_windows(&texts, window, true, stop, &mut |batch| {
+        crate::sparse_embeddings::embed_sparse(batch, config)
+    })?
+    else {
+        return Ok(false);
+    };
+    apply_sparse_vectors(chunks, vectors)?;
+    Ok(true)
 }
 
 /// Assign one precomputed [`crate::MultiVectorEmbedding`] to each chunk, in order.
@@ -130,18 +192,33 @@ pub(crate) fn apply_late_interaction_vectors(
 ///
 /// Returns an error if late-interaction generation fails (model load, ONNX Runtime
 /// unavailable, etc.) or if the returned vector count does not match `chunks.len()`.
+///
+/// `stop` is asked before every batch. Returns `Ok(false)`, with no vector attached, when it
+/// ended the stage, and `Ok(true)` once every chunk holds its vector.
 #[cfg(feature = "late-interaction")]
 pub(crate) fn generate_late_interaction_vectors_for_chunks(
     chunks: &mut [Chunk],
     config: &crate::core::config::LateInteractionConfig,
-) -> Result<()> {
+    stop: &dyn Fn() -> bool,
+) -> Result<bool> {
     if chunks.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
 
+    let window = if config.batch_size == 0 {
+        DEFAULT_VECTOR_BATCH_SIZE
+    } else {
+        config.batch_size
+    };
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
-    let vectors = crate::late_interaction::embed_multi_vector(&texts, config, false)?;
-    apply_late_interaction_vectors(chunks, vectors)
+    let Some(vectors) = embed_in_windows(&texts, window, true, stop, &mut |batch| {
+        crate::late_interaction::embed_multi_vector(batch, config, false)
+    })?
+    else {
+        return Ok(false);
+    };
+    apply_late_interaction_vectors(chunks, vectors)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -260,5 +337,40 @@ mod tests {
             chunks.iter().all(|c| c.late_interaction.is_none()),
             "chunks must be untouched on error"
         );
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction"))]
+    #[test]
+    fn should_return_vectors_in_input_order_when_windows_are_sorted_by_length() {
+        let texts = ["ccc", "a", "bb", "dddd", "", "ee", "f"];
+        let plain = embed_in_windows(&texts, 3, false, &|| false, &mut |batch| {
+            Ok(batch.iter().map(|t| format!("v:{t}")).collect::<Vec<_>>())
+        })
+        .unwrap()
+        .unwrap();
+        let mut batches: Vec<Vec<String>> = Vec::new();
+        let sorted = embed_in_windows(&texts, 3, true, &|| false, &mut |batch| {
+            batches.push(batch.iter().map(ToString::to_string).collect());
+            Ok(batch.iter().map(|t| format!("v:{t}")).collect::<Vec<_>>())
+        })
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(sorted, plain);
+        assert_eq!(sorted, ["v:ccc", "v:a", "v:bb", "v:dddd", "v:", "v:ee", "v:f"]);
+        assert_eq!(
+            batches[0],
+            ["a", "bb", "ccc"],
+            "first window handed over shortest first"
+        );
+        assert_eq!(batches[1], ["", "ee", "dddd"]);
+        assert_eq!(batches[2], ["f"]);
+    }
+
+    #[cfg(any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction"))]
+    #[test]
+    fn should_reject_a_sorted_window_whose_vector_count_differs() {
+        let result = embed_in_windows(&["aa", "b"], 2, true, &|| false, &mut |_| Ok(vec![1_u8]));
+        assert!(result.is_err());
     }
 }
