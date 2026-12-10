@@ -171,7 +171,8 @@
 /// Invalidate cached PDFs whose formula region answered by the VLM was refused unless 60% of its letters and digits were in the text layer, and whose Type 1 font text was drawn from a substitute face in the formula crop (#4027). ~keep
 /// Invalidate cached PDFs whose native text was kept over OCR because a wrong-mapped layer in a script OCR cannot read was counted as text OCR discarded. ~keep
 /// Invalidate cached PDFs whose text on a page over 256 KiB was placed under a `cm` cut by a line break before its `BDC` (#3697). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 68;
+/// Invalidate cached PDFs whose untyped pagination header over a table, such as its spanning header line, was dropped as a running header (#3982). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 69;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -377,6 +378,7 @@ mod tests {
         (59, "61323eb80272c0a89aedc475b07a8e87d3172b4b235f1152a10fc97275a1f463"),
         (61, "1ba1673b7d7b53d7c6f623bc41ff0ac024e91b075ba6bc2b1e7595502e417f06"),
         (62, "928fdb28f0b2840cb71f5f97a3c8fb1a6a84b72b2de391bfd749e3f03456332a"),
+        (69, "403eecf7f38979b29735c52f619a05b4aedbd0c76e7a7f0fb5b5c1601979edd2"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
