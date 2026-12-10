@@ -861,6 +861,7 @@ mod tests {
             cid_vertical_metrics: None,
             cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
             cjk_substitution: None,
+            has_explicit_base_encoding: false,
             embedded_cid_map: None,
         }
     }

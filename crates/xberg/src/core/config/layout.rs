@@ -312,7 +312,7 @@ pub struct LayoutDetectionConfig {
     /// `latex_ocr` is ignored. Selecting `vlm` requires `formula-recognition`,
     /// `layout-detection`, and `liter-llm`; a build missing any returns a validation error. With `vlm`, a
     /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer cut off at its
-    /// token limit, or one with fewer than 60% of its letters and digits found in the region's
+    /// token limit, or one with fewer than 30% of its letters and digits found in the region's
     /// text layer, is refused: the text layer is kept, as a paragraph. A text layer with no
     /// letters or digits is not checked. To read formulas only, set `vlm_regions.tables` to
     /// `false` and leave `figures` off, or table crops go to the VLM too.

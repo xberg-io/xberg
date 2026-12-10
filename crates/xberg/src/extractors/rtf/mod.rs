@@ -409,6 +409,80 @@ impl Plugin for RtfExtractor {
     }
 }
 
+fn extract_rtf_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    tracing::debug!(format = "rtf", size_bytes = content.len(), "extraction starting");
+    let mut budget = SecurityBudget::from_config(config);
+    budget.account_text(content.len())?;
+    // A UTF-8 byte order mark is not part of the document. ~keep
+    let content = content.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(content);
+    let normalized_content = expand_binary_payloads(content, &mut budget)?;
+    let rtf_content = String::from_utf8_lossy(&normalized_content);
+    let plain = true;
+
+    let parts = extract_document_parts_from_rtf(&rtf_content, plain);
+    let mut metadata_map = extract_rtf_metadata(&rtf_content, &parts.0);
+
+    let title = metadata_map
+        .remove(&Cow::Borrowed("title"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let subject = metadata_map
+        .remove(&Cow::Borrowed("subject"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
+        v.as_array()
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+    });
+    let created_by = metadata_map
+        .remove(&Cow::Borrowed("created_by"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let modified_by = metadata_map
+        .remove(&Cow::Borrowed("modified_by"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let created_at = metadata_map
+        .remove(&Cow::Borrowed("created_at"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let modified_at = metadata_map
+        .remove(&Cow::Borrowed("modified_at"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+
+    let mut doc = RtfExtractor::build_internal_document_from_parts(&rtf_content, parts);
+
+    // `from_utf8_lossy` above already replaced every undecodable byte with U+FFFD.
+    // RTF producers routinely emit raw 8-bit bytes instead of `\'hh` escapes, so this
+    // is a real and common way for characters to disappear without any error (#171).
+    if std::str::from_utf8(content).is_err() {
+        crate::core::diagnostics::push_lossy_decode_warning(
+            &mut doc.processing_warnings,
+            RTF_WARNING_SOURCE,
+            "RTF source",
+        );
+    }
+
+    if let Some(ref filter) = config.content_filter {
+        doc.apply_furniture_filter(filter);
+    }
+
+    doc.mime_type = mime_type.to_string();
+    doc.metadata = Metadata {
+        title,
+        subject,
+        authors,
+        created_by,
+        modified_by,
+        created_at,
+        modified_at,
+        additional: metadata_map,
+        ..Default::default()
+    };
+
+    tracing::debug!(
+        element_count = doc.elements.len(),
+        format = "rtf",
+        "extraction complete"
+    );
+    Ok(doc)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for RtfExtractor {
@@ -425,77 +499,17 @@ impl InternalDocumentExtractor for RtfExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        tracing::debug!(format = "rtf", size_bytes = content.len(), "extraction starting");
-        let mut budget = SecurityBudget::from_config(config);
-        budget.account_text(content.len())?;
-        // A UTF-8 byte order mark is not part of the document. ~keep
-        let content = content.strip_prefix(b"\xEF\xBB\xBF".as_slice()).unwrap_or(content);
-        let normalized_content = expand_binary_payloads(content, &mut budget)?;
-        let rtf_content = String::from_utf8_lossy(&normalized_content);
-        let plain = true;
+        extract_rtf_sync(content, mime_type, config)
+    }
 
-        let parts = extract_document_parts_from_rtf(&rtf_content, plain);
-        let mut metadata_map = extract_rtf_metadata(&rtf_content, &parts.0);
-
-        let title = metadata_map
-            .remove(&Cow::Borrowed("title"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let subject = metadata_map
-            .remove(&Cow::Borrowed("subject"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-            v.as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        });
-        let created_by = metadata_map
-            .remove(&Cow::Borrowed("created_by"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let modified_by = metadata_map
-            .remove(&Cow::Borrowed("modified_by"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let created_at = metadata_map
-            .remove(&Cow::Borrowed("created_at"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let modified_at = metadata_map
-            .remove(&Cow::Borrowed("modified_at"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-
-        let mut doc = Self::build_internal_document_from_parts(&rtf_content, parts);
-
-        // `from_utf8_lossy` above already replaced every undecodable byte with U+FFFD.
-        // RTF producers routinely emit raw 8-bit bytes instead of `\'hh` escapes, so this
-        // is a real and common way for characters to disappear without any error (#171).
-        if std::str::from_utf8(content).is_err() {
-            crate::core::diagnostics::push_lossy_decode_warning(
-                &mut doc.processing_warnings,
-                RTF_WARNING_SOURCE,
-                "RTF source",
-            );
-        }
-
-        if let Some(ref filter) = config.content_filter {
-            doc.apply_furniture_filter(filter);
-        }
-
-        doc.mime_type = mime_type.to_string();
-        doc.metadata = Metadata {
-            title,
-            subject,
-            authors,
-            created_by,
-            modified_by,
-            created_at,
-            modified_at,
-            additional: metadata_map,
-            ..Default::default()
-        };
-
-        tracing::debug!(
-            element_count = doc.elements.len(),
-            format = "rtf",
-            "extraction complete"
-        );
-        Ok(doc)
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_rtf_sync).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

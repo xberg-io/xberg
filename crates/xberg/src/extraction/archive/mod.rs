@@ -324,7 +324,11 @@ pub(crate) fn decode_archive_text(bytes: &[u8], member: &str) -> String {
                 replaced_characters = outcome.replaced_characters,
                 "archive member is not valid UTF-8; decoding with charset detection"
             );
-            crate::utils::strip_bom(&outcome.text).to_string()
+            let mut text = outcome.text;
+            if text.starts_with('\u{FEFF}') {
+                text.drain(..'\u{FEFF}'.len_utf8());
+            }
+            text
         }
     }
 }

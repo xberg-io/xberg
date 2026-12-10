@@ -28,12 +28,14 @@ use crate::vendor::fontdb;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use skrifa::font::Kind;
+use skrifa::font::glyph::outline::DrawOptions;
 use skrifa::instance::{LocationRef, Size};
 use skrifa::metrics::GlyphMetrics;
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::raw::TableProvider;
 use skrifa::raw::tables::cmap::PlatformId;
-use skrifa::{FontRef, GlyphId, MetadataProvider};
+use skrifa::{DrawMemory, FontRef, GlyphId, MetadataProvider};
 use tiny_skia::{Paint, PathBuilder, Pixmap, Transform};
 
 /// Outline pen that converts fontations paths to tiny-skia paths.
@@ -190,6 +192,83 @@ impl<'a> OutlineFace<'a> {
         }
         self.glyph_index(byte as char).map(|g| g.to_u32() as u16)
     }
+}
+
+/// Where `paint_codes` finds the outlines of a font painted code by code.
+enum DirectFace<'a, 'f> {
+    Sfnt(&'a OutlineFace<'f>),
+    /// An embedded Type 1 program (`/FontFile`), which has no cmap or CFF
+    /// charset: its glyphs are found by name.
+    Type1(&'a skrifa::Font),
+}
+
+impl DirectFace<'_, '_> {
+    fn units_per_em(&self) -> f32 {
+        match self {
+            Self::Sfnt(face) => face.units_per_em(),
+            Self::Type1(font) => f32::from(font.units_per_em()),
+        }
+    }
+
+    /// The glyph for a simple font's code when neither a CFF map nor a
+    /// CIDToGIDMap resolves it; 0 when the font has none.
+    fn simple_glyph(&self, info: &crate::fonts::FontInfo, code: u8) -> u16 {
+        match self {
+            Self::Sfnt(face) => face.cmap_byte_to_gid(code).unwrap_or(0),
+            Self::Type1(font) => type1_glyph(font, info, code).map_or(0, |glyph| glyph.to_u32() as u16),
+        }
+    }
+
+    fn outline_glyph(&self, glyph: GlyphId, pen: &mut SkiaOutlineBuilder<'_>) -> Option<()> {
+        match self {
+            Self::Sfnt(face) => face.outline_glyph(glyph, pen),
+            Self::Type1(font) => {
+                let outline = font.outline_glyphs().get(glyph)?;
+                outline
+                    .draw(&DrawOptions::default(), DrawMemory::Scratch, pen)
+                    .ok()
+                    .map(|_| ())
+            }
+        }
+    }
+}
+
+/// The glyph a simple font's code selects in its embedded Type 1 program,
+/// following the font's encoding (ISO 32000-1 9.6.6.1): a `/Differences`
+/// name, else the base encoding's glyph, which is the program's own built-in
+/// encoding when `/Encoding` names none.
+fn type1_glyph(font: &skrifa::Font, info: &crate::fonts::FontInfo, code: u8) -> Option<GlyphId> {
+    use crate::fonts::Encoding;
+
+    let Kind::Type1(program) = font.kind() else {
+        return None;
+    };
+    // A built-in encoding names `.notdef` for every code it leaves empty. ~keep
+    let real = |glyph: &GlyphId| *glyph != GlyphId::NOTDEF;
+    let by_name = |name: &str| font.glyph_by_name(name).filter(real);
+    let named_base = || crate::fonts::cff_encoding::base_encoding_glyph_name(&info.encoding, code).and_then(by_name);
+    let builtin = || program.encoding()?.glyph_name(code).and_then(by_name);
+    // The loader's character finds the glyph through the program's glyph names. ~keep
+    let loader_base = || match &info.encoding {
+        Encoding::Custom(chars) => chars
+            .get(&code)
+            .and_then(|&ch| font.charmap().map_unicode(ch))
+            .filter(real),
+        _ => named_base(),
+    };
+    // A base encoding `/Encoding` names wins, falling back to the built-in encoding for a program
+    // whose glyph names have no Unicode; with none named the built-in encoding is the base. ~keep
+    let base = || {
+        if info.has_explicit_base_encoding {
+            loader_base().or_else(builtin)
+        } else {
+            builtin().or_else(loader_base)
+        }
+    };
+    info.diff_glyph_names
+        .get(&code)
+        .and_then(|name| by_name(name))
+        .or_else(base)
 }
 
 /// Process-wide cache for the system font database.
@@ -488,6 +567,11 @@ pub struct TextRasterizer {
     /// (#991 asked for once per font).
     warned_fonts: std::sync::Mutex<std::collections::HashSet<(String, &'static str)>>,
     type0_ink_loss: std::sync::atomic::AtomicBool,
+    /// Embedded programs parsed as Type 1 on the current page (`None` for
+    /// one that is not), so a font is parsed once per page rather than once
+    /// per text run. Holding the bytes' `Arc` keeps its address from being
+    /// reused by another font while the entry lives (#505).
+    type1_programs: std::sync::Mutex<Vec<(Arc<Vec<u8>>, Option<skrifa::Font>)>>,
 }
 
 pub(crate) struct GlyphPaint {
@@ -612,6 +696,7 @@ impl TextRasterizer {
             load_fontdb: system_fontdb,
             warned_fonts: Default::default(),
             type0_ink_loss: Default::default(),
+            type1_programs: Default::default(),
         }
     }
 
@@ -623,17 +708,36 @@ impl TextRasterizer {
             load_fontdb,
             warned_fonts: Default::default(),
             type0_ink_loss: Default::default(),
+            type1_programs: Default::default(),
         }
     }
 
     /// Forget which fonts a glyph-drop warning has named. `PageRenderer`
     /// calls this at the start of every page, making the warning
-    /// once-per-font-per-page rather than once per process.
+    /// once-per-font-per-page rather than once per process. The page's
+    /// parsed Type 1 programs go with it, which bounds that cache to a page.
     pub(crate) fn reset_page_warnings(&self) {
         self.type0_ink_loss.store(false, std::sync::atomic::Ordering::Relaxed);
         if let Ok(mut warned) = self.warned_fonts.lock() {
             warned.clear();
         }
+        if let Ok(mut programs) = self.type1_programs.lock() {
+            programs.clear();
+        }
+    }
+
+    /// The embedded program `data` parsed as a non-CID Type 1 font, or `None`
+    /// when it is another format or does not parse.
+    fn type1_program(&self, data: &Arc<Vec<u8>>) -> Option<skrifa::Font> {
+        let mut programs = self.type1_programs.lock().ok()?;
+        if let Some((_, font)) = programs.iter().find(|(held, _)| Arc::ptr_eq(held, data)) {
+            return font.clone();
+        }
+        let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::clone(data) as _;
+        let font = skrifa::Font::new(bytes, 0)
+            .filter(|font| matches!(font.kind(), Kind::Type1(program) if !program.is_cid_keyed()));
+        programs.push((Arc::clone(data), font.clone()));
+        font
     }
 
     pub(super) fn type0_ink_loss(&self) -> bool {
@@ -896,6 +1000,11 @@ impl TextRasterizer {
                     // `font_dict::wrap_cff_in_opentype` at load time. ~keep
                     tracing::trace!("Using embedded CFF PDF font with direct GID mapping");
                     Some((None, Arc::clone(embedded), 0, true))
+                } else if info.subtype != "Type0"
+                    && let Some(program) = self.type1_program(embedded)
+                {
+                    tracing::trace!("Using embedded Type 1 PDF font with glyph-name mapping");
+                    return self.paint_codes(target, text, info, &DirectFace::Type1(&program), base_transform, gs);
                 } else {
                     tracing::trace!("Embedded PDF font lacks usable cmap, falling back to system font");
                     self.load_font_data(&info.base_font)
@@ -1717,14 +1826,26 @@ impl TextRasterizer {
         base_transform: Transform,
         gs: &GraphicsState,
     ) -> Result<f32> {
+        let font_bytes = outlineable_font_bytes(font_data, index);
+        let face = OutlineFace::new(&font_bytes, index)
+            .ok_or_else(|| Error::InvalidPdf("Failed to parse embedded font".to_string()))?;
+        self.paint_codes(target, bytes, font_info, &DirectFace::Sfnt(&face), base_transform, gs)
+    }
+
+    /// Paint each character code of `bytes` from `face`'s outline for it,
+    /// advancing by the PDF's own widths.
+    fn paint_codes(
+        &self,
+        target: &mut GlyphTarget<'_>,
+        bytes: &[u8],
+        font_info: &crate::fonts::FontInfo,
+        face: &DirectFace<'_, '_>,
+        base_transform: Transform,
+        gs: &GraphicsState,
+    ) -> Result<f32> {
         let font_size = gs.font_size;
         let h_scale = gs.horizontal_scaling / 100.0;
-
-        let font_bytes = outlineable_font_bytes(font_data, index);
-        let ttf_face = OutlineFace::new(&font_bytes, index)
-            .ok_or_else(|| Error::InvalidPdf("Failed to parse embedded font".to_string()))?;
-        let units_per_em = ttf_face.units_per_em();
-        let scale = font_size / units_per_em;
+        let scale = font_size / face.units_per_em();
 
         let text_transform = Transform::from_row(
             gs.text_matrix.a,
@@ -1759,6 +1880,7 @@ impl TextRasterizer {
             //   directly (the PDF content byte is the cmap input
             //   under the font's declared encoding; ISO 32000-1
             //   §9.6.6.4).
+            // - Simple Type 1 program: by glyph name (`type1_glyph`).
             // - Default: identity mapping. ~keep
             // The content code is a CID only under an identity CMap; a predefined
             // one (UniCNS-UCS2-H, ...) maps code to CID first (§9.7.6). ~keep
@@ -1777,7 +1899,7 @@ impl TextRasterizer {
             } else if let Some(cff_map) = &font_info.cff_gid_map {
                 *cff_map.get(&(char_code as u8)).unwrap_or(&0)
             } else if font_info.cid_to_gid_map.is_none() {
-                ttf_face.cmap_byte_to_gid(char_code as u8).unwrap_or(0)
+                face.simple_glyph(font_info, char_code as u8)
             } else {
                 match &font_info.cid_to_gid_map {
                     Some(crate::fonts::CIDToGIDMap::Identity) => char_code as u16,
@@ -1828,7 +1950,7 @@ impl TextRasterizer {
                 let mut builder = SkiaOutlineBuilder(&mut pb);
                 // Outlined once: `outline_glyph` appends to the builder,
                 // so calling it twice would draw the glyph twice. ~keep
-                let outlined = ttf_face.outline_glyph(GlyphId::from(gid), &mut builder).is_some();
+                let outlined = face.outline_glyph(GlyphId::from(gid), &mut builder).is_some();
                 // A genuine space legitimately has no outline; reporting it as
                 // dropped would bury the real misses in false positives. ~keep
                 if !outlined && !char_at_pos.is_whitespace() {
@@ -2702,6 +2824,7 @@ mod tests {
             cid_vertical_metrics: None,
             cid_default_vertical_metrics: VerticalMetrics::SPEC_DEFAULT,
             cjk_substitution: None,
+            has_explicit_base_encoding: false,
             embedded_cid_map: None,
         }
     }

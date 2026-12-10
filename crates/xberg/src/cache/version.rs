@@ -168,7 +168,8 @@
 /// Invalidate cached OCR results and PDFs whose scanned table text was written twice, in the page after the first of a batch and in Markdown and HTML (#4012). ~keep
 /// Invalidate cached PDFs whose native text was replaced by OCR although the page failed the native-text check only on one-letter words (#4015). ~keep
 /// Invalidate cached Markdown whose table cell opening with `-` was written `\-` since comrak 1.4. ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 65;
+/// Invalidate cached PDFs whose formula region answered by the VLM was refused unless 60% of its letters and digits were in the text layer, and whose Type 1 font text was drawn from a substitute face in the formula crop (#4027). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 66;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

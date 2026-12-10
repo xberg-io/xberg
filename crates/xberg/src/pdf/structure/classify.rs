@@ -1987,12 +1987,14 @@ fn other_paragraphs_font_size(
 
 /// A paragraph's segments joined by single spaces, ignoring any recorded `text`.
 pub(super) fn paragraph_plain_text(para: &PdfParagraph) -> String {
-    para.lines
-        .iter()
-        .flat_map(|l| l.segments.iter())
-        .map(|s| s.text.as_str())
-        .collect::<Vec<_>>()
-        .join(" ")
+    let mut text = String::new();
+    for (index, segment) in para.lines.iter().flat_map(|l| l.segments.iter()).enumerate() {
+        if index > 0 {
+            text.push(' ');
+        }
+        text.push_str(&segment.text);
+    }
+    text
 }
 
 /// A body-size bold title wraps in a narrow column: the Federal Register's three-column
@@ -3163,6 +3165,14 @@ mod tests {
         let mut pages = vec![vec![paragraph_with_text(text)]];
         mark_arxiv_noise(&mut pages);
         (pages[0][0].is_page_furniture, paragraph_plain_text(&pages[0][0]))
+    }
+
+    #[test]
+    fn paragraph_plain_text_joins_every_segment_with_one_space() {
+        assert_eq!(paragraph_plain_text(&paragraph_of_segments(&["a", "", "b"])), "a  b");
+        assert_eq!(paragraph_plain_text(&paragraph_of_segments(&["", ""])), " ");
+        assert_eq!(paragraph_plain_text(&paragraph_of_segments(&["solo"])), "solo");
+        assert_eq!(paragraph_plain_text(&make_paragraph(10.0, 0)), "");
     }
 
     #[test]

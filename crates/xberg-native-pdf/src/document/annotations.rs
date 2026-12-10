@@ -34,7 +34,7 @@ impl PdfDocument {
         use crate::extractors::forms::field_flags;
         use crate::geometry::Rect;
 
-        let page_obj = match self.get_page(page_index) {
+        let page_obj = match self.get_page_shared(page_index) {
             Ok(o) => o,
             Err(_) => return Vec::new(),
         };
@@ -43,11 +43,18 @@ impl PdfDocument {
             None => return Vec::new(),
         };
 
-        let annots_arr = match page_dict.get("Annots") {
-            Some(Object::Array(arr)) => arr.clone(),
-            Some(Object::Reference(r)) => match self.load_object(*r) {
-                Ok(Object::Array(arr)) => arr,
-                _ => return Vec::new(),
+        let annots_holder;
+        let annots_arr: &Vec<Object> = match page_dict.get("Annots") {
+            Some(Object::Array(arr)) => arr,
+            Some(Object::Reference(r)) => match self.load_object_shared(*r) {
+                Ok(shared) => {
+                    annots_holder = shared;
+                    match annots_holder.as_array() {
+                        Some(arr) => arr,
+                        None => return Vec::new(),
+                    }
+                }
+                Err(_) => return Vec::new(),
             },
             _ => return Vec::new(),
         };
@@ -61,12 +68,13 @@ impl PdfDocument {
                 Object::Reference(r) => *r,
                 _ => continue,
             };
-            let dict = match self.load_object(annot_ref) {
-                Ok(obj) => match obj.as_dict() {
-                    Some(d) => d.clone(),
-                    None => continue,
-                },
+            let annot_obj_shared = match self.load_object_shared(annot_ref) {
+                Ok(obj) => obj,
                 Err(_) => continue,
+            };
+            let dict = match annot_obj_shared.as_dict() {
+                Some(d) => d,
+                None => continue,
             };
 
             let subtype = match dict.get("Subtype").and_then(|s| s.as_name()) {
@@ -146,7 +154,7 @@ impl PdfDocument {
                 .get("FT")
                 .and_then(|o| o.as_name())
                 .map(|s| s.to_string())
-                .or_else(|| self.resolve_inherited_ft(&dict));
+                .or_else(|| self.resolve_inherited_ft(dict));
 
             let ff = dict
                 .get("Ff")
@@ -154,7 +162,7 @@ impl PdfDocument {
                     Object::Integer(i) => Some(*i as u32),
                     _ => None,
                 })
-                .or_else(|| self.resolve_inherited_ff(&dict));
+                .or_else(|| self.resolve_inherited_ff(dict));
             let ff = ff.unwrap_or(0);
 
             let display_text = match ft.as_deref() {
@@ -163,7 +171,7 @@ impl PdfDocument {
                         Some("********".to_string())
                     } else {
                         let value = Self::parse_string_value_static(dict.get("V"))
-                            .or_else(|| self.resolve_inherited_field_value(&dict));
+                            .or_else(|| self.resolve_inherited_field_value(dict));
                         match value {
                             Some(v) if !v.trim().is_empty() => {
                                 // Bound the value to the widget's visual
@@ -185,7 +193,7 @@ impl PdfDocument {
                                 // appearance at the page-background
                                 // content; without the cap each widget
                                 // would extract that content once. ~keep
-                                self.extract_text_from_ap_stream(&dict).and_then(|t| {
+                                self.extract_text_from_ap_stream(dict).and_then(|t| {
                                     let t = t.trim().to_string();
                                     if t.is_empty() {
                                         return None;
@@ -211,7 +219,7 @@ impl PdfDocument {
                             })
                     } else {
                         let value = Self::parse_string_value_static(dict.get("V"))
-                            .or_else(|| self.resolve_inherited_field_value(&dict));
+                            .or_else(|| self.resolve_inherited_field_value(dict));
                         let is_checked = match &value {
                             Some(v) => {
                                 let v_lower = v.to_ascii_lowercase();
@@ -242,7 +250,7 @@ impl PdfDocument {
                             if items.is_empty() { None } else { Some(items.join(", ")) }
                         }
                         other => Self::parse_string_value_static(other)
-                            .or_else(|| self.resolve_inherited_field_value(&dict))
+                            .or_else(|| self.resolve_inherited_field_value(dict))
                             .and_then(|v| {
                                 let t = v.trim().to_string();
                                 if t.is_empty() { None } else { Some(t) }
@@ -251,7 +259,7 @@ impl PdfDocument {
                 }
                 Some("Sig") => None,
                 _ => Self::parse_string_value_static(dict.get("V"))
-                    .or_else(|| self.resolve_inherited_field_value(&dict))
+                    .or_else(|| self.resolve_inherited_field_value(dict))
                     .and_then(|v| {
                         let t = v.trim().to_string();
                         if t.is_empty() { None } else { Some(t) }
@@ -268,7 +276,7 @@ impl PdfDocument {
                     // fall back to the appearance stream so it isn't dropped.
                     // Fields that DO yield a /V value take the arm above, so this
                     // never double-extracts. ~keep
-                    match self.extract_text_from_ap_stream(&dict) {
+                    match self.extract_text_from_ap_stream(dict) {
                         Some(ap) if !ap.trim().is_empty() => ap.trim().to_string(),
                         _ => continue,
                     }
@@ -282,7 +290,7 @@ impl PdfDocument {
                         Object::String(s) => Some(Self::decode_pdf_text_string(s)),
                         _ => None,
                     })
-                    .or_else(|| self.resolve_inherited_da(&dict));
+                    .or_else(|| self.resolve_inherited_da(dict));
 
                 match da {
                     Some(da_str) => {
@@ -343,7 +351,7 @@ impl PdfDocument {
     pub(super) fn annotation_content_spans(&self, page_index: usize) -> Vec<TextSpan> {
         use crate::geometry::Rect;
 
-        let page_obj = match self.get_page(page_index) {
+        let page_obj = match self.get_page_shared(page_index) {
             Ok(o) => o,
             Err(_) => return Vec::new(),
         };
@@ -352,11 +360,18 @@ impl PdfDocument {
             None => return Vec::new(),
         };
 
-        let annots_arr = match page_dict.get("Annots") {
-            Some(Object::Array(arr)) => arr.clone(),
-            Some(Object::Reference(r)) => match self.load_object(*r) {
-                Ok(Object::Array(arr)) => arr,
-                _ => return Vec::new(),
+        let annots_holder;
+        let annots_arr: &Vec<Object> = match page_dict.get("Annots") {
+            Some(Object::Array(arr)) => arr,
+            Some(Object::Reference(r)) => match self.load_object_shared(*r) {
+                Ok(shared) => {
+                    annots_holder = shared;
+                    match annots_holder.as_array() {
+                        Some(arr) => arr,
+                        None => return Vec::new(),
+                    }
+                }
+                Err(_) => return Vec::new(),
             },
             _ => return Vec::new(),
         };
@@ -369,12 +384,13 @@ impl PdfDocument {
                 Object::Reference(r) => *r,
                 _ => continue,
             };
-            let dict = match self.load_object(annot_ref) {
-                Ok(obj) => match obj.as_dict() {
-                    Some(d) => d.clone(),
-                    None => continue,
-                },
+            let annot_obj_shared = match self.load_object_shared(annot_ref) {
+                Ok(obj) => obj,
                 Err(_) => continue,
+            };
+            let dict = match annot_obj_shared.as_dict() {
+                Some(d) => d,
+                None => continue,
             };
 
             let subtype = match dict.get("Subtype").and_then(|s| s.as_name()) {
@@ -416,7 +432,7 @@ impl PdfDocument {
                 if let Some(t) = from_contents {
                     t
                 } else {
-                    match self.extract_text_from_ap_stream(&dict) {
+                    match self.extract_text_from_ap_stream(dict) {
                         Some(ap_text) if !ap_text.trim().is_empty() => ap_text.trim().to_string(),
                         _ => continue,
                     }
@@ -511,7 +527,7 @@ impl PdfDocument {
                 break;
             }
             depth += 1;
-            match self.load_object(pref) {
+            match self.load_object_shared(pref) {
                 Ok(parent_obj) => {
                     if let Some(parent_dict) = parent_obj.as_dict() {
                         if let Some(Object::Integer(ff)) = parent_dict.get("Ff") {
@@ -545,7 +561,7 @@ impl PdfDocument {
                 break;
             }
             depth += 1;
-            match self.load_object(pref) {
+            match self.load_object_shared(pref) {
                 Ok(parent_obj) => {
                     if let Some(parent_dict) = parent_obj.as_dict() {
                         if let Some(Object::String(da)) = parent_dict.get("DA") {
@@ -567,12 +583,16 @@ impl PdfDocument {
 
         if let Some(trailer_dict) = self.trailer.as_dict()
             && let Some(root_ref) = trailer_dict.get("Root").and_then(|o| o.as_reference())
-            && let Ok(root_obj) = self.load_object(root_ref)
+            && let Ok(root_obj) = self.load_object_shared(root_ref)
             && let Some(root_dict) = root_obj.as_dict()
         {
-            let acroform = match root_dict.get("AcroForm") {
-                Some(Object::Reference(r)) => self.load_object(*r).ok(),
-                Some(obj) => Some(obj.clone()),
+            let acroform_holder;
+            let acroform: Option<&Object> = match root_dict.get("AcroForm") {
+                Some(Object::Reference(r)) => {
+                    acroform_holder = self.load_object_shared(*r).ok();
+                    acroform_holder.as_deref()
+                }
+                Some(obj) => Some(obj),
                 None => None,
             };
             if let Some(acroform_obj) = acroform
@@ -596,7 +616,7 @@ impl PdfDocument {
         // Lightweight annotation text extraction — avoids full get_annotations() overhead.
         // Only reads /Subtype, /V, /Contents, /F, and /Parent (for field value inheritance).
         // Uses get_page() which is cached after first access. ~keep
-        let page_obj = match self.get_page(page_index) {
+        let page_obj = match self.get_page_shared(page_index) {
             Ok(o) => o,
             Err(_) => return,
         };
@@ -605,29 +625,37 @@ impl PdfDocument {
             None => return,
         };
 
-        let annots_arr = match page_dict.get("Annots") {
-            Some(Object::Array(arr)) => arr.clone(),
-            Some(Object::Reference(r)) => match self.load_object(*r) {
-                Ok(Object::Array(arr)) => arr,
-                _ => return,
+        let annots_holder;
+        let annots_arr: &Vec<Object> = match page_dict.get("Annots") {
+            Some(Object::Array(arr)) => arr,
+            Some(Object::Reference(r)) => match self.load_object_shared(*r) {
+                Ok(shared) => {
+                    annots_holder = shared;
+                    match annots_holder.as_array() {
+                        Some(arr) => arr,
+                        None => return,
+                    }
+                }
+                Err(_) => return,
             },
             _ => return,
         };
 
         let mut annot_texts: Vec<String> = Vec::new();
 
-        for annot_obj in &annots_arr {
+        for annot_obj in annots_arr {
             let len_before_annot = annot_texts.len();
             let annot_ref = match annot_obj {
                 Object::Reference(r) => *r,
                 _ => continue,
             };
-            let dict = match self.load_object(annot_ref) {
-                Ok(obj) => match obj.as_dict() {
-                    Some(d) => d.clone(),
-                    None => continue,
-                },
+            let annot_obj_shared = match self.load_object_shared(annot_ref) {
+                Ok(obj) => obj,
                 Err(_) => continue,
+            };
+            let dict = match annot_obj_shared.as_dict() {
+                Some(d) => d,
+                None => continue,
             };
 
             // Check /F flags — skip invisible/hidden annotations
@@ -724,7 +752,7 @@ impl PdfDocument {
 
             let text_before = annot_texts.len();
             if text_before == len_before_annot
-                && let Some(ap_text) = self.extract_text_from_ap_stream(&dict)
+                && let Some(ap_text) = self.extract_text_from_ap_stream(dict)
             {
                 let trimmed = ap_text.trim().to_string();
                 if !trimmed.is_empty() {
@@ -868,7 +896,7 @@ impl PdfDocument {
                 break;
             }
             depth += 1;
-            match self.load_object(pref) {
+            match self.load_object_shared(pref) {
                 Ok(parent_obj) => {
                     if let Some(parent_dict) = parent_obj.as_dict() {
                         if let Some(ft) = parent_dict.get("FT").and_then(|o| o.as_name()) {
@@ -902,7 +930,7 @@ impl PdfDocument {
                 break;
             }
             depth += 1;
-            match self.load_object(pref) {
+            match self.load_object_shared(pref) {
                 Ok(parent_obj) => {
                     if let Some(parent_dict) = parent_obj.as_dict() {
                         if let Some(v) = Self::parse_string_value_static(parent_dict.get("V")) {

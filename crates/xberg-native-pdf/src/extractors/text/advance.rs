@@ -268,14 +268,14 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
-                    let letters = font.char_to_unicode(code);
-                    if shows_ink(letters.as_deref()) {
+                    let (ink, letter_count) =
+                        font.with_char_to_unicode(code, |letters| (shows_ink(letters), count_letters(letters)));
+                    if ink {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
                     }
                     w_sum += w;
                     // One width for each output letter, as in the string-array path. ~keep
-                    let letter_count = letters.as_deref().map_or(1, |s| s.chars().count().max(1));
                     buffer.ligature_tail = letter_count > 1;
                     buffer.push_letter_widths(letter_count, w);
                 }
@@ -519,20 +519,21 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
-                    let letters = font.char_to_unicode(code);
-                    if letters.as_deref() == Some(" ") && buffer.absorb_roomless_space(w) {
+                    let (is_space, ink, letter_count) = font.with_char_to_unicode(code, |letters| {
+                        (letters == Some(" "), shows_ink(letters), count_letters(letters))
+                    });
+                    if is_space && buffer.absorb_roomless_space(w) {
                         buffer.append(&text[kept_from..offset])?;
                         kept_from = offset + nbytes;
                         offset = kept_from;
                         w_sum += w;
                         continue;
                     }
-                    if shows_ink(letters.as_deref()) {
+                    if ink {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
                     }
                     buffer.pullback = 0.0;
-                    let letter_count = letters.as_deref().map_or(1, |s| s.chars().count().max(1));
                     buffer.ligature_tail = letter_count > 1;
                     offset += nbytes;
                     w_sum += w;
@@ -1292,15 +1293,19 @@ impl<'doc> TextExtractor<'doc> {
     }
 }
 
-/// How many letters a Type0 code yields, at least one. ~keep
 /// Whether a glyph whose code the font maps to `letters` puts ink on the page: it maps to a letter
 /// that is not whitespace, or to nothing, which the decoder shows as a replacement character. ~keep
 fn shows_ink(letters: Option<&str>) -> bool {
     letters.is_none_or(|letters| letters.chars().any(|c| !c.is_whitespace()))
 }
 
+fn count_letters(letters: Option<&str>) -> usize {
+    letters.map_or(1, |s| s.chars().count().max(1))
+}
+
+/// How many letters a Type0 code yields, at least one. ~keep
 fn letter_count_of(font: &FontInfo, code: u32) -> usize {
-    font.char_to_unicode(code).map_or(1, |s| s.chars().count().max(1))
+    font.with_char_to_unicode(code, count_letters)
 }
 
 /// The codes a shown string holds, segmented as `decode_text_to_unicode` segments them, so the

@@ -1,5 +1,5 @@
 use super::{build_minimal_pdf_with_media_boxes, pdf_config_with_disabled_page_margins};
-use crate::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+use crate::core::config::{ExtractionConfig, OcrConfig, OcrPipelineConfig, OcrPipelineStage, OutputFormat};
 use crate::extractors::pdf::ocr::document::merge_structured_ocr_pages_into_internal_document;
 use crate::extractors::pdf::ocr::pipeline::extract_mixed_ocr_native;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -42,10 +42,37 @@ fn same_rectangle(found: Option<BoundingBox>, expected: BoundingBox) -> bool {
     })
 }
 
+/// The backend named as the only stage of a pipeline: the route that reads each page from its
+/// raster, with the paragraphs in pixels and the page's tables in points.
+fn pipeline_of_the_backend() -> OcrPipelineConfig {
+    OcrPipelineConfig {
+        stages: vec![OcrPipelineStage {
+            backend: BACKEND.to_string(),
+            priority: 100,
+            language: None,
+            tesseract_config: None,
+            paddle_ocr_config: None,
+            paddle_ocr_settings: None,
+            vlm_config: None,
+            backend_options: None,
+        }],
+        quality_thresholds: crate::core::config::OcrQualityThresholds::default(),
+    }
+}
+
 struct TablePageBackend;
 
 fn block(text: &str, y0: f64, y1: f64) -> InternalElement {
     sized_block(text, "11", y0, y1)
+}
+
+/// A line of the table's words that lies in the right half of the page, where the table's rectangle
+/// in page points (612 wide) does not reach but its rectangle in the 1275 pixel raster does. The
+/// document-wide pass drops the line only when it reads the table in the raster frame.
+fn block_across(text: &str, x0: f64, x1: f64, y0: f64, y1: f64) -> InternalElement {
+    let mut element = sized_block(text, "11", y0, y1);
+    element.bbox = Some(BoundingBox { x0, y0, x1, y1 });
+    element
 }
 
 fn sized_block(text: &str, font_size: &str, y0: f64, y1: f64) -> InternalElement {
@@ -82,7 +109,7 @@ impl OcrBackend for TablePageBackend {
         let mut page = InternalDocument::new("test");
         // A larger line and several body lines give the document-wide pass font sizes to cluster.
         page.push_element(sized_block("Annual summary", "22", 100.0, 160.0));
-        page.push_element(block(IN_TABLE, 400.0, 440.0));
+        page.push_element(block_across(IN_TABLE, 700.0, 1200.0, 400.0, 440.0));
         page.push_element(block(BESIDE_TABLE, 1500.0, 1530.0));
         for (index, line) in [
             "First note of the page",
@@ -166,10 +193,16 @@ async fn mixed_ocr_writes_a_table_on_every_page_once() {
         })
         .collect();
     let mut outputs = Vec::new();
-    for output_format in [OutputFormat::Plain, OutputFormat::Markdown, OutputFormat::Html] {
+    let routes_and_formats = [false, true].into_iter().flat_map(|through_pipeline| {
+        [OutputFormat::Plain, OutputFormat::Markdown, OutputFormat::Html]
+            .into_iter()
+            .map(move |format| (through_pipeline, format))
+    });
+    for (through_pipeline, output_format) in routes_and_formats {
         let config = ExtractionConfig {
             ocr: Some(OcrConfig {
                 backend: BACKEND.into(),
+                pipeline: through_pipeline.then(pipeline_of_the_backend),
                 ..Default::default()
             }),
             output_format: output_format.clone(),
@@ -177,7 +210,7 @@ async fn mixed_ocr_writes_a_table_on_every_page_once() {
             ..Default::default()
         };
         outputs.push((
-            output_format,
+            (output_format, through_pipeline),
             extract_mixed_ocr_native(native, &bounds, &[1, 2, 3], &pdf, &config, None).await,
         ));
     }

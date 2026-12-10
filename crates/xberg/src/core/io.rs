@@ -162,6 +162,37 @@ pub(crate) async fn read_file_async(path: impl AsRef<Path>) -> Result<Vec<u8>> {
     }
 }
 
+/// Parses file bytes into the pipeline representation.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) type ParseBytes =
+    fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>;
+
+/// Open `path` and run the CPU-bound `parse` on a blocking-pool thread.
+///
+/// The file is opened inside the blocking task, so a large file stays memory-mapped and an
+/// async worker never waits on the parse or the read.
+// Unused when no feature that routes a path extractor through it is enabled. ~keep
+#[allow(dead_code)]
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) async fn extract_path_blocking(
+    path: &Path,
+    mime_type: &str,
+    config: &crate::core::config::ExtractionConfig,
+    parse: ParseBytes,
+) -> Result<crate::types::internal::InternalDocument> {
+    let path = path.to_path_buf();
+    let mime_type = mime_type.to_owned();
+    let config = config.clone();
+    let span = tracing::Span::current();
+    tokio::task::spawn_blocking(move || {
+        let _guard = span.entered();
+        let bytes = open_file_bytes(&path)?;
+        parse(&bytes, &mime_type, &config)
+    })
+    .await
+    .map_err(|error| crate::XbergError::parsing(format!("Document extraction task failed: {error}")))?
+}
+
 /// Read a file synchronously.
 ///
 /// # Arguments
@@ -291,6 +322,43 @@ mod tests {
     use std::fs::File;
     use std::io::Write;
     use tempfile::tempdir;
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn extract_path_blocking_parses_off_the_calling_thread() {
+        use std::sync::Mutex;
+        static PARSE_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+        fn record_thread(
+            bytes: &[u8],
+            mime_type: &str,
+            _config: &crate::core::config::ExtractionConfig,
+        ) -> Result<crate::types::internal::InternalDocument> {
+            *PARSE_THREAD.lock().unwrap() = Some(std::thread::current().id());
+            let mut doc = crate::types::internal::InternalDocument::new(mime_type);
+            doc.push_element(crate::types::internal::InternalElement::text(
+                crate::types::internal::ElementKind::Paragraph,
+                String::from_utf8_lossy(bytes),
+                0,
+            ));
+            Ok(doc)
+        }
+
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("doc.bin");
+        std::fs::write(&file_path, b"payload").unwrap();
+        let config = crate::core::config::ExtractionConfig::default();
+
+        let doc = extract_path_blocking(&file_path, "text/plain", &config, record_thread)
+            .await
+            .unwrap();
+
+        assert_eq!(doc.elements[0].text, "payload");
+        let parse_thread = PARSE_THREAD.lock().unwrap().expect("parse ran");
+        assert_ne!(parse_thread, std::thread::current().id());
+
+        let missing = extract_path_blocking(&dir.path().join("missing"), "text/plain", &config, record_thread).await;
+        assert!(matches!(missing, Err(crate::XbergError::Io(_))));
+    }
 
     #[cfg(feature = "tokio-runtime")]
     #[tokio::test]

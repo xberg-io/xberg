@@ -7,7 +7,6 @@ use axum::{
     extract::DefaultBodyLimit,
     routing::{delete, get, post, put},
 };
-use tower::limit::GlobalConcurrencyLimitLayer;
 use tower_http::{
     catch_panic::CatchPanicLayer,
     compression::CompressionLayer,
@@ -221,7 +220,10 @@ fn apply_concurrency_limit(router: Router<ApiState>, max_concurrent_requests: us
             max_concurrent_requests,
             "API global concurrency limit active (set {MAX_CONCURRENT_REQUESTS_ENV}=0 to disable)"
         );
-        router.layer(GlobalConcurrencyLimitLayer::new(max_concurrent_requests))
+        router.layer(axum::middleware::from_fn_with_state(
+            Arc::new(tokio::sync::Semaphore::new(max_concurrent_requests)),
+            super::admission::admit,
+        ))
     } else {
         tracing::warn!(
             "API global concurrency limit DISABLED ({MAX_CONCURRENT_REQUESTS_ENV}=0); \

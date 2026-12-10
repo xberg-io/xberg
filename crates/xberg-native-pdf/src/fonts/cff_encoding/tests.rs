@@ -930,3 +930,16 @@ fn charset_range_running_past_sid_65535_does_not_overflow() {
     assert_eq!(sids[1], 0xFFFE);
     assert_eq!(sids[7], u16::MAX);
 }
+
+#[test]
+fn win_ansi_base_encoding_names_the_straight_quote_and_grave() {
+    use crate::fonts::font_dict::Encoding;
+
+    let win_ansi = Encoding::Standard("WinAnsiEncoding".to_string());
+    let standard = Encoding::Standard("StandardEncoding".to_string());
+    assert_eq!(base_encoding_glyph_name(&win_ansi, 0x27), Some("quotesingle"));
+    assert_eq!(base_encoding_glyph_name(&win_ansi, 0x60), Some("grave"));
+    assert_eq!(base_encoding_glyph_name(&win_ansi, b'A'), Some("A"));
+    assert_eq!(base_encoding_glyph_name(&standard, 0x27), Some("quoteright"));
+    assert_eq!(base_encoding_glyph_name(&standard, 0x60), Some("quoteleft"));
+}

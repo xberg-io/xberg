@@ -216,13 +216,21 @@ async fn an_inverted_box_inside_the_region_counts_toward_the_text_layer() {
         x1: 200.0,
         y1,
     };
-    let inside = [(inverted(655.0, 690.0), "x y z")];
-    let element = recognize_one_formula("S(12b) = x y z", "stop", "S (12b)", &inside).await;
-    assert_eq!(element, (ElementKind::Formula, "S(12b) = x y z".to_string()));
+    let inside = [(inverted(655.0, 690.0), "x y z u v w")];
+    let element = recognize_one_formula("S(1) = x y z u v w", "stop", "S (1)", &inside).await;
+    assert_eq!(element, (ElementKind::Formula, "S(1) = x y z u v w".to_string()));
 
-    let outside = [(inverted(500.0, 540.0), "x y z")];
-    let element = recognize_one_formula("S(12b) = x y z", "stop", "S (12b)", &outside).await;
-    assert_eq!(element, (ElementKind::Paragraph, "S (12b)".to_string()));
+    let outside = [(inverted(500.0, 540.0), "x y z u v w")];
+    let element = recognize_one_formula("S(1) = x y z u v w", "stop", "S (1)", &outside).await;
+    assert_eq!(element, (ElementKind::Paragraph, "S (1)".to_string()));
+}
+
+/// An answer sharing 40% of its Latin letters and digits with the text layer replaces it: the bar is
+/// low enough to admit a correct answer over a text layer that lost most of its glyphs.
+#[tokio::test]
+async fn an_answer_sharing_two_fifths_of_its_letters_replaces_the_text_layer() {
+    let element = recognize_one_formula("a + b = x y z", "stop", "a b", &[]).await;
+    assert_eq!(element, (ElementKind::Formula, "a + b = x y z".to_string()));
 }
 
 /// An answer cut off at the formula token cap replaces nothing, however well the part it reached

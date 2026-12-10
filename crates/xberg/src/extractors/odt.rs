@@ -1826,6 +1826,174 @@ fn extract_table_inline(table_node: roxmltree::Node) -> Option<String> {
     Some(rows.iter().map(|row| row.join(" | ")).collect::<Vec<_>>().join("\n"))
 }
 
+fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
+    let limits = config.security_limits.clone().unwrap_or_default();
+
+    let cursor = Cursor::new(content.to_vec());
+    let mut archive = zip::ZipArchive::new(cursor)
+        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
+    ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
+
+    let mut budget = SecurityBudget::from_config(config);
+    let mut doc = build_internal_document(&mut archive, &mut budget)?;
+    doc.mime_type = mime_type.to_string();
+
+    let mut metadata_map = AHashMap::new();
+
+    let meta_cursor = archive.into_inner();
+    let mut meta_archive = zip::ZipArchive::new(meta_cursor)
+        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive for metadata: {}", e)))?;
+    // The metadata archive is a second, independent `ZipArchive::new` over the
+    // same bytes (not a reused handle), so it needs its own validation call --
+    // otherwise `meta.xml` below would be read from an archive nothing ever
+    // checked, exactly the gap DOCX has at `extractors/docx.rs:913`. ~keep
+    ZipBombValidator::new(limits).validate(&mut meta_archive)?;
+
+    if let Ok(odt_props) = office_metadata::extract_odt_properties(&mut meta_archive) {
+        if let Some(title) = odt_props.title {
+            metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
+        }
+        if let Some(creator) = odt_props.creator {
+            metadata_map.insert(
+                Cow::Borrowed("authors"),
+                serde_json::Value::Array(vec![serde_json::Value::String(creator.clone())]),
+            );
+            metadata_map.insert(Cow::Borrowed("created_by"), serde_json::Value::String(creator));
+        }
+        if let Some(initial_creator) = odt_props.initial_creator {
+            metadata_map.insert(
+                Cow::Borrowed("initial_creator"),
+                serde_json::Value::String(initial_creator),
+            );
+        }
+        if let Some(subject) = odt_props.subject {
+            metadata_map.insert(Cow::Borrowed("subject"), serde_json::Value::String(subject));
+        }
+        if let Some(keywords) = odt_props.keywords {
+            metadata_map.insert(Cow::Borrowed("keywords"), serde_json::Value::String(keywords));
+        }
+        if let Some(description) = odt_props.description {
+            metadata_map.insert(Cow::Borrowed("description"), serde_json::Value::String(description));
+        }
+        if let Some(creation_date) = odt_props.creation_date {
+            metadata_map.insert(Cow::Borrowed("created_at"), serde_json::Value::String(creation_date));
+        }
+        if let Some(date) = odt_props.date {
+            metadata_map.insert(Cow::Borrowed("modified_at"), serde_json::Value::String(date));
+        }
+        if let Some(language) = odt_props.language {
+            metadata_map.insert(Cow::Borrowed("language"), serde_json::Value::String(language));
+        }
+        if let Some(generator) = odt_props.generator {
+            metadata_map.insert(Cow::Borrowed("generator"), serde_json::Value::String(generator));
+        }
+        if let Some(editing_duration) = odt_props.editing_duration {
+            metadata_map.insert(
+                Cow::Borrowed("editing_duration"),
+                serde_json::Value::String(editing_duration),
+            );
+        }
+        if let Some(editing_cycles) = odt_props.editing_cycles {
+            metadata_map.insert(
+                Cow::Borrowed("editing_cycles"),
+                serde_json::Value::String(editing_cycles),
+            );
+        }
+        if let Some(page_count) = odt_props.page_count {
+            metadata_map.insert(
+                Cow::Borrowed("page_count"),
+                serde_json::Value::Number(page_count.into()),
+            );
+        }
+        if let Some(word_count) = odt_props.word_count {
+            metadata_map.insert(
+                Cow::Borrowed("word_count"),
+                serde_json::Value::Number(word_count.into()),
+            );
+        }
+        if let Some(character_count) = odt_props.character_count {
+            metadata_map.insert(
+                Cow::Borrowed("character_count"),
+                serde_json::Value::Number(character_count.into()),
+            );
+        }
+        if let Some(paragraph_count) = odt_props.paragraph_count {
+            metadata_map.insert(
+                Cow::Borrowed("paragraph_count"),
+                serde_json::Value::Number(paragraph_count.into()),
+            );
+        }
+        if let Some(table_count) = odt_props.table_count {
+            metadata_map.insert(
+                Cow::Borrowed("table_count"),
+                serde_json::Value::Number(table_count.into()),
+            );
+        }
+        if let Some(image_count) = odt_props.image_count {
+            metadata_map.insert(
+                Cow::Borrowed("image_count"),
+                serde_json::Value::Number(image_count.into()),
+            );
+        }
+    }
+
+    let title = metadata_map
+        .remove(&Cow::Borrowed("title"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let subject = metadata_map
+        .remove(&Cow::Borrowed("subject"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
+        v.as_array()
+            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+    });
+    let created_by = metadata_map
+        .remove(&Cow::Borrowed("created_by"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let created_at = metadata_map
+        .remove(&Cow::Borrowed("created_at"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let modified_at = metadata_map
+        .remove(&Cow::Borrowed("modified_at"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let language = metadata_map
+        .remove(&Cow::Borrowed("language"))
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
+    let keywords = metadata_map.remove(&Cow::Borrowed("keywords")).and_then(|v| {
+        v.as_str().map(|s| {
+            s.split(',')
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect()
+        })
+    });
+
+    doc.metadata = Metadata {
+        title,
+        subject,
+        authors,
+        keywords,
+        language,
+        created_at,
+        modified_at,
+        created_by,
+        additional: metadata_map,
+        ..Default::default()
+    };
+
+    if let Some(ref filter) = config.content_filter {
+        doc.apply_furniture_filter(filter);
+    }
+
+    tracing::debug!(
+        element_count = doc.elements.len(),
+        format = "odt",
+        "extraction complete"
+    );
+    Ok(doc)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for OdtExtractor {
@@ -1845,172 +2013,17 @@ impl InternalDocumentExtractor for OdtExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
-        let limits = config.security_limits.clone().unwrap_or_default();
+        extract_odt_sync(content, mime_type, config)
+    }
 
-        let cursor = Cursor::new(content.to_vec());
-        let mut archive = zip::ZipArchive::new(cursor)
-            .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
-        ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
-
-        let mut budget = SecurityBudget::from_config(config);
-        let mut doc = build_internal_document(&mut archive, &mut budget)?;
-        doc.mime_type = mime_type.to_string();
-
-        let mut metadata_map = AHashMap::new();
-
-        let meta_cursor = archive.into_inner();
-        let mut meta_archive = zip::ZipArchive::new(meta_cursor).map_err(|e| {
-            crate::error::XbergError::parsing(format!("Failed to open ZIP archive for metadata: {}", e))
-        })?;
-        // The metadata archive is a second, independent `ZipArchive::new` over the
-        // same bytes (not a reused handle), so it needs its own validation call --
-        // otherwise `meta.xml` below would be read from an archive nothing ever
-        // checked, exactly the gap DOCX has at `extractors/docx.rs:913`. ~keep
-        ZipBombValidator::new(limits).validate(&mut meta_archive)?;
-
-        if let Ok(odt_props) = office_metadata::extract_odt_properties(&mut meta_archive) {
-            if let Some(title) = odt_props.title {
-                metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
-            }
-            if let Some(creator) = odt_props.creator {
-                metadata_map.insert(
-                    Cow::Borrowed("authors"),
-                    serde_json::Value::Array(vec![serde_json::Value::String(creator.clone())]),
-                );
-                metadata_map.insert(Cow::Borrowed("created_by"), serde_json::Value::String(creator));
-            }
-            if let Some(initial_creator) = odt_props.initial_creator {
-                metadata_map.insert(
-                    Cow::Borrowed("initial_creator"),
-                    serde_json::Value::String(initial_creator),
-                );
-            }
-            if let Some(subject) = odt_props.subject {
-                metadata_map.insert(Cow::Borrowed("subject"), serde_json::Value::String(subject));
-            }
-            if let Some(keywords) = odt_props.keywords {
-                metadata_map.insert(Cow::Borrowed("keywords"), serde_json::Value::String(keywords));
-            }
-            if let Some(description) = odt_props.description {
-                metadata_map.insert(Cow::Borrowed("description"), serde_json::Value::String(description));
-            }
-            if let Some(creation_date) = odt_props.creation_date {
-                metadata_map.insert(Cow::Borrowed("created_at"), serde_json::Value::String(creation_date));
-            }
-            if let Some(date) = odt_props.date {
-                metadata_map.insert(Cow::Borrowed("modified_at"), serde_json::Value::String(date));
-            }
-            if let Some(language) = odt_props.language {
-                metadata_map.insert(Cow::Borrowed("language"), serde_json::Value::String(language));
-            }
-            if let Some(generator) = odt_props.generator {
-                metadata_map.insert(Cow::Borrowed("generator"), serde_json::Value::String(generator));
-            }
-            if let Some(editing_duration) = odt_props.editing_duration {
-                metadata_map.insert(
-                    Cow::Borrowed("editing_duration"),
-                    serde_json::Value::String(editing_duration),
-                );
-            }
-            if let Some(editing_cycles) = odt_props.editing_cycles {
-                metadata_map.insert(
-                    Cow::Borrowed("editing_cycles"),
-                    serde_json::Value::String(editing_cycles),
-                );
-            }
-            if let Some(page_count) = odt_props.page_count {
-                metadata_map.insert(
-                    Cow::Borrowed("page_count"),
-                    serde_json::Value::Number(page_count.into()),
-                );
-            }
-            if let Some(word_count) = odt_props.word_count {
-                metadata_map.insert(
-                    Cow::Borrowed("word_count"),
-                    serde_json::Value::Number(word_count.into()),
-                );
-            }
-            if let Some(character_count) = odt_props.character_count {
-                metadata_map.insert(
-                    Cow::Borrowed("character_count"),
-                    serde_json::Value::Number(character_count.into()),
-                );
-            }
-            if let Some(paragraph_count) = odt_props.paragraph_count {
-                metadata_map.insert(
-                    Cow::Borrowed("paragraph_count"),
-                    serde_json::Value::Number(paragraph_count.into()),
-                );
-            }
-            if let Some(table_count) = odt_props.table_count {
-                metadata_map.insert(
-                    Cow::Borrowed("table_count"),
-                    serde_json::Value::Number(table_count.into()),
-                );
-            }
-            if let Some(image_count) = odt_props.image_count {
-                metadata_map.insert(
-                    Cow::Borrowed("image_count"),
-                    serde_json::Value::Number(image_count.into()),
-                );
-            }
-        }
-
-        let title = metadata_map
-            .remove(&Cow::Borrowed("title"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let subject = metadata_map
-            .remove(&Cow::Borrowed("subject"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let authors = metadata_map.remove(&Cow::Borrowed("authors")).and_then(|v| {
-            v.as_array()
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-        });
-        let created_by = metadata_map
-            .remove(&Cow::Borrowed("created_by"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let created_at = metadata_map
-            .remove(&Cow::Borrowed("created_at"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let modified_at = metadata_map
-            .remove(&Cow::Borrowed("modified_at"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let language = metadata_map
-            .remove(&Cow::Borrowed("language"))
-            .and_then(|v| v.as_str().map(|s| s.to_string()));
-        let keywords = metadata_map.remove(&Cow::Borrowed("keywords")).and_then(|v| {
-            v.as_str().map(|s| {
-                s.split(',')
-                    .map(|k| k.trim().to_string())
-                    .filter(|k| !k.is_empty())
-                    .collect()
-            })
-        });
-
-        doc.metadata = Metadata {
-            title,
-            subject,
-            authors,
-            keywords,
-            language,
-            created_at,
-            modified_at,
-            created_by,
-            additional: metadata_map,
-            ..Default::default()
-        };
-
-        if let Some(ref filter) = config.content_filter {
-            doc.apply_furniture_filter(filter);
-        }
-
-        tracing::debug!(
-            element_count = doc.elements.len(),
-            format = "odt",
-            "extraction complete"
-        );
-        Ok(doc)
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_odt_sync).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

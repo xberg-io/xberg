@@ -2638,36 +2638,35 @@ fn build_text_positioning_operator(name: &str, operands: &[Object]) -> Option<Op
 
 /// Builds `Tj`/`TJ`/`'`/`"` operators. `None` if `name` isn't one of these.
 /// Pure code motion out of `build_operator`'s dispatch match. ~keep
-fn build_text_showing_operator(name: &str, operands: &[Object]) -> Option<Operator> {
+fn build_text_showing_operator(name: &str, operands: &mut [Object]) -> Option<Operator> {
     Some(match name {
         "Tj" => {
-            let text = get_string(operands, 0).unwrap_or_default();
+            let text = take_string(operands, 0).unwrap_or_default();
             Operator::Tj { text }
         }
         "TJ" => {
-            let elements = if let Some(array) = get_array(operands, 0) {
-                array
-                    .iter()
+            let elements = match operands.get_mut(0) {
+                Some(Object::Array(array)) => std::mem::take(array)
+                    .into_iter()
                     .filter_map(|obj| match obj {
-                        Object::String(s) => Some(TextElement::String(s.clone())),
-                        Object::Integer(i) => Some(TextElement::Offset(*i as f32)),
-                        Object::Real(r) => Some(TextElement::Offset(*r as f32)),
+                        Object::String(s) => Some(TextElement::String(s)),
+                        Object::Integer(i) => Some(TextElement::Offset(i as f32)),
+                        Object::Real(r) => Some(TextElement::Offset(r as f32)),
                         _ => None,
                     })
-                    .collect()
-            } else {
-                Vec::new()
+                    .collect(),
+                _ => Vec::new(),
             };
             Operator::TJ { array: elements }
         }
         "'" => {
-            let text = get_string(operands, 0).unwrap_or_default();
+            let text = take_string(operands, 0).unwrap_or_default();
             Operator::Quote { text }
         }
         "\"" => {
             let word_space = get_number(operands, 0).unwrap_or(0.0);
             let char_space = get_number(operands, 1).unwrap_or(0.0);
-            let text = get_string(operands, 2).unwrap_or_default();
+            let text = take_string(operands, 2).unwrap_or_default();
             Operator::DoubleQuote {
                 word_space,
                 char_space,
@@ -3063,18 +3062,19 @@ fn fixed_arity(name: &str) -> Option<usize> {
     })
 }
 
-fn build_operator(name: &str, operands: SmallVec<[Object; 6]>) -> Operator {
+fn build_operator(name: &str, mut operands: SmallVec<[Object; 6]>) -> Operator {
     // Trim to the operator's own operands before any builder reads them by
     // index. A shorter operand list is left alone so a truncated operator
     // keeps its existing defaults. ~keep
-    let seen = match fixed_arity(name) {
-        Some(arity) if operands.len() > arity => &operands[operands.len() - arity..],
-        _ => &operands[..],
+    let first_seen = match fixed_arity(name) {
+        Some(arity) if operands.len() > arity => operands.len() - arity,
+        _ => 0,
     };
-    if let Some(op) = build_text_positioning_operator(name, seen) {
+    if let Some(op) = build_text_showing_operator(name, &mut operands[first_seen..]) {
         return op;
     }
-    if let Some(op) = build_text_showing_operator(name, seen) {
+    let seen = &operands[first_seen..];
+    if let Some(op) = build_text_positioning_operator(name, seen) {
         return op;
     }
     if let Some(op) = build_text_state_operator(name, seen) {
@@ -3126,16 +3126,16 @@ fn get_integer(operands: &[Object], index: usize) -> Option<i64> {
     operands.get(index).and_then(|obj| obj.as_integer())
 }
 
-fn get_string(operands: &[Object], index: usize) -> Option<Vec<u8>> {
-    operands.get(index).and_then(|obj| obj.as_string().map(|s| s.to_vec()))
+/// Moves the string operand out, leaving an empty one, so a shown string is not copied.
+fn take_string(operands: &mut [Object], index: usize) -> Option<Vec<u8>> {
+    match operands.get_mut(index) {
+        Some(Object::String(s)) => Some(std::mem::take(s)),
+        _ => None,
+    }
 }
 
 fn get_name(operands: &[Object], index: usize) -> Option<&str> {
     operands.get(index).and_then(|obj| obj.as_name())
-}
-
-fn get_array(operands: &[Object], index: usize) -> Option<&Vec<Object>> {
-    operands.get(index).and_then(|obj| obj.as_array())
 }
 
 /// Parse an inline image sequence (BI...ID...EI).
@@ -5854,6 +5854,59 @@ mod tests {
         let ops = parse_content_stream(stream).unwrap();
         assert_eq!(ops.len(), 1);
         assert!(matches!(ops[0], Operator::CloseFillStroke));
+    }
+
+    #[test]
+    fn text_showing_operators_move_their_strings_out_of_the_operands() {
+        let operands = |items: Vec<Object>| items.into_iter().collect::<SmallVec<[Object; 6]>>();
+        assert_eq!(
+            build_operator("Tj", operands(vec![Object::String(b"ab".to_vec())])),
+            Operator::Tj { text: b"ab".to_vec() }
+        );
+        assert_eq!(
+            build_operator("'", operands(vec![Object::String(b"q".to_vec())])),
+            Operator::Quote { text: b"q".to_vec() }
+        );
+        assert_eq!(
+            build_operator(
+                "\"",
+                operands(vec![
+                    Object::Real(1.5),
+                    Object::Integer(2),
+                    Object::String(b"dq".to_vec())
+                ])
+            ),
+            Operator::DoubleQuote {
+                word_space: 1.5,
+                char_space: 2.0,
+                text: b"dq".to_vec()
+            }
+        );
+        assert_eq!(
+            build_operator(
+                "TJ",
+                operands(vec![Object::Array(vec![
+                    Object::String(b"A".to_vec()),
+                    Object::Integer(-120),
+                    Object::Name("skipped".into()),
+                    Object::Real(7.5),
+                    Object::String(b"B".to_vec()),
+                ])])
+            ),
+            Operator::TJ {
+                array: vec![
+                    TextElement::String(b"A".to_vec()),
+                    TextElement::Offset(-120.0),
+                    TextElement::Offset(7.5),
+                    TextElement::String(b"B".to_vec()),
+                ]
+            }
+        );
+        assert_eq!(build_operator("Tj", SmallVec::new()), Operator::Tj { text: Vec::new() });
+        assert_eq!(
+            build_operator("TJ", operands(vec![Object::Integer(1)])),
+            Operator::TJ { array: Vec::new() }
+        );
     }
 
     #[test]
