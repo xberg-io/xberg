@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **cache:** the engine result cache (`Engine` with a cache backend) stores results as msgpack instead of JSON, so image bytes stay binary rather than becoming arrays of numbers about 3.5 times their size; entries written as JSON by an earlier build fail to decode and are re-extracted. The file extraction cache reads a source's `.meta` sidecar once per lookup instead of twice, and runs its periodic size and age cleanup on a background thread instead of inside the writing call (#3828, #3830).
 - **pdf:** resolving a page by walking the page tree reads each node it passes without deep-copying it, so reaching one of the first pages of a flat tree no longer copies every earlier leaf dictionary (#3844).
 - **pdf:** native structure assembly skips outline heading recovery when the document has no outline, borrows a paragraph's text instead of cloning it in the heading and changelog checks, and compares consecutive paragraphs' collapsed text only when their cheap shape checks already agree (#3853).
 - **pdf,cli:** appending a polygon annotation reserves its output buffer once instead of reallocating the whole PDF on the first write, and `xberg extract --format json` streams the envelope to stdout instead of building the whole string first (#3896).
