@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **ocr:** the WebAssembly Tesseract backend borrows the caller's `tessdata_bytes` entry or the bundled English model instead of copying several megabytes per request, and a standalone image that needs no resize is passed to OCR as-is instead of being re-encoded as PNG; a resized one is re-encoded with fast compression (#3829, #3863).
 - **pdf:** the page rasterizer reads a system font file once and shares it across every face of a `.ttc` collection instead of copying the whole file per face, and the bundled CJK fallback font is held in memory once instead of three times (#3842)
 - **pdf:** an ICC profile is hashed once when it is parsed instead of on every transform-cache lookup, and a PNG-predicted stream (Predictor 10-15, TIFF Predictor 2, Predictor 1 inside the filter pipeline) is decoded in place instead of into a second buffer, halving the peak memory of a large raster. Output is unchanged.
 - **chunking:** the semantic chunker, sparse and late-interaction chunk vectors embed in engine-sized batches, shortest text first within each batch so the tokenizer pads less, and stop at the extraction time limit between batches; a topic-detection run the limit ends reports a `time_limit` warning and leaves the document without chunks (#3879)
