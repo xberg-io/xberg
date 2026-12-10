@@ -541,6 +541,55 @@ fn bandpipe_an_ocr_row_that_holds_a_pipe_still_covers_the_native_row() {
     assert_eq!(lines_equal(&text, "# Region | Status"), 1, "{text:?}");
 }
 
+/// The outer pipes of an OCR table row are cell delimiters, not content: a native row with a pipe
+/// inside it is no read of `| Region Status |`, and the native row prints.
+#[test]
+fn bandpipe_the_outer_pipes_of_an_ocr_table_row_are_no_literal_pipe_of_the_native_row() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Region | Status"], &["| Region Status |"], kind);
+        assert_eq!(lines_equal(&text, "Region | Status"), 1, "{kind:?}: {text:?}");
+    }
+}
+
+/// An OCR table row that reads a pipe inside a cell, as `\|`, holds the native pipe.
+#[test]
+fn bandpipe_an_escaped_pipe_inside_an_ocr_table_cell_holds_the_native_pipe() {
+    let text = page_text(&["Region | Status"], &["| Region \\| Status |"], Kind::Plain);
+    assert_eq!(lines_equal(&text, "Region | Status"), 0, "{text:?}");
+}
+
+/// The OCR text holds a table row of the native row's key before a bold twin of it. The table row
+/// does not take the native row by equal keys: the twin pairs with it and leaves, the table row stays.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_an_equal_table_row_does_not_take_the_native_row_before_its_formatted_twin() {
+    let text = page_text(&["Page 7"], &["| Page 7 |", "**Page 7**"], Kind::Paragraph);
+    assert_eq!(lines_equal(&text, "Page 7"), 1, "the native row prints: {text:?}");
+    assert_eq!(lines_equal(&text, "| Page 7 |"), 1, "the table row stays: {text:?}");
+    assert_eq!(lines_equal(&text, "**Page 7**"), 0, "the twin leaves: {text:?}");
+}
+
+/// A minus sign before a currency sign belongs to the number: a read without it is no lacking read.
+#[test]
+fn bandacc_a_sign_before_a_currency_prefix_is_content_of_the_number() {
+    assert!(!lacks_only_marks("$5", "-$5"));
+    assert!(!lacks_only_marks("Total $5", "Total -$5"));
+    assert!(!lacks_only_marks("5", "+$5"));
+    assert!(!lacks_only_marks("5", "-\u{20ac}\u{a3}5"));
+    assert!(
+        lacks_only_marks("Total $5", "Total $5*"),
+        "a mark after the number is lacking"
+    );
+    assert!(
+        lacks_only_marks("Total $5", "Total - $5"),
+        "a spaced dash is no sign of the number"
+    );
+    assert!(
+        lacks_only_marks("$5", "*$5"),
+        "a mark that is no sign stays a lacking mark"
+    );
+}
+
 /// A native row without a pipe keeps its pairing with an OCR table row, as before.
 #[test]
 fn bandpipe_a_native_row_without_a_pipe_still_pairs_with_an_ocr_table_row() {
