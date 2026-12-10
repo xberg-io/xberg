@@ -105,6 +105,34 @@ use table_budget::SkippedSheets;
 pub(crate) use table_headers::{DeclaredTableHeaders, read_xlsx_table_headers};
 use xlsx_sheet::{XlsxSheetReader, hidden_sheet_names, read_xlsx_sheet};
 
+thread_local! {
+    static SHEET_CANCEL: std::cell::RefCell<Option<crate::cancellation::CancellationToken>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Restores the previous token of this thread's sheet loops when dropped.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) struct SheetCancelScope(Option<crate::cancellation::CancellationToken>);
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+impl Drop for SheetCancelScope {
+    fn drop(&mut self) {
+        SHEET_CANCEL.with(|slot| *slot.borrow_mut() = self.0.take());
+    }
+}
+
+/// Makes the sheet loops on this thread stop with [`crate::XbergError::Cancelled`] once `token`
+/// is cancelled. A thread-local keeps the parser signatures unchanged: the workbook is parsed
+/// on one blocking worker thread.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) fn scope_sheet_cancel(token: Option<&crate::cancellation::CancellationToken>) -> SheetCancelScope {
+    SheetCancelScope(SHEET_CANCEL.with(|slot| slot.replace(token.cloned())))
+}
+
+fn check_sheet_cancelled() -> Result<()> {
+    SHEET_CANCEL.with(|slot| crate::cancellation::check_cancelled(slot.borrow().as_ref()))
+}
+
 /// Options that change how a spreadsheet is rendered.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct SpreadsheetOptions {
@@ -167,6 +195,7 @@ fn process_xlsx_workbook<RS: Read + Seek>(
     };
 
     for (index, name) in sheet_names.iter().enumerate() {
+        check_sheet_cancelled()?;
         let hidden = options.final_view && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
             if !hidden {
@@ -675,6 +704,7 @@ where
         .collect();
 
     for (index, name) in sheet_names.iter().enumerate() {
+        check_sheet_cancelled()?;
         let hidden = options.final_view && hidden_sheets.contains(name);
         if let Some(sheet) = skipped.placeholder(index, name, warnings) {
             if !hidden {
