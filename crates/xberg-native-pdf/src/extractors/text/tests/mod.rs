@@ -25,5 +25,6 @@ mod run_continuation_bounds;
 mod script_gap_merge;
 mod space_span_weight;
 mod tj_array_scans;
+mod turned_runs;
 mod turned_text_matrix_extents;
 mod utf8_cmap_advance;

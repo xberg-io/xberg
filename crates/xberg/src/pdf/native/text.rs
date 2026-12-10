@@ -1030,7 +1030,15 @@ fn append_span_separator(
         } else {
             span_start - previous_end
         };
-        append_visual_word_gap(text, visual_gap, span.font_size);
+        // Two turned spans whose extents overlap past the kerning limit do not continue each other, in
+        // either order: a script drawn beside a run (an exponent, an index) is its own word.
+        let starts_inside =
+            !is_unrotated(span) && is_ltr_pair(previous, span) && visual_gap < -span.font_size * VISUAL_WORD_GAP_RATIO;
+        if starts_inside {
+            text.push(' ');
+        } else {
+            append_visual_word_gap(text, visual_gap, span.font_size);
+        }
     } else if baseline_gap > paragraph_gap_threshold {
         text.push_str("\n\n");
     } else {
@@ -1038,8 +1046,12 @@ fn append_span_separator(
     }
 }
 
+/// A gap wider than this share of the font size separates two words; a start inside the span before it by more than
+/// this share is a new word too, when the pair is turned.
+const VISUAL_WORD_GAP_RATIO: f32 = 0.15;
+
 fn append_visual_word_gap(text: &mut String, gap: f32, font_size: f32) {
-    if gap > font_size * 0.15 {
+    if gap > font_size * VISUAL_WORD_GAP_RATIO {
         text.push(' ');
     }
 }

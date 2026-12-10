@@ -56,13 +56,9 @@ bility operators in two dimensions.
 
 5
 
-18 ED, $L=6$
+18 ED, $L=6 16$
 
-2
-
-16
-
-/
+/2
 
 4
 
