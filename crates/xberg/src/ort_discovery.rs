@@ -600,6 +600,7 @@ pub(crate) fn provider_name(provider: &crate::core::config::acceleration::Execut
 #[cfg(any(
     test,
     all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
     all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
 ))]
 pub(crate) fn explicit_provider_note(

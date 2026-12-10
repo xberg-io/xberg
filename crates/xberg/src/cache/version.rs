@@ -165,8 +165,13 @@
 /// Invalidate cached PDFs whose `layout.strategy: auto` pages were selected by the old geometry pre-screen. ~keep
 /// Invalidate cached Markdown whose emphasis, list items and trailing whitespace changed with comrak 1.4. ~keep
 /// Invalidate cached PDFs whose untyped pagination text split the reading order of a table page and whose thousands-grouped column numbers were split into tokens (#3784). ~keep
+/// Invalidate cached OCR results and PDFs whose scanned table text was written twice, in the page after the first of a batch and in Markdown and HTML (#4012). ~keep
+/// Invalidate cached PDFs whose native text was replaced by OCR although the page failed the native-text check only on one-letter words (#4015). ~keep
+/// Invalidate cached Markdown whose table cell opening with `-` was written `\-` since comrak 1.4. ~keep
+/// Invalidate cached PDFs whose formula region answered by the VLM was refused unless 60% of its letters and digits were in the text layer, and whose Type 1 font text was drawn from a substitute face in the formula crop (#4027). ~keep
+/// Invalidate cached PDFs whose native text was kept over OCR because a wrong-mapped layer in a script OCR cannot read was counted as text OCR discarded. ~keep
 /// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 63;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 68;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

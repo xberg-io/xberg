@@ -256,6 +256,7 @@ fn carry_formula_warnings(from: &InternalDocument, to: &mut InternalDocument) {
 fn cached_whole_image_after_layout_error(
     whole_image_result: &Result<InternalDocument>,
     error: crate::XbergError,
+    accel: Option<&crate::core::config::AccelerationConfig>,
 ) -> Result<InternalDocument> {
     let whole_image_doc = match whole_image_result {
         Ok(doc) => doc,
@@ -270,12 +271,15 @@ fn cached_whole_image_after_layout_error(
         "Layout-region OCR failed after whole-image OCR succeeded; retaining whole-image output"
     );
     let mut retained = whole_image_doc.clone();
-    retained.processing_warnings.push(crate::types::ProcessingWarning {
-        source: std::borrow::Cow::Borrowed("layout-ocr"),
-        message: std::borrow::Cow::Borrowed(
-            "Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output",
-        ),
-    });
+    let mut message =
+        String::from("Layout-region OCR failed after whole-image OCR succeeded; retained whole-image output");
+    if let Some(note) = crate::ort_discovery::explicit_provider_note(accel) {
+        message.push_str("; ");
+        message.push_str(&note);
+    }
+    retained
+        .processing_warnings
+        .push(crate::core::diagnostics::warning("layout-ocr", message));
     Ok(retained)
 }
 
@@ -1301,6 +1305,7 @@ async fn prepare_layout_ocr(
     layout_config: crate::core::config::LayoutDetectionConfig,
 ) -> Result<LayoutOcrPreparation> {
     let whole_image_config = layout_route_whole_image_config(config);
+    let acceleration = layout_config.acceleration.clone();
     let whole_image_result = extractor
         .extract_with_ocr(content, mime_type, &whole_image_config)
         .await;
@@ -1309,7 +1314,7 @@ async fn prepare_layout_ocr(
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
         Ok(result) => result,
         Err(error) => {
-            return cached_whole_image_after_layout_error(&whole_image_result, error)
+            return cached_whole_image_after_layout_error(&whole_image_result, error, acceleration.as_ref())
                 .map(LayoutOcrPreparation::Complete);
         }
     };
@@ -2915,14 +2920,15 @@ async fn process_whole_image_ocr(
 /// aborting the extraction.
 #[cfg(feature = "ocr-pipeline")]
 struct NormalizedOcrImage {
-    bytes: Vec<u8>,
+    /// `None` when the original bytes are used as-is.
+    bytes: Option<Vec<u8>>,
     metadata: Option<crate::types::ImagePreprocessingMetadata>,
 }
 
 #[cfg(feature = "ocr-pipeline")]
-fn unchanged_ocr_image(content: &[u8]) -> NormalizedOcrImage {
+fn unchanged_ocr_image() -> NormalizedOcrImage {
     NormalizedOcrImage {
-        bytes: content.to_vec(),
+        bytes: None,
         metadata: None,
     }
 }
@@ -2937,7 +2943,7 @@ fn normalize_image_bytes_for_ocr(
     let rgb = match crate::extraction::image::decode_image_to_rgb8_with_security_limits(content, security_limits) {
         Ok(decoded) => decoded,
         Err(error @ crate::XbergError::Validation { .. }) => return Err(error),
-        Err(_) => return Ok(unchanged_ocr_image(content)),
+        Err(_) => return Ok(unchanged_ocr_image()),
     };
     let (width, height) = rgb.dimensions();
     let dpi_config = crate::types::ImageDpiConfig::from(images_config);
@@ -2975,7 +2981,7 @@ fn normalize_image_bytes_for_ocr(
         Ok(result) => result,
         Err((error, _)) => {
             tracing::warn!(%error, "failed to normalize OCR image; using original image");
-            return Ok(unchanged_ocr_image(content));
+            return Ok(unchanged_ocr_image());
         }
     };
     let (new_width, new_height) = result.dimensions;
@@ -3007,11 +3013,11 @@ fn normalize_image_bytes_for_ocr(
         Ok(bytes) => bytes,
         Err(error) => {
             tracing::warn!(%error, "failed to encode normalized OCR image; using original image");
-            return Ok(unchanged_ocr_image(content));
+            return Ok(unchanged_ocr_image());
         }
     };
     Ok(NormalizedOcrImage {
-        bytes,
+        bytes: Some(bytes),
         metadata: Some(result.metadata),
     })
 }
@@ -3617,15 +3623,21 @@ impl ImageExtractor {
             .map(|images_config| normalize_image_bytes_for_ocr(content, images_config, security_limits, ocr_config))
             .transpose()?;
         #[cfg(feature = "ocr-pipeline")]
-        let ocr_input: &[u8] = normalized_ocr_bytes
-            .as_ref()
-            .map(|normalized| normalized.bytes.as_slice())
-            .unwrap_or(content);
+        let (normalized_bytes, preprocessing_metadata) = match normalized_ocr_bytes {
+            Some(normalized) => (normalized.bytes, normalized.metadata),
+            None => (None, None),
+        };
+        #[cfg(target_arch = "wasm32")]
+        #[cfg(feature = "ocr-pipeline")]
+        let ocr_input: &[u8] = normalized_bytes.as_deref().unwrap_or(content);
+        #[cfg(target_arch = "wasm32")]
         #[cfg(not(feature = "ocr-pipeline"))]
         let ocr_input: &[u8] = content;
 
-        #[cfg(not(target_arch = "wasm32"))]
-        let ocr_bytes = std::sync::Arc::new(ocr_input.to_vec());
+        #[cfg(all(not(target_arch = "wasm32"), feature = "ocr-pipeline"))]
+        let ocr_bytes = std::sync::Arc::new(normalized_bytes.unwrap_or_else(|| content.to_vec()));
+        #[cfg(all(not(target_arch = "wasm32"), not(feature = "ocr-pipeline")))]
+        let ocr_bytes = std::sync::Arc::new(content.to_vec());
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let title_source = standalone_tesseract
             .as_deref()
@@ -3694,7 +3706,7 @@ impl ImageExtractor {
         #[cfg(feature = "ocr-pipeline")]
         let ocr_result = {
             let mut ocr_result = ocr_result;
-            if let Some(metadata) = normalized_ocr_bytes.and_then(|normalized| normalized.metadata) {
+            if let Some(metadata) = preprocessing_metadata {
                 ocr_result.metadata.image_preprocessing = Some(metadata);
             }
             ocr_result
@@ -4282,6 +4294,11 @@ fn retain_whole_image_when_cached_layout_reads_less(
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
+fn layout_acceleration(config: &ExtractionConfig) -> Option<&crate::core::config::AccelerationConfig> {
+    config.layout.as_ref().and_then(|layout| layout.acceleration.as_ref())
+}
+
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn complete_region_layout_ocr(
     whole_image_result: Result<InternalDocument>,
     rgb: &image::RgbImage,
@@ -4298,7 +4315,9 @@ async fn complete_region_layout_ocr(
         .and_then(|ocr_config| configured_region_ocr(config, ocr_config));
     let (backend, region_ocr_config) = match configured {
         Ok(configured) => configured,
-        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error),
+        Err(error) => {
+            return cached_whole_image_after_layout_error(&whole_image_result, error, layout_acceleration(config));
+        }
     };
     let region_doc = match extract_layout_regions(
         backend,
@@ -4311,7 +4330,9 @@ async fn complete_region_layout_ocr(
     .await
     {
         Ok(doc) => doc,
-        Err(error) => return cached_whole_image_after_layout_error(&whole_image_result, error),
+        Err(error) => {
+            return cached_whole_image_after_layout_error(&whole_image_result, error, layout_acceleration(config));
+        }
     };
     Ok(select_image_ocr_result(region_doc, whole_image_result))
 }
@@ -4511,9 +4532,10 @@ fn metadata_from_a_later_tiff_frame(
     config: &ExtractionConfig,
 ) -> Option<crate::extraction::image::ExtractedImageMetadata> {
     let walk = walk.filter(|walk| image_tiff_frames::reads_by_frame(walk))?;
+    let mut scratch = crate::extraction::image_tiff::SingleFrameScratch::new(content)?;
     walk.offsets.iter().skip(1).find_map(|offset| {
-        let frame = crate::extraction::image_tiff::single_frame_tiff(content, *offset)?;
-        metadata_for_ocr_route(&frame, limits, config).ok()
+        let frame = scratch.select(*offset)?;
+        metadata_for_ocr_route(frame, limits, config).ok()
     })
 }
 
@@ -5203,6 +5225,20 @@ mod tests {
     /// function did not exist in such a build at all.
     #[cfg(feature = "ocr-pipeline")]
     #[test]
+    fn undecodable_standalone_image_keeps_the_original_bytes_without_a_copy() {
+        let normalized = normalize_image_bytes_for_ocr(
+            b"not an image",
+            &crate::core::config::ImageExtractionConfig::default(),
+            &crate::extractors::security::SecurityLimits::default(),
+            &crate::core::config::OcrConfig::default(),
+        )
+        .expect("an undecodable image falls back to the original bytes");
+        assert!(normalized.bytes.is_none());
+        assert!(normalized.metadata.is_none());
+    }
+
+    #[cfg(feature = "ocr-pipeline")]
+    #[test]
     fn normalizes_a_standalone_image_to_the_configured_maximum_dimension() {
         let oversized = image::RgbImage::from_pixel(1200, 600, image::Rgb([255, 255, 255]));
         let png = encode_rgb_as_png(oversized.as_raw(), 1200, 600).expect("encode the fixture");
@@ -5220,11 +5256,12 @@ mod tests {
         )
         .expect("normal image should remain within the default decode budget");
 
-        assert_ne!(
-            normalized.bytes, png,
-            "the oversized image should not pass through unchanged"
-        );
-        let decoded = image::load_from_memory(&normalized.bytes).expect("decode the normalized image");
+        let normalized_bytes = normalized
+            .bytes
+            .as_deref()
+            .expect("the oversized image should not pass through unchanged");
+        assert_ne!(normalized_bytes, png.as_slice());
+        let decoded = image::load_from_memory(normalized_bytes).expect("decode the normalized image");
         assert_eq!(
             (decoded.width(), decoded.height()),
             (300, 150),
@@ -8686,6 +8723,7 @@ mod tests {
         let retained = cached_whole_image_after_layout_error(
             &Ok(whole),
             crate::XbergError::Other("region backend failed".to_string()),
+            None,
         )
         .expect("cached whole-image OCR must remain usable");
 
@@ -8703,10 +8741,31 @@ mod tests {
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
     #[test]
+    fn should_name_the_explicit_provider_in_the_layout_ocr_warning() {
+        let accel = crate::core::config::AccelerationConfig {
+            provider: crate::core::config::ExecutionProviderType::CoreMl,
+            ..Default::default()
+        };
+
+        let retained = cached_whole_image_after_layout_error(
+            &Ok(image_ocr_document("cached whole-image text")),
+            crate::XbergError::Other("region backend failed".to_string()),
+            Some(&accel),
+        )
+        .expect("cached whole-image OCR must remain usable");
+
+        let warning = &retained.processing_warnings[0];
+        assert_eq!(warning.source, "layout-ocr");
+        assert!(warning.message.contains("coreml"), "{}", warning.message);
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[test]
     fn should_report_both_ocr_failures() {
         let result = cached_whole_image_after_layout_error(
             &Err(crate::XbergError::Other("whole backend failed".to_string())),
             crate::XbergError::Other("region backend failed".to_string()),
+            None,
         );
 
         let message = result

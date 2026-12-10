@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 487827287; // alef:dart-schema-salt original=1723972617
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1615050847; // alef:dart-schema-salt original=2142136632
 
 // Section: executor
 
@@ -11878,6 +11878,35 @@ fn wire__crate__create_vlm_fallback_policy_from_json_impl(
         },
     )
 }
+#[cfg(feature = "layout-types")]
+fn wire__crate__create_vlm_region_config_from_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "create_vlm_region_config_from_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_)
+            };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_json = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::create_vlm_region_config_from_json(api_json)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 #[cfg(feature = "transcription-types")]
 fn wire__crate__create_whisper_model_from_json_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -14895,6 +14924,8 @@ const _: fn() = || {
         let _: Option<crate::AccelerationConfig> = LayoutDetectionConfig.acceleration;
         let _: bool = LayoutDetectionConfig.enable_chart_understanding;
         let _: crate::LayoutDetectionModel = LayoutDetectionConfig.model;
+        let _: bool = LayoutDetectionConfig.auto_graphics_pages;
+        let _: Option<crate::VlmRegionConfig> = LayoutDetectionConfig.vlm_regions;
     }
     {
         let LayoutRegion = None::<crate::LayoutRegion>.unwrap();
@@ -16271,6 +16302,13 @@ const _: fn() = || {
             let _: f64 = quality_threshold;
         }
         crate::VlmFallbackPolicy::Always => {}
+    }
+    {
+        let VlmRegionConfig = None::<crate::VlmRegionConfig>.unwrap();
+        let _: bool = VlmRegionConfig.tables;
+        let _: bool = VlmRegionConfig.figures;
+        let _: Option<String> = VlmRegionConfig.table_prompt;
+        let _: Option<String> = VlmRegionConfig.formula_prompt;
     }
     match None::<crate::XbergError>.unwrap() {
         crate::XbergError::Io { field0 } => {
@@ -20483,6 +20521,7 @@ impl SseDecode for crate::FormulaModel {
         let mut inner = <i32>::sse_decode(deserializer);
         return match inner {
             0 => crate::FormulaModel::LatexOcr,
+            1 => crate::FormulaModel::Vlm,
             _ => unreachable!("Invalid variant for FormulaModel: {}", inner),
         };
     }
@@ -21421,6 +21460,8 @@ impl SseDecode for crate::LayoutDetectionConfig {
         let mut var_acceleration = <Option<crate::AccelerationConfig>>::sse_decode(deserializer);
         let mut var_enableChartUnderstanding = <bool>::sse_decode(deserializer);
         let mut var_model = <crate::LayoutDetectionModel>::sse_decode(deserializer);
+        let mut var_autoGraphicsPages = <bool>::sse_decode(deserializer);
+        let mut var_vlmRegions = <Option<crate::VlmRegionConfig>>::sse_decode(deserializer);
         return crate::LayoutDetectionConfig {
             strategy: var_strategy,
             confidence_threshold: var_confidenceThreshold,
@@ -21431,6 +21472,8 @@ impl SseDecode for crate::LayoutDetectionConfig {
             acceleration: var_acceleration,
             enable_chart_understanding: var_enableChartUnderstanding,
             model: var_model,
+            auto_graphics_pages: var_autoGraphicsPages,
+            vlm_regions: var_vlmRegions,
         };
     }
 }
@@ -25136,6 +25179,17 @@ impl SseDecode for Option<crate::VectorStroke> {
     }
 }
 
+impl SseDecode for Option<crate::VlmRegionConfig> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::VlmRegionConfig>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::YakeParams> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -28124,6 +28178,22 @@ impl SseDecode for crate::VlmFallbackPolicy {
     }
 }
 
+impl SseDecode for crate::VlmRegionConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_tables = <bool>::sse_decode(deserializer);
+        let mut var_figures = <bool>::sse_decode(deserializer);
+        let mut var_tablePrompt = <Option<String>>::sse_decode(deserializer);
+        let mut var_formulaPrompt = <Option<String>>::sse_decode(deserializer);
+        return crate::VlmRegionConfig {
+            tables: var_tables,
+            figures: var_figures,
+            table_prompt: var_tablePrompt,
+            formula_prompt: var_formulaPrompt,
+        };
+    }
+}
+
 impl SseDecode for crate::WhisperModel {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -28808,73 +28878,75 @@ fn pde_ffi_dispatcher_primary_impl(
         402 => wire__crate__create_vector_stroke_from_json_impl(port, ptr, rust_vec_len, data_len),
         403 => wire__crate__create_vector_subpath_from_json_impl(port, ptr, rust_vec_len, data_len),
         404 => wire__crate__create_vlm_fallback_policy_from_json_impl(port, ptr, rust_vec_len, data_len),
+        #[cfg(feature = "layout-types")]
+        405 => wire__crate__create_vlm_region_config_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "transcription-types")]
-        405 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
-        406 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
-        407 => wire__crate__create_xml_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
-        408 => wire__crate__create_xml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
+        406 => wire__crate__create_whisper_model_from_json_impl(port, ptr, rust_vec_len, data_len),
+        407 => wire__crate__create_xlsx_app_properties_from_json_impl(port, ptr, rust_vec_len, data_len),
+        408 => wire__crate__create_xml_extraction_result_from_json_impl(port, ptr, rust_vec_len, data_len),
+        409 => wire__crate__create_xml_metadata_from_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "keywords-yake")]
-        409 => wire__crate__create_yake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
-        410 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
-        411 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
-        412 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
-        413 => wire__crate__extract_batch_impl(port, ptr, rust_vec_len, data_len),
-        414 => wire__crate__extract_batch_with_input_options_impl(port, ptr, rust_vec_len, data_len),
-        415 => wire__crate__extract_batch_with_input_options_json_impl(port, ptr, rust_vec_len, data_len),
+        410 => wire__crate__create_yake_params_from_json_impl(port, ptr, rust_vec_len, data_len),
+        411 => wire__crate__create_year_range_from_json_impl(port, ptr, rust_vec_len, data_len),
+        412 => wire__crate__doctor_impl(port, ptr, rust_vec_len, data_len),
+        413 => wire__crate__extract_impl(port, ptr, rust_vec_len, data_len),
+        414 => wire__crate__extract_batch_impl(port, ptr, rust_vec_len, data_len),
+        415 => wire__crate__extract_batch_with_input_options_impl(port, ptr, rust_vec_len, data_len),
+        416 => wire__crate__extract_batch_with_input_options_json_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        416 => wire__crate__extract_with_external_redaction_impl(port, ptr, rust_vec_len, data_len),
-        417 => wire__crate__extract_with_input_options_impl(port, ptr, rust_vec_len, data_len),
+        417 => wire__crate__extract_with_external_redaction_impl(port, ptr, rust_vec_len, data_len),
+        418 => wire__crate__extract_with_input_options_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        418 => wire__crate__find_unmarked_claims_impl(port, ptr, rust_vec_len, data_len),
-        419 => wire__crate__list_document_extractors_impl(port, ptr, rust_vec_len, data_len),
-        420 => wire__crate__list_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
-        421 => wire__crate__list_ocr_backend_capabilities_impl(port, ptr, rust_vec_len, data_len),
-        422 => wire__crate__list_ocr_backend_capabilities_for_impl(port, ptr, rust_vec_len, data_len),
-        423 => wire__crate__list_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
-        424 => wire__crate__list_post_processors_impl(port, ptr, rust_vec_len, data_len),
-        425 => wire__crate__list_renderers_impl(port, ptr, rust_vec_len, data_len),
-        426 => wire__crate__list_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
-        427 => wire__crate__list_supported_formats_impl(port, ptr, rust_vec_len, data_len),
-        428 => wire__crate__list_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
-        429 => wire__crate__list_validators_impl(port, ptr, rust_vec_len, data_len),
+        419 => wire__crate__find_unmarked_claims_impl(port, ptr, rust_vec_len, data_len),
+        420 => wire__crate__list_document_extractors_impl(port, ptr, rust_vec_len, data_len),
+        421 => wire__crate__list_embedding_backends_impl(port, ptr, rust_vec_len, data_len),
+        422 => wire__crate__list_ocr_backend_capabilities_impl(port, ptr, rust_vec_len, data_len),
+        423 => wire__crate__list_ocr_backend_capabilities_for_impl(port, ptr, rust_vec_len, data_len),
+        424 => wire__crate__list_ocr_backends_impl(port, ptr, rust_vec_len, data_len),
+        425 => wire__crate__list_post_processors_impl(port, ptr, rust_vec_len, data_len),
+        426 => wire__crate__list_renderers_impl(port, ptr, rust_vec_len, data_len),
+        427 => wire__crate__list_reranker_backends_impl(port, ptr, rust_vec_len, data_len),
+        428 => wire__crate__list_supported_formats_impl(port, ptr, rust_vec_len, data_len),
+        429 => wire__crate__list_tokenizer_backends_impl(port, ptr, rust_vec_len, data_len),
+        430 => wire__crate__list_validators_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "url-ingestion")]
-        430 => wire__crate__map_url_impl(port, ptr, rust_vec_len, data_len),
+        431 => wire__crate__map_url_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(
             any(feature = "late-interaction-presets", feature = "late-interaction"),
             feature = "late-interaction-presets"
         ))]
-        431 => wire__crate__max_sim_rank_impl(port, ptr, rust_vec_len, data_len),
+        432 => wire__crate__max_sim_rank_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(any(
             any(feature = "late-interaction-presets", feature = "late-interaction"),
             feature = "late-interaction-presets"
         ))]
-        432 => wire__crate__max_sim_score_impl(port, ptr, rust_vec_len, data_len),
-        433 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
-        434 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
-        435 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        433 => wire__crate__max_sim_score_impl(port, ptr, rust_vec_len, data_len),
+        434 => wire__crate__ocr_backend_supports_language_impl(port, ptr, rust_vec_len, data_len),
+        435 => wire__crate__ocr_backend_supports_language_for_impl(port, ptr, rust_vec_len, data_len),
+        436 => wire__crate__ort_session_options_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "pdf")]
-        436 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
+        437 => wire__crate__pdf_page_count_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "redaction")]
-        437 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
-        438 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        439 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        440 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        441 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        442 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
-        443 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        444 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        445 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
-        446 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
-        447 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
-        448 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
-        449 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
-        450 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
-        451 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
-        452 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
-        453 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
-        454 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
+        438 => wire__crate__redact_external_impl(port, ptr, rust_vec_len, data_len),
+        439 => wire__crate__register_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        440 => wire__crate__register_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        441 => wire__crate__register_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        442 => wire__crate__register_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        443 => wire__crate__register_renderer_impl(port, ptr, rust_vec_len, data_len),
+        444 => wire__crate__register_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        445 => wire__crate__register_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        446 => wire__crate__register_validator_impl(port, ptr, rust_vec_len, data_len),
+        447 => wire__crate__set_ort_session_options_impl(port, ptr, rust_vec_len, data_len),
+        448 => wire__crate__unregister_document_extractor_impl(port, ptr, rust_vec_len, data_len),
+        449 => wire__crate__unregister_embedding_backend_impl(port, ptr, rust_vec_len, data_len),
+        450 => wire__crate__unregister_ocr_backend_impl(port, ptr, rust_vec_len, data_len),
+        451 => wire__crate__unregister_post_processor_impl(port, ptr, rust_vec_len, data_len),
+        452 => wire__crate__unregister_renderer_impl(port, ptr, rust_vec_len, data_len),
+        453 => wire__crate__unregister_reranker_backend_impl(port, ptr, rust_vec_len, data_len),
+        454 => wire__crate__unregister_tokenizer_backend_impl(port, ptr, rust_vec_len, data_len),
+        455 => wire__crate__unregister_validator_impl(port, ptr, rust_vec_len, data_len),
         #[cfg(feature = "markdown-footnotes")]
-        455 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
+        456 => wire__crate__verify_excerpt_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -32129,6 +32201,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::FormulaModel> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
             crate::FormulaModel::LatexOcr => 0.into_dart(),
+            crate::FormulaModel::Vlm => 1.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -33122,6 +33195,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::LayoutDetectionConfig> 
             self.0.acceleration.into_into_dart().into_dart(),
             self.0.enable_chart_understanding.into_into_dart().into_dart(),
             self.0.model.into_into_dart().into_dart(),
+            self.0.auto_graphics_pages.into_into_dart().into_dart(),
+            self.0.vlm_regions.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -36945,6 +37020,24 @@ impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::VlmFallbackPolicy>> for
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::VlmRegionConfig> {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.0.tables.into_into_dart().into_dart(),
+            self.0.figures.into_into_dart().into_dart(),
+            self.0.table_prompt.into_into_dart().into_dart(),
+            self.0.formula_prompt.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for FrbWrapper<crate::VlmRegionConfig> {}
+impl flutter_rust_bridge::IntoIntoDart<FrbWrapper<crate::VlmRegionConfig>> for crate::VlmRegionConfig {
+    fn into_into_dart(self) -> FrbWrapper<crate::VlmRegionConfig> {
+        self.into()
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::WhisperModel> {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self.0 {
@@ -39778,6 +39871,7 @@ impl SseEncode for crate::FormulaModel {
         <i32>::sse_encode(
             match self {
                 crate::FormulaModel::LatexOcr => 0,
+                crate::FormulaModel::Vlm => 1,
                 _ => {
                     unimplemented!("");
                 }
@@ -40549,6 +40643,8 @@ impl SseEncode for crate::LayoutDetectionConfig {
         <Option<crate::AccelerationConfig>>::sse_encode(self.acceleration, serializer);
         <bool>::sse_encode(self.enable_chart_understanding, serializer);
         <crate::LayoutDetectionModel>::sse_encode(self.model, serializer);
+        <bool>::sse_encode(self.auto_graphics_pages, serializer);
+        <Option<crate::VlmRegionConfig>>::sse_encode(self.vlm_regions, serializer);
     }
 }
 
@@ -43655,6 +43751,16 @@ impl SseEncode for Option<crate::VectorStroke> {
     }
 }
 
+impl SseEncode for Option<crate::VlmRegionConfig> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::VlmRegionConfig>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::YakeParams> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -46027,6 +46133,16 @@ impl SseEncode for crate::VlmFallbackPolicy {
                 unimplemented!("");
             }
         }
+    }
+}
+
+impl SseEncode for crate::VlmRegionConfig {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.tables, serializer);
+        <bool>::sse_encode(self.figures, serializer);
+        <Option<String>>::sse_encode(self.table_prompt, serializer);
+        <Option<String>>::sse_encode(self.formula_prompt, serializer);
     }
 }
 

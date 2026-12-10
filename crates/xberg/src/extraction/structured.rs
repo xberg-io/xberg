@@ -135,6 +135,16 @@ const TEXT_FIELD_KEYWORDS: &[&str] = &[
 ];
 
 pub(crate) fn parse_json(data: &[u8], config: Option<JsonExtractionConfig>) -> Result<StructuredDataResult> {
+    parse_json_rendering(data, config, true)
+}
+
+/// [`parse_json`] without the pretty-printed `content` for roots the document builder walks (object,
+/// non-empty array) when `render_content` is off.
+pub(crate) fn parse_json_rendering(
+    data: &[u8],
+    config: Option<JsonExtractionConfig>,
+    render_content: bool,
+) -> Result<StructuredDataResult> {
     let config = config.unwrap_or_default();
 
     let value: serde_json::Value =
@@ -152,7 +162,16 @@ pub(crate) fn parse_json(data: &[u8], config: Option<JsonExtractionConfig>) -> R
 
     let mut path_buf = String::new();
     let flattened = extract_from_json_value(&value, &mut path_buf, &config, &mut metadata, &mut text_fields);
-    let content = serde_json::to_string_pretty(&value).unwrap_or_else(|_| String::from_utf8_lossy(data).to_string());
+    let walked_by_builder = match &value {
+        serde_json::Value::Object(_) => true,
+        serde_json::Value::Array(items) => !items.is_empty(),
+        _ => false,
+    };
+    let content = if render_content || !walked_by_builder {
+        serde_json::to_string_pretty(&value).unwrap_or_else(|_| String::from_utf8_lossy(data).to_string())
+    } else {
+        String::new()
+    };
 
     Ok(StructuredDataResult {
         content,
@@ -368,7 +387,17 @@ fn is_text_field(key: &str, custom_patterns: &[String]) -> bool {
 /// # Ok(())
 /// # }
 /// ```
+#[cfg(test)]
 pub(crate) fn parse_jsonl(data: &[u8], config: Option<JsonExtractionConfig>) -> Result<StructuredDataResult> {
+    parse_jsonl_rendering(data, config, true)
+}
+
+/// [`parse_jsonl`] with the [`parse_json_rendering`] switch.
+pub(crate) fn parse_jsonl_rendering(
+    data: &[u8],
+    config: Option<JsonExtractionConfig>,
+    render_content: bool,
+) -> Result<StructuredDataResult> {
     let text =
         utf8_validation::from_utf8(data).map_err(|e| XbergError::parsing(format!("Invalid UTF-8 in JSONL: {}", e)))?;
 
@@ -400,8 +429,11 @@ pub(crate) fn parse_jsonl(data: &[u8], config: Option<JsonExtractionConfig>) -> 
     }
 
     let array_value = serde_json::Value::Array(all_objects);
-    let content =
-        serde_json::to_string_pretty(&array_value).expect("serializing Vec<serde_json::Value> to JSON cannot fail");
+    let content = if render_content || matches!(&array_value, serde_json::Value::Array(items) if items.is_empty()) {
+        serde_json::to_string_pretty(&array_value).expect("serializing Vec<serde_json::Value> to JSON cannot fail")
+    } else {
+        String::new()
+    };
 
     Ok(StructuredDataResult {
         content,
@@ -621,6 +653,30 @@ fn extract_from_toml_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_skip_the_pretty_copy_for_roots_the_document_builder_walks() {
+        let object = parse_json_rendering(br#"{"a": {"b": 1}}"#, None, false).unwrap();
+        assert!(object.content.is_empty());
+        assert!(object.value.is_some());
+        assert_eq!(
+            parse_json(br#"{"a": {"b": 1}}"#, None).unwrap().content,
+            "{\n  \"a\": {\n    \"b\": 1\n  }\n}"
+        );
+
+        let array = parse_json_rendering(b"[1, 2]", None, false).unwrap();
+        assert!(array.content.is_empty());
+
+        assert_eq!(parse_json_rendering(b"42", None, false).unwrap().content, "42");
+    }
+
+    #[test]
+    fn should_skip_the_pretty_copy_for_non_empty_jsonl() {
+        let lines = b"{\"a\": 1}\n{\"a\": 2}\n";
+        assert!(parse_jsonl_rendering(lines, None, false).unwrap().content.is_empty());
+        assert!(!parse_jsonl_rendering(lines, None, true).unwrap().content.is_empty());
+        assert_eq!(parse_jsonl_rendering(b"", None, false).unwrap().content, "[]");
+    }
 
     #[test]
     fn test_parse_json_simple() {

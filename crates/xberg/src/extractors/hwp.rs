@@ -261,6 +261,28 @@ fn apply_char_shapes(text: &str, runs: &[(u32, u16)], char_shapes: &[CharShape])
     annotations
 }
 
+fn extract_hwp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    let hwp_doc = extract_hwp_content(content, config)?;
+    if hwp_doc.sections.is_empty() {
+        return Err(crate::XbergError::parsing(
+            "no BodyText sections found in HWP document".to_string(),
+        ));
+    }
+    let mut doc = build_hwp_internal_document(&hwp_doc);
+    if doc.elements.is_empty() {
+        return Err(crate::XbergError::parsing(
+            "no BodyText sections found in HWP document".to_string(),
+        ));
+    }
+    doc.mime_type = mime_type.to_string();
+    // #236 — name what parsing could not recover instead of returning `Ok` with
+    // no indication that some body-text content was abandoned.
+    for warning in &hwp_doc.warnings {
+        push_warning(&mut doc.processing_warnings, HWP_WARNING_SOURCE, warning.clone());
+    }
+    Ok(doc)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for HwpExtractor {
@@ -270,25 +292,17 @@ impl InternalDocumentExtractor for HwpExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let hwp_doc = extract_hwp_content(content, config)?;
-        if hwp_doc.sections.is_empty() {
-            return Err(crate::XbergError::parsing(
-                "no BodyText sections found in HWP document".to_string(),
-            ));
-        }
-        let mut doc = build_hwp_internal_document(&hwp_doc);
-        if doc.elements.is_empty() {
-            return Err(crate::XbergError::parsing(
-                "no BodyText sections found in HWP document".to_string(),
-            ));
-        }
-        doc.mime_type = mime_type.to_string();
-        // #236 — name what parsing could not recover instead of returning `Ok` with
-        // no indication that some body-text content was abandoned.
-        for warning in &hwp_doc.warnings {
-            push_warning(&mut doc.processing_warnings, HWP_WARNING_SOURCE, warning.clone());
-        }
-        Ok(doc)
+        extract_hwp_sync(content, mime_type, config)
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_hwp_sync).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

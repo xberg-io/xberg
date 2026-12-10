@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 10 non-Rust components and 887 Rust crates
+It covers 10 non-Rust components and 880 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -143,7 +143,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-887 crates from 12 shipped dependency graphs, 515 distinct license texts. Each crate
+880 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -541,7 +541,7 @@ Applies to: axum-core 0.5.6
 
 ### T-00fcc7a934dd
 
-Source: `LICENSE_A2`. Applies to 2 entries.
+Source: `LICENSE_A2`. Applies to 1 entry.
 
 ```text
 
@@ -748,7 +748,7 @@ Source: `LICENSE_A2`. Applies to 2 entries.
    limitations under the License.
 ```
 
-Applies to: blake3 1.8.8, blake3 1.8.9
+Applies to: blake3 1.8.9
 
 ### T-010492e490b9
 
@@ -989,7 +989,7 @@ Applies to: zopfli 0.8.4
 
 ### T-01c266bced4a
 
-Source: `COPYING`. Applies to 12 entries.
+Source: `COPYING`. Applies to 11 entries.
 
 ```text
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -997,7 +997,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
-Applies to: aho-corasick 1.1.5, byteorder 1.5.0, byteorder 1.5.1, globset 0.4.22, jiff 1.1.0, jiff-core 1.1.0, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.3, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
+Applies to: aho-corasick 1.1.5, byteorder 1.5.1, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
 
 ### T-0218327e7a48
 
@@ -1710,7 +1710,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: ahash 0.8.15
+Applies to: ahash 0.8.16
 
 ### T-0462c81f010f
 
@@ -2362,7 +2362,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: `droid-sans-fallback`, candle-nn 0.11.1, candle-transformers 0.11.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.1, ext-php-rs-introspection 0.2.1, gloo-timers 0.4.1, hf-hub 1.0.0, hf-xet 1.8.1, jni 0.22.4, lofty 0.25.5, mail-parser 1.0.4, mathemascii 0.4.0, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, opentelemetry 0.33.1, opentelemetry-semantic-conventions 0.33.1, opentelemetry_sdk 0.33.1, r-efi 5.3.0, r-efi 6.0.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tract-extra 0.23.11, typst-syntax 0.15.1, typst-timing 0.15.1, typst-utils 0.15.1, wasite 1.0.2, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, xet-client 1.8.1, xet-core-structures 1.8.1, xet-data 1.8.1, xet-runtime 1.8.1, zune-inflate 0.2.54
+Applies to: `droid-sans-fallback`, candle-nn 0.11.1, candle-transformers 0.11.1, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.2, ext-php-rs-introspection 0.2.1, gloo-timers 0.4.1, hf-hub 1.0.0, hf-xet 1.8.2, jni 0.22.4, lofty 0.26.0, mail-parser 1.0.4, mathemascii 0.4.0, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, opentelemetry 0.33.1, opentelemetry-semantic-conventions 0.33.1, opentelemetry_sdk 0.33.1, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tract-extra 0.23.11, typst-syntax 0.15.1, typst-timing 0.15.1, typst-utils 0.15.1, wasite 1.0.2, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, xet-client 1.8.2, xet-core-structures 1.8.2, xet-data 1.8.2, xet-runtime 1.8.2, zune-inflate 0.2.54
 
 ### T-077d138387dd
 
@@ -2691,7 +2691,41 @@ Source: `LICENSE`. Applies to 6 entries.
       of your accepting any such warranty or additional liability.
 ```
 
-Applies to: aws-credential-types 1.3.1, aws-sigv4 1.6.6, aws-smithy-async 1.3.1, aws-smithy-http 0.64.3, aws-smithy-runtime-api 1.22.1, aws-smithy-types 1.9.5
+Applies to: aws-credential-types 1.3.2, aws-sigv4 1.7.0, aws-smithy-async 1.3.1, aws-smithy-http 0.64.3, aws-smithy-runtime-api 1.22.2, aws-smithy-types 1.10.0
+
+### T-0a5015477f04
+
+Source: `LICENSE-MIT`. Applies to 4 entries.
+
+```text
+Copyright 2026 the filtra Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+Applies to: filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1
 
 ### T-0a54e647fe54
 
@@ -3057,7 +3091,7 @@ Source: `LICENSE-APACHE`. Applies to 4 entries.
    END OF TERMS AND CONDITIONS
 ```
 
-Applies to: hayro-ccitt 0.5.0, hayro-jbig2 0.4.0, hayro-jpeg2000 0.5.0, simdutf8 0.1.5
+Applies to: hayro-ccitt 0.6.0, hayro-jbig2 0.5.0, hayro-jpeg2000 0.6.0, simdutf8 0.1.5
 
 ### T-0cf44fd4ee8e
 
@@ -3336,7 +3370,7 @@ Applies to: compact_str 0.10.0, compact_str 0.9.1
 
 ### T-0d542e0c8804
 
-Source: `LICENSE-APACHE`. Applies to 17 entries.
+Source: `LICENSE-APACHE`. Applies to 15 entries.
 
 ```text
 
@@ -3518,7 +3552,7 @@ Source: `LICENSE-APACHE`. Applies to 17 entries.
    END OF TERMS AND CONDITIONS
 ```
 
-Applies to: derive_utils 0.16.0, fdeflate 0.3.7, image 0.24.9, image 0.25.10, image-webp 0.2.4, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project 1.2.0, pin-project-lite 0.2.18, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, sync_wrapper 1.0.2, time 0.3.55, time-core 0.1.9
+Applies to: derive_utils 0.16.0, fdeflate 0.3.7, image 0.24.9, image 0.25.10, image-webp 0.2.5, miniz_oxide 0.8.9, miniz_oxide 0.9.1, num-conv 0.2.2, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, sync_wrapper 1.0.3, time 0.3.55, time-core 0.1.9
 
 ### T-0dd882e53de1
 
@@ -3552,7 +3586,7 @@ Applies to: base64 0.13.1, base64 0.22.1
 
 ### T-0f96a83840e1
 
-Source: `LICENSE-MIT`. Applies to 11 entries.
+Source: `LICENSE-MIT`. Applies to 10 entries.
 
 ```text
 The MIT License (MIT)
@@ -3578,7 +3612,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: aho-corasick 1.1.5, byteorder 1.5.0, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.0, jiff-core 1.1.0, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.3, walkdir 2.5.1
+Applies to: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, walkdir 2.5.1
 
 ### T-10f96b27ddb4
 
@@ -3861,7 +3895,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: jsonschema 0.64.1, referencing 0.64.1
+Applies to: jsonschema 0.65.0, referencing 0.65.0
 
 ### T-11a7964ccc0d
 
@@ -4595,6 +4629,23 @@ limitations under the License.
 ```
 
 Applies to: atoi_simd 0.18.1
+
+### T-18f1de593962
+
+Source: `LICENSE.md`. Applies to 1 entry.
+
+```text
+Copyright (c) 2015 steffengy
+Portions of `src/link.rs` copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Applies to: schannel 0.1.31
 
 ### T-1954992a2b32
 
@@ -5768,7 +5819,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: rand 0.10.4, rand 0.9.5, rand_chacha 0.9.0, rand_core 0.9.5
+Applies to: rand 0.10.5, rand 0.9.5, rand_chacha 0.9.0, rand_core 0.9.5
 
 ### T-20c097d0de27
 
@@ -5854,7 +5905,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: android_system_properties 0.1.6
+Applies to: android_system_properties 0.1.7
 
 ### T-219920e865ee
 
@@ -6267,7 +6318,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 ```
 
-Applies to: gcp_auth 0.13.0
+Applies to: gcp_auth 0.13.1
 
 ### T-23c23145f6ea
 
@@ -6305,7 +6356,7 @@ Applies to: fearless_simd 1.3.0, kurbo 0.13.1, polycool 0.4.0
 
 ### T-23f18e03dc49
 
-Source: `LICENSE-MIT`. Applies to 73 entries.
+Source: `LICENSE-MIT`. Applies to 72 entries.
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -6333,7 +6384,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, atomic-waker 1.1.2, biblatex 0.12.0, biblib 0.10.0, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.15.4, daachorse 3.0.3, dary_heap 0.3.9, derive_utils 0.16.0, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.11, fast-float2 0.2.4, fastrand 2.5.0, finl_unicode 1.5.1, hermit-abi 0.5.3, inventory 0.3.25, itoa 1.0.19, lazy_static 1.5.1, libyaml-rs 0.3.0, linux-raw-sys 0.12.1, mel_spec 0.6.0, minimal-lexical 0.2.1, monostate 0.1.18, once_cell 1.21.4, oneshot 0.1.13, pathdiff 0.2.3, pin-project 1.2.0, pin-project-lite 0.2.18, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, simd_cesu8 1.2.0, smol_str 0.3.7, swift-bridge 0.1.59, syn 1.0.109, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, yaml_serde 0.10.7, zmij 1.0.23
+Applies to: adler2 2.0.1, allocator-api2 0.2.22, anyhow 1.0.105, atomic-waker 1.1.2, biblatex 0.12.0, biblib 0.10.0, camino 1.2.6, cargo-platform 0.1.9, cargo_metadata 0.15.4, daachorse 3.0.3, dary_heap 0.3.9, derive_utils 0.16.0, dyn-clone 1.0.20, dyn-hash 1.0.0, erased-serde 0.4.11, fast-float2 0.2.4, fastrand 2.5.0, finl_unicode 1.5.1, hermit-abi 0.5.3, inventory 0.3.25, itoa 1.0.19, lazy_static 1.5.1, libyaml-rs 0.3.0, linux-raw-sys 0.12.1, mel_spec 0.6.0, minimal-lexical 0.2.1, monostate 0.1.18, once_cell 1.21.4, oneshot 0.1.13, pathdiff 0.2.3, pin-project 1.2.0, pin-project-lite 0.2.19, portable-atomic 1.15.0, portable-atomic-util 0.2.8, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, rustix 1.1.6, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, simd_cesu8 1.2.1, smol_str 0.3.7, swift-bridge 0.1.59, syn 1.0.109, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8-zero 0.8.1, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, yaml_serde 0.10.7, zmij 1.0.23
 
 ### T-248378d0a338
 
@@ -6371,7 +6422,7 @@ Applies to: http-body 1.1.0, http-body-util 0.1.5
 
 ### T-249fdb669446
 
-Source: `LICENSE-APACHE`. Applies to 9 entries.
+Source: `LICENSE-APACHE`. Applies to 10 entries.
 
 ```text
                                  Apache License
@@ -6577,7 +6628,7 @@ Source: `LICENSE-APACHE`. Applies to 9 entries.
    limitations under the License.
 ```
 
-Applies to: clap 4.6.10, clap_builder 4.6.10, clap_complete 4.6.12, clap_lex 1.1.2, serde_spanned 1.1.3, toml 1.2.3+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
+Applies to: anstream 1.0.1, clap 4.6.10, clap_builder 4.6.10, clap_complete 4.6.12, clap_lex 1.1.2, serde_spanned 1.1.3, toml 1.2.3+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_parser 1.1.7+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 
 ### T-251ea8ccb120
 
@@ -7408,7 +7459,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-Applies to: comrak 1.3.0
+Applies to: comrak 1.4.0
 
 ### T-275370a97013
 
@@ -8252,7 +8303,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: hyper 1.13.0
+Applies to: hyper 1.13.1
 
 ### T-2d1c57bff283
 
@@ -8441,7 +8492,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: rustc-hash 2.1.3
+Applies to: rustc-hash 2.1.4
 
 ### T-31b94860253d
 
@@ -9019,7 +9070,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-Applies to: rand 0.10.4, rand 0.9.5, rand_chacha 0.9.0
+Applies to: rand 0.10.5, rand 0.9.5, rand_chacha 0.9.0
 
 ### T-353b508bbc50
 
@@ -9521,7 +9572,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: backtrace 0.3.77, cc 1.12.0, cfg-if 1.0.5, cmake 0.1.58, filetime 0.2.30, find-msvc-tools 0.1.16, jobserver 0.1.35, js-sys 0.3.107, openssl-probe 0.2.2, openssl-sys 0.9.118, pkg-config 0.3.34, rustc-demangle 0.1.28, socket2 0.6.5, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107
+Applies to: backtrace 0.3.77, cc 1.13.0, cfg-if 1.0.5, cmake 0.1.58, filetime 0.2.30, find-msvc-tools 0.1.17, jobserver 0.1.35, js-sys 0.3.107, openssl-probe 0.2.2, openssl-sys 0.9.118, pkg-config 0.3.34, rustc-demangle 0.1.28, socket2 0.6.5, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107
 
 ### T-3823dda7cf04
 
@@ -10059,407 +10110,9 @@ SOFTWARE.
 
 Applies to: harfrust 0.16.2
 
-### T-3bb1e548250b
-
-Source: `LICENSE.txt`. Applies to 1 entry.
-
-```text
-The author of num-cmp, Kang Seonghoon, disclaims copyright to
-this source code. In place of a legal notice, here is a blessing:
-
-   May you do good and not evil.
-   May you find forgiveness for yourself and forgive others.
-   May you share freely, never taking more than you give.
-
-Alternatively, for jurisdictions where authors cannot disclaim
-their copyright, this source code is distributed under the terms of
-CC0 1.0 Universal license [1] as published by Creative Commons.
-
-In order to allow the maximal compatibility with Rust projects,
-this source code is also dual-licensed under the MIT License [2] and
-Apache 2.0 License [3]. Copyright (c) 2017, Kang Seonghoon.
-
-This dual-licensing is disjunctive with the public domain dedication
-and shall not affect the casual use of this source code. This also
-means that not every contribution to the MIT/Apache-licensed version
-of this source code cannot be ported back to the public domain
-version. The author encourages (but not requires, naturally) that
-any contribution to this source code is also pushed back separately
-to the public domain repository.
-
-This legal notice and blessing is shamelessly adopted from
-the SQLite library.
-
-Nota Bene: [2] and [3] are same as the Rust Project's own license.
-
-
-[1]: <https://creativecommons.org/publicdomain/zero/1.0/>, which is
-     reproduced below:
-
-~~~~
-Creative Commons Legal Code
-
-CC0 1.0 Universal
-
-    CREATIVE COMMONS CORPORATION IS NOT A LAW FIRM AND DOES NOT PROVIDE
-    LEGAL SERVICES. DISTRIBUTION OF THIS DOCUMENT DOES NOT CREATE AN
-    ATTORNEY-CLIENT RELATIONSHIP. CREATIVE COMMONS PROVIDES THIS
-    INFORMATION ON AN "AS-IS" BASIS. CREATIVE COMMONS MAKES NO WARRANTIES
-    REGARDING THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS
-    PROVIDED HEREUNDER, AND DISCLAIMS LIABILITY FOR DAMAGES RESULTING FROM
-    THE USE OF THIS DOCUMENT OR THE INFORMATION OR WORKS PROVIDED
-    HEREUNDER.
-
-Statement of Purpose
-
-The laws of most jurisdictions throughout the world automatically confer
-exclusive Copyright and Related Rights (defined below) upon the creator
-and subsequent owner(s) (each and all, an "owner") of an original work of
-authorship and/or a database (each, a "Work").
-
-Certain owners wish to permanently relinquish those rights to a Work for
-the purpose of contributing to a commons of creative, cultural and
-scientific works ("Commons") that the public can reliably and without fear
-of later claims of infringement build upon, modify, incorporate in other
-works, reuse and redistribute as freely as possible in any form whatsoever
-and for any purposes, including without limitation commercial purposes.
-These owners may contribute to the Commons to promote the ideal of a free
-culture and the further production of creative, cultural and scientific
-works, or to gain reputation or greater distribution for their Work in
-part through the use and efforts of others.
-
-For these and/or other purposes and motivations, and without any
-expectation of additional consideration or compensation, the person
-associating CC0 with a Work (the "Affirmer"), to the extent that he or she
-is an owner of Copyright and Related Rights in the Work, voluntarily
-elects to apply CC0 to the Work and publicly distribute the Work under its
-terms, with knowledge of his or her Copyright and Related Rights in the
-Work and the meaning and intended legal effect of CC0 on those rights.
-
-1. Copyright and Related Rights. A Work made available under CC0 may be
-protected by copyright and related or neighboring rights ("Copyright and
-Related Rights"). Copyright and Related Rights include, but are not
-limited to, the following:
-
-  i. the right to reproduce, adapt, distribute, perform, display,
-     communicate, and translate a Work;
- ii. moral rights retained by the original author(s) and/or performer(s);
-iii. publicity and privacy rights pertaining to a person's image or
-     likeness depicted in a Work;
- iv. rights protecting against unfair competition in regards to a Work,
-     subject to the limitations in paragraph 4(a), below;
-  v. rights protecting the extraction, dissemination, use and reuse of data
-     in a Work;
- vi. database rights (such as those arising under Directive 96/9/EC of the
-     European Parliament and of the Council of 11 March 1996 on the legal
-     protection of databases, and under any national implementation
-     thereof, including any amended or successor version of such
-     directive); and
-vii. other similar, equivalent or corresponding rights throughout the
-     world based on applicable law or treaty, and any national
-     implementations thereof.
-
-2. Waiver. To the greatest extent permitted by, but not in contravention
-of, applicable law, Affirmer hereby overtly, fully, permanently,
-irrevocably and unconditionally waives, abandons, and surrenders all of
-Affirmer's Copyright and Related Rights and associated claims and causes
-of action, whether now known or unknown (including existing as well as
-future claims and causes of action), in the Work (i) in all territories
-worldwide, (ii) for the maximum duration provided by applicable law or
-treaty (including future time extensions), (iii) in any current or future
-medium and for any number of copies, and (iv) for any purpose whatsoever,
-including without limitation commercial, advertising or promotional
-purposes (the "Waiver"). Affirmer makes the Waiver for the benefit of each
-member of the public at large and to the detriment of Affirmer's heirs and
-successors, fully intending that such Waiver shall not be subject to
-revocation, rescission, cancellation, termination, or any other legal or
-equitable action to disrupt the quiet enjoyment of the Work by the public
-as contemplated by Affirmer's express Statement of Purpose.
-
-3. Public License Fallback. Should any part of the Waiver for any reason
-be judged legally invalid or ineffective under applicable law, then the
-Waiver shall be preserved to the maximum extent permitted taking into
-account Affirmer's express Statement of Purpose. In addition, to the
-extent the Waiver is so judged Affirmer hereby grants to each affected
-person a royalty-free, non transferable, non sublicensable, non exclusive,
-irrevocable and unconditional license to exercise Affirmer's Copyright and
-Related Rights in the Work (i) in all territories worldwide, (ii) for the
-maximum duration provided by applicable law or treaty (including future
-time extensions), (iii) in any current or future medium and for any number
-of copies, and (iv) for any purpose whatsoever, including without
-limitation commercial, advertising or promotional purposes (the
-"License"). The License shall be deemed effective as of the date CC0 was
-applied by Affirmer to the Work. Should any part of the License for any
-reason be judged legally invalid or ineffective under applicable law, such
-partial invalidity or ineffectiveness shall not invalidate the remainder
-of the License, and in such case Affirmer hereby affirms that he or she
-will not (i) exercise any of his or her remaining Copyright and Related
-Rights in the Work or (ii) assert any associated claims and causes of
-action with respect to the Work, in either case contrary to Affirmer's
-express Statement of Purpose.
-
-4. Limitations and Disclaimers.
-
- a. No trademark or patent rights held by Affirmer are waived, abandoned,
-    surrendered, licensed or otherwise affected by this document.
- b. Affirmer offers the Work as-is and makes no representations or
-    warranties of any kind concerning the Work, express, implied,
-    statutory or otherwise, including without limitation warranties of
-    title, merchantability, fitness for a particular purpose, non
-    infringement, or the absence of latent or other defects, accuracy, or
-    the present or absence of errors, whether or not discoverable, all to
-    the greatest extent permissible under applicable law.
- c. Affirmer disclaims responsibility for clearing rights of other persons
-    that may apply to the Work or any use thereof, including without
-    limitation any person's Copyright and Related Rights in the Work.
-    Further, Affirmer disclaims responsibility for obtaining any necessary
-    consents, permissions or other rights required for any use of the
-    Work.
- d. Affirmer understands and acknowledges that Creative Commons is not a
-    party to this document and has no duty or obligation with respect to
-    this CC0 or use of the Work.
-~~~~
-
-
-[2]: <http://opensource.org/licenses/MIT>, which is reproduced below:
-
-~~~~
-The MIT License (MIT)
-
-Copyright (c) 2017, Kang Seonghoon.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
-~~~~
-
-
-[3]: <http://www.apache.org/licenses/LICENSE-2.0>, which is reproduced below:
-
-~~~~
-                              Apache License
-                        Version 2.0, January 2004
-                     http://www.apache.org/licenses/
-
-TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
-
-1. Definitions.
-
-   "License" shall mean the terms and conditions for use, reproduction,
-   and distribution as defined by Sections 1 through 9 of this document.
-
-   "Licensor" shall mean the copyright owner or entity authorized by
-   the copyright owner that is granting the License.
-
-   "Legal Entity" shall mean the union of the acting entity and all
-   other entities that control, are controlled by, or are under common
-   control with that entity. For the purposes of this definition,
-   "control" means (i) the power, direct or indirect, to cause the
-   direction or management of such entity, whether by contract or
-   otherwise, or (ii) ownership of fifty percent (50%) or more of the
-   outstanding shares, or (iii) beneficial ownership of such entity.
-
-   "You" (or "Your") shall mean an individual or Legal Entity
-   exercising permissions granted by this License.
-
-   "Source" form shall mean the preferred form for making modifications,
-   including but not limited to software source code, documentation
-   source, and configuration files.
-
-   "Object" form shall mean any form resulting from mechanical
-   transformation or translation of a Source form, including but
-   not limited to compiled object code, generated documentation,
-   and conversions to other media types.
-
-   "Work" shall mean the work of authorship, whether in Source or
-   Object form, made available under the License, as indicated by a
-   copyright notice that is included in or attached to the work
-   (an example is provided in the Appendix below).
-
-   "Derivative Works" shall mean any work, whether in Source or Object
-   form, that is based on (or derived from) the Work and for which the
-   editorial revisions, annotations, elaborations, or other modifications
-   represent, as a whole, an original work of authorship. For the purposes
-   of this License, Derivative Works shall not include works that remain
-   separable from, or merely link (or bind by name) to the interfaces of,
-   the Work and Derivative Works thereof.
-
-   "Contribution" shall mean any work of authorship, including
-   the original version of the Work and any modifications or additions
-   to that Work or Derivative Works thereof, that is intentionally
-   submitted to Licensor for inclusion in the Work by the copyright owner
-   or by an individual or Legal Entity authorized to submit on behalf of
-   the copyright owner. For the purposes of this definition, "submitted"
-   means any form of electronic, verbal, or written communication sent
-   to the Licensor or its representatives, including but not limited to
-   communication on electronic mailing lists, source code control systems,
-   and issue tracking systems that are managed by, or on behalf of, the
-   Licensor for the purpose of discussing and improving the Work, but
-   excluding communication that is conspicuously marked or otherwise
-   designated in writing by the copyright owner as "Not a Contribution."
-
-   "Contributor" shall mean Licensor and any individual or Legal Entity
-   on behalf of whom a Contribution has been received by Licensor and
-   subsequently incorporated within the Work.
-
-2. Grant of Copyright License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   copyright license to reproduce, prepare Derivative Works of,
-   publicly display, publicly perform, sublicense, and distribute the
-   Work and such Derivative Works in Source or Object form.
-
-3. Grant of Patent License. Subject to the terms and conditions of
-   this License, each Contributor hereby grants to You a perpetual,
-   worldwide, non-exclusive, no-charge, royalty-free, irrevocable
-   (except as stated in this section) patent license to make, have made,
-   use, offer to sell, sell, import, and otherwise transfer the Work,
-   where such license applies only to those patent claims licensable
-   by such Contributor that are necessarily infringed by their
-   Contribution(s) alone or by combination of their Contribution(s)
-   with the Work to which such Contribution(s) was submitted. If You
-   institute patent litigation against any entity (including a
-   cross-claim or counterclaim in a lawsuit) alleging that the Work
-   or a Contribution incorporated within the Work constitutes direct
-   or contributory patent infringement, then any patent licenses
-   granted to You under this License for that Work shall terminate
-   as of the date such litigation is filed.
-
-4. Redistribution. You may reproduce and distribute copies of the
-   Work or Derivative Works thereof in any medium, with or without
-   modifications, and in Source or Object form, provided that You
-   meet the following conditions:
-
-   (a) You must give any other recipients of the Work or
-       Derivative Works a copy of this License; and
-
-   (b) You must cause any modified files to carry prominent notices
-       stating that You changed the files; and
-
-   (c) You must retain, in the Source form of any Derivative Works
-       that You distribute, all copyright, patent, trademark, and
-       attribution notices from the Source form of the Work,
-       excluding those notices that do not pertain to any part of
-       the Derivative Works; and
-
-   (d) If the Work includes a "NOTICE" text file as part of its
-       distribution, then any Derivative Works that You distribute must
-       include a readable copy of the attribution notices contained
-       within such NOTICE file, excluding those notices that do not
-       pertain to any part of the Derivative Works, in at least one
-       of the following places: within a NOTICE text file distributed
-       as part of the Derivative Works; within the Source form or
-       documentation, if provided along with the Derivative Works; or,
-       within a display generated by the Derivative Works, if and
-       wherever such third-party notices normally appear. The contents
-       of the NOTICE file are for informational purposes only and
-       do not modify the License. You may add Your own attribution
-       notices within Derivative Works that You distribute, alongside
-       or as an addendum to the NOTICE text from the Work, provided
-       that such additional attribution notices cannot be construed
-       as modifying the License.
-
-   You may add Your own copyright statement to Your modifications and
-   may provide additional or different license terms and conditions
-   for use, reproduction, or distribution of Your modifications, or
-   for any such Derivative Works as a whole, provided Your use,
-   reproduction, and distribution of the Work otherwise complies with
-   the conditions stated in this License.
-
-5. Submission of Contributions. Unless You explicitly state otherwise,
-   any Contribution intentionally submitted for inclusion in the Work
-   by You to the Licensor shall be under the terms and conditions of
-   this License, without any additional terms or conditions.
-   Notwithstanding the above, nothing herein shall supersede or modify
-   the terms of any separate license agreement you may have executed
-   with Licensor regarding such Contributions.
-
-6. Trademarks. This License does not grant permission to use the trade
-   names, trademarks, service marks, or product names of the Licensor,
-   except as required for reasonable and customary use in describing the
-   origin of the Work and reproducing the content of the NOTICE file.
-
-7. Disclaimer of Warranty. Unless required by applicable law or
-   agreed to in writing, Licensor provides the Work (and each
-   Contributor provides its Contributions) on an "AS IS" BASIS,
-   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
-   implied, including, without limitation, any warranties or conditions
-   of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
-   PARTICULAR PURPOSE. You are solely responsible for determining the
-   appropriateness of using or redistributing the Work and assume any
-   risks associated with Your exercise of permissions under this License.
-
-8. Limitation of Liability. In no event and under no legal theory,
-   whether in tort (including negligence), contract, or otherwise,
-   unless required by applicable law (such as deliberate and grossly
-   negligent acts) or agreed to in writing, shall any Contributor be
-   liable to You for damages, including any direct, indirect, special,
-   incidental, or consequential damages of any character arising as a
-   result of this License or out of the use or inability to use the
-   Work (including but not limited to damages for loss of goodwill,
-   work stoppage, computer failure or malfunction, or any and all
-   other commercial damages or losses), even if such Contributor
-   has been advised of the possibility of such damages.
-
-9. Accepting Warranty or Additional Liability. While redistributing
-   the Work or Derivative Works thereof, You may choose to offer,
-   and charge a fee for, acceptance of support, warranty, indemnity,
-   or other liability obligations and/or rights consistent with this
-   License. However, in accepting such obligations, You may act only
-   on Your own behalf and on Your sole responsibility, not on behalf
-   of any other Contributor, and only if You agree to indemnify,
-   defend, and hold each Contributor harmless for any liability
-   incurred by, or claims asserted against, such Contributor by reason
-   of your accepting any such warranty or additional liability.
-
-END OF TERMS AND CONDITIONS
-
-APPENDIX: How to apply the Apache License to your work.
-
-   To apply the Apache License to your work, attach the following
-   boilerplate notice, with the fields enclosed by brackets "[]"
-   replaced with your own identifying information. (Don't include
-   the brackets!)  The text should be enclosed in the appropriate
-   comment syntax for the file format. We also recommend that a
-   file or class name and description of purpose be included on the
-   same "printed page" as the copyright notice for easier
-   identification within third-party archives.
-
-Copyright [yyyy] [name of copyright owner]
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-~~~~
-```
-
-Applies to: num-cmp 0.1.0
-
 ### T-3bc70e239e91
 
-Source: `LICENSE`. Applies to 4 entries.
+Source: `LICENSE`. Applies to 5 entries.
 
 ```text
 The MIT License
@@ -10485,7 +10138,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: fancy-regex 0.14.0, fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.20.2
+Applies to: fancy-regex 0.14.0, fancy-regex 0.17.0, fancy-regex 0.19.2, fancy-regex 0.20.2, fancy-regex 0.21.0
 
 ### T-3c6921f3dfec
 
@@ -10555,7 +10208,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: brotli 9.1.3
+Applies to: brotli 9.1.5
 
 ### T-3eab77734a18
 
@@ -11495,7 +11148,7 @@ Applies to: rustls-pki-types 1.16.0
 
 ### T-47dc9ff29128
 
-Source: `LICENSE-MIT`. Applies to 2 entries.
+Source: `LICENSE-MIT`. Applies to 1 entry.
 
 ```text
 Copyright 2017 Juniper Networks, Inc.
@@ -11507,7 +11160,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: ipnet 2.12.2, ipnet 2.12.3
+Applies to: ipnet 2.12.3
 
 ### T-4cada0bd02ea
 
@@ -12086,7 +11739,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: signal-hook-registry 1.4.8
+Applies to: signal-hook-registry 1.4.9
 
 ### T-5049cf464977
 
@@ -12150,7 +11803,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: ext-php-rs 0.16.5
+Applies to: ext-php-rs 0.17.2
 
 ### T-508a77d2e7b5
 
@@ -12656,7 +12309,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: hayro-ccitt 0.5.0, hayro-jbig2 0.4.0, hayro-jpeg2000 0.5.0
+Applies to: hayro-ccitt 0.6.0, hayro-jbig2 0.5.0, hayro-jpeg2000 0.6.0
 
 ### T-523a42c25d24
 
@@ -12691,7 +12344,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: getrandom 0.4.3
+Applies to: getrandom 0.4.4
 
 ### T-53c2dcd4a010
 
@@ -13346,7 +12999,7 @@ Ty Coon, President of Vice
 That's all there is to it!
 ```
 
-Applies to: r-efi 5.3.0, r-efi 6.0.0
+Applies to: r-efi 5.3.0, r-efi 7.2.0
 
 ### T-57a4d75c1d09
 
@@ -13564,7 +13217,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: ureq-proto 0.7.1
+Applies to: ureq-proto 0.7.2
 
 ### T-5b698ca13897
 
@@ -14042,7 +13695,7 @@ Source: `LICENSE_APACHE`. Applies to 1 entry.
    limitations under the License.
 ```
 
-Applies to: ext-php-rs 0.16.5
+Applies to: ext-php-rs 0.17.2
 
 ### T-5dc6bfdd8f30
 
@@ -14496,7 +14149,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-Applies to: allocator-api2 0.2.22, anyhow 1.0.105, bon 3.10.3, constant_time_eq 0.6.2, daachorse 3.0.3, dary_heap 0.3.9, dyn-clone 1.0.20, dyn-hash 1.0.0, ecow 0.2.6, erased-serde 0.4.11, finl_unicode 1.5.1, heapify 0.2.0, inventory 0.3.25, itoa 1.0.19, libc 0.2.191, litrs 1.1.0, monostate 0.1.18, oneshot 0.1.13, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, reqwest-middleware 0.5.2, ryu 1.0.23, semver 1.0.28, serde 1.0.229, serde_core 1.0.229, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, unicode-math-class 0.1.0, unscanny 0.1.0, utf8-zero 0.8.1, utf8parse 0.2.2, wasm-streams 0.5.0, whoami 2.1.3, yaml_serde 0.10.7
+Applies to: allocator-api2 0.2.22, anyhow 1.0.105, bon 3.10.3, constant_time_eq 0.6.2, daachorse 3.0.3, dary_heap 0.3.9, dyn-clone 1.0.20, dyn-hash 1.0.0, ecow 0.2.6, erased-serde 0.4.11, finl_unicode 1.5.1, heapify 0.2.0, inventory 0.3.25, itoa 1.0.19, libc 0.2.191, litrs 1.1.0, monostate 0.1.18, oneshot 0.1.13, prettyplease 0.3.0, proc-macro2 1.0.107, quote 1.0.47, ref-cast 1.0.27, reqwest-middleware 0.5.2, ryu 1.0.23, semver 1.0.28, serde 1.0.230, serde_core 1.0.230, serde_derive_internals 0.30.0, serde_json 1.0.157, serde_path_to_error 0.1.20, serde_urlencoded 0.7.1, subsetter 0.2.6, syn 2.0.119, syn 3.0.10, thin-vec 0.2.21, thiserror 1.0.69, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, unicode-math-class 0.1.0, unscanny 0.1.0, utf8-zero 0.8.1, utf8parse 0.2.2, wasm-streams 0.5.0, whoami 2.1.3, yaml_serde 0.10.7
 
 ### T-62f78cf02422
 
@@ -15187,7 +14840,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: model2vec-rs 0.5.1
+Applies to: model2vec-rs 0.6.0
 
 ### T-6919f1acec82
 
@@ -16044,7 +15697,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: anstream 1.0.0, anstyle 1.0.14, anstyle-parse 1.0.0, anstyle-query 1.1.5, anstyle-wincon 3.0.11, clap 4.6.10, clap_builder 4.6.10, clap_complete 4.6.12, clap_lex 1.1.2, colorchoice 1.0.5, env_filter 0.1.4, is_terminal_polyfill 1.70.2, once_cell_polyfill 1.70.2, serde_spanned 0.6.9, serde_spanned 1.1.3, toml 0.8.23, toml 0.9.12+spec-1.1.0, toml 1.2.3+spec-1.1.0, toml_datetime 0.6.11, toml_datetime 0.7.5+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_edit 0.22.27, toml_parser 1.1.7+spec-1.1.0, toml_write 0.1.2, toml_writer 1.2.0+spec-1.1.0
+Applies to: anstream 1.0.1, anstyle 1.0.15, anstyle-parse 1.0.1, anstyle-query 1.1.6, anstyle-wincon 3.0.12, clap 4.6.10, clap_builder 4.6.10, clap_complete 4.6.12, clap_lex 1.1.2, colorchoice 1.0.6, env_filter 0.1.4, is_terminal_polyfill 1.70.2, once_cell_polyfill 1.70.2, serde_spanned 0.6.9, serde_spanned 1.1.3, toml 0.8.23, toml 0.9.12+spec-1.1.0, toml 1.2.3+spec-1.1.0, toml_datetime 0.6.11, toml_datetime 0.7.5+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_edit 0.22.27, toml_parser 1.1.7+spec-1.1.0, toml_write 0.1.2, toml_writer 1.2.0+spec-1.1.0
 
 ### T-6f4e2de03c87
 
@@ -16072,7 +15725,7 @@ Applies to: hmac-sha256 1.1.15
 
 ### T-709e3175b421
 
-Source: `LICENSE-MIT`. Applies to 4 entries.
+Source: `LICENSE-MIT`. Applies to 3 entries.
 
 ```text
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -16102,7 +15755,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: hyper-rustls 0.27.10, rustls 0.23.46, rustls 0.23.48, rustls-native-certs 0.8.5
+Applies to: hyper-rustls 0.27.10, rustls 0.23.48, rustls-native-certs 0.8.5
 
 ### T-70c9d40f1f95
 
@@ -18318,7 +17971,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: fs2 0.4.3, gimli 0.34.0, heck 0.5.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3
+Applies to: fs2 0.4.3, gimli 0.34.0, heck 0.5.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3
 
 ### T-7ca1297d2364
 
@@ -18388,7 +18041,7 @@ Applies to: precomputed-hash 0.1.1
 
 ### T-7cfafc877ecc
 
-Source: `LICENSE-ISC`. Applies to 4 entries.
+Source: `LICENSE-ISC`. Applies to 3 entries.
 
 ```text
 ISC License (ISC)
@@ -18408,7 +18061,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ```
 
-Applies to: hyper-rustls 0.27.10, rustls 0.23.46, rustls 0.23.48, rustls-native-certs 0.8.5
+Applies to: hyper-rustls 0.27.10, rustls 0.23.48, rustls-native-certs 0.8.5
 
 ### T-7dc1552e88f4
 
@@ -18446,7 +18099,7 @@ Applies to: litrs 1.1.0
 
 ### T-7e12e5df4bae
 
-Source: `UNLICENSE`. Applies to 13 entries.
+Source: `UNLICENSE`. Applies to 12 entries.
 
 ```text
 This is free and unencumbered software released into the public domain.
@@ -18475,7 +18128,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-Applies to: aho-corasick 1.1.5, byteorder 1.5.0, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.0, jiff-core 1.1.0, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.3, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
+Applies to: aho-corasick 1.1.5, byteorder 1.5.1, byteorder-lite 0.1.0, globset 0.4.22, jiff 1.1.1, jiff-core 1.1.1, jiff-tzdb 1.0.0, jiff-tzdb-platform 1.0.0, memchr 2.8.4, same-file 1.0.6, walkdir 2.5.1, winapi-util 0.1.11
 
 ### T-7e5886959f67
 
@@ -18505,7 +18158,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: ureq 3.5.2
+Applies to: ureq 3.6.0
 
 ### T-7f304506d28a
 
@@ -18616,7 +18269,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: android_system_properties 0.1.6
+Applies to: android_system_properties 0.1.7
 
 ### T-810c1a429f4a
 
@@ -19345,7 +18998,7 @@ Applies to: utoipa 6.0.0
 
 ### T-831e0f43ad0b
 
-Source: `LICENSE-MIT`. Applies to 4 entries.
+Source: `LICENSE-MIT`. Applies to 3 entries.
 
 ```text
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -19378,7 +19031,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: md-5 0.11.0, sha1 0.11.0, sha2 0.11.2, sha2 0.11.3
+Applies to: md-5 0.11.0, sha1 0.11.0, sha2 0.11.3
 
 ### T-838118388fe5
 
@@ -19916,7 +19569,7 @@ Applies to: `leptonica`
 
 ### T-87d9feb9238c
 
-Source: `LICENSE-APACHE`. Applies to 2 entries.
+Source: `LICENSE-APACHE`. Applies to 1 entry.
 
 ```text
                                  Apache License
@@ -20122,7 +19775,7 @@ Source: `LICENSE-APACHE`. Applies to 2 entries.
    limitations under the License.
 ```
 
-Applies to: ipnet 2.12.2, ipnet 2.12.3
+Applies to: ipnet 2.12.3
 
 ### T-87e0f94be73b
 
@@ -20562,7 +20215,7 @@ Applies to: rand_core 0.10.1
 
 ### T-8bb1b50b0e5c
 
-Source: `LICENSE-APACHE`. Applies to 2 entries.
+Source: `LICENSE-APACHE`. Applies to 1 entry.
 
 ```text
                               Apache License
@@ -20768,7 +20421,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: http 1.5.0, http 1.6.0
+Applies to: http 1.6.0
 
 ### T-8bce3b45e49e
 
@@ -21419,7 +21072,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: ctutils 0.4.8
+Applies to: ctutils 0.4.9
 
 ### T-91e934255ba3
 
@@ -21971,7 +21624,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 ```
 
-Applies to: rustc-hash 2.1.3
+Applies to: rustc-hash 2.1.4
 
 ### T-979d35e1d157
 
@@ -22065,7 +21718,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: block-buffer 0.12.1, block-padding 0.4.2
+Applies to: block-buffer 0.12.2, block-padding 0.4.2
 
 ### T-982cd76c8a6b
 
@@ -22489,7 +22142,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: combine 4.6.9
+Applies to: combine 4.6.10
 
 ### T-9cfbbedc535b
 
@@ -23086,7 +22739,7 @@ Applies to: libmimalloc-sys 0.1.49, mimalloc 0.1.52
 
 ### T-a2010f343487
 
-Source: `LICENSE_CC0`. Applies to 7 entries.
+Source: `LICENSE_CC0`. Applies to 6 entries.
 
 ```text
 Creative Commons Legal Code
@@ -23212,7 +22865,7 @@ express Statement of Purpose.
     this CC0 or use of the Work.
 ```
 
-Applies to: blake3 1.8.8, blake3 1.8.9, constant_time_eq 0.6.2, dunce 1.0.5, more-asserts 0.3.1, roman-numerals-rs 3.1.0, tiny-keccak 2.0.2
+Applies to: blake3 1.8.9, constant_time_eq 0.6.2, dunce 1.0.5, more-asserts 0.3.1, roman-numerals-rs 3.1.0, tiny-keccak 2.0.2
 
 ### T-a2b15e1e9004
 
@@ -23266,7 +22919,7 @@ Applies to: matchers 0.2.0
 
 ### T-a5695f57ea0c
 
-Source: `LICENSE_A2LLVM`. Applies to 2 entries.
+Source: `LICENSE_A2LLVM`. Applies to 1 entry.
 
 ```text
                                  Apache License
@@ -23489,7 +23142,7 @@ the License, but only in their entirety and only with respect to the Combined
 Software.
 ```
 
-Applies to: blake3 1.8.8, blake3 1.8.9
+Applies to: blake3 1.8.9
 
 ### T-a56b293d9135
 
@@ -23557,7 +23210,7 @@ Applies to: bytecount 0.6.9
 
 ### T-a60eea817514
 
-Source: `LICENSE-APACHE`. Applies to 177 entries.
+Source: `LICENSE-APACHE`. Applies to 175 entries.
 
 ```text
                               Apache License
@@ -23763,7 +23416,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: addr2line 0.27.1, ahash 0.8.15, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.54, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.1, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.12.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.49, compression-core 0.4.34, const-random 0.1.20, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.16, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.0, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, jobserver 0.1.35, jpeg-decoder 0.3.2, js-sys 0.3.107, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.16.1, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.17.16, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.20.0, roxmltree 0.21.2, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.46, rustls 0.23.48, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.8, simd_cesu8 1.2.0, similar 3.2.1, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.6, smol_str 0.3.7, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.13.3, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.29.3, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
+Applies to: addr2line 0.27.1, ahash 0.8.16, arc-swap 1.9.5, arrayvec 0.7.9, async-compression 0.4.54, atomic 0.5.3, atomic-waker 1.1.2, autocfg 1.5.1, backtrace 0.3.77, base64 0.13.1, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bstr 1.14.0, bumpalo 3.20.4, bytes-utils 0.1.4, bzip2 0.6.1, camino 1.2.6, cc 1.13.0, cexpr 0.6.0, cfg-if 1.0.5, cmake 0.1.58, compression-codecs 0.4.49, compression-core 0.4.34, const-random 0.1.20, core-foundation 0.10.1, core-foundation 0.9.4, core-foundation-sys 0.8.7, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, data-url 0.3.2, either 1.19.0, equivalent 1.0.3, errno 0.3.15, fastrand 2.5.0, filetime 0.2.30, find-msvc-tools 0.1.17, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs2 0.4.3, geo-types 0.7.21, getopts 0.2.24, gimli 0.34.0, glob 0.3.4, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0.16.1, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, hyper-tls 0.6.0, idna 1.1.0, idna_adapter 1.2.2, indexmap 2.14.2, itertools 0.13.0, itertools 0.14.0, itertools 0.15.0, jobserver 0.1.35, jpeg-decoder 0.3.2, js-sys 0.3.107, lazy_static 1.5.1, libz-sys 1.1.33, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, maplit 1.0.2, markup5ever 0.40.0, matrixmultiply 0.3.11, mime 0.3.18, minijinja 3.1.0, ndarray 0.16.1, ndarray 0.17.2, num 0.4.3, num-bigint 0.4.8, num-complex 0.4.6, num-integer 0.1.47, num-iter 0.1.46, num-rational 0.4.2, num-traits 0.2.19, num_cpus 1.17.0, object 0.40.0, once_cell 1.21.4, openssl-probe 0.2.2, parking_lot 0.12.5, parking_lot 0.13.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkg-config 0.3.34, png 0.17.16, png 0.18.1, primal-check 0.3.4, prost 0.14.6, psl-types 2.0.11, publicsuffix 2.3.0, rake 0.3.6, rawpointer 0.2.1, rayon 1.12.0, rayon-cond 0.4.0, rayon-core 1.13.0, regex 1.13.2, regex-automata 0.4.19, regex-lite 0.1.9, regex-syntax 0.8.12, roxmltree 0.21.2, rustc-demangle 0.1.28, rustc_version 0.4.1, rustix 1.1.6, rustls 0.23.48, rustls-native-certs 0.8.5, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_plain 1.0.2, serde_with 3.25.0, shellexpand 3.1.2, signal-hook-registry 1.4.9, simd_cesu8 1.2.1, similar 3.2.1, simplecss 0.2.2, skeptic 0.14.2, smallvec 1.16.6, smol_str 0.3.7, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, string_cache_codegen 0.11.2, svgtypes 0.16.2, swift-bridge 0.1.59, symlink 0.1.0, syn 1.0.109, system-configuration 0.7.0, system-configuration-sys 0.6.0, tar 0.4.46, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, threadpool 1.8.1, tract-core 0.23.11, tract-data 0.23.11, tract-hir 0.23.11, tract-linalg 0.23.11, tract-nnef 0.23.11, tract-onnx 0.23.11, tract-onnx-opl 0.23.11, unicase 2.10.0, unicode-bidi 0.3.18, unicode-normalization 0.1.26, unicode-normalization-alignments 0.1.12, unicode-properties 0.1.5, unicode-segmentation 1.14.0, unicode-width 0.2.3, url 2.5.9, utf16string 0.2.0, uuid 1.29.3, version_check 0.9.5, wasi 0.11.1+wasi-snapshot-preview1, wasi 0.14.7+wasi-0.2.4, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen 0.2.130, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-shared 0.2.130, web-sys 0.3.107, web_atoms 0.3.0, wit-bindgen 0.57.1, xattr 1.7.0
 
 ### T-a65f5d0a945d
 
@@ -23825,7 +23478,7 @@ Applies to: org 0.3.1
 
 ### T-a6cba85bc92e
 
-Source: `LICENSE-APACHE`. Applies to 5 entries.
+Source: `LICENSE-APACHE`. Applies to 9 entries.
 
 ```text
                                  Apache License
@@ -24006,7 +23659,7 @@ Source: `LICENSE-APACHE`. Applies to 5 entries.
    END OF TERMS AND CONDITIONS
 ```
 
-Applies to: fearless_simd 1.3.0, half 2.7.1, os_str_bytes 6.6.1, resvg 0.50.0, usvg 0.50.0
+Applies to: fearless_simd 1.3.0, filtra 0.1.1, filtra_core 0.1.1, filtra_kernels 0.1.1, filtra_types 0.1.1, half 2.7.1, os_str_bytes 6.6.1, resvg 0.51.0, usvg 0.51.0
 
 ### T-a70ef3ea0329
 
@@ -24342,7 +23995,7 @@ Applies to: ctor 1.0.14, link-section 0.19.4
 
 ### T-a9040321c371
 
-Source: `LICENSE-APACHE`. Applies to 36 entries.
+Source: `LICENSE-APACHE`. Applies to 35 entries.
 
 ```text
                               Apache License
@@ -24548,23 +24201,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: aes 0.9.4, aes-gcm 0.11.1, base64ct 1.8.3, block-buffer 0.10.4, block-buffer 0.12.1, block-padding 0.4.2, cbc 0.2.1, chacha20 0.10.2, cipher 0.5.2, const-oid 0.10.3, cpubits 0.1.1, cpufeatures 0.3.1, crypto-common 0.1.7, crypto-common 0.2.2, ctr 0.10.1, der 0.8.3, digest 0.10.7, digest 0.11.3, ecb 0.2.1, ghash 0.6.0, hmac 0.13.0, hybrid-array 0.4.15, inout 0.2.6, kdf 0.1.0, md-5 0.10.6, md-5 0.11.0, pbkdf2 0.13.0, pem-rfc7468 1.0.0, polyval 0.7.3, salsa20 0.11.0, scrypt 0.12.0, sha1 0.11.0, sha2 0.11.2, sha2 0.11.3, signature 3.0.0, universal-hash 0.6.1
-
-### T-aa72991ac35b
-
-Source: `LICENSE.md`. Applies to 1 entry.
-
-```text
-Copyright (c) 2015 steffengy
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-Applies to: schannel 0.1.30
+Applies to: aes 0.9.4, aes-gcm 0.11.1, base64ct 1.8.3, block-buffer 0.10.4, block-buffer 0.12.2, block-padding 0.4.2, cbc 0.2.1, chacha20 0.10.2, cipher 0.5.2, const-oid 0.10.3, cpubits 0.1.1, cpufeatures 0.3.1, crypto-common 0.1.7, crypto-common 0.2.2, ctr 0.10.1, der 0.8.3, digest 0.10.7, digest 0.11.3, ecb 0.2.1, ghash 0.6.0, hmac 0.13.0, hybrid-array 0.4.15, inout 0.2.6, kdf 0.1.0, md-5 0.10.6, md-5 0.11.0, pbkdf2 0.13.0, pem-rfc7468 1.0.0, polyval 0.7.3, salsa20 0.11.0, scrypt 0.12.0, sha1 0.11.0, sha2 0.11.3, signature 3.0.0, universal-hash 0.6.1
 
 ### T-aaff376532ea
 
@@ -24774,7 +24411,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-Applies to: getrandom 0.2.17, getrandom 0.3.4, getrandom 0.4.3
+Applies to: getrandom 0.2.17, getrandom 0.3.4, getrandom 0.4.4
 
 ### T-ab499c75a0f0
 
@@ -25376,7 +25013,7 @@ Applies to: fd-lock 4.0.4
 
 ### T-b05785f9f18e
 
-Source: `MIT.txt`. Applies to 53 entries.
+Source: `MIT.txt`. Applies to 54 entries.
 
 ```text
 MIT License
@@ -25399,7 +25036,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 1.13.7, crawlberg-robots 1.13.7, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.1, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 3.24.0, include_dir 0.7.4, jni 0.22.4, jsonschema-regex 0.64.1, jsonschema-value 0.64.1, liter-llm 2.8.1, lofty 0.25.5, mail-parser 1.0.4, napi 3.16.3, napi-build 2.7.0, napi-derive-backend 8.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 6.0.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.10.5, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.11, tree-sitter-language-pack 1.29.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, zune-inflate 0.2.54
+Applies to: base64-simd 0.8.0, candle-nn 0.11.1, candle-transformers 0.11.1, crawlberg 2.0.0, crawlberg-robots 2.0.0, dart-sys 4.1.5, encodify 1.0.3, ext-php-rs-build 0.2.2, ext-php-rs-introspection 0.2.1, flutter_rust_bridge 2.13.0, gloo-timers 0.4.1, html-to-markdown-rs 4.0.1, include_dir 0.7.4, jni 0.22.4, jsonschema-graph 0.65.0, jsonschema-regex 0.65.0, jsonschema-value 0.65.0, liter-llm 3.0.0, lofty 0.26.0, mail-parser 1.0.4, napi 3.17.0, napi-build 2.7.0, napi-derive-backend 9.0.0, napi-sys 3.4.1, nom-language 0.1.0, objc2 0.6.5, objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-encode 4.1.0, objc2-foundation 0.3.2, objc2-io-kit 0.3.2, objc2-open-directory 0.3.2, objc2-system-configuration 0.3.2, ogg_pager 0.8.0, outlook-pst 1.2.0, pulp-wasm-simd-flag 0.1.1, qcms 0.3.0, r-efi 5.3.0, r-efi 7.2.0, rustler 0.39.0, rustls-platform-verifier-android 0.2.0, sceptre 0.10.5, swift-bridge-build 0.1.59, swift-bridge-ir 0.1.59, tokio_with_wasm 0.8.8, tract-extra 0.23.11, tree-sitter-language-pack 2.1.0, uuid-simd 0.8.0, vsimd 0.8.0, wasite 1.0.2, whatlang 0.18.0, winapi-i686-pc-windows-gnu 0.4.0, winapi-x86_64-pc-windows-gnu 0.4.0, zune-inflate 0.2.54
 
 ### T-b1181a40b2a7
 
@@ -27520,7 +27157,7 @@ Applies to: objc2-core-foundation 0.3.2, objc2-core-services 0.3.2, objc2-io-kit
 
 ### T-c0c56f26d9c0
 
-Source: `LICENSE`. Applies to 6 entries.
+Source: `LICENSE`. Applies to 5 entries.
 
 ```text
 Copyright (c) 2016 Dropbox, Inc.
@@ -27537,7 +27174,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-Applies to: alloc-no-stdlib 2.0.4, alloc-no-stdlib 3.0.0, brotli 9.1.3, brotli-decompressor 5.0.3, brotli-decompressor 6.4.0, brotli-decompressor 6.4.1
+Applies to: alloc-no-stdlib 2.0.4, alloc-no-stdlib 3.0.0, brotli 9.1.5, brotli-decompressor 5.0.3, brotli-decompressor 6.4.2
 
 ### T-c10c1f273375
 
@@ -28099,7 +27736,7 @@ Applies to: tree-sitter 0.27.2, tree-sitter-language 0.1.9
 
 ### T-c6596eb7be85
 
-Source: `LICENSE-APACHE`. Applies to 35 entries.
+Source: `LICENSE-APACHE`. Applies to 33 entries.
 
 ```text
                                  Apache License
@@ -28305,7 +27942,7 @@ Source: `LICENSE-APACHE`. Applies to 35 entries.
    limitations under the License.
 ```
 
-Applies to: anstream 1.0.0, anstyle 1.0.14, anstyle-parse 1.0.0, anstyle-query 1.1.5, anstyle-wincon 3.0.11, colorchoice 1.0.5, crc32fast 1.5.6, derive_builder 0.20.2, derive_builder_core 0.20.2, env_filter 0.1.4, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, foreign-types 0.3.2, foreign-types-shared 0.1.1, gearhash 0.1.4, hex 0.4.3, humantime 2.4.0, is_terminal_polyfill 1.70.2, jni-sys 0.4.1, native-tls 0.2.18, once_cell_polyfill 1.70.2, openssl 0.10.82, quick-error 2.0.1, rustfft 6.4.1, serde_spanned 0.6.9, streaming-iterator 0.1.9, strength_reduce 0.2.4, stringprep 0.1.5, toml 0.8.23, toml 0.9.12+spec-1.1.0, toml_datetime 0.6.11, toml_datetime 0.7.5+spec-1.1.0, toml_edit 0.22.27, toml_write 0.1.2, unicode_categories 0.1.1
+Applies to: anstyle 1.0.15, anstyle-parse 1.0.1, anstyle-query 1.1.6, anstyle-wincon 3.0.12, colorchoice 1.0.6, crc32fast 1.5.6, derive_builder 0.20.2, derive_builder_core 0.20.2, env_filter 0.1.4, fallible-iterator 0.3.0, fallible-streaming-iterator 0.1.9, foreign-types 0.3.2, foreign-types-shared 0.1.1, gearhash 0.1.4, hex 0.4.3, is_terminal_polyfill 1.70.2, jni-sys 0.4.1, native-tls 0.2.18, once_cell_polyfill 1.70.2, openssl 0.10.82, quick-error 2.0.1, rustfft 6.4.1, serde_spanned 0.6.9, streaming-iterator 0.1.9, strength_reduce 0.2.4, stringprep 0.1.5, toml 0.8.23, toml 0.9.12+spec-1.1.0, toml_datetime 0.6.11, toml_datetime 0.7.5+spec-1.1.0, toml_edit 0.22.27, toml_write 0.1.2, unicode_categories 0.1.1
 
 ### T-c6cf22786bec
 
@@ -28339,7 +27976,7 @@ Applies to: reqwest-middleware 0.5.2
 
 ### T-c71d239df917
 
-Source: `LICENSE`. Applies to 17 entries.
+Source: `LICENSE`. Applies to 16 entries.
 
 ```text
                                  Apache License
@@ -28545,7 +28182,7 @@ Source: `LICENSE`. Applies to 17 entries.
    limitations under the License.
 ```
 
-Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10.0, email_address 0.2.10, esaxx-rs 0.1.10, redb 3.1.3, rustls-platform-verifier 0.7.1, safetensors 0.5.3, safetensors 0.8.0, spm_precompiled 0.1.4, tokenizers 0.21.4, tokenizers 0.23.2, ureq 3.5.2, zune-core 0.5.3, zune-core 0.5.4, zune-jpeg 0.5.15
+Applies to: alemat 0.8.0, allo-isolate 0.1.27, candle-core 0.11.1, crc-fast 1.10.0, email_address 0.2.10, esaxx-rs 0.1.10, redb 3.1.3, rustls-platform-verifier 0.7.1, safetensors 0.5.3, safetensors 0.8.0, spm_precompiled 0.1.4, tokenizers 0.21.4, tokenizers 0.23.2, ureq 3.6.0, zune-core 0.5.4, zune-jpeg 0.5.15
 
 ### T-c76f740d1521
 
@@ -28961,7 +28598,7 @@ Applies to: vecmath 1.0.0
 
 ### T-c77a4cf9da72
 
-Source: `LICENSE-MIT`. Applies to 5 entries.
+Source: `LICENSE-MIT`. Applies to 4 entries.
 
 ```text
 MIT License
@@ -28991,7 +28628,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: fdeflate 0.3.7, image 0.24.9, image 0.25.10, image-webp 0.2.4, image-webp 0.2.5
+Applies to: fdeflate 0.3.7, image 0.24.9, image 0.25.10, image-webp 0.2.5
 
 ### T-c816a0749cdc
 
@@ -30520,7 +30157,7 @@ Source: `LICENSE`. Applies to 30 entries.
    limitations under the License.
 ```
 
-Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.8, encoding_rs 0.8.44, heifer 0.11.0, heifer-av1-dec 0.11.0, heifer-hevc-dec 0.11.0, heifer-hevc-enc 0.11.0, heifer-isobmff 0.11.0, kurbo 0.13.1, more-asserts 0.3.1, multiversion 0.8.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.4, sse-stream 0.2.6, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, ureq-proto 0.7.1, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
+Applies to: `tesseract`, approx 0.5.1, chardetng 1.0.0, clang-sys 1.9.1, cmov 0.5.4, codepage 0.1.3, ctutils 0.4.9, encoding_rs 0.8.44, heifer 1.3.0, heifer-av1-dec 1.3.0, heifer-hevc-dec 1.3.0, heifer-hevc-enc 1.3.0, heifer-isobmff 1.3.0, kurbo 0.13.1, more-asserts 0.3.1, multiversion 0.8.1, nohash-hasher 0.2.0, ort 2.0.0-rc.15, ort-sys 2.0.0-rc.15, polycool 0.4.0, secrecy 0.10.3, siphasher 1.0.4, sse-stream 0.2.6, static_assertions 1.1.0, target-features 0.1.6, tinyvec 1.13.3, ureq-proto 0.7.2, utf8_iter 1.1.0, utf_types 1.0.0, zeroize 1.9.2
 
 ### T-cfdb7491dfa8
 
@@ -30593,7 +30230,7 @@ Applies to: subtle 2.6.1
 
 ### T-d201d14804d3
 
-Source: `LICENSE-ZLIB`. Applies to 3 entries.
+Source: `LICENSE-ZLIB`. Applies to 2 entries.
 
 ```text
 zlib License
@@ -30617,7 +30254,7 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-Applies to: zune-core 0.5.3, zune-core 0.5.4, zune-jpeg 0.5.15
+Applies to: zune-core 0.5.4, zune-jpeg 0.5.15
 
 ### T-d2e7ec5355c9
 
@@ -30655,7 +30292,7 @@ Applies to: crypto-common 0.2.2
 
 ### T-d30047bca3b5
 
-Source: `LICENSE-MIT`. Applies to 3 entries.
+Source: `LICENSE-MIT`. Applies to 2 entries.
 
 ```text
 MIT License
@@ -30681,7 +30318,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: zune-core 0.5.3, zune-core 0.5.4, zune-jpeg 0.5.15
+Applies to: zune-core 0.5.4, zune-jpeg 0.5.15
 
 ### T-d3174ad63e72
 
@@ -30894,7 +30531,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: unhwp 0.24.2
+Applies to: unhwp 0.25.0
 
 ### T-d4fffe07c625
 
@@ -31831,7 +31468,7 @@ Applies to: minimal-lexical 0.2.1
 
 ### T-dc91f8200e4b
 
-Source: `LICENSE-MIT`. Applies to 2 entries.
+Source: `LICENSE-MIT`. Applies to 1 entry.
 
 ```text
 Copyright (c) 2017 http-rs authors
@@ -31861,7 +31498,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: http 1.5.0, http 1.6.0
+Applies to: http 1.6.0
 
 ### T-dcdc8acd95dc
 
@@ -32941,7 +32578,7 @@ Applies to: font-types 0.12.7, read-fonts 0.47.0, skrifa 0.50.0
 
 ### T-ebaac853b53f
 
-Source: `LICENSE`. Applies to 2 entries.
+Source: `LICENSE`. Applies to 3 entries.
 
 ```text
 MIT License
@@ -32967,7 +32604,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: cfb 0.14.0, cfb 0.16.0
+Applies to: cfb 0.14.0, cfb 0.16.0, cfb 0.17.0
 
 ### T-ec353d4fecf7
 
@@ -33440,7 +33077,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: psl 2.1.266, psl 2.1.269, publicsuffix 2.3.0
+Applies to: psl 2.1.275, psl 2.1.276, publicsuffix 2.3.0
 
 ### T-f0cf9b1c62bb
 
@@ -33472,7 +33109,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-Applies to: calamine 0.39.0, quick-xml 0.41.0, quick-xml 0.42.0
+Applies to: calamine 0.40.0, quick-xml 0.41.0, quick-xml 0.42.0
 
 ### T-f155f18a8148
 
@@ -33740,7 +33377,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: fontconfig-parser 0.5.8
+Applies to: fontconfig-parser 0.5.9
 
 ### T-f428305bbf2e
 
@@ -33868,7 +33505,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-Applies to: resvg 0.50.0, usvg 0.50.0
+Applies to: resvg 0.51.0, usvg 0.51.0
 
 ### T-f68878c9ca61
 
@@ -33914,41 +33551,6 @@ Please refer to the LICENSE-APACHE file for more details on the Apache License 2
 ```
 
 Applies to: moka 0.12.16
-
-### T-f6deca8261a8
-
-Source: `LICENSE-MIT`. Applies to 1 entry.
-
-```text
-Copyright (c) 2016 The humantime Developers
-
-Includes parts of http date with the following copyright:
-Copyright (c) 2016 Pyfisch
-
-Includes portions of musl libc with the following copyright:
-Copyright © 2005-2013 Rich Felker
-
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-Applies to: humantime 2.4.0
 
 ### T-f71452d91682
 
@@ -34203,37 +33805,6 @@ SOFTWARE.
 ```
 
 Applies to: rust_decimal 1.43.0
-
-### T-f84c075c5cc0
-
-Source: `COPYING`. Applies to 1 entry.
-
-```text
-Copyright (c) 2017-2020
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
-ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-Applies to: git-version 0.3.9
 
 ### T-f98e09091d5a
 
@@ -34843,7 +34414,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: heifer 0.11.0, heifer-av1-dec 0.11.0, heifer-hevc-dec 0.11.0, heifer-hevc-enc 0.11.0, heifer-isobmff 0.11.0
+Applies to: heifer 1.3.0, heifer-av1-dec 1.3.0, heifer-hevc-dec 1.3.0, heifer-hevc-enc 1.3.0, heifer-isobmff 1.3.0
 
 ### T-ff3f1cd12af8
 
@@ -34949,7 +34520,7 @@ Applies to: const-random 0.1.20, hashbrown 0.14.5, hashbrown 0.15.5, hashbrown 0
 
 ### T-fffe218c1e34
 
-Source: `LICENSE-MIT`. Applies to 2 entries.
+Source: `LICENSE-MIT`. Applies to 1 entry.
 
 ```text
 The MIT License (MIT)
@@ -34975,5 +34546,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: roxmltree 0.20.0, roxmltree 0.21.2
+Applies to: roxmltree 0.21.2
 

@@ -7,21 +7,6 @@
 
 use super::*;
 
-/// The share of a word space that a `Tm` gap must reach, past the run's own placement gap, to part
-/// two words. Measured on synthetic seams: a word a producer sets in pieces leaves a seam of up to
-/// 0.79 of Helvetica's space (0.22 em), and the words of a line placed one by one leave 0.98 to 1.03
-/// of it. 0.85 sits between them and clears the rounding of a placed coordinate. ~keep
-const TM_WORD_GAP_OF_SPACE: f32 = 0.85;
-
-/// The least word space of any face, in 1000ths of em: Helvetica's advance of the space glyph. A seam
-/// inside a word scales with the em and not with the space a face declares, which an embedded face
-/// can declare far narrower. ~keep
-const TM_WORD_SPACE_FLOOR: f32 = 278.0;
-
-/// A run of one letter is not ended by a gap under this many word spaces. A word placed glyph by
-/// glyph shows its first letter alone, and a lone letter has no placement gap to take off yet. ~keep
-const TM_LONE_LETTER_GAP_OF_SPACE: f32 = 1.5;
-
 impl<'doc> TextExtractor<'doc> {
     /// Advance text position for a string (used in TJ array processing).
     /// Advance the text matrix position by the width of a text string.
@@ -283,14 +268,14 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
-                    let letters = font.char_to_unicode(code);
-                    if shows_ink(letters.as_deref()) {
+                    let (ink, letter_count) =
+                        font.with_char_to_unicode(code, |letters| (shows_ink(letters), count_letters(letters)));
+                    if ink {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
                     }
                     w_sum += w;
                     // One width for each output letter, as in the string-array path. ~keep
-                    let letter_count = letters.as_deref().map_or(1, |s| s.chars().count().max(1));
                     buffer.ligature_tail = letter_count > 1;
                     buffer.push_letter_widths(letter_count, w);
                 }
@@ -534,20 +519,21 @@ impl<'doc> TextExtractor<'doc> {
                     if nbytes == 1 && code == 32 {
                         w += ws_hs;
                     }
-                    let letters = font.char_to_unicode(code);
-                    if letters.as_deref() == Some(" ") && buffer.absorb_roomless_space(w) {
+                    let (is_space, ink, letter_count) = font.with_char_to_unicode(code, |letters| {
+                        (letters == Some(" "), shows_ink(letters), count_letters(letters))
+                    });
+                    if is_space && buffer.absorb_roomless_space(w) {
                         buffer.append(&text[kept_from..offset])?;
                         kept_from = offset + nbytes;
                         offset = kept_from;
                         w_sum += w;
                         continue;
                     }
-                    if shows_ink(letters.as_deref()) {
+                    if ink {
                         let pen = buffer.accumulated_width + w_sum;
                         buffer.note_ink(pen, glyph_w);
                     }
                     buffer.pullback = 0.0;
-                    let letter_count = letters.as_deref().map_or(1, |s| s.chars().count().max(1));
                     buffer.ligature_tail = letter_count > 1;
                     offset += nbytes;
                     w_sum += w;
@@ -900,45 +886,6 @@ impl<'doc> TextExtractor<'doc> {
         let end = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
         let gap = (Self::text_space_advance(start, 0, e) - end) * buffer.user_h_scale;
         gap >= super::span_merging::OCR_LAYER_MIN_WORD_GAP_EM * buffer.effective_font_size
-    }
-
-    /// Whether a `Tm` that continues a proportional run puts the next string a word space past the
-    /// run's last glyph, in the unit of the run's width. The word space is the face's declared space,
-    /// never under `TM_WORD_SPACE_FLOOR`. The run ends when the gap, less the run's own placement
-    /// gap, reaches `TM_WORD_GAP_OF_SPACE` of it, and the span merge then decides the word break, as
-    /// for strings a `Td` apart. The placement gap is the mean of the run's `Tm` jumps when every
-    /// letter boundary of the run was a jump (a word placed glyph by glyph), else 0. A seam under the
-    /// bound stays in the run (a word set in pieces). A run of one letter ends only at a gap of
-    /// `TM_LONE_LETTER_GAP_OF_SPACE` word spaces. These runs keep the old path: fixed-pitch, vertical,
-    /// rotated or skewed, flipped (`a <= 0`), already ending in white space, and with no cached
-    /// font. ~keep
-    pub(super) fn tm_parts_words(buffer: &TjBuffer, e: f32, font_size: f32) -> bool {
-        let start = buffer.start_matrix;
-        if buffer.wmode != 0
-            || buffer.is_monospace
-            || start.b != 0.0
-            || start.a <= 0.0
-            || buffer.unicode.ends_with(char::is_whitespace)
-        {
-            return false;
-        }
-        let Some(font) = buffer.cached_font.as_ref() else {
-            return false;
-        };
-        let gap = Self::text_space_advance(start, 0, e) - buffer.accumulated_width;
-        let declared = font.get_space_glyph_width().max(TM_WORD_SPACE_FLOOR);
-        let space = declared * font.font_matrix_a * font_size * buffer.horizontal_scaling / 100.0;
-        let letters = buffer.char_widths.len();
-        if letters < 2 && gap < TM_LONE_LETTER_GAP_OF_SPACE * space {
-            return false;
-        }
-        let jumps = buffer.tm_jumps as usize;
-        let placement = if jumps > 0 && jumps + 1 == letters {
-            buffer.tm_gap_sum / jumps as f32
-        } else {
-            0.0
-        };
-        gap - placement >= TM_WORD_GAP_OF_SPACE * space
     }
 
     /// Restate the run in the unit of the new horizontal scale `a`, so that the glyphs it holds keep
@@ -1346,15 +1293,19 @@ impl<'doc> TextExtractor<'doc> {
     }
 }
 
-/// How many letters a Type0 code yields, at least one. ~keep
 /// Whether a glyph whose code the font maps to `letters` puts ink on the page: it maps to a letter
 /// that is not whitespace, or to nothing, which the decoder shows as a replacement character. ~keep
 fn shows_ink(letters: Option<&str>) -> bool {
     letters.is_none_or(|letters| letters.chars().any(|c| !c.is_whitespace()))
 }
 
+fn count_letters(letters: Option<&str>) -> usize {
+    letters.map_or(1, |s| s.chars().count().max(1))
+}
+
+/// How many letters a Type0 code yields, at least one. ~keep
 fn letter_count_of(font: &FontInfo, code: u32) -> usize {
-    font.char_to_unicode(code).map_or(1, |s| s.chars().count().max(1))
+    font.with_char_to_unicode(code, count_letters)
 }
 
 /// The codes a shown string holds, segmented as `decode_text_to_unicode` segments them, so the

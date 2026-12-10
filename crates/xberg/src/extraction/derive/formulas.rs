@@ -67,17 +67,19 @@ pub(super) fn derive_formulas(doc: &mut InternalDocument) -> Vec<crate::types::F
     formulas
 }
 
-/// Remove one pair of TeX math delimiters (`$$..$$`, `\[..\]`, or `$..$`)
-/// from formula text.
+/// Remove one pair of TeX math delimiters (`$$..$$`, `\[..\]`, `\(..\)`, or
+/// `$..$`) from formula text.
 ///
 /// `Formula.latex` holds bare LaTeX; extractors that store delimited math in
 /// the element text stay renderable while the projection stays delimiter-free.
 /// Text that holds more than one delimited formula (`$x$ and $y$`) is left
 /// untouched: stripping the outer pair would splice unrelated math together.
+/// An empty pair (`$$$$`) strips to nothing; a lone `$$` is left as it is.
 pub(crate) fn strip_math_delimiters(text: &str) -> &str {
     let t = text.trim();
-    for (open, close) in [("$$", "$$"), ("\\[", "\\]"), ("$", "$")] {
-        if t.len() > open.len() + close.len()
+    for (open, close) in [("$$", "$$"), ("\\[", "\\]"), ("\\(", "\\)"), ("$", "$")] {
+        if t.len() >= open.len() + close.len()
+            && t != "$$"
             && let Some(inner) = t.strip_prefix(open).and_then(|s| s.strip_suffix(close))
             && !contains_unescaped(inner, open)
             && !contains_unescaped(inner, close)

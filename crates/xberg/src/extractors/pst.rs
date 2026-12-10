@@ -177,7 +177,14 @@ impl InternalDocumentExtractor for PstExtractor {
         )
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-        let (messages, processing_warnings) = crate::extraction::pst::extract_pst_from_path(path)?;
+        let owned_path = path.to_path_buf();
+        let span = tracing::Span::current();
+        let (messages, processing_warnings) = tokio::task::spawn_blocking(move || {
+            let _guard = span.entered();
+            crate::extraction::pst::extract_pst_from_path(&owned_path)
+        })
+        .await
+        .map_err(|error| crate::XbergError::parsing(format!("PST extraction task failed: {error}")))??;
 
         let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
 

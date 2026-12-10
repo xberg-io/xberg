@@ -195,23 +195,32 @@ fn overlap_ratio_is_intersection_over_smaller_area() {
 }
 
 /// A recognized formula gets back, as a `\tag`, the equation number the text it replaces ends
-/// with, and never a second one.
+/// with, unless it already carries that number. A different number of its own does not count.
 #[test]
 fn a_dropped_equation_number_comes_back_once() {
     let keep = |latex: &str, replaced: &str| super::keep_equation_number(latex.to_string(), replaced);
     assert_eq!(keep(r"\phi(x),", "\u{3c6}(x), (10)"), r"\phi(x), \tag{10}");
     assert_eq!(keep("a=b", "a = b (4.12)"), r"a=b \tag{4.12}");
     assert_eq!(keep("a=b", "a = b (2a)"), r"a=b \tag{2a}");
+    assert_eq!(keep("a=b", "a = b (3)."), r"a=b \tag{3}");
+    assert_eq!(keep("a=b,", "a = b, (3);"), r"a=b, \tag{3}");
+    assert_eq!(keep(r"=f\left(1\right)", "= f(1) (3)"), r"=f\left(1\right) \tag{3}");
+    assert_eq!(keep(r"a=b\quad(4)", "a = b (3)"), r"a=b\quad(4) \tag{3}");
+    assert_eq!(keep(r"a=b\qquad(3\mathrm{a})", "a = b (3a)"), r"a=b\qquad(3\mathrm{a})");
     for numbered in [
         r"a=b \tag{3}",
         r"a=b \eqno(3)",
         r"a=b\quad(3)",
+        r"a=b ( 3 )",
         r"a=b,\quad(3)\quad.",
-        r"a=b\qquad(3\mathrm{a})",
         r"a=b\mathrm{~(3)}",
+        r"a=b\text{(3)}",
         r"a=b_{(3)}",
-        r"a=b\quad(4)\quad",
         r"a=b\quad\left(3\right)",
+        r"a=b\qquad\bigl(3\bigr)",
+        r"a=b\quad\big(3\big)",
+        r"a=b\quad(\mathbf{3})",
+        r"a=b\quad(\boldsymbol{3})",
     ] {
         assert_eq!(keep(numbered, "a = b (3)"), numbered);
     }
@@ -267,6 +276,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
     };
     let context = super::FormulaContext {
         layout: &layout,
+        model: layout.formula_model,
         vlm: None,
         content: &[],
     };
@@ -294,4 +304,73 @@ fn a_tagged_formula_keeps_its_tag_in_display_math() {
         .push(InternalElement::text(ElementKind::Formula, r"a=b \tag{7}", 0));
     let markdown = crate::rendering::render_markdown(&doc);
     assert!(markdown.contains("$$\na=b \\tag{7}\n$$"), "{markdown}");
+}
+
+fn failing_recognizer(
+    _crop: &image::RgbImage,
+    _accel: Option<&crate::core::config::AccelerationConfig>,
+) -> Option<Result<Option<String>, String>> {
+    Some(Err("session build failed".to_string()))
+}
+
+struct StubAcceleratedRecognizer;
+
+impl Drop for StubAcceleratedRecognizer {
+    fn drop(&mut self) {
+        *crate::formula_recognition::STUB_ACCELERATED_RECOGNIZER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+}
+
+/// A failed region keeps its text and the result says so, naming an explicit provider.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provider() {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let _stub = StubAcceleratedRecognizer;
+    *crate::formula_recognition::STUB_ACCELERATED_RECOGNIZER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failing_recognizer);
+    let bbox = pt_box(100.0, 652.0, 300.0, 692.0);
+    let mut doc = InternalDocument::default();
+    let mut element = InternalElement::text(ElementKind::Formula, "a = b", 0).with_page(1);
+    element.bbox = Some(bbox);
+    doc.elements.push(element);
+    let mut formulas = vec![crate::types::Formula {
+        latex: "a = b".to_string(),
+        bbox: Some(bbox),
+        page: Some(1),
+    }];
+    let layout = crate::core::config::LayoutDetectionConfig {
+        formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+        acceleration: Some(crate::core::config::AccelerationConfig {
+            provider: crate::core::config::ExecutionProviderType::CoreMl,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let context = super::FormulaContext {
+        layout: &layout,
+        model: layout.formula_model,
+        vlm: None,
+        content: &[],
+    };
+    let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
+    super::recognize_pdf_formula_regions(
+        Some(&mut doc),
+        &mut formulas,
+        &[image::RgbImage::new(612, 792)],
+        &[detection],
+        &context,
+    )
+    .await;
+
+    assert_eq!(doc.elements[0].text, "a = b");
+    assert_eq!(doc.processing_warnings.len(), 1, "{:?}", doc.processing_warnings);
+    let warning = &doc.processing_warnings[0];
+    assert_eq!(warning.source, "formula_recognition");
+    assert!(warning.message.contains("page 1"), "{}", warning.message);
+    assert!(warning.message.contains("coreml"), "{}", warning.message);
 }

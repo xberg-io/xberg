@@ -632,7 +632,7 @@ fn map_native_text_error(error: crate::pdf::error::PdfError) -> crate::XbergErro
 #[cfg(feature = "layout-detection")]
 pub(super) struct NativeLayoutInput<'a> {
     pub(super) hints: Option<&'a [Vec<crate::pdf::structure::types::LayoutHint>]>,
-    pub(super) images: Option<&'a [image::RgbImage]>,
+    pub(super) images: Option<&'a [std::sync::Arc<image::RgbImage>]>,
     pub(super) results: Option<&'a [crate::pdf::structure::types::PageLayoutResult]>,
     pub(super) acceleration: Option<&'a crate::core::config::acceleration::AccelerationConfig>,
     pub(super) region_text: Option<&'a crate::engine::layout_region_text::RegionTextLayout>,

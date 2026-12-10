@@ -3,7 +3,7 @@
 use super::ImageExtractor;
 use crate::Result;
 use crate::core::config::ExtractionConfig;
-use crate::extraction::image_tiff::{TiffIfdWalk, TiffWalkEnd, single_frame_tiff};
+use crate::extraction::image_tiff::{SingleFrameScratch, TiffIfdWalk, TiffWalkEnd};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, InternalElementId, RelationshipTarget};
 use crate::types::page::{PageStructure, PageUnitType};
 use crate::types::{ExtractedImage, OcrPageFailure, ProcessingWarning};
@@ -57,15 +57,19 @@ pub(super) struct FrameImageSpec<'a> {
 /// into its own buffer, so every page gets its own image with its `page_number` set, as a PDF's
 /// per-page images do, without retaining a copy of the whole file per frame.
 pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImageSpec<'_>) -> Vec<ExtractedImage> {
+    let Some(mut scratch) = SingleFrameScratch::new(content) else {
+        return Vec::new();
+    };
     walk.offsets
         .iter()
         .enumerate()
         .filter_map(|(index, offset)| {
-            let data = single_frame_tiff(content, *offset)?;
-            let (width, height) = frame_dimensions(&data).unwrap_or(spec.dimensions);
-            let mut image = ExtractedImage {
-                data: bytes::Bytes::from(data),
-                format: std::borrow::Cow::Owned(spec.format.to_string()),
+            let frame = scratch.select(*offset)?;
+            let (width, height) = frame_dimensions(frame).unwrap_or(spec.dimensions);
+            let (data, format) = compact_frame(frame, index, spec.limits);
+            Some(ExtractedImage {
+                data,
+                format: std::borrow::Cow::Owned(format.unwrap_or(spec.format).to_string()),
                 image_index: u32::try_from(index).unwrap_or(u32::MAX),
                 page_number: Some(u32::try_from(index + 1).unwrap_or(u32::MAX)),
                 width: Some(width),
@@ -83,9 +87,7 @@ pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImage
                 caption: None,
                 qr_codes: None,
                 data_base64: None,
-            };
-            compact_frame(&mut image, spec.limits);
-            Some(image)
+            })
         })
         .collect()
 }
@@ -94,20 +96,26 @@ pub(super) fn frame_images(content: &[u8], walk: &TiffIfdWalk, spec: &FrameImage
 /// retain one full copy of the source file per frame. A frame that cannot be re-encoded keeps its
 /// image entry and placeholder but drops its bytes: retaining its single-frame slice would hold a
 /// copy of the whole source file per failed frame.
-fn compact_frame(image: &mut ExtractedImage, limits: &crate::extractors::security::SecurityLimits) {
-    if let Err(error) = crate::core::image_encode::re_encode(
-        image,
+fn compact_frame(
+    frame: &[u8],
+    index: usize,
+    limits: &crate::extractors::security::SecurityLimits,
+) -> (bytes::Bytes, Option<&'static str>) {
+    match crate::core::image_encode::transcode(
+        frame,
+        "tiff",
         crate::core::config::extraction::ImageOutputFormat::Png,
         limits,
-        #[cfg(feature = "svg")]
-        &crate::core::config::extraction::SvgOptions::default(),
     ) {
-        tracing::warn!(
-            page = image.page_number,
-            %error,
-            "TIFF frame could not be re-encoded; dropping its bytes and keeping its page placeholder"
-        );
-        image.data = bytes::Bytes::new();
+        Ok((data, format)) => (bytes::Bytes::from(data), Some(format)),
+        Err(error) => {
+            tracing::warn!(
+                page = index + 1,
+                %error,
+                "TIFF frame could not be re-encoded; dropping its bytes and keeping its page placeholder"
+            );
+            (bytes::Bytes::new(), None)
+        }
     }
 }
 
@@ -247,9 +255,10 @@ impl ImageExtractor {
         let mut ocr_elements = Vec::new();
         let mut stats = OcrStats::default();
         let mut last_error = None;
+        let mut scratch = SingleFrameScratch::new(content);
         for (index, offset) in walk.offsets.iter().enumerate() {
             let page_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
-            let read = match single_frame_tiff(content, *offset) {
+            let read = match scratch.as_mut().and_then(|scratch| scratch.select(*offset)) {
                 Some(frame_bytes) => {
                     #[cfg(feature = "pdf")]
                     let frame_config = crate::extractors::pdf::ocr::for_frame(config, index);
@@ -257,7 +266,7 @@ impl ImageExtractor {
                     let frame_config = frame_config.as_ref();
                     #[cfg(not(feature = "pdf"))]
                     let frame_config = config;
-                    Box::pin(self.ocr_one_image(&frame_bytes, mime_type, frame_config)).await
+                    Box::pin(self.ocr_one_image(frame_bytes, mime_type, frame_config)).await
                 }
                 None => Err(crate::XbergError::parsing(format!(
                     "TIFF frame {page_number} has an unreadable directory"

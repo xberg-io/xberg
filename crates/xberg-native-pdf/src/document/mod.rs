@@ -727,7 +727,7 @@ const FONT_IDENTITY_CONSUMED_DICTIONARY_FIELDS: &[&str] = &[
 
 #[derive(Clone, Copy)]
 struct FontIdentityHash {
-    value: u64,
+    value: u128,
     cacheable: bool,
     subtree_depth: usize,
 }
@@ -886,12 +886,12 @@ pub struct PdfDocument {
     /// `FontInfo::from_dict`. Skips expensive parsing when a structurally identical
     /// font was already parsed.
     /// Bounded at 512 entries.
-    font_identity_cache: Mutex<BoundedEntryCache<u64, Arc<crate::fonts::FontInfo>>>,
+    font_identity_cache: Mutex<BoundedEntryCache<u128, Arc<crate::fonts::FontInfo>>>,
     /// Per-object resolved font identity, memoized. An object's content is fixed
     /// within a document, so the Layer-4 cache guard need not traverse each font's
     /// indirect semantic objects on every page. `None` means the identity was not
     /// safe for cross-object or cross-document reuse.
-    font_id_hash_cache: Mutex<HashMap<ObjectRef, Option<u64>>>,
+    font_id_hash_cache: Mutex<HashMap<ObjectRef, Option<u128>>>,
     /// Resolved identities that were proven safe for reuse by another font
     /// root in this document. Bounded by the traversal reference cap. ~keep
     font_reference_hash_cache: Mutex<BoundedEntryCache<ObjectRef, FontIdentityHash>>,
@@ -971,6 +971,8 @@ pub struct PdfDocument {
     /// cache because the sweep is only triggered on free-entry misses that
     /// also failed the file-body scan — the common path never needs it.
     objstm_recovery_done: Mutex<bool>,
+    /// The inflate past 100:1 every object stream of this document shares.
+    objstm_inflate_budget: crate::objstm::ObjectStreamInflateBudget,
     /// Whether this document's xref table came from full-file reconstruction
     /// (GH#1774) rather than a parsed xref table/stream. Reconstruction finds
     /// objects only via a literal "N G obj" header scan, so it is structurally

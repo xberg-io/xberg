@@ -65,13 +65,13 @@ pub(super) struct OcrRoutingState {
     any(feature = "formula-recognition", feature = "liter-llm")
 ))]
 pub(super) type NativeOnlyLayoutInputs = (
-    Option<Vec<image::RgbImage>>,
+    Option<Vec<std::sync::Arc<image::RgbImage>>>,
     Option<Vec<crate::layout::DetectionResult>>,
 );
 
 #[cfg(feature = "layout-detection")]
 pub(super) struct MarkdownLayoutInputs<'a> {
-    pub(super) images: &'a mut Option<Vec<image::RgbImage>>,
+    pub(super) images: &'a mut Option<Vec<std::sync::Arc<image::RgbImage>>>,
     pub(super) detections: &'a mut Option<Vec<crate::layout::DetectionResult>>,
     pub(super) acceleration_override: &'a mut Option<crate::core::config::acceleration::AccelerationConfig>,
     pub(super) rendered_pages: &'a mut Vec<bool>,
@@ -510,7 +510,7 @@ pub(super) fn usable_native_layout_inputs(
         }
         withheld_pages += 1;
         if let Some(image) = images.as_mut().and_then(|images| images.get_mut(page_index)) {
-            *image = render_failure_placeholder();
+            *image = std::sync::Arc::new(render_failure_placeholder());
         }
         if let Some(detection) = detections
             .as_mut()

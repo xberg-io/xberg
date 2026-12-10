@@ -205,3 +205,29 @@ async fn batch_conversion_timeout_governs_shared_url_results() {
         "shared-URL finalize must stamp extraction_duration_ms"
     );
 }
+
+/// Per-item and shared-URL inputs run concurrently; each result must still land in its own input slot.
+#[tokio::test]
+async fn batch_mixing_bytes_and_urls_keeps_input_slots() {
+    let server = MockServer::start().await;
+    mount_html(&server, "/mixed.html", "MIXED").await;
+    let url = format!("{}/mixed.html", server.uri());
+
+    let inputs = vec![
+        ExtractInput::from_bytes(b"plain text first".to_vec(), "text/plain", None),
+        ExtractInput::from_uri(url.clone()),
+        ExtractInput::from_bytes(b"plain text third".to_vec(), "text/plain", None),
+    ];
+
+    let output = Engine::new_default()
+        .extract_batch(inputs, &url_config(UrlExtractionMode::Document))
+        .await
+        .expect("mixed batch must succeed");
+
+    assert_eq!(output.summary.inputs, 3);
+    assert_eq!(output.summary.results, 3);
+    assert_eq!(output.summary.errors, 0);
+    assert!(result_for_index(&output, 0).content.contains("plain text first"));
+    assert!(result_for_index(&output, 1).content.contains("MIXED"));
+    assert!(result_for_index(&output, 2).content.contains("plain text third"));
+}

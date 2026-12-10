@@ -299,26 +299,40 @@ fn sum_match_lengths(text: &str, pattern: &Regex) -> usize {
     pattern.find_iter(text).map(|m| m.len()).sum()
 }
 
-/// Count the total byte span of all `<open_tag>...</close_tag>` pairs using `memmem` scanners.
+/// Find the first ASCII-case-insensitive occurrence of `needle` (given in lowercase) in `haystack`.
+fn find_ascii_ci(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let first = needle[0];
+    let mut from = 0usize;
+    while from + needle.len() <= haystack.len() {
+        let rel = memchr(first, &haystack[from..])?;
+        let at = from + rel;
+        if haystack.len() - at < needle.len() {
+            return None;
+        }
+        if haystack[at..at + needle.len()].eq_ignore_ascii_case(needle) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
+}
+
+/// Count the total byte span of all `<open_tag>...</close_tag>` pairs.
 ///
-/// `lower` is the ASCII-lowercased text, so the needles can be lowercase-only, matching
-/// `<script>`, `<SCRIPT>`, `<Script>`, etc. The byte lengths are measured on the lowercased
-/// copy but equal those of the original because the tags are pure ASCII.
+/// The needles are lowercase and matched ASCII-case-insensitively against `text`, covering
+/// `<script>`, `<SCRIPT>`, `<Script>`, etc. without an ASCII-lowercased copy of the whole text.
 ///
 /// This replaces `(?is)<script[^>]*>.*?</script>` and the equivalent style regex.  Those
 /// patterns trigger the `regex_automata` `BoundedBacktracker` on large inputs, causing
 /// multi-MiB transient allocations (observed in staging heap profiles at ~1.6 MiB combined).
-fn count_tag_bytes(lower: &str, open_needle: &[u8], close_needle: &[u8]) -> usize {
-    let bytes = lower.as_bytes();
-
-    let open_finder = memmem::Finder::new(open_needle);
-    let close_finder = memmem::Finder::new(close_needle);
+fn count_tag_bytes(text: &str, open_needle: &[u8], close_needle: &[u8]) -> usize {
+    let bytes = text.as_bytes();
 
     let mut total = 0usize;
     let mut pos = 0usize;
 
     while pos < bytes.len() {
-        let Some(open_start) = open_finder.find(&bytes[pos..]) else {
+        let Some(open_start) = find_ascii_ci(&bytes[pos..], open_needle) else {
             break;
         };
         let open_start = pos + open_start;
@@ -328,7 +342,7 @@ fn count_tag_bytes(lower: &str, open_needle: &[u8], close_needle: &[u8]) -> usiz
             None => break,
         };
 
-        let Some(close_rel) = close_finder.find(&bytes[tag_body_start..]) else {
+        let Some(close_rel) = find_ascii_ci(&bytes[tag_body_start..], close_needle) else {
             break;
         };
         let close_end = tag_body_start + close_rel + close_needle.len();
@@ -460,11 +474,10 @@ fn calculate_script_penalty(text: &str, total_chars: f64) -> f64 {
         text
     };
 
-    let lower = text.to_ascii_lowercase();
     let script_chars = sum_match_lengths(truncated, &JS_FUNCTION_PATTERN)
         + sum_match_lengths(truncated, &CSS_RULES_PATTERN)
-        + count_tag_bytes(&lower, b"<script", b"</script>")
-        + count_tag_bytes(&lower, b"<style", b"</style>");
+        + count_tag_bytes(text, b"<script", b"</script>")
+        + count_tag_bytes(text, b"<style", b"</style>");
 
     (script_chars as f64 / total_chars).min(1.0)
 }
@@ -986,8 +999,40 @@ mod scanner_equivalence_tests {
     #[test]
     fn test_count_tag_bytes_matches_mixed_case_pairs() {
         let text = "a<SCRIPT type=x>var x;</Script>b<style>p{}</STYLE>c<Script>1</script>";
-        let lower = text.to_ascii_lowercase();
-        assert_eq!(count_tag_bytes(&lower, b"<script", b"</script>"), 30 + 18);
-        assert_eq!(count_tag_bytes(&lower, b"<style", b"</style>"), 18);
+        assert_eq!(count_tag_bytes(text, b"<script", b"</script>"), 30 + 18);
+        assert_eq!(count_tag_bytes(text, b"<style", b"</style>"), 18);
+    }
+
+    #[test]
+    fn count_tag_bytes_agrees_with_lowercased_scan_on_multibyte_text() {
+        fn oracle(lower: &str, open: &[u8], close: &[u8]) -> usize {
+            let bytes = lower.as_bytes();
+            let (mut total, mut pos) = (0usize, 0usize);
+            while let Some(rel) = memmem::find(&bytes[pos..], open) {
+                let start = pos + rel;
+                let Some(gt) = memchr(b'>', &bytes[start..]) else { break };
+                let body = start + gt + 1;
+                let Some(c) = memmem::find(&bytes[body..], close) else {
+                    break;
+                };
+                let end = body + c + close.len();
+                total += end - start;
+                pos = end;
+            }
+            total
+        }
+        let samples = [
+            "é<SCRIPT>日本語</Script>ü<style>x</STYLE><script",
+            "<scrip<SCRIPT a='é'>1</script></script><Style>é</style",
+            "no tags é",
+            "<script>unterminated",
+            "<STYLE>é</style><style>日</STYLE>",
+        ];
+        for text in samples {
+            let lower = text.to_ascii_lowercase();
+            for (o, c) in [(&b"<script"[..], &b"</script>"[..]), (&b"<style"[..], &b"</style>"[..])] {
+                assert_eq!(count_tag_bytes(text, o, c), oracle(&lower, o, c), "{text:?}");
+            }
+        }
     }
 }

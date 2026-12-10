@@ -35,6 +35,8 @@ use crate::extractors::security::{SecurityLimits, VlmEscalationBudget};
 use crate::layout::{DetectionResult, LayoutDetection};
 use crate::llm::region_extractor::extract_region_with_params;
 use crate::llm::vlm_ocr::RequestParams;
+#[cfg(feature = "formula-recognition")]
+use crate::pdf::native::math_latex::glyphs::greek_command;
 use crate::pdf::structure::types::{LayoutHint, LayoutHintClass};
 use crate::types::BoundingBox;
 use crate::types::document_structure::ContentLayer;
@@ -119,9 +121,11 @@ pub(crate) const DEFAULT_FORMULA_PROMPT: &str = "Formula Recognition:";
 const FORMULA_MAX_TOKENS: u64 = 1024;
 
 /// Share of a formula answer's letters and digits the region's text layer must also hold
-/// ([`text_layer_share`]) for the answer to replace it.
+/// ([`text_layer_share`]) for the answer to replace it. Low on purpose: on 634 formula regions of eight
+/// arXiv papers no answer under a 0.9 share was worse than its text layer, so the bar only refuses an
+/// answer sharing almost nothing with the region, such as a crop of the wrong region.
 #[cfg(feature = "formula-recognition")]
-pub(crate) const MIN_FORMULA_TEXT_LAYER_SHARE: f32 = 0.6;
+pub(crate) const MIN_FORMULA_TEXT_LAYER_SHARE: f32 = 0.3;
 
 /// The formula prompt: `layout.vlm_regions.formula_prompt`, or PaddleOCR-VL's.
 #[cfg(feature = "formula-recognition")]
@@ -143,10 +147,9 @@ pub(crate) struct RegionPlan<'a> {
 
 /// `None` without `ocr.vlm_config` or when nothing is selected; `vlm_regions` alone selects when
 /// both are set. Its reads are primary, so only `vlm_fallback`'s draw from the escalation budget.
+/// Disabled OCR does not stop it: it skips page OCR only, and a region is read only when a VLM is
+/// configured for it.
 pub(crate) fn region_plan(config: &ExtractionConfig) -> Option<RegionPlan<'_>> {
-    if config.effective_disable_ocr() {
-        return None;
-    }
     let ocr = config.ocr.as_ref()?;
     let llm = ocr.vlm_config.as_ref()?;
     let regions = config.layout.as_ref().and_then(|layout| layout.vlm_regions.as_ref());
@@ -350,7 +353,7 @@ pub(crate) async fn ask_vlm_many(
 /// Errors from individual regions are logged as warnings but do not propagate —
 /// a VLM failure on one region must not abort the whole extraction.
 pub(crate) async fn extract_vlm_regions(
-    layout_images: &[image::RgbImage],
+    layout_images: &[std::sync::Arc<image::RgbImage>],
     layout_hints: &[Vec<LayoutHint>],
     layout_detections: &[DetectionResult],
     plan: &RegionPlan<'_>,
@@ -1275,7 +1278,8 @@ fn splice_parsed_answer(
 }
 
 /// Folds a Mathematical Alphanumeric Symbol (U+1D400..U+1D7FF), which math fonts put in the text
-/// layer for italic and bold letters, to its ASCII letter or digit.
+/// layer for bold, italic and other styled letters, to its plain form: a Latin letter or digit to
+/// ASCII, a dotless i or j to `i` or `j`, and a Greek letter, nabla or partial to the unstyled one.
 #[cfg(feature = "formula-recognition")]
 fn fold_math_alphanumeric(c: char) -> char {
     let code = c as u32;
@@ -1288,9 +1292,77 @@ fn fold_math_alphanumeric(c: char) -> char {
                 (b'a' + offset - 26) as char
             }
         }
+        0x1D6A4 => 'i',
+        0x1D6A5 => 'j',
+        0x1D6A8..=0x1D7C9 => fold_math_greek((code - 0x1D6A8) % 58),
         0x1D7CE..=0x1D7FF => (b'0' + ((code - 0x1D7CE) % 10) as u8) as char,
         _ => c,
     }
+}
+
+/// The plain character at `offset` in one style's run of 58 math Greek symbols, which follows the
+/// Greek block's order with the symbol forms of epsilon, theta, kappa, phi, rho and pi at its end.
+#[cfg(feature = "formula-recognition")]
+fn fold_math_greek(offset: u32) -> char {
+    let code = match offset {
+        0..=16 => 0x391 + offset,
+        17 => 0x3F4,
+        18..=24 => 0x3A3 + offset - 18,
+        25 => 0x2207,
+        26..=50 => 0x3B1 + offset - 26,
+        51 => 0x2202,
+        _ => [0x3F5, 0x3D1, 0x3F0, 0x3D5, 0x3F1, 0x3D6][(offset - 52) as usize],
+    };
+    char::from_u32(code).unwrap_or('\u{FFFD}')
+}
+
+/// The Greek letter a LaTeX command names, a `var` form as its plain letter, so both epsilon
+/// glyphs, `\epsilon` and `\varepsilon` are one atom whichever a font or a model writes.
+#[cfg(feature = "formula-recognition")]
+fn greek_letter(name: &str) -> Option<char> {
+    let name = name.strip_prefix("var").unwrap_or(name);
+    ('\u{391}'..='\u{3f5}').find(|&c| greek_command(c) == Some(name))
+}
+
+/// A letter or digit as the atom it counts as: lowercased, then a Greek letter as its plain form
+/// ([`greek_letter`]), so a capital and its small letter, and both forms of a letter, are one atom.
+#[cfg(feature = "formula-recognition")]
+fn formula_atom(c: char) -> char {
+    let c = c.to_lowercase().next().unwrap_or(c);
+    greek_command(c).and_then(greek_letter).unwrap_or(c)
+}
+
+/// The `{...}` group at the front of `chars`, nested groups included, consumed; empty when there
+/// is none.
+#[cfg(feature = "formula-recognition")]
+fn take_group(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>) -> String {
+    if chars.next_if_eq(&'{').is_none() {
+        return String::new();
+    }
+    let (mut depth, mut escaped) = (0usize, false);
+    chars
+        .by_ref()
+        .take_while(|&c| match c {
+            _ if escaped => {
+                escaped = false;
+                true
+            }
+            '\\' => {
+                escaped = true;
+                true
+            }
+            '{' => {
+                depth += 1;
+                true
+            }
+            '}' if depth == 0 => false,
+            '}' => {
+                depth -= 1;
+                true
+            }
+            _ => true,
+        })
+        .collect()
 }
 
 /// Consumes up to and including the first `closer`.
@@ -1312,36 +1384,26 @@ const ENVIRONMENTS_WITH_SPEC: &[&str] = &["array", "subarray", "tabular", "align
 /// environment (`\begin{matrix}{x}`) is content.
 #[cfg(feature = "formula-recognition")]
 fn skip_environment_head(chars: &mut std::iter::Peekable<impl Iterator<Item = char>>, begins: bool) {
-    if chars.next_if_eq(&'{').is_none() {
-        return;
-    }
-    let mut environment = String::new();
-    for named in chars.by_ref() {
-        if named == '}' {
-            break;
-        }
-        environment.push(named);
-    }
+    let environment = take_group(chars);
     if !begins {
         return;
     }
     if chars.next_if_eq(&'[').is_some() {
         skip_past(chars, ']');
     }
-    if ENVIRONMENTS_WITH_SPEC.contains(&environment.trim_end_matches('*')) && chars.next_if_eq(&'{').is_some() {
-        skip_past(chars, '}');
+    if ENVIRONMENTS_WITH_SPEC.contains(&environment.trim_end_matches('*')) {
+        take_group(chars);
     }
 }
 
 /// Letters (lowercased) and digits of `text`, in any script, after dropping LaTeX command names
-/// (`\frac`, `\mathbf`) so markup does not count as content. A Greek letter command counts as the
-/// letter it names (`\alpha` as `α`), so an answer written in commands is compared with a text
-/// layer that holds the Unicode letters.
+/// (`\frac`, `\mathbf`) so markup does not count as content. A Greek letter counts however it is
+/// written ([`formula_atom`]), so an answer in commands is compared with a text layer of letters.
 #[cfg(feature = "formula-recognition")]
 fn formula_atoms(text: &str) -> ahash::AHashMap<char, usize> {
     let mut counts = ahash::AHashMap::new();
+    let mut count = |c: char| *counts.entry(formula_atom(c)).or_insert(0) += 1;
     let mut chars = text.chars().map(fold_math_alphanumeric).peekable();
-    let mut count = |c: char| *counts.entry(c.to_lowercase().next().unwrap_or(c)).or_insert(0) += 1;
     while let Some(c) = chars.next() {
         if c == '\\' {
             let mut name = String::new();
@@ -1350,7 +1412,7 @@ fn formula_atoms(text: &str) -> ahash::AHashMap<char, usize> {
             }
             if name == "begin" || name == "end" {
                 skip_environment_head(&mut chars, name == "begin");
-            } else if let Some(letter) = crate::pdf::native::math_latex::greek_letter(&name) {
+            } else if let Some(letter) = greek_letter(&name) {
                 count(letter);
             }
             continue;

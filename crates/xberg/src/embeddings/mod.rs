@@ -206,7 +206,11 @@ static ENGINE_CACHE: LazyLock<EngineCache<EmbeddingEngineCacheKey, EmbeddingEngi
     feature = "tokio-runtime"
 ))]
 static EMBED_SEMAPHORE: LazyLock<Arc<tokio::sync::Semaphore>> = LazyLock::new(|| {
+    #[cfg(not(target_arch = "wasm32"))]
     let permits = crate::core::config::concurrency::resolve_batch_concurrency(None, true);
+    // One thread runs the inline work on wasm32. ~keep
+    #[cfg(target_arch = "wasm32")]
+    let permits = 1;
     Arc::new(tokio::sync::Semaphore::new(permits))
 });
 

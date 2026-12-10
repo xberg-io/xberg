@@ -377,6 +377,21 @@ fn test_formula_extraction_from_wrapped_output() {
     assert_eq!(stripped, raw_latex);
 }
 
+/// A formula region whose answer strips to nothing adds no empty `$$` block to the page text.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn test_empty_formula_answer_adds_nothing_to_the_page() {
+    use crate::layout::{BBox, LayoutClass, LayoutDetection};
+    let region = LayoutDetection::new(LayoutClass::Formula, 0.9, BBox::new(0.0, 0.0, 10.0, 10.0));
+    let mut page = PairedPage::new(3);
+    page.push_output(&region, GlmOcrTask::Formula, "x^2");
+    page.push_output(&region, GlmOcrTask::Formula, "$$ $$");
+    page.push_output(&region, GlmOcrTask::Formula, "");
+    let (text, formulas, _) = page.finish();
+    assert_eq!(text, "$$\nx^2\n$$");
+    assert_eq!(formulas.len(), 1);
+}
+
 #[cfg(feature = "layout-detection")]
 #[test]
 fn test_wrap_output_chart() {

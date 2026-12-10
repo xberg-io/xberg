@@ -50,6 +50,7 @@ fn should_spell_glyphs_as_latex() {
     assert_eq!(spell('α', Some(MathFont::Italic)), "\\alpha");
     assert!(spell_glyph('α', Some(MathFont::Italic)).command);
     assert_eq!(spell('≤', Some(MathFont::Symbol)), "\\leq");
+    assert_eq!(spell('ϰ', Some(MathFont::Italic)), "\\varkappa");
     assert_eq!(spell('∂', Some(MathFont::Italic)), "\\partial");
     assert_eq!(spell('R', Some(MathFont::Blackboard)), "\\mathbb{R}");
     assert_eq!(spell('g', Some(MathFont::Fraktur)), "\\mathfrak{g}");
