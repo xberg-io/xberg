@@ -186,6 +186,7 @@ pub fn clear_global_font_cache() {
     if let Ok(mut guard) = cache().write() {
         guard.clear();
     }
+    crate::rendering::clear_font_file_cache();
 }
 
 /// Return the current size and capacity of the global font cache.
@@ -211,7 +212,7 @@ pub fn global_font_cache_stats() -> (usize, usize) {
 ///
 /// If `max_entries` is smaller than the current cache size, the least-recently-used
 /// entries are evicted immediately. Setting this to 0 effectively disables caching
-/// (all inserts are immediately evicted).
+/// (all inserts are immediately evicted) and also releases the rasterizer's font file cache.
 ///
 /// # Example
 ///
@@ -225,6 +226,17 @@ pub fn set_global_font_cache_capacity(max_entries: usize) {
     if let Ok(mut guard) = cache().write() {
         guard.set_capacity(max_entries);
     }
+    if max_entries == 0 {
+        crate::rendering::clear_font_file_cache();
+    }
+}
+
+/// Set the byte budget of the rasterizer's font file cache (default 128 MiB).
+///
+/// Least-recently-used font files, and the faces parsed from them, are evicted
+/// immediately when the cached total exceeds `max_bytes`.
+pub fn set_global_font_file_cache_budget(max_bytes: usize) {
+    crate::rendering::set_font_file_cache_budget(max_bytes);
 }
 
 #[cfg(test)]
