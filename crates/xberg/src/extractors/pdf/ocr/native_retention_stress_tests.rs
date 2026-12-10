@@ -2589,3 +2589,158 @@ fn test_row_bbox(bbox: super::super::document::LineBox) -> crate::types::Boundin
         y1: f64::from(bbox.bottom),
     }
 }
+
+const DRAWN_LABELS: [&str; 6] = ["OAKLEAF", "MARLOW", "TERNWICK", "HOLLIS", "BRAMBLE", "SEDGE"];
+
+/// A page of invented labels drawn one letter at a time: every label reads as one-letter words,
+/// six labels to a row. Also the OCR rows that read the same labels as whole words. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn letter_by_letter_labels(count: usize) -> (String, Vec<&'static str>) {
+    let labels: Vec<&'static str> = (0..count)
+        .map(|n| DRAWN_LABELS[(n * 5 + n / 3) % DRAWN_LABELS.len()])
+        .collect();
+    let rows: Vec<String> = labels
+        .chunks(6)
+        .map(|row| {
+            row.iter()
+                .map(|label| label.chars().map(String::from).collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    (rows.join("\n"), labels)
+}
+
+/// The OCR text that reads whole labels until it holds `share` of the page's letters and digits. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn ocr_that_keeps(labels: &[&str], share: f64) -> (String, f64) {
+    let total: usize = labels.iter().map(|label| label.len()).sum();
+    let mut kept = 0;
+    let mut read = Vec::new();
+    for label in labels {
+        if kept as f64 >= share * total as f64 {
+            break;
+        }
+        kept += label.len();
+        read.push(*label);
+    }
+    (read.join(" "), kept as f64 / total as f64)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn accepted_for(native: &str, ocr: &str, judge_marked: bool) -> bool {
+    use super::super::document::accepted_ocr_page_replacements;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let read = [(1, ocr.to_string())].into_iter().collect();
+    accepted_ocr_page_replacements(native, &one_page(native), &read, &thresholds, move |_| judge_marked)
+        .contains_key(&1)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_page_of_letter_by_letter_labels_fails_the_check_on_one_clause_only() {
+    use super::super::scoring::evaluate_native_text_for_ocr;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let (native, _) = letter_by_letter_labels(300);
+    let decision = evaluate_native_text_for_ocr(&native, Some(1), &thresholds);
+    assert!(decision.fallback, "fixture: the page fails the native-text check");
+    assert!(decision.stats.fragmented_word_ratio >= thresholds.critical_fragmented_word_ratio);
+    let without = crate::core::config::OcrQualityThresholds {
+        critical_fragmented_word_ratio: f64::INFINITY,
+        ..thresholds
+    };
+    assert!(
+        !evaluate_native_text_for_ocr(&native, Some(1), &without).fallback,
+        "fixture: no other clause fails the page"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn the_half_line_decides_for_a_letter_by_letter_page() {
+    let (native, labels) = letter_by_letter_labels(300);
+    let (under, under_share) = ocr_that_keeps(&labels, 0.49);
+    let (over, over_share) = ocr_that_keeps(&labels, 0.50);
+    assert!(
+        (0.49..0.5).contains(&under_share) && (0.5..0.51).contains(&over_share),
+        "fixture: {under_share} and {over_share} straddle 0.5 within a hundredth"
+    );
+    assert!(!accepted_for(&native, &under, true), "under half: native text stays");
+    assert!(
+        accepted_for(&native, &over, true),
+        "over half: OCR text replaces the page"
+    );
+}
+
+/// The letter-by-letter labels plus whole words, so that one-letter words make `share` of the page's
+/// words. Whole words never repeat in a row. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn labels_page_with_one_letter_share(share: f64) -> String {
+    const WHOLE_WORDS: [&str; 7] = ["bridge", "garden", "lantern", "meadow", "harbor", "quarry", "willow"];
+    let (labels_text, _) = letter_by_letter_labels(300);
+    let letters = labels_text.split_whitespace().count();
+    let whole = (letters as f64 * (1.0 - share) / share).round() as usize;
+    let words: Vec<&str> = (0..whole).map(|n| WHOLE_WORDS[n % WHOLE_WORDS.len()]).collect();
+    format!("{labels_text}\n{}", words.join(" "))
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn the_one_letter_share_limit_decides_when_a_page_fails_the_check() {
+    use super::super::scoring::evaluate_native_text_for_ocr;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let below = labels_page_with_one_letter_share(0.78);
+    let above = labels_page_with_one_letter_share(0.82);
+    let below_decision = evaluate_native_text_for_ocr(&below, Some(1), &thresholds);
+    let above_decision = evaluate_native_text_for_ocr(&above, Some(1), &thresholds);
+    assert!(
+        (0.77..0.79).contains(&below_decision.stats.fragmented_word_ratio)
+            && (0.81..0.83).contains(&above_decision.stats.fragmented_word_ratio),
+        "fixture: {} and {} straddle the limit",
+        below_decision.stats.fragmented_word_ratio,
+        above_decision.stats.fragmented_word_ratio
+    );
+    assert!(
+        !below_decision.fallback,
+        "a page just under the limit is readable text and stays native"
+    );
+    assert!(
+        above_decision.fallback,
+        "a page just over the limit fails the native-text check"
+    );
+    let without = crate::core::config::OcrQualityThresholds {
+        critical_fragmented_word_ratio: f64::INFINITY,
+        ..thresholds
+    };
+    assert!(
+        !evaluate_native_text_for_ocr(&above, Some(1), &without).fallback,
+        "fixture: the page over the limit fails on that clause only"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
+    use super::super::scoring::evaluate_native_text_for_ocr;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let (labels_text, labels) = letter_by_letter_labels(300);
+    // Replacement characters count as garbage when the page is not judged on its readable text. ~keep
+    let native = format!(
+        "{labels_text}\n{}",
+        "\u{FFFD}".repeat(thresholds.min_garbage_chars + 10)
+    );
+    let without = crate::core::config::OcrQualityThresholds {
+        critical_fragmented_word_ratio: f64::INFINITY,
+        ..thresholds.clone()
+    };
+    assert!(
+        evaluate_native_text_for_ocr(&native, Some(1), &without).fallback,
+        "fixture: the page fails the garbage clause as well"
+    );
+    let (ocr, share) = ocr_that_keeps(&labels, 0.2);
+    assert!(share < 0.5, "fixture: OCR keeps a fifth: {share}");
+    assert!(
+        accepted_for(&native, &ocr, false),
+        "a page with a second failing clause has a broken layer: OCR text replaces it"
+    );
+}
