@@ -1897,6 +1897,10 @@ struct TjBuffer {
     /// Where the run's visible glyphs lie along its pen, in the text-space units of
     /// `accumulated_width`. Read by `user_ink_range`.
     ink: PenInk,
+    /// How many `Tm` jumps continued the run, and the sum of their gaps past the pen, in the text-space
+    /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
+    tm_jumps: u32,
+    tm_gap_sum: f32,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2046,7 +2050,8 @@ impl TjBuffer {
         });
         let combined = state.ctm.multiply(&state.text_matrix);
         let effective_font_size = state.font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
-        let user_h_scale = (combined.a * combined.a + combined.c * combined.c).sqrt();
+        // The glyph advance runs along the matrix's x axis, the column (a, b): a shear `c` leaves the width. ~keep
+        let user_h_scale = combined.a.hypot(combined.b);
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,
@@ -2112,6 +2117,8 @@ impl TjBuffer {
             ligature_len: 0,
             tm_extension: None,
             ink: PenInk::Blank,
+            tm_jumps: 0,
+            tm_gap_sum: 0.0,
         }
     }
 
