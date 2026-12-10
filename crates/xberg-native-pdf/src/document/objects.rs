@@ -671,7 +671,7 @@ impl PdfDocument {
     /// Cost is amortised across every recovered object.
     pub(super) fn recover_from_object_streams(&self) {
         let _warnings = self.warning_scope();
-        use crate::objstm::parse_object_stream_with_decryption_outcome;
+        use crate::objstm::parse_object_stream_in_budget;
 
         {
             let done = self.objstm_recovery_done.lock_or_recover();
@@ -717,7 +717,7 @@ impl PdfDocument {
             // Parse the stream body. ISO 32000-2:2020 §7.6.3 says ObjStm
             // shall NOT be individually encrypted, so skip decryption here
             // — mirrors the default branch in `load_compressed_object`. ~keep
-            let outcome = match parse_object_stream_with_decryption_outcome(&stream_obj, None, 0, 0) {
+            let outcome = match parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
                 Ok(outcome) => outcome,
                 Err(error) => {
                     tracing::warn!(
@@ -1737,7 +1737,7 @@ impl PdfDocument {
     }
 
     fn load_object_stream_objects(&self, stream_obj_num: u32) -> Result<Option<(Arc<ObjectStreamMembers>, bool)>> {
-        use crate::objstm::parse_object_stream_with_decryption_outcome;
+        use crate::objstm::parse_object_stream_in_budget;
 
         let stream_ref = ObjectRef::new(stream_obj_num, 0);
         if let Some(cached) = self.object_stream_cache.lock_or_recover().get(&stream_ref).cloned() {
@@ -1763,16 +1763,22 @@ impl PdfDocument {
         let stream_obj = self.load_uncompressed_object(stream_ref, stream_entry.offset)?;
         let handler_ref = self.encryption_handler.lock_or_recover();
         let outcome = if let Some(handler) = handler_ref.as_ref() {
-            match parse_object_stream_with_decryption_outcome(&stream_obj, None, 0, 0) {
+            match parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget) {
                 Ok(outcome) => outcome,
                 Err(_) => {
                     let decrypt_fn =
                         |data: &[u8]| -> Result<Vec<u8>> { handler.decrypt_stream(data, stream_obj_num, 0) };
-                    parse_object_stream_with_decryption_outcome(&stream_obj, Some(&decrypt_fn), stream_obj_num, 0)?
+                    parse_object_stream_in_budget(
+                        &stream_obj,
+                        Some(&decrypt_fn),
+                        stream_obj_num,
+                        0,
+                        &self.objstm_inflate_budget,
+                    )?
                 }
             }
         } else {
-            parse_object_stream_with_decryption_outcome(&stream_obj, None, 0, 0)?
+            parse_object_stream_in_budget(&stream_obj, None, 0, 0, &self.objstm_inflate_budget)?
         };
         drop(handler_ref);
         self.trace_object_stream_recovery_once(stream_obj_num, &outcome);
