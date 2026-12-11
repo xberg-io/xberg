@@ -489,12 +489,18 @@ fn visit_path_operators(
                 }
             }
 
-            SCAN_PAREN => match skip_literal_string_raw(data, i) {
-                Some(end) => {
+            SCAN_PAREN => match literal_string_end(data, i) {
+                StringEnd::Closed(end) => {
                     i = end;
                     consecutive_errors = 0;
                 }
-                None => {
+                StringEnd::Recovered(end) => {
+                    // The operands before a string that never closes belong to no operator. ~keep
+                    i = end;
+                    operand_start = end;
+                    consecutive_errors = 0;
+                }
+                StringEnd::Unclosed => {
                     i += 1;
                     consecutive_errors += 1;
                 }
@@ -1069,11 +1075,18 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
         }
 
         // Skip string literals to avoid false matches. Numeric operands are
-        // kept: they may belong to a following `"`, and any other operator
-        // resets the buffer itself. ~keep
+        // kept after a closed string: they may belong to a following `"`, and
+        // any other operator resets the buffer itself. A string that never
+        // closes ends at a stop line, so the operands before it belong to no
+        // operator. ~keep
         if b == b'(' {
             i = match strings.end(i) {
-                StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
+                StringEnd::Closed(end) => end,
+                StringEnd::Recovered(end) => {
+                    num_count = 0;
+                    last_name = None;
+                    end
+                }
                 StringEnd::Unclosed => len,
             };
             continue;
@@ -4914,12 +4927,18 @@ fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> S
                 }
             }
 
-            SCAN_PAREN => match skip_literal_string_raw(data, i) {
-                Some(end) => {
+            SCAN_PAREN => match literal_string_end(data, i) {
+                StringEnd::Closed(end) => {
                     i = end;
                     *consecutive_errors = 0;
                 }
-                None => {
+                StringEnd::Recovered(end) => {
+                    // The operands before a string that never closes belong to no operator. ~keep
+                    i = end;
+                    operand_start = end;
+                    *consecutive_errors = 0;
+                }
+                StringEnd::Unclosed => {
                     i += 1;
                     *consecutive_errors += 1;
                 }
