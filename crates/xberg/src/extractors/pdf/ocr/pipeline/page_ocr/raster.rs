@@ -10,6 +10,8 @@ use image::codecs::png::PngEncoder;
 // rayon's work-stealing pool needs OS threads; wasm32 has none, so the parallel encode
 // path below falls back to sequential `.iter()` there. Gate the import to match. ~keep
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+use crate::core::config::concurrency::ForkSafeCollect as _;
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
 use std::io::Cursor;
 use std::sync::Arc;
@@ -259,7 +261,7 @@ impl<'a> PageOcrContext<'a> {
                         })?;
                     Ok((page_idx, Arc::new(image_bytes.into_inner()), width, height))
                 })
-                .collect();
+                .fork_safe_collect();
             #[allow(clippy::type_complexity)]
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
             let encoded: crate::Result<Vec<(usize, Arc<Vec<u8>>, u32, u32)>> = slice

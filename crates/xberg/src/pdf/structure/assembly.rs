@@ -1100,7 +1100,7 @@ fn isolated_painted_orphan(
             return false;
         };
         if !plain_source_paragraph(paragraph)
-            || &SegmentKey::from(glyph) != candidate
+            || !candidate.matches(glyph)
             || paragraph.block_bbox != Some((glyph.x, glyph.y, glyph.x + glyph.width, glyph.y + glyph.height))
         {
             return false;
@@ -5744,6 +5744,55 @@ mod tests {
                 .map(|e| e.text.clone())
                 .expect("the paragraph should be emitted");
             assert_eq!(text, expected);
+        }
+    }
+
+    // Korean is written with a space between words. Both joins (`extract_text_and_annotations` for
+    // a paragraph, `join_line_texts_plain` for a list item) keep the spaces a line draws between
+    // Hangul words, and a line break between two Hangul words reads as a space whether or not the
+    // page draws one there.
+    #[test]
+    fn hangul_words_keep_their_spaces_across_a_line_break() {
+        for (trailing, leading, is_list_item) in [
+            ("오늘 아침에 우리 집고양이와", "공원에서 산책을 했다.", false),
+            ("오늘 아침에 우리 집고양이와", "공원에서 산책을 했다.", true),
+            ("오늘 아침에 우리 집고양이와 ", "공원에서 산책을 했다.", false),
+            ("오늘 아침에 우리 집고양이와 ", "공원에서 산책을 했다.", true),
+        ] {
+            let first = PdfLine {
+                native_scripts: Vec::new(),
+                segments: vec![SegmentData {
+                    baseline_y: 700.0,
+                    ..plain_segment(trailing)
+                }],
+                baseline_y: Some(700.0),
+                dominant_font_size: 12.0,
+                is_bold: false,
+                is_monospace: false,
+            };
+            let second = PdfLine {
+                native_scripts: Vec::new(),
+                segments: vec![SegmentData {
+                    baseline_y: 685.0,
+                    ..plain_segment(leading)
+                }],
+                baseline_y: Some(685.0),
+                dominant_font_size: 12.0,
+                is_bold: false,
+                is_monospace: false,
+            };
+            let mut para = make_paragraph("", None);
+            para.lines = vec![first, second];
+            para.is_list_item = is_list_item;
+
+            let document = assemble_internal_document(vec![vec![para]], &[], None, &[], &Default::default());
+            let text = document
+                .elements
+                .iter()
+                .find(|e| matches!(e.kind, ElementKind::Paragraph | ElementKind::ListItem { .. }))
+                .map(|e| e.text.clone())
+                .expect("the paragraph should be emitted");
+            assert_eq!(text, "오늘 아침에 우리 집고양이와 공원에서 산책을 했다.");
         }
     }
 

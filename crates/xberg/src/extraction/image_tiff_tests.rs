@@ -200,6 +200,47 @@ fn scratch_selection_matches_a_fresh_copy_in_any_order() {
 }
 
 #[test]
+fn shared_scratch_selection_reuses_one_buffer_until_a_handle_is_retained() {
+    let kind = KINDS[0];
+    let bytes = build(kind, 3, 2);
+    let offsets = directory_offsets(kind, 3, 2);
+    let mut scratch = SingleFrameScratch::new(&bytes).expect("tiff header");
+
+    let first = scratch.select_shared(offsets[0]).unwrap();
+    assert_eq!(
+        first.as_slice(),
+        single_frame_tiff(&bytes, offsets[0]).unwrap().as_slice()
+    );
+    let address = first.as_ptr();
+    drop(first);
+    let second = scratch.select_shared(offsets[1]).unwrap();
+    assert_eq!(
+        second.as_ptr(),
+        address,
+        "a dropped handle lets the next frame reuse the buffer"
+    );
+    assert_eq!(
+        second.as_slice(),
+        single_frame_tiff(&bytes, offsets[1]).unwrap().as_slice()
+    );
+
+    let third = scratch.select_shared(offsets[2]).unwrap();
+    assert_ne!(
+        third.as_ptr(),
+        second.as_ptr(),
+        "a retained handle must keep its own frame"
+    );
+    assert_eq!(
+        second.as_slice(),
+        single_frame_tiff(&bytes, offsets[1]).unwrap().as_slice()
+    );
+    assert_eq!(
+        third.as_slice(),
+        single_frame_tiff(&bytes, offsets[2]).unwrap().as_slice()
+    );
+}
+
+#[test]
 fn single_frame_tiff_refuses_an_offset_past_the_end_and_a_cut_directory() {
     for kind in KINDS {
         let bytes = build(kind, 2, 2);

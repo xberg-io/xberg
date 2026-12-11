@@ -697,7 +697,9 @@ fn normalize_embeddings(embeddings: &mut [Vec<f32>]) {
     #[cfg(not(target_arch = "wasm32"))]
     if embeddings.len() >= PARALLEL_THRESHOLD {
         use rayon::prelude::*;
-        embeddings.par_iter_mut().for_each(|v| normalize_in_place(v));
+        crate::core::config::concurrency::run_parallel(|| {
+            embeddings.par_iter_mut().for_each(|v| normalize_in_place(v))
+        });
         return;
     }
     embeddings.iter_mut().for_each(|v| normalize_in_place(v));

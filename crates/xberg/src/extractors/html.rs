@@ -1375,16 +1375,16 @@ impl SyncExtractor for HtmlExtractor {
         // matters for pages saved without the HTTP header that named their charset);
         // without it every undecodable byte becomes U+FFFD. Either way the caller is told
         // when characters were replaced instead of being handed silent mojibake (#171). ~keep
-        let (html, decoded_lossily) = match utf8_validation::from_utf8(content) {
-            Ok(valid) => (valid.to_string(), false),
+        let (html, decoded_lossily): (Cow<'_, str>, bool) = match utf8_validation::from_utf8(content) {
+            Ok(valid) => (Cow::Borrowed(valid), false),
             Err(_) => match declared_html_encoding(content) {
                 Some(encoding) => {
                     let (text, _, had_errors) = encoding.decode(content);
-                    (text.into_owned(), had_errors)
+                    (text, had_errors)
                 }
                 None => {
                     if let Some(outcome) = crate::utils::decode_if_mostly_utf8(content) {
-                        (outcome.text, outcome.replaced_characters)
+                        (Cow::Owned(outcome.text), outcome.replaced_characters)
                     } else {
                         let outcome = crate::utils::decode_with_provenance(content, None);
                         // Where that loses characters, an XML declaration naming an encoding that reads the page
@@ -1396,8 +1396,8 @@ impl SyncExtractor for HtmlExtractor {
                             .flatten()
                             .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(content));
                         match declared {
-                            Some(text) => (text.into_owned(), false),
-                            None => (outcome.text, outcome.replaced_characters),
+                            Some(text) => (text, false),
+                            None => (Cow::Owned(outcome.text), outcome.replaced_characters),
                         }
                     }
                 }
@@ -1420,8 +1420,9 @@ impl SyncExtractor for HtmlExtractor {
         let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
 
         // The structure's own conversion builds the table elements and their `doc.tables` entries,
-        // so the separately rendered table data is not requested. Images stay on: they set the
-        // structure's `image_index`.
+        // so the separately rendered table data is not requested. Image bytes come from the
+        // dedicated pass below when the config wants them, and the structure's `image_index` is
+        // not read, so decoding them here would only be repeated.
         let (content_text, mut html_metadata, _, doc_structure, conversion_warnings) =
             crate::extraction::html::convert_html_structured(
                 &html,
@@ -1429,7 +1430,7 @@ impl SyncExtractor for HtmlExtractor {
                 Some(config.output_format.clone()),
                 crate::extraction::html::StructuredParts {
                     tables: false,
-                    images: true,
+                    images: false,
                 },
             )?;
         // The LaTeX pass only improves the Markdown, so its failure keeps the plain pass.
@@ -1627,7 +1628,6 @@ impl SyncExtractor for HtmlExtractor {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn html_extract_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     HtmlExtractor::new().extract_sync(content, mime_type, config)
 }
@@ -1654,7 +1654,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
             .await
             .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
         }
-        self.extract_sync(content, mime_type, config)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
     }
 
     #[cfg(feature = "tokio-runtime")]
@@ -3271,5 +3271,69 @@ mod tests {
             "{error:?}"
         );
         assert!(message.contains("security_limits.max_html_elements"), "{message}");
+    }
+
+    /// Everything a caller can observe from an extraction, as one comparable string.
+    fn observed_output(doc: &InternalDocument) -> String {
+        let elements: Vec<String> = doc
+            .elements
+            .iter()
+            .map(|e| format!("{:?}:{}", e.kind, e.text))
+            .collect();
+        let uris: Vec<String> = doc.uris.iter().map(|u| format!("{}|{:?}", u.url, u.label)).collect();
+        let images: Vec<String> = doc
+            .images
+            .iter()
+            .map(|i| {
+                format!(
+                    "{}:{}x{:?}:{}",
+                    i.format,
+                    i.data.len(),
+                    i.width,
+                    i.description.clone().unwrap_or_default()
+                )
+            })
+            .collect();
+        format!(
+            "pre={:?}\nelements={elements:?}\ntables={:?}\nuris={uris:?}\nimages={images:?}",
+            doc.pre_rendered_content, doc.tables
+        )
+    }
+
+    const PINNED_PAGE: &str = concat!(
+        "<html><head><title>Pinned</title></head><body><h1>Report</h1><p>Intro <b>bold</b> <a href=\"https://e.com\">link</a></p>",
+        "<table><caption>Scores</caption><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>1</td></tr></table>",
+        "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==\" alt=\"a photo\">",
+        "<img src=\"https://e.com/x.png\" alt=\"remote\"><p>End</p></body></html>"
+    );
+
+    #[test]
+    fn should_pin_every_output_format_with_and_without_image_extraction() {
+        let mut observed = String::new();
+        for format in [
+            OutputFormat::Markdown,
+            OutputFormat::Plain,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
+            for extract_images in [false, true] {
+                let config = ExtractionConfig {
+                    output_format: format.clone(),
+                    images: extract_images.then(|| crate::core::config::ImageExtractionConfig {
+                        extract_images: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                let doc = HtmlExtractor::new()
+                    .extract_sync(PINNED_PAGE.as_bytes(), "text/html", &config)
+                    .unwrap();
+                observed.push_str(&format!(
+                    "### {format:?} images={extract_images}\n{}\n",
+                    observed_output(&doc)
+                ));
+            }
+        }
+        assert_eq!(observed, include_str!("html/pinned_output.txt"));
     }
 }

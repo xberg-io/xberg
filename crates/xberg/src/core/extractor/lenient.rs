@@ -68,6 +68,7 @@ pub(super) fn recovery_reason(error: &XbergError, mime_type: &str, config: &Extr
             let limit = match security {
                 SecurityError::EntityTooLong { .. } => "security_limits.max_entity_length",
                 SecurityError::TooManyCells { .. } => "security_limits.max_table_cells",
+                SecurityError::ContentTooLarge { .. } => "security_limits.max_content_size",
                 _ => return None,
             };
             Some(format!(

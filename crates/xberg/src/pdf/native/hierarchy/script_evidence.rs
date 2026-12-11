@@ -26,7 +26,35 @@ pub(crate) struct SegmentKey {
     role: Option<u8>,
 }
 
+fn key_fields(segment: &SegmentData) -> ([u32; 7], [bool; 3], Option<u8>) {
+    (
+        [
+            segment.x,
+            segment.y,
+            segment.width,
+            segment.height,
+            segment.font_size,
+            segment.baseline_y,
+            segment.rotation_degrees,
+        ]
+        .map(f32::to_bits),
+        [segment.is_bold, segment.is_italic, segment.is_monospace],
+        segment.assigned_role,
+    )
+}
+
 impl SegmentKey {
+    /// `self == SegmentKey::from(segment)` without copying the segment text.
+    pub(crate) fn matches(&self, segment: &SegmentData) -> bool {
+        let (geometry, style, role) = key_fields(segment);
+        self.text == segment.text && self.geometry == geometry && self.style == style && self.role == role
+    }
+
+    /// `SegmentKey::from(a) == SegmentKey::from(b)` without copying either text.
+    pub(crate) fn same_segment(a: &SegmentData, b: &SegmentData) -> bool {
+        a.text == b.text && key_fields(a) == key_fields(b)
+    }
+
     pub(crate) fn is_single_glyph(&self) -> bool {
         let mut chars = self.text.chars();
         chars.next().is_some_and(|glyph| !glyph.is_whitespace()) && chars.next().is_none()
@@ -35,20 +63,12 @@ impl SegmentKey {
 
 impl From<&SegmentData> for SegmentKey {
     fn from(segment: &SegmentData) -> Self {
+        let (geometry, style, role) = key_fields(segment);
         Self {
             text: segment.text.clone(),
-            geometry: [
-                segment.x,
-                segment.y,
-                segment.width,
-                segment.height,
-                segment.font_size,
-                segment.baseline_y,
-                segment.rotation_degrees,
-            ]
-            .map(f32::to_bits),
-            style: [segment.is_bold, segment.is_italic, segment.is_monospace],
-            role: segment.assigned_role,
+            geometry,
+            style,
+            role,
         }
     }
 }
@@ -75,13 +95,13 @@ impl ScriptOwner {
     }
 
     pub(crate) fn matches_script(&self, segment: &SegmentData) -> bool {
-        SegmentKey::from(segment) == SegmentKey::from(self.script.as_ref())
+        SegmentKey::same_segment(segment, self.script.as_ref())
     }
 
     pub(crate) fn follows(&self, previous: &SegmentData, next: &SegmentData) -> bool {
         self.matches_script(next)
-            && (SegmentKey::from(previous) == SegmentKey::from(self.base.as_ref())
-                || self.run.contains(&SegmentKey::from(previous)))
+            && (SegmentKey::same_segment(previous, self.base.as_ref())
+                || self.run.iter().any(|key| key.matches(previous)))
     }
 
     pub(crate) fn survives(&self, segments: &[SegmentData]) -> bool {

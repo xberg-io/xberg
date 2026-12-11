@@ -6,6 +6,21 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// How long a caller waits for a pooled model slot before giving up. Slots are held for one
+/// inference or load, so a wait this long means the holders are stuck, not busy.
+pub(crate) const MODEL_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The timeout error for a wait on a pooled model or its admission queue that outlasted
+/// [`MODEL_WAIT_TIMEOUT`].
+#[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+pub(crate) fn wait_timeout_error(waited: Duration) -> crate::XbergError {
+    crate::XbergError::Timeout {
+        elapsed_ms: u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+        limit_ms: u64::try_from(MODEL_WAIT_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+    }
+}
 
 struct PoolState<T> {
     available: Vec<T>,
@@ -65,19 +80,36 @@ impl<T: Send> ModelCache<T> {
     /// or wait until an existing lease is returned.
     #[cfg(test)]
     pub(crate) fn take_or_create<E>(&self, create_fn: impl FnOnce() -> Result<T, E>) -> Result<ModelLease<'_, T>, E> {
-        self.take_or_create_matching(|_| true, create_fn)
+        self.take_or_create_matching(
+            |_| true,
+            create_fn,
+            |_| unreachable!("the default wait is five minutes"),
+        )
     }
 
     /// Checkout a matching cached model while preserving the global capacity.
     ///
     /// When the pool is full of idle mismatches, one mismatch is evicted before
     /// construction. If every slot is checked out or constructing, the caller
-    /// waits for a return before deciding whether to reuse or evict it.
+    /// waits for a return before deciding whether to reuse or evict it. The wait is bounded by
+    /// [`MODEL_WAIT_TIMEOUT`]; `on_timeout` receives the time waited and builds the error.
     pub(crate) fn take_or_create_matching<E>(
         &self,
+        matches: impl FnMut(&T) -> bool,
+        create_fn: impl FnOnce() -> Result<T, E>,
+        on_timeout: impl FnOnce(Duration) -> E,
+    ) -> Result<ModelLease<'_, T>, E> {
+        self.take_or_create_matching_within(MODEL_WAIT_TIMEOUT, matches, create_fn, on_timeout)
+    }
+
+    fn take_or_create_matching_within<E>(
+        &self,
+        timeout: Duration,
         mut matches: impl FnMut(&T) -> bool,
         create_fn: impl FnOnce() -> Result<T, E>,
+        on_timeout: impl FnOnce(Duration) -> E,
     ) -> Result<ModelLease<'_, T>, E> {
+        let started = Instant::now();
         let mut state = self.lock_state();
         loop {
             if let Some(index) = state.available.iter().position(&mut matches) {
@@ -116,10 +148,21 @@ impl<T: Send> ModelCache<T> {
                 return Ok(lease);
             }
 
+            let elapsed = started.elapsed();
+            let Some(remaining) = timeout.checked_sub(elapsed).filter(|remaining| !remaining.is_zero()) else {
+                drop(state);
+                tracing::warn!(
+                    capacity = self.capacity,
+                    waited_ms = elapsed.as_millis(),
+                    "Timed out waiting for a pooled model"
+                );
+                return Err(on_timeout(elapsed));
+            };
             state = self
                 .returned
-                .wait(state)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
 
@@ -329,7 +372,7 @@ mod tests {
         drop(cache.take_or_create(|| Ok::<_, ()>(("a", 1))).unwrap());
 
         let matching = cache
-            .take_or_create_matching(|model| model.0 == "a", || Ok::<_, ()>(("new", 2)))
+            .take_or_create_matching(|model| model.0 == "a", || Ok::<_, ()>(("new", 2)), |_| ())
             .unwrap();
 
         assert_eq!(*matching, ("a", 1));
@@ -341,13 +384,13 @@ mod tests {
         drop(cache.take_or_create(|| Ok::<_, ()>(("old", 1))).unwrap());
 
         let replacement = cache
-            .take_or_create_matching(|model| model.0 == "new", || Ok::<_, ()>(("new", 2)))
+            .take_or_create_matching(|model| model.0 == "new", || Ok::<_, ()>(("new", 2)), |_| ())
             .unwrap();
         assert_eq!(*replacement, ("new", 2));
         drop(replacement);
 
         let reused = cache
-            .take_or_create_matching(|model| model.0 == "new", || Ok::<_, ()>(("unexpected", 3)))
+            .take_or_create_matching(|model| model.0 == "new", || Ok::<_, ()>(("unexpected", 3)), |_| ())
             .unwrap();
         assert_eq!(*reused, ("new", 2));
     }
@@ -386,6 +429,7 @@ mod tests {
                         panic_on_drop: false,
                     })
                 },
+                |_| (),
             );
         }));
         assert!(panic.is_err());
@@ -399,6 +443,7 @@ mod tests {
                         panic_on_drop: false,
                     })
                 },
+                |_| (),
             )
             .unwrap();
         assert_eq!(recovered.value, 3);
@@ -409,7 +454,7 @@ mod tests {
         let cache = ModelCache::with_capacity(2);
         drop(cache.take_or_create(|| Ok::<_, ()>(1)).unwrap());
         let checked_out = cache
-            .take_or_create_matching(|model| *model == 2, || Ok::<_, ()>(2))
+            .take_or_create_matching(|model| *model == 2, || Ok::<_, ()>(2), |_| ())
             .unwrap();
 
         let state = cache.lock_state();
@@ -418,5 +463,33 @@ mod tests {
         assert_eq!(state.available.len() + state.checked_out, 2);
         drop(state);
         drop(checked_out);
+    }
+
+    #[test]
+    fn a_full_pool_gives_up_after_the_wait_limit_and_recovers_when_a_lease_returns() {
+        let cache = ModelCache::with_capacity(1);
+        let held = cache.take_or_create(|| Ok::<_, ()>(1)).unwrap();
+
+        let started = Instant::now();
+        let timed_out = cache.take_or_create_matching_within(
+            Duration::from_millis(50),
+            |_| true,
+            || Ok::<_, Duration>(2),
+            |waited| waited,
+        );
+        let waited = timed_out.err().expect("a pool held by another lease times out");
+        assert!(waited >= Duration::from_millis(50), "waited only {waited:?}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(
+            cache.lock_state().checked_out,
+            1,
+            "a timed-out waiter must not take a slot"
+        );
+
+        drop(held);
+        let reused = cache
+            .take_or_create_matching_within(Duration::from_millis(50), |_| true, || Ok::<_, ()>(2), |_| ())
+            .unwrap();
+        assert_eq!(*reused, 1);
     }
 }

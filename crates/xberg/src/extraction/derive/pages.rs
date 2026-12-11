@@ -1047,7 +1047,8 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
         return None;
     }
 
-    let arc_tables: Vec<Arc<Table>> = doc.tables.iter().map(|t| Arc::new(t.clone())).collect();
+    // Cloned on first use: a table on no body page is never copied. ~keep
+    let mut arc_tables: Vec<Option<Arc<Table>>> = vec![None; doc.tables.len()];
 
     let pages: Vec<PageContent> = page_map
         .into_iter()
@@ -1068,8 +1069,9 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                 let mut picture_ocr_text = None;
                 match elem.kind {
                     ElementKind::Table { table_index } => {
-                        if let Some(arc_table) = arc_tables.get(table_index as usize) {
-                            tables.push(Arc::clone(arc_table));
+                        let index = table_index as usize;
+                        if let (Some(table), Some(slot)) = (doc.tables.get(index), arc_tables.get_mut(index)) {
+                            tables.push(Arc::clone(slot.get_or_insert_with(|| Arc::new(table.clone()))));
                         }
                     }
                     ElementKind::Image { image_index } if (image_index as usize) < doc.images.len() => {
@@ -2358,5 +2360,24 @@ mod plain_page_rerender_tests {
             .collect();
         assert_eq!(messages.len(), 1, "one page_boundaries warning: {messages:?}");
         assert!(messages[0].contains("Pages [2, 3] "), "pages in order: {messages:?}");
+    }
+
+    #[test]
+    fn build_pages_gives_each_page_only_the_tables_its_elements_reference() {
+        let table = |cell: &str| Table {
+            cells: vec![vec![cell.to_string()]],
+            ..Default::default()
+        };
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+        builder.push_table(table("page one"), Some(1), None);
+        builder.push_table(table("no page"), None, None);
+        builder.push_table(table("page two"), Some(2), None);
+        let doc = builder.build();
+
+        let pages = build_pages(&doc, false).expect("pages");
+        let cells = |page: &PageContent| page.tables.iter().map(|t| t.cells.clone()).collect::<Vec<_>>();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(cells(&pages[0]), vec![vec![vec!["page one".to_string()]]]);
+        assert_eq!(cells(&pages[1]), vec![vec![vec!["page two".to_string()]]]);
     }
 }
