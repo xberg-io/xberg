@@ -26,7 +26,7 @@
 
 **41)&#95;4(7-- 1)]** ----'--M_(6_+ I)
 
-# Sinceflow throughweakshockwavesis nearlyinsentropic,
+# Sinceflowthroughweakshockwavesis nearlyinsentropic,
 
 **(162)**
 
@@ -38,7 +38,7 @@ compressionsthroughsmallanglescanalsobecalculatedwith the aid of table II by reg
 
 oblique as well **as** normal shocks.
 
-mericalaccuracyis greaterthan that obtainedby retaining termsup to &#95;2in the aboveseries,and nearlyequalto that obtainedby retainingtermsup to 63.
+mericalaccuracyis greaterthan that obtainedby retaining termsup to &#95;2in the aboveseries,andnearlyequalto that obtainedby retainingtermsup to 63.
 
 *Charts* 2, 3, and 4 show the variation of shock-wave angle, pressure coefficient across a shock wave, and downstream Much number with flow-deflection angle for various upstream Mach numbers.
 
