@@ -2,7 +2,10 @@
 //! never closes, and where a `%` comment ends. Strict audit parsing and the object lexer do not use this module;
 //! they refuse an unclosed string.
 
-use super::parser::{fixed_arity, is_whitespace, is_whitespace_or_delimiter};
+use super::parser::{fixed_arity, is_operator_start, parse_operator_name, strict_operands};
+use crate::lexer::skip_ws;
+use crate::object::Object;
+use crate::parser::parse_strict_object;
 
 /// How far from its `(` a stop line may lie and still end an unclosed string: the PDF 1.7 limit for a string
 /// (Annex C). A stop line farther away leaves the string unclosed.
@@ -11,8 +14,8 @@ const STRING_RECOVERY_LOOKAHEAD: usize = 32_767;
 /// Where the literal string that opens at `data[open]` ends.
 ///
 /// `Closed(end)`: the matching `)`; `end` is the index after it. `Recovered(end)`: the string never closes and
-/// ends at `end`, the start of the first later line that holds a content operator with its own operands; the
-/// bytes between the `(` and `end` are dropped. `Unclosed`: no matching `)` and no such line within
+/// ends at `end`, the start of the first later line that holds a complete content operator (see `is_stop_line`);
+/// the bytes between the `(` and `end` are dropped. `Unclosed`: no matching `)` and no such line within
 /// `STRING_RECOVERY_LOOKAHEAD` bytes of the `(`; callers keep their old handling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum StringEnd {
@@ -26,20 +29,106 @@ pub(super) enum StringEnd {
 /// A string that closes is never cut, however long it is and whatever its lines look like: the scan always
 /// runs to the matching `)` first, and the stop line only counts when the data ends with the string open.
 pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
+    closing_paren_end(data, open).map_or_else(|| recovery_end(data, open), StringEnd::Closed)
+}
+
+/// The ends of the literal strings of one stream, for a scanner that asks about each string it meets.
+///
+/// Only a scan to the end of the data tells an unclosed string from one that closes. A scanner that resumes
+/// after a recovered string meets the next `(` before that end, so a new scan for each string costs the square
+/// of the stream length. The first unclosed string records which later `(` never close either; a later
+/// question about one of them scans only the recovery lookahead.
+pub(super) struct StringEnds<'a> {
+    data: &'a [u8],
+    unclosed: Option<UnclosedParens>,
+}
+
+impl<'a> StringEnds<'a> {
+    pub(super) fn new(data: &'a [u8]) -> Self {
+        Self { data, unclosed: None }
+    }
+
+    pub(super) fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
+    /// Where the literal string that opens at `data[open]` ends; the same answer as [`literal_string_end`].
+    pub(super) fn end(&mut self, open: usize) -> StringEnd {
+        let recorded = self.unclosed.as_ref().is_some_and(|record| open >= record.from);
+        if recorded && self.unclosed.as_ref().is_some_and(|record| record.holds(open)) {
+            return recovery_end(self.data, open);
+        }
+        if let Some(end) = closing_paren_end(self.data, open) {
+            return StringEnd::Closed(end);
+        }
+        if !recorded {
+            self.unclosed = Some(UnclosedParens::after(self.data, open));
+        }
+        recovery_end(self.data, open)
+    }
+}
+
+/// A string at `from` that reaches the end of the data unclosed, and every later `(` whose string does the same.
+///
+/// A string that opens at a later `(` is read from the byte after it, and the scan from `from` also passes that
+/// byte whether the `(` was escaped in it or not. Both scans read the same escapes from there on, so the later
+/// string closes at the first `)` that closes the innermost unescaped `(` open at its start.
+struct UnclosedParens {
+    from: usize,
+    parens: Vec<usize>,
+}
+
+impl UnclosedParens {
+    fn after(data: &[u8], from: usize) -> Self {
+        let mut open: Vec<usize> = Vec::new();
+        let mut escaped: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut i = from + 1;
+        while i < data.len() {
+            count_scan_step();
+            match data[i] {
+                b'\\' if i + 1 < data.len() => {
+                    if data[i + 1] == b'(' {
+                        escaped.push((i + 1, open.last().copied()));
+                    }
+                    i += escape_len(data, i);
+                }
+                b'(' => {
+                    open.push(i);
+                    i += 1;
+                }
+                b')' => {
+                    open.pop();
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+        }
+        // `open` keeps the unescaped parens that never close, in order; an escaped one shares the fate of the
+        // innermost unescaped paren open before it, or of the string at `from` when there is none. ~keep
+        let shared: Vec<usize> = escaped
+            .into_iter()
+            .filter(|(_, with)| with.is_none_or(|with| open.binary_search(&with).is_ok()))
+            .map(|(at, _)| at)
+            .collect();
+        let mut parens = open;
+        parens.extend(shared);
+        parens.sort_unstable();
+        Self { from, parens }
+    }
+
+    fn holds(&self, open: usize) -> bool {
+        open == self.from || self.parens.binary_search(&open).is_ok()
+    }
+}
+
+/// The index after the `)` that closes the string that opens at `data[open]`, or `None` when the data ends first.
+fn closing_paren_end(data: &[u8], open: usize) -> Option<usize> {
     let mut i = open + 1;
     let mut depth: u32 = 1;
-    let mut stop: Option<usize> = None;
     while i < data.len() {
+        count_scan_step();
         match data[i] {
-            // An escape takes the next byte; a backslash before a line break escapes the whole break, so
-            // the next line does not start here. ~keep
-            b'\\' if i + 1 < data.len() => {
-                i += if data[i + 1] == b'\r' && data.get(i + 2) == Some(&b'\n') {
-                    3
-                } else {
-                    2
-                };
-            }
+            b'\\' if i + 1 < data.len() => i += escape_len(data, i),
             b'(' => {
                 depth += 1;
                 i += 1;
@@ -48,22 +137,58 @@ pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
                 depth -= 1;
                 i += 1;
                 if depth == 0 {
-                    return StringEnd::Closed(i);
-                }
-            }
-            b'\r' | b'\n' => {
-                if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
-                    i += 1;
-                }
-                i += 1;
-                if stop.is_none() && i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line(&data[i..]) {
-                    stop = Some(i);
+                    return Some(i);
                 }
             }
             _ => i += 1,
         }
     }
-    stop.map_or(StringEnd::Unclosed, StringEnd::Recovered)
+    None
+}
+
+/// Where a string that opens at `data[open]` and never closes ends: `Recovered` at the first stop line within
+/// `STRING_RECOVERY_LOOKAHEAD` bytes of the `(`, else `Unclosed`.
+fn recovery_end(data: &[u8], open: usize) -> StringEnd {
+    let mut i = open + 1;
+    while i < data.len() && i - open <= STRING_RECOVERY_LOOKAHEAD {
+        count_scan_step();
+        match data[i] {
+            b'\\' if i + 1 < data.len() => i += escape_len(data, i),
+            b'\r' | b'\n' => {
+                i += if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                if i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line(&data[i..]) {
+                    return StringEnd::Recovered(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    StringEnd::Unclosed
+}
+
+/// The length of the escape at `data[i]` (a `\` with a byte after it). A backslash before a line break escapes the
+/// whole break, so the next line does not start there.
+fn escape_len(data: &[u8], i: usize) -> usize {
+    if data[i + 1] == b'\r' && data.get(i + 2) == Some(&b'\n') {
+        3
+    } else {
+        2
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bytes the string scans of this module have stepped over on this thread; tests bound the work of a scanner.
+    pub(super) static SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn count_scan_step() {
+    #[cfg(test)]
+    SCAN_STEPS.with(|steps| steps.set(steps.get() + 1));
 }
 
 /// The end of the `%` comment that starts at `data[i]`: the index of its line break, or the end of the data.
@@ -87,111 +212,52 @@ pub(super) fn resync_len(input: &[u8]) -> usize {
     1
 }
 
-/// One operand on a stop line: the index after it, and whether it holds a string that a show operator reads.
-struct Operand {
-    end: usize,
-    shown: bool,
-}
-
-/// Whether the line at the start of `rest` is a content operator with its own operands: operands (numbers,
-/// names, arrays, dictionaries, hex strings) and then an operator keyword whose operand count matches, or a
-/// string or array of strings followed by a text-showing operator.
-///
-/// A line that opens a string it does not close, or holds a word that is not an operator, is not a stop line.
+/// Whether the line at the start of `rest` holds a complete content operator: the content parser's own objects
+/// as operands, then an operator that the strict operand rules accept with those operands. A line that opens a
+/// string, array or dictionary it does not close on the line, or holds a word that is not an operator, is not a
+/// stop line; a `%` comment on the line hides everything after it.
 fn is_stop_line(rest: &[u8]) -> bool {
     let end = rest
         .iter()
         .position(|&b| b == b'\n' || b == b'\r')
         .unwrap_or(rest.len());
-    let line = &rest[..end];
-    let mut i = 0;
-    let mut operands = 0usize;
-    let mut shown = false;
+    let mut input = &rest[..end];
+    let mut operands: Vec<Object> = Vec::new();
     loop {
-        while i < line.len() && is_whitespace(line[i]) {
-            i += 1;
-        }
-        let Some(&b) = line.get(i) else {
+        let Ok((next, _)) = skip_ws(input) else {
             return false;
         };
-        if b.is_ascii_alphabetic() || b == b'\'' || b == b'"' {
-            let start = i;
-            while i < line.len() && (line[i].is_ascii_alphanumeric() || matches!(line[i], b'*' | b'\'' | b'"')) {
-                i += 1;
-            }
-            return is_stop_operator(&line[start..i], operands, shown);
-        }
-        let Some(operand) = scan_operand(line, i) else {
+        let Some(&first) = next.first() else {
             return false;
         };
-        i = operand.end;
-        operands += 1;
-        shown |= operand.shown;
-    }
-}
-
-/// Read the operand that starts at `line[i]`; `None` if no operand starts there or it does not close on the line.
-fn scan_operand(line: &[u8], i: usize) -> Option<Operand> {
-    match line[i] {
-        b'(' => match literal_string_end(line, i) {
-            StringEnd::Closed(end) => Some(Operand { end, shown: true }),
-            _ => None,
-        },
-        b'[' => scan_array(line, i),
-        b'<' if line.get(i + 1) == Some(&b'<') => line[i + 2..].windows(2).position(|w| w == b">>").map(|p| Operand {
-            end: i + p + 4,
-            shown: false,
-        }),
-        b'<' => line[i..].iter().position(|&b| b == b'>').map(|p| Operand {
-            end: i + p + 1,
-            shown: false,
-        }),
-        b'/' | b'0'..=b'9' | b'+' | b'-' | b'.' => {
-            let mut end = i + 1;
-            while end < line.len() && !is_whitespace_or_delimiter(line[end]) {
-                end += 1;
-            }
-            Some(Operand { end, shown: false })
+        if is_operator_start(first) {
+            return parse_operator_name(next).is_ok_and(|(_, name)| is_stop_operator(name, &operands));
         }
-        _ => None,
+        let Ok((next, object)) = parse_strict_object(next) else {
+            return false;
+        };
+        operands.push(object);
+        input = next;
     }
 }
 
-/// Read the array that opens at `line[i]`. A string in it must close inside the array.
-fn scan_array(line: &[u8], i: usize) -> Option<Operand> {
-    let mut j = i + 1;
-    let mut shown = false;
-    while j < line.len() && line[j] != b']' {
-        if line[j] == b'(' {
-            match literal_string_end(line, j) {
-                StringEnd::Closed(end) => {
-                    j = end;
-                    shown = true;
-                    continue;
-                }
-                _ => return None,
-            }
-        }
-        j += 1;
-    }
-    (j < line.len()).then_some(Operand { end: j + 1, shown })
-}
-
-/// Whether `op`, with `operands` operands before it, is a content operator that ends an unclosed string.
+/// Whether `name` with `operands` is an operator that ends an unclosed string.
 ///
-/// `shown` is true when one of the operands is a string. The operand counts come from `fixed_arity`; the
-/// operators with no operand and the ones with a variable count are listed here.
-fn is_stop_operator(op: &[u8], operands: usize, shown: bool) -> bool {
-    match op {
-        b"Tj" | b"TJ" | b"'" | b"\"" => shown,
-        b"q" | b"Q" | b"h" | b"S" | b"s" | b"f" | b"F" | b"f*" | b"B" | b"B*" | b"b" | b"b*" | b"n" | b"W" | b"W*"
-        | b"BT" | b"ET" | b"T*" | b"EMC" | b"BI" | b"BX" | b"EX" => operands == 0,
-        b"Do" => operands == 1,
-        b"sc" | b"SC" | b"scn" | b"SCN" => operands >= 1,
-        _ => std::str::from_utf8(op)
-            .ok()
-            .and_then(fixed_arity)
-            .is_some_and(|arity| arity == operands),
+/// The strict operand rules decide every operator they know. `TJ` also needs a string in its array, so that a
+/// stop line shows text. The operators the strict rules do not list keep their operand count: one or more for
+/// the colour setters `sc SC scn SCN`, none for `BI BX EX`, and the fixed count otherwise.
+fn is_stop_operator(name: &str, operands: &[Object]) -> bool {
+    match name {
+        "TJ" => {
+            strict_operands(name, operands)
+                && operands[0]
+                    .as_array()
+                    .is_some_and(|array| array.iter().any(|value| matches!(value, Object::String(_))))
+        }
+        "sc" | "SC" | "scn" | "SCN" => !operands.is_empty(),
+        "BI" | "BX" | "EX" => operands.is_empty(),
+        "cs" | "CS" | "sh" | "MP" | "DP" => fixed_arity(name) == Some(operands.len()),
+        _ => strict_operands(name, operands),
     }
 }
 
@@ -214,6 +280,84 @@ mod tests {
 
     fn is_stop(line: &str) -> bool {
         end_with_line(line) == StringEnd::Recovered("(broken text\n".len())
+    }
+
+    /// The rule in one pass, as the module first wrote it: the reference for the split scans and the record.
+    fn one_pass_end(data: &[u8], open: usize) -> StringEnd {
+        let mut i = open + 1;
+        let mut depth: u32 = 1;
+        let mut stop: Option<usize> = None;
+        while i < data.len() {
+            match data[i] {
+                b'\\' if i + 1 < data.len() => i += escape_len(data, i),
+                b'(' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b')' => {
+                    depth -= 1;
+                    i += 1;
+                    if depth == 0 {
+                        return StringEnd::Closed(i);
+                    }
+                }
+                b'\r' | b'\n' => {
+                    if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
+                        i += 1;
+                    }
+                    i += 1;
+                    if stop.is_none() && i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line(&data[i..]) {
+                        stop = Some(i);
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        stop.map_or(StringEnd::Unclosed, StringEnd::Recovered)
+    }
+
+    #[test]
+    fn every_string_of_generated_streams_ends_where_the_one_pass_rule_ends_it() {
+        // Streams of parens, escapes, line breaks and stop lines. The record answers each `(` in increasing order,
+        // as a scanner asks, and again from the start, as a second scanner of the same stream asks.
+        let pieces: [&[u8]; 9] = [
+            b"(",
+            b")",
+            b"\\(",
+            b"\\)",
+            b"\\\\",
+            b"\\\r\n",
+            b"\n0 0 m\n",
+            b"\r\nx",
+            b" a ",
+        ];
+        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+        for _ in 0..3000 {
+            let mut data = Vec::new();
+            for _ in 0..24 {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                data.extend_from_slice(pieces[(seed >> 33) as usize % pieces.len()]);
+            }
+            let opens: Vec<usize> = (0..data.len()).filter(|&i| data[i] == b'(').collect();
+            let mut strings = StringEnds::new(&data);
+            for &open in opens.iter().chain(&opens) {
+                let want = one_pass_end(&data, open);
+                assert_eq!(
+                    literal_string_end(&data, open),
+                    want,
+                    "{:?} at {open}",
+                    String::from_utf8_lossy(&data)
+                );
+                assert_eq!(
+                    strings.end(open),
+                    want,
+                    "{:?} at {open}",
+                    String::from_utf8_lossy(&data)
+                );
+            }
+        }
     }
 
     #[test]
@@ -389,6 +533,61 @@ mod tests {
             "(shown) '",
             "1 2 (shown) \"",
         ]);
+    }
+
+    #[test]
+    fn show_operators_with_a_hex_string_stop_the_string() {
+        assert_all_stop(&[
+            "<4142> Tj",
+            "[ <41> -5 <42> ] TJ",
+            "[ (a) <42> ] TJ",
+            "<4142> '",
+            "1 2 <4142> \"",
+        ]);
+    }
+
+    #[test]
+    fn show_operators_with_wrong_operands_do_not_stop_the_string() {
+        let lines = [
+            "(junk) 1 2 Tj", // extra operands after the string
+            "1 (junk) Tj",   // an extra operand before the string
+            "(a) (b) Tj",    // two strings
+            "(junk) TJ",     // TJ takes an array
+            "[ (a) ] Tj",    // Tj takes a string
+            "(junk) 1 '",    // an extra operand
+            "(junk) \"",     // a string without the two spacings
+            "1 (junk) 2 \"", // the string is not last
+            "[ (a) /N ] TJ", // a name in a TJ array
+            "[ <41 ] TJ",    // a hex string that does not close
+            "<41> 5 Tj",     // an extra operand after a hex string
+            "/F1 (x) Tf",    // a string where Tf takes a number
+            "(x) 0 m",       // a string where m takes a number
+        ];
+        for line in lines {
+            assert_eq!(
+                end_with_line(line),
+                StringEnd::Unclosed,
+                "{line:?} must not stop an unclosed string"
+            );
+        }
+    }
+
+    #[test]
+    fn a_comment_hides_the_rest_of_a_candidate_line() {
+        let lines = [
+            "[(junk) % ] TJ", // the `]` and the operator are in the comment
+            "(junk) % Tj",    // the operator is in the comment
+            "3 4 % m",        // the operator is in the comment
+            "% 3 4 m",        // the whole line is a comment
+        ];
+        for line in lines {
+            assert_eq!(
+                end_with_line(line),
+                StringEnd::Unclosed,
+                "{line:?} must not stop an unclosed string"
+            );
+        }
+        assert_all_stop(&["3 4 m % a comment after the operator", "[ (a) ] TJ % ] TJ"]);
     }
 
     #[test]

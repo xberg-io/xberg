@@ -19,7 +19,7 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use crate::content::operators::{Operator, TextElement};
-use crate::content::skip::{StringEnd, literal_string_end, resync_len, skip_comment};
+use crate::content::skip::{StringEnd, StringEnds, literal_string_end, resync_len, skip_comment};
 use crate::error::Result;
 use crate::lexer::skip_ws;
 use crate::object::Object;
@@ -288,6 +288,7 @@ fn visit_path_operators(
     let mut operand_start: usize = 0;
     let mut consecutive_errors: usize = 0;
     let mut stopped = false;
+    let mut strings = StringEnds::new(data);
 
     loop {
         if stopped {
@@ -412,7 +413,7 @@ fn visit_path_operators(
                 let operands = &data[operand_start..op_start];
 
                 if op == b"BT" {
-                    match scan_to_et(&data[i..]) {
+                    match scan_to_et(&mut strings, i) {
                         Some(rest) => {
                             i = len - rest.len();
                             operand_start = i;
@@ -844,6 +845,7 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
 
     // Font tracking: store (name, size) pairs in a table, reference by index
     // in ctm_stack to avoid String cloning on every q/Q. ~keep
+    let mut strings = StringEnds::new(data);
     let mut font_table: Vec<(String, f32)> = Vec::new();
     let mut current_font_idx: Option<usize> = None;
     let mut ctm_stack: Vec<(
@@ -1070,7 +1072,7 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
         // kept: they may belong to a following `"`, and any other operator
         // resets the buffer itself. ~keep
         if b == b'(' {
-            i = match literal_string_end(data, i) {
+            i = match strings.end(i) {
                 StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
                 StringEnd::Unclosed => len,
             };
@@ -1882,10 +1884,11 @@ fn has_unbalanced_restore(data: &[u8], start: usize, end: usize) -> bool {
     let end = end.min(data.len());
     let mut depth: i32 = 0;
     let mut i = start;
+    let mut strings = StringEnds::new(&data[..end]);
     while i < end {
         match data[i] {
             b'(' => {
-                i = match literal_string_end(&data[..end], i) {
+                i = match strings.end(i) {
                     StringEnd::Closed(e) | StringEnd::Recovered(e) => e,
                     StringEnd::Unclosed => end,
                 };
@@ -2493,6 +2496,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
     let mut input = data;
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
+    let mut strings = StringEnds::new(data);
 
     while !input.is_empty() {
         if let Ok((rest, _)) = multispace0::<&[u8], nom::error::Error<&[u8]>>.parse(input) {
@@ -2507,7 +2511,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
         }
 
         if inside_text {
-            match scan_to_et(input) {
+            match scan_to_et(&mut strings, data.len() - input.len()) {
                 Some(rest) => {
                     input = rest;
                     inside_text = false;
@@ -2560,9 +2564,11 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
 }
 
 /// Skip forward until we find the ET operator (end text).
-/// Returns the remaining input after ET, or None if not found.
-fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
-    let mut i = 0;
+/// Returns the remaining input after ET, or None if not found. The search starts at `from` in the stream of
+/// `strings`, which the caller keeps for the whole stream so that each string is scanned once.
+fn scan_to_et<'a>(strings: &mut StringEnds<'a>, from: usize) -> Option<&'a [u8]> {
+    let data = strings.data();
+    let mut i = from;
     while i + 1 < data.len() {
         if data[i] == b'%' {
             while i < data.len() && !matches!(data[i], b'\r' | b'\n') {
@@ -2571,14 +2577,15 @@ fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
             continue;
         }
         if data[i] == b'E' && data[i + 1] == b'T' {
-            let before_ok = i == 0 || data[i - 1].is_ascii_whitespace() || data[i - 1] == b')' || data[i - 1] == b'>';
+            let before_ok =
+                i == from || data[i - 1].is_ascii_whitespace() || data[i - 1] == b')' || data[i - 1] == b'>';
             let after_ok = i + 2 >= data.len() || data[i + 2].is_ascii_whitespace() || data[i + 2] == b'%';
             if before_ok && after_ok {
                 return Some(&data[i + 2..]);
             }
         }
         if data[i] == b'(' {
-            i = skip_literal_string_for_et_scan(data, i);
+            i = skip_literal_string_for_et_scan(strings, i);
             continue;
         }
         if data[i] == b'<' && (i + 1 >= data.len() || data[i + 1] != b'<') {
@@ -2593,10 +2600,10 @@ fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
 /// Skips a literal string starting at `(` in `scan_to_et`'s ET search,
 /// honoring nested parens and backslash escapes so a `)` inside a string
 /// doesn't terminate it early. Pure code motion out of `scan_to_et`. ~keep
-fn skip_literal_string_for_et_scan(data: &[u8], start: usize) -> usize {
-    match literal_string_end(data, start) {
+fn skip_literal_string_for_et_scan(strings: &mut StringEnds, start: usize) -> usize {
+    match strings.end(start) {
         StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
-        StringEnd::Unclosed => data.len(),
+        StringEnd::Unclosed => strings.data().len(),
     }
 }
 
@@ -2674,7 +2681,7 @@ fn parse_operator(input: &[u8], strict: bool) -> IResult<&[u8], Operator> {
 }
 
 // Strict visitors decide whether supported graphics operators invalidate their evidence.
-fn strict_operands(name: &str, operands: &[Object]) -> bool {
+pub(super) fn strict_operands(name: &str, operands: &[Object]) -> bool {
     let signature = match name {
         "q" | "Q" | "BT" | "ET" | "T*" | "EMC" | "h" | "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n" => {
             ""
@@ -2721,7 +2728,7 @@ fn probe_number(object: &Object) -> bool {
 /// Check if a byte could start an operator name.
 ///
 /// Operators start with alphabetic characters or special characters like ' or "
-fn is_operator_start(byte: u8) -> bool {
+pub(super) fn is_operator_start(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || byte == b'\'' || byte == b'"' || byte == b'*'
 }
 
@@ -2731,7 +2738,7 @@ fn is_operator_start(byte: u8) -> bool {
 /// - Single quote (') for the Quote operator
 /// - Double quote (") for the DoubleQuote operator
 /// - Star (*) for T* operator
-fn parse_operator_name(input: &[u8]) -> IResult<&[u8], &str> {
+pub(super) fn parse_operator_name(input: &[u8]) -> IResult<&[u8], &str> {
     let (input, name_bytes) =
         take_while1(|c: u8| c.is_ascii_alphanumeric() || c == b'\'' || c == b'"' || c == b'*').parse(input)?;
 
@@ -3381,12 +3388,12 @@ fn find_and_extract_image_data(input: &[u8]) -> IResult<&[u8], Vec<u8>> {
 }
 
 /// Check if a byte is whitespace (null, tab, LF, FF, CR, space — PDF spec Table 1).
-pub(super) fn is_whitespace(byte: u8) -> bool {
+fn is_whitespace(byte: u8) -> bool {
     matches!(byte, b'\x00' | b'\t' | b'\r' | b'\n' | b'\x0C' | b' ')
 }
 
 /// Check if a byte is whitespace or a PDF delimiter.
-pub(super) fn is_whitespace_or_delimiter(byte: u8) -> bool {
+fn is_whitespace_or_delimiter(byte: u8) -> bool {
     is_whitespace(byte)
         || matches!(
             byte,
@@ -7616,7 +7623,7 @@ mod tests {
     #[test]
     fn test_scan_to_et_basic() {
         let data = b"/F1 12 Tf (Hello) Tj ET";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_some());
         let remaining = result.unwrap();
         assert!(remaining.is_empty() || remaining[0] != b'E');
@@ -7625,21 +7632,21 @@ mod tests {
     #[test]
     fn test_scan_to_et_with_string_containing_et() {
         let data = b"(text ET here) Tj ET";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_some());
     }
 
     #[test]
     fn test_scan_to_et_no_et() {
         let data = b"/F1 12 Tf (Hello) Tj";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_none());
     }
 
     #[test]
     fn test_scan_to_et_in_hex_string() {
         let data = b"<4554> Tj ET";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_some());
     }
 
