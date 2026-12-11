@@ -17,6 +17,7 @@ use crate::Result;
 use crate::candle_ocr::config::{
     CandleDeepseekOcrDtype, DeepseekOcrBackendOptions, parse_backend_options, validate_optional_non_empty,
 };
+use crate::candle_ocr::default_dtype_for;
 use crate::core::config::OcrConfig;
 use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
@@ -26,20 +27,6 @@ use xberg_candle_ocr::DType;
 use xberg_candle_ocr::Device;
 use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::DeepseekOCREngine;
-
-/// Pick the floating-point precision that matches the actual compute device.
-///
-/// A BF16 checkpoint loaded as F32 doubles the weight footprint for no accuracy benefit -- on
-/// an L4 (24 GB) this was the 16.5 GB reported in #1674 for a 3B-parameter model whose weights
-/// are 6.67 GB in their native BF16 form. Metal's BF16 kernel coverage is incomplete, so F16 is
-/// the safe default there instead; CPU inference stays F32 for broad portability.
-fn default_dtype_for(device: &Device) -> DType {
-    match device {
-        Device::Cuda(_) => DType::BF16,
-        Device::Metal(_) => DType::F16,
-        Device::Cpu => DType::F32,
-    }
-}
 
 /// Map a parsed `backend_options.dtype` request to a concrete [`DType`]. `Auto` defers to
 /// [`default_dtype_for`], so it returns `None` here.

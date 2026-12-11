@@ -1,5 +1,5 @@
 use crate::error::{Result, XbergError};
-use crate::stopwords::STOPWORDS;
+use crate::stopwords::language_stopwords;
 use crate::text::token_reduction::config::TokenReductionConfig;
 use ahash::{AHashMap, AHashSet};
 use regex::Regex;
@@ -43,10 +43,8 @@ impl FilterPipeline {
     /// # Errors
     /// Returns a `XbergError::Validation` if any preserve patterns are invalid regex
     pub(crate) fn new(config: &Arc<TokenReductionConfig>, language: &str) -> Result<Self> {
-        let base = STOPWORDS.get(language).unwrap_or_else(|| {
-            STOPWORDS
-                .get("en")
-                .expect("English stopwords must be available - indicates build failure if missing")
+        let base = language_stopwords(language).unwrap_or_else(|| {
+            language_stopwords("en").expect("English stopwords must be available - indicates build failure if missing")
         });
         let mut custom = AHashSet::new();
 
@@ -350,7 +348,7 @@ mod tests {
         });
         let pipeline = FilterPipeline::new(&config, "en").unwrap();
 
-        let mut merged = STOPWORDS.get("en").unwrap().clone();
+        let mut merged = language_stopwords("en").unwrap().clone();
         merged.insert("zzcustomzz".to_string());
 
         let input = "The quick zzcustomzz brown fox and the lazy dog is here with Zzcustomzz";
@@ -358,7 +356,7 @@ mod tests {
             remove_stopwords(input, &pipeline.stopwords, &pipeline.preserve_patterns),
             remove_stopwords(input, &merged, &pipeline.preserve_patterns)
         );
-        assert!(!STOPWORDS.get("en").unwrap().contains("zzcustomzz"));
+        assert!(!language_stopwords("en").unwrap().contains("zzcustomzz"));
     }
 
     #[cfg_attr(coverage, ignore = "coverage instrumentation disables SIMD stopword paths")]

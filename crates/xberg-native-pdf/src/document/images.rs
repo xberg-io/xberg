@@ -34,7 +34,7 @@ impl PdfDocument {
         let mut visited = HashSet::new();
         let mut path = Vec::new();
 
-        let obj_nums: Vec<u32> = self.xref.entries.keys().copied().collect();
+        let obj_nums: Vec<u32> = self.xref.entries.keys().collect();
         for obj_num in obj_nums {
             let obj_ref = ObjectRef::new(obj_num, 0);
             if !visited.contains(&obj_ref) {
