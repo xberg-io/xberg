@@ -474,3 +474,21 @@ fn should_not_populate_native_cache_during_bounded_source_reads() {
     let cached = document.resolve_object_for_proof(contents, BUDGET).unwrap().unwrap().1;
     assert!(cached < first, "the ordinary resolver still caches this real object");
 }
+
+#[test]
+fn should_decline_an_array_comment_whose_payload_is_otherwise_harmless() {
+    let (input, _) = source_with_array_comment(b"1");
+    declined(&input, BUDGET);
+    let mut document = lopdf::Document::load_mem(&alternate_actual_text()).unwrap();
+    content(
+        &mut document,
+        b"BT /F2+0 24 Tf ( ) Tj 1 0 0 1 100 650 Tm [ 1\n] TJ ET".to_vec(),
+    );
+    let mut control = Vec::new();
+    document.save_to(&mut control).unwrap();
+    let document = PdfDocument::from_bytes(control).unwrap();
+    assert!(
+        preflight(&document, 0, BUDGET).unwrap(),
+        "the same source without the comment is admitted, so the comment alone decides"
+    );
+}
