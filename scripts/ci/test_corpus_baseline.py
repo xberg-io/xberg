@@ -23,6 +23,7 @@ SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 # on its first call only, XBERG_FAKE_FAIL_ALL makes every call exit 127 like a binary that lacks a library, and
 # XBERG_FAKE_SLOW makes such a document sleep past any timeout, and XBERG_FAKE_OK_FIRST makes such a document read ok
 # once (FAKE_OK_MARK names the file that records it) and exit 1 on every later call.
+# XBERG_FAKE_EMPTY makes such a document read ok with no words (`|` splits several paths).
 # FAKE_CALLS names a file that receives the path of every call.
 FAKE = """#!/usr/bin/env python3
 import json, os, re, sys, time
@@ -58,6 +59,9 @@ if once and path.endswith(once) and not os.path.exists(os.environ["FAKE_ONCE_MAR
 if (fail and any(path.endswith(s) for s in fail.split("|"))) or (os.path.basename(path).startswith("bad") and not os.path.exists(path + ".fixed")):
     sys.exit(1)
 text = open(path, encoding="utf-8").read()
+empty = os.environ.get("XBERG_FAKE_EMPTY")
+if empty and any(path.endswith(s) for s in empty.split("|")):
+    text = ""
 plant = os.environ.get("XBERG_PLANT_LOSS")
 if plant and path.endswith(plant):
     text = re.sub(r"\\s*\\w+\\s*$", "", text)
@@ -102,7 +106,9 @@ def run(*args: str, env: dict[str, str] | None = None) -> tuple[int, str]:
     return done.returncode, done.stdout
 
 
-class CheckTests(unittest.TestCase):
+class CheckCase(unittest.TestCase):
+    """The fixture of the word check: a corpus, a fake extractor and a reference."""
+
     def setUp(self) -> None:
         tmp = tempfile.mkdtemp(prefix="corpus-baseline-test-")
         self.addCleanup(shutil.rmtree, tmp)
@@ -154,6 +160,8 @@ class CheckTests(unittest.TestCase):
         code, text = self.cli(out, "--reference", str(self.ref), "--noise-passes", "1", *extra, env=env)
         return code, [ln for ln in text.splitlines() if not ln.startswith(("CHECKED", "READ ", NOISE))]
 
+
+class CheckTests(CheckCase):
     def test_should_list_the_tracked_files_and_the_lock_file_objects(self) -> None:
         manifest = (self.ref / "manifest.tsv").read_text()
         for rel in [*DOCS, "only-in-lock.txt"]:
@@ -353,9 +361,88 @@ class CheckTests(unittest.TestCase):
 
         # 18 of 20 documents is the floor, 17 is under it
         assert findings(2) == (0, [])
-        shrunk = "SHRUNK the shard holds 17 documents, the reference holds 20 for it; at least 90%"
+        shrunk = "SHRUNK the shard holds 17 of the 20 reference documents of its slot; at least 90%"
         assert findings(3) == (1, [shrunk])
         assert findings(13) == (1, [shrunk.replace("17", "7")])
+
+
+class ReferenceTests(CheckCase):
+    def test_should_not_let_new_documents_stand_in_for_reference_documents_that_a_shard_dropped(self) -> None:
+        # three reference documents leave with a ledger line each, and four new documents arrive: the run reads 21
+        # documents, but only 17 of the 20 reference documents are held
+        removed = [f"many/m{i:02d}.txt" for i in range(3)]
+        self.tooling.write_text(json.dumps(dict(TOOLING, globs=[*TOOLING["globs"], *removed])))
+        self.ledger(*(f"{rel}\t*\t2\t0\tremoved" for rel in removed))
+        fresh = [f"new/n{i}.txt" for i in range(4)]
+        for rel in fresh:
+            self.put(rel, "brand new words")
+        subprocess.run(["git", "-C", str(self.root), "add", *fresh], check=True)
+        code, lines = self.check()
+        assert (code, [x for x in lines if x.startswith("SHRUNK")]) == (
+            1,
+            ["SHRUNK the shard holds 17 of the 20 reference documents of its slot; at least 90%"],
+        )
+        # the same drop with one new document fewer than needed to matter still fails; two dropped documents pass
+        self.tooling.write_text(json.dumps(dict(TOOLING, globs=[*TOOLING["globs"], *removed[:2]])))
+        self.ledger(*(f"{rel}\t*\t2\t0\tremoved" for rel in removed[:2]))
+        assert [x for x in self.check()[1] if x.startswith("SHRUNK")] == []
+
+    def test_should_fail_a_run_in_which_every_document_reads_ok_with_no_words(self) -> None:
+        # no reference: 19 documents read ok, none holds a word, so the lists must never become the reference
+        every = "|".join([*DOCS, "only-in-lock.txt"])
+        empty = {"XBERG_FAKE_EMPTY": every}
+        code, out = self.cli(self.tmp / "hollow", "--noise-passes", "1", env=empty)
+        assert (code, f"READ ok={TOTAL - 1} error=1 timeout=0" in out.splitlines()) == (1, True)
+        assert "EMPTY only 0 of 19 documents that read ok hold words; at least 50%" in out.splitlines()
+        # against the reference: the same run fails on the share and on the total, never on the read status
+        code, lines = self.check(env=empty)
+        assert code == 1
+        assert not [x for x in lines if x.startswith("UNREAD")]
+        assert "EMPTY 0 of the 18 documents with words in the reference hold words; at least 90%" in lines
+        assert any(
+            x.startswith("THIN the documents of the reference hold 0 words, the reference holds ") for x in lines
+        )
+
+    def test_should_fail_a_run_in_which_too_few_documents_with_words_keep_them(self) -> None:
+        # a.txt becomes long, so the total stays over 90% of the reference while two short documents go empty
+        self.put("a.txt", " ".join(f"w{i}" for i in range(300)))
+        assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+        empty = {"XBERG_FAKE_EMPTY": "many/m00.txt|many/m01.txt"}
+        code, lines = self.check(env=empty)
+        wanted = "EMPTY 16 of the 18 documents with words in the reference hold words; at least 90%"
+        assert (code, [x for x in lines if x.startswith(("EMPTY", "THIN"))]) == (1, [wanted])
+        # one empty document leaves 17 of 18, over the floor of 16.2
+        code, lines = self.check(env={"XBERG_FAKE_EMPTY": "many/m00.txt"})
+        assert [x for x in lines if x.startswith(("EMPTY", "THIN"))] == []
+
+    def test_should_fail_a_run_whose_documents_keep_their_words_in_name_only(self) -> None:
+        # every document still holds a word, but a.txt falls from 300 words to 1: under 90% of the reference total
+        self.put("a.txt", " ".join(f"w{i}" for i in range(300)))
+        assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+        self.put("a.txt", "w0")
+        code, lines = self.check()
+        thin = [x for x in lines if x.startswith(("EMPTY", "THIN"))]
+        assert (code, [x.split(" ")[0] for x in thin]) == (1, ["THIN"])
+        assert thin[0].startswith("THIN the documents of the reference hold ")
+
+    def test_should_judge_a_run_by_the_fixed_floor_when_the_reference_holds_no_words(self) -> None:
+        # a reference that an empty run left behind must not lock the check: a run with words passes, an empty one fails
+        every = "|".join([*DOCS, "only-in-lock.txt"])
+        assert self.cli(self.ref, "--noise-passes", "1", env={"XBERG_FAKE_EMPTY": every})[0] == 1
+        assert self.check()[0] == 0
+        code, lines = self.check(env={"XBERG_FAKE_EMPTY": every})
+        assert (code, "EMPTY only 0 of 19 documents that read ok hold words; at least 50%" in lines) == (1, True)
+
+    def test_should_pass_a_run_in_which_half_of_the_documents_that_read_hold_words(self) -> None:
+        # 19 documents read ok and empty.txt has no words: eight more empty ones leave 10 of 19, nine leave 9
+        names = [f"many/m{i:02d}.txt" for i in range(9)]
+        half = {"XBERG_FAKE_EMPTY": "|".join(names[:8])}
+        code, out = self.cli(self.tmp / "half", "--noise-passes", "1", env=half)
+        assert (code, "EMPTY" in out) == (0, False)
+        under = {"XBERG_FAKE_EMPTY": "|".join(names)}
+        code, out = self.cli(self.tmp / "under", "--noise-passes", "1", env=under)
+        floor = "EMPTY only 9 of 19 documents that read ok hold words; at least 50%"
+        assert (code, floor in out.splitlines()) == (1, True)
 
     def test_should_compare_a_shard_with_the_reference_documents_of_that_shard_only(self) -> None:
         for i in range(2):
@@ -389,19 +476,25 @@ class CheckTests(unittest.TestCase):
         held = [r.split("\t")[0] for r in (self.tmp / "out-1" / "manifest.tsv").read_text().split("\n")]
         slot = [rel for rel in extra if rel in held]
         assert len(slot) >= 3
-        shrunk_slot = "SHRUNK the shard holds 17 documents, the reference holds 21 for it; at least 90%"
+        shrunk_slot = "SHRUNK the shard holds 17 of the 21 reference documents of its slot; at least 90%"
         assert shrunk("a.txt", *slot[:3]) == [(1, [shrunk_slot]), (0, [])]
 
-    def test_should_count_a_renamed_document_as_held_and_not_as_lost(self) -> None:
-        # 5 of 20 documents renamed, each old name with a ledger line: the run holds 20 documents, as the reference
-        old = [f"many/m{i:02d}.txt" for i in range(5)]
-        for rel in old:
-            subprocess.run(
-                ["git", "-C", str(self.root), "mv", rel, rel.replace("many/m", "many/renamed-m")], check=True
-            )
-        self.ledger(*(f"{rel}\t*\t2\t0\trenamed" for rel in old))
-        code, lines = self.check()
-        assert (code, [ln for ln in lines if ln.startswith("SHRUNK")]) == (0, [])
+    def test_should_count_a_renamed_document_as_new_and_not_as_held(self) -> None:
+        # each old name has a ledger line and each new name is a document the reference does not list: 2 renamed of 20
+        # leave 18 reference documents held, which is the floor; 5 renamed leave 15
+        old: list[str] = []
+
+        def renamed(count: int) -> list[str]:
+            for rel in [f"many/m{i:02d}.txt" for i in range(len(old), count)]:
+                subprocess.run(
+                    ["git", "-C", str(self.root), "mv", rel, rel.replace("many/m", "many/renamed-m")], check=True
+                )
+                old.append(rel)
+            self.ledger(*(f"{rel}\t*\t2\t0\trenamed" for rel in old))
+            return [ln for ln in self.check()[1] if ln.startswith("SHRUNK")]
+
+        assert renamed(2) == []
+        assert renamed(5) == ["SHRUNK the shard holds 15 of the 20 reference documents of its slot; at least 90%"]
 
     def test_should_fail_a_reference_that_lists_a_document_as_ok_and_holds_no_words_of_it(self) -> None:
         (self.ref / "words" / "a.txt.tsv").unlink()
@@ -477,6 +570,8 @@ class CheckTests(unittest.TestCase):
         planted = check_shards({"XBERG_PLANT_LOSS": "a.txt"})
         assert sorted(planted) == [(0, []), (1, ["LOST a.txt possible x1"])]
 
+
+class LedgerAndListTests(CheckCase):
     def test_should_split_the_documents_over_two_shards_when_no_reference_exists(self) -> None:
         counts = []
         for i in range(2):
@@ -579,7 +674,7 @@ class CheckTests(unittest.TestCase):
         assert (done.returncode, "manifest.tsv" in done.stderr, "NOREFERENCE" in done.stdout) == (1, True, False)
 
     def test_should_check_a_tracked_document_with_a_non_ascii_name(self) -> None:
-        names = ["café.txt", "line break.txt"]
+        names = ["café.txt", "line\u2028break.txt"]
         for rel in names:
             self.put(rel, "some words here")
         subprocess.run(["git", "-C", str(self.root), "add", *names], check=True)
