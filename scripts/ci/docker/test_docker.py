@@ -37,6 +37,7 @@ BEST_VARIANT_SUFFIX = "-best"
 BEST_TESSDATA_DIR = "/usr/share/xberg/tessdata/best"
 BEST_TESSDATA_LICENSE = "/usr/local/share/licenses/tessdata_best/LICENSE"
 BEST_TESSDATA_MANIFEST = REPO_ROOT / "scripts/ci/tessdata/tessdata_best.sha256"
+FAST_TESSDATA_GLOB = "/usr/share/tesseract-ocr/*/tessdata"
 
 
 def format_image_size(size_bytes: int) -> str:
@@ -462,9 +463,12 @@ def test_ocr_extraction(t: TestRunner) -> None:
 
 
 def expected_best_models() -> list[str]:
-    """The traineddata files the best images must ship, from the checked-in download manifest."""
+    """The traineddata files the best images must ship: the download manifest, plus frk, a link to deu_latf."""
     names = [line.split("  ", 1)[1] for line in BEST_TESSDATA_MANIFEST.read_text().splitlines()]
-    return sorted(name for name in names if name.endswith(".traineddata"))
+    models = {name for name in names if name.endswith(".traineddata")}
+    if "deu_latf.traineddata" in models:
+        models.add("frk.traineddata")
+    return sorted(models)
 
 
 def test_best_tessdata_layout(t: TestRunner) -> None:
@@ -490,8 +494,11 @@ def test_best_tessdata_layout(t: TestRunner) -> None:
         t.fail_test("tessdata_best layout", f"Exit code {r.returncode}: {r.stderr.strip()[-500:]}")
 
 
-def run_offline_ocr(t: TestRunner, *extra_args: str) -> tuple[int, str]:
-    """OCR the fixture image without a network, so no model can be downloaded."""
+def run_offline_ocr(t: TestRunner, *extra_args: str, ocr_args: tuple[str, ...] = ()) -> tuple[int, str]:
+    """OCR the fixture image without a network, so no model can be downloaded.
+
+    ``extra_args`` go to ``docker run``; ``ocr_args`` go to ``xberg extract``.
+    """
     r = t.docker_run(
         "--name",
         t.container_name(),
@@ -507,6 +514,7 @@ def run_offline_ocr(t: TestRunner, *extra_args: str) -> tuple[int, str]:
         "/data/images/ocr_image.jpg",
         "--ocr",
         "true",
+        *ocr_args,
     )
     return r.returncode, (r.stdout + r.stderr).strip()
 
@@ -533,6 +541,63 @@ def test_best_ocr_offline(t: TestRunner) -> None:
         t.pass_test()
     else:
         t.fail_test("Hidden tessdata_best", f"OCR succeeded without the best models; output: {out[:300]}")
+
+
+def fraktur_shell_checks(t: TestRunner) -> str:
+    """Shell that finds the image's Fraktur model directory and loads the model offline.
+
+    Tesseract exits nonzero when it cannot load a language, so the exit code proves the model is
+    loadable; the unknown-language control proves that exit code can fail.
+    """
+    if t.is_best:
+        locate = f"dir={BEST_TESSDATA_DIR}"
+    else:
+        locate = f'dir="$(dirname "$(ls {FAST_TESSDATA_GLOB}/deu_latf.traineddata | head -n 1)")"'
+    return f"""
+        {locate}
+        test -s "$dir/deu_latf.traineddata"
+        test "$(sha256sum "$dir/deu_latf.traineddata" | cut -d' ' -f1)" = "$(sha256sum "$dir/frk.traineddata" | cut -d' ' -f1)"
+        for lang in deu_latf frk; do
+            tesseract /data/images/ocr_image.jpg stdout --tessdata-dir "$dir" -l "$lang" >/dev/null
+        done
+        if tesseract /data/images/ocr_image.jpg stdout --tessdata-dir "$dir" -l deu_latf_missing >/dev/null 2>&1; then
+            echo "tesseract accepted a language with no model" >&2
+            exit 1
+        fi
+        """
+
+
+def test_fraktur_model(t: TestRunner) -> None:
+    """The full images ship the Fraktur model (deu_latf, also frk), loadable with no network.
+
+    ~keep No Fraktur document exists in test_documents, so the check loads the model through
+    Tesseract on the English fixture rather than asserting recognized text.
+    """
+    t.start("Fraktur model (deu_latf and frk) loads offline")
+    r = t.docker_run(
+        "--name",
+        t.container_name(),
+        "--network",
+        "none",
+        "-v",
+        f"{TEST_DOCS_DIR}:/data:ro",
+        "--entrypoint",
+        "/bin/sh",
+        t.image,
+        "-exc",
+        fraktur_shell_checks(t),
+    )
+    if r.returncode != 0:
+        t.fail_test("Fraktur model", f"Exit code {r.returncode}: {r.stderr.strip()[-500:]}")
+        return
+    t.pass_test()
+
+    t.start("xberg OCR accepts frk offline")
+    code, out = run_offline_ocr(t, ocr_args=("--ocr-language", "frk"))
+    if code == 0 and len(out) > 10:
+        t.pass_test()
+    else:
+        t.fail_test("frk OCR", f"Exit code {code}: {out[:300]}")
 
 
 def test_paddle_ocr_extraction(t: TestRunner) -> None:
@@ -1201,6 +1266,7 @@ def run_core_full_tests(t: TestRunner) -> None:
         test_best_ocr_offline(t)
 
     if t.base_variant == "full":
+        test_fraktur_model(t)
         test_doc_extraction(t)
         test_paddle_ocr_extraction(t)
 

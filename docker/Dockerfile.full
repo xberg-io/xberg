@@ -124,7 +124,7 @@ RUN apt-get update && \
 COPY scripts/ci/tessdata/tessdata_best.revision scripts/ci/tessdata/tessdata_best.sha256 scripts/ci/tessdata/tessdata_best.all.sha256 scripts/ci/tessdata/fetch_best.sh /opt/tessdata-best/
 WORKDIR /tessdata-best
 # Extra tessdata_best languages beyond the default set, comma or space separated (for example
-# `deu_latf,frk`). Each must be pinned in pins.rs; the default adds none. ~keep
+# `frk`). Each must be pinned in pins.rs; the default adds none. ~keep
 ARG XBERG_TESSDATA_LANGS=""
 RUN sh /opt/tessdata-best/fetch_best.sh /opt/tessdata-best "$XBERG_TESSDATA_LANGS"
 
@@ -252,6 +252,20 @@ CMD ["serve", "--host", "0.0.0.0", "--port", "8000"]
 # The same image with tessdata_best for the image's languages in a read-only directory xberg
 # searches for best requests only. TESSDATA_PREFIX stays unset: it would take precedence over the
 # model set and serve these files to fast requests too. ~keep
+# The tessdata_fast Fraktur model for the `fast` target, at the revision and digest pinned in
+# crates/xberg/src/ocr/tessdata_download/pins.rs (a unit test keeps them equal). ~keep
+FROM debian:trixie-20261027-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4 AS tessdata-fast-fraktur
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl && \
+    rm -rf /var/lib/apt/lists/*
+
+ARG TESSDATA_FAST_REVISION=87416418657359cb625c412a48b6e1d6d41c29bd
+ARG DEU_LATF_FAST_SHA256=7cd1b541e9d3884b9546a7d292c4f349cdb45ff646b4b43166dfc5099a8ad1a1
+COPY scripts/ci/tessdata/fetch_fast_fraktur.sh /opt/tessdata-fast/
+WORKDIR /tessdata-fast
+RUN sh /opt/tessdata-fast/fetch_fast_fraktur.sh "$TESSDATA_FAST_REVISION" "$DEU_LATF_FAST_SHA256"
+
 FROM runtime AS best
 
 LABEL org.opencontainers.image.description="Xberg document intelligence - full-best variant"
@@ -271,6 +285,16 @@ FROM runtime AS fast
 # An unknown code has no package and fails the build. Empty adds nothing. ~keep
 ARG XBERG_TESSDATA_FAST_LANGS=""
 USER root
+# Fraktur comes from the pinned tessdata_fast file, not Debian's tesseract-ocr-frk: that package
+# installs a different frk.traineddata, while xberg resolves frk to deu_latf. frk is a link to the
+# same bytes. ~keep
+COPY --from=tessdata-fast-fraktur /tessdata-fast/deu_latf.traineddata /tmp/deu_latf.traineddata
+RUN set -eu; \
+    tessdata="$(dirname "$(find /usr/share/tesseract-ocr -type f -name eng.traineddata -print -quit)")"; \
+    test -d "$tessdata"; \
+    install -m 0444 -o root -g root /tmp/deu_latf.traineddata "$tessdata/deu_latf.traineddata"; \
+    ln -s deu_latf.traineddata "$tessdata/frk.traineddata"; \
+    rm /tmp/deu_latf.traineddata
 RUN set -eu; \
     packages=""; \
     for lang in $(printf '%s' "$XBERG_TESSDATA_FAST_LANGS" | tr ',' ' '); do \
