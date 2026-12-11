@@ -29,6 +29,14 @@ pub enum LayoutError {
     /// Downloading or locating the model weights file failed.
     #[error("Model download failed: {0}")]
     ModelDownload(String),
+    /// Waiting for a pooled model slot outlasted [`crate::model_cache::MODEL_WAIT_TIMEOUT`]. The
+    /// model itself is not known to be broken, so callers must not record it as unavailable.
+    #[cfg(feature = "layout-detection")]
+    #[error("timed out after {waited_secs}s waiting for a pooled layout model")]
+    PoolTimeout {
+        /// Whole seconds spent waiting.
+        waited_secs: u64,
+    },
 }
 
 #[cfg(feature = "layout-detection")]
@@ -36,10 +44,9 @@ impl LayoutError {
     /// A wait on a pooled layout model outlasted [`crate::model_cache::MODEL_WAIT_TIMEOUT`].
     #[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
     pub(crate) fn pool_wait_timeout(waited: std::time::Duration) -> Self {
-        Self::Inference(format!(
-            "timed out after {}s waiting for a pooled layout model",
-            waited.as_secs()
-        ))
+        Self::PoolTimeout {
+            waited_secs: waited.as_secs(),
+        }
     }
 
     /// A runtime that could not be loaded becomes `Inference`: it carries no `ort::Error`, and
