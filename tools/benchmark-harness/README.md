@@ -426,6 +426,7 @@ benchmark-harness run \
 | `--shard`              | Run fixture subset (`INDEX/TOTAL`, e.g. `1/3`) | none          |
 | `--model-id`           | `FRAMEWORK=OWNER/REPOSITORY@REVISION#DIGEST`; repeatable | none       |
 | `--min-success-rate`   | Minimum success fraction for supported attempts | `1.0`       |
+| `--require-rusage-max-rss` | Fail the run (after writing artifacts) when any row's `memory_method` is not `rusage_max_rss` | `false` |
 
 An exact cohort preserves manifest order and rejects duplicates, parent paths, missing
 fixtures, and a manifest fixture count that is not divisible by its batch size. Each adapter first

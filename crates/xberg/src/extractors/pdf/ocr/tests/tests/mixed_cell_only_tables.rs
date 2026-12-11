@@ -91,7 +91,15 @@ async fn mixed_ocr_retains_cell_only_sidecar_tables_in_page_output() {
         };
         outputs.push((
             output_format,
-            extract_mixed_ocr_native(native, &bounds, &[2], &pdf, &config, None).await,
+            extract_mixed_ocr_native(
+                native,
+                &bounds,
+                &[2],
+                &bytes::Bytes::copy_from_slice(&pdf),
+                &config,
+                None,
+            )
+            .await,
         ));
     }
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();

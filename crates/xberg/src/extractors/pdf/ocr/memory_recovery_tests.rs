@@ -197,7 +197,7 @@ fn embedded_image_pdf_with_copies(copies: usize) -> Vec<u8> {
 }
 
 async fn run_case(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     source: Option<&xberg_native_pdf::PdfDocument>,
     page_index_offset: usize,
 ) -> OcrRunResult<OcrPipelineOutput> {
@@ -205,7 +205,7 @@ async fn run_case(
 }
 
 async fn run_case_with_image_capture(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     source: Option<&xberg_native_pdf::PdfDocument>,
     page_index_offset: usize,
     capture_images: bool,
@@ -214,7 +214,7 @@ async fn run_case_with_image_capture(
 }
 
 async fn run_case_with_thresholds(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     source: Option<&xberg_native_pdf::PdfDocument>,
     page_index_offset: usize,
     capture_images: bool,
@@ -296,7 +296,7 @@ async fn detached_page_recovers_available_source_after_decode_budget_failure() {
 async fn content_backed_page_retains_existing_decode_budget_recovery() {
     let (_guard, calls) = register_backend();
     let bytes = embedded_image_pdf();
-    let output = run_case(Some(&bytes), None, 0)
+    let output = run_case(Some(&bytes::Bytes::copy_from_slice(&bytes)), None, 0)
         .await
         .expect("existing content-backed recovery succeeds");
     assert_eq!(output.0, RECOVERED);
@@ -696,7 +696,7 @@ async fn legacy_document_recovery_retains_its_existing_warning() {
     let (_guard, calls) = register_backend();
     let bytes = embedded_image_after_blank_page();
     let recovery = recover_pipeline_document_from_image_xobjects(
-        Some(&bytes),
+        Some(&bytes::Bytes::copy_from_slice(&bytes)),
         &ExtractionConfig::default(),
         &OcrConfig::default(),
         BACKEND,
@@ -776,9 +776,14 @@ async fn whole_document_recovery_applies_the_lower_explicit_decode_cap() {
             security_limits: nested.map(security_limits),
             ..Default::default()
         };
-        let recovered = recover_pipeline_document_from_image_xobjects(Some(&pdf), &config, &ocr, BACKEND)
-            .await
-            .unwrap();
+        let recovered = recover_pipeline_document_from_image_xobjects(
+            Some(&bytes::Bytes::copy_from_slice(&pdf)),
+            &config,
+            &ocr,
+            BACKEND,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             recovered.as_ref().map(|outcome| outcome.text.as_str()),
             expected,
@@ -799,8 +804,13 @@ async fn cancelled_whole_document_recovery_does_not_call_the_backend() {
         ..Default::default()
     };
     let pdf = embedded_image_pdf();
-    let result =
-        recover_pipeline_document_from_image_xobjects(Some(&pdf), &config, &OcrConfig::default(), BACKEND).await;
+    let result = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
+        &config,
+        &OcrConfig::default(),
+        BACKEND,
+    )
+    .await;
     assert!(matches!(result, Err(crate::XbergError::Cancelled)));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
@@ -871,10 +881,15 @@ async fn page_with_two_stored_jpegs_is_not_recovered_as_a_complete_page() {
             .is_none()
     );
     assert!(
-        recover_pipeline_document_from_image_xobjects(Some(&pdf), &config, &ocr, BACKEND)
-            .await
-            .unwrap()
-            .is_none()
+        recover_pipeline_document_from_image_xobjects(
+            Some(&bytes::Bytes::copy_from_slice(&pdf)),
+            &config,
+            &ocr,
+            BACKEND
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

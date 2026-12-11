@@ -313,6 +313,7 @@ impl PdfDocument {
             font_set_cache: Mutex::new(BoundedEntryCache::new(256)),
             font_fingerprint_cache: Mutex::new(BoundedEntryCache::new(256)),
             font_name_set_cache: Mutex::new(BoundedEntryCache::new(256)),
+            icc_projection_cache: Mutex::new(BoundedEntryCache::new(64)),
             font_set_donated_cache: Mutex::new(BoundedEntryCache::new(256)),
             font_fingerprint_donated_cache: Mutex::new(BoundedEntryCache::new(256)),
             #[cfg(test)]

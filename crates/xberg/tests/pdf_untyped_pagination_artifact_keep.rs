@@ -639,3 +639,114 @@ fn a_prime_inside_an_untyped_tag_in_the_body_stays_with_its_operands() {
         );
     }
 }
+
+const TABLE_HEADER: &str = "And your filing status is";
+const TABLE_COLUMNS: [i32; 4] = [72, 200, 330, 460];
+
+/// A line `rows` points below the displayed top and `col` points right of the displayed left edge.
+fn cell_at(visible: [i32; 4], rotate: i32, tag: Option<&'static str>, rows: i32, col: i32, text: &str) -> Line {
+    let [x0, y0, x1, y1] = visible;
+    let mut cell = line_at(visible, rotate, tag, rows, text);
+    match rotate {
+        90 => cell.y = y0 + col,
+        270 => cell.y = y1 - col,
+        180 => cell.x = x1 - col,
+        _ => cell.x = x0 + col,
+    }
+    cell
+}
+
+/// A table of untyped cells on a page that is not letter portrait: a spanning header above its first row inside
+/// the top band, five rows of four numbers, and a running head high above the header in the same band.
+fn table_page(media_box: [i32; 4], rotate: i32) -> Page {
+    let at = |rows: i32, col: i32, text: &str| cell_at(media_box, rotate, Some(UNTYPED), rows, col, text);
+    let mut lines = vec![
+        at(5, TABLE_COLUMNS[0], RUNNING_HEAD),
+        at(40, TABLE_COLUMNS[1], TABLE_HEADER),
+    ];
+    for row in 0..5 {
+        for (index, col) in TABLE_COLUMNS.into_iter().enumerate() {
+            lines.push(at(75 + 12 * row, col, &format!("{}", 1000 + 100 * row + index as i32)));
+        }
+    }
+    let mut page = Page::new(lines);
+    page.media_box = media_box;
+    page.rotate = rotate;
+    page
+}
+
+#[test]
+fn untyped_table_header_in_the_top_band_is_kept_and_the_running_head_above_it_is_not_gh3982() {
+    for (media_box, rotate) in [([0, 0, 842, 595], 0), ([0, 0, 612, 792], 90), ([0, 0, 612, 792], 270)] {
+        let pages = [table_page(media_box, rotate)];
+        let what = format!("table header on {media_box:?} turned {rotate}");
+        assert_count(&pages, TABLE_HEADER, &what, |_| 1);
+        for mode in MODES {
+            let content = extract(&pdf(&pages), mode);
+            assert!(content.contains("1203"), "{what}: table cell kept: {content}");
+        }
+        assert_count(&pages, RUNNING_HEAD, &what, |(headers, _)| usize::from(headers));
+    }
+}
+
+#[test]
+fn untyped_header_with_no_table_under_it_is_still_dropped_gh3982() {
+    let mut page = table_page([0, 0, 842, 595], 0);
+    page.lines.retain(|line| !line.text.chars().all(|c| c.is_ascii_digit()));
+    page.lines
+        .push(cell_at(page.media_box, 0, None, 300, TABLE_COLUMNS[0], BODY));
+    assert_count(&[page], TABLE_HEADER, "header with no table", |(headers, _)| {
+        usize::from(headers)
+    });
+}
+
+const TABLE_TITLE: &str = "Rebate schedule continued";
+/// Helvetica 10 sets "Table 2024" 48.03 points wide, so the title ends where the last column's figures end.
+const TABLE_TITLE_TAIL: &str = "Table 2024";
+const TABLE_TITLE_TAIL_COL: i32 = 434;
+
+/// `table_page` with a title above the header, at the table's left edge and, when `across`, running on to
+/// its right edge: the caption across a table, further above the first row than three of its own heights.
+fn titled_table_page(across: bool) -> Page {
+    let mut page = table_page([0, 0, 842, 595], 0);
+    let title_rows = 18;
+    page.lines.push(cell_at(
+        page.media_box,
+        0,
+        Some(UNTYPED),
+        title_rows,
+        TABLE_COLUMNS[0],
+        TABLE_TITLE,
+    ));
+    if across {
+        page.lines.push(cell_at(
+            page.media_box,
+            0,
+            Some(UNTYPED),
+            title_rows,
+            TABLE_TITLE_TAIL_COL,
+            TABLE_TITLE_TAIL,
+        ));
+    }
+    page
+}
+
+#[test]
+fn untyped_title_across_the_whole_table_is_kept_with_the_header_it_stands_over() {
+    let pages = [titled_table_page(true)];
+    assert_count(&pages, TABLE_TITLE, "title across the table", |_| 1);
+    assert_count(&pages, TABLE_TITLE_TAIL, "end of the title across the table", |_| 1);
+    assert_count(&pages, RUNNING_HEAD, "running head above the title", |(headers, _)| {
+        usize::from(headers)
+    });
+}
+
+#[test]
+fn untyped_title_that_stops_short_of_the_table_edge_is_still_a_running_line() {
+    assert_count(
+        &[titled_table_page(false)],
+        TABLE_TITLE,
+        "short title",
+        |(headers, _)| usize::from(headers),
+    );
+}

@@ -211,7 +211,15 @@ async fn mixed_ocr_writes_a_table_on_every_page_once() {
         };
         outputs.push((
             (output_format, through_pipeline),
-            extract_mixed_ocr_native(native, &bounds, &[1, 2, 3], &pdf, &config, None).await,
+            extract_mixed_ocr_native(
+                native,
+                &bounds,
+                &[1, 2, 3],
+                &bytes::Bytes::copy_from_slice(&pdf),
+                &config,
+                None,
+            )
+            .await,
         ));
     }
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();

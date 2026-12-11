@@ -697,38 +697,45 @@ fn normalize_embeddings(embeddings: &mut [Vec<f32>]) {
     #[cfg(not(target_arch = "wasm32"))]
     if embeddings.len() >= PARALLEL_THRESHOLD {
         use rayon::prelude::*;
-        embeddings.par_iter_mut().for_each(|v| normalize_in_place(v));
+        crate::core::config::concurrency::run_parallel(|| {
+            embeddings.par_iter_mut().for_each(|v| normalize_in_place(v))
+        });
         return;
     }
     embeddings.iter_mut().for_each(|v| normalize_in_place(v));
 }
 
-#[cfg(feature = "embeddings")]
-type WindowVectors = Vec<Vec<f32>>;
-
-/// Embed `chunks` `window` at a time through `embed`, asking `stop` before every window.
-/// `None` when `stop` ended the run: no partial vector list is returned.
-#[cfg(feature = "embeddings")]
-fn embed_in_windows(
-    chunks: &[crate::types::Chunk],
-    window: usize,
-    stop: &dyn Fn() -> bool,
-    embed: &mut dyn FnMut(&[&str]) -> crate::Result<WindowVectors>,
-) -> crate::Result<Option<WindowVectors>> {
-    let mut vectors = Vec::with_capacity(chunks.len());
-    for window_chunks in chunks.chunks(window) {
-        if stop() {
-            return Ok(None);
-        }
-        let texts: Vec<&str> = window_chunks.iter().map(|c| c.content.as_str()).collect();
-        vectors.extend(embed(&texts)?);
-    }
-    Ok(Some(vectors))
-}
-
 /// The batch size the ONNX engine falls back to for a `batch_size` of zero.
 #[cfg(feature = "embeddings")]
 const DEFAULT_ENGINE_BATCH_SIZE: usize = 32;
+
+/// Number of texts one embedding call takes: the engine batch size for a local model, every
+/// text at once for a hosted or plugin backend, which cannot be split.
+#[cfg(feature = "embeddings")]
+pub(crate) fn embedding_window(config: &crate::core::config::EmbeddingConfig, count: usize) -> usize {
+    match &config.model {
+        crate::core::config::EmbeddingModelType::Preset { .. }
+        | crate::core::config::EmbeddingModelType::Custom { .. } => {
+            if config.batch_size == 0 {
+                DEFAULT_ENGINE_BATCH_SIZE
+            } else {
+                config.batch_size
+            }
+        }
+        crate::core::config::EmbeddingModelType::Llm { .. }
+        | crate::core::config::EmbeddingModelType::Plugin { .. } => count.max(1),
+    }
+}
+
+/// Whether `config` runs a local model, whose tokenizer pads each batch to its longest text.
+/// A hosted or plugin backend sees its texts in document order.
+#[cfg(feature = "embeddings")]
+pub(crate) fn embeds_locally(config: &crate::core::config::EmbeddingConfig) -> bool {
+    matches!(
+        config.model,
+        crate::core::config::EmbeddingModelType::Preset { .. } | crate::core::config::EmbeddingModelType::Custom { .. }
+    )
+}
 
 /// Generate embeddings for text chunks using the specified configuration, populating their
 /// `embedding` field in place. A local model is run one batch at a time, and `stop` is asked
@@ -748,23 +755,15 @@ pub(crate) fn generate_embeddings_for_chunks(
         return Ok(true);
     }
 
-    let window = match &config.model {
-        crate::core::config::EmbeddingModelType::Preset { .. }
-        | crate::core::config::EmbeddingModelType::Custom { .. } => {
-            if config.batch_size == 0 {
-                DEFAULT_ENGINE_BATCH_SIZE
-            } else {
-                config.batch_size
-            }
-        }
-        crate::core::config::EmbeddingModelType::Llm { .. }
-        | crate::core::config::EmbeddingModelType::Plugin { .. } => chunks.len(),
-    };
+    let window = embedding_window(config, chunks.len());
+    let sort_by_length = embeds_locally(config);
 
     let document_prefix = embedding_document_prefix(config);
-    let Some(embeddings_result) = embed_in_windows(chunks, window, stop, &mut |texts| {
-        embed_texts(&prefixed_texts(texts, document_prefix.as_deref()), config)
-    })?
+    let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+    let Some(embeddings_result) =
+        crate::chunking::vectors::embed_in_windows(&texts, window, sort_by_length, stop, &mut |texts| {
+            embed_texts(&prefixed_texts(texts, document_prefix.as_deref()), config)
+        })?
     else {
         return Ok(false);
     };
@@ -2074,7 +2073,8 @@ mod tests {
             asked.get() > 2
         };
 
-        let outcome = embed_in_windows(&chunks, 3, &stop, &mut |texts| {
+        let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+        let outcome = crate::chunking::vectors::embed_in_windows(&texts, 3, false, &stop, &mut |texts| {
             windows.set(windows.get() + 1);
             Ok(vec![vec![1.0]; texts.len()])
         })
@@ -2090,7 +2090,8 @@ mod tests {
         let chunks = chunks(7);
         let mut sizes = Vec::new();
 
-        let vectors = embed_in_windows(&chunks, 3, &|| false, &mut |texts| {
+        let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+        let vectors = crate::chunking::vectors::embed_in_windows(&texts, 3, false, &|| false, &mut |texts| {
             sizes.push(texts.len());
             Ok(texts.iter().map(|text| vec![text.len() as f32]).collect())
         })

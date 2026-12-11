@@ -135,3 +135,18 @@ fn cancellation_terminates_the_actual_native_run_options_before_graph_execution(
         .expect_err("a pre-terminated native run must not execute the Add graph");
     assert!(error.to_string().to_ascii_lowercase().contains("terminate"), "{error}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn admission_wait_gives_up_after_the_model_wait_timeout() {
+    let semaphore = Arc::new(tokio::sync::Semaphore::new(1));
+    let _held = Arc::clone(&semaphore).try_acquire_owned().unwrap();
+    let result = run_controlled(semaphore, Default::default(), Instant::now(), |_| Ok(())).await;
+    assert!(
+        matches!(
+            result,
+            Err(crate::XbergError::Timeout { limit_ms, .. })
+                if limit_ms == crate::model_cache::MODEL_WAIT_TIMEOUT.as_millis() as u64
+        ),
+        "{result:?}"
+    );
+}

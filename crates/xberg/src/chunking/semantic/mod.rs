@@ -31,10 +31,22 @@ const DEFAULT_TOPIC_THRESHOLD: f32 = 0.75;
 /// Splits text into fine-grained segments, detects structural (and optionally
 /// embedding-based) topic boundaries, then merges segments into chunks that
 /// respect those boundaries and the configured size budget.
+#[cfg(test)]
 pub(crate) fn chunk_semantic(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
+) -> Result<ChunkingResult> {
+    chunk_semantic_until(text, config, page_boundaries, &|| false)
+}
+
+/// [`chunk_semantic`] that asks `stop` before every embedding batch; once it answers `true`
+/// chunking ends with [`crate::XbergError::Cancelled`].
+pub(crate) fn chunk_semantic_until(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<ChunkingResult> {
     if text.is_empty() {
         return Ok(ChunkingResult {
@@ -63,7 +75,7 @@ pub(crate) fn chunk_semantic(
         );
     }
 
-    let boundaries = compute_boundaries(&segments, &forced, config)?;
+    let boundaries = compute_boundaries(&segments, &forced, config, stop)?;
 
     let ceiling = resolve_ceiling(config);
     let merged = merge::merge_segments(text, &segments, &boundaries, ceiling, config.overlap);
@@ -202,14 +214,19 @@ fn resolve_page_provenance(
 
 /// Compute final boundary vector, incorporating embeddings when available.
 #[cfg(feature = "embeddings")]
-fn compute_boundaries(segments: &[Segment<'_>], forced: &[bool], config: &ChunkingConfig) -> Result<Vec<bool>> {
+fn compute_boundaries(
+    segments: &[Segment<'_>],
+    forced: &[bool],
+    config: &ChunkingConfig,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<bool>> {
     if let Some(ref embedding_config) = config.embedding {
         let segment_texts: Vec<&str> = segments.iter().map(|s| s.text).collect();
         let threshold = config
             .topic_threshold
             .unwrap_or(DEFAULT_TOPIC_THRESHOLD)
             .clamp(0.0, 1.0);
-        topic::detect_topic_boundaries(&segment_texts, forced, embedding_config, threshold)
+        topic::detect_topic_boundaries(&segment_texts, forced, embedding_config, threshold, stop)
     } else {
         Ok(forced.to_vec())
     }
@@ -217,7 +234,12 @@ fn compute_boundaries(segments: &[Segment<'_>], forced: &[bool], config: &Chunki
 
 /// Compute final boundary vector (no embeddings available).
 #[cfg(not(feature = "embeddings"))]
-fn compute_boundaries(_segments: &[Segment<'_>], forced: &[bool], _config: &ChunkingConfig) -> Result<Vec<bool>> {
+fn compute_boundaries(
+    _segments: &[Segment<'_>],
+    forced: &[bool],
+    _config: &ChunkingConfig,
+    _stop: &dyn Fn() -> bool,
+) -> Result<Vec<bool>> {
     Ok(forced.to_vec())
 }
 

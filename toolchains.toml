@@ -1,4 +1,4 @@
-baseline = "v1.27.0"
+baseline = "v1.27.2"
 task_sets = [
   "alef-bindings",
   "alef-version",
@@ -16,3 +16,7 @@ task_sets = [
 [task_overrides]
 "plugin:generate" = "Refresh plugin source and root served-skill pins after Xberg public skill export"
 "plugin:verify" = "Check plugin source and root served-skill locks before Xberg artifact verification"
+
+[overrides."github:xberg-io/alef"]
+version = "0.135.16"
+reason = "alef 0.135.16 fixes the Java Option<Vec<u8>> accessor declarations (alef#1090); the v1.27.2 baseline still pins 0.135.12"

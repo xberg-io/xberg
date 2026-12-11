@@ -41,6 +41,10 @@ const MIN_PROSE_LINE_WORDS: usize = 3;
 const MIN_PROSE_ALPHA_RATIO: f32 = 0.55;
 const MIN_VERTICAL_OVERLAP_RATIO: f32 = 0.35;
 const PROSE_LINE_Y_TOLERANCE_PTS: f32 = 4.0;
+const MIN_TABLE_ROW_SPANS: usize = 3;
+const MIN_TABLE_ROWS: usize = 3;
+const TABLE_ROW_GAP_HEIGHTS: f32 = 3.0;
+const TABLE_COLUMN_SLACK_PTS: f32 = 1.0;
 // GH#2227: two pages printed side by side are kept apart by both pages' margins, an empty
 // corridor no text crosses. One inch is two half-inch margins. ~keep
 const MIN_TWO_UP_CORRIDOR_PTS: f32 = 72.0;
@@ -1250,6 +1254,11 @@ fn resolve_untyped_pagination(
     ));
     // Each case maps the run's physical box to the rows `(low, high)` of the display, high being the display top.
     type DisplayRows = fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32);
+    // The columns `(low, high)` of the display: the physical axis across the rows. Only overlaps are compared.
+    let display_cols: DisplayRows = match rotation {
+        90 | 270 => |r| (r.y, r.y + r.height),
+        _ => |r| (r.x, r.x + r.width),
+    };
     let (frame, display_rows): (PageBandFrame, DisplayRows) = match rotation {
         90 => (PageBandFrame::new(-left, -right), |r| (-(r.x + r.width), -r.x)),
         180 => (PageBandFrame::new(-bottom, -top), |r| (-(r.y + r.height), -r.y)),
@@ -1259,13 +1268,227 @@ fn resolve_untyped_pagination(
     if !(frame.height().is_finite() && frame.height() > 0.0) {
         return;
     }
-    for span in &mut page_text_data.spans {
+    let tables = table_extents(&page_text_data.spans, display_cols, display_rows);
+    let line_height = median_line_height(&page_text_data.spans, display_rows);
+    let mut pending: Vec<BandRun> = Vec::new();
+    for (index, span) in page_text_data.spans.iter_mut().enumerate() {
         if span.artifact_type.as_ref() != Some(&untyped) {
             continue;
         }
-        let (low, high) = display_rows(&span.page_bbox());
-        span.artifact_type = untyped_tag_at_rows(low, high, frame);
+        let bbox = span.page_bbox();
+        let rows = display_rows(&bbox);
+        span.artifact_type = untyped_tag_at_rows(rows.0, rows.1, frame);
+        if matches!(
+            span.artifact_type,
+            Some(ArtifactType::Pagination(
+                PaginationSubtype::Header | PaginationSubtype::PageNumber
+            ))
+        ) {
+            pending.push(BandRun {
+                index,
+                cols: display_cols(&bbox),
+                rows,
+            });
+        }
     }
+    release_table_lines(&mut page_text_data.spans, pending, tables, line_height);
+}
+
+/// A span the position rule tagged as pagination, with its display extent.
+struct BandRun {
+    index: usize,
+    cols: (f32, f32),
+    rows: (f32, f32),
+}
+
+/// A line is kept or dropped whole: a header chopped into word runs must not lose some of its words. A line of
+/// band runs that a table reaches becomes body text. Lines are judged from the table upward, and a released line
+/// joins the rows that a caption set across the table's full width is judged against, so a table's title above
+/// the header it owns is kept without a running head standing as far from the same header being kept too. A
+/// title is set a little wider than the table's grid, by up to a line height of the page's own text
+/// (`line_height`).
+fn release_table_lines(
+    spans: &mut [xberg_native_pdf::layout::TextSpan],
+    mut pending: Vec<BandRun>,
+    mut tables: Vec<TableExtent>,
+    line_height: f32,
+) {
+    pending.sort_by(|a, b| b.rows.0.total_cmp(&a.rows.0));
+    let mut lines: Vec<&[BandRun]> = Vec::new();
+    let mut start = 0;
+    while start < pending.len() {
+        let anchor = pending[start].rows.0;
+        let end = pending[start..]
+            .iter()
+            .position(|run| (anchor - run.rows.0).abs() > PROSE_LINE_Y_TOLERANCE_PTS)
+            .map_or(pending.len(), |offset| start + offset);
+        lines.push(&pending[start..end]);
+        start = end;
+    }
+    let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
+    for line in lines.into_iter().rev() {
+        let cols = line.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, run| {
+            (acc.0.min(run.cols.0), acc.1.max(run.cols.1))
+        });
+        let rows = line.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, run| {
+            (acc.0.min(run.rows.0), acc.1.max(run.rows.1))
+        });
+        if let Some(table) = tables.iter_mut().find(|table| table.reaches(cols, rows, column_slack)) {
+            table.grown_rows = (table.grown_rows.0.min(rows.0), table.grown_rows.1.max(rows.1));
+            for run in line {
+                spans[run.index].artifact_type = None;
+            }
+        }
+    }
+}
+
+/// The median height of the page's inked lines of text in the display, or `0.0` when it has none.
+fn median_line_height(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    display_rows: fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32),
+) -> f32 {
+    let mut heights: Vec<f32> = spans
+        .iter()
+        .filter(|span| !span.text.trim().is_empty())
+        .map(|span| {
+            let rows = display_rows(&span.page_bbox());
+            rows.1 - rows.0
+        })
+        .filter(|height| height.is_finite() && *height > 0.0)
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    heights.get(heights.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// The display box of a table inferred from the page's spans: its columns and its rows, `high` being the top.
+struct TableExtent {
+    cols: (f32, f32),
+    rows: (f32, f32),
+    /// `rows` and the lines released above or below it, which a caption across the whole table reaches.
+    grown_rows: (f32, f32),
+}
+
+impl TableExtent {
+    /// True when a run over `cols` and `rows` lies within the table's columns, give or take `column_slack`, inside
+    /// the box or within [`TABLE_ROW_GAP_HEIGHTS`] of its own height of an edge: the spanning header or caption a
+    /// table owns.
+    fn reaches(&self, cols: (f32, f32), rows: (f32, f32), column_slack: f32) -> bool {
+        let reach = (rows.1 - rows.0) * TABLE_ROW_GAP_HEIGHTS;
+        let within = |extent: (f32, f32)| rows.0 <= extent.1 + reach && rows.1 >= extent.0 - reach;
+        let inside_columns = cols.0 >= self.cols.0 - column_slack && cols.1 <= self.cols.1 + column_slack;
+        let across_table = cols.0 <= self.cols.0 + column_slack && cols.1 >= self.cols.1 - column_slack;
+        inside_columns && (within(self.rows) || across_table && within(self.grown_rows))
+    }
+}
+
+struct Cell {
+    cols: (f32, f32),
+    rows: (f32, f32),
+}
+
+/// The spans with text and a finite extent as cells of the display, grouped into lines from the top down and
+/// ordered left to right within a line.
+fn display_lines(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    display_cols: fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32),
+    display_rows: fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32),
+) -> Vec<Vec<Cell>> {
+    let mut cells: Vec<Cell> = spans
+        .iter()
+        .filter(|span| !span.text.trim().is_empty())
+        .map(|span| {
+            let bbox = span.page_bbox();
+            Cell {
+                cols: display_cols(&bbox),
+                rows: display_rows(&bbox),
+            }
+        })
+        .filter(|cell| {
+            [cell.cols.0, cell.cols.1, cell.rows.0, cell.rows.1]
+                .iter()
+                .all(|v| v.is_finite())
+        })
+        .collect();
+    cells.sort_by(|a, b| {
+        b.rows
+            .0
+            .total_cmp(&a.rows.0)
+            .then_with(|| a.cols.0.total_cmp(&b.cols.0))
+    });
+
+    let mut lines: Vec<Vec<Cell>> = Vec::new();
+    let mut anchor = f32::NAN;
+    for cell in cells {
+        if lines.is_empty() || (anchor - cell.rows.0).abs() > PROSE_LINE_Y_TOLERANCE_PTS {
+            anchor = cell.rows.0;
+            lines.push(Vec::new());
+        }
+        lines.last_mut().expect("just pushed above").push(cell);
+    }
+    lines
+}
+
+/// ~keep The boxes of the tables on the page, found from the spans alone because the table passes run later. A
+/// row is three or more spans with two or more column gaps between them; [`MIN_TABLE_ROWS`] such rows in a
+/// run, each within [`TABLE_ROW_GAP_HEIGHTS`] of its height of the one above, make a table. Spans are compared
+/// in the display frame, so a turned page reads its rows along the displayed vertical axis.
+fn table_extents(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    display_cols: fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32),
+    display_rows: fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32),
+) -> Vec<TableExtent> {
+    let mut lines = display_lines(spans, display_cols, display_rows);
+
+    let mut tables = Vec::new();
+    let mut run: Vec<TableExtent> = Vec::new();
+    let mut close = |run: &mut Vec<TableExtent>| {
+        if run.len() >= MIN_TABLE_ROWS {
+            let rows = run.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, row| {
+                (acc.0.min(row.rows.0), acc.1.max(row.rows.1))
+            });
+            tables.push(TableExtent {
+                cols: run.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, row| {
+                    (acc.0.min(row.cols.0), acc.1.max(row.cols.1))
+                }),
+                rows,
+                grown_rows: rows,
+            });
+        }
+        run.clear();
+    };
+    for line in &mut lines {
+        line.sort_by(|a, b| a.cols.0.total_cmp(&b.cols.0));
+        let gaps = line
+            .windows(2)
+            .filter(|pair| pair[1].cols.0 - pair[0].cols.1 >= MIN_COLUMN_GUTTER_PTS)
+            .count();
+        if line.len() < MIN_TABLE_ROW_SPANS || gaps < MIN_TABLE_ROW_SPANS - 1 {
+            close(&mut run);
+            continue;
+        }
+        let line_rows = (
+            line.iter().map(|c| c.rows.0).fold(f32::INFINITY, f32::min),
+            line.iter().map(|c| c.rows.1).fold(f32::NEG_INFINITY, f32::max),
+        );
+        let row = TableExtent {
+            cols: (
+                line[0].cols.0,
+                line.iter().map(|c| c.cols.1).fold(f32::NEG_INFINITY, f32::max),
+            ),
+            rows: line_rows,
+            grown_rows: line_rows,
+        };
+        let continues = run.last().is_some_and(|above| {
+            let height = (row.rows.1 - row.rows.0).max(above.rows.1 - above.rows.0);
+            above.rows.0 - row.rows.1 <= height * TABLE_ROW_GAP_HEIGHTS
+        });
+        if !continues {
+            close(&mut run);
+        }
+        run.push(row);
+    }
+    close(&mut run);
+    tables
 }
 
 /// ~keep The tag that replaces an untyped pagination tag on the display rows `low..high`: a header in the top
@@ -1518,6 +1741,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
     // rayon's work-stealing pool needs OS threads; wasm32 has none. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::core::config::concurrency::ForkSafeCollect as _;
         use rayon::prelude::*;
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
         // Each page runs under the caller's subscriber and span, which rayon workers do not
@@ -1533,7 +1757,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
                     read(page)
                 })
             })
-            .collect();
+            .fork_safe_collect();
         pages.into_iter().collect()
     }
     #[cfg(target_arch = "wasm32")]

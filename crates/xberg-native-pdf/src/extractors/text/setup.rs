@@ -211,7 +211,7 @@ impl<'doc> TextExtractor<'doc> {
     ///
     /// This allows the extractor to access XObjects and fonts during extraction.
     pub fn set_resources(&mut self, resources: Object) {
-        self.resources = Some(resources);
+        self.resources = Some(Arc::new(resources));
     }
 
     /// Set the document reference for loading XObjects.

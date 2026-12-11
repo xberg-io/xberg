@@ -230,7 +230,7 @@ impl PdfDocument {
     /// only `/XObject` entries are `/Subtype /Image` with no `/Font`
     /// resources.
     pub fn has_text_layer(&self, page_index: usize) -> Result<bool> {
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -1149,22 +1149,28 @@ impl PdfDocument {
     /// # }
     /// ```
     pub fn extract_spans(&self, page_index: usize) -> Result<Vec<crate::layout::TextSpan>> {
-        // Serve repeat per-page extractions from cache (the converters reach
-        // here twice per page; see `page_spans_cache`). A hit replays the raw
-        // read's MC-scope /ActualText entry, which the text assemblers read and a
-        // differently-filtered read may have replaced since. ~keep
+        self.shared_page_spans(page_index).map(|cached| cached.0.clone())
+    }
+
+    /// The page's spans as [`Self::extract_spans`] returns them, shared with the span cache instead
+    /// of copied.
+    ///
+    /// Repeat per-page extractions are served from cache (the converters reach here twice per
+    /// page; see `page_spans_cache`). A hit replays the raw read's MC-scope /ActualText entry,
+    /// which the text assemblers read and a differently-filtered read may have replaced since. ~keep
+    pub(crate) fn shared_page_spans(&self, page_index: usize) -> Result<std::sync::Arc<PageSpans>> {
         let cached = self.page_spans_cache.lock_or_recover().get(&page_index).cloned();
         if let Some(cached) = cached {
-            let (spans, mc_actualtext) = &*cached;
-            self.record_mc_actualtext(page_index, mc_actualtext.clone());
-            return Ok(spans.clone());
+            self.record_mc_actualtext(page_index, cached.1.clone());
+            return Ok(cached);
         }
         let (spans, mc_actualtext) = self.extract_spans_raw_with_mc_actualtext(page_index)?;
         let spans = self.postprocess_spans(page_index, spans)?;
+        let cached = std::sync::Arc::new((spans, mc_actualtext));
         self.page_spans_cache
             .lock_or_recover()
-            .insert(page_index, std::sync::Arc::new((spans.clone(), mc_actualtext)));
-        Ok(spans)
+            .insert(page_index, std::sync::Arc::clone(&cached));
+        Ok(cached)
     }
 
     /// Get (building and caching if needed) the lightweight search index for
@@ -1178,8 +1184,8 @@ impl PdfDocument {
         if let Some(cached) = self.search_index.lock_or_recover().get(&page_index) {
             return Ok(std::sync::Arc::clone(cached));
         }
-        let spans = self.extract_spans(page_index)?;
-        let index = std::sync::Arc::new(crate::search::SearchPageIndex::from_spans(&spans));
+        let spans = self.shared_page_spans(page_index)?;
+        let index = std::sync::Arc::new(crate::search::SearchPageIndex::from_spans(&spans.0));
         self.search_index
             .lock_or_recover()
             .insert(page_index, std::sync::Arc::clone(&index));
