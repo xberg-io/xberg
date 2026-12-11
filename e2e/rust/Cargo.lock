@@ -9123,6 +9123,7 @@ dependencies = [
  "tracing",
  "unicode-bidi",
  "unicode-normalization",
+ "unicode-script",
  "uuid",
  "weezl 0.2.1",
  "zeroize",
