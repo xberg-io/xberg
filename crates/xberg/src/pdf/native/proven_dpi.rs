@@ -183,7 +183,7 @@ pub(crate) fn placed_picture_dpis(
         else {
             continue;
         };
-        if image.data.is_empty() || page_number == 0 {
+        if page_number == 0 {
             continue;
         }
         let page_idx = (page_number - 1) as usize;
@@ -403,5 +403,196 @@ mod proven_source_dpi_tests {
         assert!(placement_dpi(612, 792, points.0, points.1).is_some_and(|d| (d - 72.0).abs() < 1e-9));
         assert_eq!(placement_dpi(611, 791, points.0, points.1), None);
         assert!(placement_dpi(2550, 3300, points.0, points.1).is_some_and(|d| (d - 300.0).abs() < 1e-9));
+    }
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+mod placed_picture_dpi_tests {
+    use super::placed_picture_dpis;
+    use crate::extractors::security::SecurityLimits;
+    use crate::types::{BoundingBox, ExtractedImage};
+
+    const WIDTH_PX: u32 = 300;
+    const HEIGHT_PX: u32 = 420;
+    /// 300 x 420 pixels over 100 x 140 points: 216 ppi on both axes.
+    const AT_216: &str = "100 0 0 140 20 20";
+    /// The same picture over 150 x 210 points: 144 ppi.
+    const AT_144: &str = "150 0 0 210 200 20";
+    /// A 140 x 100 point box at (20, 20) that is unrotated: the axes disagree, so no resolution.
+    const BOX_NO_PLACEMENT: &str = "140 0 0 100 20 20";
+    /// The same 140 x 100 point box at (20, 20), with the picture turned a quarter: 216 ppi.
+    const BOX_AT_216: &str = "0 100 -140 0 160 20";
+
+    /// A one-page PDF with one grey raster, painted once for each entry of `paints`.
+    fn pdf(page_entries: &str, paints: &[&str]) -> Vec<u8> {
+        let raster = vec![0xA0u8; (WIDTH_PX * HEIGHT_PX) as usize];
+        let content: String = paints.iter().map(|paint| format!("q {paint} cm /Im0 Do Q\n")).collect();
+        let objects: [Vec<u8>; 5] = [
+            b"1 0 obj\n<</Type /Catalog /Pages 2 0 R>>\nendobj\n".to_vec(),
+            b"2 0 obj\n<</Type /Pages /Kids [3 0 R] /Count 1>>\nendobj\n".to_vec(),
+            format!(
+                "3 0 obj\n<</Type /Page /MediaBox [0 0 400 400] /Parent 2 0 R /Contents 4 0 R {page_entries} \
+                 /Resources <</XObject <</Im0 5 0 R>>>>>>\nendobj\n"
+            )
+            .into_bytes(),
+            format!(
+                "4 0 obj\n<</Length {}>>\nstream\n{content}\nendstream\nendobj\n",
+                content.len()
+            )
+            .into_bytes(),
+            [
+                format!(
+                    "5 0 obj\n<</Type /XObject /Subtype /Image /Width {WIDTH_PX} /Height {HEIGHT_PX} \
+                     /ColorSpace /DeviceGray /BitsPerComponent 8 /Length {}>>\nstream\n",
+                    raster.len()
+                )
+                .into_bytes(),
+                raster,
+                b"\nendstream\nendobj\n".to_vec(),
+            ]
+            .concat(),
+        ];
+        let mut bytes = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for object in &objects {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(object);
+        }
+        let xref_offset = bytes.len();
+        bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+        for offset in &offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(
+            format!(
+                "trailer\n<</Size {} /Root 1 0 R>>\nstartxref\n{xref_offset}\n%%EOF\n",
+                offsets.len() + 1
+            )
+            .as_bytes(),
+        );
+        bytes
+    }
+
+    fn png() -> bytes::Bytes {
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::GrayImage::from_pixel(WIDTH_PX, HEIGHT_PX, image::Luma([0xA0]))
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .expect("the picture encodes as a PNG");
+        encoded.into_inner().into()
+    }
+
+    /// The pictures the extractor hands on for `document`: one per painted handle, with the
+    /// page, the pixel size and the painted box of its handle.
+    fn pictures(document: &xberg_native_pdf::PdfDocument) -> Vec<ExtractedImage> {
+        let data = png();
+        let handles = document.page_image_handles(0).expect("the page paints pictures");
+        handles
+            .iter()
+            .enumerate()
+            .map(|(index, handle)| ExtractedImage {
+                data: data.clone(),
+                format: "png".into(),
+                image_index: index as u32,
+                page_number: Some(1),
+                width: Some(handle.width),
+                height: Some(handle.height),
+                bounding_box: Some(BoundingBox {
+                    x0: handle.bbox.x as f64,
+                    y0: handle.bbox.y as f64,
+                    x1: (handle.bbox.x + handle.bbox.width) as f64,
+                    y1: (handle.bbox.y + handle.bbox.height) as f64,
+                }),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn dpis(page_entries: &str, paints: &[&str], edit: impl FnOnce(&mut [ExtractedImage])) -> Vec<(u32, f64)> {
+        let document = xberg_native_pdf::PdfDocument::from_bytes(pdf(page_entries, paints)).expect("fixture opens");
+        let mut images = pictures(&document);
+        edit(&mut images);
+        let mut dpis: Vec<(u32, f64)> = placed_picture_dpis(&document, &images, &SecurityLimits::default())
+            .into_iter()
+            .collect();
+        dpis.sort_by_key(|(index, _)| *index);
+        dpis
+    }
+
+    fn rounded(dpis: Vec<(u32, f64)>) -> Vec<(u32, f64)> {
+        dpis.into_iter().map(|(index, dpi)| (index, dpi.round())).collect()
+    }
+
+    #[test]
+    fn each_picture_takes_the_resolution_of_the_handle_with_its_painted_box() {
+        let found = rounded(dpis("", &[AT_216, AT_144], |_| {}));
+        assert_eq!(found, [(0, 216.0), (1, 144.0)]);
+    }
+
+    #[test]
+    fn a_picture_whose_box_matches_no_handle_has_no_resolution() {
+        let found = dpis("", &[AT_216, AT_144], |images| {
+            images[0].bounding_box.as_mut().expect("a box").x0 += 1.0;
+        });
+        assert_eq!(rounded(found), [(1, 144.0)]);
+    }
+
+    #[test]
+    fn a_picture_without_a_page_a_box_or_a_size_has_no_resolution() {
+        for (name, edit) in [
+            (
+                "page",
+                (|image: &mut ExtractedImage| image.page_number = None) as fn(&mut ExtractedImage),
+            ),
+            ("page zero", |image| image.page_number = Some(0)),
+            ("box", |image| image.bounding_box = None),
+            ("width", |image| image.width = None),
+            ("height", |image| image.height = None),
+            ("data", |image| image.data = bytes::Bytes::new()),
+        ] {
+            let found = dpis("", &[AT_216], |images| edit(&mut images[0]));
+            assert!(found.is_empty(), "{name}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn a_picture_whose_pixel_size_differs_from_the_handle_has_no_resolution() {
+        let wider = dpis("", &[AT_216], |images| images[0].width = Some(WIDTH_PX + 1));
+        assert!(wider.is_empty(), "{wider:?}");
+        let taller = dpis("", &[AT_216], |images| images[0].height = Some(HEIGHT_PX + 1));
+        assert!(taller.is_empty(), "{taller:?}");
+    }
+
+    #[test]
+    fn bytes_whose_pixel_size_differs_from_the_dictionary_have_no_resolution() {
+        let found = dpis("", &[AT_216], |images| {
+            let mut encoded = std::io::Cursor::new(Vec::new());
+            image::GrayImage::from_pixel(WIDTH_PX + 1, HEIGHT_PX, image::Luma([0xA0]))
+                .write_to(&mut encoded, image::ImageFormat::Png)
+                .expect("the picture encodes as a PNG");
+            images[0].data = encoded.into_inner().into();
+        });
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn two_handles_with_one_box_and_two_resolutions_give_no_resolution() {
+        // Control: each paint alone has its own outcome, on the same painted box.
+        assert_eq!(rounded(dpis("", &[BOX_AT_216], |_| {})), [(0, 216.0)]);
+        assert!(dpis("", &[BOX_NO_PLACEMENT], |_| {}).is_empty());
+        let both = dpis("", &[BOX_AT_216, BOX_NO_PLACEMENT], |_| {});
+        assert!(both.is_empty(), "{both:?}");
+    }
+
+    #[test]
+    fn two_handles_with_one_box_and_one_resolution_give_that_resolution() {
+        let found = rounded(dpis("", &[AT_216, AT_216], |_| {}));
+        assert_eq!(found, [(0, 216.0), (1, 216.0)]);
+    }
+
+    #[test]
+    fn a_page_with_a_user_unit_gives_no_resolution() {
+        assert_eq!(rounded(dpis("", &[AT_216], |_| {})), [(0, 216.0)]);
+        let found = dpis("/UserUnit 2", &[AT_216], |_| {});
+        assert!(found.is_empty(), "{found:?}");
     }
 }

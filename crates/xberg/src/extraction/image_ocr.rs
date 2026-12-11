@@ -902,4 +902,86 @@ mod tests {
             Some(OutputFormat::Markdown)
         );
     }
+
+    /// Three copies of one raster, with the `image_index` the placed resolutions are keyed by.
+    fn copies_of_one_raster() -> Vec<ExtractedImage> {
+        (0..3)
+            .map(|image_index| ExtractedImage {
+                data: Bytes::from_static(b"one raster"),
+                image_index,
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    /// The indices each task reads and the `source_dpi` its config carries, in task order.
+    fn task_dpis(images: &[ExtractedImage], placed: &[(u32, f64)], ocr: &OcrConfig) -> Vec<(Vec<usize>, Option<f64>)> {
+        let placed: std::collections::HashMap<u32, f64> = placed.iter().copied().collect();
+        build_pending_ocr_tasks(images, &placed, ocr, &crate::core::config::ExtractionConfig::default())
+            .iter()
+            .map(|task| {
+                let dpi = task
+                    .config
+                    .backend_options
+                    .as_ref()
+                    .and_then(|options| options.get("source_dpi"))
+                    .and_then(serde_json::Value::as_f64);
+                (task.indices.clone(), dpi)
+            })
+            .collect()
+    }
+
+    /// One raster painted at two sizes is two pictures with two resolutions, so it is two reads.
+    #[test]
+    fn one_raster_placed_at_two_resolutions_makes_two_tasks() {
+        let tasks = task_dpis(
+            &copies_of_one_raster(),
+            &[(0, 144.0), (1, 216.0)],
+            &OcrConfig::default(),
+        );
+        assert_eq!(tasks, [(vec![0], Some(144.0)), (vec![1], Some(216.0)), (vec![2], None)]);
+    }
+
+    /// Two pictures with the same raster and the same placed resolution share one read.
+    #[test]
+    fn one_raster_placed_at_one_resolution_makes_one_task() {
+        let tasks = task_dpis(
+            &copies_of_one_raster(),
+            &[(0, 144.0), (1, 144.0), (2, 144.0)],
+            &OcrConfig::default(),
+        );
+        assert_eq!(tasks, [(vec![0, 1, 2], Some(144.0))]);
+    }
+
+    /// A picture with no placement keeps today's read: the config gets no `source_dpi`.
+    #[test]
+    fn a_picture_without_a_placement_gets_no_source_dpi() {
+        let tasks = task_dpis(&copies_of_one_raster(), &[], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0, 1, 2], None)]);
+    }
+
+    /// The placement fills a resolution the config does not state, and never replaces one it does.
+    #[test]
+    fn a_resolution_the_caller_states_wins_over_the_placement() {
+        let stated = OcrConfig {
+            backend_options: Some(serde_json::json!({ "source_dpi": 96.0, "use_cache": false })),
+            ..Default::default()
+        };
+        let images = &copies_of_one_raster()[..1];
+        assert_eq!(task_dpis(images, &[(0, 144.0)], &stated), [(vec![0], Some(96.0))]);
+        let other = OcrConfig {
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
+            ..Default::default()
+        };
+        let tasks = build_pending_ocr_tasks(
+            images,
+            &[(0, 144.0)].into_iter().collect(),
+            &other,
+            &crate::core::config::ExtractionConfig::default(),
+        );
+        assert_eq!(
+            tasks[0].config.backend_options,
+            Some(serde_json::json!({ "use_cache": false, "source_dpi": 144.0 }))
+        );
+    }
 }
