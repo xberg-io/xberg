@@ -543,3 +543,122 @@ async fn structured_input_over_max_content_size_is_rejected_before_parsing() {
         assert!(error.to_string().contains("max: 16 bytes"), "{mime}: {error}");
     }
 }
+
+async fn pinned_output(content: &[u8], mime: &str) -> (String, String, serde_json::Value) {
+    let result = StructuredExtractor::new()
+        .extract_content(content, mime, &ExtractionConfig::default())
+        .await
+        .unwrap();
+    let additional = serde_json::to_value(&result.metadata.additional).unwrap();
+    (
+        crate::rendering::render_markdown(&result),
+        crate::rendering::render_plain(&result),
+        additional,
+    )
+}
+
+async fn assert_pinned(content: &[u8], mime: &str, markdown: &str, plain: &str, additional: serde_json::Value) {
+    let (actual_markdown, actual_plain, actual_additional) = pinned_output(content, mime).await;
+    assert_eq!(actual_markdown, markdown, "{mime} markdown");
+    assert_eq!(actual_plain, plain, "{mime} plain");
+    assert_eq!(actual_additional, additional, "{mime} metadata.additional");
+}
+
+#[tokio::test]
+async fn nested_json_output_is_pinned() {
+    assert_pinned(
+        br#"{"title":"Doc","author":{"name":"Ada","tags":["a","b"]},"count":3,"ok":true,"none":null,"empty":"  "}"#,
+        "application/json",
+        "title: Doc\n\n# author\n\nname: Ada\n\n## tags\n\n- a\n- b\n\ncount: 3\n\nok: true\n\nnone: null\n\nempty:\n",
+        "title: Doc\n\nauthor\nname: Ada\n\n  tags\na\nb\ncount: 3\n\nok: true\n\nnone: null\n\nempty:",
+        serde_json::json!({
+            "title": "Doc",
+            "data_format": "json",
+            "author.name": "Ada",
+            "field_count": 2,
+            "flattened_fields": ["title: Doc", "author.name: Ada", "author.tags[0]: a", "author.tags[1]: b", "count: 3", "ok: true"],
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn jsonl_output_is_pinned() {
+    assert_pinned(
+        b"{\"name\":\"Ada\",\"n\":1}\n\n{\"name\":\"Grace\",\"nested\":{\"id\":\"x\"}}\n",
+        "application/jsonl",
+        "name: Ada\n\nn: 1\n\n-----\n\nname: Grace\n\n# nested\n\nid: x\n",
+        "name: Ada\n\nn: 1\n\nname: Grace\n\nnested\nid: x",
+        serde_json::json!({
+            "name": "Grace",
+            "nested.id": "x",
+            "flattened_fields": ["name: Ada", "n: 1", "name: Grace", "nested.id: x"],
+            "field_count": 3,
+            "data_format": "jsonl",
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn mixed_json_array_output_is_pinned() {
+    assert_pinned(
+        br#"[{"name":"a"},"s",4]"#,
+        "application/json",
+        "name: a\n\n- s\n- 4\n",
+        "name: a\n\ns\n4",
+        serde_json::json!({
+            "item_0.name": "a",
+            "field_count": 1,
+            "flattened_fields": ["item_0.name: a", "item_1: s", "item_2: 4"],
+            "data_format": "json",
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn yaml_and_toml_output_is_pinned() {
+    assert_pinned(
+        b"title: T\nitems:\n  - x\n  - y\n",
+        "application/yaml",
+        "title: T\n\n# items\n\n- x\n- y\n",
+        "title: T\n\nitems\nx\ny",
+        serde_json::json!({
+            "title": "T",
+            "flattened_fields": ["title: T", "items[0]: x", "items[1]: y"],
+            "data_format": "yaml",
+            "field_count": 1,
+        }),
+    )
+    .await;
+    assert_pinned(
+        b"title = \"T\"\n[sec]\nname = \"N\"\nn = 2\n",
+        "application/toml",
+        "# sec\n\nn: 2\n\nname: N\n\ntitle: T\n",
+        "sec\nn: 2\n\nname: N\n\ntitle: T",
+        serde_json::json!({
+            "title": "T",
+            "data_format": "toml",
+            "field_count": 2,
+            "flattened_fields": ["sec.n: 2", "sec.name: N", "title: T"],
+            "sec.name": "N",
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn geojson_summary_metadata_is_pinned_on_the_summary_value() {
+    let result = StructuredExtractor::new()
+        .extract_content(FEATURE_COLLECTION, GEOJSON_MIME_TYPE, &ExtractionConfig::default())
+        .await
+        .unwrap();
+    let additional = &result.metadata.additional;
+    assert_eq!(additional["geojson_summarized"], serde_json::json!(true));
+    assert_eq!(additional["geojson_summary"]["feature_count"], serde_json::json!(2));
+    assert_eq!(
+        additional["geojson_summary"]["type"],
+        serde_json::json!("FeatureCollection")
+    );
+}

@@ -42,7 +42,22 @@ where
     where
         Sizer: 'splitter,
     {
-        TextChunks::<Sizer, Self::Level>::new(self.chunk_config(), text, self.parse(text), Self::TRIM)
+        TextChunks::<Sizer, Self::Level>::new(self.chunk_config(), text, self.parse(text), Self::TRIM, false)
+            .map(|(offset, chunk, _)| (offset, chunk))
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    /// Like [`Self::chunks`], pairing each chunk with the size the sizer measured for it while
+    /// splitting, so a caller needing the sizes does not measure every chunk a second time.
+    fn chunks_with_sizes<'splitter, 'text: 'splitter>(
+        &'splitter self,
+        text: &'text str,
+    ) -> impl Iterator<Item = (&'text str, usize)> + 'splitter
+    where
+        Sizer: 'splitter,
+    {
+        TextChunks::<Sizer, Self::Level>::new(self.chunk_config(), text, self.parse(text), Self::TRIM, true)
+            .map(|(_, chunk, size)| (chunk, size.expect("sizes are measured when requested")))
     }
 
     /// Generate a list of chunks from a given text.
@@ -302,6 +317,8 @@ where
     text: &'text str,
     /// The trimming method to apply
     trim: Trim,
+    /// Whether each yielded chunk carries the size measured for it
+    measure: bool,
 }
 
 impl<'sizer, 'text: 'sizer, Sizer, Level> TextChunks<'text, 'sizer, Sizer, Level>
@@ -316,6 +333,7 @@ where
         text: &'text str,
         offsets: Vec<(Level, Range<usize>)>,
         trim: Trim,
+        measure: bool,
     ) -> Self {
         let ChunkConfig {
             capacity,
@@ -335,13 +353,14 @@ where
             semantic_split: SemanticSplitRanges::new(offsets),
             text,
             trim,
+            measure,
         }
     }
 
     /// Generate the next chunk, applying trimming settings.
-    /// Returns final byte offset and str.
+    /// Returns final byte offset, str and, when `measure` is set, its size.
     /// Will return `None` if given an invalid range.
-    fn next_chunk(&mut self) -> Option<(usize, &'text str)> {
+    fn next_chunk(&mut self) -> Option<(usize, &'text str, Option<usize>)> {
         self.semantic_split.update_cursor(self.cursor);
         let low = self.update_next_sections(Retry::First);
         let (mut start, mut end) = self.binary_search_next_chunk(low)?;
@@ -370,10 +389,15 @@ where
         let chunk = self.text.get(start..end)?;
         self.chunk_stats.update_max_chunk_size(end - start);
 
+        let size = self
+            .measure
+            .then(|| self.chunk_sizer.chunk_size(start, chunk, self.trim));
+
         self.chunk_sizer.clear_cache();
         self.update_cursor(end);
 
-        Some(self.trim.trim(start, chunk))
+        let (offset, trimmed) = self.trim.trim(start, chunk);
+        Some((offset, trimmed, size))
     }
 
     /// An earlier end for the chunk `start..end` when everything after `end` is only marks.
@@ -762,7 +786,7 @@ where
     Sizer: ChunkSizer,
     Level: SemanticLevel,
 {
-    type Item = (usize, &'text str);
+    type Item = (usize, &'text str, Option<usize>);
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -771,7 +795,7 @@ where
             }
 
             match self.next_chunk()? {
-                (_, "") => {}
+                (_, "", _) => {}
                 c => {
                     let item_end = c.0 + c.1.len();
                     if item_end <= self.prev_item_end {

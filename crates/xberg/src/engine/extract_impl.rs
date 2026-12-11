@@ -595,16 +595,22 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     };
     let task_config = resolve_batch_base_config(&base_config, execution_plan.thread_budget);
     let progress = Arc::clone(&inner.progress);
+    // Both groups draw from this one budget: `workers * thread_budget` is the host allowance, so
+    // running a worker's worth of per-item extractions plus a URL conversion would exceed it.
+    let budget = Arc::new(tokio::sync::Semaphore::new(execution_plan.workers));
     // The shared-URL group and the per-item group run concurrently; the group writes into its own slots
     // because both phases would otherwise need `items` mutably at once.
     #[cfg(feature = "url-ingestion")]
     let mut url_items: Vec<Option<BatchItemResult>> = Vec::new();
     #[cfg(feature = "url-ingestion")]
     url_items.resize_with(input_count, || None);
+    let item_budget = Arc::clone(&budget);
     let per_item_phase = run_bounded_batch_tasks(pending, execution_plan.workers, move |(index, input, source)| {
         let base_config = Arc::clone(&task_config);
         let progress = Arc::clone(&progress);
+        let budget = Arc::clone(&item_budget);
         async move {
+            let _permit = acquire_budget_permit(&budget).await;
             let resolved_config = match resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget) {
                 Ok(config) => config,
                 Err(error) => {
@@ -646,7 +652,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     let completed = {
         let url_phase = async {
             if !shared_items.is_empty() {
-                run_shared_url_group(inner, &base_config, shared_items, &mut url_items).await;
+                run_shared_url_group(inner, &base_config, shared_items, &budget, &mut url_items).await;
             }
         };
         let (completed, ()) = tokio::join!(per_item_phase, url_phase);
@@ -944,6 +950,13 @@ fn resolve_engine_batch_execution_plan_for(
     )
 }
 
+/// Wait for one slot of the batch's shared concurrency budget; `None` only if the semaphore is closed,
+/// which never happens while the batch owns it, and then the work proceeds unbounded rather than failing.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn acquire_budget_permit(budget: &tokio::sync::Semaphore) -> Option<tokio::sync::SemaphorePermit<'_>> {
+    budget.acquire().await.ok()
+}
+
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn run_bounded_batch_tasks<T, F, Fut>(
     mut pending: VecDeque<T>,
@@ -1027,6 +1040,7 @@ async fn run_shared_url_group(
     inner: &super::EngineInner,
     base_config: &ExtractionConfig,
     shared_items: Vec<SharedUrlItem>,
+    budget: &tokio::sync::Semaphore,
     items: &mut [Option<BatchItemResult>],
 ) {
     use std::collections::HashMap;
@@ -1073,6 +1087,7 @@ async fn run_shared_url_group(
                         Err(error) => Err(map_crawl_error(error)),
                     }
                 };
+                let _permit = acquire_budget_permit(budget).await;
                 items[shared.index] = Some(
                     scope_batch_input_progress(
                         Arc::clone(&inner.progress),
@@ -1098,6 +1113,7 @@ async fn run_shared_url_group(
                         Err(error) => Err(map_crawl_error(error)),
                     }
                 };
+                let _permit = acquire_budget_permit(budget).await;
                 items[shared.index] = Some(
                     scope_batch_input_progress(
                         Arc::clone(&inner.progress),
@@ -1793,7 +1809,7 @@ async fn extract_downloaded_document(
 
 #[cfg(feature = "url-ingestion")]
 async fn result_from_scrape_page(
-    scrape: ScrapeResult,
+    mut scrape: ScrapeResult,
     config: &ExtractionConfig,
     index: usize,
 ) -> Result<ExtractedDocument> {
@@ -1801,12 +1817,15 @@ async fn result_from_scrape_page(
     let status_code = scrape.status_code;
     let browser_used = scrape.browser_used;
     let content_type = scrape.content_type.clone();
-    let content = scrape
+    let markdown_content = scrape
         .markdown
-        .as_ref()
-        .map(|markdown| markdown.content.clone())
-        .filter(|content| !content.is_empty())
-        .unwrap_or_else(|| scrape.html.clone());
+        .as_mut()
+        .map(|markdown| std::mem::take(&mut markdown.content))
+        .filter(|content| !content.is_empty());
+    let content = match markdown_content {
+        Some(markdown) => Cow::Owned(markdown),
+        None => Cow::Borrowed(scrape.html.as_str()),
+    };
     let mut result = run_url_page_pipeline(
         content,
         scrape.markdown.is_some(),
@@ -1830,7 +1849,7 @@ async fn result_from_scrape_page(
 
 #[cfg(feature = "url-ingestion")]
 async fn result_from_crawl_page(
-    page: CrawlPageResult,
+    mut page: CrawlPageResult,
     config: &ExtractionConfig,
     index: usize,
 ) -> Result<ExtractedDocument> {
@@ -1840,12 +1859,15 @@ async fn result_from_crawl_page(
     let depth = page.depth;
     let browser_used = page.browser_used;
     let content_type = page.content_type.clone();
-    let content = page
+    let markdown_content = page
         .markdown
-        .as_ref()
-        .map(|markdown| markdown.content.clone())
-        .filter(|content| !content.is_empty())
-        .unwrap_or_else(|| page.html.clone());
+        .as_mut()
+        .map(|markdown| std::mem::take(&mut markdown.content))
+        .filter(|content| !content.is_empty());
+    let content = match markdown_content {
+        Some(markdown) => Cow::Owned(markdown),
+        None => Cow::Borrowed(page.html.as_str()),
+    };
     let mut result = run_url_page_pipeline(
         content,
         page.markdown.is_some(),
@@ -1872,8 +1894,8 @@ async fn result_from_crawl_page(
 }
 
 #[cfg(feature = "url-ingestion")]
-async fn run_url_page_pipeline(
-    content: String,
+async fn run_url_page_pipeline<'a>(
+    content: impl Into<Cow<'a, str>>,
     is_markdown: bool,
     content_type: &str,
     source_html: &str,
@@ -1882,6 +1904,7 @@ async fn run_url_page_pipeline(
 ) -> Result<ExtractedDocument> {
     #[cfg(not(feature = "html"))]
     let _ = source_html;
+    let content = content.into();
     let source_mime_type = normalized_content_type(content_type);
     let extraction_mime_type = if is_markdown {
         "text/markdown".to_string()
