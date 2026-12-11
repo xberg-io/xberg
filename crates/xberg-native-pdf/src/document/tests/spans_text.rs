@@ -1011,7 +1011,7 @@ fn should_insert_space_falls_back_to_the_larger_font_when_a_size_is_missing() {
 }
 
 /// Two Han or kana runs half an em apart get no space between them: those scripts write no space between words.
-/// The Latin control at the same gap gets one. ~keep
+/// Ideographs of Extensions C and D count as Han too. The Latin control at the same gap gets one. ~keep
 #[test]
 fn test_should_insert_space_han_and_kana_neighbours_stay_joined_at_a_word_sized_gap() {
     let latin_prev = make_test_span("ab", 0.0, 100.0, 12.0, 12.0);
@@ -1021,6 +1021,7 @@ fn test_should_insert_space_han_and_kana_neighbours_stay_joined_at_a_word_sized_
         ("\u{56E2}", "\u{96C6}"),
         ("\u{3042}", "\u{3044}"),
         ("\u{30A2}", "\u{30A4}"),
+        ("\u{2A700}", "\u{2B740}"),
     ] {
         let prev = make_test_span(first, 0.0, 100.0, 12.0, 12.0);
         let current = make_test_span(second, 18.0, 100.0, 12.0, 12.0);
