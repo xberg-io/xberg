@@ -106,3 +106,46 @@ fn loose_one_line_entries_stay_separate_at_another_geometry() {
     let content = content(&page(14, 22.0, 34.0, &DAYS));
     assert_eq!(paragraphs(&content).len(), 5, "{content}");
 }
+
+const CLOSING: [&str; 3] = [
+    "Visitors who cannot come in person may write to the office and",
+    "ask for an appointment by post. The office answers every letter",
+    "within two weeks of receiving it.",
+];
+
+/// Six entries between two tight paragraphs: the second paragraph's first words do not join
+/// the last entry.
+#[test]
+fn loose_one_line_entries_between_two_tight_paragraphs_stay_separate() {
+    let days = [
+        "Monday 8 to 12",
+        "Tuesday 8 to 12",
+        "Wednesday closed",
+        "Thursday 8 to 12",
+        "Friday 8 to 11",
+        "Saturday closed",
+    ];
+    let mut stream = String::new();
+    let paragraph = [
+        "The office opens at eight in the morning and closes at noon on",
+        "weekdays. Visitors bring a valid identity card and the letter",
+        "they received by post.",
+    ];
+    for (k, text) in paragraph.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 720.0 - 16.0 * k as f32);
+    }
+    for (k, day) in days.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({day}) Tj ET\n", 688.0 - 23.0 * (k + 1) as f32);
+    }
+    let last = 688.0 - 23.0 * days.len() as f32;
+    for (k, text) in CLOSING.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", last - 23.0 - 16.0 * k as f32);
+    }
+
+    let content = content(&build(&stream));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 8, "{content}");
+    for (paragraph, day) in paragraphs[1..7].iter().zip(days) {
+        assert_eq!(paragraph.trim(), day, "{content}");
+    }
+}
