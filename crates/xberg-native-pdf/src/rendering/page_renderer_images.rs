@@ -585,8 +585,7 @@ impl PageRenderer {
             // A /Mask the fold above widened leaves the raster larger than the opacity plane,
             // which stays at the image's own size and is read by nearest neighbour. ~keep
             let plane = (pdf_image.width(), pdf_image.height());
-            if opacity.len() as u64 == u64::from(plane.0) * u64::from(plane.1) && plane.0 > 0 && plane.1 > 0 {
-                fold_opacity_into_alpha(&mut rgba_image, opacity, plane, soft_mask.is_premultiplied());
+            if fold_opacity_into_alpha(&mut rgba_image, opacity, plane, soft_mask.is_premultiplied()) {
                 color_is_premultiplied = soft_mask.is_premultiplied();
             } else {
                 tracing::warn!("Ignoring /SMaskInData: the opacity channel does not match the image size");

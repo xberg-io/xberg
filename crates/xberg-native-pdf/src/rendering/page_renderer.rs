@@ -5438,13 +5438,14 @@ fn painted_footprint(painted: (f32, f32), canvas: (u32, u32)) -> (u32, u32) {
 }
 
 /// The mask samples `[start, end)` that each of `cells` output cells covers along an axis of
-/// `samples`. A cell covers at least one sample. Both counts are above zero. ~keep
+/// `samples`. A cell covers at least one sample. Both counts are above zero, so `start` is below
+/// `samples` and `end` is at most `samples` without a clamp: `cell < cells`. ~keep
 fn axis_ranges(cells: u32, samples: u32) -> Vec<(u32, u32)> {
     (0..cells)
         .map(|cell| {
-            let start = ((u64::from(cell) * u64::from(samples) / u64::from(cells)) as u32).min(samples - 1);
+            let start = (u64::from(cell) * u64::from(samples) / u64::from(cells)) as u32;
             let end = ((u64::from(cell) + 1) * u64::from(samples) / u64::from(cells)) as u32;
-            (start, end.max(start + 1).min(samples))
+            (start, end.max(start + 1))
         })
         .collect()
 }
@@ -5564,16 +5565,19 @@ fn fold_bilevel_stencil_into_alpha(
 /// Fold the opacity plane of a `/SMaskInData` image into the alpha channel. `plane` is the
 /// plane's size, which is the image's own; `rgba_image` can be larger once a mask widened it, and
 /// each of its pixels then reads the plane at the same relative position. A premultiplied plane
-/// also scales the colour by the alpha the pixel already held. ~keep
+/// also scales the colour by the alpha the pixel already held. A plane with a zero side, or with
+/// a length other than its size, carries no sample for a pixel: it is refused and the image is
+/// left untouched. Returns whether the plane was applied. ~keep
+#[must_use]
 fn fold_opacity_into_alpha(
     rgba_image: &mut image::RgbaImage,
     opacity: &[u8],
     (pw, ph): (u32, u32),
     premultiplied: bool,
-) {
+) -> bool {
     let (iw, ih) = rgba_image.dimensions();
-    if pw == 0 || ph == 0 || iw == 0 || ih == 0 || opacity.len() as u64 != u64::from(pw) * u64::from(ph) {
-        return;
+    if pw == 0 || ph == 0 || opacity.len() as u64 != u64::from(pw) * u64::from(ph) {
+        return false;
     }
     for (x, y, pixel) in rgba_image.enumerate_pixels_mut() {
         let px = (u64::from(x) * u64::from(pw) / u64::from(iw)) as usize;
@@ -5587,6 +5591,7 @@ fn fold_opacity_into_alpha(
         }
         pixel[3] = ((u32::from(pixel[3]) * alpha) / 255) as u8;
     }
+    true
 }
 
 /// The size an image of `image` pixels takes under a mask of `mask` samples: the mask's size on

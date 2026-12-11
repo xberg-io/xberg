@@ -268,7 +268,12 @@ fn in_data_opacity_applies_to_an_image_a_mask_widened() {
     let mask = image::GrayImage::from_pixel(4, 4, image::Luma([255]));
     assert!(super::fold_mask_into_alpha(&mut image, &mask, false, room(u64::MAX)));
     assert_eq!(image.dimensions(), (4, 4));
-    super::fold_opacity_into_alpha(&mut image, &[255, 0, 0, 255], (2, 2), false);
+    assert!(super::fold_opacity_into_alpha(
+        &mut image,
+        &[255, 0, 0, 255],
+        (2, 2),
+        false
+    ));
     for (x, y, pixel) in image.enumerate_pixels() {
         let opaque = (x / 2 + y / 2) % 2 == 0;
         assert_eq!(pixel[3], if opaque { 255 } else { 0 }, "cell ({x}, {y})");
@@ -279,12 +284,12 @@ fn in_data_opacity_applies_to_an_image_a_mask_widened() {
 #[test]
 fn in_data_opacity_applies_one_sample_per_pixel_of_an_unwidened_image() {
     let mut image = image::RgbaImage::from_pixel(2, 1, image::Rgba([200, 100, 50, 200]));
-    super::fold_opacity_into_alpha(&mut image, &[255, 127], (2, 1), true);
+    assert!(super::fold_opacity_into_alpha(&mut image, &[255, 127], (2, 1), true));
     assert_eq!(image.get_pixel(0, 0).0, [156, 78, 39, 200]);
     assert_eq!(image.get_pixel(1, 0).0, [156, 78, 39, 99]);
 
     let mut mismatched = image::RgbaImage::from_pixel(2, 1, image::Rgba([1, 2, 3, 255]));
-    super::fold_opacity_into_alpha(&mut mismatched, &[0], (2, 1), false);
+    assert!(!super::fold_opacity_into_alpha(&mut mismatched, &[0], (2, 1), false));
     assert_eq!(
         mismatched.get_pixel(0, 0)[3],
         255,
@@ -821,4 +826,138 @@ fn a_footprint_axis_is_at_least_one_pixel() {
     assert_eq!(footprint(Transform::from_row(10.0, 0.0, 0.0, 0.0, 0.0, 0.0)), (10, 1));
     assert_eq!(super::painted_footprint((0.0, 0.0), (300, 200)), (1, 1));
     assert_eq!(super::painted_footprint((0.25, 0.0), (300, 200)), (1, 1));
+}
+
+/// A mask with no column or no row carries no sample to test, and an image with no pixel has nothing to
+/// mask. Each input is refused by exactly one clause of the guards of the soft-mask fold and of the
+/// packed-bit stencil fold, so each clause has an input only it decides.
+#[test]
+fn a_mask_or_an_image_without_a_sample_is_left_alone() {
+    let opaque = |width, height| image::RgbaImage::from_pixel(width, height, image::Rgba([9, 8, 7, 255]));
+    let bits = [0u8; 8];
+    for (name, (mask_width, mask_height)) in [("no columns", (0, 4)), ("no rows", (4, 0))] {
+        let mask = image::GrayImage::new(mask_width, mask_height);
+        let mut soft = opaque(2, 2);
+        assert!(
+            !super::fold_mask_into_alpha(&mut soft, &mask, false, room(u64::MAX)),
+            "a soft mask with {name} is refused"
+        );
+        assert_eq!(soft, opaque(2, 2), "a soft mask with {name} leaves the image alone");
+        let mut packed = opaque(2, 2);
+        super::fold_bilevel_stencil_into_alpha(&mut packed, &bits, (mask_width, mask_height), false, room(u64::MAX));
+        assert_eq!(
+            packed,
+            opaque(2, 2),
+            "a packed stencil with {name} leaves the image alone"
+        );
+    }
+    for (name, (width, height)) in [("no columns", (0, 2)), ("no rows", (2, 0))] {
+        let mask = image::GrayImage::from_pixel(4, 4, image::Luma([0]));
+        let mut soft = opaque(width, height);
+        assert!(
+            super::fold_mask_into_alpha(&mut soft, &mask, false, room(u64::MAX)),
+            "an image with {name} has nothing to mask, which is not a refusal"
+        );
+        assert_eq!(
+            soft,
+            opaque(width, height),
+            "an image with {name} stays as it is under a soft mask"
+        );
+        let mut packed = opaque(width, height);
+        super::fold_bilevel_stencil_into_alpha(&mut packed, &bits, (4, 4), false, room(u64::MAX));
+        assert_eq!(
+            packed,
+            opaque(width, height),
+            "an image with {name} stays as it is under a packed stencil"
+        );
+    }
+}
+
+/// A packed stencil whose data ends inside a row paints the samples after the end, as it painted
+/// before the fold widened the image. The mask is 16 samples wide and holds one and a half rows of
+/// data; sample 1 does not paint by default, so only the missing samples can.
+#[test]
+fn a_packed_stencil_that_ends_inside_a_row_paints_the_rest_of_the_row() {
+    let bits = [0xffu8, 0xff, 0xff];
+    let alpha = |size: (u32, u32)| {
+        let mut raster = image::RgbaImage::from_pixel(size.0, size.1, image::Rgba([0, 0, 0, 255]));
+        let fit = MaskRoom {
+            footprint: size,
+            ..room(u64::MAX)
+        };
+        super::fold_bilevel_stencil_into_alpha(&mut raster, &bits, (16, 2), false, fit);
+        assert_eq!(raster.dimensions(), size, "the footprint keeps the image's size");
+        raster.pixels().map(|pixel| pixel[3]).collect::<Vec<u8>>()
+    };
+    let mut one_cell_per_sample = vec![0u8; 24];
+    one_cell_per_sample.extend([255u8; 8]);
+    assert_eq!(alpha((16, 2)), one_cell_per_sample);
+    assert_eq!(
+        alpha((3, 2)),
+        [0, 0, 0, 0, 102, 255],
+        "the middle cell of the second row covers three samples the data holds and two it does not: 2 / 5 of 255"
+    );
+}
+
+/// An opacity plane that has a zero side, or a length other than its size, is refused and leaves the
+/// image as it was. Each input is refused by one clause of the guard.
+#[test]
+fn an_opacity_plane_that_does_not_fit_is_refused() {
+    let base = || image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 100, 50, 255]));
+    for (name, plane, samples) in [
+        ("no columns", (0, 2), 0),
+        ("no rows", (2, 0), 0),
+        ("too few samples", (2, 2), 3),
+        ("too many samples", (2, 2), 5),
+    ] {
+        let mut image = base();
+        assert!(
+            !super::fold_opacity_into_alpha(&mut image, &vec![0; samples], plane, false),
+            "a plane with {name} is refused"
+        );
+        assert_eq!(image, base(), "a plane with {name} leaves the image alone");
+    }
+    let mut applied = base();
+    assert!(super::fold_opacity_into_alpha(&mut applied, &[0; 4], (2, 2), false));
+    assert_eq!(applied.get_pixel(0, 0)[3], 0, "a plane that fits is applied");
+
+    let mut empty = image::RgbaImage::new(0, 2);
+    assert!(
+        super::fold_opacity_into_alpha(&mut empty, &[0; 4], (2, 2), false),
+        "an image with no pixel has none to fold into"
+    );
+}
+
+/// Whatever the counts, each cell covers at least one sample, no cell reaches past the samples, and
+/// the cells run in order over all of them. The clamps the ranges once carried follow from that.
+#[test]
+fn every_cell_of_an_axis_covers_samples_inside_the_axis() {
+    for samples in 1..=40u32 {
+        for cells in 1..=40u32 {
+            let ranges = super::axis_ranges(cells, samples);
+            assert_eq!(ranges.len(), cells as usize);
+            assert_eq!(ranges[0].0, 0, "{cells} cells over {samples} samples start at 0");
+            assert_eq!(
+                ranges[cells as usize - 1].1,
+                samples,
+                "{cells} cells over {samples} samples end at the last sample"
+            );
+            let mut previous_start = 0;
+            for &(start, end) in &ranges {
+                assert!(
+                    start < end && end <= samples,
+                    "{cells} cells over {samples} samples: {start}..{end}"
+                );
+                assert!(
+                    start >= previous_start,
+                    "{cells} cells over {samples} samples: out of order"
+                );
+                previous_start = start;
+            }
+        }
+    }
+    assert_eq!(
+        super::axis_ranges(2, u32::MAX),
+        [(0, u32::MAX / 2), (u32::MAX / 2, u32::MAX)]
+    );
 }
