@@ -1407,3 +1407,18 @@ fn consolidate_tolerates_small_overlap() {
     let merged = consolidate_adjacent_table_fragments(vec![upper, lower]);
     assert_eq!(merged.len(), 1, "small overlap (< ½ row) still merges");
 }
+
+/// The re-orientation moves the rows and the columns of a table and keeps every other field of it. A table
+/// the closed-box flag marks stays marked. ~keep
+#[test]
+fn reorienting_a_rotated_table_keeps_its_closed_box_flag() {
+    let (lines, spans) = rotated_grid_fixture(90.0);
+    let mut tables = detect_tables_from_intersections(&spans, &lines, &rotated_grid_config());
+    assert_eq!(tables.len(), 1, "expected exactly one detected table");
+    let mut table = tables.remove(0);
+    let columns_before = table.col_count;
+    table.closed_box = true;
+    let reoriented = reorient_table_to_rotated_frame(table);
+    assert_ne!(reoriented.col_count, columns_before, "the table was rotated");
+    assert!(reoriented.closed_box, "the flag survives the rotation");
+}

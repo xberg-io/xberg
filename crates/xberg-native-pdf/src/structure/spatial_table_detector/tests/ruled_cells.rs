@@ -1675,3 +1675,42 @@ fn a_header_cell_with_no_body_cell_under_it_keeps_the_top_of_the_body_as_its_flo
         "a sliver with no body cell under it keeps the group out: {apart:?}"
     );
 }
+
+fn plain_cell(x1: f32, y1: f32, x2: f32, y2: f32) -> IntersectionCell {
+    IntersectionCell {
+        x1,
+        y1,
+        x2,
+        y2,
+        closed_box: false,
+    }
+}
+
+/// Each edge of the box comes from a different cell, so a swapped minimum or maximum on any edge moves the box. ~keep
+#[test]
+fn the_box_of_a_group_reaches_the_outer_edge_of_every_side_from_a_different_cell() {
+    let cells = [
+        plain_cell(0., 10., 50., 20.),
+        plain_cell(30., 0., 100., 15.),
+        plain_cell(10., 5., 60., 40.),
+    ];
+    assert_eq!(group_box(&cells), [0., 0., 100., 40.]);
+}
+
+#[test]
+fn a_table_over_the_far_side_of_a_multi_cell_group_is_flagged_by_the_box_of_that_group() {
+    let cells = [
+        plain_cell(0., 10., 50., 20.),
+        plain_cell(30., 0., 100., 15.),
+        plain_cell(10., 5., 60., 40.),
+    ];
+    let group = group_box(&cells);
+    assert!(
+        flagged_by(table_at(60., 25., 30., 30.), group),
+        "a table over the right and top of the group"
+    );
+    assert!(
+        flagged_by(table_at(0., 0., 30., 30.), group),
+        "a table over the left and bottom of the group"
+    );
+}
