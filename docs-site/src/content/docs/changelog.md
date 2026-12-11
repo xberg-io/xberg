@@ -108,12 +108,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
 - **paddle-ocr:** the angle classifier scores crops in batches of six per inference instead of one per crop, falling back to per-crop inference for a model exported with a fixed batch of one. Angles are unchanged (#3885).
 - **pdf:** the page probes, the script and picture-layer checks and the OCR page renderers reopen the PDF from the extraction's shared buffer instead of copying the whole file for each open (#3807).
 - **ocr:** the WebAssembly Tesseract backend borrows the caller's `tessdata_bytes` entry or the bundled English model instead of copying several megabytes per request, and a standalone image that needs no resize is passed to OCR as-is instead of being re-encoded as PNG; a resized one is re-encoded with fast compression (#3829, #3863).
 - **pdf:** the page rasterizer's font file cache is bounded by a 128 MiB least-recently-used budget (`set_global_font_file_cache_budget`), evicts the parsed faces built over an evicted file, and is released by `clear_global_font_cache`. The unused `load_unicode_fallback_bytes` and `load_cjk_fallback_bytes` helpers are removed. (#3842)
 - **pdf:** the page rasterizer reads a system font file once and shares it across every face of a `.ttc` collection instead of copying the whole file per face, and the bundled CJK fallback font is held in memory once instead of three times (#3842)
 - **pdf:** an ICC profile is hashed once when it is parsed instead of on every transform-cache lookup, and a PNG-predicted stream (Predictor 10-15, TIFF Predictor 2, Predictor 1 inside the filter pipeline) is decoded in place instead of into a second buffer, halving the peak memory of a large raster. Output is unchanged.
+- **pdf:** a DeviceN or Separation `/BC` colour whose alternate space is an `/ICCBased` stream now inflates, parses and compiles that profile once per document instead of once per colour. Output is unchanged.
 - **chunking:** the semantic chunker, sparse and late-interaction chunk vectors embed in engine-sized batches, shortest text first within each batch so the tokenizer pads less, and stop at the extraction time limit between batches; a topic-detection run the limit ends reports a `time_limit` warning and leaves the document without chunks (#3879)
 - **pdf:** the page annotation walks (widget spans, annotation content spans, non-widget annotation text) share the cached page, `/Annots` array and annotation dictionaries instead of deep-copying them per annotation (#3896)
 - **pdf:** the fallback LZW decoder keeps its string table as prefix links instead of a string per entry, and the corrupt-Flate header-correction retry no longer copies the stream (#3889)
