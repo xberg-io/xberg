@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
+- **classification:** a request waiting for admission or for a pooled local classifier session now gives up after five minutes with a timeout error instead of waiting indefinitely (#3858).
 - **pdf:** `XBERG_PDF_FONT_CACHE_ENTRIES` sets the entry cap of the process-wide parsed-font cache (default 1024, `0` disables), applied once when the first PDF is opened; `set_global_font_cache_capacity` was previously not reachable from xberg (#3855).
 - **paddle-ocr:** the angle classifier scores crops in batches of six per inference instead of one per crop, falling back to per-crop inference for a model exported with a fixed batch of one. Angles are unchanged (#3885).
 - **paddle-ocr:** DBNet scoring reads the prediction map in place instead of copying it and each region's crop, and the page-hash for the confidence debug log is computed only when that log is enabled. Boxes and scores are unchanged (#3885).

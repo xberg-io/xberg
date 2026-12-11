@@ -77,7 +77,11 @@ fn install_stub_engine(layout: &LayoutDetectionConfig) -> Arc<AtomicUsize> {
         thread_budget: crate::core::config::concurrency::resolve_thread_budget(None).max(1),
     };
     let lease = crate::layout::CACHED_ENGINE
-        .take_or_create_matching(|_| false, || Ok::<_, LayoutError>(engine))
+        .take_or_create_matching(
+            |_| false,
+            || Ok::<_, LayoutError>(engine),
+            LayoutError::pool_wait_timeout,
+        )
         .expect("the stub engine is pooled");
     drop(lease);
     pages_inferred
