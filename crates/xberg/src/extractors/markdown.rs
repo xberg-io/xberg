@@ -1012,6 +1012,85 @@ impl Plugin for MarkdownExtractor {
     }
 }
 
+fn extract_markdown_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    tracing::debug!(format = "markdown", size_bytes = content.len(), "extraction starting");
+    let mut budget = SecurityBudget::from_config(config);
+    budget.account_text(content.len())?;
+    let decoded = crate::utils::decode_markup_source(content);
+    let decoded_lossily = decoded.replaced_characters;
+    let text = decoded.text;
+
+    let (yaml, remaining_content, frontmatter_warning) = extract_frontmatter_with_warning(&text);
+
+    let mut metadata = if let Some(ref yaml_value) = yaml {
+        extract_metadata_from_yaml(yaml_value)
+    } else {
+        Metadata::default()
+    };
+
+    if metadata.title.is_none()
+        && let Some(title) = extract_title_from_content(&remaining_content)
+    {
+        metadata.title = Some(title);
+    }
+
+    let text_notebook = super::myst::parse_myst_text_notebook(&text, &mut budget)?;
+    #[cfg(feature = "notebook")]
+    if let Some(notebook) = text_notebook {
+        let mut doc = super::jupyter::JupyterExtractor::render_text_notebook(notebook, mime_type, config, &mut budget)?;
+        let notebook_additional = std::mem::take(&mut doc.metadata.additional);
+        doc.metadata = metadata;
+        doc.metadata.additional.extend(notebook_additional);
+        doc.processing_warnings.extend(frontmatter_warning);
+        if decoded_lossily {
+            crate::core::diagnostics::push_lossy_decode_warning(
+                &mut doc.processing_warnings,
+                MARKDOWN_WARNING_SOURCE,
+                "Markdown source",
+            );
+        }
+        return Ok(doc);
+    }
+
+    let preprocessed_content = if super::myst::might_contain_myst_syntax(&remaining_content) {
+        Some(super::myst::preprocess_myst(&remaining_content, &mut budget)?)
+    } else {
+        None
+    };
+    let parser_content = preprocessed_content.as_deref().unwrap_or(&remaining_content);
+    let events = super::markdown_utils::markdown_events(parser_content);
+
+    // Images (including data-URI decoding) are handled in-line inside
+    // `build_internal_document`, which pushes a correctly-indexed image element for each
+    // one, so no separate extraction/push pass is needed here.
+    let mut doc = MarkdownExtractor::build_internal_document(&events, &None);
+    doc.metadata = metadata;
+    #[cfg(not(feature = "notebook"))]
+    if let Some(notebook) = text_notebook {
+        let cell_metadata = notebook.cell_metadata();
+        for (key, value) in notebook.metadata {
+            doc.metadata.additional.insert(Cow::Owned(key), value);
+        }
+        doc.metadata.additional.insert(Cow::Borrowed("cells"), cell_metadata);
+    }
+    doc.mime_type = mime_type.to_string();
+    doc.processing_warnings.extend(frontmatter_warning);
+    if decoded_lossily {
+        crate::core::diagnostics::push_lossy_decode_warning(
+            &mut doc.processing_warnings,
+            MARKDOWN_WARNING_SOURCE,
+            "Markdown source",
+        );
+    }
+
+    tracing::debug!(
+        element_count = doc.elements.len(),
+        format = "markdown",
+        "extraction complete"
+    );
+    Ok(doc)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for MarkdownExtractor {
@@ -1021,83 +1100,7 @@ impl InternalDocumentExtractor for MarkdownExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        tracing::debug!(format = "markdown", size_bytes = content.len(), "extraction starting");
-        let mut budget = SecurityBudget::from_config(config);
-        budget.account_text(content.len())?;
-        let decoded = crate::utils::decode_markup_source(content);
-        let decoded_lossily = decoded.replaced_characters;
-        let text = decoded.text;
-
-        let (yaml, remaining_content, frontmatter_warning) = extract_frontmatter_with_warning(&text);
-
-        let mut metadata = if let Some(ref yaml_value) = yaml {
-            extract_metadata_from_yaml(yaml_value)
-        } else {
-            Metadata::default()
-        };
-
-        if metadata.title.is_none()
-            && let Some(title) = extract_title_from_content(&remaining_content)
-        {
-            metadata.title = Some(title);
-        }
-
-        let text_notebook = super::myst::parse_myst_text_notebook(&text, &mut budget)?;
-        #[cfg(feature = "notebook")]
-        if let Some(notebook) = text_notebook {
-            let mut doc =
-                super::jupyter::JupyterExtractor::render_text_notebook(notebook, mime_type, config, &mut budget)?;
-            let notebook_additional = std::mem::take(&mut doc.metadata.additional);
-            doc.metadata = metadata;
-            doc.metadata.additional.extend(notebook_additional);
-            doc.processing_warnings.extend(frontmatter_warning);
-            if decoded_lossily {
-                crate::core::diagnostics::push_lossy_decode_warning(
-                    &mut doc.processing_warnings,
-                    MARKDOWN_WARNING_SOURCE,
-                    "Markdown source",
-                );
-            }
-            return Ok(doc);
-        }
-
-        let preprocessed_content = if super::myst::might_contain_myst_syntax(&remaining_content) {
-            Some(super::myst::preprocess_myst(&remaining_content, &mut budget)?)
-        } else {
-            None
-        };
-        let parser_content = preprocessed_content.as_deref().unwrap_or(&remaining_content);
-        let events = super::markdown_utils::markdown_events(parser_content);
-
-        // Images (including data-URI decoding) are handled in-line inside
-        // `build_internal_document`, which pushes a correctly-indexed image element for each
-        // one, so no separate extraction/push pass is needed here.
-        let mut doc = Self::build_internal_document(&events, &None);
-        doc.metadata = metadata;
-        #[cfg(not(feature = "notebook"))]
-        if let Some(notebook) = text_notebook {
-            let cell_metadata = notebook.cell_metadata();
-            for (key, value) in notebook.metadata {
-                doc.metadata.additional.insert(Cow::Owned(key), value);
-            }
-            doc.metadata.additional.insert(Cow::Borrowed("cells"), cell_metadata);
-        }
-        doc.mime_type = mime_type.to_string();
-        doc.processing_warnings.extend(frontmatter_warning);
-        if decoded_lossily {
-            crate::core::diagnostics::push_lossy_decode_warning(
-                &mut doc.processing_warnings,
-                MARKDOWN_WARNING_SOURCE,
-                "Markdown source",
-            );
-        }
-
-        tracing::debug!(
-            element_count = doc.elements.len(),
-            format = "markdown",
-            "extraction complete"
-        );
-        Ok(doc)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_markdown_sync).await
     }
 
     async fn extract_path(
