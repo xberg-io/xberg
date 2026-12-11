@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import ast
 import re
-import shlex
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -126,11 +127,41 @@ SCHEDULED_ONLY = "github.event_name == 'schedule'"
 
 
 REQUIRE_REFERENCE = "--require-reference"
+# The shortest prefix that argparse resolves to the flag: "--re" also fits --reference and --root.
+REQUIRE_REFERENCE_SHORTEST = "--req"
+BASELINE_SCRIPT = Path(__file__).parent / "corpus-baseline.py"
 
 
-def shell_words(script: str) -> list[str]:
-    """The words of a shell script without its comments, so a comment that names a flag is not a flag."""
-    return shlex.split(script.replace("\\\n", " "), comments=True)
+def without_shell_comments(script: str) -> str:
+    """The run text without its comments. A text this cannot read line by line is returned whole."""
+    if re.search(r"(?<!<)<<(?!<)", script):
+        return script  # the body of a here-document is not shell syntax
+    kept: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(script):
+        char = script[i]
+        if char == "\\" and quote != "'":
+            kept.append(script[i : i + 2])
+            i += 2
+            continue
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (i == 0 or script[i - 1].isspace()):
+            end = script.find("\n", i)
+            i = len(script) if end < 0 else end
+            continue
+        kept.append(char)
+        i += 1
+    return script if quote else "".join(kept)
+
+
+def names_reference_flag(script: str) -> bool:
+    """Whether a command of the run text can carry the flag, in any form argparse accepts."""
+    words = re.findall(re.escape(REQUIRE_REFERENCE_SHORTEST) + "[a-z-]*", without_shell_comments(script))
+    return any(REQUIRE_REFERENCE.startswith(word) for word in words)
 
 
 def corpus_baseline_violations(workflow: dict) -> list[str]:
@@ -144,7 +175,7 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
         if "permissions" in job:
             violations.append(f"{name}: a job must not widen the permissions")
         for step in job["steps"]:
-            if REQUIRE_REFERENCE in shell_words(step.get("run", "")):
+            if names_reference_flag(step.get("run", "")):
                 violations.append(f"{name}: the nightly run must not require a reference, the first run has none")
             publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
             keeps_to_nightly = SCHEDULED_ONLY in (job.get("if", "") + step.get("if", ""))
@@ -158,12 +189,47 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         assert corpus_baseline_violations(workflow) == []
 
-    def test_corpus_baseline_check_ignores_a_comment_that_names_the_reference_flag(self) -> None:
-        workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
-        step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
-        step["run"] = f"# Never add {REQUIRE_REFERENCE} here, the first run has no reference.\n" + step["run"]
-        assert "# Never add" in step["run"]
-        assert corpus_baseline_violations(workflow) == []
+    def test_corpus_baseline_check_reads_the_flag_in_every_shell_form(self) -> None:
+        command = "python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root td"
+        flag = REQUIRE_REFERENCE
+        passes = {
+            "comment line": f"# Never add {flag} here, the first run has no reference.\n{command}\n",
+            "comment line with an apostrophe": f"# don't pass {flag}\n{command}\n",
+            "inline comment": f"{command} # {flag} is not wanted\n",
+            "here-document with an apostrophe, no flag": f"cat <<EOF\ndon't\nEOF\n{command}\n",
+        }
+        fails = {
+            "on the command": f"{command} {flag}\n",
+            "before a semicolon": f"{command} {flag}; echo done\n",
+            "before then": f"if {command} {flag}; then echo ok; fi\n",
+            "before a pipe": f"{command} {flag}|tee log\n",
+            "before a redirect": f"{command} {flag}>log\n",
+            "before &&": f"{command} {flag}&& echo done\n",
+            "after a word with a hash": f"{command} --out a#b {flag}\n",
+            "after a length expansion": f"{command} --jobs ${{#JOBS}} {flag}\n",
+            "after a quoted hash": f'{command} --out "#x" {flag}\n',
+            "abbreviated to the shortest prefix": f"{command} --req\n",
+            "abbreviated": f"{command} --require-ref\n",
+            "inside a here-document with an apostrophe": f"cat <<EOF\ndon't {flag}\nEOF\n{command}\n",
+            "after an unbalanced quote": f"echo 'oops\n{command} {flag}\n",
+            "comment line before an unbalanced quote": f"# {flag} is not wanted\necho 'oops\n{command}\n",
+            "comment line inside a here-document": f"cat <<EOF\n# {flag}\nEOF\n{command}\n",
+        }
+        for label, text in {**passes, **fails}.items():
+            workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+            step["run"] = text
+            with self.subTest(label=label):
+                assert bool(corpus_baseline_violations(workflow)) == (label in fails)
+
+    def test_corpus_baseline_script_resolves_the_shortest_prefix_to_the_flag(self) -> None:
+        def run(option: str) -> subprocess.CompletedProcess[str]:
+            argv = [sys.executable, str(BASELINE_SCRIPT), "run", "--exe", "x", "--root", "x", "--out", "x"]
+            argv += ["--reference", "/no/such/folder", option]
+            return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=60)
+
+        assert "no reference lists" in run(REQUIRE_REFERENCE_SHORTEST).stderr
+        assert "ambiguous option" in run(REQUIRE_REFERENCE_SHORTEST[:-1]).stderr
 
     def test_corpus_baseline_check_rejects_each_widening(self) -> None:
         def mutated(change: Callable[[dict], None]) -> dict:
