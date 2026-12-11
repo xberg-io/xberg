@@ -85,8 +85,7 @@ impl<'doc> TextExtractor<'doc> {
                     } else {
                         Self::DEDUP_OVERLAP_CAP_PT
                     };
-                    let threshold = (ref_width * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT);
-                    ch.char == prev_ch && y_rounded == prev_y && (x - prev_x_val).abs() < threshold
+                    ch.char == prev_ch && y_rounded == prev_y && Self::overlaps_as_one_glyph(ref_width, x - prev_x_val)
                 } else {
                     false
                 };
