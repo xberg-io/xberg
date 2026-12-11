@@ -415,7 +415,7 @@ struct NativeBlockingOutput {
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    image_gap: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
+    image_gap: crate::extraction::image_ocr::pdf_gap::Published,
     bookmark_uris: Vec<crate::types::ExtractedUri>,
     pdf_revisions: Option<Vec<crate::types::DocumentRevision>>,
     diagrams: Vec<crate::types::diagram::DiagramGraph>,
@@ -649,7 +649,7 @@ fn extract_native_blocking(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    let mut image_gap = None;
+    let mut image_gap = crate::extraction::image_ocr::pdf_gap::Published::default();
     native_document.doc.begin_page_passes();
     let extraction = extract_all_from_native_document(
         &mut native_document,
@@ -4482,10 +4482,8 @@ impl PdfExtractor {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        if extraction_method == ExtractionMethod::Native
-            && let Some(placement) = native_output.image_gap
-        {
-            crate::extraction::image_ocr::pdf_gap::publish(placement);
+        if extraction_method == ExtractionMethod::Native {
+            crate::extraction::image_ocr::pdf_gap::publish(native_output.image_gap);
         }
         Ok(doc)
     }
