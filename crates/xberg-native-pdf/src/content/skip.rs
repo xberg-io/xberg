@@ -146,9 +146,10 @@ fn closing_paren_end(data: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// Where a string that opens at `data[open]` and never closes ends: `Recovered` at the first stop line within
-/// `STRING_RECOVERY_LOOKAHEAD` bytes of the `(`, else `Unclosed`.
+/// Where a string that opens at `data[open]` and never closes ends: `Recovered` at the first stop line that lies
+/// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `(`, else `Unclosed`.
 fn recovery_end(data: &[u8], open: usize) -> StringEnd {
+    let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
     let mut i = open + 1;
     while i < data.len() && i - open <= STRING_RECOVERY_LOOKAHEAD {
         count_scan_step();
@@ -160,7 +161,7 @@ fn recovery_end(data: &[u8], open: usize) -> StringEnd {
                 } else {
                     1
                 };
-                if i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line(&data[i..]) {
+                if i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line_in_window(data, i, window_end) {
                     return StringEnd::Recovered(i);
                 }
             }
@@ -168,6 +169,17 @@ fn recovery_end(data: &[u8], open: usize) -> StringEnd {
         }
     }
     StringEnd::Unclosed
+}
+
+/// Whether the line that starts at `data[start]` is a stop line that ends before `window_end`: at a line break,
+/// or at the end of the data. The check reads no byte at or past `window_end`, so the operands it holds have a
+/// fixed bound whatever the line holds.
+fn is_stop_line_in_window(data: &[u8], start: usize, window_end: usize) -> bool {
+    let window = &data[start..window_end];
+    match window.iter().position(|&b| b == b'\n' || b == b'\r') {
+        Some(end) => is_stop_line(&window[..end]),
+        None => window_end == data.len() && is_stop_line(window),
+    }
 }
 
 /// The length of the escape at `data[i]` (a `\` with a byte after it). A backslash before a line break escapes the
@@ -212,16 +224,12 @@ pub(super) fn resync_len(input: &[u8]) -> usize {
     1
 }
 
-/// Whether the line at the start of `rest` holds a complete content operator: the content parser's own objects
-/// as operands, then an operator that the strict operand rules accept with those operands. A line that opens a
-/// string, array or dictionary it does not close on the line, or holds a word that is not an operator, is not a
-/// stop line; a `%` comment on the line hides everything after it.
-fn is_stop_line(rest: &[u8]) -> bool {
-    let end = rest
-        .iter()
-        .position(|&b| b == b'\n' || b == b'\r')
-        .unwrap_or(rest.len());
-    let mut input = &rest[..end];
+/// Whether `line` (one line, without its line break) holds a complete content operator: the content parser's own
+/// objects as operands, then an operator that the strict operand rules accept with those operands. A line that
+/// opens a string, array or dictionary it does not close on the line, or holds a word that is not an operator, is
+/// not a stop line; a `%` comment on the line hides everything after it.
+fn is_stop_line(line: &[u8]) -> bool {
+    let mut input = line;
     let mut operands: Vec<Object> = Vec::new();
     loop {
         let Ok((next, _)) = skip_ws(input) else {
@@ -284,6 +292,7 @@ mod tests {
 
     /// The rule in one pass, as the module first wrote it: the reference for the split scans and the record.
     fn one_pass_end(data: &[u8], open: usize) -> StringEnd {
+        let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
         let mut i = open + 1;
         let mut depth: u32 = 1;
         let mut stop: Option<usize> = None;
@@ -306,7 +315,10 @@ mod tests {
                         i += 1;
                     }
                     i += 1;
-                    if stop.is_none() && i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line(&data[i..]) {
+                    if stop.is_none()
+                        && i - open <= STRING_RECOVERY_LOOKAHEAD
+                        && is_stop_line_in_window(data, i, window_end)
+                    {
                         stop = Some(i);
                     }
                 }
@@ -641,15 +653,52 @@ mod tests {
 
     #[test]
     fn stop_line_exactly_at_the_cap_ends_the_string() {
+        // The last byte of the window is the whole stop line, and the data ends after it. ~keep
         let mut data = b"(".to_vec();
         data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 2));
         data.push(b'\n');
         assert_eq!(data.len(), STRING_RECOVERY_LOOKAHEAD);
-        data.extend_from_slice(b"3 4 m\n");
+        data.push(b'q');
         assert_eq!(
             literal_string_end(&data, 0),
             StringEnd::Recovered(STRING_RECOVERY_LOOKAHEAD)
         );
+    }
+
+    /// `(`, filler, then the stop line `3 4 m` whose line break sits at `break_at`, then more lines.
+    fn stop_line_with_break_at(break_at: usize) -> Vec<u8> {
+        let mut data = b"(".to_vec();
+        data.extend(std::iter::repeat_n(b'x', break_at - "\n3 4 m".len() - 1));
+        data.extend_from_slice(b"\n3 4 m");
+        assert_eq!(data.len(), break_at);
+        data.extend_from_slice(b"\nplain words\n");
+        data
+    }
+
+    #[test]
+    fn stop_line_whose_break_is_the_last_byte_of_the_window_ends_the_string() {
+        let data = stop_line_with_break_at(STRING_RECOVERY_LOOKAHEAD);
+        assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(at(&data, "3 4 m")));
+    }
+
+    #[test]
+    fn stop_line_whose_break_is_past_the_window_leaves_the_string_unclosed() {
+        let data = stop_line_with_break_at(STRING_RECOVERY_LOOKAHEAD + 1);
+        assert!(at(&data, "3 4 m") < STRING_RECOVERY_LOOKAHEAD);
+        assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
+    }
+
+    #[test]
+    fn stop_line_check_reads_only_the_window_after_the_paren() {
+        // A colour setter takes any number of operands, so only the bytes read decide this 2 MB line. ~keep
+        let mut data = b"(broken\n".to_vec();
+        data.extend(std::iter::repeat_n(*b"0.5 ", 500_000).flatten());
+        data.extend_from_slice(b"sc\nplain words\n");
+        assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
+        let mut data = b"(broken\n".to_vec();
+        data.extend(std::iter::repeat_n(*b"0.5 ", 8_000).flatten());
+        data.extend_from_slice(b"sc\nplain words\n");
+        assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(at(&data, "0.5")));
     }
 
     #[test]
@@ -667,10 +716,11 @@ mod tests {
         let mut data = vec![b' '; 5_000];
         let open = data.len();
         data.push(b'(');
-        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 2));
+        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 7));
         data.push(b'\n');
         let start = data.len();
         data.extend_from_slice(b"3 4 m\n");
+        assert_eq!(data.len() - 1, open + STRING_RECOVERY_LOOKAHEAD);
         assert_eq!(literal_string_end(&data, open), StringEnd::Recovered(start));
     }
 
