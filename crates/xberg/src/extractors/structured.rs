@@ -498,7 +498,7 @@ fn summarize_geojson(value: &serde_json::Value) -> serde_json::Value {
 /// view (xberg-io/xberg#166), and every parser-reported metadata entry. Split out of
 /// [`StructuredExtractor::extract_content`] purely to shorten that method.
 fn build_additional_metadata(
-    structured_result: &crate::extraction::structured::StructuredDataResult,
+    structured_result: crate::extraction::structured::StructuredDataResult,
     is_geojson: bool,
     summarize_geojson: bool,
 ) -> AHashMap<Cow<'static, str>, serde_json::Value> {
@@ -516,8 +516,8 @@ fn build_additional_metadata(
             Cow::Borrowed("geojson_summarized"),
             serde_json::json!(summarize_geojson),
         );
-        if summarize_geojson && let Some(summary) = structured_result.value.as_ref() {
-            additional.insert(Cow::Borrowed("geojson_summary"), summary.clone());
+        if summarize_geojson && let Some(summary) = structured_result.value {
+            additional.insert(Cow::Borrowed("geojson_summary"), summary);
         }
     }
     // Surface the full flattened `path: value` view instead of discarding it
@@ -527,12 +527,18 @@ fn build_additional_metadata(
     if !structured_result.flattened.is_empty() {
         additional.insert(
             Cow::Borrowed("flattened_fields"),
-            serde_json::json!(structured_result.flattened),
+            serde_json::Value::Array(
+                structured_result
+                    .flattened
+                    .into_iter()
+                    .map(serde_json::Value::String)
+                    .collect(),
+            ),
         );
     }
 
-    for (key, value) in &structured_result.metadata {
-        additional.insert(Cow::Owned(key.clone()), serde_json::json!(value));
+    for (key, value) in structured_result.metadata {
+        additional.insert(Cow::Owned(key), serde_json::Value::String(value));
     }
 
     additional
@@ -825,10 +831,9 @@ impl InternalDocumentExtractor for StructuredExtractor {
             _ => return Err(crate::XbergError::UnsupportedFormat(mime_type.to_string())),
         };
 
-        let additional = build_additional_metadata(&structured_result, is_geojson, summarize_geojson);
-
         let mut budget = SecurityBudget::from_config(config);
         let mut doc = build_internal_document(&structured_result, mime_type, &mut budget)?;
+        let additional = build_additional_metadata(structured_result, is_geojson, summarize_geojson);
         doc.mime_type = mime_type.to_string();
 
         doc.metadata = Metadata {
