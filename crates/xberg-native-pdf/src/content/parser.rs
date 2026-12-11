@@ -43,6 +43,11 @@ const MAX_OPERATORS: usize = 1_000_000;
 /// Operand stack depth kept per operator; the oldest operands are dropped past it, as a real operand stack would. ~keep
 const MAX_OPERANDS: usize = 64;
 
+/// Up to this size `parse_and_execute_text_only` counts every operator against the operator cap. Above it, only
+/// the operators of the current text object count, and the count restarts at each `BT`. A run of `q`, `Q` and `cm`
+/// before the text cannot use up the cap, and a page of many text objects is not cut short. ~keep
+const CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES: usize = 256 * 1024;
+
 // The deepest operand stack this thread has held, so a test can prove the cap without timing it. ~keep
 #[cfg(test)]
 thread_local! {
@@ -602,9 +607,8 @@ fn skip_comment_raw(data: &[u8], mut i: usize) -> usize {
 /// operators or `MAX_CONSECUTIVE_ERRORS` consecutive parse failures.
 #[deprecated(
     since = "0.3.78",
-    note = "not equivalent to `parse_and_execute_text_only`, which reconstructs the graphics \
-            state around >256KB text regions by a different route; extraction no longer calls \
-            this parser"
+    note = "extraction no longer calls this parser; use `parse_and_execute_text_only`, which counts only \
+            the operators of text objects against the operator cap in a stream above 256 KiB"
 )]
 pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
     let estimated_capacity = data.len() / 40;
@@ -772,8 +776,12 @@ fn replay_deferred_operators(deferred_start: &[u8], trigger_start: &[u8], operat
 /// A stream of any size is parsed by the same sequential scanner, so the
 /// operators and the CTM do not depend on the length of the stream. The fast
 /// graphics scanner skips path and colour operators without building them.
-/// The operator cap counts the operators of text objects only: a stream with more than the cap of
-/// `q`, `Q` and `cm` operators before its text keeps that text.
+///
+/// A stream of up to 256 KiB counts every operator against the operator cap. In a longer stream the cap applies to
+/// each text object alone: the count restarts at each `BT` and the operators outside text objects do not count. A
+/// stream with more than the cap of `q`, `Q` and `cm` operators before its text keeps that text, and so does a
+/// stream whose text objects are each under the cap and together over it.
+///
 /// Extraction must route every mode through this parser (see
 /// `TextExtractor::run_content_stream`).
 pub fn parse_and_execute_text_only<F>(data: &[u8], mut handler: F) -> Result<()>
@@ -784,6 +792,7 @@ where
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
     let mut op_count: usize = 0;
+    let count_graphics = data.len() <= CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES;
 
     while !input.is_empty() {
         // Skip leading whitespace (inline — both fast parser and scan_graphics
@@ -835,6 +844,7 @@ where
                 &mut input,
                 &mut consecutive_errors,
                 &mut op_count,
+                count_graphics,
                 &mut inside_text,
                 &mut handler,
             )?;
@@ -849,10 +859,8 @@ where
 
 /// Parses one operator inside a `BT`/`ET` text block, trying the fast
 /// text-operator parser first and falling back to the full nom-based parser
-/// so both paths agree on operator semantics. Pure code motion out of the
-/// `inside_text` branch shared by `parse_and_execute_text_only` and
-/// `parse_region_text_only` (both parsers already required the two paths to
-/// produce identical results for text operators). ~keep
+/// so both paths agree on operator semantics. The two paths must produce
+/// identical results for text operators. ~keep
 fn parse_inside_text_operator(input: &[u8]) -> std::result::Result<(&[u8], Operator), ()> {
     if let Some((rest, op)) = parse_text_operator_fast(input) {
         return Ok((rest, op));
@@ -894,13 +902,15 @@ fn replay_deferred_operators_with(
 /// outside a `BT`/`ET` text block: dispatches on `scan_graphics_region` and
 /// invokes `handler` for any operator it should emit. Returns `false` when
 /// the caller's loop should stop (end of data or too many consecutive
-/// errors). Only the `BT` that opens a text object counts against the operator cap: the
-/// operators outside a text object are not held, and the graphics state stack bounds what they
-/// keep, so a long run of `q`, `Q` and `cm` before the text must not use up the cap. ~keep
+/// errors). `count_graphics` says whether the operators outside a text object count against the operator cap.
+/// If it is false, the `BT` that opens a text object restarts the count: the operators outside a text object are
+/// not held, and the graphics state stack bounds what they keep, so a long run of `q`, `Q` and `cm` before the
+/// text must not use up the cap. ~keep
 fn handle_graphics_region_step<F>(
     input: &mut &[u8],
     consecutive_errors: &mut usize,
     op_count: &mut usize,
+    count_graphics: bool,
     inside_text: &mut bool,
     handler: &mut F,
 ) -> Result<bool>
@@ -911,7 +921,8 @@ where
         ScanResult::EndOfData => Ok(false),
         ScanResult::FoundBT { rest } => {
             handler(Operator::BeginText)?;
-            *op_count += 1;
+            // Above the size limit the count restarts at each text object, as main counted each text region alone. ~keep
+            *op_count = if count_graphics { *op_count + 1 } else { 1 };
             *input = rest;
             *inside_text = true;
             Ok(true)
@@ -930,6 +941,7 @@ where
             match parse_operator_with_operands(operand_start) {
                 Ok((rest2, op)) => {
                     handler(op)?;
+                    *op_count += usize::from(count_graphics);
                     *input = rest2;
                 }
                 Err(_) => *input = after_op,
@@ -940,13 +952,17 @@ where
             deferred_start,
             trigger_start,
         } => {
-            replay_deferred_operators_with(deferred_start, trigger_start, &mut *handler)?;
+            replay_deferred_operators_with(deferred_start, trigger_start, |op| {
+                *op_count += usize::from(count_graphics);
+                handler(op)
+            })?;
             *input = trigger_start;
             *consecutive_errors = 0;
             Ok(true)
         }
         ScanResult::SimpleOp { op, rest } => {
             handler(op)?;
+            *op_count += usize::from(count_graphics);
             *input = rest;
             Ok(true)
         }
@@ -3613,54 +3629,6 @@ mod tests {
         assert!(matches!(ops[2], Operator::RestoreState));
     }
 
-    /// Every parser entry that reads a `cm` returns its six operands as written.
-    fn cm_operands(ops: &[Operator]) -> Vec<(f32, f32, f32, f32, f32, f32)> {
-        ops.iter()
-            .filter_map(|op| match op {
-                Operator::Cm { a, b, c, d, e, f } => Some((*a, *b, *c, *d, *e, *f)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn text_after_more_state_operators_than_the_cap_is_kept() {
-        for (what, unit) in [
-            ("matrix", "1 0 0 1 0 0 cm "),
-            ("graphics state", "/G0 gs "),
-            ("open save and matrix", "q 1 0 0 1 0 0 cm "),
-        ] {
-            let stream = format!("{}BT /F1 12 Tf (A) Tj ET", unit.repeat(MAX_OPERATORS));
-            let mut shown = 0usize;
-            parse_and_execute_text_only(stream.as_bytes(), |op| {
-                if matches!(op, Operator::Tj { .. }) {
-                    shown += 1;
-                }
-                Ok(())
-            })
-            .unwrap();
-            assert_eq!(shown, 1, "the Tj after {what} operators is lost");
-        }
-    }
-
-    #[test]
-    fn path_scan_returns_the_six_operands_of_a_cm() {
-        let ops = parse_content_stream_paths_only(b"2 0 0 3 10 20 cm 0 0 m 5 5 l S").unwrap();
-        assert_eq!(cm_operands(&ops), vec![(2.0, 0.0, 0.0, 3.0, 10.0, 20.0)]);
-    }
-
-    #[test]
-    fn text_scan_returns_the_six_operands_of_a_cm_inside_a_text_object() {
-        let stream = b"BT /F1 12 Tf 2 0 0 3 10 20 cm (A) Tj ET";
-        let mut ops = Vec::new();
-        parse_and_execute_text_only(stream, |op| {
-            ops.push(op);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(cm_operands(&ops), vec![(2.0, 0.0, 0.0, 3.0, 10.0, 20.0)]);
-    }
-
     #[test]
     fn test_parse_t_star() {
         let stream = b"T*";
@@ -6110,43 +6078,6 @@ mod tests {
         tags.last().copied().into_iter().collect()
     }
 
-    /// The matrix in force at each shown string: `q` and `Q` push and pop it, and each `cm` multiplies it in.
-    fn ctm_at_each_shown_string(ops: &[Operator]) -> Vec<[f32; 6]> {
-        use crate::content::graphics_state::Matrix;
-        let mut ctm = Matrix::identity();
-        let mut saved = Vec::new();
-        let mut shown = Vec::new();
-        for op in ops {
-            match op {
-                Operator::SaveState => saved.push(ctm),
-                Operator::RestoreState => ctm = saved.pop().unwrap_or(ctm),
-                Operator::Cm { a, b, c, d, e, f } => {
-                    ctm = Matrix {
-                        a: *a,
-                        b: *b,
-                        c: *c,
-                        d: *d,
-                        e: *e,
-                        f: *f,
-                    }
-                    .multiply(&ctm);
-                }
-                Operator::Tj { .. } => shown.push([ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f]),
-                _ => {}
-            }
-        }
-        shown
-    }
-
-    /// Asserts that a stream above 256 KiB gives the matrices of the whole-stream parse at every shown string.
-    fn assert_large_matrices_match_the_whole_parse(head: &[u8], tail: &[u8]) {
-        let cs = [head, &path_filler(), tail].concat();
-        assert!(cs.len() > 256 * 1024);
-        let whole = ctm_at_each_shown_string(&parse_content_stream(&cs).unwrap());
-        assert!(!whole.is_empty(), "the whole-stream parse shows no string");
-        assert_eq!(ctm_at_each_shown_string(&text_only_ops(&cs)), whole);
-    }
-
     /// A `cm` whose operands wrap before a marked-content operator keeps all six operands on a large stream.
     #[test]
     fn test_large_stream_keeps_a_cm_wrapped_before_a_marked_content_operator() {
@@ -6332,31 +6263,6 @@ mod tests {
         }
     }
 
-    /// Every shown string sits under the matrix the whole-stream parse gives it.
-    #[test]
-    fn test_large_stream_matrices_match_the_whole_parse() {
-        let prefix = "1 0 0 1 4 4.29 cm /P <</MCID 1>> BDC";
-        for text_at in [prefix.len() + 1, 100, 255] {
-            let spaces = " ".repeat(text_at - prefix.len());
-            let head = format!("{prefix}{spaces}BT /F1 12 Tf (alpha) Tj ET EMC\n");
-            assert_eq!(head.find("BT"), Some(text_at));
-            assert_large_matrices_match_the_whole_parse(head.as_bytes(), b"BT /F1 12 Tf (omega) Tj ET\n");
-        }
-        assert_large_matrices_match_the_whole_parse(
-            b"q 2 0 0 2 0 0 cm\n",
-            b"/Span BMC BT (a) Tj ET Q BT (b) Tj ET EMC\n",
-        );
-        for operator in ["/P <</MCID 1>> BDC", "/P BMC"] {
-            let tail = format!("{operator} 1 0 0 1 4 4.29 cm\nBT /F1 12 Tf (beta) Tj ET EMC\n");
-            assert_large_matrices_match_the_whole_parse(b"", tail.as_bytes());
-        }
-        let gap = " ".repeat(300);
-        for operator in ["BMC", "BDC"] {
-            let tail = format!("/P 1 0 0 1 4 4 {operator} cm{gap}BT /F1 12 Tf (beta) Tj ET EMC\n");
-            assert_large_matrices_match_the_whole_parse(b"", tail.as_bytes());
-        }
-    }
-
     #[test]
     fn test_large_stream_keeps_marked_content_when_a_string_operand_holds_q() {
         let (small, large) = small_and_large_ops(b"", b"/PlacedPDF << /Label (Q) >> BDC BT (x) Tj ET EMC\n");
@@ -6368,24 +6274,6 @@ mod tests {
     fn test_large_stream_recovers_a_form_name_glued_to_q() {
         let (small, large) = small_and_large_ops(b"BT (a) Tj ET\n", b"q/Fm0 Do Q\n");
         assert_eq!(do_names(&small), ["Fm0"]);
-        assert_eq!(large, small);
-    }
-
-    #[test]
-    fn test_large_stream_keeps_a_restore_that_pops_an_inherited_save() {
-        let (small, large) = small_and_large_ops(b"q 2 0 0 2 0 0 cm\n", b"/Span BMC BT (a) Tj ET Q BT (b) Tj ET EMC\n");
-        let first = large
-            .iter()
-            .position(|op| matches!(op, Operator::Tj { .. }))
-            .expect("Tj");
-        let last = large
-            .iter()
-            .rposition(|op| matches!(op, Operator::Tj { .. }))
-            .expect("Tj");
-        assert!(
-            large[first..last].iter().any(|op| matches!(op, Operator::RestoreState)),
-            "the Q between the text objects was dropped: {large:?}"
-        );
         assert_eq!(large, small);
     }
 

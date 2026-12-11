@@ -235,8 +235,7 @@ impl<'doc> TextExtractor<'doc> {
     /// `execute_operator` handles the show-text operators, never in which
     /// operators reach it: char and span mode once used different parsers
     /// (`parse_content_stream_text_only` vs `parse_and_execute_text_only`),
-    /// which reconstruct the graphics state around a text region by different
-    /// routes, so they could agree on every text operator and still hand the
+    /// so they could agree on every text operator and still hand the
     /// extractor a different CTM. On one real-world page that cost
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.

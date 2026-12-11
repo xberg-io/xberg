@@ -22,7 +22,7 @@ fn big_stream_pdf() -> Vec<u8> {
 }
 
 /// The same page with the `"` operator's word-spacing operand substituted:
-/// the differential pair for the injection test below.
+/// the differential pair for the quote-spacing test below.
 fn big_stream_pdf_with_quote_spacing(aw: &str) -> Vec<u8> {
     let mut content: Vec<u8> = Vec::new();
     content.extend_from_slice(b"BT /F1 24 Tf 1 0 0 rg 1 0 0 1 100 700 Tm (Before the big stream) Tj ET\n");

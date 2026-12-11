@@ -10,8 +10,7 @@
 //! got the content — and hidden layers routinely hold draft text and
 //! pre-redaction content.
 //!
-//! The gate that chose the parser tested excluded *inks* only. These tests
-//! pin both filters, on both sides of the threshold, so the next filter added
+//! These tests pin both filters, on a small and a large stream, so the next filter added
 //! cannot inherit the same hole unnoticed.
 
 use std::collections::HashSet;
@@ -27,7 +26,7 @@ fn ocg_pdf(padding_ops: usize) -> Vec<u8> {
     content.push_str("BT /F1 12 Tf 1 0 0 1 72 660 Tm (SecretDraft) Tj ET\n");
     content.push_str("EMC\n");
     // Padding that is legal, side-effect free, and outside any text object,
-    // so it is exactly the material a large stream skips.
+    // so it adds size and nothing else.
     for _ in 0..padding_ops {
         content.push_str("q 1 0 0 1 0 0 cm Q\n");
     }
@@ -119,7 +118,7 @@ fn excluded_layer_is_absent_from_chars_on_a_large_stream() {
     assert!(text.contains("VisibleBody"), "body text lost: {text:?}");
     assert!(
         !text.contains("SecretDraft"),
-        "excluded layer leaked above the 256 KB threshold: {text:?}"
+        "excluded layer leaked above 256 KB: {text:?}"
     );
 }
 
@@ -133,7 +132,7 @@ fn excluded_layer_is_absent_from_text_on_a_large_stream() {
     assert!(text.contains("VisibleBody"), "body text lost: {text:?}");
     assert!(
         !text.contains("SecretDraft"),
-        "excluded layer leaked above the 256 KB threshold: {text:?}"
+        "excluded layer leaked above 256 KB: {text:?}"
     );
 }
 

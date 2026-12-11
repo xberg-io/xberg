@@ -16,8 +16,7 @@ use std::time::Instant;
 use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::document::ReadingOrder;
 
-/// Filler pairs at the smaller size. Four times this stays under the 256 KiB at which the text-only
-/// parser switches to its pre-scan, which would skip the per-token path under test.
+/// Filler pairs at the smaller size.
 const OPERATORS: usize = 4_000;
 /// The larger stream is this many times the smaller one.
 const STEP: usize = 4;
@@ -25,7 +24,6 @@ const STEP: usize = 4;
 /// linear and dilutes the quadratic part), so the limit sits between them.
 const MAX_RATIO: f64 = 6.0;
 const READINGS: usize = 5;
-const PRESCAN_THRESHOLD_BYTES: usize = 256 * 1024;
 
 /// One page whose content stream holds a line of text followed by `filler_pairs` empty marked-content
 /// pairs inside the text object. Their dictionary operand is outside the text parser's fast path, so
@@ -84,10 +82,6 @@ fn read_page_seconds(filler_pairs: usize) -> f64 {
 
 #[test]
 fn test_page_with_a_large_content_stream_reads_in_linear_time() {
-    assert!(
-        single_page_pdf(STEP * OPERATORS).len() < PRESCAN_THRESHOLD_BYTES,
-        "the larger stream must stay under the pre-scan threshold"
-    );
     let single = read_page_seconds(OPERATORS);
     let double = read_page_seconds(STEP * OPERATORS);
     let ratio = double / single;

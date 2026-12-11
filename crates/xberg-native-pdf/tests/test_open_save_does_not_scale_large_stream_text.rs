@@ -75,7 +75,7 @@ fn scaled_page_with_one_outer_save() -> Vec<u8> {
 /// Both runs are set at 100 pt under a single 0.12 scale, so both must report
 /// an effective size of 12. A leaked CTM makes the SECOND run 0.12x smaller.
 #[test]
-fn test_regions_own_save_does_not_swallow_the_injected_one() {
+fn test_an_open_save_does_not_scale_the_text_twice() {
     let pdf = scaled_page_with_one_outer_save();
     assert!(pdf.len() > 256 * 1024, "fixture must exceed 256 KB");
     let doc = PdfDocument::from_bytes(pdf).expect("synthetic PDF parses");
@@ -99,8 +99,7 @@ fn test_regions_own_save_does_not_swallow_the_injected_one() {
     );
     assert!(
         (second.font_size - 12.0).abs() < 0.5,
-        "the second run must be 12pt too. Getting ~{:.3} means the region's \
-         own `q` swallowed the injected save and the 0.12 CTM was applied \
+        "the second run must be 12pt too. Getting ~{:.3} means the 0.12 CTM was applied \
          twice (0.12 x 0.12 = 0.0144, so 100pt -> 1.44pt); got {}",
         second.font_size,
         second.font_size
