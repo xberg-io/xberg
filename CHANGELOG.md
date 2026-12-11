@@ -153,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **quality:** the script and style penalty matches `<script>` and `<style>` tags case-insensitively in place instead of lowercasing a copy of the whole text; scores are unchanged (#3881).
 - **pdf:** the native PDF engine shares a page's cached `/Resources` dictionary, page dictionary and font sets between readers instead of deep-copying them on every page read, so a document whose pages point at one large `/Resources` object no longer copies it per page and per XObject lookup; extracted output is unchanged (#3840).
 - **pdf:** a page's cached text spans are handed to the search index without a second copy, and cached font sets are shared by reference on a cache hit (#3844).
+- **pdf:** the native PDF engine reads a ToUnicode range-mapped character, the byte-to-character table and the rasterizer's per-glyph character without allocating a `String` for each; decoded text is unchanged (#3888).
 
 ### Fixed
 
