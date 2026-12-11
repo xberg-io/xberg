@@ -9,7 +9,12 @@ use std::hash::Hash;
     feature = "reranker",
     feature = "sparse-embeddings",
     feature = "late-interaction",
-    feature = "candle-ocr"
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
 ))]
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
@@ -19,7 +24,14 @@ use lru::LruCache;
 /// Resident engines each Candle OCR pool keeps by default. A model is hundreds of MB to
 /// several GB and its key comes from request settings, so an unbounded pool would grow
 /// with every distinct path, revision or dtype a caller sends.
-#[cfg(feature = "candle-ocr")]
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
+))]
 pub(crate) const CANDLE_OCR_RESIDENT_ENGINES: NonZeroUsize = match NonZeroUsize::new(2) {
     Some(limit) => limit,
     None => NonZeroUsize::MIN,
@@ -38,6 +50,22 @@ pub(crate) struct EngineCache<K, V> {
 
 impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// A cache with no bound on the number of resident engines.
+    #[cfg(any(
+        test,
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "reranker",
+        feature = "sparse-embeddings",
+        feature = "late-interaction",
+        feature = "chunking-tokenizers",
+        feature = "transcription",
+        feature = "ner-onnx",
+        feature = "ner-candle-backend",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
+    ))]
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
@@ -46,7 +74,14 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     }
 
     /// A cache that keeps at most `max_resident` engines, dropping the least recently used.
-    #[cfg(feature = "candle-ocr")]
+    #[cfg(any(
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
+    ))]
     pub(crate) fn bounded(max_resident: NonZeroUsize) -> Self {
         Self {
             inner: RwLock::new(LruCache::new(max_resident)),
@@ -200,7 +235,14 @@ mod tests {
             .expect("init cannot fail")
     }
 
-    #[cfg(feature = "candle-ocr")]
+    #[cfg(any(
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
+    ))]
     #[test]
     fn bounded_cache_drops_the_least_recently_used_engine() {
         let cache: EngineCache<String, u32> = EngineCache::bounded(NonZeroUsize::MIN.saturating_add(1));
