@@ -14,8 +14,6 @@ pub(super) struct DrawMark {
     pen: f32,
     /// How far the `Tm` lies off the run's line, in points, along the run's text-space `y` axis.
     across: f32,
-    /// The pen lies behind the pen that the run had.
-    set_back: bool,
 }
 
 /// Where one glyph lies: its pen along the run and its rounded line across it.
@@ -41,7 +39,6 @@ impl TjBuffer {
             glyph: self.char_widths.len(),
             pen,
             across,
-            set_back: pen < self.accumulated_width - 0.001,
         });
     }
 
@@ -70,11 +67,11 @@ impl TjBuffer {
         places
     }
 
-    /// When the run holds a set-back draw, drops every draw whose glyphs all lie on a glyph of an earlier draw
+    /// Drops every draw whose glyphs all lie on a glyph of an earlier draw
     /// (same character, same line, closer than the character-overlap bar), and returns how many glyphs went.
     /// A draw that has one glyph of its own stays whole: a glyph-wise drop would garble narrow glyphs.
     pub(super) fn drop_redrawn_draws(&mut self) -> usize {
-        if !self.draws.iter().any(|d| d.set_back) {
+        if self.draws.is_empty() {
             return 0;
         }
         let chars: Vec<char> = self.unicode.chars().collect();
