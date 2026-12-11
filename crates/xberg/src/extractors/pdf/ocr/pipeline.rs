@@ -5764,7 +5764,11 @@ impl MixedOcrContext<'_> {
 /// its elements already carry and falls back to the source page.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn supplement_page_number(document: &crate::types::internal::InternalDocument, page: u32) -> u32 {
-    document.elements.iter().find_map(|element| element.page).unwrap_or(page)
+    document
+        .elements
+        .iter()
+        .find_map(|element| element.page)
+        .unwrap_or(page)
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
