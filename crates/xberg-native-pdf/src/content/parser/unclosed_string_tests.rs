@@ -41,7 +41,10 @@ fn array_skip_reads_a_comment_as_white_space() {
 #[test]
 fn bracket_scan_ends_at_a_recovered_string() {
     let data = b"[ (broken ]\n3 4 m\n";
-    assert_eq!(skip_bracket_array_scan(data, 0), at(data, "3 4 m"));
+    assert_eq!(
+        skip_bracket_array_scan(data, 0),
+        StringEnd::Recovered(at(data, "3 4 m"))
+    );
 }
 
 #[test]
@@ -49,22 +52,26 @@ fn bracket_scan_reads_a_comment_as_white_space() {
     for comment in ["% ]", "% ("] {
         let data = format!("[ 3 {comment}\n 2 ] 0 d");
         let data = data.as_bytes();
-        assert_eq!(skip_bracket_array_scan(data, 0), at(data, "2 ]") + 3, "{comment:?}");
+        assert_eq!(
+            skip_bracket_array_scan(data, 0),
+            StringEnd::Closed(at(data, "2 ]") + 3),
+            "{comment:?}"
+        );
     }
 }
 
 #[test]
 fn dictionary_skip_ends_at_a_recovered_string() {
     let data = b"<< /K (broken >>\n3 4 m\n";
-    assert_eq!(skip_dict_raw(data, 0), Some(at(data, "3 4 m")));
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
 }
 
 #[test]
 fn dictionary_skip_reads_a_comment_as_white_space() {
     let data = b"<< /K 1 % >>\n /S 2 >> BDC";
-    assert_eq!(skip_dict_raw(data, 0), Some(at(data, "2 >>") + 4));
+    assert_eq!(dict_end(data, 0), StringEnd::Closed(at(data, "2 >>") + 4));
     let data = b"<< /K 1 % (\n /S 2 >> BDC";
-    assert_eq!(skip_dict_raw(data, 0), Some(at(data, "2 >>") + 4));
+    assert_eq!(dict_end(data, 0), StringEnd::Closed(at(data, "2 >>") + 4));
 }
 
 #[test]
@@ -349,4 +356,39 @@ fn paths_parser_drops_the_operands_before_a_recovered_string() {
         }),
         "{ops:?}"
     );
+}
+
+#[test]
+#[allow(deprecated)]
+fn text_only_parser_drops_the_operands_before_an_array_or_dictionary_ended_by_a_recovered_string() {
+    for opening in ["[", "<< /K"] {
+        let data = format!("0.2 {opening} (broken\n0.5 sc\nBT /F1 10 Tf (A) Tj ET\n");
+        let ops = parse_content_stream_text_only(data.as_bytes()).expect("the stream parses");
+        assert!(
+            ops.contains(&Operator::SetFillColor { components: vec![0.5] }),
+            "{opening}: {ops:?}"
+        );
+    }
+}
+
+#[test]
+fn paths_parser_drops_the_operands_before_an_array_ended_by_a_recovered_string() {
+    let ops = parse_content_stream_paths_only(b"1 [ (broken\n[3 1] 0 d\n0 0 m\n").expect("the stream parses");
+    assert!(
+        ops.contains(&Operator::SetDash {
+            array: vec![3.0, 1.0],
+            phase: 0.0
+        }),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn array_and_dictionary_ends_tell_a_recovered_string_from_a_closed_one() {
+    let data = b"[ (broken ]\n3 4 m\n";
+    assert_eq!(array_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+    assert_eq!(array_end(b"[ (a) 1 ] x", 0), StringEnd::Closed(9));
+    let data = b"<< /K (broken >>\n3 4 m\n";
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+    assert_eq!(dict_end(b"<< /K (a) >> x", 0), StringEnd::Closed(12));
 }
