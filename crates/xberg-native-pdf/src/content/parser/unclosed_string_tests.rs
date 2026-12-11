@@ -70,15 +70,102 @@ fn dictionary_skip_reads_a_comment_as_white_space() {
 #[test]
 fn et_search_skips_a_recovered_string() {
     let data = b"(broken Tj\nET\nrest";
-    assert_eq!(skip_literal_string_for_et_scan(data, 0), at(data, "ET"));
-    assert_eq!(scan_to_et(data).map(<[u8]>::len), Some(5));
+    assert_eq!(
+        skip_literal_string_for_et_scan(&mut StringEnds::new(data), 0),
+        at(data, "ET")
+    );
+    assert_eq!(rest_after_et(data), Some(5));
 }
 
 #[test]
 fn et_search_keeps_a_closed_string() {
     let data = b"(a (b) c) ET";
-    assert_eq!(skip_literal_string_for_et_scan(data, 0), at(data, " ET"));
-    assert_eq!(scan_to_et(b"(a) Tj ET rest").map(<[u8]>::len), Some(5));
+    assert_eq!(
+        skip_literal_string_for_et_scan(&mut StringEnds::new(data), 0),
+        at(data, " ET")
+    );
+    assert_eq!(rest_after_et(b"(a) Tj ET rest"), Some(5));
+}
+
+fn rest_after_et(data: &[u8]) -> Option<usize> {
+    scan_to_et(&mut StringEnds::new(data), 0).map(<[u8]>::len)
+}
+
+/// `BT`, then `reps` strings that never close, each followed by a path line, then `ET`.
+fn text_object_of_broken_strings(reps: usize) -> Vec<u8> {
+    let mut data = b"BT\n".to_vec();
+    data.extend(std::iter::repeat_n(*b"(x\n0 0 m\n", reps).flatten());
+    data.extend_from_slice(b"ET\n");
+    data
+}
+
+/// The bytes the string scans step over while `scan` runs, per byte of `data`.
+fn scan_steps_per_byte(data: &[u8], scan: impl FnOnce(&[u8])) -> usize {
+    crate::content::skip::SCAN_STEPS.with(|steps| steps.set(0));
+    scan(data);
+    crate::content::skip::SCAN_STEPS.with(std::cell::Cell::get) / data.len()
+}
+
+#[test]
+fn et_search_scans_each_byte_a_bounded_number_of_times_after_many_recoveries() {
+    // Each string recovers at its path line and the search resumes there. A new scan to the end of the data for
+    // each string would step over about `reps / 2` bytes per byte.
+    let data = text_object_of_broken_strings(2000);
+    let rest = rest_after_et(&data);
+    assert_eq!(rest, Some(1), "the search reaches the ET");
+    let per_byte = scan_steps_per_byte(&data, |data| {
+        rest_after_et(data);
+    });
+    assert!((1..=4).contains(&per_byte), "{per_byte} string scan steps per byte");
+}
+
+#[test]
+fn images_and_paths_scan_each_byte_a_bounded_number_of_times_across_text_objects() {
+    // One broken string in each of many text objects: the stream keeps one record of the strings for all of them.
+    let mut data = Vec::new();
+    for _ in 0..2000 {
+        data.extend_from_slice(b"BT\n(x\n0 0 m\nET\n");
+    }
+    data.extend_from_slice(b"/Im0 Do\n");
+    let per_byte = scan_steps_per_byte(&data, |data| {
+        let ops = parse_content_stream_images_only(data).expect("images parse");
+        assert!(
+            ops.iter().any(|op| matches!(op, Operator::Do { .. })),
+            "the image after the text objects"
+        );
+    });
+    assert!(
+        (1..=4).contains(&per_byte),
+        "images: {per_byte} string scan steps per byte"
+    );
+    let per_byte = scan_steps_per_byte(&data, |data| {
+        parse_content_stream_paths_only(data).expect("paths parse");
+    });
+    assert!(
+        (1..=4).contains(&per_byte),
+        "paths: {per_byte} string scan steps per byte"
+    );
+}
+
+#[test]
+fn ctm_scan_and_restore_check_scan_each_byte_a_bounded_number_of_times() {
+    let mut data = text_object_of_broken_strings(2000);
+    data.extend_from_slice(b"Q\n");
+    // The text position is the last byte, so the scan reads every string before it. ~keep
+    let per_byte = scan_steps_per_byte(&data, |data| {
+        forward_scan_ctm(data, &[data.len() - 1]).expect("the scan runs");
+    });
+    assert!(
+        (1..=4).contains(&per_byte),
+        "ctm scan: {per_byte} string scan steps per byte"
+    );
+    let per_byte = scan_steps_per_byte(&data, |data| {
+        assert!(has_unbalanced_restore(data, 0, data.len()), "the Q after the strings");
+    });
+    assert!(
+        (1..=4).contains(&per_byte),
+        "restore check: {per_byte} string scan steps per byte"
+    );
 }
 
 #[test]

@@ -1,6 +1,6 @@
-//! A literal string that never closes ends at the next line that holds a content operator with its own operands, so
-//! the text, paths and images after a stray `(` are kept. A string that closes is never cut. Strict parsing refuses
-//! the stream.
+//! A literal string that never closes ends at the next line that holds a complete content operator with the operands
+//! it takes, so the text, paths and images after a stray `(` are kept. A string that closes is never cut. Strict
+//! parsing refuses the stream.
 
 mod common;
 
@@ -140,6 +140,28 @@ fn large_stream_keeps_the_text_after_a_stray_paren_between_regions() {
 }
 
 #[test]
+fn a_hex_string_shown_on_the_next_line_stops_an_unclosed_string() {
+    let stream = format!("BT /F1 12 Tf 100 200 Td (broken\n<4142> Tj\n0 0 m\n({SECOND}) Tj ET\n");
+    assert_eq!(executed_text(stream.as_bytes()), format!("AB|{SECOND}"));
+}
+
+#[test]
+fn a_bracket_in_a_comment_does_not_make_a_stop_line() {
+    // The `]` and the `TJ` on the first line after the `(` are in a comment, so that line shows nothing and the
+    // string ends at the path line.
+    let stream = format!("BT /F1 12 Tf 100 200 Td (broken\n[(junk) % ] TJ\nTj\n0 0 m\n({SECOND}) Tj ET\n");
+    assert_eq!(executed_text(stream.as_bytes()), SECOND);
+}
+
+#[test]
+fn a_show_line_with_the_wrong_operands_does_not_make_a_stop_line() {
+    for line in ["(junk) 1 2 Tj", "(junk) \"", "1 (junk) Tj"] {
+        let stream = format!("BT /F1 12 Tf 100 200 Td (broken\n{line}\n0 0 m\n({SECOND}) Tj ET\n");
+        assert_eq!(executed_text(stream.as_bytes()), SECOND, "{line:?}");
+    }
+}
+
+#[test]
 fn string_that_closes_is_never_cut_by_lines_that_look_like_operators() {
     let stream = "BT /F1 12 Tf 100 200 Td (line one\nBT\n0 0 m\nq\nline two) Tj\n0 -14 Td (second) Tj ET\n";
     let ops = parse_content_stream(stream.as_bytes()).expect("full parse");
@@ -179,7 +201,7 @@ fn parens_in_a_comment_open_and_close_nothing() {
 
 #[test]
 fn unclosed_string_with_no_stop_line_in_reach_keeps_the_text_that_follows() {
-    // No line after the `(` holds an operator with its own operands for more than 32767 bytes, so the string
+    // No line after the `(` holds a complete operator for more than 32767 bytes, so the string
     // stays unclosed and the parse error skips one byte at a time, as before the recovery rule existed.
     let filler = "plain words only here\n".repeat(1600);
     let stream = format!("(\n{filler}{TEXT_OBJECT}");
