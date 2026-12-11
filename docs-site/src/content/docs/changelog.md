@@ -109,6 +109,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **native-pdf:** span de-duplication compares against the last kept span's text instead of copying it for every kept span; spans are unchanged. (#3893)
+- **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
 - **html:** the HTML extractor no longer decodes inline images in its structure pass, which discarded them (the dedicated image pass supplies them when the config asks), and borrows a UTF-8 page instead of copying it. Output is unchanged (#3861).
 - **pdf:** a page whose paints share one soft mask renders the mask form once and reuses its mask plane, instead of re-rendering the form into a full-page pixmap after every paint. Output pixels are unchanged.
 - **runtime:** the shared runtime and the `serve` and `mcp` runtimes cap the Tokio blocking pool at eight threads per unit of the thread budget (`max_threads`, cgroup quota or default cap), within 64 to 512, instead of Tokio's 512; surplus blocking tasks queue rather than spawn threads. The `Dockerfile.full` allocator stays on `MALLOC_ARENA_MAX=2` (#3870).
@@ -117,7 +119,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **docx:** the per-page content DOCX prebuilds moves the rendered text and the converted tables into the single page instead of copying them; output is unchanged (#3890).
 - **odt,odp,doc,ppt:** an ODP or DOC file read from a path is read and parsed inside one blocking task, and a PPT file is opened inside its blocking task, so a mapped file is no longer copied to the heap before the hop. ODT and ODP open their ZIP archive over the input slice instead of a copy of it. Output is unchanged (#3816).
 - **pages:** building pages from elements clones a table only when a page references it, instead of every table of the document; output is unchanged. The spreadsheet and page table copies that remain need a shared table type in the public result and are tracked in (#3868).
+- **html,rtf,epub,odt,hwp,markdown,email,pst:** extraction of in-memory input of 64 KiB or more parses on the blocking pool instead of an async worker, as path input already did; smaller input, foreign runtimes and wasm32 parse inline, and output is unchanged. Image decoding and DPI normalisation stay inline (#3862).
 - **json:** JSON, JSONL, YAML and TOML extraction moves the flattened fields, parser metadata and the GeoJSON summary into `metadata.additional` instead of copying them; output is unchanged (#3866).
+- **chunking:** chunking a formatted rendering no longer locates the pages in the plain text it never reads; chunks and page numbers are unchanged. (#3880)
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
 - **classification:** a request waiting for admission or for a pooled local classifier session now gives up after five minutes with a timeout error instead of waiting indefinitely (#3858).
 - **pdf:** `XBERG_PDF_FONT_CACHE_ENTRIES` sets the entry cap of the process-wide parsed-font cache (default 1024, `0` disables), applied once when the first PDF is opened; `set_global_font_cache_capacity` was previously not reachable from xberg (#3855).

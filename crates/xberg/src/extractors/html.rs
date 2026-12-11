@@ -1628,7 +1628,6 @@ impl SyncExtractor for HtmlExtractor {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn html_extract_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     HtmlExtractor::new().extract_sync(content, mime_type, config)
 }
@@ -1655,7 +1654,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
             .await
             .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
         }
-        self.extract_sync(content, mime_type, config)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
     }
 
     #[cfg(feature = "tokio-runtime")]
