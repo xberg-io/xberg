@@ -626,6 +626,40 @@ pub(crate) const PAGE_ROTATION_DEGREES_BACKEND_OPTION: &str = "page_rotation_deg
 #[allow(dead_code)]
 pub(crate) const KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: &str = "known_full_page_scan";
 
+/// `config` carrying `dpi` as its `source_dpi`, unless the caller already set one or no
+/// resolution is proven, in which case `config` is returned as is.
+///
+/// Both routes that read a picture the PDF places on a page use it: the page-render route for a
+/// page-covering scan, and the embedded-picture route for every placed picture.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+pub(crate) fn with_source_dpi(config: &OcrConfig, dpi: Option<f64>) -> std::borrow::Cow<'_, OcrConfig> {
+    use std::borrow::Cow;
+    let explicit = config
+        .backend_options
+        .as_ref()
+        .and_then(|options| options.get(SOURCE_DPI_BACKEND_OPTION))
+        .is_some();
+    let Some(dpi) = dpi.filter(|_| !explicit) else {
+        return Cow::Borrowed(config);
+    };
+    let mut config = config.clone();
+    let mut options = match config.backend_options.take() {
+        None => serde_json::Map::new(),
+        Some(serde_json::Value::Object(options)) => options,
+        // Options in a shape this cannot extend are the caller's to keep.
+        Some(other) => {
+            config.backend_options = Some(other);
+            return Cow::Owned(config);
+        }
+    };
+    options.insert(SOURCE_DPI_BACKEND_OPTION.to_owned(), serde_json::json!(dpi));
+    config.backend_options = Some(serde_json::Value::Object(options));
+    Cow::Owned(config)
+}
+
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
@@ -1867,6 +1901,63 @@ fn default_eng() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
+    fn config_with_options(options: Option<serde_json::Value>) -> OcrConfig {
+        OcrConfig {
+            backend_options: options,
+            ..Default::default()
+        }
+    }
+
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
+    #[test]
+    fn a_proven_resolution_is_merged_into_existing_options() {
+        let base = config_with_options(Some(serde_json::json!({ "use_cache": false })));
+        let stamped = with_source_dpi(&base, Some(150.0));
+        assert_eq!(
+            stamped.backend_options,
+            Some(serde_json::json!({ "use_cache": false, "source_dpi": 150.0 }))
+        );
+        let bare = config_with_options(None);
+        let from_none = with_source_dpi(&bare, Some(150.0));
+        assert_eq!(
+            from_none.backend_options,
+            Some(serde_json::json!({ "source_dpi": 150.0 }))
+        );
+    }
+
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
+    #[test]
+    fn a_caller_set_resolution_or_no_proof_leaves_the_config_alone() {
+        use std::borrow::Cow;
+        let explicit = config_with_options(Some(serde_json::json!({ "source_dpi": 96.0 })));
+        assert!(matches!(with_source_dpi(&explicit, Some(150.0)), Cow::Borrowed(_)));
+        assert!(matches!(
+            with_source_dpi(&config_with_options(None), None),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
+    #[test]
+    fn options_that_are_not_an_object_are_kept() {
+        let base = config_with_options(Some(serde_json::json!("opaque")));
+        let stamped = with_source_dpi(&base, Some(150.0));
+        assert_eq!(stamped.backend_options, Some(serde_json::json!("opaque")));
+    }
 
     #[test]
     fn should_parse_both_tessdata_models_and_default_to_fast() {

@@ -662,7 +662,7 @@ pub(crate) fn extract_all_from_native_document(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    gap: &mut Option<crate::extraction::image_ocr::pdf_gap::Placement>,
+    gap: &mut crate::extraction::image_ocr::pdf_gap::Published,
     #[cfg(feature = "layout-detection")] layout: NativeLayoutInput<'_>,
 ) -> Result<PdfExtractionPhaseResult> {
     #[cfg(feature = "layout-detection")]
@@ -1034,6 +1034,21 @@ pub(crate) fn extract_all_from_native_document(
             source: None,
         })?;
         extraction_warnings.extend(image_warnings);
+        // The pictures of a PDF page state the size they are painted at: the OCR read takes its
+        // resolution from that size, so it is read here while the page handles are at hand. ~keep
+        #[cfg(all(
+            feature = "pdf",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        if config.runs_ocr_on_embedded_images() {
+            gap.dpis = crate::pdf::native::proven_dpi::placed_picture_dpis(
+                &doc.doc,
+                &extracted,
+                &config.security_limits.clone().unwrap_or_default(),
+            );
+        }
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1053,7 +1068,7 @@ pub(crate) fn extract_all_from_native_document(
             limits.max_content_size = ocr_limits.map_or(limits.max_content_size, |ocr| {
                 limits.max_content_size.min(ocr.max_content_size)
             });
-            *gap = super::ocr::embedded_gap_placement(&doc.doc, image, &limits);
+            gap.placement = super::ocr::embedded_gap_placement(&doc.doc, image, &limits);
         }
 
         let positions: Vec<(u32, u32)> = extracted

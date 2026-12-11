@@ -179,6 +179,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **image:** OCR of a multi-frame TIFF shares one file buffer across its frames instead of copying the whole file for every frame; extracted text is unchanged (#3859).
 - **pdf:** the native PDF engine reads a ToUnicode range-mapped character, the byte-to-character table and the rasterizer's per-glyph character without allocating a `String` for each; decoded text is unchanged (#3888).
 - **bindings:** alef is bumped to 0.135.16 and the bindings are regenerated. The Java binding now declares the `Option<Vec<u8>>` accessors `xberg_email_attachment_data` and `xberg_extract_input_bytes` with their `out_len` parameter, matching the C header (alef#1090).
+- **ocr:** a picture that a PDF page places is now read at the resolution its placement gives it, in every config, instead of at an assumed 72 pixels per inch. The placement counts when both axes of the placed picture agree and the pixel size of the picture bytes equals the size its PDF dictionary declares, whatever share of the page the picture covers. A `source_dpi` the caller sets still wins, a picture with no usable placement keeps its earlier read, and a standalone image file is not affected. The text read from such a picture changes with its true scale: some pictures gain drawn words and some lose a few, mostly with `preprocessing`, whose enlargement of a picture with unknown resolution found words that a read at the true resolution does not (#4116).
 
 ### Fixed
 

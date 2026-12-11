@@ -758,7 +758,7 @@ async fn collect_xobject_recovery_result(
     context: &mut XObjectRecoveryContext<'_>,
     outcome: &mut XObjectRecoveryOutcome,
 ) -> crate::Result<Option<CollectedRead>> {
-    let ocr_config = source_dpi::with_proven_source_dpi(ocr_config, fallback.source_dpi);
+    let ocr_config = crate::core::config::ocr::with_source_dpi(ocr_config, fallback.source_dpi);
     let used_proven_source_dpi = matches!(ocr_config, std::borrow::Cow::Owned(_));
     let mut result = match backend.process_image(&fallback.bytes, &ocr_config).await {
         Ok(result) => result,
