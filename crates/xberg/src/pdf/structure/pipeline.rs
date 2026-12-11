@@ -8,6 +8,8 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::core::config::concurrency::ForkSafeCollect as _;
 use crate::pdf::bookmarks::PdfOutlineEntry;
 use crate::pdf::error::Result;
 use crate::pdf::hierarchy::{BoundingBox, SegmentData, TextBlock, assign_heading_levels_smart, cluster_font_sizes};
@@ -6416,7 +6418,7 @@ fn build_document_structure_with_native(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).collect();
+    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).fork_safe_collect();
     #[cfg(target_arch = "wasm32")]
     let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
     let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
