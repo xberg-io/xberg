@@ -247,7 +247,11 @@ impl MemberContents {
             return Ok(());
         };
         let bytes = match String::from_utf8(bytes) {
-            Ok(text) if !text.starts_with('\u{FEFF}') => return self.insert_text(path, text, limit, format),
+            Ok(text) if !text.starts_with('\u{FEFF}') => {
+                // A duplicate path replaces the earlier member whole, raw bytes included.
+                self.bytes.remove(&path);
+                return self.insert_text(path, text, limit, format);
+            }
             Ok(text) => text.into_bytes(),
             Err(error) => error.into_bytes(),
         };

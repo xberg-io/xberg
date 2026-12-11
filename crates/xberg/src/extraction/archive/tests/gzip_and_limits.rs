@@ -533,3 +533,32 @@ fn zip_text_member_bom_is_stripped_and_plain_member_is_unchanged() {
     assert_eq!(contents.get("bom.txt").unwrap(), "caf\u{e9} bom");
     assert_eq!(contents.get("plain.txt").unwrap(), "caf\u{e9} plain");
 }
+
+#[test]
+fn tar_duplicate_text_member_replaces_earlier_bom_prefixed_bytes() {
+    let mut builder = TarBuilder::new(Vec::new());
+    for content in ["\u{FEFF}old", "new"] {
+        let mut header = ::tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, "dup.txt", content.as_bytes()).unwrap();
+    }
+    let bytes = builder.into_inner().unwrap();
+    let limits = default_limits();
+
+    let members = extract_tar_members(
+        &bytes,
+        &limits,
+        &mut DecompressedBudget::new(limits.max_archive_size as u64),
+        None,
+        Some(limits.max_content_size as u64),
+    )
+    .unwrap();
+
+    assert_eq!(members.text.get("dup.txt").unwrap(), "new");
+    assert!(
+        !members.bytes.contains_key("dup.txt"),
+        "stale raw bytes of the replaced member must not survive"
+    );
+}
