@@ -41,6 +41,9 @@ pub fn serve_command(
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .max_blocking_threads(xberg::core::runtime::blocking_thread_limit(
+            extraction_config.concurrency.as_ref(),
+        ))
         .thread_stack_size(crate::commands::extract::RUNTIME_WORKER_STACK_SIZE_BYTES)
         .build()?;
     rt.block_on(xberg::api::serve_with_server_config(
@@ -85,6 +88,7 @@ pub fn mcp_command(
     tracing::debug!("Starting Xberg MCP server with transport: {}", transport);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        .max_blocking_threads(xberg::core::runtime::blocking_thread_limit(config.concurrency.as_ref()))
         .thread_stack_size(crate::commands::extract::RUNTIME_WORKER_STACK_SIZE_BYTES)
         .build()?;
 
