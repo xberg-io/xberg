@@ -106,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **engine:** the per-item and http(s) URL groups of a mixed batch draw from one concurrency budget, so a batch no longer runs a URL conversion on top of a full set of per-item workers (#3831).
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
 - **classification:** a request waiting for admission or for a pooled local classifier session now gives up after five minutes with a timeout error instead of waiting indefinitely (#3858).
 - **pdf:** `XBERG_PDF_FONT_CACHE_ENTRIES` sets the entry cap of the process-wide parsed-font cache (default 1024, `0` disables), applied once when the first PDF is opened; `set_global_font_cache_capacity` was previously not reachable from xberg (#3855).
