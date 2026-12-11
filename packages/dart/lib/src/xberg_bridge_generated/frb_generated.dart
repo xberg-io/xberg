@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1615050847; // alef:dart-schema-salt original=2142136632
+  int get rustContentHash => 1040797036; // alef:dart-schema-salt original=2142136632
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -26634,15 +26634,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StructuredDataResult dco_decode_structured_data_result(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return StructuredDataResult(
       content: dco_decode_String(arr[0]),
       format: dco_decode_String(arr[1]),
       metadata: dco_decode_Map_String_String_None(arr[2]),
-      textFields: dco_decode_list_String(arr[3]),
+      textFieldCount: dco_decode_i_64(arr[3]),
       value: dco_decode_opt_String(arr[4]),
-      flattened: dco_decode_list_String(arr[5]),
     );
   }
 
@@ -38878,16 +38877,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_content = sse_decode_String(deserializer);
     var var_format = sse_decode_String(deserializer);
     var var_metadata = sse_decode_Map_String_String_None(deserializer);
-    var var_textFields = sse_decode_list_String(deserializer);
+    var var_textFieldCount = sse_decode_i_64(deserializer);
     var var_value = sse_decode_opt_String(deserializer);
-    var var_flattened = sse_decode_list_String(deserializer);
     return StructuredDataResult(
       content: var_content,
       format: var_format,
       metadata: var_metadata,
-      textFields: var_textFields,
+      textFieldCount: var_textFieldCount,
       value: var_value,
-      flattened: var_flattened,
     );
   }
 
@@ -50004,9 +50001,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.content, serializer);
     sse_encode_String(self.format, serializer);
     sse_encode_Map_String_String_None(self.metadata, serializer);
-    sse_encode_list_String(self.textFields, serializer);
+    sse_encode_i_64(self.textFieldCount, serializer);
     sse_encode_opt_String(self.value, serializer);
-    sse_encode_list_String(self.flattened, serializer);
   }
 
   @protected
