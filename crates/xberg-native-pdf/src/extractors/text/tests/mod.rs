@@ -25,4 +25,4 @@ mod run_continuation_bounds;
 mod script_gap_merge;
 mod space_span_weight;
 mod tj_array_scans;
-mod utf8_cmap_advance;
+pub(in crate::extractors::text) mod utf8_cmap_advance;
