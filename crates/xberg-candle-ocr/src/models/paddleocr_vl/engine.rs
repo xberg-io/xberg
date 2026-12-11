@@ -168,17 +168,21 @@ impl PaddleOcrVlEngine {
 
     /// Run recognition on an RGB raster already decoded and budgeted by the caller.
     pub fn process_rgb_image(&mut self, img: image::RgbImage) -> Result<CandleOcrOutput> {
-        self.process_rgb_image_with_task(img, self.task)
+        self.process_rgb_image_with_task(img, self.task, &|| false)
     }
 
     /// Run recognition with `task`'s prompt instead of the task the engine was built with.
     ///
     /// The task only selects the prompt; the weights are the same for every task, so one engine
     /// serves all of them.
+    ///
+    /// `should_stop` is asked before each generated token; once it returns `true` the call fails
+    /// with [`CandleOcrError::Cancelled`].
     pub fn process_rgb_image_with_task(
         &mut self,
         img: image::RgbImage,
         task: PaddleOcrVlTask,
+        should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<CandleOcrOutput> {
         let (img_width, img_height) = (img.width(), img.height());
         tracing::debug!(width = img_width, height = img_height, "PaddleOCR-VL: image dimensions");
@@ -213,7 +217,7 @@ impl PaddleOcrVlEngine {
         tracing::debug!("PaddleOCR-VL: clearing cache and starting generation");
         self.model.clear_kv_cache();
 
-        let generated_tokens = self.generate(&input_ids, &pixel_values, &grid_thw, max_length)?;
+        let generated_tokens = self.generate(&input_ids, &pixel_values, &grid_thw, max_length, should_stop)?;
 
         let output_text = self
             .tokenizer
@@ -317,11 +321,12 @@ impl PaddleOcrVlEngine {
         pixel_values: &Tensor,
         grid_thw: &Tensor,
         max_length: usize,
+        should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<u32>> {
         let (prompt_tokens, logits) = self.prefill(input_ids, pixel_values, grid_thw, max_length)?;
         let prompt_len = prompt_tokens.len();
         let max_new_tokens = max_length.saturating_sub(prompt_len);
-        self.decode_loop(logits, prompt_len, max_new_tokens)
+        self.decode_loop(logits, prompt_len, max_new_tokens, should_stop)
     }
 
     /// Build the image-token mask and cache positions, then run the prefill forward pass over
@@ -379,10 +384,17 @@ impl PaddleOcrVlEngine {
     /// Greedy-decode from `logits`, feeding each sampled token back through the cached forward
     /// pass, until EOS, a degenerate repeat, or `max_new_tokens`. Split out of
     /// [`Self::generate`] to keep that function under the workspace line-count limit. ~keep
-    fn decode_loop(&mut self, mut logits: Tensor, prompt_len: usize, max_new_tokens: usize) -> Result<Vec<u32>> {
+    fn decode_loop(
+        &mut self,
+        mut logits: Tensor,
+        prompt_len: usize,
+        max_new_tokens: usize,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<u32>> {
         let mut generated: Vec<u32> = Vec::new();
 
         for step in 0..max_new_tokens {
+            crate::error::check_stop(should_stop)?;
             let next_token = logits
                 .argmax(candle_core::D::Minus1)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Argmax: {}", e)))?

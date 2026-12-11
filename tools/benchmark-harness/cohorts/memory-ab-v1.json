@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "memory-ab-v1",
+  "batch_size": 1,
+  "ocr_enabled": false,
+  "fixtures": [
+    "pdf/perf_iso_21111_10.json",
+    "pdf/perf_xerox_manual.json",
+    "pdf/perf_poc_gtfo_13.json",
+    "pdf/perf_fundamentals_deep_learning.json",
+    "pdf_embedded.json"
+  ]
+}

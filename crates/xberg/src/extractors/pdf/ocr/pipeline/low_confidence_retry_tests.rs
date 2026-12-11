@@ -106,7 +106,7 @@ async fn read_refused_scan(with_pipeline: bool, discard: bool) -> OcrRunResult<M
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        REFUSED_SCAN,
+        &bytes::Bytes::copy_from_slice(REFUSED_SCAN),
         &config,
         AllPagesFailedPolicy::ReturnError,
         #[cfg(feature = "layout-detection")]

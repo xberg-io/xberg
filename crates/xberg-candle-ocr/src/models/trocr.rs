@@ -258,7 +258,12 @@ impl TrocrEngine {
     /// Autoregressively decode token ids from `encoder_hidden_states`, one token per iteration,
     /// stopping at `eos_token_id` or 1000 iterations. Split out of [`Self::process_image`] to
     /// keep that function under the workspace line-count limit. ~keep
-    fn decode_tokens(&self, model: &mut trocr::TrOCRModel, encoder_hidden_states: &Tensor) -> Result<Vec<u32>> {
+    fn decode_tokens(
+        &self,
+        model: &mut trocr::TrOCRModel,
+        encoder_hidden_states: &Tensor,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Vec<u32>> {
         let decoder_start_token_id = self.decoder_start_token_id;
         let eos_token_id = self.eos_token_id;
 
@@ -273,6 +278,7 @@ impl TrocrEngine {
         );
 
         for index in 0..1000 {
+            crate::error::check_stop(should_stop)?;
             let context_size = if index >= 1 { 1 } else { token_ids.len() };
             let start_pos = token_ids.len().saturating_sub(context_size);
             let input_ids = Tensor::new(&token_ids[start_pos..], &self.device)
@@ -351,28 +357,38 @@ impl TrocrEngine {
         let tensor = ImageProcessor::default()
             .process(image_bytes, &self.device)
             .map_err(trocr_preprocessing_error)?;
-        self.recognize_tensor(&tensor)
+        self.recognize_tensor(&tensor, &|| false)
     }
 
     /// Recognize text from a decoded raster using the default 100 MiB preprocessing budget.
     pub fn process_decoded_image(&self, img: &image::DynamicImage) -> Result<CandleOcrOutput> {
-        self.process_decoded_image_with_budget(img, DEFAULT_IMAGE_DECODE_BUDGET)
+        self.process_decoded_image_with_budget(img, DEFAULT_IMAGE_DECODE_BUDGET, &|| false)
     }
 
     /// Recognize text from a decoded raster using the caller's preprocessing budget.
     ///
     /// # Errors
     /// Returns a typed image limit error if the preprocessing buffers exceed the budget.
+    /// Returns [`CandleOcrError::Cancelled`] when `should_stop` fires between generated tokens.
     /// Propagates other preprocessing and inference errors.
     #[doc(hidden)]
-    pub fn process_decoded_image_with_budget(&self, img: &image::DynamicImage, budget: u64) -> Result<CandleOcrOutput> {
+    pub fn process_decoded_image_with_budget(
+        &self,
+        img: &image::DynamicImage,
+        budget: u64,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<CandleOcrOutput> {
         let tensor = ImageProcessor::default()
             .process_decoded_image_with_budget(img, &self.device, budget)
             .map_err(trocr_preprocessing_error)?;
-        self.recognize_tensor(&tensor)
+        self.recognize_tensor(&tensor, should_stop)
     }
 
-    fn recognize_tensor(&self, image_tensor: &Tensor) -> Result<CandleOcrOutput> {
+    fn recognize_tensor(
+        &self,
+        image_tensor: &Tensor,
+        should_stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<CandleOcrOutput> {
         tracing::debug!(tensor_shape = ?image_tensor.shape().dims(), "TrOCR: image tensor shape after preprocessing");
 
         let mut model_guard = self.model.lock();
@@ -386,7 +402,7 @@ impl TrocrEngine {
 
         tracing::debug!(encoder_shape = ?encoder_hidden_states.shape().dims(), "TrOCR: encoder hidden states shape");
 
-        let token_ids = self.decode_tokens(&mut model_guard, &encoder_hidden_states)?;
+        let token_ids = self.decode_tokens(&mut model_guard, &encoder_hidden_states, should_stop)?;
 
         let decoded_text = self
             .tokenizer

@@ -194,7 +194,7 @@ impl PdfDocument {
     ///
     /// This is useful for rendering and layout calculations.
     pub fn get_page_info(&self, page_index: usize) -> Result<PageInfo> {
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -266,21 +266,25 @@ impl PdfDocument {
     /// Resources contain fonts, images, patterns, and other objects
     /// used when rendering the page.
     pub fn get_page_resources(&self, page_index: usize) -> Result<Object> {
-        let page = self.get_page(page_index)?;
+        self.get_page_resources_shared(page_index)
+            .map(|resources| Arc::try_unwrap(resources).unwrap_or_else(|shared| Object::clone(&shared)))
+    }
+
+    /// Like [`Self::get_page_resources`] but shares the cached resources object instead of deep-copying
+    /// it, so pages that point at one large `/Resources` dictionary do not copy it per page.
+    pub(crate) fn get_page_resources_shared(&self, page_index: usize) -> Result<Arc<Object>> {
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
         })?;
 
-        let resources = page_dict
-            .get("Resources")
-            .cloned()
-            .unwrap_or(Object::Dictionary(std::collections::HashMap::new()));
-
-        if let Some(ref_val) = resources.as_reference() {
-            self.load_object(ref_val)
-        } else {
-            Ok(resources)
+        match page_dict.get("Resources") {
+            Some(resources) => match resources.as_reference() {
+                Some(ref_val) => self.load_object_shared(ref_val),
+                None => Ok(Arc::new(resources.clone())),
+            },
+            None => Ok(Arc::new(Object::Dictionary(std::collections::HashMap::new()))),
         }
     }
 }

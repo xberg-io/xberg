@@ -87,12 +87,19 @@ impl Database {
     /// Loads font data (raw TrueType/OpenType/collection bytes) into the
     /// `Database`. Loads every face in case of a font collection.
     ///
-    /// Only called from the `cjk-render-fallback` feature's bundled-font
-    /// injection path (and its tests) — dead under `--no-default-features`
-    /// by design, not an oversight. ~keep
+    /// Only tests copy their font bytes in; the bundled-font injection path
+    /// uses `load_font_shared`. ~keep
+    #[cfg(test)]
     #[cfg_attr(not(feature = "cjk-render-fallback"), allow(dead_code))]
     pub(crate) fn load_font_data(&mut self, data: Vec<u8>) {
         self.load_font_source(Source::Binary(Arc::new(data)));
+    }
+
+    /// Like `load_font_data`, but shares an existing allocation instead of
+    /// taking ownership of a fresh copy. ~keep
+    #[cfg_attr(not(feature = "cjk-render-fallback"), allow(dead_code))]
+    pub(crate) fn load_font_shared(&mut self, data: Arc<Vec<u8>>) {
+        self.load_font_source(Source::Binary(data));
     }
 
     #[cfg_attr(not(feature = "cjk-render-fallback"), allow(dead_code))]
@@ -152,18 +159,27 @@ impl Database {
         None
     }
 
+    /// IDs of every loaded face, in load order.
+    #[cfg(test)]
+    pub(crate) fn face_ids(&self) -> Vec<ID> {
+        (0..self.faces.len()).map(ID).collect()
+    }
+
     /// Selects a `FaceInfo` by `id`.
     pub(crate) fn face(&self, id: ID) -> Option<&FaceInfo> {
         self.faces.get(id.0)
     }
 
     /// Returns font face storage and the face index by `ID`.
+    #[cfg(all(test, feature = "cjk-render-fallback"))]
     fn face_source(&self, id: ID) -> Option<(Source, u32)> {
         self.face(id).map(|info| (info.source.clone(), info.index))
     }
 
     /// Executes a closure with a font's data. Returns `None` when the
     /// backing file failed to load (`Source::File`) or the ID is unknown.
+    /// Production reads go through `face` and share the bytes; this copies. ~keep
+    #[cfg(all(test, feature = "cjk-render-fallback"))]
     pub(crate) fn with_face_data<P, T>(&self, id: ID, p: P) -> Option<T>
     where
         P: FnOnce(&[u8], u32) -> T,

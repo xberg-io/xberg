@@ -96,6 +96,12 @@ _PLUGIN_REGISTRY_INT32 = tuple(
         "validator",
     )
 )
+# alef#1090: alef 0.135.12 declares the Option<Vec<u8>> field accessors with one ADDRESS
+# parameter although the header takes (handle, out_len) -- fixed in alef 0.135.15 -- and
+# declares 32-bit returns JAVA_LONG, which alef documents as the intended widen-then-narrow
+# contract (#1597). Drop the arity entries when alef_version moves past 0.135.15. ~keep
+_OPTIONAL_BYTES_ARITY = "alef#1090 -- Option<Vec<u8>> accessor missing out_len parameter (fixed in alef 0.135.15)"
+_ALEF_1090_INT32 = "alef#1090 -- 32-bit return declared JAVA_LONG, narrowed at the call site"
 KNOWN_BROKEN = {
     "C#": {},
     "java": {
@@ -111,6 +117,21 @@ KNOWN_BROKEN = {
         # exactly as the entries above do. ~keep
         "xberg_append_polygon_annotation": _INT32_AS_LONG,
         **dict.fromkeys(_PLUGIN_REGISTRY_INT32, _INT32_AS_LONG),
+        "xberg_email_attachment_data": _OPTIONAL_BYTES_ARITY,
+        "xberg_extract_input_bytes": _OPTIONAL_BYTES_ARITY,
+        **dict.fromkeys(
+            (
+                "xberg_email_attachment_is_image",
+                "xberg_extracted_image_bits_per_component",
+                "xberg_extracted_image_cluster_id",
+                "xberg_extracted_image_height",
+                "xberg_extracted_image_image_index",
+                "xberg_extracted_image_is_mask",
+                "xberg_extracted_image_page_number",
+                "xberg_extracted_image_width",
+            ),
+            _ALEF_1090_INT32,
+        ),
     },
 }
 

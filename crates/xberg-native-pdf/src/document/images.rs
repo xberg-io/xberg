@@ -335,7 +335,7 @@ impl PdfDocument {
 
         self.require_authenticated()?;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -346,9 +346,9 @@ impl PdfDocument {
         let resources = match page_dict.get("Resources") {
             Some(res) => {
                 if let Some(ref_obj) = res.as_reference() {
-                    Some(self.load_object(ref_obj)?)
+                    Some(self.load_object_shared(ref_obj)?)
                 } else {
-                    Some(res.clone())
+                    Some(Arc::new(res.clone()))
                 }
             }
             None => None,
@@ -360,7 +360,7 @@ impl PdfDocument {
         };
 
         // Resource-name colour-space map for this page scope (§8.6.6 / §8.9.7). ~keep
-        let cs_map = std::sync::Arc::new(self.build_color_space_map(resources.as_ref()));
+        let cs_map = std::sync::Arc::new(self.build_color_space_map(resources.as_deref()));
 
         let xobject_dict = if let Some(ref res) = resources {
             if let Some(res_dict) = res.as_dict() {
@@ -413,7 +413,7 @@ impl PdfDocument {
                         if let Ok(mut more) = self.collect_handles_from_do(
                             &name,
                             xobj_dict_map,
-                            resources.as_ref(),
+                            resources.as_deref(),
                             ctm,
                             &mut paint_order,
                             &mut xobject_stack,
@@ -774,7 +774,7 @@ impl PdfDocument {
         use crate::content::Operator;
         use crate::content::parse_content_stream_images_only;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),
@@ -785,9 +785,9 @@ impl PdfDocument {
         let resources = match page_dict.get("Resources") {
             Some(res) => {
                 if let Some(ref_obj) = res.as_reference() {
-                    Some(self.load_object(ref_obj)?)
+                    Some(self.load_object_shared(ref_obj)?)
                 } else {
-                    Some(res.clone())
+                    Some(Arc::new(res.clone()))
                 }
             }
             None => None,
@@ -857,7 +857,7 @@ impl PdfDocument {
                         if let Ok(mut xobj_images) = self.extract_images_from_xobject_do(
                             &name,
                             xobj_dict,
-                            resources.as_ref(),
+                            resources.as_deref(),
                             current_ctm,
                             &mut xobject_stack,
                             filter,

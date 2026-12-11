@@ -647,7 +647,7 @@ async fn pdf_pipeline_preserves_cell_only_sidecars_without_image_canonicalizatio
     assert_eq!(parsed.page_count().unwrap(), 1);
     let images = [image::DynamicImage::new_rgb8(16, 16)];
     let (text, tables, _, document, _, _, _, _, _, _) = crate::extractors::pdf::ocr::run_ocr_pipeline(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         Some(&images),
         #[cfg(feature = "layout-detection")]
         None,

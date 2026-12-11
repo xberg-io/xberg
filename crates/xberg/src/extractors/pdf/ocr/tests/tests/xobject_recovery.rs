@@ -126,9 +126,16 @@ async fn mixed_ocr_single_backend_route_promotes_document_global_headings() {
         ..Default::default()
     };
 
-    let result = extract_mixed_ocr_native(&native_text, &boundaries, &[1, 2], &pdf, &config, None)
-        .await
-        .expect("extract_mixed_ocr_native must succeed");
+    let result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[1, 2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect("extract_mixed_ocr_native must succeed");
 
     crate::plugins::unregister_ocr_backend("doc-global-heuristic-mixed-mock").unwrap();
 
@@ -263,9 +270,16 @@ async fn should_repair_numeric_tokens_in_structured_ocr_pages_when_numeric_repai
             pdf_options: Some(pdf_config_with_disabled_page_margins()),
             ..Default::default()
         };
-        let result = extract_mixed_ocr_native(native_text, boundaries, &[1, 2], pdf, &config, None)
-            .await
-            .expect("extract_mixed_ocr_native must succeed");
+        let result = extract_mixed_ocr_native(
+            native_text,
+            boundaries,
+            &[1, 2],
+            &bytes::Bytes::copy_from_slice(pdf),
+            &config,
+            None,
+        )
+        .await
+        .expect("extract_mixed_ocr_native must succeed");
         let structured_pages = result.2;
         assert!(
             !structured_pages.is_empty(),
@@ -434,9 +448,16 @@ async fn mixed_ocr_pipeline_route_promotes_document_global_headings() {
         ..Default::default()
     };
 
-    let result = extract_mixed_ocr_native(&native_text, &boundaries, &[1, 2], &pdf, &config, None)
-        .await
-        .expect("extract_mixed_ocr_native must succeed");
+    let result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[1, 2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect("extract_mixed_ocr_native must succeed");
 
     crate::plugins::unregister_ocr_backend("doc-global-heuristic-pipeline-mock").unwrap();
 
@@ -820,7 +841,7 @@ async fn should_recover_page_from_image_xobjects_when_the_backend_errors_on_the_
     };
 
     let result = extract_with_ocr(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -934,7 +955,7 @@ async fn should_recover_table_only_xobject_when_the_backend_errors_on_the_page_r
     };
 
     let result = extract_with_ocr(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1027,7 +1048,7 @@ async fn should_report_retry_outcome_when_xobject_retry_runs_but_recovers_nothin
     };
 
     let result = extract_with_ocr(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1144,7 +1165,7 @@ async fn should_report_retry_outcome_on_one_page_without_wholesale_failure_when_
     };
 
     let result = extract_with_ocr(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1261,7 +1282,7 @@ async fn should_recover_blank_inked_page_when_backend_describes_blankness_over_p
     };
 
     let result = extract_with_ocr(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         Some(std::slice::from_ref(&blank_page)),
         #[cfg(feature = "layout-detection")]
         None,
@@ -1368,7 +1389,7 @@ async fn should_recover_from_image_xobjects_when_every_pipeline_stage_fails() {
     };
 
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1510,7 +1531,7 @@ async fn should_error_when_every_page_fails_and_nothing_can_be_recovered() {
         .unwrap();
 
         let result = extract_with_ocr_with_page_hints(
-            Some(&pdf_bytes),
+            Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
             None,
             #[cfg(feature = "layout-detection")]
             None,

@@ -4,7 +4,7 @@ use crate::extractors::security::SecurityBudget;
 use xberg_native_pdf::PdfDocument;
 
 pub(super) async fn try_recovery(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     failed: &FailedOcrRun,
@@ -130,7 +130,8 @@ mod tests {
 
     fn failed_image(budget: bool) -> FailedOcrRun {
         if budget {
-            let (document, pages, rotations) = super::super::open_pdf_for_full_ocr(PROGRESSIVE_SCAN).unwrap();
+            let (document, pages, rotations) =
+                super::super::open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(PROGRESSIVE_SCAN)).unwrap();
             assert_eq!(pages, 1);
             let limits = crate::extractors::security::SecurityLimits {
                 max_content_size: 80 * 1024 * 1024,
@@ -253,7 +254,8 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../../fixtures/repros/label-scan-over-image-budget/label-scan-two-pages.pdf"
         ));
-        let (document, page_count, _) = super::super::open_pdf_for_full_ocr(scans).unwrap();
+        let (document, page_count, _) =
+            super::super::open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(scans)).unwrap();
         assert_eq!(page_count, 2);
         let ocr = super::super::pipeline_xobject_recovery_ocr_config(&config, config.ocr.as_ref().unwrap());
         assert!(certified_rgb_document(&document, page_count, &config, &ocr).unwrap());
@@ -319,16 +321,21 @@ mod tests {
         pages.set("Count", 2);
         let mut bytes = Vec::new();
         pdf.save_to(&mut bytes).unwrap();
-        let (document, pages, _) = super::super::open_pdf_for_full_ocr(&bytes).unwrap();
+        let (document, pages, _) = super::super::open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&bytes)).unwrap();
         assert_eq!(pages, 2);
         let ocr = config.ocr.as_ref().unwrap();
         assert!(certified_rgb_document(&document, 1, &config, ocr).unwrap());
         assert!(!certified_rgb_document(&document, pages, &config, ocr).unwrap());
         assert!(
-            try_recovery(Some(&bytes), &config, None, &failed_image(true))
-                .await
-                .unwrap()
-                .is_none()
+            try_recovery(
+                Some(&bytes::Bytes::copy_from_slice(&bytes)),
+                &config,
+                None,
+                &failed_image(true)
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
     }
 

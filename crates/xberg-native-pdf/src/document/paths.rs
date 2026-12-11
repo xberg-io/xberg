@@ -99,7 +99,7 @@ impl PdfDocument {
                 // An image paints no path, so the page-local paths stay complete. A form that paints
                 // nothing, such as a running header, leaves them complete too. ~keep
                 Operator::Do { name } => page_resources
-                    .get_or_insert_with(|| self.get_page_resources(page_index).ok())
+                    .get_or_insert_with(|| self.get_page_resources_shared(page_index).ok())
                     .as_ref()
                     .is_some_and(|resources| {
                         self.is_image_xobject(resources, &name)
@@ -290,7 +290,7 @@ impl PdfDocument {
         use crate::layout::Color;
         use std::ops::ControlFlow;
 
-        let page = self.get_page(page_index)?;
+        let page = self.get_page_shared(page_index)?;
         let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
             offset: 0,
             reason: "Page is not a dictionary".to_string(),

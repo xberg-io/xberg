@@ -22,10 +22,8 @@ use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::{ExtractedDocument, FormatMetadata, Metadata, OcrElement, OcrMetadata};
 use async_trait::async_trait;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use xberg_tesseract::{Pix, TessMonitor, TessPageSegMode, TesseractAPI, WordData};
 
 /// Default OCR engine mode: LSTM only (mode 1). Matches the `OEM_LSTM_ONLY`
@@ -57,44 +55,29 @@ const MAX_WASM_OCR_DECODE_ALLOCATION_BYTES: u64 = 128 * 1024 * 1024;
 
 /// WASM-compatible Tesseract OCR backend.
 #[cfg_attr(alef, alef(skip))]
-pub struct TesseractWasmBackend {
-    /// Process-local tessdata cache, keyed by model set and language code.
-    tessdata_cache: Mutex<HashMap<(TessdataModel, String), Arc<[u8]>>>,
-}
+pub struct TesseractWasmBackend;
 
 impl TesseractWasmBackend {
     /// Create a new Tesseract WASM backend.
     pub(crate) fn new() -> Result<Self> {
-        Ok(Self {
-            tessdata_cache: Mutex::new(HashMap::new()),
-        })
+        Ok(Self)
     }
 
     /// Resolve tessdata bytes for a language: the bytes the caller supplied in the `OcrConfig`,
-    /// else the cached or compile-time bundled English model.
-    fn resolve_tessdata(&self, language: &str, config: &OcrConfig) -> Result<Arc<[u8]>> {
-        // ~keep Supplied bytes belong to one request: caching them under (set, language) would
-        // serve them to a later request that supplies other bytes or none.
+    /// else the compile-time bundled English model. Both are borrowed, so a model of several
+    /// megabytes is never copied per request.
+    fn resolve_tessdata<'a>(&self, language: &str, config: &'a OcrConfig) -> Result<Cow<'a, [u8]>> {
         if let Some(ref user_supplied) = config.tessdata_bytes
             && let Some(bytes) = user_supplied.get(language)
         {
-            return Ok(Arc::from(bytes.as_slice()));
-        }
-
-        let key = (config.effective_tessdata_model(), language.to_owned());
-        if let Ok(cache) = self.tessdata_cache.lock()
-            && let Some(cached) = cache.get(&key)
-        {
-            return Ok(Arc::clone(cached));
+            return Ok(Cow::Borrowed(bytes.as_slice()));
         }
 
         require_bundled_model(config)?;
         if language == "eng"
             && let Some(bundled) = bundled_eng_traineddata()
         {
-            let bundled: Arc<[u8]> = Arc::from(bundled);
-            self.cache_tessdata(key, Arc::clone(&bundled));
-            return Ok(bundled);
+            return Ok(Cow::Borrowed(bundled));
         }
 
         Err(crate::XbergError::MissingDependency(format!(
@@ -102,12 +85,6 @@ impl TesseractWasmBackend {
              Provide bytes via OcrConfig::tessdata_bytes, or build with the \
              'bundle-tessdata-eng' feature for English."
         )))
-    }
-
-    fn cache_tessdata(&self, key: (TessdataModel, String), bytes: Arc<[u8]>) {
-        if let Ok(mut cache) = self.tessdata_cache.lock() {
-            cache.insert(key, bytes);
-        }
     }
 }
 
@@ -452,11 +429,6 @@ mod tests {
         ));
 
         let backend = TesseractWasmBackend::new().unwrap();
-        backend.cache_tessdata((TessdataModel::Fast, "eng".to_string()), Arc::from(vec![1_u8; 3]));
-        assert_eq!(
-            &*backend.resolve_tessdata("eng", &OcrConfig::default()).unwrap(),
-            [1, 1, 1]
-        );
         assert!(matches!(
             backend.resolve_tessdata("eng", &best),
             Err(crate::XbergError::MissingDependency(message))
@@ -468,7 +440,7 @@ mod tests {
     fn should_use_caller_supplied_bytes_for_a_best_request() {
         let best = OcrConfig {
             tessdata_model: Some(crate::core::config::TessdataModel::Best),
-            tessdata_bytes: Some(HashMap::from([("eng".to_string(), vec![7_u8; 3])])),
+            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), vec![7_u8; 3])])),
             ..Default::default()
         };
 
@@ -481,24 +453,22 @@ mod tests {
     }
 
     #[test]
-    fn should_prefer_caller_supplied_bytes_over_an_earlier_resolution() {
-        let backend = TesseractWasmBackend::new().unwrap();
-        backend.cache_tessdata((TessdataModel::Fast, "eng".to_string()), Arc::from(vec![1_u8; 3]));
-        let supplying = |byte: u8| OcrConfig {
-            tessdata_bytes: Some(HashMap::from([("eng".to_string(), vec![byte; 3])])),
+    fn should_borrow_caller_supplied_bytes_without_copying() {
+        let config = OcrConfig {
+            tessdata_bytes: Some(std::collections::HashMap::from([("eng".to_string(), vec![7_u8; 3])])),
             ..Default::default()
         };
 
+        let bytes = TesseractWasmBackend::new()
+            .unwrap()
+            .resolve_tessdata("eng", &config)
+            .unwrap();
+
+        assert!(matches!(bytes, Cow::Borrowed(_)));
         assert_eq!(
-            &*backend.resolve_tessdata("eng", &OcrConfig::default()).unwrap(),
-            [1, 1, 1]
-        );
-        assert_eq!(&*backend.resolve_tessdata("eng", &supplying(7)).unwrap(), [7, 7, 7]);
-        assert_eq!(&*backend.resolve_tessdata("eng", &supplying(9)).unwrap(), [9, 9, 9]);
-        assert_eq!(
-            &*&*backend.resolve_tessdata("eng", &OcrConfig::default()).unwrap(),
-            [1, 1, 1],
-            "supplied bytes must not replace the shared entry"
+            bytes.as_ptr(),
+            config.tessdata_bytes.as_ref().unwrap()["eng"].as_ptr(),
+            "the resolved model must be the caller's buffer, not a copy"
         );
     }
 
@@ -511,7 +481,10 @@ mod tests {
             ..Default::default()
         };
 
-        let supplied = best(Some(HashMap::from([("eng".to_string(), vec![7_u8; 3])])));
+        let supplied = best(Some(std::collections::HashMap::from([(
+            "eng".to_string(),
+            vec![7_u8; 3],
+        )])));
         assert_eq!(&*backend.resolve_tessdata("eng", &supplied).unwrap(), [7, 7, 7]);
         assert!(matches!(
             backend.resolve_tessdata("eng", &best(None)),
