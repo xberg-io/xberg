@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::io::Cursor;
+use std::path::Path;
 
 use async_trait::async_trait;
 use rusqlite::config::DbConfig;
@@ -108,13 +109,18 @@ impl InternalDocumentExtractor for SqliteExtractor {
         let geopackage = has_geopackage_application_id(content);
         let owned_content = content.to_vec();
         let cancel_token = config.cancel_token.clone();
-        let span = tracing::Span::current();
-        tokio::task::spawn_blocking(move || {
-            let _guard = span.entered();
-            extract_database(owned_content, geopackage, &limits, cancel_token)
+        let work_token = cancel_token.clone();
+        crate::core::runtime::run_blocking(&tokio::runtime::Handle::current(), cancel_token.as_ref(), move |_| {
+            extract_database(&owned_content, geopackage, &limits, work_token)
         })
         .await
-        .map_err(|error| XbergError::parsing(format!("SQLite extraction task failed: {error}")))?
+    }
+
+    /// Opens the file inside the blocking task and deserializes it straight from the mapped file,
+    /// so the database is copied once (into SQLite's own buffer) instead of through an owned
+    /// `Vec` first.
+    async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_sqlite_bytes).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -124,6 +130,19 @@ impl InternalDocumentExtractor for SqliteExtractor {
     fn priority(&self) -> i32 {
         50
     }
+}
+
+fn extract_sqlite_bytes(content: &[u8], _mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    enforce_input_size(content.len(), &limits)?;
+    ensure_sqlite_magic(content)?;
+    check_cancelled(config.cancel_token.as_ref())?;
+    extract_database(
+        content,
+        has_geopackage_application_id(content),
+        &limits,
+        config.cancel_token.clone(),
+    )
 }
 
 fn enforce_input_size(content_size: usize, limits: &SecurityLimits) -> Result<()> {
@@ -156,7 +175,7 @@ fn has_geopackage_application_id(content: &[u8]) -> bool {
 }
 
 fn extract_database(
-    content: Vec<u8>,
+    content: &[u8],
     geopackage: bool,
     limits: &SecurityLimits,
     cancel_token: Option<CancellationToken>,
@@ -179,7 +198,7 @@ fn extract_database(
     Ok(build_document(tables, geopackage))
 }
 
-fn open_database(content: Vec<u8>, cancel_token: Option<&CancellationToken>) -> Result<Connection> {
+fn open_database(content: &[u8], cancel_token: Option<&CancellationToken>) -> Result<Connection> {
     let content_size = content.len();
     let mut connection = Connection::open_in_memory()
         .map_err(|error| sqlite_error("open an in-memory connection for", error, cancel_token))?;
