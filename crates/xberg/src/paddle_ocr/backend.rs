@@ -842,7 +842,7 @@ impl DropScoreDiscardStats {
 /// Content hash that identifies a page in the `xberg::paddle::confidence` debug event.
 ///
 /// Hashing the whole raster is only worth it when that event is emitted, so it is skipped
-/// (empty id) when the target's debug level is off. ~keep
+/// (empty id) when the target's debug level is off.
 fn confidence_page_hash(raw: &[u8]) -> String {
     if tracing::enabled!(target: "xberg::paddle::confidence", tracing::Level::DEBUG) {
         blake3::hash(raw).to_hex()[..16].to_string()
@@ -2444,6 +2444,11 @@ mod rotation_order_tests;
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::sync::Barrier;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
     #[test]
     fn confidence_page_hash_is_computed_only_when_debug_is_enabled() {
         let raw = [7u8; 64];
@@ -2467,11 +2472,6 @@ mod tests {
         assert_eq!(enabled.len(), 16);
         assert!(disabled.is_empty());
     }
-
-    use super::*;
-    use std::sync::Barrier;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::thread;
 
     /// `passes_drop_score` is the live predicate `perform_ocr`'s filter calls; this pins its
     /// current boundary behaviour: `text_score == drop_score` is `>=`, so it survives (is kept,
