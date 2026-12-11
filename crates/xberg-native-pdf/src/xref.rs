@@ -12,6 +12,8 @@ use crate::parser::parse_object;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 
+mod entries;
+
 /// Cross-reference table entry type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XRefEntryType {
@@ -89,7 +91,7 @@ impl XRefEntry {
 /// Cross-reference table that maps object numbers to their locations.
 #[derive(Debug, Clone)]
 pub struct CrossRefTable {
-    pub(crate) entries: HashMap<u32, XRefEntry>,
+    pub(crate) entries: entries::XRefEntries,
     /// Trailer dictionary (for xref streams, this is the stream dictionary)
     trailer: Option<HashMap<String, Object>>,
 }
@@ -98,7 +100,7 @@ impl CrossRefTable {
     /// Create a new empty cross-reference table.
     pub fn new() -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: entries::XRefEntries::new(),
             trailer: None,
         }
     }
@@ -130,12 +132,12 @@ impl CrossRefTable {
 
     /// Get all object numbers in the table.
     pub fn all_object_numbers(&self) -> impl Iterator<Item = u32> + '_ {
-        self.entries.keys().copied()
+        self.entries.keys()
     }
 
     /// The `max` smallest **in-use** object numbers, ascending.
     ///
-    /// `entries` is a `HashMap`, so iteration order is nondeterministic; a
+    /// `entries` iterates its sparse part in no fixed order; a
     /// bounded scan over an arbitrary subset can miss the target. Selecting
     /// the smallest in-use numbers makes scans deterministic and prioritizes
     /// low-numbered live objects (where the Catalog conventionally lives).
@@ -152,7 +154,7 @@ impl CrossRefTable {
         // store free entries (the free list); a file with more than `max`
         // low-numbered *free* objects would otherwise exhaust the bounded
         // candidate set before any live Catalog is even considered. ~keep
-        for (&n, e) in self.entries.iter() {
+        for (n, e) in self.entries.iter() {
             if !e.in_use {
                 continue;
             }
@@ -169,8 +171,10 @@ impl CrossRefTable {
     /// Entries in self override entries in other (for incremental updates).
     /// This is used when following /Prev pointers in the trailer.
     pub fn merge_from(&mut self, other: CrossRefTable) {
-        for (obj_num, entry) in other.entries {
-            self.entries.entry(obj_num).or_insert(entry);
+        for (obj_num, entry) in other.entries.into_entries() {
+            if !self.entries.contains_key(&obj_num) {
+                self.entries.insert(obj_num, entry);
+            }
         }
 
         if self.trailer.is_none() && other.trailer.is_some() {

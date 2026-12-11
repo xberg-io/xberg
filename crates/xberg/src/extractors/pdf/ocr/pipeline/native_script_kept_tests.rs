@@ -76,7 +76,7 @@ async fn read_page(
         native,
         &boundaries,
         (&[1], &[]),
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &config,
         None,
         (&[], native_script),

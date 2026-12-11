@@ -83,8 +83,19 @@ impl PostProcessor for KeywordExtractor {
             return Ok(());
         }
 
-        let keywords = super::extract_keywords(&result.content, keyword_config)
-            .map_err(|e| XbergError::Other(format!("Keyword extraction failed: {}", e)))?;
+        let extract = |content: &str, config: &super::KeywordConfig| {
+            super::extract_keywords(content, config)
+                .map_err(|e| XbergError::Other(format!("Keyword extraction failed: {}", e)))
+        };
+        let keywords = crate::core::runtime::offload_cpu(
+            result.content.len(),
+            || {
+                let (content, config) = (result.content.clone(), keyword_config.clone());
+                move || extract(&content, &config)
+            },
+            || extract(&result.content, keyword_config),
+        )
+        .await?;
 
         result.extracted_keywords = Some(keywords);
 
@@ -306,5 +317,31 @@ machine learning that uses neural networks with multiple layers.
         let long_duration = processor.estimated_duration_ms(&long_result);
 
         assert!(long_duration > short_duration);
+    }
+
+    #[test]
+    #[cfg(feature = "keywords-rake")]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn large_content_gives_the_same_result_on_the_blocking_pool() {
+        let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
+        let content = sentence.repeat(crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES / sentence.len() + 1);
+        assert!(content.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let keyword_config = KeywordConfig::rake();
+        let expected = crate::keywords::extract_keywords(&content, &keyword_config).unwrap();
+        assert!(!expected.is_empty());
+        let config = ExtractionConfig {
+            keywords: Some(keyword_config),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content,
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        crate::core::runtime::block_on_shared_runtime(KeywordExtractor.process(&mut result, &config), None)
+            .unwrap()
+            .unwrap();
+        let got: Vec<_> = result.extracted_keywords.unwrap().into_iter().map(|k| k.text).collect();
+        assert_eq!(got, expected.into_iter().map(|k| k.text).collect::<Vec<_>>());
     }
 }

@@ -141,7 +141,7 @@ use crate::ocr_pixel_phase_fixture as fixture;
 #[cfg(all(feature = "bundle-tessdata-eng", feature = "tokio-runtime"))]
 async fn read_source_dimensions(config: &ExtractionConfig, bytes: &[u8]) -> (usize, usize) {
     let result = extract_with_ocr_for_page(
-        Some(bytes),
+        Some(&bytes::Bytes::copy_from_slice(bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -325,7 +325,7 @@ async fn real_route_run(#[cfg(feature = "layout-detection")] layout: Option<&Pre
             probe_reads: None,
             raster_dpis: None,
         },
-        &bytes,
+        &bytes::Bytes::copy_from_slice(&bytes),
         &config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]

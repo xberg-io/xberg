@@ -123,7 +123,7 @@ fn run_merge(config: &ExtractionConfig, verdicts: &[OcrPageNoiseVerdict], empty_
         RunLayerSources {
             verdicts,
             page_index_offset: 0,
-            content: Some(&bytes),
+            content: Some(&bytes::Bytes::copy_from_slice(&bytes)),
             raw_page_paragraphs: &pages,
         },
         read.join("\n\n"),
@@ -155,7 +155,8 @@ fn should_return_an_error_when_geometry_cannot_apply_the_pdf_page_limit() {
         cancel_token: Some(token),
         ..Default::default()
     };
-    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     let error = session
         .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
         .expect_err("geometry must propagate the failure to limit the page tree");
@@ -201,7 +202,8 @@ fn should_reuse_geometry_without_mixing_two_pages() {
     let bytes = source_pdf();
     let pages = source_pages(&bytes);
     let config = ExtractionConfig::default();
-    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
     let first = session
         .page_boxes(1, Some(&pages[0].paragraphs), pages[0].ocr_scale)
@@ -229,7 +231,8 @@ fn should_stop_geometry_when_cancelled_between_pages() {
         cancel_token: Some(token.clone()),
         ..Default::default()
     };
-    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
     assert!(
         session
@@ -252,7 +255,8 @@ fn should_cache_invalid_pdf_failure_without_reopening_for_other_pages() {
     let bytes = source_pdf();
     let pages = source_pages(&bytes);
     let config = ExtractionConfig::default();
-    let mut session = MergeGeometrySession::new(b"not a PDF", &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(b"not a PDF");
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
     for (index, page) in pages.iter().enumerate() {
         assert!(
@@ -270,7 +274,8 @@ fn should_not_open_geometry_without_a_known_raster_frame() {
     let bytes = source_pdf();
     let pages = source_pages(&bytes);
     let config = ExtractionConfig::default();
-    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
     assert!(
         session
@@ -318,7 +323,8 @@ fn should_authenticate_encrypted_geometry_once_with_configured_passwords() {
         }),
         ..Default::default()
     };
-    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
     for (index, page) in pages.iter().enumerate() {
         let boxes = session
@@ -340,7 +346,8 @@ fn should_cache_authentication_failure_without_geometry_or_retries() {
     let pages = source_pages(&source);
     let bytes = password_fixture();
     let config = ExtractionConfig::default();
-    let mut session = MergeGeometrySession::new(&bytes, &config);
+    let shared_pdf = bytes::Bytes::copy_from_slice(&bytes);
+    let mut session = MergeGeometrySession::new(&shared_pdf, &config);
     OPEN_ROUTINES.with(|count| count.set(0));
     for (index, page) in pages.iter().enumerate() {
         assert!(
@@ -423,7 +430,7 @@ async fn should_return_cancelled_when_cancellation_arrives_during_native_geometr
     OPEN_ROUTINES.with(|count| count.set(0));
     CANCEL_ON_OPEN.with(|slot| *slot.borrow_mut() = Some(token.clone()));
     let result = extract_with_ocr_with_page_hints(
-        Some(&bytes),
+        Some(&bytes::Bytes::copy_from_slice(&bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

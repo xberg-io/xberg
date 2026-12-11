@@ -139,7 +139,7 @@ async fn run(
     let subscriber = Registry::default().with(capture.clone());
     let _guard = tracing::subscriber::set_default(subscriber);
     let result = extract_with_ocr_with_page_hints(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -297,7 +297,7 @@ async fn pdf_ocr_trace_keeps_error_categories_without_backend_text() {
     let capture = EventCapture::default();
     let guard = tracing::subscriber::set_default(Registry::default().with(capture.clone()));
     let failed = run_ocr_pipeline(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

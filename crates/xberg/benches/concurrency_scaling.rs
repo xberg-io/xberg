@@ -75,7 +75,8 @@ use std::time::Duration;
 use criterion::{Criterion, criterion_group, criterion_main};
 use sha2::{Digest, Sha256};
 use xberg::core::config::{
-    AccelerationConfig, ConcurrencyConfig, ExecutionProviderType, ExtractInput, ExtractionConfig, LayoutDetectionConfig,
+    AccelerationConfig, ConcurrencyConfig, ExecutionProviderType, ExtractInput, ExtractionConfig,
+    LayoutDetectionConfig, OutputFormat,
 };
 
 /// Number of independent documents per batch call.
@@ -155,6 +156,7 @@ fn extraction_config(max_threads: usize, layout_active: bool) -> ExtractionConfi
             ..LayoutDetectionConfig::default()
         }),
         use_layout_for_markdown: layout_active,
+        output_format: OutputFormat::Markdown,
         ..ExtractionConfig::default()
     }
 }

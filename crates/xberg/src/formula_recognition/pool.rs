@@ -234,12 +234,13 @@ mod tests {
                 let (latex, warning) = recognize_with_cpu_retry(None, |attempt| {
                     recognize_crop_pooled_with(crop, attempt, |recognizer, crop| {
                         if attempt.is_some_and(|accel| accel.provider == ExecutionProviderType::Cpu) {
-                            recognizer.recognize(crop)
+                            recognizer.recognize(crop, &|| false)
                         } else {
                             Err(LayoutError::Ort(ort::Error::new_with_code(
                                 ort::ErrorCode::ExecutionProviderFailure,
                                 "simulated automatic provider failure after its session loads",
-                            )))
+                            ))
+                            .into())
                         }
                     })
                 })
