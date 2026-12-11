@@ -351,8 +351,8 @@ fn collect_region_text(node: roxmltree::Node) -> String {
 /// aggregate cap fails the whole extraction with a `SecurityError` rather than
 /// silently dropping the remaining images, matching how [`pre_extract_formulas`]
 /// aborts on budget exhaustion instead of truncating.
-pub(crate) fn pre_extract_images(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
 ) -> crate::error::Result<AHashMap<String, (Bytes, String)>> {
     use std::io::Read;
 
@@ -407,8 +407,8 @@ pub(crate) fn pre_extract_images(
 /// Returns `Err` if the `SecurityBudget` is exhausted while converting a
 /// formula (matching the OMML converter's untrusted-input handling); this
 /// aborts the whole extraction rather than silently truncating a formula.
-pub(crate) fn pre_extract_formulas(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<AHashMap<String, String>> {
     use std::io::Read;
@@ -725,8 +725,8 @@ fn handle_odt_frame(
 ///
 /// `budget` enforces hostile-input limits (iteration count, cumulative content
 /// size). Any limit violation is converted into `XbergError::Security` via `?`.
-fn build_internal_document(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+fn build_internal_document<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<InternalDocument> {
     ensure_content_is_not_encrypted(archive)?;
@@ -814,7 +814,9 @@ fn build_internal_document(
     Ok(internal_doc)
 }
 
-fn ensure_content_is_not_encrypted(archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>) -> crate::error::Result<()> {
+fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> crate::error::Result<()> {
     use std::io::Read;
 
     let Ok(file) = archive.by_name("META-INF/manifest.xml") else {
@@ -1301,8 +1303,8 @@ fn build_internal_list(
 }
 
 /// Extract headers and footers from styles.xml for InternalDocumentBuilder.
-fn extract_odt_internal_headers_footers(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+fn extract_odt_internal_headers_footers<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     builder: &mut InternalDocumentBuilder,
 ) {
     use crate::types::document_structure::ContentLayer;
@@ -1836,7 +1838,7 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
-    let cursor = Cursor::new(content.to_vec());
+    let cursor = Cursor::new(content);
     let mut archive = zip::ZipArchive::new(cursor)
         .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
     ZipBombValidator::new(limits).validate(&mut archive)?;
@@ -2010,7 +2012,7 @@ impl InternalDocumentExtractor for OdtExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        extract_odt_sync(content, mime_type, config)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_odt_sync).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

@@ -25,7 +25,8 @@ final class XbergTests: XCTestCase {
       512, 32, true, chunkerType, nil, nil, nil, nil as String?, chunkSizing, nil, tableChunking)
 
     let embeddingModel = try embeddingModelTypeFromJson(
-      #"{"type":"preset","name":"gte-modernbert-base"}"#)
+      #"{"type":"preset","name":"gte-modernbert-base"}"#
+    ).intoRust()
     let embedding = EmbeddingConfig(embeddingModel, true, 8, false, nil as String?, nil, nil, nil)
     XCTAssertTrue(embedding.model().toString().contains("gte-modernbert-base"))
 
@@ -66,6 +67,7 @@ final class XbergTests: XCTestCase {
     )
 
     let rerankerModel = try rerankerModelTypeFromJson(#"{"type":"preset","name":"balanced"}"#)
+      .intoRust()
     let reranker = RerankerConfig(rerankerModel, nil, 8, false, nil as String?, nil, nil)
     XCTAssertTrue(reranker.model().toString().contains("balanced"))
 

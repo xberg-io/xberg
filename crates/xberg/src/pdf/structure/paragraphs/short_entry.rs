@@ -1,3 +1,4 @@
+use super::super::constants::SHORT_ENTRY_MAX_WIDTH_FONT_FACTOR;
 use super::PdfParagraph;
 
 /// Fewest wrapped lines in a one-line paragraph's column that show where the column ends.
@@ -45,6 +46,8 @@ pub(super) fn wrapped_lines(paragraphs: &[PdfParagraph]) -> Vec<WrappedLine> {
 
 /// Whether `paragraph` is one line that ends well short of the column's edge, as the wrapped
 /// lines of its own column show it (the widest of them, with at least [`MIN_COLUMN_LINES`]).
+/// With fewer wrapped lines in its column, such as entries directly below a heading, it ends
+/// short when it is narrower than any prose measure ([`SHORT_ENTRY_MAX_WIDTH_FONT_FACTOR`]).
 ///
 /// A paragraph measured as set apart from the one below it by space after, that ends short of
 /// the column, is complete: a line of text that goes on below runs to the edge first. Without
@@ -64,8 +67,11 @@ fn is_one_line_ending_short_of_its_column(paragraph: &PdfParagraph, wrapped: &[W
         .filter(|candidate| (candidate.left - left).abs() <= size * COLUMN_LEFT_EDGE_FONT_FACTOR)
         .map(|candidate| candidate.right)
         .collect();
-    if in_column.len() < MIN_COLUMN_LINES || !right.is_finite() {
+    if !right.is_finite() {
         return false;
+    }
+    if in_column.len() < MIN_COLUMN_LINES {
+        return right - left < size * SHORT_ENTRY_MAX_WIDTH_FONT_FACTOR;
     }
     let edge = in_column.into_iter().fold(f32::NEG_INFINITY, f32::max);
     right < edge - size * SHORT_OF_EDGE_FONT_FACTOR
