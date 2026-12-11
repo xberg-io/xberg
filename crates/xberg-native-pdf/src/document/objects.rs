@@ -902,7 +902,7 @@ impl PdfDocument {
                         xref_misses: 1,
                         ..Default::default()
                     });
-                let available: Vec<u32> = self.xref.entries.keys().copied().take(20).collect();
+                let available: Vec<u32> = self.xref.entries.keys().take(20).collect();
                 tracing::trace!(target: LOG_TARGET,
                     "Object {} not in xref table. Total entries: {}. First 20 objects: {:?}",
                     obj_ref.id,
