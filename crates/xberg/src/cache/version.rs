@@ -175,8 +175,10 @@
 /// Invalidate cached OCR results that dropped a line of out-of-dictionary names Tesseract read with high confidence (#4044). ~keep
 /// Invalidate cached PDFs whose untyped pagination header over a table, such as its spanning header line, was dropped as a running header (#3982). ~keep
 /// Invalidate cached PDFs whose document structure deleted the spaces between Hangul words, and whose Korean page then failed the structure coverage check and fell back to flat text (#4059). ~keep
+/// Invalidate cached PDFs that joined one-line entries set apart by space after, such as opening hours, into one paragraph when the entries end without punctuation (#3987). ~keep
+/// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
 /// Invalidate cached PDFs whose table heading rows over a closed-box table were merged into the paragraph beside it (#3784). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 73;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 75;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -383,7 +385,8 @@ mod tests {
         (61, "1ba1673b7d7b53d7c6f623bc41ff0ac024e91b075ba6bc2b1e7595502e417f06"),
         (62, "928fdb28f0b2840cb71f5f97a3c8fb1a6a84b72b2de391bfd749e3f03456332a"),
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
-        (73, "cb604ed52dfaa48109148bee69f685af6019ed044c65e552e73c97edfbd9f994"),
+        (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
+        (75, "417b94ace710fb437d2c8f0888cf2361ab2b44187fcfb6396fc279ef89b43160"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

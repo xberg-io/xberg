@@ -212,7 +212,7 @@ async fn read_document(config: &ExtractionConfig) -> (String, Vec<String>) {
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let pipeline = config.ocr.as_ref().and_then(|ocr| ocr.pipeline.clone()).unwrap();
     let output = Box::pin(run_ocr_pipeline(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

@@ -361,6 +361,7 @@ impl LocalImageCaptioner {
             let model = state.pool.take_or_create_matching(
                 |model| model.identity == identity && model.session_options == session_options,
                 || prepare_model(&state.config, &control),
+                crate::model_cache::wait_timeout_error,
             )?;
             control.check()?;
             let info = model.info.clone();
@@ -441,6 +442,7 @@ fn caption_admitted(
                 "Local captioning session is not cached; explicitly prepare again",
             ))
         },
+        crate::model_cache::wait_timeout_error,
     )?;
     control.check()?;
     let image = decode_png_or_common(image_bytes, state.config.limits.max_pixels)?;

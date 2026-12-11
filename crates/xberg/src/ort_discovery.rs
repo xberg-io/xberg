@@ -581,6 +581,7 @@ pub(crate) fn cpu_recovery_warning(
 #[cfg(any(
     test,
     all(feature = "pdf", feature = "layout-detection"),
+    all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
     all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
 ))]
 pub(crate) fn provider_name(provider: &crate::core::config::acceleration::ExecutionProviderType) -> &'static str {

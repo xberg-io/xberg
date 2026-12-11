@@ -1269,6 +1269,7 @@ fn resolve_untyped_pagination(
         return;
     }
     let tables = table_extents(&page_text_data.spans, display_cols, display_rows);
+    let line_height = median_line_height(&page_text_data.spans, display_rows);
     let mut pending: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
         if span.artifact_type.as_ref() != Some(&untyped) {
@@ -1290,7 +1291,7 @@ fn resolve_untyped_pagination(
             });
         }
     }
-    release_table_lines(&mut page_text_data.spans, pending, &tables);
+    release_table_lines(&mut page_text_data.spans, pending, tables, line_height);
 }
 
 /// A span the position rule tagged as pagination, with its display extent.
@@ -1301,13 +1302,19 @@ struct BandRun {
 }
 
 /// A line is kept or dropped whole: a header chopped into word runs must not lose some of its words. A line of
-/// band runs that a table reaches becomes body text.
+/// band runs that a table reaches becomes body text. Lines are judged from the table upward, and a released line
+/// joins the rows that a caption set across the table's full width is judged against, so a table's title above
+/// the header it owns is kept without a running head standing as far from the same header being kept too. A
+/// title is set a little wider than the table's grid, by up to a line height of the page's own text
+/// (`line_height`).
 fn release_table_lines(
     spans: &mut [xberg_native_pdf::layout::TextSpan],
     mut pending: Vec<BandRun>,
-    tables: &[TableExtent],
+    mut tables: Vec<TableExtent>,
+    line_height: f32,
 ) {
     pending.sort_by(|a, b| b.rows.0.total_cmp(&a.rows.0));
+    let mut lines: Vec<&[BandRun]> = Vec::new();
     let mut start = 0;
     while start < pending.len() {
         let anchor = pending[start].rows.0;
@@ -1315,37 +1322,62 @@ fn release_table_lines(
             .iter()
             .position(|run| (anchor - run.rows.0).abs() > PROSE_LINE_Y_TOLERANCE_PTS)
             .map_or(pending.len(), |offset| start + offset);
-        let line = &pending[start..end];
+        lines.push(&pending[start..end]);
+        start = end;
+    }
+    let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
+    for line in lines.into_iter().rev() {
         let cols = line.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, run| {
             (acc.0.min(run.cols.0), acc.1.max(run.cols.1))
         });
         let rows = line.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, run| {
             (acc.0.min(run.rows.0), acc.1.max(run.rows.1))
         });
-        if tables.iter().any(|table| table.reaches(cols, rows)) {
+        if let Some(table) = tables.iter_mut().find(|table| table.reaches(cols, rows, column_slack)) {
+            table.grown_rows = (table.grown_rows.0.min(rows.0), table.grown_rows.1.max(rows.1));
             for run in line {
                 spans[run.index].artifact_type = None;
             }
         }
-        start = end;
     }
+}
+
+/// The median height of the page's inked lines of text in the display, or `0.0` when it has none.
+fn median_line_height(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    display_rows: fn(&xberg_native_pdf::geometry::Rect) -> (f32, f32),
+) -> f32 {
+    let mut heights: Vec<f32> = spans
+        .iter()
+        .filter(|span| !span.text.trim().is_empty())
+        .map(|span| {
+            let rows = display_rows(&span.page_bbox());
+            rows.1 - rows.0
+        })
+        .filter(|height| height.is_finite() && *height > 0.0)
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    heights.get(heights.len() / 2).copied().unwrap_or(0.0)
 }
 
 /// The display box of a table inferred from the page's spans: its columns and its rows, `high` being the top.
 struct TableExtent {
     cols: (f32, f32),
     rows: (f32, f32),
+    /// `rows` and the lines released above or below it, which a caption across the whole table reaches.
+    grown_rows: (f32, f32),
 }
 
 impl TableExtent {
-    /// True when a run over `cols` and `rows` lies within the table's columns, inside the box or within
-    /// [`TABLE_ROW_GAP_HEIGHTS`] of its own height of an edge: the spanning header or caption a table owns.
-    fn reaches(&self, cols: (f32, f32), rows: (f32, f32)) -> bool {
+    /// True when a run over `cols` and `rows` lies within the table's columns, give or take `column_slack`, inside
+    /// the box or within [`TABLE_ROW_GAP_HEIGHTS`] of its own height of an edge: the spanning header or caption a
+    /// table owns.
+    fn reaches(&self, cols: (f32, f32), rows: (f32, f32), column_slack: f32) -> bool {
         let reach = (rows.1 - rows.0) * TABLE_ROW_GAP_HEIGHTS;
-        cols.0 >= self.cols.0 - TABLE_COLUMN_SLACK_PTS
-            && cols.1 <= self.cols.1 + TABLE_COLUMN_SLACK_PTS
-            && rows.0 <= self.rows.1 + reach
-            && rows.1 >= self.rows.0 - reach
+        let within = |extent: (f32, f32)| rows.0 <= extent.1 + reach && rows.1 >= extent.0 - reach;
+        let inside_columns = cols.0 >= self.cols.0 - column_slack && cols.1 <= self.cols.1 + column_slack;
+        let across_table = cols.0 <= self.cols.0 + column_slack && cols.1 >= self.cols.1 - column_slack;
+        inside_columns && (within(self.rows) || across_table && within(self.grown_rows))
     }
 }
 
@@ -1411,13 +1443,15 @@ fn table_extents(
     let mut run: Vec<TableExtent> = Vec::new();
     let mut close = |run: &mut Vec<TableExtent>| {
         if run.len() >= MIN_TABLE_ROWS {
+            let rows = run.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, row| {
+                (acc.0.min(row.rows.0), acc.1.max(row.rows.1))
+            });
             tables.push(TableExtent {
                 cols: run.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, row| {
                     (acc.0.min(row.cols.0), acc.1.max(row.cols.1))
                 }),
-                rows: run.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, row| {
-                    (acc.0.min(row.rows.0), acc.1.max(row.rows.1))
-                }),
+                rows,
+                grown_rows: rows,
             });
         }
         run.clear();
@@ -1432,15 +1466,17 @@ fn table_extents(
             close(&mut run);
             continue;
         }
+        let line_rows = (
+            line.iter().map(|c| c.rows.0).fold(f32::INFINITY, f32::min),
+            line.iter().map(|c| c.rows.1).fold(f32::NEG_INFINITY, f32::max),
+        );
         let row = TableExtent {
             cols: (
                 line[0].cols.0,
                 line.iter().map(|c| c.cols.1).fold(f32::NEG_INFINITY, f32::max),
             ),
-            rows: (
-                line.iter().map(|c| c.rows.0).fold(f32::INFINITY, f32::min),
-                line.iter().map(|c| c.rows.1).fold(f32::NEG_INFINITY, f32::max),
-            ),
+            rows: line_rows,
+            grown_rows: line_rows,
         };
         let continues = run.last().is_some_and(|above| {
             let height = (row.rows.1 - row.rows.0).max(above.rows.1 - above.rows.0);
@@ -1705,6 +1741,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
     // rayon's work-stealing pool needs OS threads; wasm32 has none. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::core::config::concurrency::ForkSafeCollect as _;
         use rayon::prelude::*;
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
         // Each page runs under the caller's subscriber and span, which rayon workers do not
@@ -1720,7 +1757,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
                     read(page)
                 })
             })
-            .collect();
+            .fork_safe_collect();
         pages.into_iter().collect()
     }
     #[cfg(target_arch = "wasm32")]

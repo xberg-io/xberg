@@ -8,6 +8,8 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::core::config::concurrency::ForkSafeCollect as _;
 use crate::pdf::bookmarks::PdfOutlineEntry;
 use crate::pdf::error::Result;
 use crate::pdf::hierarchy::{BoundingBox, SegmentData, TextBlock, assign_heading_levels_smart, cluster_font_sizes};
@@ -80,6 +82,7 @@ const SPARSE_FONT_TIER_TOLERANCE: f32 = 0.5;
 const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
+mod loose_entries;
 mod prose_rows;
 mod script_evidence;
 mod stray_scripts;
@@ -2668,6 +2671,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         run_is_block,
     );
 
+    let short_entries = loose_entries::short_entry_advances(&lines, segments, &advances, &at_block_pitch);
+
     let mut gap_ys = Vec::new();
     for (index, pair) in lines.windows(2).enumerate() {
         let gap = pair[0].bottom - pair[1].top;
@@ -2682,7 +2687,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         };
         let space_after =
             !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
-        if (gap > gap_threshold || advance > advance_threshold || space_after)
+        if (gap > gap_threshold || advance > advance_threshold || space_after || short_entries[index])
             && !(pair[0].monospace && pair[1].monospace)
         {
             gap_ys.push((pair[0].bottom + pair[1].top) / 2.0);
@@ -6246,12 +6251,8 @@ fn build_document_structure_with_native(
         );
     }
 
-    let stitched_native_tables = stitch_fragmented_tables(
-        tables.to_vec(),
-        &all_page_segments,
-        ruled_table_count,
-        complete_table_mask,
-    );
+    let stitched_native_tables =
+        stitch_fragmented_tables(tables, &all_page_segments, ruled_table_count, complete_table_mask);
     let mut emitted_tables = emit_tables(
         stitched_native_tables,
         layout_tables,
@@ -6425,7 +6426,7 @@ fn build_document_structure_with_native(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).collect();
+    let processed_pages: Vec<_> = page_inputs.into_par_iter().map(process_page).fork_safe_collect();
     #[cfg(target_arch = "wasm32")]
     let processed_pages: Vec<_> = page_inputs.into_iter().map(process_page).collect();
     let mut all_page_paragraphs = Vec::with_capacity(processed_pages.len());
@@ -7099,15 +7100,15 @@ const TABLE_STITCH_TRAILING_ROW_GAP_MULTIPLIER: f32 = 1.8;
 /// `TABLE_STITCH_MAX_CHAIN_FRAGMENTS`. `native::table::MAX_REGIONS_PER_PAGE`
 /// already caps how many fragments a single page can contribute.
 fn stitch_fragmented_tables(
-    tables: Vec<crate::types::Table>,
+    tables: &[crate::types::Table],
     all_page_segments: &[Vec<SegmentData>],
     // Extraction appends heuristic fragments after the ruled tables. ~keep
     ruled_table_count: usize,
     complete_tables: &[bool],
 ) -> Vec<crate::types::Table> {
-    let mut by_page: ahash::AHashMap<u32, Vec<(crate::types::Table, bool, bool)>> = ahash::AHashMap::new();
+    let mut by_page: ahash::AHashMap<u32, Vec<(&crate::types::Table, bool, bool)>> = ahash::AHashMap::new();
     let mut unbboxed = Vec::new();
-    for (index, table) in tables.into_iter().enumerate() {
+    for (index, table) in tables.iter().enumerate() {
         if table.bounding_box.is_some() {
             let complete = complete_tables.get(index).copied().unwrap_or(false);
             by_page
@@ -7115,7 +7116,7 @@ fn stitch_fragmented_tables(
                 .or_default()
                 .push((table, index < ruled_table_count, complete));
         } else {
-            unbboxed.push(table);
+            unbboxed.push(table.clone());
         }
     }
 
@@ -7156,7 +7157,7 @@ fn assign_deterministic_table_ids(tables: &mut [crate::types::Table]) {
 
 /// Stitch one page's table fragments. See [`stitch_fragmented_tables`].
 fn stitch_page_tables(
-    mut fragments: Vec<(crate::types::Table, bool, bool)>,
+    mut fragments: Vec<(&crate::types::Table, bool, bool)>,
     all_page_segments: &[Vec<SegmentData>],
 ) -> Vec<crate::types::Table> {
     fragments.sort_by(|a, b| {
@@ -7182,11 +7183,9 @@ fn stitch_page_tables(
         }
 
         if chain_end - index >= 2 {
-            let chain = fragments[index..chain_end]
-                .iter()
-                .map(|(table, _, _)| table.clone())
-                .collect();
-            output.push(merge_table_chain(chain, all_page_segments, &completed_bboxes));
+            let chain: Vec<&crate::types::Table> =
+                fragments[index..chain_end].iter().map(|(table, _, _)| *table).collect();
+            output.push(merge_table_chain(&chain, all_page_segments, &completed_bboxes));
         } else {
             output.push(fragments[index].0.clone());
         }
@@ -7199,8 +7198,8 @@ fn stitch_page_tables(
 /// stitch chain: same page, same column count, near-zero row gap, and matching
 /// left/right edges.
 fn fragments_are_stitchable(
-    (prev, prev_ruled, prev_complete): &(crate::types::Table, bool, bool),
-    (next, next_ruled, next_complete): &(crate::types::Table, bool, bool),
+    (prev, prev_ruled, prev_complete): &(&crate::types::Table, bool, bool),
+    (next, next_ruled, next_complete): &(&crate::types::Table, bool, bool),
 ) -> bool {
     if prev.page_number != next.page_number {
         return false;
@@ -7237,7 +7236,7 @@ fn fragments_are_stitchable(
 /// [`stitch_fragmented_tables`] for why a whole-fragment column merge is used
 /// instead of trying to re-derive a header/data split.
 fn merge_table_chain(
-    chain: Vec<crate::types::Table>,
+    chain: &[&crate::types::Table],
     all_page_segments: &[Vec<SegmentData>],
     completed_bboxes: &[crate::types::BoundingBox],
 ) -> crate::types::Table {
@@ -7258,7 +7257,7 @@ fn merge_table_chain(
             x1: 0.0,
             y1: 0.0,
         });
-    for table in &chain {
+    for table in chain.iter() {
         if let Some(b) = table.bounding_box {
             bbox.x0 = bbox.x0.min(b.x0);
             bbox.x1 = bbox.x1.max(b.x1);
