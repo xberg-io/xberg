@@ -481,7 +481,10 @@ mod tests {
             ..Default::default()
         };
 
-        let supplied = best(Some(std::collections::HashMap::from([("eng".to_string(), vec![7_u8; 3])])));
+        let supplied = best(Some(std::collections::HashMap::from([(
+            "eng".to_string(),
+            vec![7_u8; 3],
+        )])));
         assert_eq!(&*backend.resolve_tessdata("eng", &supplied).unwrap(), [7, 7, 7]);
         assert!(matches!(
             backend.resolve_tessdata("eng", &best(None)),

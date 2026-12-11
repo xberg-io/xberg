@@ -21,7 +21,7 @@ MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").
 EXPECTED_WORKFLOWS = 20
 EXPECTED_JOBS = 89
 EXPECTED_CHECKOUTS = 88
-# The one sanctioned pull-request workflow: fixed regression tests, for same-repository branches only.
+# Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
 # Benchmark runs take 6-9 hours, so a newer dispatch on the same ref queues behind the running one. A manual run of
@@ -29,13 +29,10 @@ ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
 QUEUED_WORKFLOWS = {"benchmarks", "ci-corpus-baseline"}
 PYTHON_CALLBACK_SMOKE = "python-callback-smoke"
 PYTHON_CALLBACK_SMOKE_GUARD = (
-    "github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.python_callback_smoke"
+    "github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
+    "github.event_name == 'workflow_dispatch' && inputs.python_callback_smoke"
 )
-FOCUSED_PR_GUARDS = (
-    "github.event_name == 'push' && github.ref == 'refs/heads/main'",
-    "github.repository == 'xberg-io/xberg'",
-    "github.event.pull_request.head.repo.full_name == github.repository",
-)
+FOCUSED_PR_GUARDS = ("github.repository == 'xberg-io/xberg'",)
 
 
 def requires_main(expression: str) -> bool:
@@ -79,15 +76,18 @@ def keeps_latest_ci_run(concurrency: object, workflow: str) -> bool:
 
 
 def focused_pr_violations(workflow: dict) -> list[str]:
-    """Keep the pull-request exemption from widening into secrets, forks or superseded runs."""
+    """Keep the focused workflow on main: no pull-request triggers, no secrets, no superseded runs."""
     triggers = workflow.get("on", workflow.get(True))
     violations = []
-    if set(triggers) != {"pull_request", "push", "workflow_dispatch"}:
+    if set(triggers) != {"push", "workflow_dispatch"}:
         violations.append(f"triggers: {sorted(triggers)}")
     push = triggers.get("push") or {}
     if push.get("branches") != ["main"]:
         violations.append("push must target main only")
-    required_inputs = set(triggers.get("pull_request", {}).get("paths", [])) | {
+    required_inputs = {
+        "crates/**",
+        "packages/**",
+        "deny.exceptions.toml",
         ".github/workflows/ci-rust.yaml",
         ".github/actions/setup-onnx-runtime/**",
         "scripts/ci/actions/setup-onnx-runtime/**",
@@ -117,6 +117,8 @@ def focused_pr_violations(workflow: dict) -> list[str]:
                 violations.append(f"{name}: require an explicit dispatch in the upstream repository")
         else:
             violations.extend(f"{name}: missing {guard}" for guard in FOCUSED_PR_GUARDS if guard not in condition)
+            if not requires_main(condition):
+                violations.append(f"{name}: main ref is not required")
         for step in job["steps"]:
             is_checkout = str(step.get("uses", "")).startswith("actions/checkout@")
             if is_checkout and step.get("with", {}).get("persist-credentials") is not False:
@@ -329,9 +331,8 @@ class MainOnlyCiTests(unittest.TestCase):
             "mise run notices:check",
         ]
         triggers = workflow.get("on", workflow.get(True))
-        for event in ("pull_request", "push"):
-            assert "packages/**" in triggers[event]["paths"]
-            assert "deny.exceptions.toml" in triggers[event]["paths"]
+        assert "packages/**" in triggers["push"]["paths"]
+        assert "deny.exceptions.toml" in triggers["push"]["paths"]
 
     def test_python_callback_smoke_rejects_automatic_runs(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
@@ -353,6 +354,14 @@ class MainOnlyCiTests(unittest.TestCase):
 
         def add_target_trigger(workflow: dict) -> None:
             workflow[True]["pull_request_target"] = None
+
+        def add_pr_trigger(workflow: dict) -> None:
+            workflow[True]["pull_request"] = {"branches": ["main"]}
+
+        def admit_non_main_dispatch(workflow: dict) -> None:
+            workflow["jobs"]["regressions"]["if"] = workflow["jobs"]["regressions"]["if"].replace(
+                "github.ref == 'refs/heads/main' && ", ""
+            )
 
         def admit_non_main_push(workflow: dict) -> None:
             workflow[True]["push"]["branches"].append("develop")
@@ -378,6 +387,8 @@ class MainOnlyCiTests(unittest.TestCase):
 
         for change in [
             add_target_trigger,
+            add_pr_trigger,
+            admit_non_main_dispatch,
             admit_non_main_push,
             omit_nli_input,
             grant_write,
