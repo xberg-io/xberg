@@ -287,3 +287,66 @@ fn text_only_parser_resumes_after_a_recovered_string_inside_a_text_block() {
     let ops = parse_content_stream_text_only(data).expect("the stream parses");
     assert_eq!(scale_of_each_cm(&ops), vec![1.0]);
 }
+
+fn fill_at_bt(data: &[u8]) -> Option<Operator> {
+    let mut states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    states.remove(0).fill_op
+}
+
+#[test]
+fn ctm_forward_scan_drops_the_operands_before_a_recovered_string() {
+    let fill = fill_at_bt(b"0.2 (broken\n0.5 sc\nBT\n(x) Tj\nET\n");
+    assert_eq!(fill, Some(Operator::SetFillColor { components: vec![0.5] }));
+    let fill = fill_at_bt(b"0.2 /P1 (broken\n0.5 scn\nBT\n(x) Tj\nET\n");
+    assert_eq!(
+        fill,
+        Some(Operator::SetFillColorN {
+            components: vec![0.5],
+            name: None
+        })
+    );
+}
+
+#[test]
+fn ctm_forward_scan_keeps_the_operands_before_a_closed_string() {
+    let data = b"0.1 0.2 (shown) \"\nBT\n(x) Tj\nET\n";
+    let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
+    assert_eq!((states[0].text.word_spacing, states[0].text.char_spacing), (0.1, 0.2));
+}
+
+#[test]
+#[allow(deprecated)]
+fn text_only_parser_drops_the_operands_before_a_recovered_string() {
+    let ops =
+        parse_content_stream_text_only(b"0.2 (broken\n0.5 sc\nBT /F1 10 Tf (A) Tj ET\n").expect("the stream parses");
+    assert!(
+        ops.contains(&Operator::SetFillColor { components: vec![0.5] }),
+        "{ops:?}"
+    );
+}
+
+#[test]
+#[allow(deprecated)]
+fn text_only_parser_keeps_the_operands_before_a_closed_string() {
+    let ops =
+        parse_content_stream_text_only(b"0.1 0.2 (shown) \"\nBT /F1 10 Tf (A) Tj ET\n").expect("the stream parses");
+    let spacing = ops.iter().find_map(|op| match op {
+        Operator::DoubleQuote {
+            word_space, char_space, ..
+        } => Some((*word_space, *char_space)),
+        _ => None,
+    });
+    assert_eq!(spacing, Some((0.1, 0.2)), "{ops:?}");
+}
+
+#[test]
+fn paths_parser_drops_the_operands_before_a_recovered_string() {
+    let ops = parse_content_stream_paths_only(b"1 (broken\n[3 1] 0 d\n0 0 m\n").expect("the stream parses");
+    assert!(
+        ops.contains(&Operator::SetDash {
+            array: vec![3.0, 1.0],
+            phase: 0.0
+        }),
+        "{ops:?}"
+    );
+}
