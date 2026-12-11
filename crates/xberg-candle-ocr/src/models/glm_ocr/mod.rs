@@ -375,7 +375,7 @@ mod engine {
         /// budget. Image decode failures return [`CandleOcrError::Image`].
         pub fn process_image_with_task(&self, image_bytes: &[u8], task: GlmOcrTask) -> Result<CandleOcrOutput> {
             process_encoded_image(image_bytes, DEFAULT_IMAGE_DECODE_BUDGET, |img| {
-                self.process_rgb_image_with_task(img, task)
+                self.process_rgb_image_with_task(img, task, &|| false)
             })
         }
 
@@ -530,7 +530,15 @@ mod engine {
         }
 
         /// Run the chosen task on an RGB image decoded and budgeted by the caller.
-        pub fn process_rgb_image_with_task(&self, img: &image::RgbImage, task: GlmOcrTask) -> Result<CandleOcrOutput> {
+        ///
+        /// `should_stop` is asked before each generated token; once it returns `true` the call
+        /// fails with [`CandleOcrError::Cancelled`].
+        pub fn process_rgb_image_with_task(
+            &self,
+            img: &image::RgbImage,
+            task: GlmOcrTask,
+            should_stop: &(dyn Fn() -> bool + Sync),
+        ) -> Result<CandleOcrOutput> {
             tracing::debug!(width = img.width(), height = img.height(), task = %task, "GLM-OCR: starting inference");
             // `patch_size`/`t_patch_size` must match the vision encoder's `config.json`-derived
             // values (the encoder rejects pixel_values whose H/W are not multiples of
@@ -584,9 +592,13 @@ mod engine {
                         next_text_pos_start,
                         max_new_tokens: self.config.max_new_tokens,
                         eos_token_ids: &self.special.eos_token_ids,
+                        should_stop,
                     },
                 )
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Generation: {}", e)))?
+                .map_err(|e| match e {
+                    CandleOcrError::Cancelled => e,
+                    other => CandleOcrError::InferenceFailed(format!("Generation: {}", other)),
+                })?
             };
 
             let output_text = tokenizer::decode_output(&self.tokenizer, &output_ids)?;

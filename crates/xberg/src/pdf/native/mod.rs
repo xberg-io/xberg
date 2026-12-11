@@ -20,6 +20,29 @@ pub(crate) mod text;
 use crate::Result;
 use crate::error::XbergError;
 
+/// Environment variable that sets the entry cap of the process-wide parsed-font cache.
+/// `0` disables the cache; an unset, empty or unparseable value keeps the library default.
+const FONT_CACHE_ENTRIES_ENV: &str = "XBERG_PDF_FONT_CACHE_ENTRIES";
+
+/// Apply [`FONT_CACHE_ENTRIES_ENV`] to the global font cache, once per process, before the first
+/// document is opened.
+fn configure_font_cache() {
+    static CONFIGURED: std::sync::Once = std::sync::Once::new();
+    CONFIGURED.call_once(|| apply_font_cache_entries(std::env::var(FONT_CACHE_ENTRIES_ENV).ok().as_deref()));
+}
+
+fn apply_font_cache_entries(value: Option<&str>) {
+    let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
+        return;
+    };
+    match value.parse::<usize>() {
+        Ok(entries) => xberg_native_pdf::set_global_font_cache_capacity(entries),
+        Err(error) => {
+            tracing::warn!(variable = FONT_CACHE_ENTRIES_ENV, value, %error, "ignoring an unparseable font cache size");
+        }
+    }
+}
+
 /// Run a synchronous `xberg_native_pdf` operation under [`std::panic::catch_unwind`],
 /// converting a panic into an ordinary error produced by `on_panic`.
 ///
@@ -69,6 +92,7 @@ pub(crate) fn open_page_prefix(
     bytes: impl Into<bytes::Bytes>,
     limit: Option<usize>,
 ) -> xberg_native_pdf::Result<xberg_native_pdf::PdfDocument> {
+    configure_font_cache();
     let mut doc = xberg_native_pdf::PdfDocument::from_bytes(bytes)?;
     if let Some(limit) = limit {
         doc.limit_pages(limit)?;
@@ -95,12 +119,13 @@ impl NativeDocument {
     /// Each candidate is tried in order; the first that authenticates wins. If
     /// the document is encrypted and none work, an error is returned rather than
     /// silently yielding empty text.
-    #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(test)]
     pub(crate) fn open_bytes_with_passwords(bytes: &[u8], passwords: &[String]) -> Result<Self> {
         Self::open_owned_bytes_with_passwords(bytes::Bytes::copy_from_slice(bytes), passwords)
     }
 
     pub(crate) fn open_owned_bytes_with_passwords(bytes: bytes::Bytes, passwords: &[String]) -> Result<Self> {
+        configure_font_cache();
         let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).map_err(|e| XbergError::Parsing {
             message: format!("xberg_native_pdf: failed to load bytes: {e}"),
             source: None,
@@ -128,5 +153,26 @@ impl NativeDocument {
         }
 
         Ok(Self { doc })
+    }
+}
+
+#[cfg(test)]
+mod font_cache_config_tests {
+    use super::apply_font_cache_entries;
+
+    #[test]
+    fn the_font_cache_entry_cap_follows_the_configured_value_and_ignores_bad_input() {
+        let (_, default_cap) = xberg_native_pdf::global_font_cache_stats();
+
+        apply_font_cache_entries(Some("not a number"));
+        apply_font_cache_entries(Some("  "));
+        apply_font_cache_entries(None);
+        assert_eq!(xberg_native_pdf::global_font_cache_stats().1, default_cap);
+
+        apply_font_cache_entries(Some(" 37 "));
+        assert_eq!(xberg_native_pdf::global_font_cache_stats().1, 37);
+
+        xberg_native_pdf::set_global_font_cache_capacity(default_cap);
+        assert_eq!(xberg_native_pdf::global_font_cache_stats().1, default_cap);
     }
 }

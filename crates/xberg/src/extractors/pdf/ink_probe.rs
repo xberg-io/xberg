@@ -250,7 +250,7 @@ fn warning(message: String) -> crate::types::ProcessingWarning {
 pub(super) async fn contradicted_pages(
     decision: &OcrFallbackDecision,
     layer: NativeLayer<'_>,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
 ) -> crate::Result<ProbeOutcome> {
@@ -259,7 +259,7 @@ pub(super) async fn contradicted_pages(
     let (Some(boundaries), false) = (layer.boundaries, candidates.is_empty()) else {
         return Ok(outcome);
     };
-    let document = match crate::pdf::native::open_page_prefix(content.to_vec(), super::pdf_page_limit(config)) {
+    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped the ink probe: the PDF could not be opened");
@@ -324,7 +324,7 @@ struct Probe<'a> {
 async fn read_through_page_route(
     probe: &Probe<'_>,
     pages: &[u32],
-    content: &[u8],
+    content: &bytes::Bytes,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     outcome: &mut ProbeOutcome,
 ) -> crate::Result<bool> {

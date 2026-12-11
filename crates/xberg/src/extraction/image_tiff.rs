@@ -173,7 +173,7 @@ pub(crate) fn single_frame_tiff(bytes: &[u8], ifd_offset: u64) -> Option<Vec<u8>
 /// [`select`](Self::select) is valid until the next call.
 pub(crate) struct SingleFrameScratch {
     layout: Layout,
-    bytes: Vec<u8>,
+    bytes: std::sync::Arc<Vec<u8>>,
     /// The next-frame link last cleared, with the value it held in the source file.
     cleared: Option<(usize, u64)>,
 }
@@ -183,7 +183,7 @@ impl SingleFrameScratch {
     pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
         Some(Self {
             layout: Layout::parse(bytes)?,
-            bytes: bytes.to_vec(),
+            bytes: std::sync::Arc::new(bytes.to_vec()),
             cleared: None,
         })
     }
@@ -191,19 +191,34 @@ impl SingleFrameScratch {
     /// The TIFF whose only frame is the directory at `ifd_offset`, or `None` for a directory that
     /// does not parse.
     pub(crate) fn select(&mut self, ifd_offset: u64) -> Option<&[u8]> {
+        self.repoint(ifd_offset)?;
+        Some(self.bytes.as_slice())
+    }
+
+    /// Like [`select`](Self::select), but hands out the buffer itself so a consumer that needs
+    /// shared ownership does not copy the file per frame. The next call writes in place when every
+    /// earlier handle has been dropped and copies the buffer otherwise, so a retained handle never
+    /// sees a later frame.
+    pub(crate) fn select_shared(&mut self, ifd_offset: u64) -> Option<std::sync::Arc<Vec<u8>>> {
+        self.repoint(ifd_offset)?;
+        Some(std::sync::Arc::clone(&self.bytes))
+    }
+
+    fn repoint(&mut self, ifd_offset: u64) -> Option<()> {
         let layout = self.layout;
         let width = layout.pointer_width();
         let link = layout
             .next_link_at(&self.bytes, usize::try_from(ifd_offset).ok()?)
             .ok()?;
+        let bytes = std::sync::Arc::make_mut(&mut self.bytes);
         if let Some((previous, value)) = self.cleared.take() {
-            layout.write(&mut self.bytes, previous, width, value)?;
+            layout.write(bytes, previous, width, value)?;
         }
-        let original = layout.read(&self.bytes, link, width)?;
-        layout.write(&mut self.bytes, layout.header_pointer_at(), width, ifd_offset)?;
-        layout.write(&mut self.bytes, link, width, 0)?;
+        let original = layout.read(bytes, link, width)?;
+        layout.write(bytes, layout.header_pointer_at(), width, ifd_offset)?;
+        layout.write(bytes, link, width, 0)?;
         self.cleared = Some((link, original));
-        Some(&self.bytes)
+        Some(())
     }
 }
 

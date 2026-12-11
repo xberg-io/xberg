@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 const BAND: &str = "band-page-backend";
 const PAGE: &[u8] = include_bytes!("../../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
+static PAGE_BYTES: bytes::Bytes = bytes::Bytes::from_static(PAGE);
 const HEADER: &str = "Quarterly Review 2025";
 const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
                     Members agreed that the library needs new shelving before the spring.";
@@ -103,7 +104,7 @@ async fn selected_page_read(native: &str, rows: &'static str, band_kept: &[u32])
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        PAGE,
+        &PAGE_BYTES,
         &config(),
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
@@ -139,7 +140,7 @@ async fn whole_document_page(band_kept: &[u32]) -> String {
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        PAGE,
+        &PAGE_BYTES,
         &config(),
         AllPagesFailedPolicy::ReturnError,
         #[cfg(feature = "layout-detection")]
@@ -231,7 +232,7 @@ async fn per_page_pipeline_page(band_kept: Vec<u32>) -> String {
         ..Default::default()
     };
     let output = extract_pages_with_per_page_pipeline(
-        PAGE,
+        &PAGE_BYTES,
         &config(),
         None,
         Some(hints),
@@ -270,7 +271,7 @@ async fn whole_document_read(band_kept: Vec<u32>) -> String {
         ..Default::default()
     };
     let (output, _) = extract_with_ocr_with_page_hints_and_evidence(
-        Some(PAGE),
+        Some(&PAGE_BYTES),
         None,
         #[cfg(feature = "layout-detection")]
         None,

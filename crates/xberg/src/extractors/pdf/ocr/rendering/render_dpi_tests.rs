@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn render_full_pdf_ocr_batch_defaults_to_150_dpi_without_images_config() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
 
     let batch = render_full_pdf_ocr_batch(
         &doc,
@@ -28,7 +28,7 @@ fn render_full_pdf_ocr_batch_defaults_to_150_dpi_without_images_config() {
 #[test]
 fn render_full_pdf_ocr_batch_renders_a_full_page_raster_at_its_own_density() {
     let pdf = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 1.0, 0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
 
     let batch = render_full_pdf_ocr_batch(
         &doc,
@@ -53,7 +53,7 @@ fn render_full_pdf_ocr_batch_renders_a_full_page_raster_at_its_own_density() {
 #[test]
 fn render_full_pdf_ocr_batch_keeps_the_default_dpi_for_a_page_with_a_figure() {
     let pdf = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 0.25, 20);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
 
     let batch = render_full_pdf_ocr_batch(
         &doc,
@@ -77,7 +77,7 @@ fn render_full_pdf_ocr_batch_keeps_the_default_dpi_for_a_page_with_a_figure() {
 #[test]
 fn render_full_pdf_ocr_batch_caps_a_letter_scan_at_the_ceiling_within_default_limits() {
     let pdf = crate::pdf::render::build_full_page_raster_pdf((612.0, 792.0), (5100, 6600), 1.0, 0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
 
     let batch = render_full_pdf_ocr_batch(
         &doc,
@@ -96,7 +96,7 @@ fn render_full_pdf_ocr_batch_caps_a_letter_scan_at_the_ceiling_within_default_li
 #[test]
 fn render_full_pdf_ocr_batch_lets_a_configured_dpi_win_over_the_raster_density() {
     let pdf = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 1.0, 0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
         target_dpi: 72,
         auto_adjust_dpi: false,
@@ -127,7 +127,7 @@ fn render_full_pdf_ocr_batch_lets_a_configured_dpi_win_over_the_raster_density()
 #[test]
 fn render_full_pdf_ocr_batch_honours_configured_target_dpi() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
         target_dpi: 300,
         auto_adjust_dpi: false,
@@ -155,7 +155,7 @@ fn render_full_pdf_ocr_batch_honours_configured_target_dpi() {
 fn render_full_pdf_ocr_batch_caps_dpi_to_the_png_encode_limit() {
     let _ = crate::pdf::render::take_xberg_native_pdf_render_warnings();
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
         target_dpi: 400,
         auto_adjust_dpi: false,
@@ -187,7 +187,7 @@ fn render_full_pdf_ocr_batch_caps_dpi_to_the_png_encode_limit() {
 #[test]
 fn render_full_pdf_ocr_batch_caps_fractional_media_box_with_renderer_dimensions() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(72.1, 72.1);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
         target_dpi: 100,
         auto_adjust_dpi: false,
@@ -213,7 +213,7 @@ fn render_full_pdf_ocr_batch_caps_fractional_media_box_with_renderer_dimensions(
 #[test]
 fn render_full_pdf_ocr_batch_caps_a_legal_scan_under_default_limits() {
     let pdf = crate::pdf::render::build_full_page_raster_pdf((612.0, 1008.0), (2550, 4200), 1.0, 0);
-    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
 
     let batch = render_full_pdf_ocr_batch(
         &doc,
@@ -310,7 +310,8 @@ fn failed_ocr_render_does_not_leak_dpi_warning_from_sequential_render() {
 #[test]
 fn ocr_render_caps_dpi_to_the_actual_native_png_budget() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(72.1, 72.1);
-    let (doc, _, rotations) = open_pdf_for_full_ocr(&pdf).expect("fixture PDF must open");
+    let (doc, _, rotations) =
+        open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture PDF must open");
     let images = crate::core::config::ImageExtractionConfig {
         target_dpi: 100,
         auto_adjust_dpi: false,
@@ -332,7 +333,8 @@ fn ocr_render_caps_dpi_to_the_actual_native_png_budget() {
 #[test]
 fn ocr_render_refuses_native_budget_overrun_at_safeguard_floor() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(20000.0, 8.0);
-    let (doc, _, rotations) = open_pdf_for_full_ocr(&pdf).expect("fixture PDF must open");
+    let (doc, _, rotations) =
+        open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture PDF must open");
     let limits = crate::extractors::security::SecurityLimits {
         max_content_size: 2 << 20,
         ..Default::default()

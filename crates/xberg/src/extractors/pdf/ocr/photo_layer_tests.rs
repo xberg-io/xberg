@@ -539,12 +539,26 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
     };
     let mut results = Vec::new();
     for (route, config) in [("single backend", &single_backend), ("pipeline", &pipeline)] {
-        let long = extract_mixed_ocr_native(LONG_LAYER, &boundary(LONG_LAYER), &[1], &pdf, config, None)
-            .await
-            .unwrap();
-        let short = extract_mixed_ocr_native(TITLE, &boundary(TITLE), &[1], &pdf, config, None)
-            .await
-            .unwrap();
+        let long = extract_mixed_ocr_native(
+            LONG_LAYER,
+            &boundary(LONG_LAYER),
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            config,
+            None,
+        )
+        .await
+        .unwrap();
+        let short = extract_mixed_ocr_native(
+            TITLE,
+            &boundary(TITLE),
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            config,
+            None,
+        )
+        .await
+        .unwrap();
         results.push((route, long.0, long.1, short.0));
     }
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();

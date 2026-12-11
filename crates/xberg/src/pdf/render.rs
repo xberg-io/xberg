@@ -828,8 +828,12 @@ pub(crate) fn get_page_rotations(doc: &xberg_native_pdf::PdfDocument, page_count
 /// Returns all-zero rotations if the document cannot be opened: this is a rendering hint,
 /// and a document that will not open fails for better reasons elsewhere.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
-pub(crate) fn get_page_rotations_from_bytes(content: &[u8], page_count: usize, limit: Option<usize>) -> Vec<u32> {
-    match crate::pdf::native::open_page_prefix(content.to_vec(), limit) {
+pub(crate) fn get_page_rotations_from_bytes(
+    content: &bytes::Bytes,
+    page_count: usize,
+    limit: Option<usize>,
+) -> Vec<u32> {
+    match crate::pdf::native::open_page_prefix(content.clone(), limit) {
         Ok(doc) => get_page_rotations(&doc, page_count),
         Err(error) => {
             tracing::warn!(%error, "failed to open PDF to read page rotations; assuming none");

@@ -858,6 +858,10 @@ pub struct PdfDocument {
     /// One entry pairs both font sets with their combined identity hash.
     /// Bounded at 256 entries.
     font_name_set_cache: Mutex<BoundedEntryCache<u64, Arc<fonts::NamedFontSet>>>,
+    /// Compiled source-profile to sRGB transforms for `/ICCBased` streams reached through
+    /// single-colour projections, keyed by stream reference and declared `/N`. A failed build is
+    /// cached as `None` so a bad profile is not inflated again per colour. Bounded at 64 entries. ~keep
+    icc_projection_cache: Mutex<BoundedEntryCache<(ObjectRef, i64), Option<Arc<crate::color::Transform>>>>,
     /// Donated companions to `font_set_cache` and `font_fingerprint_cache`,
     /// keyed identically. Holds the SAME dictionary's font set after TrueType cmap donation
     /// has run only among fonts that dictionary itself resolves — never against fonts a
@@ -1549,6 +1553,24 @@ impl PdfDocument {
     /// Unicode private-use area and never appears in real producer text reaching
     /// the pure-RTL merge path.
     const RTL_WORD_BOUNDARY: char = '\u{F8FF}';
+
+    /// The compiled source-to-sRGB transform for an `/ICCBased` stream, built by `build` on the
+    /// first request for `(reference, n)` and shared afterwards. The lock is not held while
+    /// `build` runs, so two threads may both build once; the later insert replaces the earlier.
+    pub(crate) fn icc_projection_transform(
+        &self,
+        reference: ObjectRef,
+        n: i64,
+        build: impl FnOnce() -> Option<crate::color::Transform>,
+    ) -> Option<Arc<crate::color::Transform>> {
+        let key = (reference, n);
+        if let Some(hit) = self.icc_projection_cache.lock_or_recover().get(&key).cloned() {
+            return hit;
+        }
+        let built = build().map(Arc::new);
+        self.icc_projection_cache.lock_or_recover().insert(key, built.clone());
+        built
+    }
 
     /// Return all extraction warnings accumulated since this document was opened.
     ///

@@ -96,6 +96,9 @@ _PLUGIN_REGISTRY_INT32 = tuple(
         "validator",
     )
 )
+# alef#1090: alef declares 32-bit returns JAVA_LONG, which alef documents as the intended
+# widen-then-narrow contract (#1597). ~keep
+_ALEF_1090_INT32 = "alef#1090 -- 32-bit return declared JAVA_LONG, narrowed at the call site"
 KNOWN_BROKEN = {
     "C#": {},
     "java": {
@@ -111,6 +114,19 @@ KNOWN_BROKEN = {
         # exactly as the entries above do. ~keep
         "xberg_append_polygon_annotation": _INT32_AS_LONG,
         **dict.fromkeys(_PLUGIN_REGISTRY_INT32, _INT32_AS_LONG),
+        **dict.fromkeys(
+            (
+                "xberg_email_attachment_is_image",
+                "xberg_extracted_image_bits_per_component",
+                "xberg_extracted_image_cluster_id",
+                "xberg_extracted_image_height",
+                "xberg_extracted_image_image_index",
+                "xberg_extracted_image_is_mask",
+                "xberg_extracted_image_page_number",
+                "xberg_extracted_image_width",
+            ),
+            _ALEF_1090_INT32,
+        ),
     },
 }
 

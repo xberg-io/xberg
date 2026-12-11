@@ -22,6 +22,7 @@ use crate::Result;
 use crate::candle_ocr::config::{
     GlmOcrBackendOptions, GlmOcrLayoutMode, GlmOcrTaskKind, parse_backend_options, validate_optional_non_empty,
 };
+use crate::candle_ocr::{engine_error, inherit_ocr_context, ocr_stop_requested};
 use crate::core::config::OcrConfig;
 use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
@@ -533,19 +534,15 @@ impl OcrBackend for GlmOcrBackend {
                 let task = opts.task;
                 let device = opts.device;
                 let image_bytes = Arc::clone(&image_bytes);
-                let content = tokio::task::spawn_blocking(move || {
+                let content = tokio::task::spawn_blocking(inherit_ocr_context(move || {
                     let img = decode_glm_rgb(&image_bytes, &limits, "GLM-OCR")?;
                     let revision = GlmOcrEngine::revision().to_string();
                     let engine = get_or_init_engine(device, dtype, cache_dir, revision)?;
-                    let output =
-                        engine
-                            .process_rgb_image_with_task(&img, task)
-                            .map_err(|e| crate::XbergError::Ocr {
-                                message: format!("GLM-OCR inference failed: {e}"),
-                                source: Some(Box::new(e)),
-                            })?;
+                    let output = engine
+                        .process_rgb_image_with_task(&img, task, &ocr_stop_requested)
+                        .map_err(|e| engine_error("GLM-OCR inference failed", e))?;
                     Ok::<String, crate::XbergError>(output.content)
-                })
+                }))
                 .await
                 .map_err(|e| crate::XbergError::Ocr {
                     message: format!("GLM-OCR task execution failed: {e}"),
@@ -767,7 +764,7 @@ fn infer_paired_region(
         bbox = ?bbox,
         "GLM-OCR paired: processing region"
     );
-    match engine.process_rgb_image_with_task(crop, task) {
+    match engine.process_rgb_image_with_task(crop, task, &ocr_stop_requested) {
         Ok(output) => Ok(Some(output.content)),
         Err(CandleOcrError::UnsupportedConfig(ref msg)) => {
             tracing::warn!(
@@ -778,33 +775,8 @@ fn infer_paired_region(
             );
             Ok(None)
         }
-        Err(e) => Err(crate::XbergError::Ocr {
-            message: format!("GLM-OCR paired: region inference failed: {e}"),
-            source: Some(Box::new(e)),
-        }),
+        Err(e) => Err(engine_error("GLM-OCR paired: region inference failed", e)),
     }
-}
-
-/// Carries the request's OCR cancellation context onto the blocking thread, so the region loop
-/// can observe a cancelled or timed-out extraction. Without the `ocr` feature nothing sets one.
-#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
-fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    crate::core::extractor::cacheability::blocking(operation)
-}
-
-#[cfg(all(feature = "layout-detection", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
-fn inherit_ocr_context<T>(operation: impl FnOnce() -> T) -> impl FnOnce() -> T {
-    operation
-}
-
-#[cfg(all(feature = "layout-detection", feature = "ocr", not(target_arch = "wasm32")))]
-fn ocr_stop_requested() -> bool {
-    crate::core::extractor::cacheability::ocr_stop_requested()
-}
-
-#[cfg(all(feature = "layout-detection", not(all(feature = "ocr", not(target_arch = "wasm32")))))]
-fn ocr_stop_requested() -> bool {
-    false
 }
 
 /// Runs every detected region through `infer`, one autoregressive generation each.
@@ -856,13 +828,9 @@ async fn process_paired(
         let engine = get_or_init_engine(device, dtype, cache_dir, revision)?;
         if sorted.is_empty() {
             tracing::debug!("GLM-OCR paired: no layout regions detected, falling back to whole-page inference");
-            let output =
-                engine
-                    .process_rgb_image_with_task(&img, GlmOcrTask::Ocr)
-                    .map_err(|e| crate::XbergError::Ocr {
-                        message: format!("GLM-OCR paired (fallback): whole-page inference failed: {e}"),
-                        source: Some(Box::new(e)),
-                    })?;
+            let output = engine
+                .process_rgb_image_with_task(&img, GlmOcrTask::Ocr, &ocr_stop_requested)
+                .map_err(|e| engine_error("GLM-OCR paired (fallback): whole-page inference failed", e))?;
             return Ok((output.content, Vec::new(), Vec::new()));
         }
         run_paired_regions(

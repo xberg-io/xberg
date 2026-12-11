@@ -226,7 +226,8 @@ fn should_convert_pipeline_table_bboxes_when_no_structured_document_is_returned(
 fn should_convert_ocr_bboxes_within_page_bounds_on_rotated_pages() {
     for rotation in [90, 270] {
         let bytes = rotated_landscape_pdf(rotation);
-        let rendered = render_selected_pages_for_ocr(&bytes, &[0]).expect("rotated page must render for OCR");
+        let rendered = render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&bytes), &[0])
+            .expect("rotated page must render for OCR");
         let (_, image) = rendered.first().expect("page 0 must be rendered");
         let (raster_width_px, raster_height_px) = (image.width(), image.height());
 
@@ -400,12 +401,17 @@ fn should_apply_block_psm_only_for_an_unmapped_text_page_without_an_explicit_psm
 #[test]
 fn single_block_for_ocr_page_skips_a_listed_page_that_carries_a_scan() {
     let listed = std::collections::HashSet::from([1]);
-    let decide = |pdf: Option<&[u8]>, page_number: usize| {
+    let decide = |pdf: Option<&bytes::Bytes>, page_number: usize| {
         let mut fallback_pdf_state = None;
         single_block_for_ocr_page(Some(&listed), page_number, None, &mut fallback_pdf_state, pdf, None, 0)
     };
-    let inset_scan = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 0.64, 0);
-    let no_raster = crate::pdf::render::build_minimal_pdf_with_mediabox(100.0, 100.0);
+    let inset_scan = bytes::Bytes::from(crate::pdf::render::build_full_page_raster_pdf(
+        (100.0, 100.0),
+        (400, 400),
+        0.64,
+        0,
+    ));
+    let no_raster = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(100.0, 100.0));
 
     assert!(
         !decide(Some(&inset_scan), 1),
@@ -558,7 +564,8 @@ fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
     let vector_bytes = crate::pdf::render::build_minimal_pdf_with_mediabox(100.0, 100.0);
 
     for (bytes, expected, label) in [(&scan_bytes, true, "scan page"), (&vector_bytes, false, "vector page")] {
-        let (render_state_doc, page_count, rotations) = open_pdf_for_full_ocr(bytes).expect("fixture must open");
+        let (render_state_doc, page_count, rotations) =
+            open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(bytes)).expect("fixture must open");
         let with_render_state = Some((render_state_doc, page_count, rotations));
         let via_render_state = whole_page_raster_for_ocr_page(with_render_state.as_ref(), &mut None, None, None, 0);
         assert_eq!(
@@ -567,7 +574,13 @@ fn whole_page_raster_for_ocr_page_agrees_with_and_without_a_render_state() {
         );
 
         let mut fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>> = None;
-        let via_fallback = whole_page_raster_for_ocr_page(None, &mut fallback_pdf_state, Some(bytes), None, 0);
+        let via_fallback = whole_page_raster_for_ocr_page(
+            None,
+            &mut fallback_pdf_state,
+            Some(&bytes::Bytes::copy_from_slice(bytes)),
+            None,
+            0,
+        );
         assert_eq!(
             via_fallback, via_render_state,
             "{label}: the layout-detection route's answer must match the non-layout route's"
@@ -726,7 +739,7 @@ async fn should_derive_source_dpi_for_pre_rendered_layout_page_images() {
     };
 
     let result = extract_with_ocr(
-        Some(&content),
+        Some(&bytes::Bytes::copy_from_slice(&content)),
         Some(&images),
         #[cfg(feature = "layout-detection")]
         None,
@@ -864,7 +877,7 @@ async fn should_send_an_upright_raster_to_a_requires_upright_backend_on_a_rotate
     };
 
     let result = extract_with_ocr(
-        Some(&content),
+        Some(&bytes::Bytes::copy_from_slice(&content)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -954,7 +967,8 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
     // same private helpers `extract_with_ocr` itself calls, so the comparison below is
     // byte-for-byte against production behaviour rather than a re-derived approximation.
     let (expected_doc, _page_count, expected_rotations) =
-        open_pdf_for_full_ocr(&content).expect("fixture PDF must open for OCR rendering");
+        open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&content))
+            .expect("fixture PDF must open for OCR rendering");
     let expected_encoded = render_full_pdf_ocr_batch(
         &expected_doc,
         &expected_rotations,
@@ -974,7 +988,7 @@ async fn should_leave_a_self_correcting_backends_raster_byte_for_byte_unchanged(
     };
 
     let result = extract_with_ocr(
-        Some(&content),
+        Some(&bytes::Bytes::copy_from_slice(&content)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1130,9 +1144,16 @@ async fn mixed_ocr_pipeline_route_threads_page_rotation_to_a_requires_upright_ba
         },
     ];
 
-    let result = extract_mixed_ocr_native(&native_text, &boundaries, &[2], &pdf, &config, None)
-        .await
-        .expect("extract_mixed_ocr_native must succeed");
+    let result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect("extract_mixed_ocr_native must succeed");
 
     crate::plugins::unregister_ocr_backend("pipeline-requires-upright-capturing-mock").unwrap();
 
@@ -1239,12 +1260,13 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
         ..Default::default()
     };
     let pdf = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 1.0, 0);
-    let rendered = render_selected_pages_for_ocr(&pdf, &[0]).expect("scan page renders");
+    let rendered =
+        render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&pdf), &[0]).expect("scan page renders");
     let images = rendered.into_iter().map(|(_, image)| image).collect::<Vec<_>>();
 
     crate::plugins::registry::with_test_ocr_backend(backend.clone(), async {
         run_ocr_pipeline(
-            Some(&pdf),
+            Some(&bytes::Bytes::copy_from_slice(&pdf)),
             Some(&images),
             #[cfg(feature = "layout-detection")]
             None,
@@ -1262,9 +1284,16 @@ async fn selected_page_pipeline_keeps_whole_document_scan_hints() {
             byte_end: native_text.len(),
             page_number: 1,
         }];
-        extract_mixed_ocr_native(native_text, &boundaries, &[1], &pdf, &config, None)
-            .await
-            .expect("selected-page pipeline succeeds");
+        extract_mixed_ocr_native(
+            native_text,
+            &boundaries,
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config,
+            None,
+        )
+        .await
+        .expect("selected-page pipeline succeeds");
     })
     .await;
 

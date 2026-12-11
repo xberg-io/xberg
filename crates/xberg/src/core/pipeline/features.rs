@@ -42,12 +42,17 @@ pub(crate) fn recompute_boundaries_from_pages(content: &str, pages: &[crate::typ
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
 #[cfg(feature = "chunking")]
-fn normalize_page_content(raw: &str) -> String {
-    raw.split("\n\n")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+fn normalize_page_content(raw: &str) -> Cow<'_, str> {
+    if raw.split("\n\n").all(|s| !s.is_empty() && s.trim().len() == s.len()) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(
+        raw.split("\n\n")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    )
 }
 
 /// First pass: locate each page's content within `content`, advancing a monotonic
@@ -1012,6 +1017,40 @@ mod tests {
             native_content: None,
             geometry: None,
             viewports: None,
+        }
+    }
+
+    #[test]
+    fn normalize_page_content_borrows_when_already_normal_and_matches_reference() {
+        let reference = |raw: &str| -> String {
+            raw.split("\n\n")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        let cases = [
+            "",
+            "one",
+            "a\n\nb",
+            "a\n\n\nb",
+            " a\n\nb ",
+            "a \n\nb",
+            "a\n\n\n\nb",
+            "\n\na",
+            "a\n\n",
+            "a\nb\n\nc d",
+            "caf\u{e9}\u{a0}\n\nx",
+        ];
+        for raw in cases {
+            let got = normalize_page_content(raw);
+            assert_eq!(got, reference(raw), "input {raw:?}");
+            if !raw.is_empty() && reference(raw) == raw {
+                assert!(
+                    matches!(got, Cow::Borrowed(_)),
+                    "already-normal {raw:?} must not allocate"
+                );
+            }
         }
     }
 

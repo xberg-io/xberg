@@ -86,6 +86,8 @@ mod imp {
         pub next_text_pos_start: u32,
         pub max_new_tokens: usize,
         pub eos_token_ids: &'a [u32],
+        /// Asked before each generated token; `true` fails with `CandleOcrError::Cancelled`.
+        pub should_stop: &'a (dyn Fn() -> bool + Sync),
     }
 
     /// Compute the next token from `logits`, applying the repetition penalty (if configured)
@@ -146,6 +148,7 @@ mod imp {
             next_text_pos_start,
             max_new_tokens,
             eos_token_ids,
+            should_stop,
         } = limits;
         decoder.clear_kv_cache();
         let mut output_ids = Vec::new();
@@ -159,6 +162,7 @@ mod imp {
         let dev = input_embeds.device().clone();
 
         while output_ids.len() < max_new_tokens {
+            crate::error::check_stop(should_stop)?;
             let token_id = sample_next_token(&logits, &output_ids, config, eos_token_ids)?;
 
             output_ids.push(token_id);
@@ -214,6 +218,7 @@ mod imp {
         config: &MtpConfig,
         max_new_tokens: usize,
         eos_token_ids: &[u32],
+        should_stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Vec<u32>> {
         decoder.clear_kv_cache();
         let mut output_ids = Vec::new();
@@ -226,6 +231,7 @@ mod imp {
         let mut seqlen_offset = prefix_len;
 
         while output_ids.len() < max_new_tokens {
+            crate::error::check_stop(should_stop)?;
             let last_logits = logits
                 .squeeze(0)
                 .map_err(|e| CandleOcrError::InferenceFailed(format!("Squeeze batch: {}", e)))?;
