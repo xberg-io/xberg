@@ -155,9 +155,13 @@ For a fixed list of documents, prefer `extract_batch`. It divides the budget bet
 
 ## Forking after use
 
-`fork(2)` leaves only the forking thread in the child. The Rayon pool and every ONNX Runtime session that the parent created have no worker threads there, so work sent to them waits forever. The shared Tokio runtime is rebuilt in the child, but those pools cannot be.
+`fork(2)` leaves only the forking thread in the child, so every thread pool the parent started has no worker threads there. A child forked from a process that already used xberg, as with `gunicorn --preload` or `multiprocessing` with the fork start method, still extracts:
 
-A child forked from a process that already extracted a document, as with `gunicorn --preload` or `multiprocessing` with the fork start method, therefore gets an error from the first extraction instead of a hang. Initialise xberg after the fork (load it in the worker, not in the preloading parent), or start workers with the spawn method.
+- The shared Tokio runtime is rebuilt in the child on first use.
+- The global Rayon pool cannot be rebuilt. xberg's own parallel stages (PDF pages, OCR and render batches, PDF image and OCR JPEG decoding, embedding normalisation) run on a Rayon pool that the child starts on first use, sized by the same thread budget.
+- ONNX Runtime sessions that the parent loaded keep working in the child, on the calling thread only. Sessions loaded in the child get their own threads.
+
+Some things can still wait forever in such a child: Rayon work that a dependency starts outside those stages (Candle models, for example), Rayon work the parent did through another library before xberg first ran, and dropping a model engine that the parent loaded, through `clear_engine_caches`, `evict_model`, `set_engine_cache_limit` or a change of the ONNX Runtime session options. For those, load xberg's models after the fork, or start workers with the spawn method.
 
 ## See Also
 

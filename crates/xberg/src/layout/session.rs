@@ -27,7 +27,6 @@ pub(crate) fn build_session(
     accel: Option<&AccelerationConfig>,
     thread_budget: usize,
 ) -> Result<Session, LayoutError> {
-    crate::core::config::concurrency::record_pool_owner();
     let configure = || session_builder(accel, thread_budget);
     #[cfg(unix)]
     let session = crate::inference::ort_optimized::commit_from_file(

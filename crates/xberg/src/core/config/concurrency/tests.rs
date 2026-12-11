@@ -922,13 +922,48 @@ fn explicit_max_threads_is_not_divided_among_worker_processes() {
     assert_eq!(divide_automatic_budget(Some(&config), 6, 3), 6);
 }
 
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(
+        feature = "pdf",
+        feature = "quality",
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "ocr"
+    )
+))]
 #[test]
-fn pool_owner_error_names_both_processes_and_passes_the_owner_and_an_empty_slot() {
-    assert!(pool_owner_error(0, 20).is_ok());
-    assert!(pool_owner_error(10, 10).is_ok());
-    let message = pool_owner_error(10, 20)
-        .expect_err("a pool owned by another process is unusable")
-        .to_string();
-    assert!(message.contains("process 10"), "{message}");
-    assert!(message.contains("forked process 20"), "{message}");
+fn run_parallel_uses_the_owner_thread_and_gives_each_forked_pid_a_pool_of_its_own() {
+    let owner = AtomicU32::new(0);
+    let slot: ChildPoolSlot = std::sync::RwLock::new(None);
+    let caller_index = rayon::current_thread_index();
+
+    assert_eq!(
+        run_parallel_in(&owner, &slot, 10, rayon::current_thread_index),
+        caller_index
+    );
+    assert_eq!(
+        owner.load(Ordering::Acquire),
+        10,
+        "the first caller owns the global pool"
+    );
+    assert_eq!(
+        run_parallel_in(&owner, &slot, 10, rayon::current_thread_index),
+        caller_index
+    );
+    assert!(slot.read().unwrap().is_none(), "the owner never builds a child pool");
+
+    assert!(
+        run_parallel_in(&owner, &slot, 20, rayon::current_thread_index).is_some(),
+        "a forked pid runs on a worker of its own pool"
+    );
+    let first = slot.read().unwrap().map(|(pid, pool)| (pid, std::ptr::from_ref(pool)));
+    run_parallel_in(&owner, &slot, 20, || ());
+    let reused = slot.read().unwrap().map(|(pid, pool)| (pid, std::ptr::from_ref(pool)));
+    assert_eq!(first, reused, "the same pid reuses its pool");
+
+    run_parallel_in(&owner, &slot, 30, || ());
+    let rebuilt = slot.read().unwrap().map(|(pid, pool)| (pid, std::ptr::from_ref(pool)));
+    assert_eq!(rebuilt.map(|(pid, _)| pid), Some(30));
+    assert_ne!(rebuilt, first, "a grandchild builds its own pool");
 }

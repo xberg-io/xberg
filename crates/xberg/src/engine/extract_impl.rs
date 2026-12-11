@@ -552,7 +552,6 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     // immutable after first initialization, so the pools take the whole batch budget here
     // rather than the smaller share the first worker to start would otherwise install.
     crate::core::config::concurrency::init_thread_pools(config.concurrency.as_ref());
-    crate::core::config::concurrency::ensure_pools_usable()?;
     let base_config = Arc::new(config.clone());
     let mut pending: VecDeque<PendingBatchItem<I>> = VecDeque::with_capacity(input_count);
 

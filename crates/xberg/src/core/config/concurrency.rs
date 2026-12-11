@@ -1,6 +1,8 @@
 //! Concurrency and thread pool configuration.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Once, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -90,11 +92,10 @@ pub struct ConcurrencyConfig {
 }
 
 static POOL_INIT: Once = Once::new();
-/// Pid of the process that first created a thread pool that cannot be rebuilt (the global Rayon
-/// pool or an ONNX Runtime session), or `0` when none exists yet. `fork(2)` leaves only the
-/// forking thread in the child, so those pools have no workers there and any work sent to them
-/// waits forever.
-static POOL_OWNER_PID: AtomicU32 = AtomicU32::new(0);
+/// Pid of the process whose global Rayon pool xberg's parallel work runs on, or `0` before any
+/// has. See [`run_parallel`].
+#[cfg(not(target_arch = "wasm32"))]
+static RAYON_POOL_OWNER_PID: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_THREAD_BUDGET: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_RECOGNITION_CONCURRENCY: AtomicUsize = AtomicUsize::new(0);
 
@@ -801,31 +802,130 @@ impl ActiveLimits<'_> {
     }
 }
 
-/// Record the current process as owner of the pools that a forked child cannot reuse.
-///
-/// The first caller wins; later calls and calls from other processes leave the owner unchanged.
-pub(crate) fn record_pool_owner() {
-    let _ = POOL_OWNER_PID.compare_exchange(0, std::process::id(), Ordering::AcqRel, Ordering::Acquire);
-}
+/// Xberg's Rayon work in a forked child; see [`run_parallel`].
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(
+        feature = "pdf",
+        feature = "quality",
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "ocr"
+    )
+))]
+mod fork_safe {
+    use super::*;
 
-/// Fail when the Rayon pool or an ONNX Runtime session was created by another process.
-///
-/// A forked child inherits those pools without their worker threads, so a parallel iterator or an
-/// inference call would hang. The pools cannot be rebuilt in place, so the child gets an error
-/// instead of a hang.
-pub(crate) fn ensure_pools_usable() -> crate::Result<()> {
-    pool_owner_error(POOL_OWNER_PID.load(Ordering::Acquire), std::process::id())
-}
+    /// A forked child's own Rayon pool and the pid that built it.
+    ///
+    /// Leaked rather than dropped, like the Tokio runtime: a grandchild inherits it without workers,
+    /// and dropping it there would wait on threads that do not exist.
+    pub(super) type ChildPoolSlot = std::sync::RwLock<Option<(u32, &'static rayon::ThreadPool)>>;
 
-fn pool_owner_error(owner: u32, current: u32) -> crate::Result<()> {
-    if owner == 0 || owner == current {
-        return Ok(());
+    static FORKED_CHILD_POOL: ChildPoolSlot = std::sync::RwLock::new(None);
+
+    /// Run `op`, and every Rayon parallel iterator it starts, on a pool that has worker threads.
+    ///
+    /// In the process that owns the global Rayon pool `op` runs on the calling thread, so its parallel
+    /// iterators use the global pool. `fork(2)` leaves only the forking thread in a child: the
+    /// inherited global pool has no workers there, a parallel iterator sent to it waits forever, and
+    /// Rayon cannot rebuild it. A forked child therefore runs `op` inside a pool of its own, built on
+    /// first use with the installed thread budget. Rayon code that a dependency runs outside `op` still
+    /// uses the global pool.
+    ///
+    /// # Panics
+    ///
+    /// Panics in a forked child when the operating system refuses the child pool's threads.
+    pub(crate) fn run_parallel<R: Send>(op: impl FnOnce() -> R + Send) -> R {
+        run_parallel_in(&RAYON_POOL_OWNER_PID, &FORKED_CHILD_POOL, std::process::id(), op)
     }
-    Err(crate::XbergError::Other(format!(
-        "xberg's thread pools (Rayon, ONNX Runtime) were created in process {owner} and cannot run in \
-         forked process {current}, which has none of their worker threads; initialise xberg after the \
-         fork, or start workers with the spawn method instead of fork"
-    )))
+
+    /// Core of [`run_parallel`], parameterized on the owner cell, the child-pool slot and the pid so a
+    /// test can stand in for a forked child.
+    pub(super) fn run_parallel_in<R: Send>(
+        owner: &AtomicU32,
+        slot: &ChildPoolSlot,
+        pid: u32,
+        op: impl FnOnce() -> R + Send,
+    ) -> R {
+        match owner.compare_exchange(0, pid, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => op(),
+            Err(current) if current == pid => op(),
+            Err(_) => child_pool(slot, pid).install(op),
+        }
+    }
+
+    /// The pool in `slot` when process `pid` built it, otherwise a new one that replaces it.
+    fn child_pool(slot: &ChildPoolSlot, pid: u32) -> &'static rayon::ThreadPool {
+        if let Some((owner, pool)) = *slot.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+            && owner == pid
+        {
+            return pool;
+        }
+        let mut guard = slot.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((owner, pool)) = *guard
+            && owner == pid
+        {
+            return pool;
+        }
+        let threads = installed_budget_or_resolved(ACTIVE_THREAD_BUDGET.load(Ordering::Relaxed), None);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap_or_else(|error| panic!("cannot start {threads} Rayon threads in forked process {pid}: {error}"));
+        let pool: &'static rayon::ThreadPool = Box::leak(Box::new(pool));
+        *guard = Some((pid, pool));
+        pool
+    }
+
+    /// [`rayon::iter::ParallelIterator::collect`] through [`run_parallel`], so a forked child collects on
+    /// a pool with worker threads instead of waiting on the inherited global one.
+    #[cfg(any(feature = "pdf", feature = "quality", all(test, feature = "ocr")))]
+    pub(crate) trait ForkSafeCollect: rayon::iter::ParallelIterator {
+        fn fork_safe_collect<C>(self) -> C
+        where
+            C: rayon::iter::FromParallelIterator<Self::Item> + Send,
+        {
+            run_parallel(|| self.collect())
+        }
+    }
+
+    #[cfg(any(feature = "pdf", feature = "quality", all(test, feature = "ocr")))]
+    impl<I: rayon::iter::ParallelIterator> ForkSafeCollect for I {}
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "pdf", feature = "quality", all(test, feature = "ocr"))
+))]
+pub(crate) use fork_safe::ForkSafeCollect;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(
+        feature = "pdf",
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "ocr"
+    )
+))]
+pub(crate) use fork_safe::run_parallel;
+#[cfg(test)]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(
+        feature = "pdf",
+        feature = "quality",
+        feature = "embeddings",
+        feature = "static-embeddings",
+        feature = "ocr"
+    )
+))]
+use fork_safe::{ChildPoolSlot, run_parallel_in};
+
+/// wasm32 has no Rayon worker threads and no `fork`, so `op` runs on the calling thread.
+#[cfg(all(target_arch = "wasm32", any(feature = "ocr", feature = "pdf")))]
+pub(crate) fn run_parallel<R>(op: impl FnOnce() -> R) -> R {
+    op()
 }
 
 /// Build the process-wide Rayon global pool with `budget` threads.
@@ -838,7 +938,7 @@ fn pool_owner_error(owner: u32, current: u32) -> crate::Result<()> {
 /// got there first.
 #[cfg(not(target_arch = "wasm32"))]
 fn build_global_rayon_pool(budget: usize) {
-    record_pool_owner();
+    let _ = RAYON_POOL_OWNER_PID.compare_exchange(0, std::process::id(), Ordering::AcqRel, Ordering::Acquire);
     if let Err(_err) = rayon::ThreadPoolBuilder::new().num_threads(budget).build_global() {
         tracing::debug!(
             budget,
@@ -927,7 +1027,17 @@ pub(crate) fn active_thread_budget_for(config: Option<&ConcurrencyConfig>) -> us
 #[cfg(any(
     all(sceptre_ocr, not(target_arch = "wasm32")),
     paddle_ocr,
-    all(feature = "tokio-runtime", not(target_arch = "wasm32"))
+    all(feature = "tokio-runtime", not(target_arch = "wasm32")),
+    all(
+        not(target_arch = "wasm32"),
+        any(
+            feature = "pdf",
+            feature = "quality",
+            feature = "embeddings",
+            feature = "static-embeddings",
+            feature = "ocr"
+        )
+    )
 ))]
 fn installed_budget_or_resolved(installed: usize, config: Option<&ConcurrencyConfig>) -> usize {
     match installed {
