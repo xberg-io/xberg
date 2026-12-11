@@ -9,6 +9,7 @@
 mod damage;
 mod text_signals;
 
+use crate::core::config::concurrency::ForkSafeCollect as _;
 use rayon::prelude::*;
 use xberg_native_pdf::PdfDocument;
 
@@ -176,7 +177,7 @@ pub(crate) fn decide_pages(doc: &PdfDocument, page_count: usize, graphics_pages:
             Some(signals) => decide_page(&signals, graphics_pages),
             None => PageGateDecision::run(GateReason::SignalsUnavailable),
         })
-        .collect()
+        .fork_safe_collect()
 }
 
 #[cfg(test)]

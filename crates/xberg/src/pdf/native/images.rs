@@ -72,7 +72,7 @@ fn capped_outcomes_from_page_handles(
     })?;
     let mut outcomes = Vec::new();
     for handle in handles.into_iter().take(limit) {
-        match handle.decode() {
+        match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
             Ok(img) => {
                 let alt_text = page_alt_texts
                     .and_then(|alts| alts.get(outcomes.len()))
@@ -423,7 +423,7 @@ pub(crate) fn page_ocr_fallback_image_bytes(
         {
             continue;
         }
-        match handle.decode() {
+        match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
             Ok(img) => match encode_decoded_image(img) {
                 Ok(EncodedImage::Jpeg(bytes)) => out.push(PageFallbackImage {
                     bytes,
@@ -758,6 +758,7 @@ fn extract_all_page_images(
     // `pdf/structure/pipeline.rs`. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::core::config::concurrency::ForkSafeCollect as _;
         use rayon::prelude::*;
         let context = crate::core::worker_context::WorkerContext::capture();
         (0..page_count)
@@ -774,7 +775,7 @@ fn extract_all_page_images(
                     )
                 })
             })
-            .collect()
+            .fork_safe_collect()
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -898,7 +899,7 @@ fn outcomes_from_uncapped_page(
             outcomes.push(skipped_image_outcome(handle, page_number, alt_text));
             continue;
         }
-        match handle.decode() {
+        match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
             Ok(native_img) => outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text)),
             Err(error) => {
                 tracing::debug!(page = page_idx, "image decompression failed: {error}");
