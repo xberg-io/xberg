@@ -20,9 +20,30 @@ struct Case {
     digest: &'static str,
 }
 
+/// `value` with every object's keys in sorted order, so maps that hash per process digest the same.
+fn sorted_keys(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<_> = map.into_iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key, sorted_keys(value)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted_keys).collect()),
+        other => other,
+    }
+}
+
 fn digest(document: &InternalDocument) -> String {
-    let json = serde_json::to_vec(document).expect("an extracted document serializes");
-    blake3::hash(&json).to_hex().to_string()
+    let value = sorted_keys(serde_json::to_value(document).expect("an extracted document serializes"));
+    blake3::hash(&serde_json::to_vec(&value).expect("a JSON value serializes"))
+        .to_hex()
+        .to_string()
 }
 
 fn extractor_for(mime: &str) -> Box<dyn InternalDocumentExtractor> {
@@ -54,7 +75,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "cf5042253d6aef1eef24acc2969aa22c0b6b36171b03b70b409486e4cd9651c2",
+        digest: "408419fc35ff1f1953e34293f81ac393aa349d7902e5935ce29d6476be4e7870",
     },
     Case {
         fixture: "odt/simple.odt",
@@ -64,7 +85,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "cf5042253d6aef1eef24acc2969aa22c0b6b36171b03b70b409486e4cd9651c2",
+        digest: "408419fc35ff1f1953e34293f81ac393aa349d7902e5935ce29d6476be4e7870",
     },
     Case {
         fixture: "odt/table.odt",
@@ -74,7 +95,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         children: 0,
-        digest: "8ffabb95627e056dc741204c90b631fcaf55fef27cffa73df2ed4af2f8bdcaf2",
+        digest: "7aa5edb3f3ef69684023ece7eaf89940e9e9631b71e740d5ce0bfb8122d6b468",
     },
     Case {
         fixture: "odt/table.odt",
@@ -84,7 +105,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 1,
         children: 0,
-        digest: "8ffabb95627e056dc741204c90b631fcaf55fef27cffa73df2ed4af2f8bdcaf2",
+        digest: "7aa5edb3f3ef69684023ece7eaf89940e9e9631b71e740d5ce0bfb8122d6b468",
     },
     Case {
         fixture: "odt/imageWithCaption.odt",
@@ -94,7 +115,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 0,
         children: 0,
-        digest: "6eb338f873e4b7a2e63c209d4fb841fd2433915e79c623a1c9c457924baa3952",
+        digest: "0f8cd55daaf289decf3293eca266d059b4755229231949cd05e8397d948ae60d",
     },
     Case {
         fixture: "odt/imageWithCaption.odt",
@@ -104,7 +125,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 0,
         children: 0,
-        digest: "6eb338f873e4b7a2e63c209d4fb841fd2433915e79c623a1c9c457924baa3952",
+        digest: "0f8cd55daaf289decf3293eca266d059b4755229231949cd05e8397d948ae60d",
     },
     Case {
         fixture: "odt/footnote.odt",
@@ -114,7 +135,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "7be1f8f829b84ead54df605a3e9ee597ede07519a44001714de64573823651c3",
+        digest: "413f86481ebe4b49b36760ff4247d77f19b400a60c778ec8dc8cf4f0ecb4d89f",
     },
     Case {
         fixture: "odt/footnote.odt",
@@ -124,7 +145,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "7be1f8f829b84ead54df605a3e9ee597ede07519a44001714de64573823651c3",
+        digest: "413f86481ebe4b49b36760ff4247d77f19b400a60c778ec8dc8cf4f0ecb4d89f",
     },
     Case {
         fixture: "odp/simple_text.odp",
@@ -134,7 +155,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "f16d724ed23403792bf633b0299c8ed1c27a480d1d384215ef34c7161a3fec75",
+        digest: "417d8fc25cc29ff18cc5dbb5da053a24077a5c7e7b2752f73c1a64d0642698dd",
     },
     Case {
         fixture: "odp/simple_text.odp",
@@ -144,7 +165,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "f16d724ed23403792bf633b0299c8ed1c27a480d1d384215ef34c7161a3fec75",
+        digest: "417d8fc25cc29ff18cc5dbb5da053a24077a5c7e7b2752f73c1a64d0642698dd",
     },
     Case {
         fixture: "odp/with_table.odp",
@@ -154,7 +175,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         children: 0,
-        digest: "12ca17adbe4b6d786ca0a4e1108ccb03ef2c9ecb2ba071759373d99d1cb3273e",
+        digest: "38ab28f08fa4b1e3fb36ba07f2e239c9b7ef1289b0bcc9385df458cc05fbe487",
     },
     Case {
         fixture: "odp/with_table.odp",
@@ -164,7 +185,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         children: 0,
-        digest: "12ca17adbe4b6d786ca0a4e1108ccb03ef2c9ecb2ba071759373d99d1cb3273e",
+        digest: "38ab28f08fa4b1e3fb36ba07f2e239c9b7ef1289b0bcc9385df458cc05fbe487",
     },
     Case {
         fixture: "odp/with_images.odp",
@@ -174,7 +195,7 @@ const CASES: &[Case] = &[
         images: 7,
         tables: 0,
         children: 0,
-        digest: "fde2388edb1be9bbed059351bdc269b4da0fc76c1a3c4d4181918c0f69c60d52",
+        digest: "25f31db3f2eaa3b2fb9396eb0eea0b0c602d799f1844586d5ac9b6fbbf691c8e",
     },
     Case {
         fixture: "odp/with_images.odp",
@@ -184,7 +205,7 @@ const CASES: &[Case] = &[
         images: 7,
         tables: 0,
         children: 0,
-        digest: "fde2388edb1be9bbed059351bdc269b4da0fc76c1a3c4d4181918c0f69c60d52",
+        digest: "25f31db3f2eaa3b2fb9396eb0eea0b0c602d799f1844586d5ac9b6fbbf691c8e",
     },
     Case {
         fixture: "doc/vendor_renewal_letter.doc",
@@ -194,7 +215,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "8884d0cb56f49620b41858ae7a7da7d4065ec3d9fe4748eb34310b99dea76a0b",
+        digest: "6cf4a4efb7c10d3fb209e6d442a31669a0f566e222a015e4cc8b26d4dd43b3bc",
     },
     Case {
         fixture: "doc/vendor_renewal_letter.doc",
@@ -204,7 +225,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "8884d0cb56f49620b41858ae7a7da7d4065ec3d9fe4748eb34310b99dea76a0b",
+        digest: "6cf4a4efb7c10d3fb209e6d442a31669a0f566e222a015e4cc8b26d4dd43b3bc",
     },
     Case {
         fixture: "doc/unit_test_lists.doc",
@@ -214,7 +235,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "626b89330e4c737b0234902cdad570992109fda1be6601f3ba73f72f4adf3d61",
+        digest: "dd1d688b1af7690efd0f8bb59f926d88e378c26b345826ee92f68e2b0c152281",
     },
     Case {
         fixture: "doc/unit_test_lists.doc",
@@ -224,7 +245,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "626b89330e4c737b0234902cdad570992109fda1be6601f3ba73f72f4adf3d61",
+        digest: "dd1d688b1af7690efd0f8bb59f926d88e378c26b345826ee92f68e2b0c152281",
     },
     Case {
         fixture: "ppt/simple.ppt",
@@ -234,7 +255,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "db17b8a3aca34577b7b614731ede79e23fa442c3273bc82ca46ac47021e2ca09",
+        digest: "e04f265535ab43199ce6239db91c3c6100658c64ba11c66d0160418c93614527",
     },
     Case {
         fixture: "ppt/simple.ppt",
@@ -244,7 +265,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 0,
         children: 0,
-        digest: "db17b8a3aca34577b7b614731ede79e23fa442c3273bc82ca46ac47021e2ca09",
+        digest: "e04f265535ab43199ce6239db91c3c6100658c64ba11c66d0160418c93614527",
     },
 ];
 
