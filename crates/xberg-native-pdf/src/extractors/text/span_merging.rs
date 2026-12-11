@@ -33,7 +33,7 @@ impl<'doc> TextExtractor<'doc> {
                 }
             })
             .collect();
-        let runs = turned_runs(&spans, &marks);
+        let (spans, marks, runs) = self.without_offpage_run_pieces(spans, marks);
         if runs.is_empty() {
             self.spans = self.fold_line_spans(spans, &marks);
             return;
@@ -50,6 +50,42 @@ impl<'doc> TextExtractor<'doc> {
             merged.extend(self.fold_turned_run(run));
         }
         self.spans = merged;
+    }
+
+    /// The turned runs of `spans` after the pieces that lie off the page are dropped from them.
+    ///
+    /// The fold joins the pieces of a run at the origin of the first one, so the off-page test that
+    /// runs after the fold would give the whole run the verdict of its first piece: a run that starts
+    /// below the page would lose the pieces on it, and a run that ends beyond the far edge would keep
+    /// the piece off it. Each piece is judged before the fold, by the test that judges a span after
+    /// it, so the fold never changes which drawn pieces reach the page. Spans outside every run keep
+    /// the later test alone. ~keep
+    fn without_offpage_run_pieces(
+        &self,
+        spans: Vec<TextSpan>,
+        marks: Vec<FoldMarks>,
+    ) -> (Vec<TextSpan>, Vec<FoldMarks>, Vec<Vec<usize>>) {
+        let runs = turned_runs(&spans, &marks);
+        let Some(bounds) = self.offpage_bounds else {
+            return (spans, marks, runs);
+        };
+        let mut offpage = vec![false; spans.len()];
+        for &index in runs.iter().flatten() {
+            offpage[index] = !spans[index].overlaps(bounds);
+        }
+        if !offpage.contains(&true) {
+            return (spans, marks, runs);
+        }
+        let (spans, marks): (Vec<TextSpan>, Vec<FoldMarks>) = spans
+            .into_iter()
+            .zip(marks)
+            .zip(offpage)
+            .filter_map(|(pair, dropped)| (!dropped).then_some(pair))
+            .unzip();
+        // A run that lost a piece is a run of the pieces left: a chain the first piece began is
+        // found again from the second. ~keep
+        let runs = turned_runs(&spans, &marks);
+        (spans, marks, runs)
     }
 
     /// Folds one turned run in its own frame: each span moves to its distance along the run's
