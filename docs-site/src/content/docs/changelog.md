@@ -117,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **docx:** the per-page content DOCX prebuilds moves the rendered text and the converted tables into the single page instead of copying them; output is unchanged (#3890).
 - **odt,odp,doc,ppt:** an ODP or DOC file read from a path is read and parsed inside one blocking task, and a PPT file is opened inside its blocking task, so a mapped file is no longer copied to the heap before the hop. ODT and ODP open their ZIP archive over the input slice instead of a copy of it. Output is unchanged (#3816).
 - **json:** JSON, JSONL, YAML and TOML extraction moves the flattened fields, parser metadata and the GeoJSON summary into `metadata.additional` instead of copying them; output is unchanged (#3866).
+- **chunking:** chunking a formatted rendering no longer locates the pages in the plain text it never reads; chunks and page numbers are unchanged. (#3880)
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
 - **classification:** a request waiting for admission or for a pooled local classifier session now gives up after five minutes with a timeout error instead of waiting indefinitely (#3858).
 - **pdf:** `XBERG_PDF_FONT_CACHE_ENTRIES` sets the entry cap of the process-wide parsed-font cache (default 1024, `0` disables), applied once when the first PDF is opened; `set_global_font_cache_capacity` was previously not reachable from xberg (#3855).
