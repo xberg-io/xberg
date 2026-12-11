@@ -641,6 +641,24 @@ mod tests {
     }
 
     #[test]
+    fn every_section_of_a_closed_box_table_stays_flagged() {
+        let mut merged = table(vec![
+            spanning("First Factors"),
+            header(&["Product", "One", "Two", "Three"]),
+            body(&["Alpha", "1", "2", "3"]),
+            spanning("Second Factors"),
+            header(&["Product", "One", "Two", "Three"]),
+            body(&["Beta", "4", "5", "6"]),
+        ]);
+        merged.closed_box = true;
+
+        let sections = split_ruled_sections(merged);
+
+        assert_eq!(sections.len(), 2);
+        assert!(sections.iter().all(|section| section.closed_box));
+    }
+
+    #[test]
     fn a_spanning_row_inside_a_body_is_not_a_section() {
         let single = table(vec![
             spanning("Factor Schedule"),
