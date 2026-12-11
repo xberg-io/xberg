@@ -937,6 +937,8 @@ impl<'doc> TextExtractor<'doc> {
             // word-gap lead in the next `TJ` keep the pen width (`ends_at_continuing_tm`). ~keep
             let width = buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width);
             let total_width = width * buffer.user_h_scale;
+            // A word drawn a second time on itself (faux bold) goes before the span is built. ~keep
+            buffer.drop_redrawn_draws();
 
             // Use pre-computed values from buffer creation (avoids
             // matrix multiply + sqrt + HashMap lookup per flush) ~keep
