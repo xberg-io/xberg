@@ -1053,6 +1053,9 @@ xberg cache warm --layout-model pp_doc_layout_v3
 
 # Tesseract: choose the model sets (default: fast) and languages (default: all 126)
 xberg cache warm --tessdata-model fast,best --tessdata-languages eng,deu
+
+# Tesseract only: skip PaddleOCR and every other model family
+xberg cache warm --tessdata-only --tessdata-languages deu,deu_latf
 ```
 
 ### Model Manifest

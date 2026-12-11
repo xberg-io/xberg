@@ -91,6 +91,18 @@ impl InternalDocumentExtractor for CsvExtractor {
         extract_csv_document(content, mime_type, config)
     }
 
+    /// Reads and parses the file inside one blocking task: a large file is memory-mapped, never
+    /// copied for the hop, and an async worker waits on neither the read nor the parse.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_csv_document).await
+    }
+
     fn supported_mime_types(&self) -> &[&str] {
         &["text/csv", "text/tab-separated-values"]
     }

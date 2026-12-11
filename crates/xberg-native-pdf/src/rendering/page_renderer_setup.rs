@@ -22,6 +22,7 @@ impl PageRenderer {
             excluded_layers_snapshot: None,
             icc_transform_cache: IccTransformCache::new(),
             smask_depth: 0,
+            smask_alpha_cache: None,
             cmyk_sidecar: None,
             force_cmyk_sidecar: false,
             k_zero_warning_emitted: false,
@@ -36,6 +37,8 @@ impl PageRenderer {
             paint_operator_calls: 0,
             #[cfg(test)]
             rgba_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            smask_form_renders: 0,
         }
     }
 
