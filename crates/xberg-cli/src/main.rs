@@ -292,6 +292,14 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
+        /// Write results as each window of inputs finishes instead of after the whole batch.
+        ///
+        /// With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}`
+        /// object per line, then a final `{"summary": ...}` line. With `--format text` documents print as
+        /// they finish. Peak memory is bounded by one window of results; TOON is not supported.
+        #[arg(long)]
+        stream: bool,
+
         /// Extraction configuration overrides
         #[command(flatten)]
         overrides: ExtractionOverrides,
@@ -734,6 +742,11 @@ enum CacheCommands {
         #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
         #[arg(long, value_name = "LANGUAGES", value_delimiter = ',')]
         tessdata_languages: Vec<String>,
+
+        /// Download only Tesseract models, skipping PaddleOCR and every other model family
+        #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+        #[arg(long)]
+        tessdata_only: bool,
     },
 }
 
@@ -1037,6 +1050,7 @@ fn main() -> Result<()> {
             format,
             output_dir,
             output,
+            stream,
             overrides,
             file_configs,
         } => {
@@ -1074,7 +1088,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            batch_command(input_uris, file_configs_map, config, format, output_dir, output)?;
+            batch_command(input_uris, file_configs_map, config, format, output_dir, output, stream)?;
         }
 
         Commands::Detect { path, format } => detect_command(path, format)?,
@@ -1206,6 +1220,8 @@ fn main() -> Result<()> {
                 tessdata_model,
                 #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
                 tessdata_languages,
+                #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+                tessdata_only,
             } => {
                 let options = WarmOptions {
                     #[cfg(feature = "embeddings")]
@@ -1247,6 +1263,8 @@ fn main() -> Result<()> {
                     tessdata_models: tessdata_model.into_iter().map(Into::into).collect(),
                     #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
                     tessdata_languages,
+                    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+                    tessdata_only,
                 };
                 warm_command(cache_dir.clone(), format, options)?;
             }
@@ -1812,6 +1830,22 @@ mod tree_sitter_cli_tests {
             ]
         );
         assert_eq!(tessdata_languages, ["eng", "deu"]);
+    }
+
+    #[cfg(feature = "paddle-ocr")]
+    #[test]
+    fn should_parse_cache_warm_tessdata_only_flag() {
+        let parse = |extra: &[&str]| {
+            let args = ["xberg", "cache", "warm"].into_iter().chain(extra.iter().copied());
+            match Cli::try_parse_from(args).expect("clap should parse cache warm").command {
+                Commands::Cache {
+                    command: CacheCommands::Warm { tessdata_only, .. },
+                } => tessdata_only,
+                _ => panic!("expected CacheCommands::Warm"),
+            }
+        };
+        assert!(parse(&["--tessdata-only", "--tessdata-languages", "deu,deu_latf"]));
+        assert!(!parse(&["--tessdata-languages", "deu"]));
     }
 
     /// `xberg tree-sitter download go zig --groups web,systems` must parse the

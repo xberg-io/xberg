@@ -435,10 +435,9 @@ impl<'doc> TextExtractor<'doc> {
 
         let old_len = self.spans.len();
         let spans = std::mem::take(&mut self.spans);
-        let mut deduplicated = Vec::with_capacity(old_len);
+        let mut deduplicated: Vec<TextSpan> = Vec::with_capacity(old_len);
         let mut prev_y_rounded: Option<i32> = None;
         let mut prev_x: Option<f32> = None;
-        let mut prev_text: Option<String> = None;
         // The most recent positions a string was kept at: one slot misses an overprint. ~keep
         const MAX_TRACKED_POSITIONS: usize = 32;
         let mut seen_content: AHashMap<String, Vec<(f32, f32)>> = AHashMap::new();
@@ -450,8 +449,14 @@ impl<'doc> TextExtractor<'doc> {
             let y_rounded = span.bbox.y.round() as i32;
             let x = span.bbox.x;
 
-            let geometric_duplicate =
-                Self::is_geometric_duplicate_span(&span, y_rounded, x, prev_y_rounded, prev_x, prev_text.as_deref());
+            let geometric_duplicate = Self::is_geometric_duplicate_span(
+                &span,
+                y_rounded,
+                x,
+                prev_y_rounded,
+                prev_x,
+                deduplicated.last().map(|kept| kept.text.as_str()),
+            );
             let content_duplicate = Self::is_content_duplicate_span(&span, &seen_content);
 
             if geometric_duplicate {
@@ -461,8 +466,6 @@ impl<'doc> TextExtractor<'doc> {
             } else {
                 prev_y_rounded = Some(y_rounded);
                 prev_x = Some(x);
-                prev_text = Some(span.text.clone());
-
                 let at = seen_content.entry(span.text.clone()).or_default();
                 if at.len() == MAX_TRACKED_POSITIONS {
                     at.remove(0);

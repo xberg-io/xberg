@@ -78,23 +78,29 @@ fi
 
 # Prints peak RSS in KiB for one extraction, or fails when it cannot be parsed or the extraction fails.
 peak_kib() {
-  local bin="$1" file="$2" log status rss
+  local bin="$1" file="$2" log stdout_file status rss
   log="$(mktemp)"
+  stdout_file="$(mktemp)"
   status=0
   if [ "$time_mode" = bsd ]; then
-    /usr/bin/time -l "$bin" extract --no-cache true "$file" >/dev/null 2>"$log" || status=$?
+    /usr/bin/time -l "$bin" extract --no-cache true "$file" >"$stdout_file" 2>"$log" || status=$?
     rss="$(awk '/maximum resident set size/ { print int($1 / 1024) }' "$log")"
   else
-    /usr/bin/time -v "$bin" extract --no-cache true "$file" >/dev/null 2>"$log" || status=$?
+    /usr/bin/time -v "$bin" extract --no-cache true "$file" >"$stdout_file" 2>"$log" || status=$?
     rss="$(awk -F': ' '/Maximum resident set size/ { print $2 }' "$log")"
   fi
   if [ "$status" -ne 0 ]; then
     echo "extraction failed (exit $status): $bin $file" >&2
     tail -n 5 "$log" >&2
-    rm -f "$log"
+    rm -f "$log" "$stdout_file"
     return 1
   fi
-  rm -f "$log"
+  if [ ! -s "$stdout_file" ]; then
+    echo "extraction produced no output (exit 0): $bin $file" >&2
+    rm -f "$log" "$stdout_file"
+    return 1
+  fi
+  rm -f "$log" "$stdout_file"
   case "$rss" in '' | *[!0-9]*)
     echo "could not parse peak RSS for $bin $file" >&2
     return 1
@@ -107,7 +113,9 @@ median() {
   sort -n | awk '{ v[NR] = $1 } END { if (NR == 0) exit 1; print (NR % 2) ? v[(NR + 1) / 2] : int((v[NR / 2] + v[NR / 2 + 1]) / 2) }'
 }
 
-export MallocMaxMagazines=1
+# One malloc arena per process on both allocators: MallocMaxMagazines is libmalloc (macOS) only,
+# MALLOC_ARENA_MAX is its glibc counterpart.
+export MallocMaxMagazines=1 MALLOC_ARENA_MAX=1
 rows="$(mktemp)"
 null_dir="$(mktemp -d)"
 trap 'rm -rf "$rows" "$null_dir"' EXIT
@@ -151,9 +159,9 @@ actual="$(wc -l <"$rows" | tr -d ' ')"
 printf 'A=%s\nB=%s\nrounds=%s\n' "$hash_a" "$hash_b" "$rounds"
 printf '%-60s %12s %12s %9s %9s  %s\n' file median_A_KiB median_B_KiB delta_pct null_pct verdict
 for file in "$@"; do
-  ma="$(awk -F'\t' -v f="$file" '$1 == f && $3 == "A" { print $4 }' "$rows" | median)"
-  mb="$(awk -F'\t' -v f="$file" '$1 == f && $3 == "B" { print $4 }' "$rows" | median)"
-  mn="$(awk -F'\t' -v f="$file" '$1 == f && $3 == "N" { print $4 }' "$rows" | median)"
+  ma="$(FILE="$file" awk -F'\t' '$1 == ENVIRON["FILE"] && $3 == "A" { print $4 }' "$rows" | median)"
+  mb="$(FILE="$file" awk -F'\t' '$1 == ENVIRON["FILE"] && $3 == "B" { print $4 }' "$rows" | median)"
+  mn="$(FILE="$file" awk -F'\t' '$1 == ENVIRON["FILE"] && $3 == "N" { print $4 }' "$rows" | median)"
   delta="$(awk -v a="$ma" -v b="$mb" 'BEGIN { printf "%+.1f", (b - a) * 100 / a }')"
   null="$(awk -v a="$ma" -v n="$mn" 'BEGIN { printf "%+.1f", (n - a) * 100 / a }')"
   verdict="$(awk -v d="$delta" -v n="$null" 'BEGIN { if (d < 0) d = -d; if (n < 0) n = -n; print (d <= n) ? "noise" : "change" }')"

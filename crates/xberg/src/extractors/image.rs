@@ -1310,9 +1310,7 @@ async fn prepare_layout_ocr(
     let content = shared.as_slice();
     let whole_image_config = layout_route_whole_image_config(config);
     let acceleration = layout_config.acceleration.clone();
-    let whole_image_result = extractor
-        .extract_with_ocr(shared, mime_type, &whole_image_config)
-        .await;
+    let whole_image_result = extractor.extract_with_ocr(shared, mime_type, &whole_image_config).await;
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let security_limits = config.security_limits.clone().unwrap_or_default();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
@@ -4183,7 +4181,8 @@ impl ImageExtractor {
         })?;
 
         let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.into_owned()).await?;
-        self.complete_layout_ocr(content.as_slice(), mime_type, config, preparation).await
+        self.complete_layout_ocr(content.as_slice(), mime_type, config, preparation)
+            .await
     }
 
     /// ~keep Runs the layout OCR route after layout detection, then adds the warning for a table model

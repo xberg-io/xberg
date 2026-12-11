@@ -18,8 +18,8 @@ use crate::fonts::FontInfo;
 #[cfg(test)]
 use crate::fonts::unicode_decode::fallback_char_to_unicode;
 use crate::fonts::unicode_decode::{
-    DecodePolicy, TextCharIter, decode_text_to_unicode, fallback_extraction_char_to_unicode, strip_subset_prefix,
-    without_symbol_marker,
+    DecodePolicy, TextCharIter, decode_text_to_unicode, marks_symbol_font_losses, strip_subset_prefix,
+    with_fallback_extraction_char_to_unicode, without_symbol_marker,
 };
 use crate::geometry::Rect;
 use crate::layout::font_name::intern_font_name;
@@ -73,16 +73,36 @@ pub(crate) fn preserve_unmapped_glyphs() -> bool {
     PRESERVE_UNMAPPED_GLYPHS.load(Ordering::Relaxed)
 }
 
-/// The decoded text of one glyph of a simple font, with a preserved loss of a symbol font marked
-/// the way the Type0 decoder marks it. The marking is `mark_symbol_font_losses`, the only minter
-/// of the symbol marker. ~keep
-fn mark_inline_symbol_loss(text: String, font: &FontInfo) -> String {
-    use crate::fonts::unicode_decode::mark_symbol_font_losses;
-    let policy = DecodePolicy {
-        preserve_unmapped: preserve_unmapped_glyphs(),
-        ..DecodePolicy::default()
+/// Appends the decode of byte `code` of a simple font the byte-to-char table does not map: the
+/// font's own mapping, else the shared fallback. A preserved loss of a symbol font is marked the
+/// way the Type0 decoder marks it (`marks_symbol_font_losses` decides); control characters other than tab, LF and CR are dropped. Nothing is allocated
+/// per glyph. ~keep
+fn push_unmapped_simple_glyph(out: &mut String, font: &FontInfo, code: u32, unmapped_type3: bool) {
+    let preserve = preserve_unmapped_glyphs();
+    let mut push = |text: &str| {
+        if text == "\u{FFFD}" && !preserve {
+            return;
+        }
+        let policy = DecodePolicy {
+            preserve_unmapped: preserve,
+            ..DecodePolicy::default()
+        };
+        let mark_loss = marks_symbol_font_losses(text, Some(font), policy);
+        for ch in text.chars() {
+            let ch = if mark_loss && ch == '\u{FFFD}' {
+                crate::LOST_SYMBOL_GLYPH_MARKER
+            } else {
+                ch
+            };
+            if ch >= '\x20' || ch == '\t' || ch == '\n' || ch == '\r' {
+                out.push(ch);
+            }
+        }
     };
-    mark_symbol_font_losses(text, Some(font), policy)
+    font.with_char_to_unicode(code, |mapped| match mapped {
+        Some(text) => push(text),
+        None => with_fallback_extraction_char_to_unicode(unmapped_type3, code, push),
+    });
 }
 
 /// Source of a space decision in the unified pipeline.
@@ -2273,20 +2293,6 @@ impl TjBuffer {
         self.unicode.is_empty()
     }
 
-    /// Push a decoded glyph's Unicode text onto `unicode`, dropping control
-    /// characters other than tab/LF/CR. Takes the target buffer explicitly
-    /// (not `&mut self`) so callers can hold an outstanding borrow of another
-    /// `self` field (`cached_font`) across the call. Split out of `append`
-    /// (same filter, unchanged) — it was inlined at two call sites and both
-    /// nested four levels deep. ~keep
-    fn push_filtered_unicode(unicode: &mut String, s: &str) {
-        for ch in s.chars() {
-            if ch >= '\x20' || ch == '\t' || ch == '\n' || ch == '\r' {
-                unicode.push(ch);
-            }
-        }
-    }
-
     /// Append a text string to the buffer.
     fn note_cmsy_slot(&mut self, bytes: &[u8]) {
         if self.unicode.is_empty() && bytes == b"V" {
@@ -2334,15 +2340,8 @@ impl TjBuffer {
                 let c = table[byte as usize];
                 if c != '\0' {
                     self.unicode.push(c);
-                } else if let Some(s) = font.char_to_unicode(byte as u32) {
-                    if s != "\u{FFFD}" || preserve_unmapped_glyphs() {
-                        Self::push_filtered_unicode(&mut self.unicode, &mark_inline_symbol_loss(s, font));
-                    }
                 } else {
-                    let fb = fallback_extraction_char_to_unicode(self.unmapped_type3, byte as u32);
-                    if fb != "\u{FFFD}" || preserve_unmapped_glyphs() {
-                        Self::push_filtered_unicode(&mut self.unicode, &mark_inline_symbol_loss(fb, font));
-                    }
+                    push_unmapped_simple_glyph(&mut self.unicode, font, byte as u32, self.unmapped_type3);
                 }
             }
             self.record_decode(len_before, || bytes.len() == 1);

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `XbergPipeline` extracts lists in groups of 32 inputs and converts each group before the next, so the native results for the whole list are no longer held at once. `ExtractionFailedError.errors[].index` still refers to the position in the full input list; extraction stops at the first failing group.
 - Python 3.11 is now the minimum supported version; Python 3.10 reached end of life.
 
 ## [0.1.0] - 2026-04-14
