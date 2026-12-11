@@ -1100,7 +1100,7 @@ fn isolated_painted_orphan(
             return false;
         };
         if !plain_source_paragraph(paragraph)
-            || &SegmentKey::from(glyph) != candidate
+            || !candidate.matches(glyph)
             || paragraph.block_bbox != Some((glyph.x, glyph.y, glyph.x + glyph.width, glyph.y + glyph.height))
         {
             return false;

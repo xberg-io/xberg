@@ -292,6 +292,14 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
+        /// Write results as each window of inputs finishes instead of after the whole batch.
+        ///
+        /// With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}`
+        /// object per line, then a final `{"summary": ...}` line. With `--format text` documents print as
+        /// they finish. Peak memory is bounded by one window of results; TOON is not supported.
+        #[arg(long)]
+        stream: bool,
+
         /// Extraction configuration overrides
         #[command(flatten)]
         overrides: ExtractionOverrides,
@@ -1042,6 +1050,7 @@ fn main() -> Result<()> {
             format,
             output_dir,
             output,
+            stream,
             overrides,
             file_configs,
         } => {
@@ -1079,7 +1088,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            batch_command(input_uris, file_configs_map, config, format, output_dir, output)?;
+            batch_command(input_uris, file_configs_map, config, format, output_dir, output, stream)?;
         }
 
         Commands::Detect { path, format } => detect_command(path, format)?,
