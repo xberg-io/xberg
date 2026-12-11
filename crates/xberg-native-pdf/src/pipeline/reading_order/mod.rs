@@ -13,6 +13,7 @@
 pub mod article_thread;
 pub mod detectors;
 pub mod geometric;
+mod repeated_halves;
 pub mod simple;
 pub mod stream_columns;
 pub mod structure_tree;

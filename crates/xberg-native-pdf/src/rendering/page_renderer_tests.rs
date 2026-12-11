@@ -1365,3 +1365,41 @@ fn indexed_fill_color_uses_the_renderer_icc_cache() {
     let _ = resolve_generic_fill_color(Some(&space), &doc, &[0.0], Some(&cache));
     assert_eq!(cache.lookup_count(), 1);
 }
+
+#[test]
+fn icc_projection_transform_builds_once_per_stream_and_declared_n() {
+    let doc = minimal_pdf_doc();
+    let reference = ObjectRef { id: 4, generation: 0 };
+    let builds = std::cell::Cell::new(0);
+    let build = || {
+        builds.set(builds.get() + 1);
+        None
+    };
+    assert!(doc.icc_projection_transform(reference, 4, build).is_none());
+    assert!(doc.icc_projection_transform(reference, 4, build).is_none());
+    assert_eq!(builds.get(), 1, "a failed build is remembered, not retried per colour");
+    assert!(doc.icc_projection_transform(reference, 3, build).is_none());
+    assert_eq!(builds.get(), 2, "the declared /N is part of the key");
+}
+
+#[test]
+fn iccbased_projection_through_a_reference_matches_the_device_fallback_on_repeat() {
+    let mut header_only = vec![0u8; 128];
+    header_only[8..12].copy_from_slice(&0x04000000u32.to_be_bytes());
+    header_only[12..16].copy_from_slice(b"prtr");
+    header_only[16..20].copy_from_slice(b"CMYK");
+    header_only[20..24].copy_from_slice(b"Lab ");
+    header_only[36..40].copy_from_slice(b"acsp");
+    let mut body = format!("<< /N 4 /Length {} >>\nstream\n", header_only.len()).into_bytes();
+    body.extend_from_slice(&header_only);
+    body.extend_from_slice(b"\nendstream");
+    let doc = pdf_doc_with_extra_object(Some(&body));
+    let space = Object::Array(vec![
+        Object::Name("ICCBased".to_string()),
+        Object::Reference(ObjectRef { id: 4, generation: 0 }),
+    ]);
+    let values = [0.2, 0.4, 0.6, 0.1];
+    let first = project_bc_altspace_to_rgb(&doc, &space, &values);
+    assert_eq!(first, Some(cmyk_to_rgb(0.2, 0.4, 0.6, 0.1)));
+    assert_eq!(project_bc_altspace_to_rgb(&doc, &space, &values), first);
+}

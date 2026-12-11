@@ -17,7 +17,13 @@
 |  |  |  |  | Latino |  |
 | Ethnicity | American | Hispanic | American |  | Total |
 
-Against tax 48 433 41 160 682 In Favor of tax 54 234 24 147 459 No opinion 16 43 16 19 94 Column Total 118 710 81 326 1235
+Against tax 48 433 41 160 682
+
+In Favor of tax 54 234 24 147 459
+
+No opinion 16 43 16 19 94
+
+Column Total 118 710 81 326 1235
 
 ## Table 11.48
 

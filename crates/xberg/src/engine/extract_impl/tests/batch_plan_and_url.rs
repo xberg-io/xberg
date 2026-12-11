@@ -508,3 +508,28 @@ async fn shared_url_duration_includes_fetch_without_extending_conversion_timeout
         "duration must include time before conversion began"
     );
 }
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn shared_batch_budget_bounds_combined_concurrency_across_groups() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let budget = Arc::new(tokio::sync::Semaphore::new(2));
+    let active = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..8 {
+        let (budget, active, peak) = (Arc::clone(&budget), Arc::clone(&active), Arc::clone(&peak));
+        tasks.spawn(async move {
+            let _permit = acquire_budget_permit(&budget).await;
+            let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            active.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+    while tasks.join_next().await.is_some() {}
+
+    assert_eq!(peak.load(Ordering::SeqCst), 2);
+}

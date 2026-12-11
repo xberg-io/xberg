@@ -326,3 +326,22 @@ fn compute_paragraph_gap_ys_does_not_read_a_line_advancing_beyond_the_leading_as
     let gaps = compute_paragraph_gap_ys(&segments);
     assert_eq!(gaps_between_the_sentences(&gaps), 3, "one gap per advance: {gaps:?}");
 }
+
+/// GH#3987: four short entries at a 23pt pitch below a three-line paragraph at 16pt. They end
+/// far short of the column, so each advance is space after.
+#[test]
+fn compute_paragraph_gap_ys_breaks_short_entries_below_a_tight_paragraph() {
+    let mut segments: Vec<SegmentData> = LOOSE_PAGE[..3]
+        .iter()
+        .map(|&(text, y, width)| measured(text, y, width))
+        .collect();
+    segments.extend([
+        measured("Monday 8 to 12", 665.0, 70.0),
+        measured("Tuesday 8 to 12", 642.0, 72.0),
+        measured("Wednesday closed", 619.0, 80.0),
+        measured("Thursday 8 to 12", 596.0, 76.0),
+    ]);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert_eq!(gaps.len(), 4, "one gap per advance below the paragraph: {gaps:?}");
+}

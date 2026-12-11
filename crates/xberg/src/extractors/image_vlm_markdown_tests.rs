@@ -241,7 +241,7 @@ async fn vlm_gfm_table_is_listed_on_its_page_on_the_single_backend_route() {
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     let document = ImageExtractor::new()
-        .extract_with_ocr_pass(&png.into_inner(), "image/png", &config, false)
+        .extract_with_ocr_pass(&std::sync::Arc::new(png.into_inner()), "image/png", &config, false)
         .await
         .expect("single-backend image OCR");
     assert_eq!(document.tables.len(), 1);
@@ -280,7 +280,7 @@ async fn vlm_single_backend_route_keeps_a_caller_set_plain_output_format() {
         .write_to(&mut png, image::ImageFormat::Png)
         .unwrap();
     let document = ImageExtractor::new()
-        .extract_with_ocr_pass(&png.into_inner(), "image/png", &config, false)
+        .extract_with_ocr_pass(&std::sync::Arc::new(png.into_inner()), "image/png", &config, false)
         .await
         .expect("single-backend image OCR");
     assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));

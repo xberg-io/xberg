@@ -12,13 +12,13 @@ const ABBREVIATIONS: &[&str] = &[
 ];
 
 /// Split text into sentences. O(n) with no regex.
-pub(crate) fn split_into_sentences(text: &str) -> Vec<Cow<'_, str>> {
+pub(crate) fn split_into_sentences(text: &str) -> Vec<&str> {
     if text.is_empty() {
         return Vec::new();
     }
 
     let bytes = text.as_bytes();
-    let mut sentences: Vec<Cow<'_, str>> = Vec::new();
+    let mut sentences: Vec<&str> = Vec::new();
     let mut start = 0;
 
     while start < bytes.len() {
@@ -33,14 +33,14 @@ pub(crate) fn split_into_sentences(text: &str) -> Vec<Cow<'_, str>> {
             Some(end) => {
                 let s = text[start..end].trim();
                 if !s.is_empty() {
-                    sentences.push(Cow::Borrowed(s));
+                    sentences.push(s);
                 }
                 start = end;
             }
             None => {
                 let s = text[start..].trim();
                 if !s.is_empty() {
-                    sentences.push(Cow::Borrowed(s));
+                    sentences.push(s);
                 }
                 break;
             }
@@ -186,8 +186,8 @@ const NONPOSSESSIVE_BASES: &[&str] = &[
 ];
 
 /// Split a sentence into word tokens. No regex, handles contractions.
-pub(crate) fn split_into_words(text: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
+pub(crate) fn split_into_words(text: &str) -> Vec<&str> {
+    let mut words: Vec<&str> = Vec::new();
     let bytes = text.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -201,7 +201,7 @@ pub(crate) fn split_into_words(text: &str) -> Vec<String> {
         }
 
         if is_punctuation_byte(b) && b != b'\'' && b != b'-' {
-            words.push(String::from(b as char));
+            words.push(&text[i..i + 1]);
             i += 1;
             continue;
         }
@@ -212,11 +212,11 @@ pub(crate) fn split_into_words(text: &str) -> Vec<String> {
         if i > word_start {
             let word = &text[word_start..i];
             if !word.is_empty() {
-                words.push(word.to_string());
+                words.push(word);
             }
         } else if i < len {
             let ch_len = text[i..].chars().next().map_or(1, |c| c.len_utf8());
-            words.push(text[i..i + ch_len].to_string());
+            words.push(&text[i..i + ch_len]);
             i += ch_len;
         }
     }
@@ -418,7 +418,7 @@ mod possessive_regression_tests {
         let expected: Vec<_> = cases
             .iter()
             .map(|(_, term)| {
-                let term = term.to_string();
+                let term: std::rc::Rc<str> = std::rc::Rc::from(*term);
                 (vec![term.clone()], vec![term.clone()], vec![vec![term]])
             })
             .collect();
@@ -453,7 +453,10 @@ mod possessive_regression_tests {
                 sentences[0].lc_terms.clone()
             })
             .collect();
-        let expected: Vec<_> = sources.iter().map(|source| vec![source.to_lowercase()]).collect();
+        let expected: Vec<_> = sources
+            .iter()
+            .map(|source| vec![std::rc::Rc::<str>::from(source.to_lowercase())])
+            .collect();
         assert_eq!(actual, expected);
     }
 }

@@ -4835,7 +4835,7 @@ fn project_bc_altspace_to_rgb_at(
         "ICCBased" => {
             let stream_obj = arr.get(1)?;
             let stream_resolved = doc.resolve_object(stream_obj).ok()?;
-            project_iccbased_to_rgb(doc, &stream_resolved, values, depth + 1)
+            project_iccbased_to_rgb(doc, stream_obj.as_reference(), &stream_resolved, values, depth + 1)
         }
         _ => None,
     }
@@ -4980,6 +4980,7 @@ pub(crate) fn xyz_to_srgb(x: f32, y: f32, z: f32) -> (f32, f32, f32) {
 /// N=3, DeviceCMYK for N=4) per §8.6.5.5.
 fn project_iccbased_to_rgb(
     doc: &PdfDocument,
+    stream_ref: Option<ObjectRef>,
     stream_resolved: &Object,
     values: &[f32],
     depth: u8,
@@ -4987,42 +4988,47 @@ fn project_iccbased_to_rgb(
     let dict = stream_resolved.as_dict()?;
     let n = dict.get("N").and_then(|o| o.as_integer()).unwrap_or(3);
 
+    let build = || {
+        let bytes = stream_resolved.decode_stream_data().ok()?;
+        let profile = crate::color::IccProfile::parse(bytes, n.clamp(0, 255) as u8)?;
+        Some(crate::color::Transform::new_srgb_target(
+            std::sync::Arc::new(profile),
+            crate::color::RenderingIntent::default(),
+        ))
+    };
+    let transform = match stream_ref {
+        Some(reference) => doc.icc_projection_transform(reference, n, build),
+        None => build().map(std::sync::Arc::new),
+    };
+    if let Some(transform) = transform
+        && transform.has_cmm()
     {
-        if let Ok(bytes) = stream_resolved.decode_stream_data() {
-            if let Some(profile) = crate::color::IccProfile::parse(bytes, n.clamp(0, 255) as u8) {
-                let profile = std::sync::Arc::new(profile);
-                let intent = crate::color::RenderingIntent::default();
-                let transform = crate::color::Transform::new_srgb_target(std::sync::Arc::clone(&profile), intent);
-                if transform.has_cmm() {
-                    match n {
-                        4 if values.len() >= 4 => {
-                            let c_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let m_u8 = (values[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let y_u8 = (values[2].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let k_u8 = (values[3].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let rgb = transform.convert_cmyk_pixel(c_u8, m_u8, y_u8, k_u8);
-                            return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
-                        }
-                        3 if values.len() >= 3 => {
-                            let r_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let g_u8 = (values[1].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let b_u8 = (values[2].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let rgb = transform.convert_rgb_buffer(&[r_u8, g_u8, b_u8]);
-                            if rgb.len() >= 3 {
-                                return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
-                            }
-                        }
-                        1 if !values.is_empty() => {
-                            let g_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
-                            let rgb = transform.convert_gray_buffer(&[g_u8]);
-                            if rgb.len() >= 3 {
-                                return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
-                            }
-                        }
-                        _ => {}
-                    }
+        match n {
+            4 if values.len() >= 4 => {
+                let c_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let m_u8 = (values[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let y_u8 = (values[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let k_u8 = (values[3].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let rgb = transform.convert_cmyk_pixel(c_u8, m_u8, y_u8, k_u8);
+                return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
+            }
+            3 if values.len() >= 3 => {
+                let r_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let g_u8 = (values[1].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let b_u8 = (values[2].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let rgb = transform.convert_rgb_buffer(&[r_u8, g_u8, b_u8]);
+                if rgb.len() >= 3 {
+                    return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
                 }
             }
+            1 if !values.is_empty() => {
+                let g_u8 = (values[0].clamp(0.0, 1.0) * 255.0).round() as u8;
+                let rgb = transform.convert_gray_buffer(&[g_u8]);
+                if rgb.len() >= 3 {
+                    return Some((rgb[0] as f32 / 255.0, rgb[1] as f32 / 255.0, rgb[2] as f32 / 255.0));
+                }
+            }
+            _ => {}
         }
     }
 

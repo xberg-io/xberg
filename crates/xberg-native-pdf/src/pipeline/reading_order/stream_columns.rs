@@ -10,6 +10,9 @@
 //! stand side by side, and no same-size block is written before a block to its left that it
 //! stands beside or before a block above it. Shuffled, row-interleaved and bottom-first
 //! streams fail these tests and keep the geometric order.
+//!
+//! A page set as two copies of one table side by side is read through another proof, in
+//! `repeated_halves`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,14 +20,14 @@ use crate::layout::TextSpan;
 
 /// Fewest side-by-side body-text runs that make the page multi-column for this pass. Two-column
 /// pages keep the geometric gutter repairs, which measure better there than stream order.
-const MIN_STREAM_COLUMNS: usize = 3;
+pub(super) const MIN_STREAM_COLUMNS: usize = 3;
 /// Fewest lines in a run for it to count as a column or a block.
-const MIN_RUN_LINES: usize = 3;
+pub(super) const MIN_RUN_LINES: usize = 3;
 /// Share of stream lines, other than lines in secondary type, that must sit in runs of
 /// `MIN_RUN_LINES` or more.
 const MIN_RUN_COVERAGE: f32 = 0.7;
 /// Baseline difference, as a fraction of the smaller type size, within which two spans share a line.
-const LINE_Y_TOLERANCE: f32 = 0.5;
+pub(super) const LINE_Y_TOLERANCE: f32 = 0.5;
 /// Drop, as a fraction of the type size, that makes a line the next line of its run.
 const MIN_LINE_DESCENT: f32 = 0.3;
 /// Vertical overlap, as a fraction of the shorter run, for two runs to stand side by side.
@@ -81,7 +84,14 @@ struct StreamRun {
 /// Artifacts and rotated runs are left out of the analysis but, once the page is accepted, take
 /// their stream position like every other span. A page with too few distinct `sequence` values
 /// to describe a stream (synthetic spans all left at 0) is never reordered.
+///
+/// A page of two copies of one table, written copy after copy, is read in stream order too
+/// (`repeated_halves::order_by_repeated_halves`).
 pub fn order_by_stream_columns(spans: &mut [TextSpan]) -> bool {
+    order_by_prose_columns(spans) || super::repeated_halves::order_by_repeated_halves(spans)
+}
+
+fn order_by_prose_columns(spans: &mut [TextSpan]) -> bool {
     let mut candidates: Vec<&TextSpan> = spans.iter().filter(|span| is_flow_span(span)).collect();
     candidates.sort_by_key(|span| span.sequence);
     let distinct: HashSet<usize> = candidates.iter().map(|span| span.sequence).collect();
@@ -102,7 +112,7 @@ pub fn order_by_stream_columns(spans: &mut [TextSpan]) -> bool {
     let run_of_candidate: Vec<usize> = line_of_candidate.iter().map(|&line| run_of_line[line]).collect();
     spans.sort_by_key(|span| span.sequence);
     defer_notes_written_ahead_of_their_column(spans, &run_of_candidate, &note_targets(&lines, &runs));
-    read_stream_lines_left_to_right(spans);
+    read_stream_lines_left_to_right(spans, is_flow_span);
     true
 }
 
@@ -179,7 +189,7 @@ fn defer_notes_written_ahead_of_their_column(
     }
 }
 
-fn type_size(span: &TextSpan) -> f32 {
+pub(super) fn type_size(span: &TextSpan) -> f32 {
     if span.font_size.is_finite() && span.font_size > 0.0 {
         span.font_size
     } else {
@@ -188,8 +198,11 @@ fn type_size(span: &TextSpan) -> f32 {
 }
 
 fn is_flow_span(span: &TextSpan) -> bool {
-    span.artifact_type.is_none()
-        && span.rotation_degrees == 0.0
+    span.artifact_type.is_none() && is_flow_geometry(span)
+}
+
+pub(super) fn is_flow_geometry(span: &TextSpan) -> bool {
+    span.rotation_degrees == 0.0
         && !span.text.trim().is_empty()
         && span.bbox.x.is_finite()
         && span.bbox.y.is_finite()
@@ -433,13 +446,13 @@ fn writes_a_block_out_of_order(blocks: &[&StreamRun]) -> bool {
 }
 
 /// Sort each run of consecutive same-baseline flow spans left to right, keeping the line order.
-fn read_stream_lines_left_to_right(spans: &mut [TextSpan]) {
+pub(super) fn read_stream_lines_left_to_right(spans: &mut [TextSpan], is_flow: fn(&TextSpan) -> bool) {
     let mut start = 0;
     while start < spans.len() {
         let mut end = start + 1;
-        if is_flow_span(&spans[start]) {
+        if is_flow(&spans[start]) {
             let (line_y, line_size) = (spans[start].bbox.y, type_size(&spans[start]));
-            while end < spans.len() && is_flow_span(&spans[end]) && same_line(&spans[end], line_y, line_size) {
+            while end < spans.len() && is_flow(&spans[end]) && same_line(&spans[end], line_y, line_size) {
                 end += 1;
             }
             spans[start..end].sort_by(|left, right| left.bbox.x.total_cmp(&right.bbox.x));

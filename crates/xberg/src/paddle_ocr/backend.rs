@@ -839,6 +839,18 @@ impl DropScoreDiscardStats {
     }
 }
 
+/// Content hash that identifies a page in the `xberg::paddle::confidence` debug event.
+///
+/// Hashing the whole raster is only worth it when that event is emitted, so it is skipped
+/// (empty id) when the target's debug level is off.
+fn confidence_page_hash(raw: &[u8]) -> String {
+    if tracing::enabled!(target: "xberg::paddle::confidence", tracing::Level::DEBUG) {
+        blake3::hash(raw).to_hex()[..16].to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// The exact `drop_score` filter predicate from `PaddleOcrBackend::perform_ocr`, factored out
 /// so the boundary case (`text_score == drop_score`) is unit-testable without exercising the
 /// full detection pipeline. `perform_ocr`'s filter calls this and only this to decide
@@ -1748,7 +1760,7 @@ impl PaddleOcrBackend {
         // (`perform_ocr` takes only the page, `ocr_engine`, `config`), so pages are
         // identified by a content hash of the exact pixels OCR'd here; compute the same hash
         // offline over a known page image to line these numbers up against it.
-        let page_hash = blake3::hash(img.as_raw()).to_hex()[..16].to_string();
+        let page_hash = confidence_page_hash(img.as_raw());
         tracing::debug!(
             target: "xberg::paddle::confidence",
             page_hash,
@@ -2436,6 +2448,30 @@ mod tests {
     use std::sync::Barrier;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::thread;
+
+    #[test]
+    fn confidence_page_hash_is_computed_only_when_debug_is_enabled() {
+        let raw = [7u8; 64];
+
+        let enabled = tracing::subscriber::with_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::DEBUG)
+                .with_writer(std::io::sink)
+                .finish(),
+            || confidence_page_hash(&raw),
+        );
+        let disabled = tracing::subscriber::with_default(
+            tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(std::io::sink)
+                .finish(),
+            || confidence_page_hash(&raw),
+        );
+
+        assert_eq!(enabled, blake3::hash(&raw).to_hex()[..16].to_string());
+        assert_eq!(enabled.len(), 16);
+        assert!(disabled.is_empty());
+    }
 
     /// `passes_drop_score` is the live predicate `perform_ocr`'s filter calls; this pins its
     /// current boundary behaviour: `text_score == drop_score` is `>=`, so it survives (is kept,
