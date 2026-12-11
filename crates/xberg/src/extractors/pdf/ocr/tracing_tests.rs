@@ -251,7 +251,7 @@ async fn run_caller(index: usize, pipeline: bool, sink: Arc<RecordingSink>, pdf:
                 native_text,
                 &boundaries,
                 &[2, 3],
-                pdf,
+                &bytes::Bytes::copy_from_slice(pdf),
                 &config(backend, pipeline),
                 None,
             )
@@ -478,7 +478,7 @@ fn should_report_each_page_once_when_the_quality_check_sends_it_to_a_fallback_ba
                 native_text,
                 &boundaries,
                 &[2, 3],
-                &mixed_pdf(),
+                &bytes::Bytes::copy_from_slice(&mixed_pdf()),
                 &rejecting_two_stage_config(),
                 None,
             )

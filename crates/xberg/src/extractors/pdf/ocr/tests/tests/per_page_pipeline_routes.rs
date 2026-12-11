@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn full_pdf_ocr_reuses_open_document_across_bounded_batches() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
-    let (doc, page_count, page_rotations) = open_pdf_for_full_ocr(&pdf).unwrap();
+    let (doc, page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
 
     assert_eq!(page_count, 1);
     let first_batch = render_full_pdf_ocr_batch(
@@ -41,9 +41,16 @@ async fn mixed_ocr_all_out_of_range_pages_skips_backend_lookup() {
         ..Default::default()
     });
 
-    let result = extract_mixed_ocr_native("native", &[], &[99], &pdf, &config, None)
-        .await
-        .unwrap();
+    let result = extract_mixed_ocr_native(
+        "native",
+        &[],
+        &[99],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(result.0, "native");
     assert!(result.1.is_empty());
@@ -154,9 +161,16 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
         ..Default::default()
     };
 
-    let result = extract_mixed_ocr_native("", &boundaries, &[1, 2], &pdf, &config, None)
-        .await
-        .unwrap();
+    let result = extract_mixed_ocr_native(
+        "",
+        &boundaries,
+        &[1, 2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
 
     let mut primary = primary_widths.lock().unwrap().clone();
     primary.sort_unstable();
@@ -171,7 +185,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
     primary_widths.lock().unwrap().clear();
     fallback_widths.lock().unwrap().clear();
     let whole_document = super::super::super::super::run_ocr_with_layout(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &config,
         None,
         None,
@@ -206,7 +220,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
         ..Default::default()
     };
     let marked_document = super::super::super::super::run_ocr_with_layout(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &marker_config,
         None,
         None,
@@ -251,7 +265,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
             })
             .collect();
         let layout_document = super::super::super::super::run_ocr_with_layout(
-            &pdf,
+            &bytes::Bytes::copy_from_slice(&pdf),
             &layout_config,
             None,
             None,
@@ -277,7 +291,7 @@ async fn implicit_classical_fallback_is_decided_per_page_on_all_pdf_routes() {
         ..config
     };
     let cancelled = super::super::super::super::run_ocr_with_layout(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &cancelled_config,
         None,
         None,
@@ -361,7 +375,7 @@ async fn full_document_per_page_pipeline_errors_when_every_stage_fails() {
     };
 
     let result = super::super::super::super::run_ocr_with_layout(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &config,
         None,
         None,
@@ -449,7 +463,7 @@ async fn full_document_per_page_pipeline_preserves_structured_partial_failure() 
 
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let result = super::super::super::super::run_ocr_with_layout(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &ExtractionConfig {
             force_ocr: true,
             ocr: Some(OcrConfig::default()),
@@ -576,9 +590,16 @@ async fn mixed_ocr_later_page_pipeline_route_does_not_leak_page_one_marker() {
         ..Default::default()
     };
 
-    let result = extract_mixed_ocr_native(&native_text, &boundaries, &[2], &pdf, &config, None)
-        .await
-        .unwrap();
+    let result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
     let merged = result.0;
 
     assert!(
@@ -685,9 +706,16 @@ async fn mixed_pipeline_later_page_warning_uses_document_page_number() {
         ..Default::default()
     };
 
-    let result = extract_mixed_ocr_native(&native_text, &boundaries, &[2], &pdf, &config, None)
-        .await
-        .unwrap();
+    let result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
     let warnings = result.8;
 
     assert_eq!(
@@ -804,9 +832,16 @@ async fn mixed_direct_route_retains_overlapping_noise_signals_with_one_warning()
     )
     .await
     .unwrap();
-    let result = extract_mixed_ocr_native(native_text, &boundaries, &[1], &pdf, &config, None)
-        .await
-        .unwrap();
+    let result = extract_mixed_ocr_native(
+        native_text,
+        &boundaries,
+        &[1],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
     crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
 
     assert_eq!(full_result.0, SUSPECTED_NOISE);
@@ -1251,7 +1286,7 @@ async fn should_recover_blank_pipeline_page_and_warn_when_embedded_image_exists(
     };
 
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1381,7 +1416,7 @@ async fn should_not_warn_or_fabricate_content_when_blank_pipeline_page_has_no_em
     };
 
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -1481,7 +1516,7 @@ async fn should_warn_when_pipeline_fallback_ocr_recovers_nothing() {
     };
 
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

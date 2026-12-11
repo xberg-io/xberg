@@ -14,7 +14,7 @@ const MIN_RULES: usize = 21;
 /// Page bounds when the whole page is plain strokes and text. With no clip, ExtGState or
 /// colour-space operators admitted, the MediaBox is the only thing that can hide a rule.
 pub(super) fn plain_page_bounds(doc: &PdfDocument, page: usize) -> Option<Rect> {
-    let page_object = doc.get_page(page).ok()?;
+    let page_object = doc.get_page_shared(page).ok()?;
     let dict = page_object.as_dict()?;
     if doc.is_encrypted()
         || doc.get_page_rotation(page).ok()? != 0
@@ -40,7 +40,7 @@ pub(super) fn plain_page_bounds(doc: &PdfDocument, page: usize) -> Option<Rect> 
     if content.len() > MAX_CONTENT_BYTES || !matches_source_stream(dict.get("Filter"), &data, &content) {
         return None;
     }
-    let resources = doc.get_page_resources(page).ok()?;
+    let resources = doc.get_page_resources_shared(page).ok()?;
     let resources = resources.as_dict()?;
     if ["ColorSpace", "ExtGState", "Properties"]
         .iter()

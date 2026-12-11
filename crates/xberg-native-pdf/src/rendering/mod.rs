@@ -48,6 +48,8 @@ pub mod sidecar;
 mod text_contrast_probe;
 mod text_rasterizer;
 
+pub(crate) use text_rasterizer::{clear_font_file_cache, set_font_file_cache_budget};
+
 #[cfg(feature = "budget-probe")]
 #[doc(hidden)]
 pub use page_renderer::budget_probe;

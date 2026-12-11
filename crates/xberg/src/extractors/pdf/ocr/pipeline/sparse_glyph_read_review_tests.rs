@@ -150,7 +150,8 @@ fn sparse_preview_preserves_the_detached_recovery_context() {
     use super::super::super::{number_recovery, orientation_retry, read_reuse};
 
     super::super::super::run_on_ocr_test_stack(SPARSE_GLYPH_TEST_STACK_BYTES, || async {
-        let (pdf, _, rotations) = super::super::super::rendering::open_pdf_for_page_ocr(FOLIO).unwrap();
+        let (pdf, _, rotations) =
+            super::super::super::rendering::open_pdf_for_page_ocr(&bytes::Bytes::from_static(FOLIO)).unwrap();
         assert_eq!(rotations, [0]);
         let media = upright_media_box(&pdf, 0).unwrap();
         let pdf = Arc::new(pdf);

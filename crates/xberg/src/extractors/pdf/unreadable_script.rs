@@ -693,7 +693,7 @@ fn read_pages_warning(read: &[(u32, Vec<Script>)], stage: &RouteStage) -> crate:
 pub(super) fn retain_unreadable_script_pages(
     decision: &mut OcrFallbackDecision,
     layer: NativeLayer<'_>,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     ink_contradicted: &[u32],
 ) -> Vec<crate::types::ProcessingWarning> {
@@ -707,7 +707,7 @@ pub(super) fn retain_unreadable_script_pages(
     let Some(route) = route(ocr) else {
         return Vec::new();
     };
-    let document = match crate::pdf::native::open_page_prefix(content.to_vec(), super::pdf_page_limit(config)) {
+    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "script evidence skipped: the PDF could not be opened to check for pictures");
@@ -835,7 +835,7 @@ pub(super) fn native_script_pages(
     decision: &OcrFallbackDecision,
     native_text: &str,
     boundaries: Option<&[PageBoundary]>,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> Vec<u32> {
     let (Some(ocr), Some(boundaries)) = (config.ocr.as_ref(), boundaries) else {
@@ -860,7 +860,7 @@ pub(super) fn native_script_pages(
     if candidates.is_empty() {
         return Vec::new();
     }
-    let Ok(document) = crate::pdf::native::open_page_prefix(content.to_vec(), super::pdf_page_limit(config)) else {
+    let Ok(document) = crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) else {
         return Vec::new();
     };
     candidates
@@ -1061,7 +1061,7 @@ mod tests {
                 boundaries: Some(&boundaries),
                 page_count: Some(boundaries.len() as u32),
             },
-            content,
+            &bytes::Bytes::copy_from_slice(content),
             config,
             contradicted,
         );
@@ -1308,7 +1308,7 @@ mod tests {
                     boundaries: Some(&boundaries),
                     page_count,
                 },
-                ONE_PAGE,
+                &bytes::Bytes::copy_from_slice(ONE_PAGE),
                 &config,
                 &[],
             );
@@ -1323,7 +1323,7 @@ mod tests {
                 boundaries: None,
                 page_count: Some(1),
             },
-            ONE_PAGE,
+            &bytes::Bytes::copy_from_slice(ONE_PAGE),
             &config,
             &[],
         );
@@ -1629,11 +1629,17 @@ mod tests {
                 boundaries: Some(&boundaries),
                 page_count: Some(boundaries.len() as u32),
             },
-            ONE_PAGE,
+            &bytes::Bytes::copy_from_slice(ONE_PAGE),
             config,
             &[],
         );
-        let marked = native_script_pages(&decision, &text, Some(&boundaries), ONE_PAGE, config);
+        let marked = native_script_pages(
+            &decision,
+            &text,
+            Some(&boundaries),
+            &bytes::Bytes::copy_from_slice(ONE_PAGE),
+            config,
+        );
         (decision.failing_pages, marked)
     }
 
@@ -2039,7 +2045,7 @@ mod tests {
                 boundaries: Some(&boundaries),
                 page_count: Some(1),
             },
-            ONE_PAGE,
+            &bytes::Bytes::copy_from_slice(ONE_PAGE),
             &config_with(languages),
             &[],
         );
@@ -2155,7 +2161,7 @@ mod tests {
                 boundaries: Some(&boundaries),
                 page_count: Some(2),
             },
-            TWO_PAGES,
+            &bytes::Bytes::copy_from_slice(TWO_PAGES),
             &config,
             &[],
         );
@@ -2170,7 +2176,7 @@ mod tests {
                 boundaries: Some(&boundaries),
                 page_count: Some(2),
             },
-            TWO_PAGES,
+            &bytes::Bytes::copy_from_slice(TWO_PAGES),
             &config,
             &[],
         );
@@ -2248,7 +2254,7 @@ mod tests {
                 boundaries: Some(&boundaries),
                 page_count: Some(1),
             },
-            ONE_PAGE,
+            &bytes::Bytes::copy_from_slice(ONE_PAGE),
             &config_with(&["eng"]),
             &[],
         );

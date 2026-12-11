@@ -97,9 +97,16 @@ async fn single_backend_vlm_page_renders_its_markdown_structure() {
         pdf_options: Some(pdf_config_with_disabled_page_margins()),
         ..Default::default()
     };
-    let (_, replacements, pages, ..) = extract_mixed_ocr_native(native, &bounds, &[2], &pdf, &config, None)
-        .await
-        .unwrap();
+    let (_, replacements, pages, ..) = extract_mixed_ocr_native(
+        native,
+        &bounds,
+        &[2],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
     let mut document = native_two_page_document();
     merge_structured_ocr_pages_into_internal_document(&mut document, &replacements, &pages);
     let rendered = crate::rendering::render_markdown(&document);
@@ -129,7 +136,7 @@ async fn whole_document_vlm_read_renders_its_markdown_structure() {
         ..Default::default()
     };
     let (output, _) = extract_with_ocr_with_page_hints_and_evidence(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -281,7 +288,7 @@ async fn batched_page_route_keeps_the_recovered_vlm_markdown_structure() {
     };
 
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -380,7 +387,7 @@ async fn multi_page_pipeline_recovery_keeps_the_vlm_markdown_structure() {
     };
 
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -558,7 +565,7 @@ async fn batched_route_output(
         ..Default::default()
     };
     let result = run_ocr_pipeline(
-        Some(&pdf_bytes),
+        Some(&bytes::Bytes::copy_from_slice(&pdf_bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

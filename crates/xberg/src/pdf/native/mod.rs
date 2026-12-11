@@ -95,7 +95,7 @@ impl NativeDocument {
     /// Each candidate is tried in order; the first that authenticates wins. If
     /// the document is encrypted and none work, an error is returned rather than
     /// silently yielding empty text.
-    #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(test)]
     pub(crate) fn open_bytes_with_passwords(bytes: &[u8], passwords: &[String]) -> Result<Self> {
         Self::open_owned_bytes_with_passwords(bytes::Bytes::copy_from_slice(bytes), passwords)
     }

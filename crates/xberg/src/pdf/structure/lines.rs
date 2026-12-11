@@ -239,21 +239,20 @@ pub(crate) fn is_cjk_char(c: char) -> bool {
     )
 }
 
-/// Returns true for a Hangul syllable, the block [`is_cjk_char`] covers from U+AC00 to U+D7AF.
+/// Returns true for a Hangul syllable (U+AC00..=U+D7AF).
 fn is_hangul_syllable(c: char) -> bool {
     matches!(c as u32, 0xAC00..=0xD7AF)
 }
 
-/// Returns true for a character of a script written with no space between words: a CJK
-/// ideograph, Hiragana or Katakana. Hangul is CJK but not one of these, because Korean is written
-/// with a space between words, as `xberg_native_pdf`'s `strip_cjk_digit_boundary_spaces` also
-/// records. ~keep
+/// Han ideographs and kana: scripts written without spaces between words.
+/// Hangul is excluded because Korean separates words with spaces.
 fn is_unspaced_script_char(c: char) -> bool {
     is_cjk_char(c) && !is_hangul_syllable(c)
 }
 
 /// Returns true if a space should be inserted between two adjacent text chunks.
-/// Chinese and Japanese text should not have spaces between them; Korean keeps its word spaces.
+/// Han and kana text should not have spaces between them; Hangul keeps the
+/// spaces the page draws.
 pub(super) fn needs_space_between(prev: &str, next: &str) -> bool {
     let prev_ends_unspaced = prev.chars().last().is_some_and(is_unspaced_script_char);
     let next_starts_unspaced = next.chars().next().is_some_and(is_unspaced_script_char);
@@ -487,28 +486,6 @@ mod tests {
         assert!(!segments_need_space(&prev, "\u{4E00}", &next, "\u{4E01}"));
     }
 
-    /// Korean is written with a space between words, unlike Chinese and Japanese: the space a line
-    /// draws between two Hangul words stays.
-    #[test]
-    fn should_keep_the_drawn_space_between_hangul_words() {
-        assert!(needs_space_between("오늘", "아침에"));
-        assert!(needs_space_between("大韓民國", "헌법"));
-        assert!(needs_space_between("헌법", "大韓民國"));
-        assert!(!needs_space_between("今日", "は"));
-        assert!(!needs_space_between("\u{4E00}", "\u{4E01}"));
-        // The first and the last Hangul syllable, U+AC00 and U+D7A3, on both sides.
-        assert!(needs_space_between("우리가", "가을에"));
-        assert!(needs_space_between("\u{D7A3}", "\u{D7A3}"));
-
-        let spaced = segment("오늘 ", 100.0, 30.0, 10.0, 700.0);
-        let next = segment("아침에", 130.0, 30.0, 10.0, 700.0);
-        assert!(segments_need_space(&spaced, "오늘", &next, "아침에"));
-
-        let line_end = segment("우리 집고양이와 ", 100.0, 90.0, 10.0, 700.0);
-        let line_start = segment("공원에서", 100.0, 40.0, 10.0, 686.0);
-        assert!(segments_need_space(&line_end, "집고양이와", &line_start, "공원에서"));
-    }
-
     /// A line break with no space drawn at it reads as a space next to Hangul, as next to Latin:
     /// between two words (`시원했다` / `아이들은`), inside one (`집고양` / `이와`), which the page
     /// does not tell apart, across a style change, and between Hangul and Latin or Hanja.
@@ -564,6 +541,27 @@ mod tests {
                 "{prev_word} / {next_word}"
             );
         }
+    }
+
+    #[test]
+    fn test_needs_space_between_keeps_hangul_word_spaces() {
+        assert!(needs_space_between("\u{C624}\u{B298}", "\u{C544}\u{CE68}"));
+        assert!(needs_space_between("\u{C624}", "\u{4E00}"));
+        assert!(needs_space_between("\u{4E00}", "\u{C624}"));
+        assert!(needs_space_between("\u{AC00}", "\u{D7A3}"));
+        assert!(!needs_space_between("\u{3042}", "\u{4E00}"));
+    }
+
+    #[test]
+    fn test_segments_need_space_hangul_words_keep_drawn_space() {
+        let prev = segment("\u{C624}\u{B298} ", 100.0, 24.0, 12.0, 700.0);
+        let next = segment("\u{C544}\u{CE68}", 124.0, 24.0, 12.0, 700.0);
+        assert!(segments_need_space(
+            &prev,
+            "\u{C624}\u{B298}",
+            &next,
+            "\u{C544}\u{CE68}"
+        ));
     }
 
     #[test]

@@ -66,7 +66,7 @@ fn page_paint(document: &crate::PdfDocument, page: usize) -> Option<Vec<Paint>> 
     if operators.len() > MAX_OPERATORS {
         return None;
     }
-    let object = document.get_page(page).ok()?;
+    let object = document.get_page_shared(page).ok()?;
     let resources = object.as_dict()?.get("Resources")?;
     if !supported_graphics_states(document, resources, &operators) {
         return None;
