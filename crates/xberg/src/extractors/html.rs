@@ -1016,10 +1016,13 @@ fn recover_mathml_formulas(
 ) {
     // The LaTeX pass stripped its comments before writing equations; stripping here would run over them.
     if converted.is_none() {
-        doc.pre_rendered_content = doc
-            .pre_rendered_content
-            .take()
-            .map(|content| MATHML_COMMENT_RE.replace_all(&content, "").into_owned());
+        doc.pre_rendered_content = doc.pre_rendered_content.take().map(|content| {
+            let stripped = match MATHML_COMMENT_RE.replace_all(&content, "") {
+                Cow::Owned(stripped) => Some(stripped),
+                Cow::Borrowed(_) => None,
+            };
+            stripped.unwrap_or(content)
+        });
     }
 
     #[cfg(feature = "office")]
@@ -1375,16 +1378,16 @@ impl SyncExtractor for HtmlExtractor {
         // matters for pages saved without the HTTP header that named their charset);
         // without it every undecodable byte becomes U+FFFD. Either way the caller is told
         // when characters were replaced instead of being handed silent mojibake (#171). ~keep
-        let (html, decoded_lossily) = match utf8_validation::from_utf8(content) {
-            Ok(valid) => (valid.to_string(), false),
+        let (html, decoded_lossily): (Cow<'_, str>, bool) = match utf8_validation::from_utf8(content) {
+            Ok(valid) => (Cow::Borrowed(valid), false),
             Err(_) => match declared_html_encoding(content) {
                 Some(encoding) => {
                     let (text, _, had_errors) = encoding.decode(content);
-                    (text.into_owned(), had_errors)
+                    (text, had_errors)
                 }
                 None => {
                     if let Some(outcome) = crate::utils::decode_if_mostly_utf8(content) {
-                        (outcome.text, outcome.replaced_characters)
+                        (Cow::Owned(outcome.text), outcome.replaced_characters)
                     } else {
                         let outcome = crate::utils::decode_with_provenance(content, None);
                         // Where that loses characters, an XML declaration naming an encoding that reads the page
@@ -1396,8 +1399,8 @@ impl SyncExtractor for HtmlExtractor {
                             .flatten()
                             .and_then(|encoding| encoding.decode_without_bom_handling_and_without_replacement(content));
                         match declared {
-                            Some(text) => (text.into_owned(), false),
-                            None => (outcome.text, outcome.replaced_characters),
+                            Some(text) => (text, false),
+                            None => (Cow::Owned(outcome.text), outcome.replaced_characters),
                         }
                     }
                 }
@@ -1419,17 +1422,19 @@ impl SyncExtractor for HtmlExtractor {
         #[cfg(feature = "office")]
         let latex = convert_html_to_markdown_with_latex_math(&html, config, html_options.as_ref());
 
+        let should_extract_images = config.needs_image_data();
+
         // The structure's own conversion builds the table elements and their `doc.tables` entries,
-        // so the separately rendered table data is not requested. Images stay on: they set the
-        // structure's `image_index`.
-        let (content_text, mut html_metadata, _, doc_structure, conversion_warnings) =
+        // so the separately rendered table data is not requested. Its images are the ones
+        // appended below when the config wants them.
+        let (content_text, mut html_metadata, _, doc_structure, conversion_warnings, inline_images) =
             crate::extraction::html::convert_html_structured(
                 &html,
                 html_options,
                 Some(config.output_format.clone()),
                 crate::extraction::html::StructuredParts {
                     tables: false,
-                    images: true,
+                    images: should_extract_images,
                 },
             )?;
         // The LaTeX pass only improves the Markdown, so its failure keeps the plain pass.
@@ -1470,15 +1475,6 @@ impl SyncExtractor for HtmlExtractor {
 
         let format_metadata = html_metadata.map(|m: HtmlMetadata| crate::types::FormatMetadata::Html(Box::new(m)));
 
-        let (pre_formatted, pre_rendered) = match config.output_format {
-            OutputFormat::Markdown => {
-                let normalized = normalize_html_markdown(content_text.clone());
-                (Some("markdown".to_string()), Some(normalized))
-            }
-            OutputFormat::Djot => (Some("djot".to_string()), Some(content_text.clone())),
-            _ => (None, None),
-        };
-
         let inject_placeholders = config
             .images
             .as_ref()
@@ -1507,6 +1503,16 @@ impl SyncExtractor for HtmlExtractor {
             b.build()
         } else {
             InternalDocumentBuilder::new("html").build()
+        };
+
+        // `content_text` is not read again past the structure mapping above, so it moves here.
+        let (pre_formatted, pre_rendered) = match config.output_format {
+            OutputFormat::Markdown => (
+                Some("markdown".to_string()),
+                Some(normalize_html_markdown(content_text)),
+            ),
+            OutputFormat::Djot => (Some("djot".to_string()), Some(content_text)),
+            _ => (None, None),
         };
 
         crate::extraction::html::push_conversion_warnings(
@@ -1539,8 +1545,6 @@ impl SyncExtractor for HtmlExtractor {
         recover_mathml_formulas(&html, mathml_formulas, config, &mut doc);
         recover_table_captions(&html, &mut doc);
 
-        let should_extract_images = config.needs_image_data();
-
         // Images extracted here (with binary data and OCR eligibility) each need a matching
         // `ElementKind::Image` element: every renderer resolves images by walking elements, not
         // by reading `doc.images` directly, so a raw `push_image` alone silently drops them.
@@ -1549,18 +1553,6 @@ impl SyncExtractor for HtmlExtractor {
         // would require threading image identity through that pass, so the elements are appended
         // here instead of being placed in-flow. ~keep
         if should_extract_images {
-            let image_html_options =
-                apply_content_filter_to_html_options(config.html_options.clone(), config.content_filter.as_ref());
-            let (inline_images, image_warnings) =
-                crate::extraction::html::extract_html_inline_images(&html, image_html_options)?;
-            // The image pass parses the same page, so a warning both passes raise collapses to one. ~keep
-            crate::extraction::html::push_conversion_warnings(
-                &mut doc.processing_warnings,
-                HTML_WARNING_SOURCE,
-                "HTML conversion",
-                &image_warnings,
-            );
-
             for (i, img) in inline_images.into_iter().enumerate() {
                 let (width, height) = img.dimensions.map_or((None, None), |d| (Some(d.width), Some(d.height)));
                 let format: Cow<'static, str> = match img.format {
@@ -1627,7 +1619,6 @@ impl SyncExtractor for HtmlExtractor {
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 fn html_extract_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
     HtmlExtractor::new().extract_sync(content, mime_type, config)
 }
@@ -1654,7 +1645,7 @@ impl InternalDocumentExtractor for HtmlExtractor {
             .await
             .map_err(|e| crate::error::XbergError::parsing(format!("HTML extraction task failed: {e}")))?;
         }
-        self.extract_sync(content, mime_type, config)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, html_extract_sync).await
     }
 
     #[cfg(feature = "tokio-runtime")]
@@ -3271,5 +3262,131 @@ mod tests {
             "{error:?}"
         );
         assert!(message.contains("security_limits.max_html_elements"), "{message}");
+    }
+
+    /// Everything a caller can observe from an extraction, as one comparable string.
+    fn observed_output(doc: &InternalDocument) -> String {
+        let elements: Vec<String> = doc
+            .elements
+            .iter()
+            .map(|e| format!("{:?}:{}", e.kind, e.text))
+            .collect();
+        let uris: Vec<String> = doc.uris.iter().map(|u| format!("{}|{:?}", u.url, u.label)).collect();
+        let images: Vec<String> = doc
+            .images
+            .iter()
+            .map(|i| {
+                format!(
+                    "{}:{}x{:?}:{}",
+                    i.format,
+                    i.data.len(),
+                    i.width,
+                    i.description.clone().unwrap_or_default()
+                )
+            })
+            .collect();
+        format!(
+            "pre={:?}\nelements={elements:?}\ntables={:?}\nuris={uris:?}\nimages={images:?}",
+            doc.pre_rendered_content, doc.tables
+        )
+    }
+
+    const PINNED_PAGE: &str = concat!(
+        "<html><head><title>Pinned</title></head><body><h1>Report</h1><p>Intro <b>bold</b> <a href=\"https://e.com\">link</a></p>",
+        "<table><caption>Scores</caption><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>1</td></tr></table>",
+        "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==\" alt=\"a photo\">",
+        "<img src=\"https://e.com/x.png\" alt=\"remote\"><p>End</p></body></html>"
+    );
+
+    #[test]
+    fn should_pin_every_output_format_with_and_without_image_extraction() {
+        let mut observed = String::new();
+        for format in [
+            OutputFormat::Markdown,
+            OutputFormat::Plain,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
+            for extract_images in [false, true] {
+                let config = ExtractionConfig {
+                    output_format: format.clone(),
+                    images: extract_images.then(|| crate::core::config::ImageExtractionConfig {
+                        extract_images: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                let doc = HtmlExtractor::new()
+                    .extract_sync(PINNED_PAGE.as_bytes(), "text/html", &config)
+                    .unwrap();
+                observed.push_str(&format!(
+                    "### {format:?} images={extract_images}\n{}\n",
+                    observed_output(&doc)
+                ));
+            }
+        }
+        assert_eq!(observed, include_str!("html/pinned_output.txt"));
+    }
+
+    const SVG_PAGE: &str = concat!(
+        "<html><head><title>Svg</title></head><body><nav><svg aria-label=\"navsvg\"><circle r=\"2\"/></svg></nav>",
+        "<h1>T</h1><p>a <svg aria-label=\"dot\" width=\"10\" height=\"10\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg> b ",
+        "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==\" alt=\"pic\"></p>",
+        "<table><tr><td><svg aria-label=\"cell\"><rect/></svg></td></tr></table>",
+        "<footer><svg aria-label=\"foot\"><rect/></svg></footer></body></html>"
+    );
+
+    #[test]
+    fn should_capture_inline_svg_and_data_uri_images_without_changing_the_text() {
+        for format in [
+            OutputFormat::Markdown,
+            OutputFormat::Plain,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
+            let extract = |extract_images: bool| {
+                let config = ExtractionConfig {
+                    output_format: format.clone(),
+                    images: extract_images.then(|| crate::core::config::ImageExtractionConfig {
+                        extract_images: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                HtmlExtractor::new()
+                    .extract_sync(SVG_PAGE.as_bytes(), "text/html", &config)
+                    .unwrap()
+            };
+            let without = extract(false);
+            let with = extract(true);
+            assert!(without.images.is_empty(), "{format:?}");
+            let described: Vec<(String, Option<String>)> = with
+                .images
+                .iter()
+                .map(|i| (i.format.to_string(), i.description.clone()))
+                .collect();
+            let expected: Vec<(String, Option<String>)> =
+                [("svg", "dot"), ("png", "pic"), ("svg", "cell"), ("svg", "foot")]
+                    .iter()
+                    .map(|(f, d)| (f.to_string(), Some(d.to_string())))
+                    .collect();
+            assert_eq!(described, expected, "{format:?}");
+            assert_eq!(
+                with.processing_warnings.len(),
+                without.processing_warnings.len(),
+                "{format:?}"
+            );
+            let text = |doc: &InternalDocument| -> Vec<String> {
+                doc.elements
+                    .iter()
+                    .filter(|e| !matches!(e.kind, crate::types::internal::ElementKind::Image { .. }))
+                    .map(|e| format!("{:?}:{}", e.kind, e.text))
+                    .collect()
+            };
+            assert_eq!(text(&with), text(&without), "{format:?}");
+            if with.pre_rendered_content.is_some() {
+                assert_eq!(with.pre_rendered_content, without.pre_rendered_content, "{format:?}");
+            }
+        }
     }
 }

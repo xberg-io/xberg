@@ -14,6 +14,7 @@ use crate::error::Result;
 
 use super::{
     eager_attention_forward,
+    modules::KvCache,
     rope::{RoPE, apply_rotary_pos_emb},
 };
 
@@ -57,7 +58,7 @@ pub struct Qwen2Config {
 ///
 /// Implements grouped query attention (GQA) with RoPE position embeddings.
 /// Supports both cached and cache-less forward passes.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Qwen2Attention {
     /// Linear projection to query.
     q_proj: Linear,
@@ -78,7 +79,7 @@ pub struct Qwen2Attention {
     /// Total hidden dimension.
     hidden_size: usize,
     /// Optional KV cache: `(key_states, value_states)`.
-    kv_cache: Option<(Tensor, Tensor)>,
+    kv_cache: KvCache,
 }
 
 impl Qwen2Attention {
@@ -108,7 +109,7 @@ impl Qwen2Attention {
             num_kv_groups,
             head_dim,
             hidden_size,
-            kv_cache: None,
+            kv_cache: KvCache::new(2),
         })
     }
 
@@ -141,16 +142,7 @@ impl Qwen2Attention {
             .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
             .transpose(1, 2)?;
         let (query_states, key_states) = apply_rotary_pos_emb(&query_states, &key_states, cos, sin, false)?;
-        let (key_states, value_states) = match &self.kv_cache {
-            None => (key_states, value_states),
-            Some((prev_k, prev_v)) => {
-                let key_states = Tensor::cat(&[prev_k, &key_states], 2)?;
-                let value_states = Tensor::cat(&[prev_v, &value_states], 2)?;
-                (key_states, value_states)
-            }
-        };
-
-        self.kv_cache = Some((key_states.clone(), value_states.clone()));
+        let (key_states, value_states) = self.kv_cache.append(&key_states, &value_states)?;
         let scale = 1f64 / f64::sqrt(self.head_dim as f64);
         let attn_output = eager_attention_forward(
             &query_states,
@@ -211,7 +203,7 @@ impl Qwen2Attention {
 
     /// Clear the KV cache so this layer can process a fresh sequence.
     pub fn clear_kv_cache(&mut self) {
-        self.kv_cache = None
+        self.kv_cache.clear()
     }
 }
 
@@ -219,7 +211,7 @@ impl Qwen2Attention {
 ///
 /// Pre-normalization architecture: layer norm before each sub-layer,
 /// followed by residual connections.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Qwen2DecoderLayer {
     /// Self-attention sub-layer.
     self_attn: Qwen2Attention,
@@ -315,7 +307,7 @@ impl Qwen2DecoderLayer {
 /// Qwen2 language model decoder (stack of layers + output norm + rotary embeddings).
 ///
 /// Implements the full stack of decoder layers with RoPE position embeddings.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Qwen2Decoder {
     /// Stack of transformer decoder layers.
     layers: Vec<Qwen2DecoderLayer>,

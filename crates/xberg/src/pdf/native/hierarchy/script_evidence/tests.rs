@@ -756,3 +756,77 @@ fn should_read_every_page_as_a_page_by_page_loop_does() {
         .collect();
     assert_eq!(format!("{pages:?}"), format!("{sequential:?}"));
 }
+
+#[test]
+fn segment_key_borrowed_comparisons_agree_with_owned_key_equality() {
+    let base = SegmentData {
+        text: "2".to_owned(),
+        x: 100.0,
+        y: 700.0,
+        width: 4.0,
+        height: 8.0,
+        font_size: 8.0,
+        baseline_y: 704.5,
+        rotation_degrees: 0.0,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let variants: Vec<SegmentData> = vec![
+        base.clone(),
+        base.clone(),
+        SegmentData {
+            text: "3".to_owned(),
+            ..base.clone()
+        },
+        SegmentData {
+            text: "2 ".to_owned(),
+            ..base.clone()
+        },
+        SegmentData {
+            x: f32::from_bits(base.x.to_bits() + 1),
+            ..base.clone()
+        },
+        SegmentData {
+            baseline_y: 704.6,
+            ..base.clone()
+        },
+        SegmentData {
+            rotation_degrees: f32::from_bits(1),
+            ..base.clone()
+        },
+        SegmentData {
+            is_bold: true,
+            ..base.clone()
+        },
+        SegmentData {
+            is_italic: true,
+            ..base.clone()
+        },
+        SegmentData {
+            is_monospace: true,
+            ..base.clone()
+        },
+        SegmentData {
+            assigned_role: Some(1),
+            ..base.clone()
+        },
+    ];
+    let mut equal_pairs = 0;
+    for (i, a) in variants.iter().enumerate() {
+        for (j, b) in variants.iter().enumerate() {
+            let expected = SegmentKey::from(a) == SegmentKey::from(b);
+            assert_eq!(SegmentKey::from(a).matches(b), expected, "matches {i} {j}");
+            assert_eq!(SegmentKey::same_segment(a, b), expected, "same_segment {i} {j}");
+            equal_pairs += usize::from(expected);
+        }
+    }
+    assert_eq!(
+        equal_pairs,
+        variants.len() + 2,
+        "diagonal plus the duplicate pair in both orders"
+    );
+}

@@ -260,6 +260,16 @@ mod tests {
         Layout::from_size_align(size, 8).expect("valid layout")
     }
 
+    /// Serializes the tests that allocate pix data and then assert on `is_tracked`: a released
+    /// address is reusable, so a concurrent test's live mapping can land on it and fail the
+    /// `!is_tracked` check of a test that already released that address.
+    fn pix_table_guard() -> std::sync::MutexGuard<'static, ()> {
+        static PIX_TABLE_TESTS: Mutex<()> = Mutex::new(());
+        PIX_TABLE_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     #[cfg(target_os = "macos")]
     fn owned_by_libmalloc(block: *const u8) -> bool {
         // SAFETY: the zone lookup only compares the address against zone ranges.
@@ -428,6 +438,7 @@ mod tests {
 
     #[test]
     fn pix_data_round_trips_below_and_above_the_threshold() {
+        let _table = pix_table_guard();
         for size in [4, 4096, MAPPED_THRESHOLD - 1, MAPPED_THRESHOLD, MAPPED_THRESHOLD * 3] {
             // SAFETY: each buffer is written within its size and released exactly once.
             unsafe {
@@ -452,6 +463,7 @@ mod tests {
     /// garbage size by any deallocator that trusted a header in front of it.
     #[test]
     fn foreign_malloc_blocks_are_freed_not_unmapped() {
+        let _table = pix_table_guard();
         for size in [64, MAPPED_THRESHOLD * 2] {
             // SAFETY: the block is a fresh malloc allocation released exactly once.
             unsafe {
@@ -466,6 +478,7 @@ mod tests {
 
     #[test]
     fn foreign_blocks_are_freed_while_mapped_buffers_are_live() {
+        let _table = pix_table_guard();
         // SAFETY: every block is released exactly once, by the function matching its origin.
         unsafe {
             let mapped = allocate_pix_data(MAPPED_THRESHOLD);
@@ -482,6 +495,7 @@ mod tests {
 
     #[test]
     fn mapped_buffers_released_on_other_threads_leave_no_entries() {
+        let _table = pix_table_guard();
         let handles: Vec<_> = (0..8)
             .map(|index| {
                 std::thread::spawn(move || {
@@ -505,10 +519,14 @@ mod tests {
                 })
             })
             .collect();
-        for handle in handles {
-            for address in handle.join().expect("worker") {
-                assert!(!is_tracked(address as *mut c_void));
-            }
+        // Join every worker before checking: an unmapped address is reusable, so a still-running
+        // worker can legitimately hold a tracked block at an address another worker released.
+        let released: Vec<Vec<usize>> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("worker"))
+            .collect();
+        for address in released.into_iter().flatten() {
+            assert!(!is_tracked(address as *mut c_void));
         }
     }
 }
