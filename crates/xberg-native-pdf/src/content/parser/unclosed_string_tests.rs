@@ -392,3 +392,56 @@ fn array_and_dictionary_ends_tell_a_recovered_string_from_a_closed_one() {
     assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
     assert_eq!(dict_end(b"<< /K (a) >> x", 0), StringEnd::Closed(12));
 }
+
+/// The stream of each test below: a colour setter whose operand and operator sit on two lines after a stray `(`.
+/// No line before the `BT` line is a stop line, so the stray string ends at `BT` and drops the setter.
+const SPLIT_COLOUR: &[u8] = b"0.2 (broken\n0.5\nsc\nBT /F1 10 Tf (A) Tj ET\n";
+
+#[test]
+fn full_parser_ends_a_recovered_string_only_at_a_stop_line_that_holds_its_operands() {
+    let ops = parse_content_stream(SPLIT_COLOUR).expect("the stream parses");
+    assert!(matches!(ops.first(), Some(Operator::BeginText)), "{ops:?}");
+    assert!(
+        !ops.iter().any(|op| matches!(op, Operator::SetFillColor { .. })),
+        "{ops:?}"
+    );
+}
+
+#[test]
+#[allow(deprecated)]
+fn text_only_parser_ends_a_recovered_string_only_at_a_stop_line_that_holds_its_operands() {
+    let ops = parse_content_stream_text_only(SPLIT_COLOUR).expect("the stream parses");
+    assert!(matches!(ops.first(), Some(Operator::BeginText)), "{ops:?}");
+    assert!(
+        !ops.iter().any(|op| matches!(op, Operator::SetFillColor { .. })),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn text_executor_ends_a_recovered_string_only_at_a_stop_line_that_holds_its_operands() {
+    let mut ops = Vec::new();
+    parse_and_execute_text_only(SPLIT_COLOUR, |op| {
+        ops.push(op);
+        Ok(())
+    })
+    .expect("the stream parses");
+    assert!(matches!(ops.first(), Some(Operator::BeginText)), "{ops:?}");
+    assert!(
+        !ops.iter().any(|op| matches!(op, Operator::SetFillColor { .. })),
+        "{ops:?}"
+    );
+}
+
+#[test]
+fn ctm_forward_scan_ends_a_recovered_string_only_at_a_stop_line_that_holds_its_operands() {
+    let data = b"0.2 (broken\n0.5\nsc\nBT\n(x) Tj\nET\n";
+    assert_eq!(fill_at_bt(data), None);
+}
+
+#[test]
+fn paths_parser_ends_a_recovered_string_only_at_a_stop_line_that_holds_its_operands() {
+    let ops = parse_content_stream_paths_only(b"1 (broken\n[3 1]\n0\nd\n0 0 m\n").expect("the stream parses");
+    assert!(!ops.iter().any(|op| matches!(op, Operator::SetDash { .. })), "{ops:?}");
+    assert!(ops.iter().any(|op| matches!(op, Operator::MoveTo { .. })), "{ops:?}");
+}

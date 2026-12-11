@@ -424,6 +424,20 @@ mod tests {
         assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "Q")));
     }
 
+    #[test]
+    fn stop_line_holds_its_operands_on_its_own_line() {
+        // The operands and the operator sit on different lines, so no line before `BT` is a stop line. ~keep
+        for split in ["0.5\nsc", "0.1 0.2\n0.3 rg", "10 20\nTd", "3 4\nm"] {
+            let data = format!("(broken\n{split}\nBT /F1 10 Tf (A) Tj ET\n");
+            let data = data.as_bytes();
+            assert_eq!(
+                literal_string_end(data, 0),
+                StringEnd::Recovered(at(data, "BT")),
+                "{split:?}"
+            );
+        }
+    }
+
     /// Every line must end an unclosed string at its own first byte.
     fn assert_all_stop(lines: &[&str]) {
         for line in lines {
