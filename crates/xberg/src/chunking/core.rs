@@ -60,7 +60,7 @@ pub fn chunk_text(
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
     let resolved_config = config.resolve_preset();
-    chunk_text_with_heading_source(text, &resolved_config, page_boundaries, None)
+    chunk_text_with_heading_source(text, &resolved_config, page_boundaries, None, &|| false)
 }
 
 /// Chunk text with an optional separate markdown source for heading context resolution.
@@ -73,6 +73,7 @@ pub(crate) fn chunk_text_with_heading_source(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
     heading_source: Option<&str>,
+    stop: &dyn Fn() -> bool,
 ) -> Result<ChunkingResult> {
     if text.is_empty() {
         return Ok(ChunkingResult {
@@ -90,7 +91,7 @@ pub(crate) fn chunk_text_with_heading_source(
     }
 
     if config.chunker_type == ChunkerType::Semantic {
-        return super::semantic::chunk_semantic(text, config, page_boundaries);
+        return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop);
     }
 
     let text_chunks = split_text_by_sizing(text, config)?;

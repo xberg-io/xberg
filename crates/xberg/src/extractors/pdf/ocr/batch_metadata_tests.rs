@@ -171,7 +171,8 @@ fn config() -> ExtractionConfig {
 
 async fn exercise(frames: &[(u32, u32)]) {
     let bytes = source_pdf(frames);
-    let (source, count, rotations) = open_pdf_for_full_ocr(&bytes).expect("valid two-page source PDF");
+    let (source, count, rotations) =
+        open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&bytes)).expect("valid two-page source PDF");
     assert_eq!(count, 2);
     assert_eq!(rotations, [0, 0], "no caller upright rotation");
     for (index, &(width, height)) in frames.iter().enumerate() {
@@ -200,7 +201,7 @@ async fn exercise(frames: &[(u32, u32)]) {
 
 async fn run_batch(bytes: &[u8], images: &[DynamicImage]) -> ExtractedDocument {
     let run = Box::pin(extract_with_ocr_for_page(
-        Some(bytes),
+        Some(&bytes::Bytes::copy_from_slice(bytes)),
         Some(images),
         #[cfg(feature = "layout-detection")]
         None,

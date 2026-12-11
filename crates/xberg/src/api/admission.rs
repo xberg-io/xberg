@@ -104,10 +104,12 @@ mod tests {
         async fn probe(permit: Option<axum::Extension<AdmissionPermit>>) -> &'static str {
             if permit.is_some() { "permit" } else { "none" }
         }
-        let router = axum::Router::new().route("/p", get(probe)).layer(axum::middleware::from_fn_with_state(
-            Arc::new(tokio::sync::Semaphore::new(1)),
-            admit,
-        ));
+        let router = axum::Router::new()
+            .route("/p", get(probe))
+            .layer(axum::middleware::from_fn_with_state(
+                Arc::new(tokio::sync::Semaphore::new(1)),
+                admit,
+            ));
 
         let response = router
             .oneshot(Request::builder().uri("/p").body(Body::empty()).unwrap())

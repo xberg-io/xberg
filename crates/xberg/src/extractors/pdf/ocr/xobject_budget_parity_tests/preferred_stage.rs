@@ -257,8 +257,9 @@ async fn assert_preferred(detached: bool, matching: bool, unavailable: bool) {
         );
     }
     let images = [frame.raster];
+    let shared_pdf = bytes::Bytes::copy_from_slice(&frame.pdf);
     let result = run_ocr_pipeline_for_page(
-        if detached { None } else { Some(&frame.pdf) },
+        if detached { None } else { Some(&shared_pdf) },
         Some(&images),
         #[cfg(feature = "layout-detection")]
         None,
@@ -349,7 +350,13 @@ async fn whole_retry_discards_content_when_the_backend_cancels_during_await() {
     config.ocr = Some(ocr.clone());
     config.cancel_token = Some(token.clone());
     assert!(!token.is_cancelled());
-    let result = recover_pipeline_document_from_image_xobjects(Some(&frame.bytes), &config, &ocr, CANCEL).await;
+    let result = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&frame.bytes)),
+        &config,
+        &ocr,
+        CANCEL,
+    )
+    .await;
     assert!(token.is_cancelled());
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 1);

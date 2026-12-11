@@ -105,7 +105,7 @@ impl RetainedPicturePage {
 
 /// Read the picture on pages the script gate kept for their visible native text. ~keep
 pub(super) async fn read_retained_picture_pages(
-    content: &[u8],
+    content: &bytes::Bytes,
     text: &str,
     boundaries: &[crate::types::PageBoundary],
     candidates: &[u32],
@@ -124,7 +124,7 @@ pub(super) async fn read_retained_picture_pages(
     if eligible.peek().is_none() {
         return Ok(additions);
     }
-    let document = match crate::pdf::native::open_page_prefix(content.to_vec(), super::pdf_page_limit(config)) {
+    let document = match crate::pdf::native::open_page_prefix(content.clone(), super::pdf_page_limit(config)) {
         Ok(document) => document,
         Err(error) => {
             tracing::debug!(%error, "could not open PDF for picture-layer OCR");

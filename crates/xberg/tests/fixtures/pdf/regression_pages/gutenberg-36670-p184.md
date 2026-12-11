@@ -10,7 +10,13 @@ Pure Quadratic Equations.
 
 1. Solve the equation 5$x^{2}-48=2x^{2}.$
 
-We have Collect the terms, Divide by 3, Extract the square root,
+We have
+
+Collect the terms,
+
+Divide by 3,
+
+Extract the square root,
 
 $$
 5x^{2}-48=2x^{2}.

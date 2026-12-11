@@ -767,6 +767,9 @@ impl FontHashTraversal {
     }
 }
 
+/// A page's merged spans with the raw read's MC-scope /ActualText entry.
+pub(crate) type PageSpans = (Vec<crate::layout::TextSpan>, Option<HashSet<u32>>);
+
 /// PDF document.
 ///
 /// This structure represents an open PDF document, providing access to:
@@ -844,17 +847,21 @@ pub struct PdfDocument {
     /// Cached font sets keyed by /Font dictionary ObjectRef.
     /// Pages sharing the same /Font dict skip the entire load_fonts() loop.
     /// Bounded at 256 entries.
-    font_set_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_set_cache: Mutex<BoundedEntryCache<ObjectRef, fonts::FontSet>>,
     /// Fingerprint-based font set cache for direct /Font dictionaries.
     /// Keyed by sorted font ObjectRefs hash, catches pages with different
     /// /Resources but same font references. Bounded at 256 entries.
-    font_fingerprint_cache: Mutex<BoundedEntryCache<u64, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_fingerprint_cache: Mutex<BoundedEntryCache<u64, fonts::FontSet>>,
     /// Name-based font set cache keyed by hash of sorted font names.
     /// Catches pages with different font ObjectRefs but the same font name→base font
     /// mapping (common in PDFs that create new font objects per page).
     /// One entry pairs both font sets with their combined identity hash.
     /// Bounded at 256 entries.
     font_name_set_cache: Mutex<BoundedEntryCache<u64, Arc<fonts::NamedFontSet>>>,
+    /// Compiled source-profile to sRGB transforms for `/ICCBased` streams reached through
+    /// single-colour projections, keyed by stream reference and declared `/N`. A failed build is
+    /// cached as `None` so a bad profile is not inflated again per colour. Bounded at 64 entries. ~keep
+    icc_projection_cache: Mutex<BoundedEntryCache<(ObjectRef, i64), Option<Arc<crate::color::Transform>>>>,
     /// Donated companions to `font_set_cache` and `font_fingerprint_cache`,
     /// keyed identically. Holds the SAME dictionary's font set after TrueType cmap donation
     /// has run only among fonts that dictionary itself resolves — never against fonts a
@@ -864,9 +871,9 @@ pub struct PdfDocument {
     /// read before it. Donation that depends on a donor OUTSIDE this dictionary is not
     /// cached here; `TextExtractor::share_truetype_cmaps` still runs on every `load_fonts`
     /// call to cover that case, and is cheap when these fonts already carry a cmap. ~keep
-    font_set_donated_cache: Mutex<BoundedEntryCache<ObjectRef, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_set_donated_cache: Mutex<BoundedEntryCache<ObjectRef, fonts::FontSet>>,
     /// Donated companion to `font_fingerprint_cache`. See `font_set_donated_cache`.
-    font_fingerprint_donated_cache: Mutex<BoundedEntryCache<u64, Vec<(String, Arc<crate::fonts::FontInfo>)>>>,
+    font_fingerprint_donated_cache: Mutex<BoundedEntryCache<u64, fonts::FontSet>>,
     /// Counts calls to `donate_truetype_cmaps_within_set`, i.e. actual donation
     /// work rather than a cache hit. Test-only: proves donation runs once per
     /// font set across repeated page reads instead of once per page. ~keep
@@ -1022,8 +1029,7 @@ pub struct PdfDocument {
     /// `extract_page_tables` → `extract_words` → `page_reading_order`; this serves
     /// the second from cache. Cleared by redaction (`erase_region` /
     /// `clear_erase_regions`), the only span-affecting mutation.
-    page_spans_cache:
-        Mutex<BoundedEntryCache<usize, std::sync::Arc<(Vec<crate::layout::TextSpan>, Option<HashSet<u32>>)>>>,
+    page_spans_cache: Mutex<BoundedEntryCache<usize, std::sync::Arc<PageSpans>>>,
     /// Unfiltered, default-config content interpretations per page, before any
     /// ordering or postprocessing. One extraction reads the same page through the
     /// text pass, the ruled-table words, the heuristic table segments, the table
@@ -1547,6 +1553,24 @@ impl PdfDocument {
     /// Unicode private-use area and never appears in real producer text reaching
     /// the pure-RTL merge path.
     const RTL_WORD_BOUNDARY: char = '\u{F8FF}';
+
+    /// The compiled source-to-sRGB transform for an `/ICCBased` stream, built by `build` on the
+    /// first request for `(reference, n)` and shared afterwards. The lock is not held while
+    /// `build` runs, so two threads may both build once; the later insert replaces the earlier.
+    pub(crate) fn icc_projection_transform(
+        &self,
+        reference: ObjectRef,
+        n: i64,
+        build: impl FnOnce() -> Option<crate::color::Transform>,
+    ) -> Option<Arc<crate::color::Transform>> {
+        let key = (reference, n);
+        if let Some(hit) = self.icc_projection_cache.lock_or_recover().get(&key).cloned() {
+            return hit;
+        }
+        let built = build().map(Arc::new);
+        self.icc_projection_cache.lock_or_recover().insert(key, built.clone());
+        built
+    }
 
     /// Return all extraction warnings accumulated since this document was opened.
     ///

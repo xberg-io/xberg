@@ -3057,6 +3057,7 @@ pub(super) fn destructive_ocr_information_loss(
         (std::borrow::Cow::Borrowed(native_page), 0)
     };
     let mut native_decision = evaluate_native_text_for_ocr(&readable, Some(1), thresholds);
+    let mut fragmentation_only = false;
     if native_decision.fallback {
         // A page that fails only on its share of one- and two-letter words, as labels drawn one
         // letter at a time do, holds readable text: the retention limit judges it. ~keep
@@ -3068,12 +3069,39 @@ pub(super) fn destructive_ocr_information_loss(
         if native_decision.fallback {
             return None;
         }
+        fragmentation_only = true;
     }
 
-    let page_alnum = native_decision.stats.alnum.saturating_add(lost_glyphs);
+    let page_alnum = if fragmentation_only {
+        // A layer mapped to a script the OCR text does not contain (Khmer glyphs mapped over
+        // English ones) is not text OCR could have kept, so only the characters of the scripts
+        // OCR read count as what the page held. ~keep
+        alnum_in_scripts_of(&readable, ocr_text)
+    } else {
+        native_decision.stats.alnum
+    }
+    .saturating_add(lost_glyphs);
     let ocr_stats = NativeTextStats::compute(ocr_text, thresholds);
     let retained_ratio = ocr_stats.alnum as f64 / page_alnum.max(1) as f64;
     (retained_ratio < MIN_OCR_NATIVE_ALNUM_RETENTION_RATIO).then_some((page_alnum, ocr_stats.alnum))
+}
+/// Unicode blocks of 256 code points stand in for scripts: Latin and its supplements fill the
+/// first block, Khmer and its symbols the 0x17 one. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn script_block(ch: char) -> u32 {
+    u32::from(ch) >> 8
+}
+/// The alphanumerics of `text` that are in a script `reference` also holds.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn alnum_in_scripts_of(text: &str, reference: &str) -> usize {
+    let blocks: std::collections::HashSet<u32> = reference
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .map(script_block)
+        .collect();
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric() && blocks.contains(&script_block(*ch)))
+        .count()
 }
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn valid_page_boundary(native_text: &str, boundary: &crate::types::PageBoundary) -> bool {
@@ -5453,6 +5481,19 @@ mod tests {
 
         let read_most = native.replace(' ', "");
         assert!(destructive_ocr_information_loss(&native, &read_most, &thresholds, false).is_none());
+    }
+
+    /// A wrong-mapped layer in another script beside English prose is judged on the prose, the only
+    /// script English OCR can read, so a complete read of the prose is not a destructive replacement.
+    #[test]
+    fn destructive_loss_counts_only_the_scripts_ocr_read_on_a_fragmented_page() {
+        let prose = "The garden club meets every Monday near the old river bridge. ".repeat(4);
+        let mapped_over = "α β γ δ ε ζ η θ ι κ λ μ ν ξ ο π ".repeat(40);
+        let native = format!("{prose}{mapped_over}");
+        let thresholds = OcrQualityThresholds::default();
+        assert!(evaluate_native_text_for_ocr(&native, Some(1), &thresholds).fallback);
+        assert!(destructive_ocr_information_loss(&native, &prose, &thresholds, false).is_none());
+        assert!(destructive_ocr_information_loss(&native, "The garden club", &thresholds, false).is_some());
     }
 
     /// A page that fails the gate on something other than fragmentation is still not judged.
