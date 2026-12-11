@@ -328,10 +328,10 @@ fn n04_small_positive_gap_goes_to_the_merge_with_the_raw_gap() {
 fn n05_line_height_change_does_not_continue() {
     let line = times().show(at("Neare", 9.1, 100.0)).show(Show {
         d: Some(9.4),
-        ..after("st", 9.381, -0.28)
+        ..after("St", 9.381, -0.28)
     });
     let spans = extract(create_test_font(), &line.end());
-    assert!(!words(&spans).contains("Nearest"), "{}", runs(&spans));
+    assert!(!words(&spans).contains("NeareSt"), "{}", runs(&spans));
 }
 
 #[test]
@@ -348,10 +348,10 @@ fn n06_baseline_move_does_not_continue() {
 fn n07_skew_change_does_not_continue() {
     let line = times().show(at("Neare", 9.1, 100.0)).show(Show {
         c: 1.0,
-        ..after("st", 9.381, -0.28)
+        ..after("St", 9.381, -0.28)
     });
     let spans = extract(create_test_font(), &line.end());
-    assert!(!words(&spans).contains("Nearest"), "{}", runs(&spans));
+    assert!(!words(&spans).contains("NeareSt"), "{}", runs(&spans));
 }
 
 #[test]
@@ -482,6 +482,10 @@ fn tj_seam(font: &FontInfo, first: &[El], second: &[El], seam: Seam) -> String {
 
 const QUICK: [El; 5] = [S("The"), O(-278), S("quick"), O(-278), S("bro")];
 const WN_FOX: [El; 3] = [S("wn"), O(-278), S("fox")];
+/// The same seam with a capital after "bro": a lower-case letter before an upper-case one is a word
+/// start, so a seam the pen rules do not join keeps its space where "wn" would be glued by the
+/// standard-font metrics. ~keep
+const WN_CAP: [El; 3] = [S("Wn"), O(-278), S("fox")];
 
 fn helvetica_seam(first: &[El], second: &[El], seam: Seam) -> Vec<TextSpan> {
     let font = std_font("Helvetica");
@@ -562,8 +566,8 @@ fn c06_positive_gap_at_the_seam_is_a_space() {
 /// A `TJ` with no word offset: the class of a page that moves the line with `TD` after plain shows. ~keep
 #[test]
 fn c07_array_without_a_word_offset_does_not_continue() {
-    let spans = helvetica_seam(&[S("Thequick"), O(-20), S("bro")], &[S("wn")], Seam::default());
-    assert_eq!(words(&spans), "Thequickbro wn", "{}", runs(&spans));
+    let spans = helvetica_seam(&[S("Thequick"), O(-20), S("bro")], &[S("Wn")], Seam::default());
+    assert_eq!(words(&spans), "Thequickbro Wn", "{}", runs(&spans));
 }
 
 /// The next array in a `BT` of its own: the class of a table whose cells overlap by a hair. ~keep
@@ -571,13 +575,13 @@ fn c07_array_without_a_word_offset_does_not_continue() {
 fn c08_next_array_in_its_own_bt_does_not_continue() {
     let spans = helvetica_seam(
         &QUICK,
-        &WN_FOX,
+        &WN_CAP,
         Seam {
             new_bt: true,
             ..Seam::default()
         },
     );
-    assert_eq!(words(&spans), "The quick bro wn fox", "{}", runs(&spans));
+    assert_eq!(words(&spans), "The quick bro Wn fox", "{}", runs(&spans));
 }
 
 /// The next array in a `BT` of its own that first moves to the line and then along it: the seam ends
@@ -589,10 +593,10 @@ fn c08_second_move_in_a_new_bt_does_not_continue() {
     let stream = format!(
         "BT /F1 10 Tf 100 {Y} Td {} ET BT /F1 10 Tf 100 {Y} Td {tx:.4} 0 Td {} ET",
         array(&QUICK),
-        array(&WN_FOX)
+        array(&WN_CAP)
     );
     let spans = extract(font, &stream);
-    assert_eq!(words(&spans), "The quick bro wn fox", "{}", runs(&spans));
+    assert_eq!(words(&spans), "The quick bro Wn fox", "{}", runs(&spans));
 }
 
 #[test]
@@ -612,13 +616,13 @@ fn c09_td_to_the_next_line_does_not_continue() {
 fn c09_td_with_a_small_line_move_does_not_continue() {
     let spans = helvetica_seam(
         &QUICK,
-        &WN_FOX,
+        &WN_CAP,
         Seam {
             ty: 0.1,
             ..Seam::default()
         },
     );
-    assert_eq!(words(&spans), "The quick bro wn fox", "{}", runs(&spans));
+    assert_eq!(words(&spans), "The quick bro Wn fox", "{}", runs(&spans));
 }
 
 /// The side table is reset at each span extraction. The second stream puts a span at the sequence
@@ -630,7 +634,7 @@ fn c12_a_pen_mark_does_not_outlive_its_extraction() {
     let moved = tj_seam(
         &font,
         &QUICK,
-        &WN_FOX,
+        &WN_CAP,
         Seam {
             ty: 0.1,
             ..Seam::default()
@@ -641,7 +645,7 @@ fn c12_a_pen_mark_does_not_outlive_its_extraction() {
     let first = extractor.extract_text_spans(marked.as_bytes()).unwrap();
     assert_eq!(words(&first), "The quick brown fox", "{}", runs(&first));
     let second = extractor.extract_text_spans(moved.as_bytes()).unwrap();
-    assert_eq!(words(&second), "The quick bro wn fox", "{}", runs(&second));
+    assert_eq!(words(&second), "The quick bro Wn fox", "{}", runs(&second));
 }
 
 /// No `/Widths` and no Adobe metrics: the extractor's pen is the fallback's, not the producer's, so a
@@ -793,4 +797,73 @@ fn separate_text_objects_break_script_adjacency_at_identical_positions() {
     ] {
         assert_eq!(extract(stream), (base, suffix, false));
     }
+}
+
+// ---- Two shows in a standard-14 font that overlap by a hair (#3990). ~keep
+
+/// Two shows in separate text objects on one baseline: the second starts `gap` points after the end of
+/// the first, which the Adobe metrics of `font` measure. Render mode `mode` applies to both.
+fn shows_a_hair_apart(font: FontInfo, size: f32, first: &str, second: &str, gap: f32, mode: u8) -> Vec<TextSpan> {
+    let second_x = 100.0 + units(&font, first) / 1000.0 * size + gap;
+    let stream = format!(
+        "BT /F1 {size} Tf {mode} Tr 1 0 0 1 100 {Y} Tm ({first}) Tj ET \
+         BT /F1 {size} Tf {mode} Tr 1 0 0 1 {second_x:.4} {Y} Tm ({second}) Tj ET"
+    );
+    extract(font, &stream)
+}
+
+#[test]
+fn h01_overlap_of_a_hair_in_a_standard_font_keeps_the_word_whole() {
+    for (first, second, size, gap, whole) in [
+        ("inter", "national", 12.0, -0.12, "international"),
+        ("bro", "wn", 10.0, -0.01, "brown"),
+        ("Neare", "st", 9.1, -0.28, "Nearest"),
+    ] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), size, first, second, gap, 0);
+        assert_eq!(runs(&spans), whole, "{first}+{second}");
+    }
+}
+
+#[test]
+fn h02_upper_case_then_lower_case_keeps_the_word_whole() {
+    let spans = shows_a_hair_apart(std_font("Helvetica"), 10.0, "A", "esthetic", -0.01, 0);
+    assert_eq!(runs(&spans), "Aesthetic");
+}
+
+#[test]
+fn h02b_upper_case_then_upper_case_keeps_the_word_whole() {
+    let spans = shows_a_hair_apart(std_font("Helvetica"), 10.0, "NAS", "A", -0.01, 0);
+    assert_eq!(runs(&spans), "NASA");
+}
+
+/// "Plans" + "Non-U.S." and "table" + "II" are two words that touch: a lower-case letter before an
+/// upper-case one starts a word, so the old correction keeps its space. ~keep
+#[test]
+fn h03_lower_case_then_upper_case_keeps_its_space() {
+    for (first, second, gap) in [("table", "II", -0.0156), ("Plans", "Non-U.S.", -0.44)] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, first, second, gap, 0);
+        assert_eq!(words(&spans), format!("{first} {second}"), "{}", runs(&spans));
+    }
+}
+
+#[test]
+fn h04_a_quarter_em_gap_is_a_word_gap() {
+    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "inter", "national", 3.0, 0);
+    assert_eq!(words(&spans), "inter national", "{}", runs(&spans));
+}
+
+/// A font with fallback widths has a wider run than its glyphs, so its hair of overlap still holds a
+/// space: the standard-font rule does not reach it. ~keep
+#[test]
+fn h05_fallback_width_font_keeps_its_space_at_a_hair_of_overlap() {
+    let spans = shows_a_hair_apart(std_font("InventedSans"), 12.0, "inter", "national", -0.12, 0);
+    assert_eq!(words(&spans), "inter national", "{}", runs(&spans));
+}
+
+/// A hidden text layer (render mode 3) writes each word as its own show; two shows that overlap by a
+/// hair in a standard font are one word. ~keep
+#[test]
+fn h06_hidden_text_layer_joins_a_hair_of_overlap() {
+    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
+    assert_eq!(runs(&spans), "flowthrough");
 }

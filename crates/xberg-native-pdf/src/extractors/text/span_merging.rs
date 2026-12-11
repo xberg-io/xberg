@@ -126,11 +126,16 @@ impl<'doc> TextExtractor<'doc> {
             // GH#2664) sits at the producer's own pen: its gap is the real one and needs no
             // correction. ~keep
             let continues_pen = self.pen_continuations.contains(&SpanKey::of(&span));
+            // A standard-14 font has known glyph widths, so its gap is honest. A lower-case letter
+            // followed by an upper-case one is a word start ("Plans" + "Non-U.S."), and keeps the
+            // correction: a hair of overlap there still holds a space. ~keep
+            let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
+                && span.text.chars().next().is_some_and(char::is_uppercase);
             let reliable_widths = continues_pen
                 || self
                     .fonts
                     .get(current.font_name.as_str())
-                    .map(|f| f.has_explicit_widths())
+                    .map(|f| f.has_explicit_widths() || (f.has_standard_font_metrics() && !starts_new_word))
                     .unwrap_or(true);
             let space_gap = corrected_space_gap(
                 gap,
