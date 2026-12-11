@@ -12,9 +12,10 @@ permissions:
   actions: read
   contents: read
 
+# A manual run waits for the nightly run, so no run cancels the one that publishes the reference. ~keep
 concurrency:
   group: ci-corpus-baseline-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -77,8 +78,6 @@ jobs:
           mkdir cli
           cp target/release/xberg cli/
           cp ort-libs/libonnxruntime*.so* cli/
-          ldd cli/xberg | tee ldd.log
-          ! grep -F 'not found' ldd.log
 
       - uses: actions/upload-artifact@v7
         with:
@@ -112,9 +111,17 @@ jobs:
           name: corpus-baseline-cli
           path: cli
 
-      - name: Stage the pinned Tesseract data
+      - uses: ./.github/actions/install-system-deps
+
+      # The libraries are checked on the runner that runs the CLI. ~keep
+      - name: Check the libraries of the CLI
         run: |
           chmod +x cli/xberg
+          ldd cli/xberg | tee ldd.log
+          ! grep -F 'not found' ldd.log
+
+      - name: Stage the pinned Tesseract data
+        run: |
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
@@ -138,7 +145,14 @@ jobs:
 
       - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
         run: |
-          echo "documents on disk: $(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
+          on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
+          echo "documents on disk: $on_disk"
+          test "$on_disk" -gt 0
+          if [ -s reference/manifest.tsv ]; then
+            listed="$(awk -F'\t' 'NF == 6' reference/manifest.tsv | wc -l)"
+            echo "documents in the reference: $listed"
+            test $((on_disk * 100)) -ge $((listed * 90))
+          fi
           python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
             --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)"
 
