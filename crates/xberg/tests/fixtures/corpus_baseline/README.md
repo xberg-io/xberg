@@ -12,7 +12,7 @@ Only the nightly run uploads lists. The artifact holds the commit in `commit.txt
 If no successful nightly run exists, the run writes its lists, compares nothing and passes. It prints `no reference existed`.
 If a successful run exists but its artifact is gone, or holds no `manifest.tsv` or `commit.txt`, the run fails.
 If the reference lists a document as `ok` and holds no word list for it, the run fails with `INCOMPLETE`.
-A manual run waits for a running nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists.
+A manual run waits for a running or a waiting nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists. Up to 100 runs wait in the queue; when it is full, GitHub cancels the newest run.
 Every run prints `READ ok=<n> error=<n> timeout=<n>`, the count of its documents by read status. If a shard holds no document, or fewer than 90% of its documents read `ok`, the run fails with `UNREAD`, with or without a reference. A broken extractor then never becomes the reference.
 If a shard holds fewer than 90% of the documents that the reference assigns to it, the run fails with `SHRUNK`. A document of the reference that left the corpus keeps its place in the split, so its leaving moves no other document to another shard. The workflow also stops when the test documents folder holds no file, or fewer than 90% of the number of documents in the reference.
 The step that joins the shards stops when a shard holds fewer rows than its header declares, when two shards list one document, or when the shards hold fewer than 90% of the documents of the corpus. It writes nothing then, so a cut-short run never becomes the reference.

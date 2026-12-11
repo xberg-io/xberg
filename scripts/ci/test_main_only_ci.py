@@ -143,6 +143,9 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
         violations.append("permissions must stay actions: read and contents: read")
     if workflow.get("concurrency", {}).get("cancel-in-progress") is not False:
         violations.append("a manual run must queue behind the nightly run, never cancel it before it publishes")
+    # with the default queue of one, a later run cancels the nightly run that waits ~keep
+    if workflow.get("concurrency", {}).get("queue") != "max":
+        violations.append("a later manual run must not cancel a waiting nightly run: the queue must be max")
     for name, job in workflow["jobs"].items():
         if "permissions" in job:
             violations.append(f"{name}: a job must not widen the permissions")
@@ -264,6 +267,12 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         def drop_the_cancellation_setting(workflow: dict) -> None:
             del workflow["concurrency"]["cancel-in-progress"]
 
+        def cancel_a_waiting_nightly_run(workflow: dict) -> None:
+            workflow["concurrency"]["queue"] = "single"
+
+        def drop_the_queue_setting(workflow: dict) -> None:
+            del workflow["concurrency"]["queue"]
+
         def check_the_libraries_without_installing_them(workflow: dict) -> None:
             steps = workflow["jobs"]["check"]["steps"]
             steps[:] = [s for s in steps if s.get("uses") != "./.github/actions/install-system-deps"]
@@ -282,6 +291,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             upload_the_parts_from_a_manual_run,
             cancel_the_nightly_run,
             drop_the_cancellation_setting,
+            cancel_a_waiting_nightly_run,
+            drop_the_queue_setting,
             check_the_libraries_without_installing_them,
             require_a_reference,
         ]:
