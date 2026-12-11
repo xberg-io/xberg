@@ -152,6 +152,7 @@ fn unmatched_prepend_preserves_legacy_flat_and_structured_bytes() {
     let first = crate::extractors::pdf::ocr::document::LayerFirst {
         lines: "  Native  row\n  indented\n\n  Second paragraph  ".into(),
         lost_glyphs: 0,
+        source_layer: String::new(),
         misread_ocr_rows: Vec::new(),
     };
     let mut flat = "  OCR text\nwith spacing  \n".to_owned();

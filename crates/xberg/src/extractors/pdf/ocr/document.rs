@@ -1332,6 +1332,8 @@ pub(crate) struct LayerFirst {
     pub(crate) lines: String,
     /// The lost-glyph markers stripped from `lines`: the glyphs the restored rows lack. ~keep
     pub(crate) lost_glyphs: usize,
+    /// The whole native layer text of the page: the rows put first and the rows the OCR text holds. ~keep
+    pub(crate) source_layer: String,
     /// The OCR rows that misread a row of `lines`: each leaves the OCR text and the structured
     /// page of its own page once, so the row is printed once, as the native read it. ~keep
     pub(crate) misread_ocr_rows: Vec<MisreadOcrRow>,
@@ -1760,6 +1762,7 @@ pub(crate) fn layer_lines_to_put_first(
     (!lines.is_empty()).then_some(LayerFirst {
         lines,
         lost_glyphs,
+        source_layer: layer.to_string(),
         misread_ocr_rows,
     })
 }
@@ -2101,6 +2104,7 @@ fn finish_layer_prepend_on_page(
     let mut certified = LayerFirst {
         lines: first.lines.clone(),
         lost_glyphs: first.lost_glyphs,
+        source_layer: first.source_layer.clone(),
         misread_ocr_rows: Vec::new(),
     };
     let mut removed_from_document = ahash::AHashSet::new();

@@ -773,6 +773,7 @@ fn layer_first_fixture(layer: &str) -> super::document::LayerFirst {
     super::document::LayerFirst {
         lines: layer.to_string(),
         lost_glyphs: 0,
+        source_layer: String::new(),
         misread_ocr_rows: Vec::new(),
     }
 }
