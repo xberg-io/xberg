@@ -4565,8 +4565,8 @@ impl FontInfo {
         self.byte_to_char_table.get_or_init(|| {
             let mut tbl = ['\0'; 256];
             for i in 0..=255u8 {
-                if let Some(s) = self.char_to_unicode(i as u32) {
-                    let mut chars = s.chars();
+                self.with_char_to_unicode(i as u32, |mapped| {
+                    let mut chars = mapped.unwrap_or_default().chars();
                     if let Some(c) = chars.next()
                         && chars.next().is_none()
                         && c != '\u{FFFD}'
@@ -4574,7 +4574,7 @@ impl FontInfo {
                     {
                         tbl[i as usize] = c;
                     }
-                }
+                });
             }
             tbl
         })
@@ -4661,7 +4661,8 @@ impl FontInfo {
             )
         });
         for code in self.declared_zero_byte_codes() {
-            let decoded = self.char_to_unicode(code as u32).and_then(|value| value.chars().next());
+            let decoded =
+                self.with_char_to_unicode(code as u32, |mapped| mapped.and_then(|value| value.chars().next()));
             if decoded.is_some_and(|character| unicode_bidi::bidi_class(character) == unicode_bidi::BidiClass::NSM) {
                 continue;
             }
