@@ -39,6 +39,12 @@ pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> Temporal
     if let Err(err) = crate::deepseek_ocr::register_deepseek_api_ocr_backend() {
         tracing::warn!(error = %err, "Failed to register built-in deepseek-api OCR backend");
     }
+    if let Err(err) = crate::aws_textract::register_aws_textract_ocr_backend() {
+        tracing::warn!(error = %err, "Failed to register built-in aws-textract OCR backend");
+    }
+    if let Err(err) = crate::gcp_documentai::register_gcp_documentai_ocr_backend() {
+        tracing::warn!(error = %err, "Failed to register built-in gcp-documentai OCR backend");
+    }
 
     let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::from_s3_config(&cfg.storage)?);
     let client = connect_temporal_client_with_store(&cfg.temporal, Arc::clone(&store)).await?;

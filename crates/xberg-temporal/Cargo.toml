@@ -42,13 +42,16 @@ mcp = ["xberg/mcp"]
 
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
 blake3.workspace = true
 bytes.workspace = true
 futures.workspace = true
+hex.workspace = true
 jiff.workspace = true
 object_store = { version = "0.14", features = ["aws"] }
 prost = "0.14"
 reqwest = { workspace = true, features = ["multipart", "rustls"] }
+ring = "0.17"
 rmp-serde = "1.3"
 serde.workspace = true
 serde_json.workspace = true

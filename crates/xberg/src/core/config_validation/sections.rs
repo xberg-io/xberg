@@ -30,6 +30,8 @@ const VALID_OCR_BACKENDS: &[&str] = &[
     "candle-glm-ocr",
     "candle-deepseek-ocr",
     "deepseek-api",
+    "aws-textract",
+    "gcp-documentai",
 ];
 
 /// Common ISO 639-1 language codes (extended list).

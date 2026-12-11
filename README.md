@@ -200,7 +200,7 @@ ocr_strategy = "auto"               # "auto" (OCR scanned pages only) or set for
 
 [ocr]
 # Built-in backends:
-#   "tesseract" | "paddle-ocr" | "sceptre" | "vlm" | "deepseek-api"
+#   "tesseract" | "paddle-ocr" | "sceptre" | "vlm" | "deepseek-api" | "aws-textract" | "gcp-documentai"
 #   "candle-trocr" | "candle-paddleocr-vl" | "candle-glm-ocr" | "candle-deepseek-ocr"
 backend = "tesseract"
 language = ["eng"]
@@ -254,6 +254,34 @@ language = ["eng"]
 model = "openai/deepseek-ai/DeepSeek-OCR"
 base_url = "http://gpu-host:8000/v1"
 api_key = "EMPTY"
+```
+
+### Example: AWS Textract & Google Cloud Document AI
+```toml
+# AWS Textract (`DetectDocumentText` or `AnalyzeDocument` with TABLES/FORMS/LAYOUT)
+# Auth: AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, EKS IRSA, ECS container creds, or EC2 IMDSv2
+[ocr]
+backend = "aws-textract"
+language = ["eng"]
+
+[ocr.backend_options]
+region = "us-east-1"
+operation = "analyze_document"      # "detect_document_text" (default) | "analyze_document"
+feature_types = ["TABLES", "FORMS"] # used by analyze_document
+```
+
+```toml
+# Google Cloud Document AI (`processDocument`)
+# Auth: GCP_DOCUMENTAI_ACCESS_TOKEN, GOOGLE_APPLICATION_CREDENTIALS (Service Account JSON), or GKE/GCE/Cloud Run ADC
+[ocr]
+backend = "gcp-documentai"
+language = ["eng"]
+
+[ocr.backend_options]
+project_id = "my-gcp-project"       # or GCP_DOCUMENTAI_PROJECT_ID / GOOGLE_CLOUD_PROJECT
+location = "us"                     # "us" | "eu" | "asia" (or GCP_DOCUMENTAI_LOCATION)
+processor_id = "1234567890abcdef"   # or GCP_DOCUMENTAI_PROCESSOR_ID
+skip_human_review = true
 ```
 
 ---

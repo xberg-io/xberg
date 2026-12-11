@@ -11811,13 +11811,16 @@ name = "xberg-temporal"
 version = "1.6.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "blake3",
  "bytes",
  "futures",
+ "hex",
  "jiff",
  "object_store",
  "prost",
  "reqwest",
+ "ring",
  "rmp-serde",
  "serde",
  "serde_json",
