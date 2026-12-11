@@ -345,3 +345,49 @@ fn compute_paragraph_gap_ys_breaks_short_entries_below_a_tight_paragraph() {
     let gaps = compute_paragraph_gap_ys(&segments);
     assert_eq!(gaps.len(), 4, "one gap per advance below the paragraph: {gaps:?}");
 }
+
+/// A 16pt heading, then `lines` (text, width) at 10pt and a 23pt pitch with no tighter
+/// paragraph on the page: the pitch is the page's leading.
+fn below_a_heading(lines: &[(&str, f32)]) -> Vec<SegmentData> {
+    let mut segments = vec![seg_at("Opening hours", 72.0, 720.0, 16.0, false)];
+    segments.extend(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(k, &(text, width))| measured(text, 692.0 - 23.0 * k as f32, width)),
+    );
+    segments
+}
+
+/// GH#3987: four short entries directly below a heading are double-spaced one-line paragraphs.
+#[test]
+fn compute_paragraph_gap_ys_breaks_short_entries_directly_below_a_heading() {
+    let segments = below_a_heading(&[
+        ("Monday 8 to 12", 70.0),
+        ("Tuesday 8 to 12", 72.0),
+        ("Wednesday closed", 80.0),
+        ("Thursday 8 to 12", 76.0),
+    ]);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let between = gaps.iter().filter(|&&gap| (623.0..692.0).contains(&gap)).count();
+    assert_eq!(between, 3, "one gap per advance between the entries: {gaps:?}");
+}
+
+/// Double-spaced prose at the entries' pitch runs to a prose measure: its lines stay one block.
+#[test]
+fn compute_paragraph_gap_ys_keeps_double_spaced_prose_directly_below_a_heading_together() {
+    let segments = below_a_heading(&[
+        ("The office opens at eight in the morning and closes at noon on", 300.0),
+        (
+            "Weekdays, and visitors bring a valid identity card and the letter",
+            305.0,
+        ),
+        ("They received by post, which states the time of the appointment", 302.0),
+        ("And the name of the clerk who will see them on the day.", 260.0),
+    ]);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let between = gaps.iter().filter(|&&gap| (623.0..692.0).contains(&gap)).count();
+    assert_eq!(between, 0, "no gap inside the prose: {gaps:?}");
+}

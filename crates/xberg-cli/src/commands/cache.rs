@@ -454,6 +454,9 @@ pub struct WarmOptions {
     /// Tesseract languages to warm; empty means every pinned language.
     #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
     pub tessdata_languages: Vec<String>,
+    /// Warm only Tesseract models, skipping every other model family.
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    pub tessdata_only: bool,
 }
 
 /// Resolve the Hugging Face cache label shown in the warm summary: `Some` only when at
@@ -470,37 +473,43 @@ fn resolve_hf_cache_label(
     hf_cache_dir: &Option<PathBuf>,
     #[cfg_attr(not(any(feature = "embeddings", feature = "ner-onnx")), allow(unused_variables))] options: &WarmOptions,
 ) -> Option<String> {
-    let uses_hf_cache = cfg!(feature = "paddle-ocr")
-        || {
-            #[cfg(feature = "embeddings")]
-            {
-                options.all_embeddings || options.embedding_model.is_some()
-            }
-            #[cfg(not(feature = "embeddings"))]
-            {
-                false
-            }
+    let uses_hf_cache = {
+        #[cfg(feature = "paddle-ocr")]
+        {
+            !options.tessdata_only
         }
-        || {
-            #[cfg(feature = "ner-onnx")]
-            {
-                options.ner || options.ner_model.is_some() || options.all_ner_models
-            }
-            #[cfg(not(feature = "ner-onnx"))]
-            {
-                false
-            }
+        #[cfg(not(feature = "paddle-ocr"))]
+        {
+            false
         }
-        || {
-            #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
-            {
-                !options.onnx.is_empty()
-            }
-            #[cfg(not(any(feature = "classification-onnx", feature = "captioning-onnx")))]
-            {
-                false
-            }
-        };
+    } || {
+        #[cfg(feature = "embeddings")]
+        {
+            options.all_embeddings || options.embedding_model.is_some()
+        }
+        #[cfg(not(feature = "embeddings"))]
+        {
+            false
+        }
+    } || {
+        #[cfg(feature = "ner-onnx")]
+        {
+            options.ner || options.ner_model.is_some() || options.all_ner_models
+        }
+        #[cfg(not(feature = "ner-onnx"))]
+        {
+            false
+        }
+    } || {
+        #[cfg(any(feature = "classification-onnx", feature = "captioning-onnx"))]
+        {
+            !options.onnx.is_empty()
+        }
+        #[cfg(not(any(feature = "classification-onnx", feature = "captioning-onnx")))]
+        {
+            false
+        }
+    };
     uses_hf_cache.then(|| {
         hf_cache_dir
             .as_ref()
@@ -681,7 +690,10 @@ fn warm_tessdata(
     )
 ))]
 fn tessdata_requested(options: &WarmOptions) -> bool {
-    cfg!(feature = "paddle-ocr") || !options.tessdata_models.is_empty() || !options.tessdata_languages.is_empty()
+    cfg!(feature = "paddle-ocr")
+        || options.tessdata_only
+        || !options.tessdata_models.is_empty()
+        || !options.tessdata_languages.is_empty()
 }
 
 /// Download the requested embedding model preset(s).
@@ -822,6 +834,11 @@ fn warm_model_families(
         super::onnx_candidates::CandidateSummary,
     >,
 ) -> Result<()> {
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    if options.tessdata_only {
+        return warm_tessdata(cache_base, options, downloaded, already_cached);
+    }
+
     #[cfg(feature = "paddle-ocr")]
     warm_paddle_ocr_models(hf_cache_dir.clone(), downloaded)?;
 
@@ -1055,6 +1072,10 @@ mod tessdata_warm_tests {
             tessdata_requested(&WarmOptions::default()),
             cfg!(feature = "paddle-ocr")
         );
+        assert!(tessdata_requested(&WarmOptions {
+            tessdata_only: true,
+            ..Default::default()
+        }));
         assert!(tessdata_requested(&WarmOptions {
             tessdata_languages: vec!["eng".to_string()],
             ..Default::default()

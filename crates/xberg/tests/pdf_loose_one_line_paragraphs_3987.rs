@@ -149,3 +149,42 @@ fn loose_one_line_entries_between_two_tight_paragraphs_stay_separate() {
         assert_eq!(paragraph.trim(), day, "{content}");
     }
 }
+
+/// A 16pt heading, then `lines` at 10pt and `pitch` points apart, with no tight paragraph on
+/// the page to measure the leading from.
+fn below_a_heading(pitch: f32, lines: &[&str]) -> Vec<u8> {
+    let mut stream = String::from("BT /F1 16 Tf 72 720 Td (Opening hours) Tj ET\n");
+    for (k, text) in lines.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 692.0 - pitch * k as f32);
+    }
+    build(&stream)
+}
+
+#[test]
+fn loose_one_line_entries_directly_below_a_heading_stay_separate() {
+    let content = content(&below_a_heading(23.0, &DAYS));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 5, "{content}");
+    assert_eq!(paragraphs[0].trim(), "# Opening hours", "{content}");
+    for (paragraph, day) in paragraphs[1..].iter().zip(DAYS) {
+        assert_eq!(paragraph.trim(), day, "{content}");
+    }
+}
+
+/// Double-spaced prose below a heading has the same pitch as the entries, and here each line
+/// opens with a capital as an entry does, but its lines run to a prose measure: it stays one
+/// paragraph.
+#[test]
+fn double_spaced_prose_directly_below_a_heading_stays_one_paragraph() {
+    let prose = [
+        "The office opens at eight in the morning and closes at noon on",
+        "Weekdays and at ten on Saturdays. Visitors bring a valid identity",
+        "Card and the letter they received by post, which states the time",
+        "Of the appointment and the name of the clerk who will see them.",
+    ];
+    let content = content(&below_a_heading(23.0, &prose));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(paragraphs[0].trim(), "# Opening hours", "{content}");
+    assert_eq!(paragraphs[1].trim(), prose.join(" "), "{content}");
+}
