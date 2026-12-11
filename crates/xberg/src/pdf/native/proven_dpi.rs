@@ -150,7 +150,7 @@ pub(crate) fn proven_source_dpis(
 /// of the page it covers: the same placement rules as [`proven_source_dpis`] without its
 /// page-covering filter. `handles` are the page's image handles, so a caller that has them does
 /// not walk the content stream again.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn placed_source_dpis(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
@@ -165,7 +165,7 @@ pub(crate) fn placed_source_dpis(
 /// resolution only when every handle that matches has the same placed resolution and the bytes
 /// of the picture have the pixel size the PDF declares for it. Any other picture is absent, and
 /// the OCR read then keeps today's assumption about it.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn placed_picture_dpis(
     doc: &xberg_native_pdf::PdfDocument,
     images: &[crate::types::ExtractedImage],
@@ -228,7 +228,9 @@ pub(crate) fn placed_picture_dpis(
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod proven_source_dpi_tests {
-    use super::{placed_source_dpis, placement_dpi, proven_source_dpis};
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    use super::placed_source_dpis;
+    use super::{placement_dpi, proven_source_dpis};
 
     const PLACEMENT: &[u8] = b"q 612 0 0 5760 0 0 cm /Scan Do Q";
     const SCAN: &[u8] = include_bytes!("../../../../../fixtures/repros/tall-scan-strips/jpeg-tall.pdf");
@@ -253,6 +255,7 @@ mod proven_source_dpi_tests {
         proven_source_dpis(&patched(placement), 0)
     }
 
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn placed_dpis_with_placement(placement: &[u8]) -> std::collections::HashMap<usize, super::ProvenPlacement> {
         let document = patched(placement);
         let handles = document.page_image_handles(0).expect("one painted image");
@@ -286,6 +289,7 @@ mod proven_source_dpi_tests {
     }
 
     #[test]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn a_picture_that_does_not_cover_the_page_has_a_placed_resolution_and_no_proven_one() {
         // 1275 x 12000 pixels over 153 x 1440 points: 600 ppi on both axes, a quarter of the page width.
         let placement = &b"q 153 0 0 1440 0 0 cm /Scan Do Q"[..];
@@ -296,6 +300,7 @@ mod proven_source_dpi_tests {
     }
 
     #[test]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn a_page_covering_scan_has_the_same_resolution_placed_and_proven() {
         let placed = placed_dpis_with_placement(PLACEMENT);
         let proven = dpis_with_placement(PLACEMENT);
@@ -303,6 +308,7 @@ mod proven_source_dpi_tests {
     }
 
     #[test]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn a_sheared_or_anisotropic_picture_has_no_placed_resolution() {
         for (name, placement) in [
             ("shear", &b"q 612 0 9 5760 0 0 cm /Scan Do Q"[..]),
@@ -313,6 +319,7 @@ mod proven_source_dpi_tests {
     }
 
     #[test]
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
     fn a_page_with_a_user_unit_has_no_placed_resolution() {
         const PARENT: &[u8] = b"/Parent 2 0 R";
         let start = SCAN.windows(PARENT.len()).position(|w| w == PARENT).unwrap();
@@ -406,7 +413,7 @@ mod proven_source_dpi_tests {
     }
 }
 
-#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 mod placed_picture_dpi_tests {
     use super::placed_picture_dpis;
     use crate::extractors::security::SecurityLimits;
