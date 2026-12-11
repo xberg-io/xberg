@@ -403,6 +403,7 @@ pub(crate) fn take_or_create_engine(
             crate::ort_discovery::ensure_ort_available();
             LayoutEngine::from_config_with_thread_budget(create_config, thread_budget)
         },
+        LayoutError::pool_wait_timeout,
     )?;
     tracing::debug!(layout_model = engine.model_name(), "layout engine acquired");
     Ok(engine)
@@ -453,6 +454,7 @@ pub(crate) fn take_or_create_tatr(
                 model,
             })
         },
+        LayoutError::pool_wait_timeout,
     );
 
     match result {
@@ -542,6 +544,7 @@ pub(crate) fn take_or_create_slanet(
                 model,
             })
         },
+        LayoutError::pool_wait_timeout,
     );
 
     match result {
@@ -643,6 +646,7 @@ pub(crate) fn take_or_create_table_classifier(
                 model,
             })
         },
+        LayoutError::pool_wait_timeout,
     );
 
     match result {
@@ -788,6 +792,7 @@ mod availability_tests {
                         model: 2,
                     })
                 },
+                |_| (),
             )
             .unwrap();
 
@@ -820,6 +825,7 @@ mod availability_tests {
                         model: 2,
                     })
                 },
+                |_| (),
             )
             .unwrap();
 

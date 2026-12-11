@@ -33,6 +33,15 @@ pub enum LayoutError {
 
 #[cfg(feature = "layout-detection")]
 impl LayoutError {
+    /// A wait on a pooled layout model outlasted [`crate::model_cache::MODEL_WAIT_TIMEOUT`].
+    #[cfg(any(feature = "pdf", feature = "ocr", feature = "ocr-wasm"))]
+    pub(crate) fn pool_wait_timeout(waited: std::time::Duration) -> Self {
+        Self::Inference(format!(
+            "timed out after {}s waiting for a pooled layout model",
+            waited.as_secs()
+        ))
+    }
+
     /// A runtime that could not be loaded becomes `Inference`: it carries no `ort::Error`, and
     /// building one would make ort retry its own library search. ~keep
     pub(crate) fn from_ort_session(error: crate::ort_discovery::OrtSessionError) -> Self {

@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::control::{WorkerControl, check_control, run_controlled, run_controlled_with_factory};
 use super::policy::{invalid, model_identity, validate_config, validate_request};
@@ -10,13 +10,6 @@ use super::{
 };
 
 const MAX_CONCURRENT_REQUESTS: usize = 1;
-
-fn pool_wait_timeout(waited: Duration) -> crate::XbergError {
-    crate::XbergError::Timeout {
-        elapsed_ms: u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
-        limit_ms: u64::try_from(crate::model_cache::MODEL_WAIT_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
-    }
-}
 
 struct ClassifierState {
     config: LocalClassificationConfig,
@@ -108,7 +101,7 @@ impl LocalTextClassifier {
             let model = state.pool.take_or_create_matching(
                 |model| model.identity == identity && model.session_options == session_options,
                 || load_model(&state.config, &control),
-                pool_wait_timeout,
+                crate::model_cache::wait_timeout_error,
             )?;
             control.check()?;
             let info = model.info.clone();
@@ -219,7 +212,7 @@ fn classify_admitted(
     let mut model = state.pool.take_or_create_matching(
         |model| model.identity == identity && model.session_options == session_options,
         || Err(invalid("Local NLI session is not cached; explicitly prepare again")),
-        pool_wait_timeout,
+        crate::model_cache::wait_timeout_error,
     )?;
     control.check()?;
     super::execution::classify_prepared(&mut model, &state.config, text, labels, control)
