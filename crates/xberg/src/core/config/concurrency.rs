@@ -1,6 +1,6 @@
 //! Concurrency and thread pool configuration.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Once, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -90,6 +90,11 @@ pub struct ConcurrencyConfig {
 }
 
 static POOL_INIT: Once = Once::new();
+/// Pid of the process that first created a thread pool that cannot be rebuilt (the global Rayon
+/// pool or an ONNX Runtime session), or `0` when none exists yet. `fork(2)` leaves only the
+/// forking thread in the child, so those pools have no workers there and any work sent to them
+/// waits forever.
+static POOL_OWNER_PID: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_THREAD_BUDGET: AtomicUsize = AtomicUsize::new(0);
 static ACTIVE_RECOGNITION_CONCURRENCY: AtomicUsize = AtomicUsize::new(0);
 
@@ -796,6 +801,33 @@ impl ActiveLimits<'_> {
     }
 }
 
+/// Record the current process as owner of the pools that a forked child cannot reuse.
+///
+/// The first caller wins; later calls and calls from other processes leave the owner unchanged.
+pub(crate) fn record_pool_owner() {
+    let _ = POOL_OWNER_PID.compare_exchange(0, std::process::id(), Ordering::AcqRel, Ordering::Acquire);
+}
+
+/// Fail when the Rayon pool or an ONNX Runtime session was created by another process.
+///
+/// A forked child inherits those pools without their worker threads, so a parallel iterator or an
+/// inference call would hang. The pools cannot be rebuilt in place, so the child gets an error
+/// instead of a hang.
+pub(crate) fn ensure_pools_usable() -> crate::Result<()> {
+    pool_owner_error(POOL_OWNER_PID.load(Ordering::Acquire), std::process::id())
+}
+
+fn pool_owner_error(owner: u32, current: u32) -> crate::Result<()> {
+    if owner == 0 || owner == current {
+        return Ok(());
+    }
+    Err(crate::XbergError::Other(format!(
+        "xberg's thread pools (Rayon, ONNX Runtime) were created in process {owner} and cannot run in \
+         forked process {current}, which has none of their worker threads; initialise xberg after the \
+         fork, or start workers with the spawn method instead of fork"
+    )))
+}
+
 /// Build the process-wide Rayon global pool with `budget` threads.
 ///
 /// A build failure means a global pool already exists. The only way that can
@@ -806,6 +838,7 @@ impl ActiveLimits<'_> {
 /// got there first.
 #[cfg(not(target_arch = "wasm32"))]
 fn build_global_rayon_pool(budget: usize) {
+    record_pool_owner();
     if let Err(_err) = rayon::ThreadPoolBuilder::new().num_threads(budget).build_global() {
         tracing::debug!(
             budget,

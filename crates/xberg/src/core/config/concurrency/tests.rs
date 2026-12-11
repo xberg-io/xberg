@@ -921,3 +921,14 @@ fn explicit_max_threads_is_not_divided_among_worker_processes() {
     };
     assert_eq!(divide_automatic_budget(Some(&config), 6, 3), 6);
 }
+
+#[test]
+fn pool_owner_error_names_both_processes_and_passes_the_owner_and_an_empty_slot() {
+    assert!(pool_owner_error(0, 20).is_ok());
+    assert!(pool_owner_error(10, 10).is_ok());
+    let message = pool_owner_error(10, 20)
+        .expect_err("a pool owned by another process is unusable")
+        .to_string();
+    assert!(message.contains("process 10"), "{message}");
+    assert!(message.contains("forked process 20"), "{message}");
+}

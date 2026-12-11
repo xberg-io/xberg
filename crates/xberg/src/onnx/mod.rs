@@ -672,6 +672,7 @@ pub(crate) fn build_session_with(
     commit: impl FnOnce(&mut ort::session::builder::SessionBuilder) -> ort::Result<ort::session::Session>,
 ) -> crate::Result<ort::session::Session> {
     let thread_budget = intra_thread_count(options);
+    crate::core::config::concurrency::record_pool_owner();
     // Resolved before any ort call: an unloaded runtime must not become an `ort::Error`, whose
     // construction makes ort retry its own library search. The message names every path
     // searched, so it is kept rather than replaced by the generic install hint. ~keep

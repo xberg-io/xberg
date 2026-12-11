@@ -530,6 +530,7 @@ fn read_for_recovery(path: &Path, config: &ExtractionConfig) -> Option<Vec<u8>> 
 /// dispatch/fallback logic to [`extract_with_candidates`].
 async fn extract_file_uncached(path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<ExtractedDocument> {
     crate::core::config::concurrency::init_thread_pools(config.concurrency.as_ref());
+    crate::core::config::concurrency::ensure_pools_usable()?;
 
     crate::extractors::ensure_initialized()?;
 
@@ -1106,6 +1107,7 @@ pub(in crate::core::extractor) async fn extract_bytes_with_extractor_and_layout_
     let config = config.as_ref();
 
     crate::core::config::concurrency::init_thread_pools(config.concurrency.as_ref());
+    crate::core::config::concurrency::ensure_pools_usable()?;
 
     crate::extractors::ensure_initialized()?;
 

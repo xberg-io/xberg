@@ -153,6 +153,12 @@ Your application can start several extractions at once with the concurrency prim
 
 For a fixed list of documents, prefer `extract_batch`. It divides the budget between document workers for you. See [Batch Processing](/guides/extraction/#batch-processing).
 
+## Forking after use
+
+`fork(2)` leaves only the forking thread in the child. The Rayon pool and every ONNX Runtime session that the parent created have no worker threads there, so work sent to them waits forever. The shared Tokio runtime is rebuilt in the child, but those pools cannot be.
+
+A child forked from a process that already extracted a document, as with `gunicorn --preload` or `multiprocessing` with the fork start method, therefore gets an error from the first extraction instead of a hang. Initialise xberg after the fork (load it in the worker, not in the preloading parent), or start workers with the spawn method.
+
 ## See Also
 
 - [CLI Reference](/reference/cli/) - `--max-threads`, `--max-concurrent` and `--max-concurrent-ocr` flags
