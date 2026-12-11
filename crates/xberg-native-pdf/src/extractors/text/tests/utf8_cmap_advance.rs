@@ -166,3 +166,43 @@ fn identity_cmap_keeps_two_byte_codes_for_the_same_bytes() {
     assert_advance(advance_of(identity(), b"\xE6\x97\xA5\xE6\x9C\xAC", 0.0), 36.0);
     assert_advance(advance_of(identity(), b"\x00\x20", 5.0), 12.0);
 }
+
+/// A Type0 font with 2-byte codes: 0001 is a space, 0002 maps to the empty string, 0003 to "A".
+pub(in crate::extractors::text) fn type0_font_with_space_empty_and_letter() -> FontInfo {
+    let to_unicode = b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+        3 beginbfchar\n<0001> <0020>\n<0002> <>\n<0003> <0041>\nendbfchar\n"
+        .to_vec();
+    FontInfo {
+        base_font: "TwoByteFont".to_string(),
+        subtype: "Type0".to_string(),
+        encoding: crate::fonts::Encoding::Standard("Identity-H".to_string()),
+        to_unicode: Some(crate::fonts::LazyCMap::new(to_unicode)),
+        cid_font_type: Some("CIDFontType2".to_string()),
+        has_explicit_dw: true,
+        ..create_test_font()
+    }
+}
+
+fn ink_of_type0_show(show: &[u8]) -> Option<(f32, f32)> {
+    let mut extractor = TextExtractor::new();
+    extractor.merging_config = SpanMergingConfig::legacy();
+    extractor.add_font("F1".to_string(), type0_font_with_space_empty_and_letter());
+    let spans = extractor.extract_text_spans(show).unwrap();
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    spans[0].ink_x_range()
+}
+
+/// A space puts no ink on the page and a letter does, in both the `Tj` and the `TJ` show path.
+#[test]
+fn a_type0_space_adds_no_ink_and_a_letter_does() {
+    for show in [
+        b"BT /F1 12 Tf 100 700 Td <00010003> Tj ET".as_slice(),
+        b"BT /F1 12 Tf 100 700 Td [<00010003>] TJ ET".as_slice(),
+    ] {
+        let (start, end) = ink_of_type0_show(show).expect("the letter measured its ink");
+        assert!((start - 112.0).abs() < 1e-3, "ink starts after the space: {start}");
+        assert!((end - 124.0).abs() < 1e-3, "ink ends with the letter: {end}");
+    }
+    assert_eq!(ink_of_type0_show(b"BT /F1 12 Tf 100 700 Td <0001> Tj ET"), None);
+    assert_eq!(ink_of_type0_show(b"BT /F1 12 Tf 100 700 Td [<0001>] TJ ET"), None);
+}
