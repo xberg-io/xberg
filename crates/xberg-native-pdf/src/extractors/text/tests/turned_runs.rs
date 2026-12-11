@@ -235,13 +235,21 @@ const LABEL_DEGREES: f32 = 20.0;
 
 /// The label `x   + 6x`, one show per glyph with drawn spaces, from (300, 300).
 fn spaced_label() -> String {
-    glyph_run("x   + 6x", 300.0, 300.0, |_| LABEL_DEGREES, (usize::MAX, 0.0))
+    spaced_label_at(LABEL_DEGREES)
 }
 
-/// One show of `glyph`, drawn after the label and turned `degrees`, at `along` the label's
-/// baseline and `across` it, in the label's frame.
+fn spaced_label_at(label_degrees: f32) -> String {
+    glyph_run("x   + 6x", 300.0, 300.0, |_| label_degrees, (usize::MAX, 0.0))
+}
+
+/// One show of `glyph` at 7 points, drawn after the label and turned `degrees`, at `along` the
+/// label's baseline and `across` it, in the label's frame.
 fn beside_label(glyph: char, degrees: f32, along: f32, across: f32) -> String {
-    let (sin, cos) = LABEL_DEGREES.to_radians().sin_cos();
+    beside_label_at(LABEL_DEGREES, glyph, degrees, along, across)
+}
+
+fn beside_label_at(label_degrees: f32, glyph: char, degrees: f32, along: f32, across: f32) -> String {
+    let (sin, cos) = label_degrees.to_radians().sin_cos();
     let x = 300.0 + along * cos - across * sin;
     let y = 300.0 + along * sin + across * cos;
     let (turn_sin, turn_cos) = degrees.to_radians().sin_cos();
@@ -332,12 +340,43 @@ fn upright_span_above_the_baseline_inside_a_turned_label_leaves_it_unfolded() {
 #[test]
 fn span_turned_with_the_label_on_its_baseline_inside_it_leaves_it_folded() {
     // A mark drawn over the label on its baseline is not below it. The positions are printed to two
-    // digits, so the mark lands a few thousandths of a point to one side of the baseline or the other. ~keep
-    for along in [0.5, 6.3, 13.0, 25.0, 31.0, 37.0] {
-        let stream = spaced_label() + &beside_label('1', LABEL_DEGREES, along, 0.0);
-        let spans = extract(&stream);
-        assert!(label_is_folded(&spans), "along {along}: {:?}", texts(&spans));
+    // digits, so the mark lands a few thousandths of a point to one side of the baseline or the other.
+    // At 45 degrees the label's glyphs stay one show each, so the mark sits beside a glyph of it. ~keep
+    for label_degrees in [LABEL_DEGREES, 45.0, 90.0, 135.0] {
+        for along in [0.5, 6.3, 13.0, 25.0, 31.0, 37.0] {
+            let stream =
+                spaced_label_at(label_degrees) + &beside_label_at(label_degrees, '1', label_degrees, along, 0.0);
+            let spans = extract(&stream);
+            assert!(
+                label_is_folded(&spans),
+                "{label_degrees} degrees, along {along}: {:?}",
+                texts(&spans)
+            );
+        }
     }
+}
+
+/// The page y of the span that reads `1`.
+fn mark_y(spans: &[TextSpan]) -> f32 {
+    span_reading(spans, "1").bbox.y
+}
+
+#[test]
+fn mark_turned_with_a_label_keeps_its_drawn_baseline() {
+    // The 7 point mark sits 4.95 points above and right of the glyph before it, where an upright
+    // superscript would sit after an upright glyph. It is turned, so it stays where it is drawn. ~keep
+    let stream = spaced_label_at(45.0) + &beside_label_at(45.0, '1', 45.0, 13.0, 0.0);
+    let spans = extract(&stream);
+    assert!((mark_y(&spans) - 309.19).abs() < 0.01, "{spans:?}");
+}
+
+#[test]
+fn turned_mark_after_an_upright_word_keeps_its_drawn_baseline() {
+    // The mark turned 45 degrees starts 1 point past the word's end, 3 points above its baseline,
+    // where an upright superscript would move onto the word's line. ~keep
+    let stream = straight("AREA", 300.0, 300.0, 0.0) + "/F1 7 Tf\n0.7071 0.7071 -0.7071 0.7071 325 303 Tm (1) Tj\n";
+    let spans = extract(&stream);
+    assert!((mark_y(&spans) - 303.0).abs() < 0.01, "{spans:?}");
 }
 
 #[test]
