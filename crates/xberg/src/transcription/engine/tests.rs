@@ -89,8 +89,11 @@ fn a_failing_window_is_skipped_and_the_rest_are_kept() {
     let ms_per_sample = 1000.0 / 16_000.0;
     let mut calls = 0usize;
 
-    let (segments, warnings, first_error, any_success) =
-        transcribe_chunks_with_isolation(&samples, ms_per_sample, |_chunk, _duration| {
+    let (segments, warnings, first_error, any_success) = transcribe_chunks_with_isolation(
+        &samples,
+        ms_per_sample,
+        || false,
+        |_chunk, _duration| {
             let index = calls;
             calls += 1;
             if index == 1 {
@@ -98,7 +101,9 @@ fn a_failing_window_is_skipped_and_the_rest_are_kept() {
             } else {
                 Ok(vec![(0, 30_000, format!("chunk-{index}"))])
             }
-        });
+        },
+    )
+    .expect("never asked to stop");
 
     assert!(any_success, "chunks 0 and 2 succeeded");
     assert_eq!(calls, 3, "expected three 30-second windows");
@@ -119,13 +124,37 @@ fn every_window_failing_reports_the_first_error() {
     let samples = vec![0.0_f32; WHISPER_CHUNK_SAMPLES + 1];
     let ms_per_sample = 1000.0 / 16_000.0;
 
-    let (segments, warnings, first_error, any_success) =
-        transcribe_chunks_with_isolation(&samples, ms_per_sample, |_chunk, _duration| {
-            Err(TranscriptionError::Shape("boom".into()))
-        });
+    let (segments, warnings, first_error, any_success) = transcribe_chunks_with_isolation(
+        &samples,
+        ms_per_sample,
+        || false,
+        |_chunk, _duration| Err(TranscriptionError::Shape("boom".into())),
+    )
+    .expect("never asked to stop");
 
     assert!(!any_success, "no window succeeded");
     assert!(segments.is_empty(), "no partial text to return");
     assert_eq!(warnings.len(), 2, "both windows must warn");
     assert!(first_error.is_some(), "the caller must be able to fail the whole call");
+}
+
+/// A cancelled or timed-out extraction must stop between windows instead of decoding the rest.
+#[test]
+fn a_stop_request_ends_the_window_loop_before_the_next_window() {
+    let samples = vec![0.0_f32; WHISPER_CHUNK_SAMPLES * 4];
+    let ms_per_sample = 1000.0 / 16_000.0;
+    let calls = std::cell::Cell::new(0usize);
+
+    let outcome = transcribe_chunks_with_isolation(
+        &samples,
+        ms_per_sample,
+        || calls.get() >= 1,
+        |_chunk, _duration| {
+            calls.set(calls.get() + 1);
+            Ok(vec![(0, 30_000, "text".to_string())])
+        },
+    );
+
+    assert!(outcome.is_none(), "a stopped loop returns no partial transcript");
+    assert_eq!(calls.get(), 1, "the loop must not decode a window after the stop");
 }

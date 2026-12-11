@@ -1075,6 +1075,7 @@ async fn recognize_assembled_formula_regions(
     rgb: &image::RgbImage,
     detections: &[crate::layout::LayoutDetection],
     layout: &crate::core::config::LayoutDetectionConfig,
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) {
     if layout.formula_model != Some(crate::core::config::layout::FormulaModel::LatexOcr) {
         return;
@@ -1086,7 +1087,7 @@ async fn recognize_assembled_formula_regions(
         let Some(crop) = crop_layout_region(rgb, detection) else {
             continue;
         };
-        match recognize_formula_crop_blocking(crop, layout.acceleration.clone()).await {
+        match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
             Ok((Some(latex), recovery)) => {
                 doc.processing_warnings.extend(recovery);
                 let target = crate::types::BoundingBox {
@@ -1114,6 +1115,8 @@ async fn recognize_assembled_formula_regions(
                 }
             }
             Ok((None, recovery)) => doc.processing_warnings.extend(recovery),
+            // The extraction is being cancelled or timed out; the remaining crops would only burn CPU. ~keep
+            Err(crate::formula_recognition::FormulaError::Cancelled) => return,
             Err(error) => {
                 tracing::warn!(error = %error, "cached-path formula recognition failed; keeping OCR text");
                 doc.processing_warnings.push(formula_failure_warning(
@@ -1214,7 +1217,7 @@ async fn extract_layout_regions(
             && layout.formula_model == Some(crate::core::config::layout::FormulaModel::LatexOcr)
             && let Some(crop) = crop_layout_region(rgb, detection)
         {
-            match recognize_formula_crop_blocking(crop, layout.acceleration.clone()).await {
+            match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
                 Ok((Some(latex), recovery)) => {
                     processing_warnings.extend(recovery);
                     push_mapped_layout_text(&mut builder, &mut formulas, detection, &latex);
@@ -2984,6 +2987,12 @@ fn normalize_image_bytes_for_ocr(
             return Ok(unchanged_ocr_image());
         }
     };
+    if result.dimensions == (width as usize, height as usize) {
+        return Ok(NormalizedOcrImage {
+            bytes: None,
+            metadata: Some(result.metadata),
+        });
+    }
     let (new_width, new_height) = result.dimensions;
     let new_width = u32::try_from(new_width)
         .map_err(|_| crate::extraction::image_decode::image_dimension_error(u32::MAX, u32::MAX, u64::MAX, u64::MAX))?;
@@ -3027,9 +3036,14 @@ fn encode_rgb_as_png(rgb_data: &[u8], width: u32, height: u32) -> Result<Vec<u8>
     use image::ImageEncoder;
 
     let mut png = std::io::Cursor::new(Vec::new());
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(rgb_data, width, height, image::ExtendedColorType::Rgb8)
-        .map_err(|error| crate::XbergError::Other(format!("Failed to encode normalized image as PNG: {error}")))?;
+    // The PNG is a transient buffer decoded by the OCR backend, so compression ratio does not matter.
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut png,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(rgb_data, width, height, image::ExtendedColorType::Rgb8)
+    .map_err(|error| crate::XbergError::Other(format!("Failed to encode normalized image as PNG: {error}")))?;
     Ok(png.into_inner())
 }
 
@@ -4270,7 +4284,8 @@ async fn finish_cached_layout_ocr(
     let mut structured = structured;
     #[cfg(feature = "formula-recognition")]
     if let Some(layout) = config.resolved_layout_config() {
-        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout).await;
+        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout, config.cancel_token.as_ref())
+            .await;
     }
     #[cfg(not(feature = "formula-recognition"))]
     let _ = config;
@@ -5480,6 +5495,10 @@ mod tests {
             )
             .expect("normalization must succeed");
 
+            assert!(
+                normalized.bytes.is_none(),
+                "an unchanged image must reuse the input bytes instead of re-encoding a PNG"
+            );
             let metadata = normalized.metadata.expect("preprocessing metadata is recorded");
             assert!(
                 metadata.skipped_resize,
@@ -9845,7 +9864,7 @@ mod tests {
             let mut formulas = Vec::new();
             push_mapped_layout_text(&mut builder, &mut formulas, &detection, "ocr text");
             let mut doc = build_region_ocr_document(builder, formulas, Vec::new());
-            recognize_assembled_formula_regions(&mut doc, &page(kind), &[detection], &layout(provider)).await;
+            recognize_assembled_formula_regions(&mut doc, &page(kind), &[detection], &layout(provider), None).await;
             doc
         }
 

@@ -32,7 +32,7 @@ use raster_dpi::{partition_page_render_outcomes, partition_raster_dpis};
 // callers in the `#[cfg(all(test, feature = "ocr"))]` test module. ~keep
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
 pub(crate) fn render_selected_pages_for_ocr(
-    content: &[u8],
+    content: &bytes::Bytes,
     page_indices: &[usize],
 ) -> crate::Result<Vec<(usize, image::DynamicImage)>> {
     let (doc, page_count, page_rotations) = open_pdf_for_page_ocr(content)?;
@@ -50,20 +50,21 @@ pub(crate) fn render_selected_pages_for_ocr(
     Ok(pages)
 }
 #[cfg(all(test, feature = "ocr", feature = "pdf"))]
-pub(super) fn open_pdf_for_page_ocr(content: &[u8]) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
+pub(super) fn open_pdf_for_page_ocr(
+    content: &bytes::Bytes,
+) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
     open_pdf_for_page_ocr_limited(content, None)
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn open_pdf_for_page_ocr_limited(
-    content: &[u8],
+    content: &bytes::Bytes,
     limit: Option<usize>,
 ) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    let doc =
-        crate::pdf::native::open_page_prefix(content.to_vec(), limit).map_err(|e| crate::XbergError::Parsing {
-            message: format!("Failed to open PDF for rendering: {}", e),
-            source: None,
-        })?;
+    let doc = crate::pdf::native::open_page_prefix(content.clone(), limit).map_err(|e| crate::XbergError::Parsing {
+        message: format!("Failed to open PDF for rendering: {}", e),
+        source: None,
+    })?;
 
     let page_count = doc.page_count().map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to get PDF page count: {}", e),
@@ -106,11 +107,11 @@ pub(super) struct PreRenderedPageGeometry {
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn pre_rendered_page_geometry(
-    content: &[u8],
+    content: &bytes::Bytes,
     page_count: usize,
     limit: Option<usize>,
 ) -> PreRenderedPageGeometry {
-    match crate::pdf::native::open_page_prefix(content.to_vec(), limit) {
+    match crate::pdf::native::open_page_prefix(content.clone(), limit) {
         Ok(doc) => PreRenderedPageGeometry {
             rotations: crate::pdf::render::get_page_rotations(&doc, page_count),
             dimensions_pt: (0..page_count).map(|page| page_dimensions_pt(&doc, page)).collect(),
@@ -162,25 +163,27 @@ pub(super) fn pre_rendered_page_source_dpi(
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 #[cfg(test)]
-pub(super) fn open_pdf_for_full_ocr(content: &[u8]) -> crate::Result<FullPdfRenderState> {
+pub(super) fn open_pdf_for_full_ocr(content: &bytes::Bytes) -> crate::Result<FullPdfRenderState> {
     open_pdf_for_full_ocr_limited(content, None)
 }
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
-pub(super) fn open_pdf_for_full_ocr_limited(content: &[u8], limit: Option<usize>) -> crate::Result<FullPdfRenderState> {
+pub(super) fn open_pdf_for_full_ocr_limited(
+    content: &bytes::Bytes,
+    limit: Option<usize>,
+) -> crate::Result<FullPdfRenderState> {
     let (document, count, rotations) = open_pdf_for_full_ocr_unshared(content, limit)?;
     Ok((std::sync::Arc::new(document), count, rotations))
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 fn open_pdf_for_full_ocr_unshared(
-    content: &[u8],
+    content: &bytes::Bytes,
     limit: Option<usize>,
 ) -> crate::Result<(xberg_native_pdf::PdfDocument, usize, Vec<u32>)> {
-    let doc =
-        crate::pdf::native::open_page_prefix(content.to_vec(), limit).map_err(|e| crate::XbergError::Parsing {
-            message: format!("Failed to open PDF for OCR streaming: {:?}", e),
-            source: None,
-        })?;
+    let doc = crate::pdf::native::open_page_prefix(content.clone(), limit).map_err(|e| crate::XbergError::Parsing {
+        message: format!("Failed to open PDF for OCR streaming: {:?}", e),
+        source: None,
+    })?;
     let page_count = doc.page_count().map_err(|e| crate::XbergError::Parsing {
         message: format!("Failed to get document page count: {:?}", e),
         source: None,
@@ -1056,7 +1059,7 @@ pub(super) async fn recover_page_text_from_image_xobjects(
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(super) fn fallback_render_document<'a>(
     memo: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     page_limit: Option<usize>,
 ) -> Option<&'a xberg_native_pdf::PdfDocument> {
     memo.get_or_insert_with(|| {
@@ -1087,7 +1090,7 @@ pub(super) fn fallback_render_document<'a>(
 pub(super) fn whole_page_raster_for_ocr_page(
     lazy_pdf_render_state: Option<&FullPdfRenderState>,
     fallback_pdf_state: &mut Option<Option<xberg_native_pdf::PdfDocument>>,
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     page_limit: Option<usize>,
     page_idx: usize,
 ) -> bool {
@@ -1110,7 +1113,7 @@ pub(super) fn single_block_for_ocr_page(
     page_number: usize,
     lazy_pdf_render_state: Option<&FullPdfRenderState>,
     fallback_pdf_state: &mut Option<Option<xberg_native_pdf::PdfDocument>>,
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     page_limit: Option<usize>,
     page_idx: usize,
 ) -> bool {
@@ -1126,7 +1129,7 @@ pub(super) fn single_block_for_ocr_page(
 fn ocr_page_document<'a>(
     lazy_pdf_render_state: Option<&'a FullPdfRenderState>,
     fallback_pdf_state: &'a mut Option<Option<xberg_native_pdf::PdfDocument>>,
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     page_limit: Option<usize>,
 ) -> Option<&'a xberg_native_pdf::PdfDocument> {
     match lazy_pdf_render_state {

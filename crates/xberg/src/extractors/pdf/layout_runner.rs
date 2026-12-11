@@ -2310,12 +2310,15 @@ mod tests {
     fn layout_and_standalone_ocr_paths_share_rotation_normalization() {
         for rotation in [0, 90, 180, 270] {
             let bytes = rotated_pdf(false, rotation);
-            let standalone = crate::extractors::pdf::ocr::render_selected_pages_for_ocr(&bytes, &[0])
-                .expect("standalone OCR page should render")
-                .pop()
-                .expect("fixture should contain one page")
-                .1
-                .to_rgb8();
+            let standalone = crate::extractors::pdf::ocr::render_selected_pages_for_ocr(
+                &bytes::Bytes::copy_from_slice(&bytes),
+                &[0],
+            )
+            .expect("standalone OCR page should render")
+            .pop()
+            .expect("fixture should contain one page")
+            .1
+            .to_rgb8();
             let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("layout OCR fixture PDF must open");
             let mut layout_pages = render_layout_chunk(
                 &document,
