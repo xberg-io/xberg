@@ -57,9 +57,10 @@ impl<'doc> TextExtractor<'doc> {
     /// The fold joins the pieces of a run at the origin of the first one, so the off-page test that
     /// runs after the fold would give the whole run the verdict of its first piece: a run that starts
     /// below the page would lose the pieces on it, and a run that ends beyond the far edge would keep
-    /// the piece off it. Each piece is judged before the fold, by the test that judges a span after
-    /// it, so the fold never changes which drawn pieces reach the page. Spans outside every run keep
-    /// the later test alone. ~keep
+    /// the piece off it. Each piece is judged before the fold, by the tests that judge it alone after
+    /// the fold would have joined it: the off-page test of the document, and the page-margin test
+    /// on the middle of a turned piece's page-y extent. The fold then never changes which drawn
+    /// pieces reach the page. Spans outside every run keep the later tests alone. ~keep
     fn without_offpage_run_pieces(
         &self,
         spans: Vec<TextSpan>,
@@ -71,7 +72,7 @@ impl<'doc> TextExtractor<'doc> {
         };
         let mut offpage = vec![false; spans.len()];
         for &index in runs.iter().flatten() {
-            offpage[index] = !spans[index].overlaps(bounds);
+            offpage[index] = !spans[index].piece_is_on_page(bounds);
         }
         if !offpage.contains(&true) {
             return (spans, marks, runs);
