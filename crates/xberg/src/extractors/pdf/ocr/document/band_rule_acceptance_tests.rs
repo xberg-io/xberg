@@ -574,8 +574,21 @@ fn bandtable_an_equal_table_row_does_not_take_the_native_row_before_its_formatte
 fn bandacc_a_sign_before_a_currency_prefix_is_content_of_the_number() {
     assert!(!lacks_only_marks("$5", "-$5"));
     assert!(!lacks_only_marks("Total $5", "Total -$5"));
-    assert!(!lacks_only_marks("5", "+$5"));
-    assert!(!lacks_only_marks("5", "-\u{20ac}\u{a3}5"));
+    for sign in ['-', '+', '\u{2212}', '\u{2013}'] {
+        assert!(
+            !lacks_only_marks("$5", &format!("{sign}$5")),
+            "the sign {sign:?} before a currency sign belongs to the number"
+        );
+    }
+    for currency in [
+        '$', '\u{20ac}', '\u{a3}', '\u{a5}', '\u{20b9}', '\u{20a9}', '\u{20bd}', '\u{20ba}', '\u{20aa}', '\u{20ab}',
+        '\u{20a6}', '\u{20b1}', '\u{e3f}',
+    ] {
+        assert!(
+            !lacks_only_marks(&format!("{currency}5"), &format!("-{currency}5")),
+            "the sign before the currency sign {currency:?} belongs to the number"
+        );
+    }
     assert!(
         lacks_only_marks("Total $5", "Total $5*"),
         "a mark after the number is lacking"
@@ -659,6 +672,42 @@ fn bandtable_a_plain_paragraph_with_a_leading_pipe_is_not_a_table_row() {
         "{text:?}"
     );
     assert_eq!(lines_equal(&text, ocr), 0, "the paragraph pairs and leaves: {text:?}");
+}
+
+/// A plain OCR paragraph that only ends with a pipe is no table row either: on a structured page it
+/// pairs with the native row that adds a period, and the native row replaces it.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_a_plain_paragraph_with_a_trailing_pipe_is_not_a_table_row() {
+    let ocr = "Quarterly planning committee report |";
+    let text = page_text(&["Quarterly planning committee report."], &[ocr], Kind::Paragraph);
+    assert_eq!(
+        lines_equal(&text, "Quarterly planning committee report."),
+        1,
+        "{text:?}"
+    );
+    assert_eq!(lines_equal(&text, ocr), 0, "the paragraph pairs and leaves: {text:?}");
+}
+
+/// An OCR row that only ends with a pipe is no table row, so the whole row is the cell text: the pipe
+/// of the native row `Item | Qty` is in it, and the OCR row covers the native row.
+#[test]
+fn bandtable_a_row_that_only_ends_with_a_pipe_holds_the_pipe_of_the_native_row() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Item | Qty"], &["Item Qty |"], kind);
+        assert_eq!(lines_equal(&text, "Item Qty |"), 1, "{kind:?}: {text:?}");
+        assert_eq!(lines_equal(&text, "Item | Qty"), 0, "{kind:?}: {text:?}");
+    }
+}
+
+/// An OCR table row never reads as a misread of a native row: the native row `Item | Qty` has no
+/// literal pipe in `|Item Qty|`, so it prints, and the table row stays.
+#[cfg(feature = "pdf")]
+#[test]
+fn bandtable_a_table_row_is_never_a_misread_of_a_native_row() {
+    let text = page_text(&["Item | Qty"], &["|Item Qty|"], Kind::Paragraph);
+    assert_eq!(lines_equal(&text, "Item | Qty"), 1, "the native row prints: {text:?}");
+    assert_eq!(lines_equal(&text, "|Item Qty|"), 1, "the table row stays: {text:?}");
 }
 
 /// A table row that reads the native row as Markdown text covers it: the native row is not printed
