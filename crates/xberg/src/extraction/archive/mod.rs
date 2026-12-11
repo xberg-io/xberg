@@ -197,6 +197,7 @@ impl<'a> DecompressedBudget<'a> {
 }
 
 pub(crate) struct MemberContents {
+    /// Raw bytes of every member except a text member whose bytes equal its `text` entry.
     pub(crate) bytes: AHashMap<String, Vec<u8>>,
     pub(crate) text: AHashMap<String, String>,
     pub(crate) skipped_paths: Vec<String>,
@@ -222,21 +223,36 @@ impl MemberContents {
         })
     }
 
-    fn insert(&mut self, path: String, bytes: Vec<u8>, format: &str) -> Result<()> {
-        if let Some(limit) = self.text_limit(&path) {
-            let text = decode_archive_text(&bytes, &path);
-            self.decoded_size = self
-                .decoded_size
-                .checked_add(text.len() as u64)
-                .ok_or_else(|| XbergError::validation("Archive decoded text size overflows u64".to_string()))?;
-            if self.decoded_size > limit {
-                return Err(XbergError::validation(format!(
-                    "{format} archive text content exceeds limit: {} bytes (max: {limit} bytes)",
-                    self.decoded_size
-                )));
-            }
-            self.text.insert(path.clone(), text);
+    /// Charge `text` against the decoded-text limit and keep it under `path`.
+    fn insert_text(&mut self, path: String, text: String, limit: u64, format: &str) -> Result<()> {
+        self.decoded_size = self
+            .decoded_size
+            .checked_add(text.len() as u64)
+            .ok_or_else(|| XbergError::validation("Archive decoded text size overflows u64".to_string()))?;
+        if self.decoded_size > limit {
+            return Err(XbergError::validation(format!(
+                "{format} archive text content exceeds limit: {} bytes (max: {limit} bytes)",
+                self.decoded_size
+            )));
         }
+        self.text.insert(path, text);
+        Ok(())
+    }
+
+    /// A text member that is valid UTF-8 without a BOM is kept only as `text`: its bytes are
+    /// `text.as_bytes()`, so holding both would copy the member. Every other member keeps its bytes.
+    fn insert(&mut self, path: String, bytes: Vec<u8>, format: &str) -> Result<()> {
+        let Some(limit) = self.text_limit(&path) else {
+            self.bytes.insert(path, bytes);
+            return Ok(());
+        };
+        let bytes = match String::from_utf8(bytes) {
+            Ok(text) if !text.starts_with('\u{FEFF}') => return self.insert_text(path, text, limit, format),
+            Ok(text) => text.into_bytes(),
+            Err(error) => error.into_bytes(),
+        };
+        let text = decode_archive_text(&bytes, &path);
+        self.insert_text(path.clone(), text, limit, format)?;
         self.bytes.insert(path, bytes);
         Ok(())
     }

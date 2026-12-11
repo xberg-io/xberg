@@ -507,3 +507,29 @@ fn gzip_budget_includes_binary_output() {
     .unwrap_err();
     assert!(error.to_string().contains("data.bin"));
 }
+
+#[test]
+fn zip_text_member_bom_is_stripped_and_plain_member_is_unchanged() {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let options = FileOptions::<'_, '_, ()>::default();
+        zip.start_file("bom.txt", options).unwrap();
+        zip.write_all("\u{FEFF}caf\u{e9} bom".as_bytes()).unwrap();
+        zip.start_file("plain.txt", options).unwrap();
+        zip.write_all("caf\u{e9} plain".as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let bytes = cursor.into_inner();
+    let contents = extract_zip_text_content(
+        &bytes,
+        &default_limits(),
+        &mut DecompressedBudget::new(default_limits().max_archive_size as u64),
+    )
+    .unwrap();
+
+    assert_eq!(contents.len(), 2);
+    assert_eq!(contents.get("bom.txt").unwrap(), "caf\u{e9} bom");
+    assert_eq!(contents.get("plain.txt").unwrap(), "caf\u{e9} plain");
+}
