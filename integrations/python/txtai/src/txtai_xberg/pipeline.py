@@ -3,25 +3,31 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, TypeVar
 
-from xberg import ExtractInput, extract_batch
+from xberg import ExtractInput, ExtractionErrorItem, extract_batch
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from xberg import (
         Chunk,
         ExtractedDocument,
         ExtractionConfig,
-        ExtractionErrorItem,
         ExtractionResult,
     )
+
+# Inputs per ``extract_batch`` call, bounding how many native results are held at once.
+_BATCH_CHUNK_SIZE = 32
+
+_T = TypeVar("_T")
 
 
 class ExtractionFailedError(RuntimeError):
     """Raised when Xberg reports one or more per-input extraction errors.
 
     The ``errors`` attribute holds the raw ``ExtractionErrorItem`` objects
-    returned by Xberg, each carrying an ``index`` into the input list, the
+    returned by Xberg, each carrying an ``index`` into the caller's full input list, the
     ``source`` that failed, a numeric ``code``, and a ``message``.
     """
 
@@ -68,9 +74,11 @@ class XbergPipeline:
     Following txtai pipeline conventions, a single string input returns a
     single :class:`ExtractionDocument`, while a list input returns a list of
     them in input order. Extraction runs through Xberg's asynchronous
-    ``extract_batch`` — a single native call that fans the inputs out across
+    ``extract_batch`` in groups of 32 inputs; each group fans out across
     Xberg's internal worker pool (bounded by ``max_concurrent_extractions``),
-    which is substantially faster than extracting each file on its own.
+    which is substantially faster than extracting each file on its own. Each
+    group is converted before the next is extracted, so only one group's native
+    results are held at a time. The first failing group stops extraction.
 
     To index into a ``txtai.Embeddings``, use :meth:`to_documents`. When the
     configured ``ExtractionConfig`` enables ``chunking``, it emits one
@@ -141,11 +149,8 @@ class XbergPipeline:
 
         """
         if isinstance(documents, str):
-            result = await self._extract([documents])
-            return self._to_document(documents, result.results[0])
-        paths = list(documents)
-        result = await self._extract(paths)
-        return [self._to_document(path, document) for path, document in zip(paths, result.results, strict=False)]
+            return (await self._extract_converted([documents], self._to_document))[0]
+        return await self._extract_converted(list(documents), self._to_document)
 
     def to_documents(self, documents: str | list[str]) -> list[IndexDocument]:
         """Extract and flatten into ``txtai.Embeddings.index``-ready documents.
@@ -186,19 +191,37 @@ class XbergPipeline:
 
         """
         paths = [documents] if isinstance(documents, str) else list(documents)
-        result = await self._extract(paths)
-        index_documents: list[IndexDocument] = []
-        for path, document in zip(paths, result.results, strict=False):
-            index_documents.extend(self._to_index_documents(path, document))
-        return index_documents
+        per_input = await self._extract_converted(paths, self._to_index_documents)
+        return [index_document for group in per_input for index_document in group]
 
-    async def _extract(self, paths: list[str]) -> ExtractionResult:
+    async def _extract_converted(self, paths: list[str], convert: Callable[[str, ExtractedDocument], _T]) -> list[_T]:
+        converted: list[_T] = []
+        for start in range(0, len(paths), _BATCH_CHUNK_SIZE):
+            group = paths[start : start + _BATCH_CHUNK_SIZE]
+            result = await self._extract(group, start)
+            converted.extend(convert(path, document) for path, document in zip(group, result.results, strict=True))
+        return converted
+
+    async def _extract(self, paths: list[str], offset: int = 0) -> ExtractionResult:
         inputs = [ExtractInput(uri=path) for path in paths]
         result: ExtractionResult = await extract_batch(inputs, self._config)
         if result.errors:
             # ``result.results`` only holds successful extractions, so zipping it
             # against ``paths`` would silently misalign. Fail loudly instead. ~keep
-            raise ExtractionFailedError(list(result.errors))
+            # Items are immutable and indexed within the group; rebuild them
+            # against the caller's full input list. ~keep
+            raise ExtractionFailedError(
+                [
+                    ExtractionErrorItem(
+                        index=error.index + offset,
+                        code=error.code,
+                        error_type=error.error_type,
+                        source=error.source,
+                        message=error.message,
+                    )
+                    for error in result.errors
+                ]
+            )
         return result
 
     @staticmethod
