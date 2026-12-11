@@ -362,6 +362,47 @@ class CheckTests(unittest.TestCase):
             code, lines = self.check("--shard", f"{i}/2")
             assert (code, [ln for ln in lines if ln.startswith("SHRUNK")]) == (0, [])
 
+    def test_should_not_fail_the_other_shard_when_a_costly_document_leaves_with_a_ledger_line(self) -> None:
+        # 40 more documents, and a.txt costs 20 s in the reference: shard 0 holds a.txt and 20 cheap documents
+        extra = [f"more/x{i:02d}.txt" for i in range(40)]
+        for rel in extra:
+            self.put(rel, "more words")
+        subprocess.run(["git", "-C", str(self.root), "add", *extra], check=True)
+        assert self.cli(self.ref, "--noise-passes", "1")[0] == 0
+        manifest = self.ref / "manifest.tsv"
+        rows = manifest.read_text(encoding="utf-8").split("\n")
+        rows = ["\t".join([*r.split("\t")[:5], "20"]) if r.startswith("a.txt\t") else r for r in rows]
+        manifest.write_text("\n".join(rows), encoding="utf-8")
+
+        def shrunk(*removed: str) -> list[tuple[int, list[str]]]:
+            self.tooling.write_text(json.dumps(dict(TOOLING, globs=[*TOOLING["globs"], *removed])))
+            self.ledger("a.txt\t*\t5\t0\tremoved", *(f"{rel}\t*\t2\t0\tremoved" for rel in removed[1:]))
+            results = []
+            for i in range(2):
+                code, lines = self.check("--shard", f"{i}/2")
+                results.append((code, [ln for ln in lines if ln.startswith("SHRUNK")]))
+            return results
+
+        # a.txt leaves: shard 0 keeps 20 of its 21, and no document moves to it from shard 1
+        assert shrunk("a.txt") == [(0, []), (0, [])]
+        # three more documents of shard 0 leave: it holds 17 of its 21 and fails, shard 1 passes
+        held = [r.split("\t")[0] for r in (self.tmp / "out-1" / "manifest.tsv").read_text().split("\n")]
+        slot = [rel for rel in extra if rel in held]
+        assert len(slot) >= 3
+        shrunk_slot = "SHRUNK the shard holds 17 documents, the reference holds 21 for it; at least 90%"
+        assert shrunk("a.txt", *slot[:3]) == [(1, [shrunk_slot]), (0, [])]
+
+    def test_should_count_a_renamed_document_as_held_and_not_as_lost(self) -> None:
+        # 5 of 20 documents renamed, each old name with a ledger line: the run holds 20 documents, as the reference
+        old = [f"many/m{i:02d}.txt" for i in range(5)]
+        for rel in old:
+            subprocess.run(
+                ["git", "-C", str(self.root), "mv", rel, rel.replace("many/m", "many/renamed-m")], check=True
+            )
+        self.ledger(*(f"{rel}\t*\t2\t0\trenamed" for rel in old))
+        code, lines = self.check()
+        assert (code, [ln for ln in lines if ln.startswith("SHRUNK")]) == (0, [])
+
     def test_should_fail_a_reference_that_lists_a_document_as_ok_and_holds_no_words_of_it(self) -> None:
         (self.ref / "words" / "a.txt.tsv").unlink()
         code, lines = self.check()
