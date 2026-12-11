@@ -110,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
 - **paddle-ocr:** the angle classifier scores crops in batches of six per inference instead of one per crop, falling back to per-crop inference for a model exported with a fixed batch of one. Angles are unchanged (#3885).
+- **paddle-ocr:** DBNet scoring reads the prediction map in place instead of copying it and each region's crop, and the page-hash for the confidence debug log is computed only when that log is enabled. Boxes and scores are unchanged (#3885).
 - **pdf:** the page probes, the script and picture-layer checks and the OCR page renderers reopen the PDF from the extraction's shared buffer instead of copying the whole file for each open (#3807).
 - **ocr:** the WebAssembly Tesseract backend borrows the caller's `tessdata_bytes` entry or the bundled English model instead of copying several megabytes per request, and a standalone image that needs no resize is passed to OCR as-is instead of being re-encoded as PNG; a resized one is re-encoded with fast compression (#3829, #3863).
 - **pdf:** the page rasterizer's font file cache is bounded by a 128 MiB least-recently-used budget (`set_global_font_file_cache_budget`), evicts the parsed faces built over an evicted file, and is released by `clear_global_font_cache`. The unused `load_unicode_fallback_bytes` and `load_cjk_fallback_bytes` helpers are removed. (#3842)
