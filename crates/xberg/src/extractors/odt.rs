@@ -2012,7 +2012,7 @@ impl InternalDocumentExtractor for OdtExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        extract_odt_sync(content, mime_type, config)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_odt_sync).await
     }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]

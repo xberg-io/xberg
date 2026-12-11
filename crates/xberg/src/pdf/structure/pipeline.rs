@@ -6594,9 +6594,7 @@ fn build_document_structure_with_native(
                             .iter()
                             .flat_map(|line| &line.segments)
                             .enumerate()
-                            .filter(|(_, segment)| {
-                                &crate::pdf::native::hierarchy::script_evidence::SegmentKey::from(*segment) == glyph
-                            })
+                            .filter(|(_, segment)| glyph.matches(segment))
                             .map(move |(index, _)| (paragraph, index))
                     });
                     let (owner, index) = owners.next()?;

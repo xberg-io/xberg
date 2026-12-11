@@ -160,8 +160,15 @@ impl InternalDocumentExtractor for PstExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (messages, processing_warnings) =
-            crate::extraction::pst::extract_pst_messages(content, config.cancel_token.as_ref())?;
+        let (messages, processing_warnings) = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                let (content, cancel) = (content.to_vec(), config.cancel_token.clone());
+                move || crate::extraction::pst::extract_pst_messages(&content, cancel.as_ref())
+            },
+            || crate::extraction::pst::extract_pst_messages(content, config.cancel_token.as_ref()),
+        )
+        .await?;
         let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
 
         if config.max_archive_depth > 0 {
