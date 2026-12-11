@@ -608,9 +608,13 @@ pub(super) fn execute_chunking(
             });
         }
 
+        // Chunking a formatted rendering never reads the plain-text boundaries. ~keep
+        let chunks_formatted =
+            config.output_format != crate::core::config::OutputFormat::Plain && result.formatted_content.is_some();
         let recomputed_boundaries: Option<Vec<PageBoundary>> = result
             .pages
             .as_deref()
+            .filter(|_| !chunks_formatted)
             .map(|pages| recompute_boundaries_from_pages(&result.content, pages));
 
         let page_boundaries: Option<&[PageBoundary]> = recomputed_boundaries
@@ -1753,6 +1757,135 @@ mod tests {
         let mb = clamp_boundaries_to_text(&mid, multibyte);
         assert_eq!(mb[0].byte_end, multibyte.len());
         assert!(multibyte.is_char_boundary(mb[0].byte_end));
+    }
+
+    type ChunkSummary = (String, Option<u32>, Option<u32>, usize, usize);
+
+    fn chunk_summary(result: &ExtractedDocument) -> Vec<ChunkSummary> {
+        result
+            .chunks
+            .as_ref()
+            .expect("chunks must be populated")
+            .iter()
+            .map(|c| {
+                (
+                    c.content.clone(),
+                    c.metadata.first_page,
+                    c.metadata.last_page,
+                    c.metadata.byte_start,
+                    c.metadata.byte_end,
+                )
+            })
+            .collect()
+    }
+
+    fn three_page_chunking_config(output_format: crate::core::config::OutputFormat) -> ExtractionConfig {
+        crate::core::config::ExtractionConfig {
+            output_format,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 40,
+                overlap: 0,
+                trim: true,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chunk_pages_and_offsets_are_pinned_per_output_format() {
+        let (p1, p2, p3) = (
+            "Alpha page one body text",
+            "Bravo page two body text",
+            "Charlie page three text",
+        );
+        let plain = format!("{p1}\n\n{p2}\n\n{p3}");
+        let markdown = format!("# One\n\n{p1}\n\n# Two\n\n{p2}\n\n# Three\n\n{p3}");
+        let pages = || {
+            vec![
+                make_page(1, p1),
+                make_page(2, format!("# Two\n\n{p2}")),
+                make_page(3, format!("# Three\n\n{p3}")),
+            ]
+        };
+
+        let mut formatted = make_result_with_pages_and_formatted(&plain, &markdown, pages());
+        execute_chunking(
+            &mut formatted,
+            &three_page_chunking_config(crate::core::config::OutputFormat::Markdown),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            chunk_summary(&formatted),
+            vec![
+                ("# One\n\nAlpha page one body text".to_string(), Some(1), Some(1), 0, 31),
+                (
+                    "# Two\n\nBravo page two body text".to_string(),
+                    Some(2),
+                    Some(2),
+                    33,
+                    64
+                ),
+                (
+                    "# Three\n\nCharlie page three text".to_string(),
+                    Some(3),
+                    Some(3),
+                    66,
+                    98
+                ),
+            ]
+        );
+
+        let mut unformatted = ExtractedDocument {
+            content: markdown.clone(),
+            pages: Some(pages()),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            ..Default::default()
+        };
+        execute_chunking(
+            &mut unformatted,
+            &three_page_chunking_config(crate::core::config::OutputFormat::Markdown),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            chunk_summary(&unformatted),
+            vec![
+                ("# One\n\nAlpha page one body text".to_string(), Some(1), Some(1), 0, 31),
+                (
+                    "# Two\n\nBravo page two body text".to_string(),
+                    Some(2),
+                    Some(2),
+                    33,
+                    64
+                ),
+                (
+                    "# Three\n\nCharlie page three text".to_string(),
+                    Some(3),
+                    Some(3),
+                    66,
+                    98
+                ),
+            ]
+        );
+
+        let mut as_plain = make_result_with_pages_and_formatted(&plain, &markdown, pages());
+        execute_chunking(
+            &mut as_plain,
+            &three_page_chunking_config(crate::core::config::OutputFormat::Plain),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            chunk_summary(&as_plain),
+            vec![
+                ("Alpha page one body text".to_string(), Some(1), Some(1), 0, 24),
+                ("Bravo page two body text".to_string(), Some(2), Some(3), 26, 50),
+                ("Charlie page three text".to_string(), Some(3), Some(3), 52, 75),
+            ]
+        );
     }
 
     /// Regression test for #258: `chunker_type='semantic'` without an embedding model
