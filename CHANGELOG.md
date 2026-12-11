@@ -185,6 +185,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** the native PDF engine keeps its cross-reference table in a `Vec` indexed by object number instead of a `HashMap`, falling back to a map for object numbers past 4 million or far beyond the entries held, so a file declaring huge object numbers allocates nothing for them; a presized (image) Flate stream is pinned to skip the corrupt-stream brute-force scan (#3889).
 - **image:** OCR of a multi-frame TIFF shares one file buffer across its frames instead of copying the whole file for every frame; extracted text is unchanged (#3859).
 - **pdf:** the native PDF engine reads a ToUnicode range-mapped character, the byte-to-character table and the rasterizer's per-glyph character without allocating a `String` for each; decoded text is unchanged (#3888).
+- **pdf:** the native PDF engine decodes each glyph of a simple font into an inline buffer instead of an owned `String`, and takes `Tf` font names and `BDC` operands out of the parsed operand list or borrows an inline marked-content dictionary instead of cloning them; extracted text and spans are unchanged (#3888).
 - **bindings:** alef is bumped to 0.135.16 and the bindings are regenerated. The Java binding now declares the `Option<Vec<u8>>` accessors `xberg_email_attachment_data` and `xberg_extract_input_bytes` with their `out_len` parameter, matching the C header (alef#1090).
 
 ### Fixed

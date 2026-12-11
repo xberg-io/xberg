@@ -232,7 +232,8 @@ fn preserve_unmapped_glyphs_gates_all_filter_sites() {
     // filter must read the flag; otherwise the issue is only partly
     // fixed. ~keep
     let occurrences = text_source_matches("preserve_unmapped_glyphs()");
-    // 1 helper definition + 7 filter-site gates = 8 mentions in production code.
+    // 1 helper definition + 2 filter-site gates = 3 mentions in production code: the four simple-font
+    // decode branches share `push_unmapped_simple_glyph`, which reads the flag once (#3888).
     //
     // This bound was ≥9 and counted `extractors/text.rs` whole — which, before that
     // file was split into `extractors/text/`, contained its own inline `mod tests`.
@@ -241,8 +242,8 @@ fn preserve_unmapped_glyphs_gates_all_filter_sites() {
     // over the threshold. `TEXT_SOURCES` now excludes test files, and the bound is the
     // real production count, so removing a gate fails this test as intended. ~keep
     assert!(
-        occurrences >= 8,
-        "expected ≥8 production references to preserve_unmapped_glyphs (1 def + 7 gates), found {}",
+        occurrences >= 3,
+        "expected ≥3 production references to preserve_unmapped_glyphs (1 def + 2 gates), found {}",
         occurrences,
     );
 }
