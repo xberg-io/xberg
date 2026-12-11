@@ -288,6 +288,14 @@ impl ModelAvailability {
         }
     }
 
+    fn abandon_default_attempt(&self) {
+        let mut state = self.lock_state();
+        if matches!(*state, AvailabilityState::Loading) {
+            *state = AvailabilityState::Unknown;
+            self.changed.notify_all();
+        }
+    }
+
     #[cfg(feature = "pdf")]
     fn settled(&self) -> Option<bool> {
         match *self.lock_state() {
@@ -306,6 +314,13 @@ impl AvailabilityAttempt<'_> {
     fn finish(mut self, succeeded: bool) -> bool {
         self.completed = true;
         self.availability.record_default_result(succeeded)
+    }
+
+    /// Give the attempt up without a verdict: a `Loading` state returns to `Unknown` so a later
+    /// request retries, and waiters are woken.
+    fn abandon(mut self) {
+        self.completed = true;
+        self.availability.abandon_default_attempt();
     }
 }
 
@@ -345,6 +360,24 @@ fn finish_model_attempt(attempt: Option<AvailabilityAttempt<'_>>, succeeded: boo
         Some(attempt) => attempt.finish(succeeded),
         None => !succeeded,
     }
+}
+
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
+/// Settle an attempt after a failed pool checkout or load. A pool-wait timeout says nothing about
+/// the model, so the attempt is abandoned and the default path stays retryable; any other error is
+/// a load failure and settles it as unavailable. Returns whether the caller should log the failure.
+fn finish_failed_model_attempt(attempt: Option<AvailabilityAttempt<'_>>, error: &LayoutError) -> bool {
+    if matches!(error, LayoutError::PoolTimeout { .. }) {
+        if let Some(attempt) = attempt {
+            attempt.abandon();
+        }
+        tracing::warn!("timed out waiting for a pooled layout model, will retry on the next request: {error}");
+        return false;
+    }
+    finish_model_attempt(attempt, false)
 }
 
 #[cfg(all(
@@ -403,6 +436,7 @@ pub(crate) fn take_or_create_engine(
             crate::ort_discovery::ensure_ort_available();
             LayoutEngine::from_config_with_thread_budget(create_config, thread_budget)
         },
+        LayoutError::pool_wait_timeout,
     )?;
     tracing::debug!(layout_model = engine.model_name(), "layout engine acquired");
     Ok(engine)
@@ -453,6 +487,7 @@ pub(crate) fn take_or_create_tatr(
                 model,
             })
         },
+        LayoutError::pool_wait_timeout,
     );
 
     match result {
@@ -461,7 +496,7 @@ pub(crate) fn take_or_create_tatr(
             Some(model)
         }
         Err(e) => {
-            if finish_model_attempt(attempt, false) {
+            if finish_failed_model_attempt(attempt, &e) {
                 tracing::warn!("TATR table structure model unavailable, table structure recognition disabled: {e}");
             }
             None
@@ -542,6 +577,7 @@ pub(crate) fn take_or_create_slanet(
                 model,
             })
         },
+        LayoutError::pool_wait_timeout,
     );
 
     match result {
@@ -550,7 +586,7 @@ pub(crate) fn take_or_create_slanet(
             Some(model)
         }
         Err(e) => {
-            if finish_model_attempt(attempt, false) {
+            if finish_failed_model_attempt(attempt, &e) {
                 tracing::warn!(variant, "SLANeXT model unavailable: {e}");
             }
             None
@@ -643,6 +679,7 @@ pub(crate) fn take_or_create_table_classifier(
                 model,
             })
         },
+        LayoutError::pool_wait_timeout,
     );
 
     match result {
@@ -651,7 +688,7 @@ pub(crate) fn take_or_create_table_classifier(
             Some(model)
         }
         Err(e) => {
-            if finish_model_attempt(attempt, false) {
+            if finish_failed_model_attempt(attempt, &e) {
                 tracing::warn!("Table classifier unavailable: {e}");
             }
             None
@@ -745,6 +782,32 @@ mod availability_tests {
     }
 
     #[test]
+    fn pool_wait_timeout_leaves_the_default_path_retryable() {
+        let availability = ModelAvailability::new();
+        let attempt = availability.begin_default_attempt().unwrap();
+
+        let timeout = LayoutError::pool_wait_timeout(std::time::Duration::from_secs(300));
+        assert!(!finish_failed_model_attempt(Some(attempt), &timeout));
+        assert_eq!(availability.settled(), None);
+
+        let retry = availability
+            .begin_default_attempt()
+            .expect("a timed-out attempt is retryable");
+        assert!(!retry.finish(true));
+        assert_eq!(availability.settled(), Some(true));
+    }
+
+    #[test]
+    fn load_failure_still_settles_the_default_path_as_failed() {
+        let availability = ModelAvailability::new();
+        let attempt = availability.begin_default_attempt().unwrap();
+
+        let failure = LayoutError::Inference("broken".to_owned());
+        assert!(finish_failed_model_attempt(Some(attempt), &failure));
+        assert_eq!(availability.settled(), Some(false));
+    }
+
+    #[test]
     fn explicit_acceleration_is_not_negative_cached() {
         let availability = ModelAvailability::new();
         availability.begin_default_attempt().unwrap().finish(false);
@@ -788,6 +851,7 @@ mod availability_tests {
                         model: 2,
                     })
                 },
+                |_| (),
             )
             .unwrap();
 
@@ -820,6 +884,7 @@ mod availability_tests {
                         model: 2,
                     })
                 },
+                |_| (),
             )
             .unwrap();
 

@@ -41,7 +41,6 @@ use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
-use xberg_candle_ocr::DType;
 use xberg_candle_ocr::DevicePreference;
 use xberg_candle_ocr::models::PaddleOcrVlEngine;
 use xberg_candle_ocr::models::PaddleOcrVlTask;
@@ -93,12 +92,12 @@ fn get_or_init_engine(
             preference = ?preference,
             "Initialising PaddleOCR-VL engine (cold start)"
         );
-        let new_engine = PaddleOcrVlEngine::new(model_path, task, candle_device, DType::F32).map_err(|e| {
-            crate::XbergError::Ocr {
+        let dtype = super::default_dtype_for(&candle_device);
+        let new_engine =
+            PaddleOcrVlEngine::new(model_path, task, candle_device, dtype).map_err(|e| crate::XbergError::Ocr {
                 message: format!("PaddleOCR-VL engine initialisation failed: {e}"),
                 source: Some(Box::new(e)),
-            }
-        })?;
+            })?;
         Ok(Mutex::new(new_engine))
     })
 }
@@ -408,6 +407,14 @@ mod tests {
         let key = pool_key("/models/paddleocr-vl", DevicePreference::Cpu);
         assert_eq!(key, ("/models/paddleocr-vl".to_string(), DevicePreference::Cpu));
         assert_ne!(key, pool_key("/models/paddleocr-vl", DevicePreference::Auto));
+    }
+
+    #[test]
+    fn cpu_engine_keeps_f32_weights() {
+        assert_eq!(
+            super::super::default_dtype_for(&xberg_candle_ocr::Device::Cpu),
+            xberg_candle_ocr::DType::F32
+        );
     }
 
     fn parse_default_options(config: &OcrConfig) -> Result<PaddleOcrVlOptions> {
