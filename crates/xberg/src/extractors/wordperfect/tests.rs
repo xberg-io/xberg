@@ -828,7 +828,11 @@ async fn extract_path_enforces_the_size_limit_and_reports_a_missing_file() {
     assert!(err.to_string().contains("exceeds size limit"), "unexpected: {err}");
 
     let missing = extractor
-        .extract_path(&path.with_file_name("missing.wpd"), "application/vnd.wordperfect", &ExtractionConfig::default())
+        .extract_path(
+            &path.with_file_name("missing.wpd"),
+            "application/vnd.wordperfect",
+            &ExtractionConfig::default(),
+        )
         .await;
     assert!(matches!(missing, Err(crate::XbergError::Io(_))));
 }

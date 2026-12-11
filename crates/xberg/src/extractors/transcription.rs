@@ -680,7 +680,10 @@ mod tests {
             .extract_path(&silence_wav_path(), "audio/wav", &cfg)
             .await
             .unwrap_err();
-        assert!(err.to_string().contains("exceeds transcription.max_bytes"), "unexpected: {err}");
+        assert!(
+            err.to_string().contains("exceeds transcription.max_bytes"),
+            "unexpected: {err}"
+        );
 
         let missing = TranscriptionExtractor
             .extract_path(&silence_wav_path().with_file_name("missing.wav"), "audio/wav", &cfg)
@@ -709,7 +712,10 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(from_bytes.contains("exceeds transcription.max_duration_ms"), "unexpected: {from_bytes}");
+        assert!(
+            from_bytes.contains("exceeds transcription.max_duration_ms"),
+            "unexpected: {from_bytes}"
+        );
         assert_eq!(from_bytes, from_path);
     }
 
