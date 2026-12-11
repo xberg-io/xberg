@@ -24,7 +24,18 @@ pub fn batch_command(
     format: WireFormat,
     output_dir: Option<PathBuf>,
     content_output_dir: Option<PathBuf>,
+    stream: bool,
 ) -> Result<()> {
+    if stream {
+        return super::stream::stream_batch(
+            &uris,
+            file_configs_map.as_ref(),
+            &config,
+            format,
+            output_dir.as_deref(),
+            content_output_dir.as_deref(),
+        );
+    }
     match format {
         WireFormat::Json => {
             let total_t0 = Instant::now();
@@ -155,7 +166,7 @@ fn batch_toon_output(
 }
 
 /// The batch text output joins documents under headers, which a binary document cannot be.
-fn refuse_binary_text_output<'a>(
+pub(super) fn refuse_binary_text_output<'a>(
     config: &'a ExtractionConfig,
     inputs: &'a [ExtractInputWithOptions],
     writes_files: bool,
@@ -185,8 +196,25 @@ fn write_batch_documents(
     config: &ExtractionConfig,
     output_dir: &Path,
 ) -> Result<()> {
+    write_batch_documents_tracked(
+        uris,
+        results,
+        config,
+        output_dir,
+        &mut std::collections::HashSet::with_capacity(results.len()),
+    )
+}
+
+/// Write `results` under `output_dir`, rejecting a destination already in `seen`; the caller keeps
+/// `seen` across calls so a streamed batch detects collisions between windows.
+pub(super) fn write_batch_documents_tracked(
+    uris: &[String],
+    results: &[ExtractedDocument],
+    config: &ExtractionConfig,
+    output_dir: &Path,
+    seen: &mut std::collections::HashSet<PathBuf>,
+) -> Result<()> {
     let mut destinations = Vec::with_capacity(results.len());
-    let mut seen = std::collections::HashSet::with_capacity(results.len());
     for result in results {
         let source_index = result
             .metadata
@@ -314,7 +342,7 @@ mod binary_output_tests {
 /// The first result carrying a source index defines that input's timing; later
 /// results for the same source do not replace it. Results without a source index
 /// are auxiliary and do not add entries to this input-aligned vector.
-fn batch_per_file_timings(
+pub(super) fn batch_per_file_timings(
     results: &[ExtractedDocument],
     errors: &[ExtractionErrorItem],
     input_count: usize,
@@ -373,7 +401,7 @@ fn run_json_batch_sync(
     Ok((output, per_file_ms))
 }
 
-fn write_batch_errors<W: Write>(errors: &[ExtractionErrorItem], out: &mut W) -> std::io::Result<()> {
+pub(super) fn write_batch_errors<W: Write>(errors: &[ExtractionErrorItem], out: &mut W) -> std::io::Result<()> {
     for error in errors {
         writeln!(
             out,
@@ -384,7 +412,7 @@ fn write_batch_errors<W: Write>(errors: &[ExtractionErrorItem], out: &mut W) -> 
     Ok(())
 }
 
-fn fail_batch_errors(errors: &[ExtractionErrorItem]) -> Result<()> {
+pub(super) fn fail_batch_errors(errors: &[ExtractionErrorItem]) -> Result<()> {
     if errors.is_empty() {
         return Ok(());
     }
