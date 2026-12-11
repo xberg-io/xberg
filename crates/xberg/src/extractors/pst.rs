@@ -49,8 +49,9 @@ impl Plugin for PstExtractor {
 }
 
 impl SyncExtractor for PstExtractor {
-    fn extract_sync(&self, content: &[u8], mime_type: &str, _config: &ExtractionConfig) -> Result<InternalDocument> {
-        let (messages, processing_warnings) = crate::extraction::pst::extract_pst_messages(content)?;
+    fn extract_sync(&self, content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+        let (messages, processing_warnings) =
+            crate::extraction::pst::extract_pst_messages(content, config.cancel_token.as_ref())?;
 
         Ok(build_pst_document(&messages, processing_warnings, mime_type))
     }
@@ -159,7 +160,8 @@ impl InternalDocumentExtractor for PstExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let (messages, processing_warnings) = crate::extraction::pst::extract_pst_messages(content)?;
+        let (messages, processing_warnings) =
+            crate::extraction::pst::extract_pst_messages(content, config.cancel_token.as_ref())?;
         let mut doc = build_pst_document(&messages, processing_warnings, mime_type);
 
         if config.max_archive_depth > 0 {
@@ -178,10 +180,11 @@ impl InternalDocumentExtractor for PstExtractor {
     ))]
     async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
         let owned_path = path.to_path_buf();
+        let cancel = config.cancel_token.clone();
         let span = tracing::Span::current();
         let (messages, processing_warnings) = tokio::task::spawn_blocking(move || {
             let _guard = span.entered();
-            crate::extraction::pst::extract_pst_from_path(&owned_path)
+            crate::extraction::pst::extract_pst_from_path(&owned_path, cancel.as_ref())
         })
         .await
         .map_err(|error| crate::XbergError::parsing(format!("PST extraction task failed: {error}")))??;

@@ -223,13 +223,18 @@ fn renders_alike(one: &Run, other: &Run) -> bool {
 ///
 /// The public extraction result plus archive-derived per-slide content used
 /// internally to assign trustworthy page metadata.
-pub(crate) fn extract_pptx_from_path_with_slide_contents(
+///
+/// The result's `content` is empty unless `options.page_config` is set: the document
+/// builder reads `slide_contents`, and `page_contents` is the only other consumer of the
+/// per-slide markdown.
+pub(crate) fn extract_pptx_from_path_for_document(
     path: &str,
     options: &PptxExtractionOptions,
     warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     let container = PptxContainer::open(path, &options.security_limits)?;
-    extract_pptx_from_container(container, options, warnings)
+    extract_pptx_from_container(container, options, warnings, false, cancel)
 }
 
 /// Extract PPTX content from a byte buffer.
@@ -251,13 +256,26 @@ pub(crate) fn extract_pptx_from_bytes(
     Ok(extract_pptx_from_bytes_with_slide_contents(data, options, warnings)?.result)
 }
 
+#[cfg(test)]
 pub(crate) fn extract_pptx_from_bytes_with_slide_contents(
     data: &[u8],
     options: &PptxExtractionOptions,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<PptxInternalExtraction> {
     let container = PptxContainer::from_bytes(data, &options.security_limits)?;
-    extract_pptx_from_container(container, options, warnings)
+    extract_pptx_from_container(container, options, warnings, true, None)
+}
+
+/// Like [`extract_pptx_from_bytes_with_slide_contents`], but skips rendering the whole-deck
+/// markdown when no page tracking asks for it (see [`extract_pptx_from_path_for_document`]).
+pub(crate) fn extract_pptx_from_bytes_for_document(
+    data: &[u8],
+    options: &PptxExtractionOptions,
+    warnings: &mut Vec<ProcessingWarning>,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+) -> Result<PptxInternalExtraction> {
+    let container = PptxContainer::from_bytes(data, &options.security_limits)?;
+    extract_pptx_from_container(container, options, warnings, false, cancel)
 }
 
 fn ordered_slide_images(slide: &elements::Slide) -> Vec<(&elements::ImageReference, &elements::ElementPosition)> {
@@ -404,6 +422,7 @@ struct SlideProcessingContext<'a> {
     section_names: &'a std::collections::HashMap<u32, String>,
     config: &'a ParserConfig,
     page_config: Option<&'a crate::core::config::PageConfig>,
+    render_content: bool,
     content_builder: &'a mut ContentBuilder,
     doc_builder: &'a mut Option<DocumentStructureBuilder>,
     image_index_counter: &'a mut u32,
@@ -430,11 +449,18 @@ fn process_one_slide<R: std::io::Read + std::io::Seek>(
         0
     };
 
-    let slide_content = slide.to_markdown(ctx.config);
-    ctx.content_builder.add_text(&slide_content);
+    let slide_content = if ctx.render_content {
+        let rendered = slide.to_markdown(ctx.config);
+        ctx.content_builder.add_text(&rendered);
+        rendered
+    } else {
+        String::new()
+    };
 
     let slide_notes = ctx.notes.get(&slide.slide_number).cloned();
-    if let Some(ref note_text) = slide_notes {
+    if ctx.render_content
+        && let Some(ref note_text) = slide_notes
+    {
         ctx.content_builder.add_notes(note_text);
     }
 
@@ -457,7 +483,7 @@ fn process_one_slide<R: std::io::Read + std::io::Seek>(
         ctx.content_builder.end_slide(
             slide.slide_number,
             byte_start,
-            slide_content.clone(),
+            slide_content,
             slide_notes,
             slide_section,
         );
@@ -513,6 +539,8 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
     mut container: PptxContainer<R>,
     options: &PptxExtractionOptions,
     warnings: &mut Vec<ProcessingWarning>,
+    render_content: bool,
+    cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<PptxInternalExtraction> {
     enforce_slide_limit(container.slide_paths().len(), options.max_pages)?;
 
@@ -525,7 +553,11 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
     let mut iterator = SlideIterator::new(container);
     let slide_count = iterator.slide_count();
 
-    let estimated_capacity = slide_count.saturating_mul(1000).max(8192);
+    let estimated_capacity = if render_content || page_config.is_some() {
+        slide_count.saturating_mul(1000).max(8192)
+    } else {
+        0
+    };
     let mut content_builder = ContentBuilder::with_page_config(estimated_capacity, page_config.cloned(), options.plain);
 
     let mut total_image_count = 0;
@@ -546,6 +578,7 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
         section_names: &section_names,
         config: &config,
         page_config,
+        render_content: render_content || page_config.is_some(),
         content_builder: &mut content_builder,
         doc_builder: &mut doc_builder,
         image_index_counter: &mut image_index_counter,
@@ -557,6 +590,7 @@ fn extract_pptx_from_container<R: std::io::Read + std::io::Seek>(
         total_table_count: &mut total_table_count,
     };
     while let Some(slide) = iterator.next_slide(warnings)? {
+        crate::cancellation::check_stopped(cancel)?;
         process_one_slide(slide, &mut iterator, &mut ctx, warnings);
     }
 

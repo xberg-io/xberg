@@ -772,3 +772,19 @@ fn test_rowspan_skips_numbered_reference_continuation() {
              labels; before={before:?} after={after:?}"
     );
 }
+
+#[test]
+fn shared_page_spans_return_the_cached_allocation_and_match_extract_spans() {
+    let doc = PdfDocument::from_bytes(build_minimal_pdf_with_font(
+        b"BT /F1 12 Tf 72 700 Td (shared spans) Tj ET",
+    ))
+    .unwrap();
+
+    let first = doc.shared_page_spans(0).unwrap();
+    let second = doc.shared_page_spans(0).unwrap();
+
+    assert!(!first.0.is_empty(), "the fixture page has text");
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    let texts = |spans: &[crate::layout::TextSpan]| spans.iter().map(|span| span.text.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&doc.extract_spans(0).unwrap()), texts(&first.0));
+}

@@ -526,6 +526,8 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
 ) -> crate::Result<Vec<T>> {
     use rayon::prelude::*;
 
+    use crate::core::config::concurrency::ForkSafeCollect as _;
+
     // The caller can also execute a page. Save its pending warnings so a failed batch
     // cannot drop unrelated diagnostics when the per-page drain runs on that thread.
     let mut warnings = take_xberg_native_pdf_render_warnings();
@@ -536,7 +538,7 @@ pub(crate) fn par_render_pages_collecting_warnings<T: Send>(
             let page_warnings = take_xberg_native_pdf_render_warnings();
             result.map(|page| (page, page_warnings))
         })
-        .collect::<crate::Result<Vec<_>>>()
+        .fork_safe_collect::<crate::Result<Vec<_>>>()
         .map(|rendered| {
             let mut pages = Vec::with_capacity(rendered.len());
             for (page, page_warnings) in rendered {
@@ -563,13 +565,15 @@ pub(crate) fn par_render_pages_collecting_results<T: Send>(
 ) -> Vec<(usize, crate::Result<T>)> {
     use rayon::prelude::*;
 
+    use crate::core::config::concurrency::ForkSafeCollect as _;
+
     let rendered: Vec<(usize, crate::Result<T>, Vec<ProcessingWarning>)> = page_indices
         .into_par_iter()
         .map(|page_index| {
             let result = render(page_index);
             (page_index, result, take_xberg_native_pdf_render_warnings())
         })
-        .collect();
+        .fork_safe_collect();
 
     let mut outcomes = Vec::with_capacity(rendered.len());
     let mut warnings = Vec::new();
@@ -828,8 +832,12 @@ pub(crate) fn get_page_rotations(doc: &xberg_native_pdf::PdfDocument, page_count
 /// Returns all-zero rotations if the document cannot be opened: this is a rendering hint,
 /// and a document that will not open fails for better reasons elsewhere.
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "layout-detection"))]
-pub(crate) fn get_page_rotations_from_bytes(content: &[u8], page_count: usize, limit: Option<usize>) -> Vec<u32> {
-    match crate::pdf::native::open_page_prefix(content.to_vec(), limit) {
+pub(crate) fn get_page_rotations_from_bytes(
+    content: &bytes::Bytes,
+    page_count: usize,
+    limit: Option<usize>,
+) -> Vec<u32> {
+    match crate::pdf::native::open_page_prefix(content.clone(), limit) {
         Ok(doc) => get_page_rotations(&doc, page_count),
         Err(error) => {
             tracing::warn!(%error, "failed to open PDF to read page rotations; assuming none");

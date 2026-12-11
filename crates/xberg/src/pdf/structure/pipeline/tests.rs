@@ -196,7 +196,7 @@ fn stitch_and_emit(
     all_page_segments: &[Vec<SegmentData>],
 ) -> Vec<crate::types::Table> {
     use crate::core::config::layout::TableOverlapPreference;
-    let stitched = stitch_fragmented_tables(native_tables, all_page_segments, 0, &[]);
+    let stitched = stitch_fragmented_tables(&native_tables, all_page_segments, 0, &[]);
     prepare_emitted_tables(&stitched, layout_tables, TableOverlapPreference::Content, &[])
 }
 

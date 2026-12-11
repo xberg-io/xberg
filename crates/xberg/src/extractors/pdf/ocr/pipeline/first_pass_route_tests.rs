@@ -39,7 +39,14 @@ async fn an_unbounded_one_page_scan_is_read_exactly_once() {
 async fn an_unbounded_one_page_scan_is_not_offered_the_first_pass() {
     let key = 512 * 1024 * 1024 + 2;
     let thresholds = crate::core::config::OcrQualityThresholds::default();
-    let first = accepted_single_page_first_pass(ORDINARY_SCAN, &config(key), None, None, &thresholds).await;
+    let first = accepted_single_page_first_pass(
+        &bytes::Bytes::from_static(ORDINARY_SCAN),
+        &config(key),
+        None,
+        None,
+        &thresholds,
+    )
+    .await;
     assert!(first.is_none());
     assert_eq!(read_counter::reads(key), 0);
 }

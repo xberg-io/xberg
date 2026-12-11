@@ -624,3 +624,21 @@ fn test_bfrange_lines_cannot_expand_past_the_total_mapping_cap() {
         "mappings past the cap must be dropped"
     );
 }
+
+#[test]
+fn test_first_char_matches_get_for_range_char_and_ligature_hits() {
+    let data =
+        b"beginbfrange\n<0100> <0300> <0500>\nendbfrange\nbeginbfchar\n<0001> <00660069>\n<0002> <0041>\nendbfchar";
+    let cmap = parse_tounicode_cmap(data).unwrap();
+    assert!(
+        !cmap.ranges.is_empty(),
+        "range must compress so the computed branch runs"
+    );
+    for code in [0x0100u32, 0x0200, 0x0300, 0x0001, 0x0002, 0x0301, 0x0000] {
+        let expected = cmap.get(&code).and_then(|s| s.chars().next());
+        assert_eq!(cmap.first_char(&code), expected, "code {code:#x}");
+    }
+    assert_eq!(cmap.first_char(&0x0200), Some('\u{0600}'));
+    assert_eq!(cmap.first_char(&0x0001), Some('f'));
+    assert_eq!(cmap.first_char(&0x0301), None);
+}

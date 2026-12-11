@@ -707,10 +707,34 @@ pub(crate) const MIN_DICT_CANDIDATES_FOR_LINE: usize = 2;
 /// positive is far lower.
 pub(crate) const DEFAULT_DICT_INVALID_LINE_RATIO: f64 = 0.6;
 
+/// Mean `x_wconf` (0-100) at or above which a line is text however many of its words the dictionary
+/// rejects (#4044).
+///
+/// Measured with Tesseract 5 on 300 ppi rasters, as the mean over all words of a line. Lines of invented
+/// capitalised names read at 88 to 92, in three fonts, clean and blurred. Lines of random consonant strings
+/// rendered as cleanly as the names read at 45 to 85 (the committed `ocr_numeral_noise_2851` fixture, the
+/// line shapes this filter exists to drop, reads at 82 and 86), and garbage glyph strings read from a noisy
+/// raster at 17 to 55, because the stray marks around the few legible tokens are read at 0 to 50. 88 is the
+/// lowest line mean of the names and sits above every noise line measured. A line without any word
+/// confidence is judged by the dictionary alone.
+const MIN_CONFIDENT_LINE_MEAN_WCONF: f64 = 88.0;
+
+/// Mean word confidence of `line`, or `None` when no word carries one.
+fn mean_word_confidence(line: &HocrLineInfo) -> Option<f64> {
+    let (sum, count) = line
+        .words
+        .iter()
+        .filter_map(|word| word.confidence)
+        .filter(|confidence| confidence.is_finite())
+        .fold((0.0, 0usize), |(sum, count), confidence| (sum + confidence, count + 1));
+    (count > 0).then(|| sum / count as f64)
+}
+
 /// Whether `line`'s dictionary-checkable words are, on balance, not real words.
 ///
 /// Returns `false` (never noise) for a line with fewer than
-/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment.
+/// [`MIN_DICT_CANDIDATES_FOR_LINE`] checkable words — see that constant's doc comment — and for a line
+/// whose mean word confidence reaches [`MIN_CONFIDENT_LINE_MEAN_WCONF`].
 fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'_>) -> bool {
     let mut candidates = 0usize;
     let mut invalid = 0usize;
@@ -731,7 +755,10 @@ fn is_dictionary_noise_line(line: &HocrLineInfo, filter: &DictionaryLineFilter<'
     if candidates < MIN_DICT_CANDIDATES_FOR_LINE {
         return false;
     }
-    (invalid as f64 / candidates as f64) > filter.max_invalid_ratio
+    if (invalid as f64 / candidates as f64) <= filter.max_invalid_ratio {
+        return false;
+    }
+    !mean_word_confidence(line).is_some_and(|mean| mean >= MIN_CONFIDENT_LINE_MEAN_WCONF)
 }
 
 /// Whether any word on `line` holds a numeral: a dictionary cannot judge a number, and a number
@@ -2692,6 +2719,126 @@ mod tests {
                 text, "RIGHT ELEVATION\nLEFT ELEVATION",
                 "exactly the two real lines remain, in order"
             );
+        }
+
+        fn confident_line(words: &[(&str, u32)]) -> String {
+            let spans: String = words
+                .iter()
+                .enumerate()
+                .map(|(i, (text, conf))| {
+                    let x = 10 + i * 100;
+                    format!(
+                        r#"<span class="ocrx_word" title="bbox {x} 10 {} 40; x_wconf {conf}">{text}</span>"#,
+                        x + 90
+                    )
+                })
+                .collect();
+            format!(
+                r#"<div class="ocr_page" title="ppageno 0"><p class="ocr_par"><span class="ocr_line">{spans}</span></p></div>"#
+            )
+        }
+
+        /// #4044: six invented names Tesseract read at 89 to 92 are out of the dictionary but
+        /// read with certainty; the line is text, not noise.
+        #[test]
+        fn keeps_a_line_of_names_that_tesseract_read_with_high_confidence() {
+            let hocr = confident_line(&[
+                ("Vratolm", 89),
+                ("Jurtrix", 89),
+                ("Brotrix", 91),
+                ("Snorsper", 91),
+                ("Snorvist", 91),
+                ("Glydran", 91),
+            ]);
+            let always_invalid = |_: &str| Some(false);
+            let filter = DictionaryLineFilter {
+                is_valid_word: &always_invalid,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(&hocr, Some(&filter), 1);
+
+            assert_eq!(result.dictionary_filtered_line_count, 0);
+            assert_eq!(
+                result.document.elements[0].text,
+                "Vratolm Jurtrix Brotrix Snorsper Snorvist Glydran"
+            );
+        }
+
+        /// Garbage glyph strings that Tesseract read on a noisy raster: a couple of confident
+        /// tokens among punctuation and fragments at 0 to 50. Measured line means were 17 to 55
+        /// for noise and 88 to 92 for names.
+        #[test]
+        fn drops_a_noise_line_whose_words_were_read_with_low_confidence() {
+            let hocr = confident_line(&[
+                ("MKNVT", 91),
+                ("LHEAWAS", 91),
+                ("axivv", 14),
+                ("-", 0),
+                ("Ty", 26),
+                ("~", 0),
+                ("i]", 36),
+            ]);
+            let always_invalid = |_: &str| Some(false);
+            let filter = DictionaryLineFilter {
+                is_valid_word: &always_invalid,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(&hocr, Some(&filter), 1);
+
+            assert_eq!(result.dictionary_filtered_line_count, 1);
+            assert!(result.document.elements.is_empty());
+        }
+
+        /// The `ocr_numeral_noise_2851` fixture's random-letter lines, as Tesseract read them: clean glyphs,
+        /// moderate confidence (means 84 and 82). They must stay dropped.
+        #[test]
+        fn drops_clean_random_letter_lines_read_at_moderate_confidence() {
+            for words in [
+                &[
+                    ("xqzvkjw", 92),
+                    ("bmpfhgtq", 81),
+                    ("wqzrdklv", 80),
+                    ("jfqxzkw", 84),
+                    ("qvzkxjw", 84),
+                ][..],
+                &[
+                    ("zxqvkjw", 92),
+                    ("bmpfhgtq", 83),
+                    ("wqzrdklv", 62),
+                    ("jfqxzkwp", 83),
+                    ("vkzqxjw", 91),
+                ][..],
+            ] {
+                let hocr = confident_line(words);
+                let always_invalid = |_: &str| Some(false);
+                let filter = DictionaryLineFilter {
+                    is_valid_word: &always_invalid,
+                    max_invalid_ratio: TEST_THRESHOLD,
+                };
+
+                let result = parse_hocr_to_internal_document_with_page_offset_and_stats(&hocr, Some(&filter), 1);
+
+                assert_eq!(result.dictionary_filtered_line_count, 1, "{words:?}");
+            }
+        }
+
+        #[test]
+        fn a_line_without_word_confidences_is_still_judged_by_the_dictionary_alone() {
+            let hocr = r#"<div class="ocr_page" title="ppageno 0"><p class="ocr_par"><span class="ocr_line">
+                <span class="ocrx_word" title="bbox 10 10 100 40">Vratolm</span>
+                <span class="ocrx_word" title="bbox 110 10 200 40">Jurtrix</span>
+            </span></p></div>"#;
+            let always_invalid = |_: &str| Some(false);
+            let filter = DictionaryLineFilter {
+                is_valid_word: &always_invalid,
+                max_invalid_ratio: TEST_THRESHOLD,
+            };
+
+            let result = parse_hocr_to_internal_document_with_page_offset_and_stats(hocr, Some(&filter), 1);
+
+            assert_eq!(result.dictionary_filtered_line_count, 1);
         }
 
         #[test]

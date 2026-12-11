@@ -1075,6 +1075,7 @@ async fn recognize_assembled_formula_regions(
     rgb: &image::RgbImage,
     detections: &[crate::layout::LayoutDetection],
     layout: &crate::core::config::LayoutDetectionConfig,
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
 ) {
     if layout.formula_model != Some(crate::core::config::layout::FormulaModel::LatexOcr) {
         return;
@@ -1086,7 +1087,7 @@ async fn recognize_assembled_formula_regions(
         let Some(crop) = crop_layout_region(rgb, detection) else {
             continue;
         };
-        match recognize_formula_crop_blocking(crop, layout.acceleration.clone()).await {
+        match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
             Ok((Some(latex), recovery)) => {
                 doc.processing_warnings.extend(recovery);
                 let target = crate::types::BoundingBox {
@@ -1114,6 +1115,8 @@ async fn recognize_assembled_formula_regions(
                 }
             }
             Ok((None, recovery)) => doc.processing_warnings.extend(recovery),
+            // The extraction is being cancelled or timed out; the remaining crops would only burn CPU. ~keep
+            Err(crate::formula_recognition::FormulaError::Cancelled) => return,
             Err(error) => {
                 tracing::warn!(error = %error, "cached-path formula recognition failed; keeping OCR text");
                 doc.processing_warnings.push(formula_failure_warning(
@@ -1214,7 +1217,7 @@ async fn extract_layout_regions(
             && layout.formula_model == Some(crate::core::config::layout::FormulaModel::LatexOcr)
             && let Some(crop) = crop_layout_region(rgb, detection)
         {
-            match recognize_formula_crop_blocking(crop, layout.acceleration.clone()).await {
+            match recognize_formula_crop_blocking(crop, layout.acceleration.clone(), cancel_token.cloned()).await {
                 Ok((Some(latex), recovery)) => {
                     processing_warnings.extend(recovery);
                     push_mapped_layout_text(&mut builder, &mut formulas, detection, &latex);
@@ -1299,16 +1302,15 @@ fn layout_route_whole_image_config(config: &ExtractionConfig) -> ExtractionConfi
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn prepare_layout_ocr(
     extractor: &ImageExtractor,
-    content: &[u8],
+    shared: &std::sync::Arc<Vec<u8>>,
     mime_type: &str,
     config: &ExtractionConfig,
     layout_config: crate::core::config::LayoutDetectionConfig,
 ) -> Result<LayoutOcrPreparation> {
+    let content = shared.as_slice();
     let whole_image_config = layout_route_whole_image_config(config);
     let acceleration = layout_config.acceleration.clone();
-    let whole_image_result = extractor
-        .extract_with_ocr(content, mime_type, &whole_image_config)
-        .await;
+    let whole_image_result = extractor.extract_with_ocr(shared, mime_type, &whole_image_config).await;
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let security_limits = config.security_limits.clone().unwrap_or_default();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
@@ -2984,6 +2986,12 @@ fn normalize_image_bytes_for_ocr(
             return Ok(unchanged_ocr_image());
         }
     };
+    if result.dimensions == (width as usize, height as usize) {
+        return Ok(NormalizedOcrImage {
+            bytes: None,
+            metadata: Some(result.metadata),
+        });
+    }
     let (new_width, new_height) = result.dimensions;
     let new_width = u32::try_from(new_width)
         .map_err(|_| crate::extraction::image_decode::image_dimension_error(u32::MAX, u32::MAX, u64::MAX, u64::MAX))?;
@@ -3027,9 +3035,14 @@ fn encode_rgb_as_png(rgb_data: &[u8], width: u32, height: u32) -> Result<Vec<u8>
     use image::ImageEncoder;
 
     let mut png = std::io::Cursor::new(Vec::new());
-    image::codecs::png::PngEncoder::new(&mut png)
-        .write_image(rgb_data, width, height, image::ExtendedColorType::Rgb8)
-        .map_err(|error| crate::XbergError::Other(format!("Failed to encode normalized image as PNG: {error}")))?;
+    // The PNG is a transient buffer decoded by the OCR backend, so compression ratio does not matter.
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut png,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::NoFilter,
+    )
+    .write_image(rgb_data, width, height, image::ExtendedColorType::Rgb8)
+    .map_err(|error| crate::XbergError::Other(format!("Failed to encode normalized image as PNG: {error}")))?;
     Ok(png.into_inner())
 }
 
@@ -3387,13 +3400,14 @@ impl ImageExtractor {
         let _ = images;
         #[cfg(not(feature = "ocr"))]
         let _ = (walk, images);
-        Box::pin(self.ocr_one_image(content, mime_type, config)).await
+        let shared = std::sync::Arc::new(content.to_vec());
+        Box::pin(self.ocr_one_image(&shared, mime_type, config)).await
     }
 
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     async fn ocr_one_image(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -3411,7 +3425,7 @@ impl ImageExtractor {
     ))]
     async fn ocr_one_image(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -3429,7 +3443,7 @@ impl ImageExtractor {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     async fn extract_with_ocr(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -3445,7 +3459,7 @@ impl ImageExtractor {
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     async fn reread_standalone_table(
         &self,
-        _content: &[u8],
+        _content: &std::sync::Arc<Vec<u8>>,
         _mime_type: &str,
         _config: &ExtractionConfig,
         first: InternalDocument,
@@ -3458,7 +3472,7 @@ impl ImageExtractor {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     async fn reread_standalone_table(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
         first: InternalDocument,
@@ -3495,7 +3509,7 @@ impl ImageExtractor {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     async fn extract_with_ocr_pass(
         &self,
-        content: &[u8],
+        shared_content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
         recover_tall: bool,
@@ -3503,6 +3517,7 @@ impl ImageExtractor {
         use crate::plugins::registry::get_ocr_backend_registry;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = recover_tall;
+        let content: &[u8] = shared_content.as_slice();
 
         let default_ocr_config = config.ocr_or_default();
         let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
@@ -3635,9 +3650,9 @@ impl ImageExtractor {
         let ocr_input: &[u8] = content;
 
         #[cfg(all(not(target_arch = "wasm32"), feature = "ocr-pipeline"))]
-        let ocr_bytes = std::sync::Arc::new(normalized_bytes.unwrap_or_else(|| content.to_vec()));
+        let ocr_bytes = normalized_bytes.map_or_else(|| std::sync::Arc::clone(shared_content), std::sync::Arc::new);
         #[cfg(all(not(target_arch = "wasm32"), not(feature = "ocr-pipeline")))]
-        let ocr_bytes = std::sync::Arc::new(content.to_vec());
+        let ocr_bytes = std::sync::Arc::clone(shared_content);
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let title_source = standalone_tesseract
             .as_deref()
@@ -4149,22 +4164,25 @@ impl ImageExtractor {
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     async fn extract_with_layout_ocr(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let layout_config = config.layout.as_ref().ok_or_else(|| crate::XbergError::Parsing {
-            message: "Layout config required for layout-enhanced OCR".to_string(),
-            source: None,
-        })?;
+        let layout_config = config
+            .resolved_layout_config()
+            .ok_or_else(|| crate::XbergError::Parsing {
+                message: "Layout config required for layout-enhanced OCR".to_string(),
+                source: None,
+            })?;
 
         config.ocr.as_ref().ok_or_else(|| crate::XbergError::Parsing {
             message: "OCR config required for layout-enhanced OCR".to_string(),
             source: None,
         })?;
 
-        let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.clone()).await?;
-        self.complete_layout_ocr(content, mime_type, config, preparation).await
+        let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.into_owned()).await?;
+        self.complete_layout_ocr(content.as_slice(), mime_type, config, preparation)
+            .await
     }
 
     /// ~keep Runs the layout OCR route after layout detection, then adds the warning for a table model
@@ -4267,8 +4285,9 @@ async fn finish_cached_layout_ocr(
     #[cfg(feature = "formula-recognition")]
     let mut structured = structured;
     #[cfg(feature = "formula-recognition")]
-    if let Some(layout) = config.layout.as_ref() {
-        recognize_assembled_formula_regions(&mut structured, rgb, detections, layout).await;
+    if let Some(layout) = config.resolved_layout_config() {
+        recognize_assembled_formula_regions(&mut structured, rgb, detections, &layout, config.cancel_token.as_ref())
+            .await;
     }
     #[cfg(not(feature = "formula-recognition"))]
     let _ = config;
@@ -4295,7 +4314,7 @@ fn retain_whole_image_when_cached_layout_reads_less(
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 fn layout_acceleration(config: &ExtractionConfig) -> Option<&crate::core::config::AccelerationConfig> {
-    config.layout.as_ref().and_then(|layout| layout.acceleration.as_ref())
+    config.resolved_layout_acceleration()
 }
 
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
@@ -4324,7 +4343,7 @@ async fn complete_region_layout_ocr(
         rgb,
         detections,
         &region_ocr_config,
-        config.layout.as_ref(),
+        config.resolved_layout_config().as_deref(),
         config.cancel_token.as_ref(),
     )
     .await
@@ -5478,6 +5497,10 @@ mod tests {
             )
             .expect("normalization must succeed");
 
+            assert!(
+                normalized.bytes.is_none(),
+                "an unchanged image must reuse the input bytes instead of re-encoding a PNG"
+            );
             let metadata = normalized.metadata.expect("preprocessing metadata is recorded");
             assert!(
                 metadata.skipped_resize,
@@ -5908,11 +5931,11 @@ mod tests {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[tokio::test]
     async fn a_cancelled_table_reread_ends_the_extraction_but_a_failed_one_keeps_the_first_read() {
-        let not_an_image = b"not an image";
+        let not_an_image = std::sync::Arc::new(b"not an image".to_vec());
 
         let failed = ImageExtractor::new()
             .reread_standalone_table(
-                not_an_image,
+                &not_an_image,
                 "image/png",
                 &ExtractionConfig::default(),
                 image_table_reread::sample_table_document(),
@@ -5928,7 +5951,7 @@ mod tests {
         };
         let cancelled = ImageExtractor::new()
             .reread_standalone_table(
-                not_an_image,
+                &not_an_image,
                 "image/png",
                 &cancelled_config,
                 image_table_reread::sample_table_document(),
@@ -9843,8 +9866,41 @@ mod tests {
             let mut formulas = Vec::new();
             push_mapped_layout_text(&mut builder, &mut formulas, &detection, "ocr text");
             let mut doc = build_region_ocr_document(builder, formulas, Vec::new());
-            recognize_assembled_formula_regions(&mut doc, &page(kind), &[detection], &layout(provider)).await;
+            recognize_assembled_formula_regions(&mut doc, &page(kind), &[detection], &layout(provider), None).await;
             doc
+        }
+
+        struct NamedOcrText;
+
+        #[async_trait::async_trait]
+        impl OcrBackend for NamedOcrText {
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+            fn supports_language(&self, _: &str) -> bool {
+                true
+            }
+            async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+                Ok(ExtractedDocument {
+                    content: "ocr text".to_string(),
+                    ..Default::default()
+                })
+            }
+        }
+
+        impl Plugin for NamedOcrText {
+            fn name(&self) -> &str {
+                "ocr-text-global-acceleration-test"
+            }
+            fn version(&self) -> String {
+                "0.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
         }
 
         fn warnings_from(doc: &InternalDocument, source: &str) -> Vec<String> {
@@ -9891,6 +9947,44 @@ mod tests {
             assert_eq!(warnings.len(), 1, "{:?}", doc.processing_warnings);
             assert!(warnings[0].contains("stub auto load failed") && warnings[0].contains("CPU retry failed"));
             assert_eq!(calls_of(12), [ExecutionProviderType::Auto, ExecutionProviderType::Cpu]);
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn region_path_uses_the_global_acceleration_when_layout_sets_none() {
+            install_stub();
+            crate::plugins::ensure_ocr_backends_initialized();
+            crate::plugins::registry::get_ocr_backend_registry()
+                .write()
+                .register(Arc::new(NamedOcrText))
+                .expect("test backend registers");
+            let config = ExtractionConfig {
+                acceleration: Some(AccelerationConfig {
+                    provider: ExecutionProviderType::Cpu,
+                    ..Default::default()
+                }),
+                layout: Some(LayoutDetectionConfig {
+                    formula_model: Some(FormulaModel::LatexOcr),
+                    ..Default::default()
+                }),
+                ocr: Some(OcrConfig {
+                    backend: "ocr-text-global-acceleration-test".to_string(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+
+            let doc = complete_region_layout_ocr(
+                Ok(InternalDocument::new("image")),
+                &page(17),
+                &[formula_detection()],
+                &config,
+            )
+            .await
+            .expect("the region pass succeeds");
+
+            assert_eq!(calls_of(17), [ExecutionProviderType::Cpu]);
+            assert_eq!(doc.formulas[0].latex, STUB_LATEX);
         }
 
         #[tokio::test]

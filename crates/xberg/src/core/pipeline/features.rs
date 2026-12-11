@@ -42,12 +42,17 @@ pub(crate) fn recompute_boundaries_from_pages(content: &str, pages: &[crate::typ
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
 #[cfg(feature = "chunking")]
-fn normalize_page_content(raw: &str) -> String {
-    raw.split("\n\n")
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+fn normalize_page_content(raw: &str) -> Cow<'_, str> {
+    if raw.split("\n\n").all(|s| !s.is_empty() && s.trim().len() == s.len()) {
+        return Cow::Borrowed(raw);
+    }
+    Cow::Owned(
+        raw.split("\n\n")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    )
 }
 
 /// First pass: locate each page's content within `content`, advancing a monotonic
@@ -399,10 +404,7 @@ fn try_code_chunks(
 }
 
 /// Whether the extraction time limit was reached: model stages poll this between batches.
-#[cfg(all(
-    feature = "chunking",
-    any(feature = "embeddings", feature = "sparse-embeddings", feature = "late-interaction")
-))]
+#[cfg(feature = "chunking")]
 fn time_limit_reached(config: &ExtractionConfig) -> bool {
     config
         .cancel_token
@@ -472,14 +474,18 @@ fn attach_chunk_vectors(
     if let Some(ref sparse_config) = chunking_config.sparse_embedding
         && let Some(ref mut chunks) = result.chunks
     {
-        if time_limit_reached(config) {
-            report_stage_cut(&mut result.processing_warnings, config, "sparse chunk embeddings");
-        } else if let Err(e) = crate::chunking::vectors::generate_sparse_vectors_for_chunks(chunks, sparse_config) {
-            tracing::warn!("Sparse-embedding generation failed: {e}. Check that ONNX Runtime is installed.");
-            result.processing_warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("sparse_embedding"),
-                message: Cow::Owned(e.to_string()),
-            });
+        match crate::chunking::vectors::generate_sparse_vectors_for_chunks(chunks, sparse_config, &|| {
+            time_limit_reached(config)
+        }) {
+            Ok(true) => {}
+            Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "sparse chunk embeddings"),
+            Err(e) => {
+                tracing::warn!("Sparse-embedding generation failed: {e}. Check that ONNX Runtime is installed.");
+                result.processing_warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("sparse_embedding"),
+                    message: Cow::Owned(e.to_string()),
+                });
+            }
         }
     }
 
@@ -498,20 +504,22 @@ fn attach_chunk_vectors(
     if let Some(ref late_config) = chunking_config.late_interaction
         && let Some(ref mut chunks) = result.chunks
     {
-        if time_limit_reached(config) {
-            report_stage_cut(
+        match crate::chunking::vectors::generate_late_interaction_vectors_for_chunks(chunks, late_config, &|| {
+            time_limit_reached(config)
+        }) {
+            Ok(true) => {}
+            Ok(false) => report_stage_cut(
                 &mut result.processing_warnings,
                 config,
                 "late-interaction chunk vectors",
-            );
-        } else if let Err(e) =
-            crate::chunking::vectors::generate_late_interaction_vectors_for_chunks(chunks, late_config)
-        {
-            tracing::warn!("Late-interaction generation failed: {e}. Check that ONNX Runtime is installed.");
-            result.processing_warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("late_interaction"),
-                message: Cow::Owned(e.to_string()),
-            });
+            ),
+            Err(e) => {
+                tracing::warn!("Late-interaction generation failed: {e}. Check that ONNX Runtime is installed.");
+                result.processing_warnings.push(ProcessingWarning {
+                    source: Cow::Borrowed("late_interaction"),
+                    message: Cow::Owned(e.to_string()),
+                });
+            }
         }
     }
 
@@ -648,6 +656,7 @@ pub(super) fn execute_chunking(
             chunking_config,
             effective_page_boundaries,
             heading_source,
+            &|| time_limit_reached(config),
         ) {
             Ok(chunking_result) => {
                 result.chunks = Some(chunking_result.chunks);
@@ -707,6 +716,7 @@ pub(super) fn execute_chunking(
 
                 attach_chunk_vectors(result, chunking_config, config);
             }
+            Err(crate::XbergError::Cancelled) => report_stage_cut(&mut result.processing_warnings, config, "chunking"),
             Err(e) => {
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("chunking"),
@@ -1007,6 +1017,40 @@ mod tests {
             native_content: None,
             geometry: None,
             viewports: None,
+        }
+    }
+
+    #[test]
+    fn normalize_page_content_borrows_when_already_normal_and_matches_reference() {
+        let reference = |raw: &str| -> String {
+            raw.split("\n\n")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        let cases = [
+            "",
+            "one",
+            "a\n\nb",
+            "a\n\n\nb",
+            " a\n\nb ",
+            "a \n\nb",
+            "a\n\n\n\nb",
+            "\n\na",
+            "a\n\n",
+            "a\nb\n\nc d",
+            "caf\u{e9}\u{a0}\n\nx",
+        ];
+        for raw in cases {
+            let got = normalize_page_content(raw);
+            assert_eq!(got, reference(raw), "input {raw:?}");
+            if !raw.is_empty() && reference(raw) == raw {
+                assert!(
+                    matches!(got, Cow::Borrowed(_)),
+                    "already-normal {raw:?} must not allocate"
+                );
+            }
         }
     }
 

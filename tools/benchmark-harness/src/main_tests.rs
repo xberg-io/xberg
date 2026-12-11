@@ -7,13 +7,13 @@ use crate::commands::parse_pipeline_names;
 use crate::commands::pipeline_benchmark::parse_sort_metric;
 use crate::commands::run::{
     XBERG_RUN_PIPELINES, compute_framework_coverage, normalize_run_frameworks, parse_model_provenance,
-    parse_pdf_backends, selected_frameworks_use_tesseract, should_register_xberg_pipeline,
+    parse_pdf_backends, require_rusage_max_rss, selected_frameworks_use_tesseract, should_register_xberg_pipeline,
     validate_framework_result_cardinality, write_run_artifacts_and_check_gate,
 };
 use benchmark_harness::provenance::{
     CorpusProvenance, FrameworkProvenance, RepositoryProvenance, RunProvenance, TimingProvenance,
 };
-use benchmark_harness::types::{ErrorKind, FrameworkCapabilities, OcrStatus, PerformanceMetrics};
+use benchmark_harness::types::{ErrorKind, FrameworkCapabilities, MemoryMethod, OcrStatus, PerformanceMetrics};
 use benchmark_harness::{BenchmarkMode, BenchmarkResult, OutputFormat, XbergPdfBackend};
 use clap::{CommandFactory, Parser};
 
@@ -719,4 +719,38 @@ fn run_and_consolidate_accept_the_omnidocbench_official_flags() {
         omnidocbench_official,
         Some(std::path::PathBuf::from("/scratch/omnidocbench-official.json"))
     );
+}
+
+#[test]
+fn require_rusage_max_rss_accepts_only_rusage_rows() {
+    let mut rusage = sample_result("exact", true, ErrorKind::None);
+    rusage.metrics.memory_method = MemoryMethod::RusageMaxRss;
+    assert!(require_rusage_max_rss(std::slice::from_ref(&rusage)).is_ok());
+
+    let sampled = sample_result("sampled", true, ErrorKind::None);
+    assert_eq!(sampled.metrics.memory_method, MemoryMethod::Sampled);
+    let message = require_rusage_max_rss(&[rusage, sampled]).unwrap_err().to_string();
+    assert!(
+        message.contains("1 of 2 row(s)") && message.contains("sampled /tmp/sampled.pdf (sampled)"),
+        "unexpected message: {message}"
+    );
+}
+
+#[test]
+fn run_cli_parses_require_rusage_max_rss() {
+    let cli = Cli::try_parse_from([
+        "benchmark-harness",
+        "run",
+        "--fixtures",
+        "f",
+        "--require-rusage-max-rss",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Commands::Run(crate::commands::run::RunArgs {
+            require_rusage_max_rss: true,
+            ..
+        })
+    ));
 }

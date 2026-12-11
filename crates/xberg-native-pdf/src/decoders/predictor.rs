@@ -197,8 +197,13 @@ impl CcittParams {
 ///
 /// The decoded data with predictors reversed, or an error if decoding fails.
 pub fn decode_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
+    decode_predictor_owned(data.to_vec(), params)
+}
+
+/// [`decode_predictor`] over a buffer the caller no longer needs, decoding in place.
+pub(crate) fn decode_predictor_owned(data: Vec<u8>, params: &DecodeParams) -> Result<Vec<u8>> {
     match params.predictor {
-        1 => Ok(data.to_vec()),
+        1 => Ok(data),
         2 => decode_tiff_predictor(data, params),
         10..=15 => decode_png_predictor(data, params),
         _ => Err(Error::Decode(format!("Unsupported predictor: {}", params.predictor))),
@@ -212,7 +217,7 @@ pub fn decode_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
 /// components, big-endian 16-bit values for 16-bit components, and packed samples modulo
 /// 2^bits for 1, 2 and 4-bit components. Rows are independent; padding bits at the end of a
 /// sub-byte row are kept as they are.
-fn decode_tiff_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
+fn decode_tiff_predictor(mut output: Vec<u8>, params: &DecodeParams) -> Result<Vec<u8>> {
     let bytes_per_row = params.checked_pixel_bytes_per_row()?;
     let colors = params.colors;
     let bits = params.bits_per_component;
@@ -223,15 +228,14 @@ fn decode_tiff_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> 
         )));
     }
 
-    if !data.len().is_multiple_of(bytes_per_row) {
+    if !output.len().is_multiple_of(bytes_per_row) {
         return Err(Error::Decode(format!(
             "Data length {} is not a multiple of row size {}",
-            data.len(),
+            output.len(),
             bytes_per_row
         )));
     }
 
-    let mut output = data.to_vec();
     // `checked_pixel_bytes_per_row` proved columns * colors does not overflow.
     let samples_per_row = params.columns * colors;
 
@@ -268,11 +272,15 @@ fn decode_tiff_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> 
     Ok(output)
 }
 
-/// Decode PNG predictors (10-15).
+/// Decode PNG predictors (10-15) in place.
 ///
 /// PNG predictors can vary per row (when using predictor 15).
 /// Each row starts with a predictor tag byte indicating which algorithm to use.
-fn decode_png_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
+///
+/// Row `r` is read from `r * bytes_per_row + 1` and written to `r * pixel_bytes`; the write
+/// offset never passes the read offset, so the decoded raster compacts into the input buffer and
+/// the previous decoded row stays addressable for the Up, Average and Paeth filters.
+fn decode_png_predictor(mut data: Vec<u8>, params: &DecodeParams) -> Result<Vec<u8>> {
     let bytes_per_row = params.checked_bytes_per_row()?;
     let pixel_bytes = params.checked_pixel_bytes_per_row()?;
 
@@ -285,15 +293,6 @@ fn decode_png_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
     }
 
     let row_count = data.len() / bytes_per_row;
-    let output_size = row_count
-        .checked_mul(pixel_bytes)
-        .ok_or_else(|| Error::Decode("PNG predictor output size overflow".into()))?;
-    let mut output = Vec::new();
-    output.try_reserve_exact(output_size).map_err(|error| {
-        Error::Decode(format!(
-            "Failed to reserve {output_size} bytes for PNG predictor output: {error}"
-        ))
-    })?;
     // Bytes per complete pixel, at least one (PNG spec, filter algorithms). ~keep
     let bpp = params
         .colors
@@ -302,8 +301,9 @@ fn decode_png_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
         .max(1);
 
     for row_idx in 0..row_count {
-        let row_start = row_idx * bytes_per_row;
-        let row_data = &data[row_start..row_start + bytes_per_row];
+        let read_start = row_idx * bytes_per_row;
+        let write_start = row_idx * pixel_bytes;
+        let up_start = write_start.wrapping_sub(pixel_bytes);
 
         // PDF 32000-1:2008 §7.4.4.4: when PNG predictors (10-15) are used on
         // encoding, every row of the filtered data carries an explicit tag
@@ -313,105 +313,35 @@ fn decode_png_predictor(data: &[u8], params: &DecodeParams) -> Result<Vec<u8>> {
         // intent. Honouring the declared predictor instead of the per-row
         // tag byte produces cascade noise on producers that emit tag 0
         // (None) under a non-10 /Predictor value, which the spec permits. ~keep
-        let predictor_tag = row_data[0];
+        let predictor_tag = data[read_start];
+        if predictor_tag > 4 {
+            return Err(Error::Decode(format!("Invalid PNG predictor tag: {}", predictor_tag)));
+        }
 
-        let encoded_pixels = &row_data[1..];
-
-        match predictor_tag {
-            0 => {
-                output.extend_from_slice(encoded_pixels);
-            }
-            1 => {
-                decode_png_sub(encoded_pixels, &mut output, bpp);
-            }
-            2 => {
-                decode_png_up(encoded_pixels, &mut output, row_idx, pixel_bytes);
-            }
-            3 => {
-                decode_png_average(encoded_pixels, &mut output, row_idx, pixel_bytes, bpp);
-            }
-            4 => {
-                decode_png_paeth(encoded_pixels, &mut output, row_idx, pixel_bytes, bpp);
-            }
-            _ => {
-                return Err(Error::Decode(format!("Invalid PNG predictor tag: {}", predictor_tag)));
-            }
+        for i in 0..pixel_bytes {
+            let byte = data[read_start + 1 + i];
+            let left = if i >= bpp { data[write_start + i - bpp] } else { 0 };
+            let up = if row_idx > 0 { data[up_start + i] } else { 0 };
+            let decoded = match predictor_tag {
+                0 => byte,
+                1 => byte.wrapping_add(left),
+                2 => byte.wrapping_add(up),
+                3 => byte.wrapping_add(((left as u16 + up as u16) / 2) as u8),
+                _ => {
+                    let up_left = if row_idx > 0 && i >= bpp {
+                        data[up_start + i - bpp]
+                    } else {
+                        0
+                    };
+                    byte.wrapping_add(paeth_predictor(left as i16, up as i16, up_left as i16) as u8)
+                }
+            };
+            data[write_start + i] = decoded;
         }
     }
 
-    Ok(output)
-}
-
-/// PNG Sub predictor: each byte is the difference from the left neighbor.
-fn decode_png_sub(encoded: &[u8], output: &mut Vec<u8>, bpp: usize) {
-    let start_pos = output.len();
-
-    for (i, &byte) in encoded.iter().enumerate() {
-        let left = if i >= bpp { output[start_pos + i - bpp] } else { 0 };
-        output.push(byte.wrapping_add(left));
-    }
-}
-
-/// PNG Up predictor: each byte is the difference from the byte above.
-fn decode_png_up(encoded: &[u8], output: &mut Vec<u8>, row_idx: usize, pixel_bytes: usize) {
-    for (i, &byte) in encoded.iter().enumerate() {
-        let up = if row_idx > 0 {
-            output[(row_idx - 1) * pixel_bytes + i]
-        } else {
-            0
-        };
-        output.push(byte.wrapping_add(up));
-    }
-}
-
-/// PNG Average predictor: each byte is the difference from the average of left and above.
-fn decode_png_average(encoded: &[u8], output: &mut Vec<u8>, row_idx: usize, pixel_bytes: usize, bpp: usize) {
-    let start_pos = output.len();
-
-    for (i, &byte) in encoded.iter().enumerate() {
-        let left = if i >= bpp {
-            output[start_pos + i - bpp] as u16
-        } else {
-            0
-        };
-
-        let up = if row_idx > 0 {
-            output[(row_idx - 1) * pixel_bytes + i] as u16
-        } else {
-            0
-        };
-
-        let avg = ((left + up) / 2) as u8;
-        output.push(byte.wrapping_add(avg));
-    }
-}
-
-/// PNG Paeth predictor: uses the Paeth filter function.
-fn decode_png_paeth(encoded: &[u8], output: &mut Vec<u8>, row_idx: usize, pixel_bytes: usize, bpp: usize) {
-    let start_pos = output.len();
-
-    for (i, &byte) in encoded.iter().enumerate() {
-        let left = if i >= bpp {
-            output[start_pos + i - bpp] as i16
-        } else {
-            0
-        };
-
-        let up = if row_idx > 0 {
-            output[(row_idx - 1) * pixel_bytes + i] as i16
-        } else {
-            0
-        };
-
-        let up_left = if row_idx > 0 && i >= bpp {
-            output[(row_idx - 1) * pixel_bytes + i - bpp] as i16
-        } else {
-            0
-        };
-
-        let paeth = paeth_predictor(left, up, up_left) as u8;
-        output.push(byte.wrapping_add(paeth));
-    }
+    data.truncate(row_count * pixel_bytes);
+    Ok(data)
 }
 
 /// Paeth predictor function from PNG specification.
@@ -510,6 +440,71 @@ mod tests {
         let encoded = vec![0, 10, 20, 30, 40, 50, 0, 11, 21, 31, 41, 51];
         let result = decode_predictor(&encoded, &params).unwrap();
         assert_eq!(result, vec![10, 20, 30, 40, 50, 11, 21, 31, 41, 51]);
+    }
+
+    /// Straightforward two-buffer PNG decode, the oracle for the in-place decoder.
+    fn reference_png_decode(data: &[u8], row_len: usize, pixel_bytes: usize, bpp: usize) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        for (row, chunk) in data.chunks(row_len).enumerate() {
+            let start = out.len();
+            for (i, &byte) in chunk[1..].iter().enumerate() {
+                let left = if i >= bpp { out[start + i - bpp] as i16 } else { 0 };
+                let up = if row > 0 {
+                    out[start - pixel_bytes + i] as i16
+                } else {
+                    0
+                };
+                let up_left = if row > 0 && i >= bpp {
+                    out[start - pixel_bytes + i - bpp] as i16
+                } else {
+                    0
+                };
+                let add = match chunk[0] {
+                    0 => 0,
+                    1 => left,
+                    2 => up,
+                    3 => (left + up) / 2,
+                    _ => paeth_predictor(left, up, up_left),
+                };
+                out.push(byte.wrapping_add(add as u8));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn png_predictor_in_place_matches_two_buffer_reference() {
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for (columns, colors, bits) in [(7usize, 1usize, 8usize), (5, 3, 8), (6, 4, 8), (9, 1, 4), (4, 3, 16)] {
+            let params = DecodeParams {
+                predictor: 15,
+                columns,
+                colors,
+                bits_per_component: bits,
+            };
+            let pixel_bytes = params.pixel_bytes_per_row();
+            let row_len = pixel_bytes + 1;
+            let bpp = (colors * bits).div_ceil(8).max(1);
+            let rows = 13;
+            let mut encoded = Vec::new();
+            for row in 0..rows {
+                encoded.push((row % 5) as u8);
+                encoded.extend((0..pixel_bytes).map(|_| next() as u8));
+            }
+            let expected = reference_png_decode(&encoded, row_len, pixel_bytes, bpp);
+            assert_eq!(expected.len(), rows * pixel_bytes);
+            assert_eq!(
+                decode_predictor(&encoded, &params).unwrap(),
+                expected,
+                "{columns}x{colors}x{bits}"
+            );
+        }
     }
 
     /// Mixed per-row tags (None on row 0, Up on row 1) under a single

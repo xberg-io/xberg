@@ -26,7 +26,7 @@ impl<'doc> TextExtractor<'doc> {
         };
 
         let resources_obj = if let Some(res_ref) = resources.as_reference() {
-            doc.load_object(res_ref)?
+            doc.load_object_shared(res_ref)?
         } else {
             resources
         };
@@ -423,12 +423,12 @@ impl<'doc> TextExtractor<'doc> {
                         .get("Resources")
                         .expect("contains_key confirmed Resources exists");
                     let xobj_res = if let Some(res_ref) = xobj_resources.as_reference() {
-                        match doc.load_object(res_ref) {
+                        match doc.load_object_shared(res_ref) {
                             Ok(obj) => obj,
-                            Err(_) => xobj_resources.clone(),
+                            Err(_) => Arc::new(xobj_resources.clone()),
                         }
                     } else {
-                        xobj_resources.clone()
+                        Arc::new(xobj_resources.clone())
                     };
 
                     if let Err(error) = doc.load_fonts(&xobj_res, self) {

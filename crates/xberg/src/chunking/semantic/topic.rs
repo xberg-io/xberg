@@ -32,7 +32,7 @@ pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 
 /// Detect topic boundaries across a sequence of text segments.
 ///
-/// Embeds all segments in a single batch, then marks a boundary wherever the
+/// Embeds the segments one engine batch at a time, then marks a boundary wherever the
 /// cosine similarity between consecutive embeddings drops below `threshold`.
 /// Pre-existing forced boundaries (e.g. from structural cues) are preserved.
 ///
@@ -44,6 +44,9 @@ pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 /// * `embedding_config` — model and batch-size configuration forwarded to
 ///   [`crate::embeddings::embed_texts`]
 /// * `threshold` — similarity below this value triggers a new boundary
+/// * `stop` — asked before every batch; once it answers `true` the detection ends with
+///   [`crate::XbergError::Cancelled`], because boundaries from a prefix of the segments would
+///   silently change where the chunks split
 ///
 /// # Returns
 ///
@@ -54,6 +57,31 @@ pub(crate) fn detect_topic_boundaries(
     forced_boundaries: &[bool],
     embedding_config: &crate::EmbeddingConfig,
     threshold: f32,
+    stop: &dyn Fn() -> bool,
+) -> crate::error::Result<Vec<bool>> {
+    let window = crate::embeddings::embedding_window(embedding_config, segment_texts.len());
+    let sort_by_length = crate::embeddings::embeds_locally(embedding_config);
+    detect_boundaries_with(
+        segment_texts,
+        forced_boundaries,
+        threshold,
+        window,
+        sort_by_length,
+        stop,
+        &mut |texts| crate::embeddings::embed_texts(texts, embedding_config),
+    )
+}
+
+type SegmentVectors = Vec<Vec<f32>>;
+
+fn detect_boundaries_with(
+    segment_texts: &[&str],
+    forced_boundaries: &[bool],
+    threshold: f32,
+    window: usize,
+    sort_by_length: bool,
+    stop: &dyn Fn() -> bool,
+    embed: &mut dyn FnMut(&[&str]) -> crate::error::Result<SegmentVectors>,
 ) -> crate::error::Result<Vec<bool>> {
     let n = segment_texts.len();
     if n == 0 {
@@ -73,7 +101,11 @@ pub(crate) fn detect_topic_boundaries(
         return Ok(boundaries);
     }
 
-    let embeddings = crate::embeddings::embed_texts(segment_texts, embedding_config)?;
+    let Some(embeddings) =
+        crate::chunking::vectors::embed_in_windows(segment_texts, window, sort_by_length, stop, embed)?
+    else {
+        return Err(crate::XbergError::Cancelled);
+    };
 
     if embeddings.len() != n {
         return Err(crate::XbergError::validation(format!(
@@ -224,5 +256,89 @@ mod tests {
         let threshold = 0.75;
         assert!(sim_same >= threshold, "same-topic pair should be above threshold");
         assert!(sim_shift < threshold, "topic-shift pair should be below threshold");
+    }
+
+    /// Deterministic fake embedder: the vector depends only on the text, so any change in
+    /// batching or ordering that misaligns vectors with segments shows up in the boundaries.
+    fn fake_vector(text: &str) -> Vec<f32> {
+        let words = text.split_whitespace().count() as f32;
+        if text.contains("solar") {
+            vec![1.0, words * 0.001, 0.0]
+        } else {
+            vec![0.0, words * 0.001, 1.0]
+        }
+    }
+
+    const SEGMENTS: [&str; 9] = [
+        "solar panels",
+        "solar cells convert light into current for the grid",
+        "solar",
+        "qubits cross a thousand",
+        "a quantum processor with many qubits and long coherence times",
+        "qubits",
+        "solar farms in the desert with long transmission lines to the city",
+        "grid solar",
+        "tensor networks for qubits",
+    ];
+
+    fn boundaries(window: usize, sort_by_length: bool) -> (Vec<bool>, Vec<Vec<usize>>) {
+        let mut batches = Vec::new();
+        let result = detect_boundaries_with(
+            &SEGMENTS,
+            &[true, false, false, false, false, false, false, false, false],
+            0.75,
+            window,
+            sort_by_length,
+            &|| false,
+            &mut |texts| {
+                batches.push(texts.iter().map(|t| t.len()).collect());
+                Ok(texts.iter().map(|t| fake_vector(t)).collect())
+            },
+        )
+        .expect("the fake embedder never fails");
+        (result, batches)
+    }
+
+    #[test]
+    fn boundaries_are_identical_whether_or_not_windows_are_sorted_by_length() {
+        let (whole, _) = boundaries(SEGMENTS.len(), false);
+        let (windowed, _) = boundaries(4, false);
+        let (sorted, batches) = boundaries(4, true);
+
+        assert_eq!(
+            whole,
+            [true, false, false, true, false, false, true, false, true],
+            "the fake topics must produce boundaries for the comparison to mean anything"
+        );
+        assert_eq!(windowed, whole);
+        assert_eq!(sorted, whole);
+        assert_eq!(batches.len(), 3);
+        for batch in &batches {
+            assert!(batch.windows(2).all(|w| w[0] <= w[1]), "window not sorted: {batch:?}");
+        }
+    }
+
+    #[test]
+    fn a_stop_requested_before_a_window_cancels_detection_without_embedding_it() {
+        let asked = std::cell::Cell::new(0);
+        let embedded = std::cell::Cell::new(0);
+        let result = detect_boundaries_with(
+            &SEGMENTS,
+            &[true; 9],
+            0.75,
+            4,
+            true,
+            &|| {
+                asked.set(asked.get() + 1);
+                asked.get() > 1
+            },
+            &mut |texts| {
+                embedded.set(embedded.get() + 1);
+                Ok(texts.iter().map(|t| fake_vector(t)).collect())
+            },
+        );
+
+        assert!(matches!(result, Err(crate::XbergError::Cancelled)), "got {result:?}");
+        assert_eq!(embedded.get(), 1);
     }
 }
