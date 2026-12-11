@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
 - **html:** the HTML extractor no longer decodes inline images in its structure pass, which discarded them (the dedicated image pass supplies them when the config asks), and borrows a UTF-8 page instead of copying it. Output is unchanged (#3861).
 - **pdf:** a page whose paints share one soft mask renders the mask form once and reuses its mask plane, instead of re-rendering the form into a full-page pixmap after every paint. Output pixels are unchanged.
 - **runtime:** the shared runtime and the `serve` and `mcp` runtimes cap the Tokio blocking pool at eight threads per unit of the thread budget (`max_threads`, cgroup quota or default cap), within 64 to 512, instead of Tokio's 512; surplus blocking tasks queue rather than spawn threads. The `Dockerfile.full` allocator stays on `MALLOC_ARENA_MAX=2` (#3870).
