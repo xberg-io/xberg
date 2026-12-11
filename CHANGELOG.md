@@ -153,6 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **quality:** the script and style penalty matches `<script>` and `<style>` tags case-insensitively in place instead of lowercasing a copy of the whole text; scores are unchanged (#3881).
 - **pdf:** the native PDF engine shares a page's cached `/Resources` dictionary, page dictionary and font sets between readers instead of deep-copying them on every page read, so a document whose pages point at one large `/Resources` object no longer copies it per page and per XObject lookup; extracted output is unchanged (#3840).
 - **pdf:** a page's cached text spans are handed to the search index without a second copy, and cached font sets are shared by reference on a cache hit (#3844).
+- **bindings:** alef is bumped to 0.135.16 and the bindings are regenerated. The Java binding now declares the `Option<Vec<u8>>` accessors `xberg_email_attachment_data` and `xberg_extract_input_bytes` with their `out_len` parameter, matching the C header (alef#1090).
 
 ### Fixed
 
