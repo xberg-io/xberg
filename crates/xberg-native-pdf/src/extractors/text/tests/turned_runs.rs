@@ -330,6 +330,17 @@ fn upright_span_above_the_baseline_inside_a_turned_label_leaves_it_unfolded() {
 }
 
 #[test]
+fn span_turned_with_the_label_on_its_baseline_inside_it_leaves_it_folded() {
+    // A mark drawn over the label on its baseline is not below it. The positions are printed to two
+    // digits, so the mark lands a few thousandths of a point to one side of the baseline or the other. ~keep
+    for along in [0.5, 6.3, 13.0, 25.0, 31.0, 37.0] {
+        let stream = spaced_label() + &beside_label('1', LABEL_DEGREES, along, 0.0);
+        let spans = extract(&stream);
+        assert!(label_is_folded(&spans), "along {along}: {:?}", texts(&spans));
+    }
+}
+
+#[test]
 fn script_turned_with_the_label_above_its_baseline_inside_it_leaves_it_folded() {
     // A raised script at the label's angle reads after the label as its own word. ~keep
     let stream = spaced_label() + &beside_label('1', LABEL_DEGREES, 6.3, 3.5);

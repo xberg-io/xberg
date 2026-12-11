@@ -108,7 +108,9 @@ fn draws_ink(span: &TextSpan) -> bool {
 /// turned label, and for a span below the piece's baseline, such as a subscript. A script above
 /// the baseline at the run's angle reads after the run as its own word, so the run still folds.
 /// A span in a run of its own is another line, so it never counts. The run that does not fold
-/// reaches the page as it does without runs. ~keep
+/// reaches the page as it does without runs. A span on the baseline, such as a mark drawn over a
+/// glyph, is not below it: the rounding of the two positions moves it by less than
+/// [`PEN_TOLERANCE_EM`] to either side. ~keep
 fn breaks_run(run: &[usize], other: &TextSpan, spans: &[TextSpan]) -> bool {
     let Some(piece) = run
         .iter()
@@ -118,7 +120,8 @@ fn breaks_run(run: &[usize], other: &TextSpan, spans: &[TextSpan]) -> bool {
         return false;
     };
     let (_, across) = RunAnchor::of(piece, 0.0).offset_to(other);
-    turn_between(piece.rotation_degrees, other.rotation_degrees) > SAME_TURN_DEGREES || across < 0.0
+    turn_between(piece.rotation_degrees, other.rotation_degrees) > SAME_TURN_DEGREES
+        || across < -PEN_TOLERANCE_EM * piece.font_size
 }
 
 /// Whether `other` starts inside `piece`, on the piece's line. ~keep
