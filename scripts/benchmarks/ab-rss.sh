@@ -21,7 +21,8 @@ while getopts "n:o:" opt; do
   n) rounds="$OPTARG" ;;
   o) out="$OPTARG" ;;
   *)
-    echo "usage: $0 [-n ROUNDS] [-o OUT.tsv] A_BINARY B_BINARY FILE [FILE...]" >&2; exit 2
+    echo "usage: $0 [-n ROUNDS] [-o OUT.tsv] A_BINARY B_BINARY FILE [FILE...]" >&2
+    exit 2
     ;;
   esac
 done
@@ -32,7 +33,8 @@ if [ "$#" -lt 3 ]; then
   exit 2
 fi
 case "$rounds" in '' | *[!0-9]* | 0)
-  echo "ROUNDS must be a positive integer: $rounds" >&2; exit 2
+  echo "ROUNDS must be a positive integer: $rounds" >&2
+  exit 2
   ;;
 esac
 
@@ -42,12 +44,14 @@ shift 2
 
 for bin in "$bin_a" "$bin_b"; do
   [ -x "$bin" ] || {
-    echo "not an executable file: $bin" >&2; exit 2
+    echo "not an executable file: $bin" >&2
+    exit 2
   }
 done
 for file in "$@"; do
   [ -f "$file" ] || {
-    echo "fixture does not exist: $file" >&2; exit 2
+    echo "fixture does not exist: $file" >&2
+    exit 2
   }
 done
 
@@ -92,7 +96,8 @@ peak_kib() {
   fi
   rm -f "$log"
   case "$rss" in '' | *[!0-9]*)
-    echo "could not parse peak RSS for $bin $file" >&2; return 1
+    echo "could not parse peak RSS for $bin $file" >&2
+    return 1
     ;;
   esac
   echo "$rss"
@@ -134,7 +139,8 @@ done
 expected=$(($# * rounds * 3))
 actual="$(wc -l <"$rows" | tr -d ' ')"
 [ "$actual" -eq "$expected" ] || {
-  echo "expected $expected measurements, recorded $actual" >&2; exit 1
+  echo "expected $expected measurements, recorded $actual" >&2
+  exit 1
 }
 
 [ -z "$out" ] || {

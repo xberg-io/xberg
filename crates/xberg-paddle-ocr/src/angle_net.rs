@@ -97,7 +97,9 @@ impl AngleNet {
                 && data.len() == imgs.len() * ANGLE_COLS
             {
                 return Ok(data
-                    .chunks_exact(ANGLE_COLS)
+                    .as_chunks::<ANGLE_COLS>()
+                    .0
+                    .iter()
                     .map(|scores| Self::angle_from_scores(scores, cls_thresh))
                     .collect());
             }
