@@ -174,7 +174,8 @@
 /// Invalidate cached PDFs whose `Do` operand was lost on a page over 256 KiB when a NUL or a comment stood between the name and the operator (#3973). ~keep
 /// Invalidate cached OCR results that dropped a line of out-of-dictionary names Tesseract read with high confidence (#4044). ~keep
 /// Invalidate cached PDFs whose untyped pagination header over a table, such as its spanning header line, was dropped as a running header (#3982). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 71;
+/// Invalidate cached PDFs whose document structure deleted the spaces between Hangul words, and whose Korean page then failed the structure coverage check and fell back to flat text (#4059). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 72;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -134,6 +134,9 @@ type ChunkIsolationOutcome = (
     bool,
 );
 
+/// The segments and per-window warnings of a transcription.
+type TranscribedSegments = (Vec<Segment>, Vec<TranscriptionWindowWarning>);
+
 /// A non-fatal failure while transcribing one 30-second window.
 ///
 /// A window that the decoder cannot process is skipped rather than aborting
@@ -472,7 +475,9 @@ impl WhisperEngine {
         language: Option<&str>,
         timestamps: bool,
     ) -> Result<Vec<(u32, u32, String)>, TranscriptionError> {
-        let (segments, _warnings) = self.transcribe_segments_with_warnings(pcm, language, timestamps)?;
+        let (segments, _warnings) = self
+            .transcribe_segments_with_warnings(pcm, language, timestamps, || false)?
+            .unwrap_or_default();
         Ok(segments)
     }
 
@@ -484,28 +489,36 @@ impl WhisperEngine {
     /// still contribute text. An error is returned only when *every* window
     /// failed, so a systemic failure is never silently rendered as an empty
     /// transcript.
+    ///
+    /// `stop` is asked before each window; once it holds the call returns `Ok(None)` and the
+    /// windows already decoded are dropped, so a cancelled or timed-out extraction does not keep
+    /// the engine busy for the rest of a long recording.
     pub(crate) fn transcribe_segments_with_warnings(
         &self,
         pcm: &PcmAudio,
         language: Option<&str>,
         timestamps: bool,
-    ) -> Result<(Vec<Segment>, Vec<TranscriptionWindowWarning>), TranscriptionError> {
+        stop: impl Fn() -> bool,
+    ) -> Result<Option<TranscribedSegments>, TranscriptionError> {
         if pcm.samples.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok(Some((Vec::new(), Vec::new())));
         }
 
         let lang = language.unwrap_or("en");
         let ms_per_sample = 1000_f64 / pcm.sample_rate_hz.max(1) as f64;
 
-        let (segments, warnings, first_error, any_success) =
-            transcribe_chunks_with_isolation(&pcm.samples, ms_per_sample, |chunk, duration| {
+        let Some((segments, warnings, first_error, any_success)) =
+            transcribe_chunks_with_isolation(&pcm.samples, ms_per_sample, stop, |chunk, duration| {
                 self.transcribe_chunk(chunk, lang, timestamps, duration)
-            });
+            })
+        else {
+            return Ok(None);
+        };
 
         if !any_success && let Some(error) = first_error {
             return Err(error);
         }
-        Ok((segments, warnings))
+        Ok(Some((segments, warnings)))
     }
 
     /// Transcribe a single chunk of PCM (at most 30 seconds of audio).
@@ -862,8 +875,9 @@ fn decoder_cache_outputs(outputs: Vec<(String, Value)>, logits_name: &str) -> Ve
 fn transcribe_chunks_with_isolation<F>(
     samples: &[f32],
     ms_per_sample: f64,
+    stop: impl Fn() -> bool,
     mut transcribe_chunk: F,
-) -> ChunkIsolationOutcome
+) -> Option<ChunkIsolationOutcome>
 where
     F: FnMut(&[f32], u32) -> Result<Vec<Segment>, TranscriptionError>,
 {
@@ -874,6 +888,9 @@ where
     let mut offset = 0_usize;
 
     while offset < samples.len() {
+        if stop() {
+            return None;
+        }
         let chunk_end = (offset + WHISPER_CHUNK_SAMPLES).min(samples.len());
         let chunk = &samples[offset..chunk_end];
         let chunk_offset_ms = (offset as f64 * ms_per_sample) as u32;
@@ -910,7 +927,7 @@ where
         offset += WHISPER_CHUNK_SAMPLES;
     }
 
-    (segments, warnings, first_error, any_success)
+    Some((segments, warnings, first_error, any_success))
 }
 
 /// Extract the token with the highest logit from the last position of a

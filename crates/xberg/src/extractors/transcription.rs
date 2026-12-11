@@ -176,6 +176,7 @@ async fn run_transcription_pipeline(
     content: &[u8],
     mime_type: &str,
     tcfg: &crate::core::config::transcription::TranscriptionConfig,
+    cancel: Option<crate::cancellation::CancellationToken>,
 ) -> Result<InternalDocument> {
     let bytes_owned = content.to_vec();
     let max_bytes_for_decode = tcfg.max_bytes;
@@ -215,9 +216,12 @@ async fn run_transcription_pipeline(
     let engine_for_task = Arc::clone(&engine);
 
     let (segments, warnings) = transcribe_holding_permit(TRANSCRIPTION_SEMAPHORE.clone(), move || {
-        engine_for_task.transcribe_segments_with_warnings(&pcm_clone, lang_clone.as_deref(), timestamps)
+        engine_for_task.transcribe_segments_with_warnings(&pcm_clone, lang_clone.as_deref(), timestamps, || {
+            crate::cancellation::check_stopped(cancel.as_ref()).is_err()
+        })
     })
-    .await?;
+    .await?
+    .ok_or(XbergError::Cancelled)?;
 
     let mut doc = build_audio_document(tags, &pcm, mime_type);
     push_transcription_warnings(&mut doc, &warnings);
@@ -278,7 +282,11 @@ impl InternalDocumentExtractor for TranscriptionExtractor {
             )));
         }
 
-        apply_timeout(tcfg.timeout_ms, run_transcription_pipeline(content, mime_type, tcfg)).await
+        apply_timeout(
+            tcfg.timeout_ms,
+            run_transcription_pipeline(content, mime_type, tcfg, config.cancel_token.clone()),
+        )
+        .await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -351,8 +359,9 @@ impl TranscriptionExtractor {
         let engine = get_or_build_engine(&paths)?;
 
         let (segments, warnings) = engine
-            .transcribe_segments_with_warnings(&pcm, tcfg.language.as_deref(), tcfg.timestamps)
-            .map_err(|e| XbergError::transcription(format!("whisper inference failed: {e}")))?;
+            .transcribe_segments_with_warnings(&pcm, tcfg.language.as_deref(), tcfg.timestamps, || false)
+            .map_err(|e| XbergError::transcription(format!("whisper inference failed: {e}")))?
+            .ok_or(XbergError::Cancelled)?;
 
         let mut doc = build_audio_document(tags, &pcm, mime_type);
         push_transcription_warnings(&mut doc, &warnings);

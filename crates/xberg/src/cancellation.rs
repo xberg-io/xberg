@@ -273,9 +273,14 @@ pub(crate) fn check_cancelled(token: Option<&CancellationToken>) -> crate::Resul
 /// Fails with [`crate::XbergError::Cancelled`] once the token is cancelled or the extraction time
 /// limit is reached. For loops with no partial result to return: the timeout wrapper discards
 /// what such a loop would still produce.
-// Read only by the PST, PPTX and GLiNER loops, which are feature-gated. ~keep
+// Read only by the PST, PPTX, GLiNER and transcription loops, which are feature-gated. ~keep
 #[cfg_attr(
-    not(any(feature = "email", feature = "office", feature = "ner-onnx")),
+    not(any(
+        feature = "email",
+        feature = "office",
+        feature = "ner-onnx",
+        feature = "transcription"
+    )),
     allow(dead_code)
 )]
 pub(crate) fn check_stopped(token: Option<&CancellationToken>) -> crate::Result<()> {

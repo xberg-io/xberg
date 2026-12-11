@@ -515,16 +515,6 @@ impl<'a> PdfSource<'a> {
             source => source,
         }
     }
-
-    /// The shared buffer the native engine takes over, and the caller's slice when the
-    /// source was borrowed.
-    fn into_parts(self) -> (bytes::Bytes, Option<&'a [u8]>) {
-        match self {
-            Self::Borrowed(bytes) => (bytes::Bytes::copy_from_slice(bytes), Some(bytes)),
-            Self::Copied(bytes, shared) => (shared, Some(bytes)),
-            Self::Shared(bytes) => (bytes, None),
-        }
-    }
 }
 
 impl<'a> From<&'a [u8]> for PdfSource<'a> {
@@ -1581,7 +1571,7 @@ type WholePageOcrOutput = (
 
 #[cfg(all(test, paddle_ocr, feature = "ocr"))]
 async fn run_ocr_with_layout(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<ocr::PageOcrHints>,
@@ -1626,7 +1616,7 @@ struct PageOcrLayoutContext<'a> {
 /// OCR. Layout failures are logged and OCR continues without layout hints.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 async fn run_ocr_with_layout_pages(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     context: PageOcrLayoutContext<'_>,
@@ -1868,7 +1858,7 @@ async fn run_ocr_with_layout_pages(
             if let (Some((images, detections)), Some(context)) =
                 (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
             {
-                recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, &context).await;
+                recognize_pdf_formula_regions(document.as_mut(), &mut formulas, images, detections, &context).await?;
             }
             return Ok((
                 text,
@@ -1938,7 +1928,7 @@ async fn run_ocr_with_layout_pages(
                 detections,
                 &context,
             )
-            .await;
+            .await?;
         }
         return Ok((
             text,
@@ -2026,7 +2016,7 @@ async fn run_ocr_with_layout_pages(
     if let (Some((images, detections)), Some(context)) =
         (prepared_layout_inputs.as_ref(), FormulaContext::new(config, content))
     {
-        recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &context).await;
+        recognize_pdf_formula_regions(ocr_doc.as_mut(), &mut formulas, images, detections, &context).await?;
     }
     Ok((
         text,
@@ -2287,8 +2277,8 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
 /// rasters are normalized, and a rotated page's markdown raster is replaced by
 /// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn pdf_page_sizes_pt(content: &[u8], page_count: usize) -> Option<Vec<(f32, f32)>> {
-    let doc = crate::pdf::native::open_page_prefix(content.to_vec(), Some(page_count)).ok()?;
+fn pdf_page_sizes_pt(content: &bytes::Bytes, page_count: usize) -> Option<Vec<(f32, f32)>> {
+    let doc = crate::pdf::native::open_page_prefix(content.clone(), Some(page_count)).ok()?;
     Some(
         (0..page_count)
             .map(|index| crate::pdf::render::get_page_dimensions_pt(&doc, index))
@@ -2362,13 +2352,15 @@ struct FormulaContext<'a> {
     model: Option<crate::core::config::layout::FormulaModel>,
     #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
     vlm: Option<&'a crate::core::config::LlmConfig>,
-    content: &'a [u8],
+    content: &'a bytes::Bytes,
+    /// The request's cancellation token; recognition stops between crops and decode steps once it fires.
+    cancel_token: Option<crate::cancellation::CancellationToken>,
 }
 
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
 impl<'a> FormulaContext<'a> {
     /// `None` without `config.layout`.
-    fn new(config: &'a ExtractionConfig, content: &'a [u8]) -> Option<Self> {
+    fn new(config: &'a ExtractionConfig, content: &'a bytes::Bytes) -> Option<Self> {
         let layout = config.layout.as_ref()?;
         let model = formula_model_in_effect(config);
         let vlm = config
@@ -2381,6 +2373,7 @@ impl<'a> FormulaContext<'a> {
             model,
             vlm,
             content,
+            cancel_token: config.cancel_token.clone(),
         })
     }
 
@@ -2406,7 +2399,7 @@ async fn recognize_pdf_formula_regions(
     images: &[impl AsPageRgb],
     detections: &[crate::layout::DetectionResult],
     context: &FormulaContext<'_>,
-) {
+) -> Result<()> {
     let pages = images
         .iter()
         .zip(detections)
@@ -2421,7 +2414,7 @@ async fn recognize_pdf_formula_regions(
         page_count: images.len(),
         pages,
     };
-    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, context).await;
+    recognize_pdf_formula_page_inputs(ocr_doc, formulas, &inputs, context).await
 }
 
 /// Plans every page's regions, recognizes them all, then splices each page's answers. A formula
@@ -2433,15 +2426,15 @@ async fn recognize_pdf_formula_page_inputs(
     formulas: &mut Vec<crate::types::Formula>,
     inputs: &FormulaPageInputs<'_>,
     context: &FormulaContext<'_>,
-) {
+) -> Result<()> {
     if context.model.is_none() {
         if context.layout.formula_model == Some(crate::core::config::layout::FormulaModel::Vlm) {
             tracing::warn!("formula_model `vlm` needs ocr.vlm_config; formulas keep their text layer");
         }
-        return;
+        return Ok(());
     }
     let plans = FormulaPlanner::new(ocr_doc.as_deref(), formulas.as_slice(), context, inputs.page_count).plan(inputs);
-    let mut answers = recognize_formula_jobs(&plans, context).await.into_iter();
+    let mut answers = recognize_formula_jobs(&plans, context).await?.into_iter();
     let mut splice = FormulaSplice {
         demote_unanswered: context.reads_with_vlm(),
         ..FormulaSplice::default()
@@ -2466,6 +2459,7 @@ async fn recognize_pdf_formula_page_inputs(
         }
         insert_missing_formula_elements(doc, splice.missing_elements);
     }
+    Ok(())
 }
 
 /// A failed formula region's processing warning, naming an explicit provider that had no CPU retry.
@@ -2762,11 +2756,14 @@ type FormulaAnswer = std::result::Result<Option<String>, String>;
 /// The answers to every planned region, in plan order: one VLM batch for the document, or
 /// LaTeX-OCR one crop at a time.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-async fn recognize_formula_jobs(plans: &[FormulaPagePlan<'_>], context: &FormulaContext<'_>) -> Vec<FormulaAnswer> {
+async fn recognize_formula_jobs(
+    plans: &[FormulaPagePlan<'_>],
+    context: &FormulaContext<'_>,
+) -> Result<Vec<FormulaAnswer>> {
     // Without `liter-llm`, `validate_backend` refuses `formula_model: vlm`.
     #[cfg(feature = "liter-llm")]
     if let Some(vlm) = context.vlm {
-        return ask_vlm_formulas(plans, context, vlm).await;
+        return Ok(ask_vlm_formulas(plans, context, vlm).await);
     }
     let mut answers = Vec::new();
     for plan in plans {
@@ -2774,12 +2771,21 @@ async fn recognize_formula_jobs(plans: &[FormulaPagePlan<'_>], context: &Formula
         for job in &plan.jobs {
             let (x, y, w, h) = job.rect;
             let crop = image::imageops::crop_imm(rgb.as_ref(), x, y, w, h).to_image();
-            answers.push(
-                crate::formula_recognition::recognize_crop_blocking(crop, context.layout.acceleration.clone()).await,
-            );
+            crate::cancellation::check_stopped(context.cancel_token.as_ref())?;
+            let answer = crate::formula_recognition::recognize_crop_blocking(
+                crop,
+                context.layout.acceleration.clone(),
+                context.cancel_token.clone(),
+            )
+            .await;
+            match answer {
+                Ok(latex) => answers.push(Ok(latex)),
+                Err(crate::formula_recognition::FormulaError::Cancelled) => return Err(crate::XbergError::Cancelled),
+                Err(crate::formula_recognition::FormulaError::Failed(reason)) => answers.push(Err(reason)),
+            }
         }
     }
-    answers
+    Ok(answers)
 }
 
 /// `plan`'s page raster, converted once for the run of its regions.
@@ -3256,9 +3262,12 @@ pub(crate) async fn recognize_formula_regions_for_test(
         layout,
         model: layout.formula_model,
         vlm: None,
-        content: &[],
+        content: &bytes::Bytes::copy_from_slice(&[]),
+        cancel_token: None,
     };
-    recognize_pdf_formula_regions(Some(doc), formulas, images, detections, &context).await;
+    recognize_pdf_formula_regions(Some(doc), formulas, images, detections, &context)
+        .await
+        .expect("formula recognition is not cancelled");
 }
 
 /// Whether the caller actually asked for the recovered diagram, i.e. the
@@ -3942,7 +3951,7 @@ impl PdfExtractor {
             mut markdown_rendered_pages,
         ) = layout_runner::maybe_run_layout_for_markdown_with_pages(content.to_shared(), config, layout_pages).await;
 
-        let (blocking_content, borrowed_content) = content.into_parts();
+        let blocking_content = content.to_shared();
         // ~keep Boxed so the ~10 KiB config is not copied with the closure through spawn_blocking's frames.
         let blocking_config = Box::new(config.clone());
         #[cfg(feature = "layout-detection")]
@@ -3976,7 +3985,7 @@ impl PdfExtractor {
         })
         .await?;
         #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(unused_variables))]
-        let content = borrowed_content.unwrap_or(&native_output.source);
+        let content = &native_output.source;
         let bookmark_uris = native_output.bookmark_uris;
         let pdf_revisions = native_output.pdf_revisions;
         let diagrams = native_output.diagrams;
@@ -4418,7 +4427,7 @@ impl PdfExtractor {
                 .zip(markdown_layout_detections.as_deref()),
             &mut routing.mixed_formula_layout_inputs,
         )
-        .await;
+        .await?;
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         if !routing.llm_usage.is_empty() {

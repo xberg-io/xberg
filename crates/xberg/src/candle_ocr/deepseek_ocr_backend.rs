@@ -324,7 +324,7 @@ impl DeepseekOcrBackend {
                 source: Some(Box::new(error)),
             },
         };
-        let (content, image_bytes) = tokio::task::spawn_blocking(move || {
+        let (content, image_bytes) = tokio::task::spawn_blocking(super::inherit_ocr_context(move || {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, false).map_err(decode_error)?;
             decode.validate_preprocessing_peak(&limits, DeepseekOCREngine::crop_resize_working_bytes)?;
             let model_path = match options.model_path {
@@ -351,13 +351,11 @@ impl DeepseekOcrBackend {
                     &img,
                     None,
                     u64::try_from(limits.max_content_size).unwrap_or(u64::MAX),
+                    &super::ocr_stop_requested,
                 )
-                .map_err(|e| crate::XbergError::Ocr {
-                    message: format!("DeepSeek-OCR inference failed: {e}"),
-                    source: Some(Box::new(e)),
-                })?;
+                .map_err(|e| super::engine_error("DeepSeek-OCR inference failed", e))?;
             Ok::<_, crate::XbergError>((output, image_bytes))
-        })
+        }))
         .await
         .map_err(|e| crate::XbergError::Ocr {
             message: format!("DeepSeek-OCR task execution failed: {e}"),

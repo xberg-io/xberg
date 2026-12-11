@@ -32,7 +32,7 @@ async fn a_rejected_read_records_its_page_failure_beside_a_retained_read() {
         ocr.pipeline = Some(pipeline);
         config.ocr = Some(ocr);
         let output = run_ocr_pipeline(
-            Some(TWO_SCANS),
+            Some(&bytes::Bytes::copy_from_slice(TWO_SCANS)),
             None,
             #[cfg(feature = "layout-detection")]
             None,
@@ -73,7 +73,7 @@ async fn a_table_on_one_recovered_page_preserves_plain_list_spacing_on_the_other
     let (_guard, calls) = observer(Reply::TableThenList);
     let (mut config, mut ocr) = config(80 * 1024 * 1024, 80 * 1024 * 1024);
     let default = extract_pages_with_per_page_pipeline(
-        TWO_SCANS,
+        &bytes::Bytes::copy_from_slice(TWO_SCANS),
         &config,
         None,
         None,
@@ -89,7 +89,7 @@ async fn a_table_on_one_recovered_page_preserves_plain_list_spacing_on_the_other
     ocr.pipeline = Some(pipeline);
     config.ocr = Some(ocr);
     let explicit = run_ocr_pipeline(
-        Some(TWO_SCANS),
+        Some(&bytes::Bytes::copy_from_slice(TWO_SCANS)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -156,10 +156,15 @@ async fn complete_page_adoption_abstains_from_unmapped_insets_and_rotations() {
     for rotation in [false, true] {
         let (bytes, doc) = modified_source(rotation);
         assert!(
-            recover_pipeline_document_from_image_xobjects(Some(&bytes), &config, &ocr, BACKEND)
-                .await
-                .unwrap()
-                .is_none()
+            recover_pipeline_document_from_image_xobjects(
+                Some(&bytes::Bytes::copy_from_slice(&bytes)),
+                &config,
+                &ocr,
+                BACKEND
+            )
+            .await
+            .unwrap()
+            .is_none()
         );
         assert!(
             recover_pipeline_page_from_image_xobjects(&doc, 0, &config, &ocr, BACKEND)
@@ -207,10 +212,15 @@ async fn a_partial_stored_jpeg_recovery_records_the_unprojected_physical_page() 
     let (_guard, calls) = observer(Reply::Text);
     let (config, ocr) = config(16_384, 16_384);
     let bytes = mixed_document();
-    let result = recover_pipeline_document_from_image_xobjects(Some(&bytes), &config, &ocr, BACKEND)
-        .await
-        .unwrap()
-        .unwrap();
+    let result = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&bytes)),
+        &config,
+        &ocr,
+        BACKEND,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(result.page_texts, vec![TEXT.to_owned(), String::new()]);
     assert_eq!(calls.lock().unwrap().len(), 1);
     assert_eq!(result.page_failures.len(), 1);
@@ -299,10 +309,15 @@ async fn complete_page_adoption_never_discards_a_jpeg_mask() {
             .is_none()
     );
     assert!(
-        recover_pipeline_document_from_image_xobjects(Some(&bytes), &config, &ocr, BACKEND)
-            .await
-            .unwrap()
-            .is_none()
+        recover_pipeline_document_from_image_xobjects(
+            Some(&bytes::Bytes::copy_from_slice(&bytes)),
+            &config,
+            &ocr,
+            BACKEND
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
     assert!(calls.lock().unwrap().is_empty());
 }

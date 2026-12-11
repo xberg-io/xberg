@@ -316,7 +316,7 @@ async fn run_two_stage_pipeline(
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
 
     let result = run_ocr_pipeline(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -464,7 +464,7 @@ async fn a_failed_page_by_page_pipeline_run_carries_every_page_record() {
 
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (504.0, 504.0));
     let result = Box::pin(super::pipeline::extract_full_document_ocr_pipeline_per_page(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &ExtractionConfig {
             force_ocr: true,
             ..config
@@ -527,7 +527,7 @@ async fn an_aggregate_pipeline_error_preserves_the_native_ink_rejection_count() 
         ..Default::default()
     };
     let failed = run_ocr_pipeline(
-        Some(&bytes),
+        Some(&bytes::Bytes::copy_from_slice(&bytes)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

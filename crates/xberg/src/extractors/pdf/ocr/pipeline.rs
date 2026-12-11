@@ -1012,7 +1012,7 @@ pub(crate) async fn extract_mixed_ocr_native(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     ocr_page_numbers: &[u32],
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     _path: Option<&std::path::Path>,
 ) -> crate::Result<MixedOcrOutput> {
@@ -1035,7 +1035,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_single_block_pages(
     boundaries: &[crate::types::PageBoundary],
     ocr_page_numbers: &[u32],
     single_block_page_numbers: &[u32],
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     _path: Option<&std::path::Path>,
 ) -> crate::Result<MixedOcrRun> {
@@ -1056,7 +1056,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     selected_pages: (&[u32], &[u32]),
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     (preserve_native, native_script): (&[u32], &[u32]),
@@ -1098,7 +1098,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     selected_pages: (&[u32], &[u32]),
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     layout_pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
     (preserve_native, native_script, probe_reads): (
@@ -1142,7 +1142,7 @@ pub(in crate::extractors::pdf) async fn probe_incomplete_hidden_layers(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     scanned_pages: &[u32],
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> crate::Result<Option<MixedOcrRun>> {
     if boundaries.is_empty()
@@ -1260,7 +1260,7 @@ struct MixedOcrContext<'a> {
     native_text: &'a str,
     boundaries: &'a [crate::types::PageBoundary],
     pages: MixedOcrPageSelection<'a>,
-    content: &'a [u8],
+    content: &'a bytes::Bytes,
     config: &'a ExtractionConfig,
     all_pages_failed_policy: AllPagesFailedPolicy,
     #[cfg(feature = "layout-detection")]
@@ -1497,7 +1497,7 @@ async fn extract_mixed_ocr_native_with_layout_inputs(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     pages: MixedOcrPageSelection<'_>,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     all_pages_failed_policy: AllPagesFailedPolicy,
     #[cfg(feature = "layout-detection")] layout_inputs: MixedLayoutInputs<'_>,
@@ -1526,7 +1526,7 @@ impl<'a> MixedOcrContext<'a> {
         native_text: &'a str,
         boundaries: &'a [crate::types::PageBoundary],
         pages: MixedOcrPageSelection<'a>,
-        content: &'a [u8],
+        content: &'a bytes::Bytes,
         config: &'a ExtractionConfig,
         all_pages_failed_policy: AllPagesFailedPolicy,
         #[cfg(feature = "layout-detection")] layout_inputs: MixedLayoutInputs<'a>,
@@ -1889,7 +1889,7 @@ async fn select_mixed_ocr_pages(
     native_text: &str,
     boundaries: &[crate::types::PageBoundary],
     pages: &MixedOcrPageSelection<'_>,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> OcrRunResult<Option<SelectedMixedOcrPages>> {
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
@@ -2006,7 +2006,7 @@ async fn select_mixed_ocr_pages(
 ))]
 async fn resolve_mixed_ocr_layout(
     layout_inputs: MixedLayoutInputs<'_>,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> ResolvedMixedLayout {
     let mut layout_raster_dpis = crate::pdf::render::OcrRasterDpis::new();
@@ -2283,7 +2283,7 @@ fn resolve_mixed_ocr_routing(
 async fn resolve_mixed_batch_size(
     page_indices: &[usize],
     render_doc: &xberg_native_pdf::PdfDocument,
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     preprocessing_render_dpi: Option<i32>,
     recognition_sessions: Option<usize>,
@@ -5875,7 +5875,7 @@ fn render_budget_bounds_first_page(document: &xberg_native_pdf::PdfDocument, con
     not(target_arch = "wasm32")
 ))]
 pub(crate) async fn accepted_single_page_first_pass(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
@@ -5952,7 +5952,7 @@ type PerPageOcrOutput = (
 
 #[cfg(all(paddle_ocr, any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(crate) async fn extract_full_document_ocr_pipeline_per_page(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
@@ -6008,7 +6008,7 @@ pub(crate) async fn extract_full_document_ocr_pipeline_per_page(
     )
 ))]
 async fn extract_pages_with_per_page_pipeline(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
     _path: Option<&std::path::Path>,
     page_ocr_hints: Option<PageOcrHints>,
@@ -6148,7 +6148,7 @@ type WholeDirectOcrOutput = (
 // on an `ocr-pipeline`-only test leg. See the GH#1951 rationale on `MixedLayoutInputs`.
 #[allow(dead_code)]
 pub(crate) async fn extract_with_ocr(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -6170,7 +6170,7 @@ pub(crate) async fn extract_with_ocr(
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 #[allow(dead_code)]
 pub(crate) async fn extract_with_ocr_with_page_hints(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -6192,7 +6192,7 @@ pub(crate) async fn extract_with_ocr_with_page_hints(
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) async fn extract_with_ocr_with_page_hints_and_evidence(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -6243,7 +6243,7 @@ pub(in crate::extractors::pdf) async fn read_rendered_page(
 /// symbol-noise pruning, when a page was pruned, for callers that score the read (#2312).
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 async fn extract_with_ocr_with_unpruned_text(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -6389,7 +6389,7 @@ fn budget_retry_backend(
     not(target_arch = "wasm32")
 ))]
 async fn try_gray_jpeg_render_recovery(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     config: &ExtractionConfig,
     failed: &FailedOcrRun,
 ) -> crate::Result<Option<WholeDirectOcrOutput>> {
@@ -6436,7 +6436,7 @@ async fn tall_source_rejects_an_unrelated_image_error_even_with_a_certifiable_jp
     }
     .into();
     assert!(
-        try_gray_jpeg_render_recovery(Some(content), &config, &failed)
+        try_gray_jpeg_render_recovery(Some(&bytes::Bytes::copy_from_slice(content)), &config, &failed)
             .await
             .unwrap()
             .is_none()
@@ -6829,7 +6829,7 @@ fn append_forced_script_paragraphs(
 // `onnx::download_model_files`).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn extract_with_ocr_for_page(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -8053,7 +8053,7 @@ fn pipeline_xobject_recovery_ocr_config(
 }
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(super) async fn recover_pipeline_document_from_image_xobjects(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     config: &ExtractionConfig,
     ocr_config: &crate::core::config::OcrConfig,
     backend_name: &str,
@@ -8202,7 +8202,7 @@ async fn recover_pipeline_page_from_image_xobjects(
 /// [`extract_with_ocr`] call falls back to its content-based per-page auto-detection.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) async fn run_ocr_pipeline(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -8298,7 +8298,7 @@ pub(crate) async fn run_ocr_pipeline(
 // forwards to every pipeline stage verbatim (see doc comment above).
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_ocr_pipeline_for_page(
-    content: Option<&[u8]>,
+    content: Option<&bytes::Bytes>,
     images: Option<&[image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&[crate::layout::DetectionResult]>,
     config: &ExtractionConfig,
@@ -8516,7 +8516,7 @@ fn run_merge_geometry(
 struct RunLayerSources<'a> {
     verdicts: &'a [OcrPageNoiseVerdict],
     page_index_offset: usize,
-    content: Option<&'a [u8]>,
+    content: Option<&'a bytes::Bytes>,
     raw_page_paragraphs: &'a [RunPageParagraphs],
 }
 
@@ -8641,7 +8641,7 @@ fn run_page_ocr_scale(
 /// optional evidence: unavailable pages keep both payloads and never authorize OCR deletion. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 struct MergeGeometrySession<'a> {
-    content: &'a [u8],
+    content: &'a bytes::Bytes,
     config: &'a ExtractionConfig,
     #[cfg(feature = "pdf")]
     document: Option<Option<crate::pdf::native::NativeDocument>>,
@@ -8649,7 +8649,7 @@ struct MergeGeometrySession<'a> {
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn open_merge_geometry_document(
-    content: &[u8],
+    content: &bytes::Bytes,
     config: &ExtractionConfig,
 ) -> crate::Result<Option<crate::pdf::native::NativeDocument>> {
     if config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled()) {
@@ -8662,7 +8662,9 @@ fn open_merge_geometry_document(
         .unwrap_or(&[]);
     #[cfg(test)]
     geometry_session_tests::record_open();
-    let Ok(mut document) = crate::pdf::native::NativeDocument::open_bytes_with_passwords(content, passwords) else {
+    let Ok(mut document) =
+        crate::pdf::native::NativeDocument::open_owned_bytes_with_passwords(content.clone(), passwords)
+    else {
         return Ok(None);
     };
     super::super::limit_native_pages(&mut document.doc, pdf_page_limit(config))?;
@@ -8672,7 +8674,7 @@ fn open_merge_geometry_document(
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 impl<'a> MergeGeometrySession<'a> {
-    fn new(content: &'a [u8], config: &'a ExtractionConfig) -> Self {
+    fn new(content: &'a bytes::Bytes, config: &'a ExtractionConfig) -> Self {
         Self {
             content,
             config,
@@ -8738,7 +8740,7 @@ impl<'a> MergeGeometrySession<'a> {
 /// [`run_ocr_pipeline_for_page`] that go to [`extract_with_ocr_for_page`].
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 struct PipelineStageInputs<'a> {
-    content: Option<&'a [u8]>,
+    content: Option<&'a bytes::Bytes>,
     images: Option<&'a [image::DynamicImage]>,
     #[cfg(feature = "layout-detection")]
     layout_detections: Option<&'a [crate::layout::DetectionResult]>,
