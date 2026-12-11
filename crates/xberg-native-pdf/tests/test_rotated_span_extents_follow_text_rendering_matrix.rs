@@ -198,7 +198,12 @@ fn words_placed_one_by_one_on_a_90_text_matrix_stay_apart() {
 
 /// Per-character widths of the one word drawn with `tm`: `(advance_width, bbox width, rendered_advance)`.
 fn char_widths(tm: &str) -> Vec<(f32, f32, f32)> {
-    let doc = PdfDocument::from_bytes(pdf(&word_with_matrix(tm))).expect("parse fixture");
+    char_widths_of(&word_with_matrix(tm))
+}
+
+/// Per-character widths of the one word that `content` draws.
+fn char_widths_of(content: &str) -> Vec<(f32, f32, f32)> {
+    let doc = PdfDocument::from_bytes(pdf(content)).expect("parse fixture");
     let chars = doc.extract_chars(0).expect("extract chars");
     assert_eq!(chars.len(), WORD.len(), "one char per letter: {chars:?}");
     let mut widths: Vec<_> = chars
@@ -212,9 +217,12 @@ fn char_widths(tm: &str) -> Vec<(f32, f32, f32)> {
 
 /// A turned text matrix gives each character the width of the same word at the same advance scale.
 fn assert_char_widths_follow_the_advance(tm: &str, reference: &str) {
-    let expected = char_widths(reference);
-    let turned = char_widths(tm);
-    for ((advance, bbox, rendered), (ref_advance, ref_bbox, ref_rendered)) in turned.iter().zip(&expected) {
+    assert_char_widths_equal(tm, &char_widths(tm), &char_widths(reference));
+}
+
+fn assert_char_widths_equal(tm: &str, turned: &[(f32, f32, f32)], expected: &[(f32, f32, f32)]) {
+    assert_eq!(turned.len(), expected.len(), "{tm}: character count");
+    for ((advance, bbox, rendered), (ref_advance, ref_bbox, ref_rendered)) in turned.iter().zip(expected) {
         assert!(*ref_advance > 1.0, "reference char has no width: {ref_advance}");
         assert!(
             (advance - ref_advance).abs() < EPS,
@@ -239,6 +247,15 @@ fn characters_on_a_270_text_matrix_keep_their_width() {
 #[test]
 fn characters_on_a_90_text_matrix_keep_their_width() {
     assert_char_widths_follow_the_advance("0 10 -12 0", "10 0 0 12");
+}
+
+#[test]
+fn characters_of_a_turned_text_matrix_under_an_unequal_ctm_scale_by_the_rendering_matrix() {
+    // `Tm × CTM` takes the x unit vector of `0 10 -10 0` to (0, 10), and the CTM `1 0 0 2` doubles it:
+    // each character advances 20 times its width. The other order, `CTM × Tm`, gives 10.
+    let tm = "0 10 -10 0 under 1 0 0 2";
+    let turned = char_widths_of("q 1 0 0 2 0 0 cm BT /F1 1 Tf 0 10 -10 0 300 200 Tm (alpha) Tj ET Q");
+    assert_char_widths_equal(tm, &turned, &char_widths("20 0 0 10"));
 }
 
 #[test]

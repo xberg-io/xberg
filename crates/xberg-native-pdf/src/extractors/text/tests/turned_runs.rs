@@ -359,6 +359,27 @@ fn upright_span_drawn_before_a_turned_label_inside_it_leaves_it_unfolded() {
 }
 
 #[test]
+fn span_in_vertical_writing_mode_inside_a_turned_label_leaves_it_folded() {
+    // The same upright span keeps the label unfolded in horizontal writing mode. In vertical mode it
+    // never joins a run, and it does not keep one from folding either. ~keep
+    let drawn = extract(&(spaced_label() + &beside_label('1', 0.0, 6.3, 3.5)));
+    assert!(!label_is_folded(&drawn), "{:?}", texts(&drawn));
+    let fold_with_script_mode = |wmode: u8| {
+        let mut extractor = TextExtractor::new();
+        extractor.spans = drawn.clone();
+        for span in extractor.spans.iter_mut().filter(|span| span.text.trim() == "1") {
+            span.wmode = wmode;
+        }
+        extractor.merge_adjacent_spans();
+        extractor.spans
+    };
+    let horizontal = fold_with_script_mode(0);
+    assert!(!label_is_folded(&horizontal), "{:?}", texts(&horizontal));
+    let vertical = fold_with_script_mode(1);
+    assert!(label_is_folded(&vertical), "{:?}", texts(&vertical));
+}
+
+#[test]
 fn span_inside_one_label_leaves_a_second_label_folded() {
     let second = glyph_run("x   + 6x", 300.0, 400.0, |_| LABEL_DEGREES, (usize::MAX, 0.0));
     let stream = spaced_label() + &second + &beside_label('1', 0.0, 6.3, -2.5);
