@@ -1239,3 +1239,50 @@ fn an_image_do_in_a_group_reserves_both_sidecar_snapshots() {
         }
     }
 }
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Three paints under one luminosity soft mask, the last also translucent, so the mask is
+/// applied after every paint of the page.
+fn soft_masked_page(content: &str) -> PdfDocument {
+    forms_document(
+        "72 72",
+        content,
+        &[form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f")],
+    )
+}
+
+const SOFT_MASKED_PAINTS: &str =
+    "/SM gs 1 0 0 rg 4 4 40 40 re f 0 0 1 rg 20 20 40 40 re f /Half gs 0 1 0 rg 10 10 30 30 re f";
+
+#[test]
+fn soft_masked_paints_render_the_pinned_pixels_from_one_mask_render() {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let image = renderer
+        .render_page(&soft_masked_page(SOFT_MASKED_PAINTS), 0)
+        .expect("soft-masked page renders");
+    assert_eq!((image.width, image.height), (72, 72));
+    assert_eq!(
+        fnv1a(&image.data),
+        12_972_451_769_988_436_037,
+        "pixel hash of the soft-masked page"
+    );
+    assert_eq!(
+        renderer.smask_form_renders, 1,
+        "the mask form is rendered once for the page"
+    );
+
+    let unmasked = SOFT_MASKED_PAINTS.replace("/SM gs", "");
+    let control = renderer
+        .render_page(&soft_masked_page(&unmasked), 0)
+        .expect("unmasked control renders");
+    assert_ne!(
+        fnv1a(&control.data),
+        fnv1a(&image.data),
+        "the soft mask changes the pixels"
+    );
+}
