@@ -621,3 +621,73 @@ async fn should_keep_the_table_and_its_element_text_for_a_large_input() {
     assert!(table_text.starts_with("id name score\n1 name 1 "), "{table_text}");
     assert!(table_text.ends_with('\n'));
 }
+
+const QUOTED_CSV: &[u8] = b"Name,Note,Qty\n\"Smith, J\",\"said \"\"hi\"\"\nthere\",3\r\nBob,,4\n";
+
+#[tokio::test]
+async fn quoted_csv_output_is_pinned() {
+    let result = CsvExtractor::new()
+        .extract_content(QUOTED_CSV, "text/csv", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result.tables[0].cells,
+        vec![
+            vec!["Name", "Note", "Qty"],
+            vec!["Smith, J", "said \"hi\"\nthere", "3"],
+            vec!["Bob", "", "4"],
+        ]
+    );
+    assert_eq!(
+        result.tables[0].columns,
+        Some(vec!["Name".into(), "Note".into(), "Qty".into()])
+    );
+    assert_eq!(crate::rendering::render_markdown(&result), PINNED_QUOTED_MARKDOWN);
+    assert_eq!(crate::rendering::render_plain(&result), PINNED_QUOTED_PLAIN);
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn csv_from_a_path_matches_the_in_memory_extraction() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("quoted.csv");
+    std::fs::write(&path, QUOTED_CSV).unwrap();
+    let config = ExtractionConfig::default();
+    let extractor = CsvExtractor::new();
+
+    let from_path = extractor.extract_path(&path, "text/csv", &config).await.unwrap();
+    let from_bytes = extractor
+        .extract_content(QUOTED_CSV, "text/csv", &config)
+        .await
+        .unwrap();
+
+    assert_eq!(from_path.tables.len(), from_bytes.tables.len());
+    assert_eq!(from_path.tables[0].cells, from_bytes.tables[0].cells);
+    assert_eq!(from_path.tables[0].markdown, from_bytes.tables[0].markdown);
+    assert_eq!(
+        crate::rendering::render_markdown(&from_path),
+        crate::rendering::render_markdown(&from_bytes)
+    );
+    assert_eq!(crate::rendering::render_markdown(&from_path), PINNED_QUOTED_MARKDOWN);
+}
+
+#[tokio::test]
+async fn csv_over_the_cell_limit_fails_with_a_security_error() {
+    let config = ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_table_cells: 4,
+            ..Default::default()
+        }),
+        ..ExtractionConfig::default()
+    };
+    let error = CsvExtractor::new()
+        .extract_content(QUOTED_CSV, "text/csv", &config)
+        .await
+        .expect_err("nine cells exceed a four-cell limit");
+    assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
+}
+
+const PINNED_QUOTED_MARKDOWN: &str =
+    "| Name | Note | Qty |\n| --- | --- | --- |\n| Smith, J | said \"hi\" there | 3 |\n| Bob |  | 4 |\n";
+const PINNED_QUOTED_PLAIN: &str = "Name Note Qty\nSmith, J said \"hi\"\nthere 3\nBob  4";

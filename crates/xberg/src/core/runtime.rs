@@ -88,11 +88,49 @@ fn resolve_worker_threads(tokio_env: Option<&str>, thread_budget: usize, host_cp
         .unwrap_or_else(|| thread_budget.min(host_cpus).max(1))
 }
 
-/// Build a multi-thread runtime with exactly `workers` workers and the large worker stack.
+/// Blocking threads allowed per unit of the thread budget.
+///
+/// Blocking tasks are mostly parked in file or network reads and sit on top of the rayon and ORT
+/// pools, so the allowance is a multiple of the budget rather than the budget itself: a task that
+/// waits on another blocking task needs a free thread, and a pool sized exactly to the budget could
+/// deadlock behind it.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn build_runtime(workers: usize) -> crate::Result<tokio::runtime::Runtime> {
+const BLOCKING_THREADS_PER_BUDGET_THREAD: usize = 8;
+
+/// Smallest blocking pool, so a one-thread budget keeps enough threads for nested blocking waits.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+const MIN_BLOCKING_THREADS: usize = 64;
+
+/// Tokio's own blocking-pool default, the ceiling so a large budget never raises the pool above it.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+const MAX_BLOCKING_THREADS: usize = 512;
+
+/// Blocking-pool size for a thread budget: `8 * budget`, within `64..=512`.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn blocking_threads_for_budget(thread_budget: usize) -> usize {
+    thread_budget
+        .saturating_mul(BLOCKING_THREADS_PER_BUDGET_THREAD)
+        .clamp(MIN_BLOCKING_THREADS, MAX_BLOCKING_THREADS)
+}
+
+/// Blocking-pool size (`max_blocking_threads`) for a runtime serving extraction under `concurrency`.
+///
+/// Tokio's default of 512 lets a request burst spawn hundreds of threads on top of the rayon and ORT
+/// pools. This bounds it to eight per thread of the process budget (`max_threads`, cgroup quota or
+/// default cap), at least 64 and at most 512; surplus blocking tasks queue instead of spawning threads.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg_attr(alef, alef(skip))]
+pub fn blocking_thread_limit(concurrency: Option<&crate::core::config::ConcurrencyConfig>) -> usize {
+    blocking_threads_for_budget(crate::core::config::concurrency::active_thread_budget_for(concurrency))
+}
+
+/// Build a multi-thread runtime with exactly `workers` workers, `blocking` blocking threads at most
+/// and the large worker stack.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn build_runtime(workers: usize, blocking: usize) -> crate::Result<tokio::runtime::Runtime> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
+        .max_blocking_threads(blocking)
         .enable_all()
         // See GLOBAL_RUNTIME_STACK_SIZE_BYTES: the extraction future overflows
         // tokio's ~2 MB default worker stack and aborts rather than panicking.
@@ -136,11 +174,15 @@ pub(crate) fn global_runtime_for(
     concurrency: Option<&crate::core::config::ConcurrencyConfig>,
 ) -> crate::Result<&'static tokio::runtime::Runtime> {
     runtime_for_pid(&GLOBAL_RUNTIME, std::process::id(), || {
-        build_runtime(resolve_worker_threads(
-            std::env::var("TOKIO_WORKER_THREADS").ok().as_deref(),
-            crate::core::config::concurrency::active_thread_budget_for(concurrency),
-            num_cpus::get(),
-        ))
+        let thread_budget = crate::core::config::concurrency::active_thread_budget_for(concurrency);
+        build_runtime(
+            resolve_worker_threads(
+                std::env::var("TOKIO_WORKER_THREADS").ok().as_deref(),
+                thread_budget,
+                num_cpus::get(),
+            ),
+            blocking_threads_for_budget(thread_budget),
+        )
     })
 }
 
@@ -222,6 +264,50 @@ async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> crate::Result<T> {
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
         Err(_) => Err(crate::XbergError::Cancelled),
     }
+}
+
+/// Text at or above this size runs CPU-bound post-processing on the blocking pool; smaller text is
+/// cheaper inline than the copy plus a thread hop.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) const OFFLOAD_MIN_TEXT_BYTES: usize = 64 * 1024;
+
+/// Run CPU-bound post-processing for `text_len` bytes of text off the async worker.
+///
+/// `owned` builds the `'static` work (cloning what it needs) and runs only when the work is
+/// offloaded, so small inputs pay no copy. `inline` runs on the caller's thread: for small text,
+/// outside the shared runtime, on wasm32 and without `tokio-runtime`. Both closures must compute the
+/// same result.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[allow(dead_code, reason = "Builds without a CPU-bound post-processor do not call it")]
+pub(crate) async fn offload_cpu<T, F>(
+    text_len: usize,
+    owned: impl FnOnce() -> F,
+    inline: impl FnOnce() -> crate::Result<T>,
+) -> crate::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> crate::Result<T> + Send + 'static,
+{
+    if text_len >= OFFLOAD_MIN_TEXT_BYTES
+        && let Some(runtime) = current_global_runtime()
+    {
+        let work = owned();
+        return run_blocking(&runtime, None, move |_| work()).await;
+    }
+    inline()
+}
+
+#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+#[allow(dead_code, reason = "Builds without a CPU-bound post-processor do not call it")]
+pub(crate) async fn offload_cpu<T, F>(
+    _text_len: usize,
+    _owned: impl FnOnce() -> F,
+    inline: impl FnOnce() -> crate::Result<T>,
+) -> crate::Result<T>
+where
+    F: FnOnce() -> crate::Result<T>,
+{
+    inline()
 }
 
 /// Run `future` as a task on the shared 16 MiB-stack runtime and await its result.
@@ -352,10 +438,33 @@ mod large_stack_tests {
 
     #[test]
     fn built_runtime_has_the_requested_worker_count() {
-        let runtime = super::build_runtime(3).unwrap();
+        let runtime = super::build_runtime(3, 64).unwrap();
         assert_eq!(runtime.metrics().num_workers(), 3);
-        let one = super::build_runtime(1).unwrap();
+        let one = super::build_runtime(1, 64).unwrap();
         assert_eq!(one.metrics().num_workers(), 1);
+    }
+
+    #[test]
+    fn built_runtime_queues_blocking_tasks_beyond_its_blocking_limit() {
+        let runtime = super::build_runtime(1, 2).unwrap();
+        let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        runtime.block_on(async {
+            let tasks: Vec<_> = (0..6)
+                .map(|_| {
+                    let (active, peak) = (std::sync::Arc::clone(&active), std::sync::Arc::clone(&peak));
+                    tokio::task::spawn_blocking(move || {
+                        peak.fetch_max(active.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                        active.fetch_sub(1, Ordering::SeqCst);
+                    })
+                })
+                .collect();
+            for task in tasks {
+                task.await.unwrap();
+            }
+        });
+        assert_eq!(peak.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -367,6 +476,16 @@ mod large_stack_tests {
         })
         .await;
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+    }
+
+    #[test]
+    fn blocking_pool_scales_with_the_thread_budget_within_tokio_default() {
+        assert_eq!(super::blocking_threads_for_budget(1), 64);
+        assert_eq!(super::blocking_threads_for_budget(8), 64);
+        assert_eq!(super::blocking_threads_for_budget(16), 128);
+        assert_eq!(super::blocking_threads_for_budget(64), 512);
+        assert_eq!(super::blocking_threads_for_budget(10_000), 512);
+        assert_eq!(super::blocking_threads_for_budget(usize::MAX), 512);
     }
 
     #[test]
@@ -586,7 +705,7 @@ mod large_stack_tests {
         let builds = std::cell::Cell::new(0_u32);
         let build = || {
             builds.set(builds.get() + 1);
-            build_runtime(1)
+            build_runtime(1, 64)
         };
         let parent = runtime_for_pid(&slot, 100, build).expect("parent runtime");
         let parent_again = runtime_for_pid(&slot, 100, build).expect("parent runtime reused");
@@ -597,5 +716,41 @@ mod large_stack_tests {
         assert!(!std::ptr::eq(parent, child));
         assert_eq!(builds.get(), 2);
         assert_eq!(child.block_on(async { 7 }), 7);
+    }
+}
+
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod offload_tests {
+    use super::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime, offload_cpu};
+    use std::thread::{self, ThreadId};
+
+    async fn worker_thread(text_len: usize) -> (ThreadId, ThreadId) {
+        let caller = thread::current().id();
+        let ran_on = offload_cpu(
+            text_len,
+            || || Ok(thread::current().id()),
+            || Ok(thread::current().id()),
+        )
+        .await
+        .unwrap();
+        (caller, ran_on)
+    }
+
+    #[test]
+    fn large_text_runs_on_the_blocking_pool_and_small_text_inline() {
+        let (caller, ran_on) =
+            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES).await }, None).unwrap();
+        assert_ne!(caller, ran_on, "large text must leave the async worker");
+
+        let (caller, ran_on) =
+            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES - 1).await }, None).unwrap();
+        assert_eq!(caller, ran_on, "small text stays on the caller");
+    }
+
+    #[test]
+    fn work_outside_the_shared_runtime_runs_inline() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (caller, ran_on) = runtime.block_on(worker_thread(OFFLOAD_MIN_TEXT_BYTES));
+        assert_eq!(caller, ran_on);
     }
 }

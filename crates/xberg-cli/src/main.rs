@@ -734,6 +734,11 @@ enum CacheCommands {
         #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
         #[arg(long, value_name = "LANGUAGES", value_delimiter = ',')]
         tessdata_languages: Vec<String>,
+
+        /// Download only Tesseract models, skipping PaddleOCR and every other model family
+        #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+        #[arg(long)]
+        tessdata_only: bool,
     },
 }
 
@@ -1206,6 +1211,8 @@ fn main() -> Result<()> {
                 tessdata_model,
                 #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
                 tessdata_languages,
+                #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+                tessdata_only,
             } => {
                 let options = WarmOptions {
                     #[cfg(feature = "embeddings")]
@@ -1247,6 +1254,8 @@ fn main() -> Result<()> {
                     tessdata_models: tessdata_model.into_iter().map(Into::into).collect(),
                     #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
                     tessdata_languages,
+                    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+                    tessdata_only,
                 };
                 warm_command(cache_dir.clone(), format, options)?;
             }
@@ -1812,6 +1821,22 @@ mod tree_sitter_cli_tests {
             ]
         );
         assert_eq!(tessdata_languages, ["eng", "deu"]);
+    }
+
+    #[cfg(feature = "paddle-ocr")]
+    #[test]
+    fn should_parse_cache_warm_tessdata_only_flag() {
+        let parse = |extra: &[&str]| {
+            let args = ["xberg", "cache", "warm"].into_iter().chain(extra.iter().copied());
+            match Cli::try_parse_from(args).expect("clap should parse cache warm").command {
+                Commands::Cache {
+                    command: CacheCommands::Warm { tessdata_only, .. },
+                } => tessdata_only,
+                _ => panic!("expected CacheCommands::Warm"),
+            }
+        };
+        assert!(parse(&["--tessdata-only", "--tessdata-languages", "deu,deu_latf"]));
+        assert!(!parse(&["--tessdata-languages", "deu"]));
     }
 
     /// `xberg tree-sitter download go zig --groups web,systems` must parse the

@@ -1432,7 +1432,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         }
 
         let page_contents = {
-            let arc_tables: Vec<Arc<Table>> = tables.iter().map(|t| Arc::new(t.clone())).collect();
+            let arc_tables: Vec<Arc<Table>> = tables.into_iter().map(Arc::new).collect();
 
             if let Some(ref ps) = page_structure
                 && let Some(ref boundaries) = ps.boundaries
@@ -1492,14 +1492,15 @@ impl InternalDocumentExtractor for DocxExtractor {
                 }
                 Some(pages)
             } else {
+                let is_blank = text.chars().filter(|c| !c.is_whitespace()).count() < 3;
                 Some(vec![PageContent {
                     page_number: 1,
-                    content: text.clone(),
+                    content: text,
                     tables: arc_tables,
                     image_indices: (0..extracted_images.len() as u32).collect(),
                     image_preprocessing: None,
                     hierarchy: None,
-                    is_blank: Some(text.chars().filter(|c| !c.is_whitespace()).count() < 3),
+                    is_blank: Some(is_blank),
                     layout_regions: None,
                     speaker_notes: None,
                     section_name: None,

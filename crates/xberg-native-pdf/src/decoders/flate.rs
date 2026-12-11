@@ -822,6 +822,22 @@ mod tests {
     }
 
     #[test]
+    fn a_presized_stream_skips_the_brute_force_scan_that_an_unsized_one_runs() {
+        let content = b"BT /F1 12 Tf (Hello) Tj ET";
+        let mut encoder = flate2::write::DeflateEncoder::new(vec![0xFF; 5], Compression::default());
+        encoder.write_all(content).unwrap();
+        let shifted = encoder.finish().unwrap();
+
+        let unsized_decode = FlateDecoder::default().decode(&shifted, 0).unwrap();
+        assert_eq!(unsized_decode, content);
+        assert!(
+            FlateDecoder::default()
+                .decode_presized(&shifted, 0, content.len())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn the_brute_force_scan_recovers_content_from_a_shifted_deflate_stream() {
         let content = b"BT /F1 12 Tf (Hello) Tj ET";
         let mut encoder = flate2::write::DeflateEncoder::new(vec![0xFF; 5], Compression::default());
