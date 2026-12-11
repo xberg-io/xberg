@@ -180,7 +180,7 @@ async fn raw_jpeg_collection_preserves_encryption_without_claiming_complete_proj
     );
     assert!(
         recover_pipeline_document_from_image_xobjects(
-            Some(&encrypted),
+            Some(&bytes::Bytes::copy_from_slice(&encrypted)),
             &ExtractionConfig::default(),
             &OcrConfig::default(),
             BACKEND,
@@ -221,10 +221,14 @@ async fn whole_document_jpeg_backing_keeps_failure_when_no_source_fits() {
         }),
         ..Default::default()
     };
-    let recovered =
-        recover_pipeline_document_from_image_xobjects(Some(&pdf), &ExtractionConfig::default(), &ocr, BACKEND)
-            .await
-            .unwrap();
+    let recovered = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
+        &ExtractionConfig::default(),
+        &ocr,
+        BACKEND,
+    )
+    .await
+    .unwrap();
     assert!(recovered.is_none());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }

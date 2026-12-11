@@ -372,12 +372,13 @@ where
     // `pdf/structure/pipeline.rs`. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::core::config::concurrency::ForkSafeCollect as _;
         use rayon::prelude::*;
         let context = crate::core::worker_context::WorkerContext::capture();
         (0..page_count)
             .into_par_iter()
             .map(|page| context.run(|| page_work(page)))
-            .collect()
+            .fork_safe_collect()
     }
     #[cfg(target_arch = "wasm32")]
     {

@@ -62,7 +62,7 @@ pub(super) type PageOcrOutput = (
 /// State one per-page OCR run carries between its phases.
 pub(super) struct PageOcrContext<'a> {
     // Caller inputs.
-    content: Option<&'a [u8]>,
+    content: Option<&'a bytes::Bytes>,
     images: Option<&'a [image::DynamicImage]>,
     #[cfg(feature = "layout-detection")]
     layout_detections: Option<&'a [crate::layout::DetectionResult]>,
@@ -274,7 +274,7 @@ pub(super) struct PageOcrContext<'a> {
 /// assemble the returned document.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run<'a>(
-    content: Option<&'a [u8]>,
+    content: Option<&'a bytes::Bytes>,
     images: Option<&'a [image::DynamicImage]>,
     #[cfg(feature = "layout-detection")] layout_detections: Option<&'a [crate::layout::DetectionResult]>,
     config: &'a ExtractionConfig,

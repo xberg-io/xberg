@@ -294,13 +294,13 @@ fn touching_ruled_sections_keep_rows_while_text_fragments_stitch() {
     let bottom = cell_table(1, (0.0, 70.0, 100.0, 90.0), &[&["a", "b"], &["c", "d"]]);
     let tables = vec![top.clone(), bottom.clone()];
 
-    let ruled = stitch_fragmented_tables(tables.clone(), &[], 2, &[]);
+    let ruled = stitch_fragmented_tables(&tables, &[], 2, &[]);
     assert_eq!(
         ruled.iter().map(|table| &table.cells).collect::<Vec<_>>(),
         [&top.cells, &bottom.cells]
     );
 
-    let text = stitch_fragmented_tables(tables, &[], 0, &[]);
+    let text = stitch_fragmented_tables(&tables, &[], 0, &[]);
     assert_eq!(text.len(), 1);
     assert_eq!(text[0].cells, [["H1 H3", "H2 H4"], ["a c", "b d"]]);
 }
@@ -310,7 +310,7 @@ fn completed_tables_are_not_restitched() {
     let top = cell_table(1, (0.0, 90.0, 100.0, 110.0), &[&["H1", "H2"], &["H3", "H4"]]);
     let bottom = cell_table(1, (0.0, 70.0, 100.0, 90.0), &[&["a", "b"], &["c", "d"]]);
 
-    let complete = stitch_fragmented_tables(vec![top.clone(), bottom.clone()], &[], 0, &[true, true]);
+    let complete = stitch_fragmented_tables(&[top.clone(), bottom.clone()], &[], 0, &[true, true]);
     assert_eq!(
         complete.len(),
         2,
@@ -319,7 +319,7 @@ fn completed_tables_are_not_restitched() {
     assert_eq!(complete[0].cells, top.cells);
     assert_eq!(complete[1].cells, bottom.cells);
 
-    let fragments = stitch_fragmented_tables(vec![top, bottom], &[], 0, &[false, false]);
+    let fragments = stitch_fragmented_tables(&[top, bottom], &[], 0, &[false, false]);
     assert_eq!(
         fragments.len(),
         1,
@@ -339,7 +339,7 @@ fn completed_tables_keep_their_rows_out_of_trailing_recovery() {
     let pages = vec![vec![first, second]];
 
     let stitched = stitch_fragmented_tables(
-        vec![top.clone(), bottom.clone(), completed.clone()],
+        &[top.clone(), bottom.clone(), completed.clone()],
         &pages,
         0,
         &[false, false, true],
@@ -355,7 +355,7 @@ fn completed_tables_keep_their_rows_out_of_trailing_recovery() {
         "rows inside the completed table's bbox must not be absorbed"
     );
 
-    let control = stitch_fragmented_tables(vec![top, bottom, completed], &pages, 0, &[false, false, false]);
+    let control = stitch_fragmented_tables(&[top, bottom, completed], &pages, 0, &[false, false, false]);
     let control_chain = control
         .iter()
         .find(|table| table.bounding_box.is_some_and(|bbox| bbox.y0 < 70.0))
@@ -379,7 +379,7 @@ fn splits_a_recovery_band_at_the_completed_table_boundary() {
     owned.height = 10.0;
     let pages = vec![vec![continuation, owned]];
 
-    let stitched = stitch_fragmented_tables(vec![top, bottom, completed], &pages, 0, &[false, false, true]);
+    let stitched = stitch_fragmented_tables(&[top, bottom, completed], &pages, 0, &[false, false, true]);
 
     assert_eq!(stitched.len(), 2, "the completed table stays its own entry");
     let chain = stitched
@@ -411,7 +411,7 @@ fn does_not_mix_words_from_both_sides_of_a_completed_table() {
     below.height = 10.0;
     let pages = vec![vec![above, inside, below]];
 
-    let stitched = stitch_fragmented_tables(vec![top, bottom, completed], &pages, 0, &[false, false, true]);
+    let stitched = stitch_fragmented_tables(&[top, bottom, completed], &pages, 0, &[false, false, true]);
 
     assert_eq!(stitched.len(), 2);
     let chain = stitched
@@ -435,7 +435,7 @@ fn does_not_mix_words_from_both_sides_of_a_completed_table() {
 fn ruled_fragments_with_a_small_gap_still_stitch() {
     let top = cell_table(1, (0.0, 90.0, 100.0, 110.0), &[&["H1", "H2"], &["H3", "H4"]]);
     let bottom = cell_table(1, (0.0, 70.0, 100.0, 89.0), &[&["a", "b"], &["c", "d"]]);
-    let result = stitch_fragmented_tables(vec![top, bottom], &[], 2, &[]);
+    let result = stitch_fragmented_tables(&[top, bottom], &[], 2, &[]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].cells, [["H1 H3", "H2 H4"], ["a c", "b d"]]);
 }

@@ -1,3 +1,5 @@
+#[cfg(not(target_arch = "wasm32"))]
+use crate::core::config::concurrency::ForkSafeCollect as _;
 use crate::error::Result;
 use crate::text::token_reduction::{
     config::{ReductionLevel, TokenReductionConfig},
@@ -146,7 +148,7 @@ impl TokenReducer {
             let processed_chunks: Vec<String> = chunks
                 .par_iter()
                 .map(|chunk| self.filter_pipeline.apply_moderate_filters(chunk))
-                .collect();
+                .fork_safe_collect();
             processed_chunks.join(" ")
         }
         #[cfg(target_arch = "wasm32")]

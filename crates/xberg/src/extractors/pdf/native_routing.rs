@@ -81,7 +81,7 @@ pub(super) struct MarkdownLayoutInputs<'a> {
 
 /// The native extraction's view the OCR routes decide from.
 pub(super) struct OcrRouteInputs<'a> {
-    pub(super) content: &'a [u8],
+    pub(super) content: &'a bytes::Bytes,
     pub(super) config: &'a ExtractionConfig,
     pub(super) path: Option<&'a std::path::Path>,
     pub(super) layout_pages: Option<&'a crate::core::layout_pages::LayoutPageSelection>,
@@ -451,7 +451,7 @@ pub(super) fn withhold_unreusable_layout(
         allow(unused_variables)
     )]
     config: &ExtractionConfig,
-    content: &[u8],
+    content: &bytes::Bytes,
     markdown_layout_gate_decisions: Option<&[crate::pdf::layout_gate::PageGateDecision]>,
     #[cfg_attr(
         not(any(feature = "formula-recognition", feature = "liter-llm")),
