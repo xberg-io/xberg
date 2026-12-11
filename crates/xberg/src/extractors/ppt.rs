@@ -6,7 +6,7 @@ use crate::Result;
 use crate::cancellation::check_cancelled;
 use crate::core::config::ExtractionConfig;
 use crate::core::mime::LEGACY_POWERPOINT_MIME_TYPE;
-use crate::extraction::ppt::PptSlideText;
+use crate::extraction::ppt::{EmbeddedObjectLimits, PptEmbeddedObject, PptSlideText};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
 use crate::types::internal::InternalDocument;
@@ -75,6 +75,7 @@ async fn run_ppt_extraction(
     config: &ExtractionConfig,
     include_master_slides: bool,
     extract_images: bool,
+    embedded: Option<EmbeddedObjectLimits>,
 ) -> Result<crate::extraction::ppt::PptExtractionResult> {
     #[cfg(feature = "tokio-runtime")]
     if crate::core::batch_mode::is_batch_mode() {
@@ -83,18 +84,33 @@ async fn run_ppt_extraction(
         let span = tracing::Span::current();
         tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
             let _guard = span.entered();
-            crate::extraction::ppt::extract_ppt_text_with_options(&content_owned, include_master_slides, extract_images)
+            crate::extraction::ppt::extract_ppt_with_embedded_objects(
+                &content_owned,
+                include_master_slides,
+                extract_images,
+                embedded,
+            )
         })
         .await
         .map_err(|e| crate::error::XbergError::parsing(format!("PPT extraction task failed: {e}")))?
     } else {
-        crate::extraction::ppt::extract_ppt_text_with_options(content, include_master_slides, extract_images)
+        crate::extraction::ppt::extract_ppt_with_embedded_objects(
+            content,
+            include_master_slides,
+            extract_images,
+            embedded,
+        )
     }
 
     #[cfg(not(feature = "tokio-runtime"))]
     {
         check_cancelled(config.cancel_token.as_ref())?;
-        crate::extraction::ppt::extract_ppt_text_with_options(content, include_master_slides, extract_images)
+        crate::extraction::ppt::extract_ppt_with_embedded_objects(
+            content,
+            include_master_slides,
+            extract_images,
+            embedded,
+        )
     }
 }
 
@@ -164,31 +180,11 @@ impl PptExtractor {
     /// object it cannot. The entry path carries the displaying slide when a shape
     /// references the object (`slide2/oleObject1.bin`).
     async fn extract_embedded_objects(
-        content: &[u8],
+        objects: Vec<PptEmbeddedObject>,
         config: &ExtractionConfig,
     ) -> (Vec<crate::types::ArchiveEntry>, Vec<crate::types::ProcessingWarning>) {
         const SOURCE: &str = "ppt_embedded_objects";
-        let security_limits = config.security_limits.clone().unwrap_or_default();
-        let max_object_bytes = config
-            .max_embedded_file_bytes
-            .unwrap_or(security_limits.max_archive_size as u64) as usize;
-
-        let (objects, mut warnings) = match crate::extraction::ppt::extract_ppt_embedded_objects(
-            content,
-            max_object_bytes,
-            security_limits.max_files_in_archive,
-        ) {
-            Ok(parsed) => parsed,
-            Err(e) => {
-                return (
-                    Vec::new(),
-                    vec![crate::types::ProcessingWarning {
-                        source: Cow::Borrowed(SOURCE),
-                        message: Cow::Owned(format!("Failed to read embedded objects: {e}")),
-                    }],
-                );
-            }
-        };
+        let mut warnings = Vec::new();
         let mut child_config = config.clone();
         child_config.max_archive_depth = config.max_archive_depth.saturating_sub(1);
 
@@ -372,7 +368,17 @@ impl InternalDocumentExtractor for PptExtractor {
         let include_master_slides = config.content_filter.as_ref().is_some_and(|f| f.include_headers);
         let extract_images = config.needs_image_data();
 
-        let result = run_ppt_extraction(content, config, include_master_slides, extract_images).await?;
+        let embedded = (config.max_archive_depth > 0).then(|| {
+            let security_limits = config.security_limits.clone().unwrap_or_default();
+            EmbeddedObjectLimits {
+                max_object_bytes: config
+                    .max_embedded_file_bytes
+                    .unwrap_or(security_limits.max_archive_size as u64) as usize,
+                max_objects: security_limits.max_files_in_archive,
+            }
+        });
+        let mut result = run_ppt_extraction(content, config, include_master_slides, extract_images, embedded).await?;
+        let embedded_objects = std::mem::take(&mut result.embedded_objects);
 
         let meta_title = result.metadata.title;
         let meta_subject = result.metadata.subject;
@@ -396,7 +402,7 @@ impl InternalDocumentExtractor for PptExtractor {
         // extractor does -- a Word or Excel table inserted as an object lives in an
         // `ExOleObjStg` and reached the output in no form. ~keep
         if config.max_archive_depth > 0 {
-            let (children, embed_warnings) = Self::extract_embedded_objects(content, config).await;
+            let (children, embed_warnings) = Self::extract_embedded_objects(embedded_objects, config).await;
             if !children.is_empty() {
                 doc.children = Some(children);
             }
@@ -490,6 +496,41 @@ mod tests {
         );
     }
 
+    fn embedded_word_deck() -> Vec<u8> {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ppt/embedded_word_object.ppt"),
+        )
+        .expect("embedded-object fixture")
+    }
+
+    #[tokio::test]
+    async fn embedded_word_object_becomes_a_child_on_its_slide_when_depth_allows() {
+        let config = ExtractionConfig {
+            max_archive_depth: 1,
+            ..Default::default()
+        };
+        let doc = PptExtractor::new()
+            .extract_content(&embedded_word_deck(), LEGACY_POWERPOINT_MIME_TYPE, &config)
+            .await
+            .expect("deck extracts");
+        let children = doc.children.expect("embedded Word object is a child");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].path, "slide2/oleObject1.bin");
+    }
+
+    #[tokio::test]
+    async fn embedded_objects_are_not_read_at_depth_zero() {
+        let config = ExtractionConfig {
+            max_archive_depth: 0,
+            ..Default::default()
+        };
+        let doc = PptExtractor::new()
+            .extract_content(&embedded_word_deck(), LEGACY_POWERPOINT_MIME_TYPE, &config)
+            .await
+            .expect("deck extracts");
+        assert!(doc.children.is_none());
+    }
+
     #[tokio::test]
     async fn pre_cancelled_token_stops_ppt_extraction_before_parsing() {
         let token = crate::cancellation::CancellationToken::new();
@@ -498,7 +539,7 @@ mod tests {
             cancel_token: Some(token),
             ..Default::default()
         };
-        let read = run_ppt_extraction(b"not an OLE document", &config, false, false);
+        let read = run_ppt_extraction(b"not an OLE document", &config, false, false, None);
         #[cfg(feature = "tokio-runtime")]
         let result = crate::core::batch_mode::with_batch_mode(read).await;
         #[cfg(not(feature = "tokio-runtime"))]
