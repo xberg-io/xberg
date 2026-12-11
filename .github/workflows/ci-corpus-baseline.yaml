@@ -12,10 +12,12 @@ permissions:
   actions: read
   contents: read
 
-# A manual run waits for the nightly run, so no run cancels the one that publishes the reference. ~keep
+# A manual run waits for a running or a waiting nightly run, so no later run cancels the one that publishes the
+# reference. `queue: max` keeps up to 100 waiting runs; with the default, a new run cancels the one that waits. ~keep
 concurrency:
   group: ci-corpus-baseline-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 env:
   CARGO_INCREMENTAL: "0"
