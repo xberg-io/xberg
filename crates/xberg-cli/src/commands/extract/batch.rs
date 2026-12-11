@@ -678,6 +678,7 @@ mod tests {
         }
     }
 
+    #[cfg(any(feature = "core-cli", feature = "analysis"))]
     #[test]
     fn json_batch_applies_per_file_chunking_override() {
         let dir = tempdir().unwrap();
