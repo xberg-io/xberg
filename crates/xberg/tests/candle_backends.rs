@@ -39,6 +39,12 @@
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(feature = "candle-ocr")]
 
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    feature = "candle-glm-ocr",
+    feature = "candle-deepseek-ocr"
+))]
 use xberg::core::config::OcrConfig;
 use xberg::plugins::registry::OcrBackendRegistry;
 
@@ -52,6 +58,12 @@ fn new_registry_names() -> Vec<String> {
 /// When `XBERG_REQUIRE_MODELS` is set to a truthy value ("1", "true", "yes"),
 /// missing weights cause a panic, so CI test failures are visible. Otherwise,
 /// missing weights cause a graceful skip for local development without model cache.
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    feature = "candle-glm-ocr",
+    feature = "candle-deepseek-ocr"
+))]
 fn require_models() -> bool {
     matches!(
         std::env::var("XBERG_REQUIRE_MODELS").as_deref(),
