@@ -409,7 +409,15 @@ impl InternalDocumentExtractor for EmailExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "email", size_bytes = content.len(), "extraction starting");
-        let parsed = parse_email(content, mime_type, config)?;
+        let parsed = crate::core::runtime::offload_cpu(
+            content.len(),
+            || {
+                let (content, mime_type, config) = (content.to_vec(), mime_type.to_owned(), config.clone());
+                move || parse_email(&content, &mime_type, &config)
+            },
+            || parse_email(content, mime_type, config),
+        )
+        .await?;
         Self::finish_extraction(parsed, mime_type, config).await
     }
 
