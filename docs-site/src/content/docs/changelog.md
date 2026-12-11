@@ -108,6 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **runtime:** the shared runtime and the `serve` and `mcp` runtimes cap the Tokio blocking pool at eight threads per unit of the thread budget (`max_threads`, cgroup quota or default cap), within 64 to 512, instead of Tokio's 512; surplus blocking tasks queue rather than spawn threads. The `Dockerfile.full` allocator stays on `MALLOC_ARENA_MAX=2` (#3870).
 - **engine:** the per-item and http(s) URL groups of a mixed batch draw from one concurrency budget, so a batch no longer runs a URL conversion on top of a full set of per-item workers (#3831).
 - **chunking:** page-boundary recomputation borrows a page that is already paragraph-normalised instead of copying it; boundaries are unchanged. (#3880)
 - **classification:** a request waiting for admission or for a pooled local classifier session now gives up after five minutes with a timeout error instead of waiting indefinitely (#3858).
