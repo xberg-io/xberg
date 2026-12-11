@@ -327,10 +327,9 @@ def judge(
     return found, accepted, notes
 
 
-def shrunk_shard(a: argparse.Namespace, ref: dict[str, Record], held: int) -> list[str]:
-    """A shard that holds fewer than 90% of the documents the reference assigns to it was cut short, not corrected."""
-    costs = {f: r["cost"] for f, r in ref.items()}
-    want = len(shard_of(costs, sorted(ref), a.shard)) if a.shard else len(ref)
+def shrunk_shard(ref: dict[str, Record], slot: list[str], held: int) -> list[str]:
+    """A shard that holds fewer than 90% of the reference documents of its slot lost documents from the corpus."""
+    want = sum(f in ref for f in slot)
     if held * 100 < want * MIN_PERCENT:
         return [f"SHRUNK the shard holds {held} documents, the reference holds {want} for it; at least {MIN_PERCENT}%"]
     return []
@@ -346,7 +345,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     if ref is None and a.require_reference:
         sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
     everyone = universe(a.root, tooling_rules(a.tooling))
-    mine = shard_of({f: r["cost"] for f, r in (ref or {}).items()}, everyone, a.shard) if a.shard else everyone
+    costs = {f: r["cost"] for f, r in (ref or {}).items()}
+    # a reference document that left the corpus keeps its place in the split, so its leaving moves no other document
+    # to another shard; the shard reads only the documents of its slot that are in the corpus today ~keep
+    left = set(costs) - set(everyone)
+    split = [*everyone, *sorted(left)]
+    slot = shard_of(costs, split, a.shard) if a.shard else split
+    mine = [f for f in slot if f not in left]
     gone = missing_files(a.root, mine)
     mine = [f for f in mine if f not in gone]
     runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
@@ -358,7 +363,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     if not mine or reads["ok"] * 100 < len(mine) * MIN_PERCENT:
         found.append(f"UNREAD only {reads['ok']} of {len(mine)} documents read ok; at least {MIN_PERCENT}% must")
     if ref is not None:
-        found += shrunk_shard(a, ref, len(mine))
+        found += shrunk_shard(ref, slot, len(mine))
     if ref is None:
         print("NOREFERENCE no reference existed: the lists were written, nothing was compared")
     else:
