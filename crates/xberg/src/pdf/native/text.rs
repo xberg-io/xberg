@@ -3945,6 +3945,10 @@ mod margin_notes;
 #[path = "text/span_carrier_tests.rs"]
 mod span_carrier_tests;
 
+#[cfg(test)]
+#[path = "text/script_break_tests.rs"]
+mod script_break_tests;
+
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]
 mod time_limit_tests;
