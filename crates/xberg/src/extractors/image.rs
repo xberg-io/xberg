@@ -1302,16 +1302,16 @@ fn layout_route_whole_image_config(config: &ExtractionConfig) -> ExtractionConfi
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn prepare_layout_ocr(
     extractor: &ImageExtractor,
-    content: &[u8],
+    shared: &std::sync::Arc<Vec<u8>>,
     mime_type: &str,
     config: &ExtractionConfig,
     layout_config: crate::core::config::LayoutDetectionConfig,
 ) -> Result<LayoutOcrPreparation> {
+    let content = shared.as_slice();
     let whole_image_config = layout_route_whole_image_config(config);
     let acceleration = layout_config.acceleration.clone();
-    let shared = std::sync::Arc::new(content.to_vec());
     let whole_image_result = extractor
-        .extract_with_ocr(&shared, mime_type, &whole_image_config)
+        .extract_with_ocr(shared, mime_type, &whole_image_config)
         .await;
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let security_limits = config.security_limits.clone().unwrap_or_default();
@@ -3415,7 +3415,7 @@ impl ImageExtractor {
     ) -> Result<InternalDocument> {
         extract_selected_image_ocr_path(
             should_use_layout_ocr(config),
-            || self.extract_with_layout_ocr(content.as_slice(), mime_type, config),
+            || self.extract_with_layout_ocr(content, mime_type, config),
             || self.extract_with_ocr(content, mime_type, config),
         )
         .await
@@ -4166,7 +4166,7 @@ impl ImageExtractor {
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     async fn extract_with_layout_ocr(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -4183,7 +4183,7 @@ impl ImageExtractor {
         })?;
 
         let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.into_owned()).await?;
-        self.complete_layout_ocr(content, mime_type, config, preparation).await
+        self.complete_layout_ocr(content.as_slice(), mime_type, config, preparation).await
     }
 
     /// ~keep Runs the layout OCR route after layout detection, then adds the warning for a table model
