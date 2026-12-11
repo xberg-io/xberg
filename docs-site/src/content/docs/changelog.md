@@ -193,6 +193,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** the native PDF engine reads a ToUnicode range-mapped character, the byte-to-character table and the rasterizer's per-glyph character without allocating a `String` for each; decoded text is unchanged (#3888).
 - **pdf:** the native PDF engine decodes each glyph of a simple font into an inline buffer instead of an owned `String`, and takes `Tf` font names and `BDC` operands out of the parsed operand list or borrows an inline marked-content dictionary instead of cloning them; extracted text and spans are unchanged (#3888).
 - **bindings:** alef is bumped to 0.135.16 and the bindings are regenerated. The Java binding now declares the `Option<Vec<u8>>` accessors `xberg_email_attachment_data` and `xberg_extract_input_bytes` with their `out_len` parameter, matching the C header (alef#1090).
+- **Breaking (Rust):** `PdfError` no longer converts from lopdf 0.45 errors (`From<lopdf::Error>` of that release); the conversion from the lopdf version xberg depends on remains. The `lopdf` 0.45 dependency is dropped from the lock. (#3873)
+- **deps:** `deny.toml` sets `multiple-versions = "deny"` with a reasoned skip list of the duplicate crate versions that ship today, so a new duplicate fails the license/bans gate (`mise run rust:check:licenses`) instead of arriving unnoticed. (#3873)
 
 ### Fixed
 
