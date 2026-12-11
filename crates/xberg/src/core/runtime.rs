@@ -224,6 +224,50 @@ async fn await_task<T>(task: tokio::task::JoinHandle<T>) -> crate::Result<T> {
     }
 }
 
+/// Text at or above this size runs CPU-bound post-processing on the blocking pool; smaller text is
+/// cheaper inline than the copy plus a thread hop.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) const OFFLOAD_MIN_TEXT_BYTES: usize = 64 * 1024;
+
+/// Run CPU-bound post-processing for `text_len` bytes of text off the async worker.
+///
+/// `owned` builds the `'static` work (cloning what it needs) and runs only when the work is
+/// offloaded, so small inputs pay no copy. `inline` runs on the caller's thread: for small text,
+/// outside the shared runtime, on wasm32 and without `tokio-runtime`. Both closures must compute the
+/// same result.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[allow(dead_code, reason = "Builds without a CPU-bound post-processor do not call it")]
+pub(crate) async fn offload_cpu<T, F>(
+    text_len: usize,
+    owned: impl FnOnce() -> F,
+    inline: impl FnOnce() -> crate::Result<T>,
+) -> crate::Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> crate::Result<T> + Send + 'static,
+{
+    if text_len >= OFFLOAD_MIN_TEXT_BYTES
+        && let Some(runtime) = current_global_runtime()
+    {
+        let work = owned();
+        return run_blocking(&runtime, None, move |_| work()).await;
+    }
+    inline()
+}
+
+#[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+#[allow(dead_code, reason = "Builds without a CPU-bound post-processor do not call it")]
+pub(crate) async fn offload_cpu<T, F>(
+    _text_len: usize,
+    _owned: impl FnOnce() -> F,
+    inline: impl FnOnce() -> crate::Result<T>,
+) -> crate::Result<T>
+where
+    F: FnOnce() -> crate::Result<T>,
+{
+    inline()
+}
+
 /// Run `future` as a task on the shared 16 MiB-stack runtime and await its result.
 ///
 /// The caller's own thread may be a host thread of about 1 to 2 MB (an FFI caller) or a default tokio
@@ -597,5 +641,41 @@ mod large_stack_tests {
         assert!(!std::ptr::eq(parent, child));
         assert_eq!(builds.get(), 2);
         assert_eq!(child.block_on(async { 7 }), 7);
+    }
+}
+
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod offload_tests {
+    use super::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime, offload_cpu};
+    use std::thread::{self, ThreadId};
+
+    async fn worker_thread(text_len: usize) -> (ThreadId, ThreadId) {
+        let caller = thread::current().id();
+        let ran_on = offload_cpu(
+            text_len,
+            || || Ok(thread::current().id()),
+            || Ok(thread::current().id()),
+        )
+        .await
+        .unwrap();
+        (caller, ran_on)
+    }
+
+    #[test]
+    fn large_text_runs_on_the_blocking_pool_and_small_text_inline() {
+        let (caller, ran_on) =
+            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES).await }, None).unwrap();
+        assert_ne!(caller, ran_on, "large text must leave the async worker");
+
+        let (caller, ran_on) =
+            block_on_shared_runtime(async { worker_thread(OFFLOAD_MIN_TEXT_BYTES - 1).await }, None).unwrap();
+        assert_eq!(caller, ran_on, "small text stays on the caller");
+    }
+
+    #[test]
+    fn work_outside_the_shared_runtime_runs_inline() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let (caller, ran_on) = runtime.block_on(worker_thread(OFFLOAD_MIN_TEXT_BYTES));
+        assert_eq!(caller, ran_on);
     }
 }
