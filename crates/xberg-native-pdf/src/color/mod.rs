@@ -159,6 +159,8 @@ pub struct IccProfile {
     /// buffers unexpectedly.
     n_components: u8,
     header: IccHeader,
+    /// SipHash of `bytes`, computed once at parse so cache probes never rehash a megabyte profile.
+    content_hash: u64,
 }
 
 impl IccProfile {
@@ -177,10 +179,12 @@ impl IccProfile {
         {
             return None;
         }
+        let content_hash = hash_profile_bytes(&bytes);
         Some(Self {
             bytes: Arc::new(bytes),
             n_components: declared_n,
             header,
+            content_hash,
         })
     }
 
@@ -205,13 +209,17 @@ impl IccProfile {
     /// profiles with identical bytes produce identical compiled
     /// transforms, so this is sufficient.
     pub fn content_hash(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        #[cfg(test)]
-        CONTENT_HASHES.with(|count| count.set(count.get() + 1));
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.bytes.hash(&mut h);
-        h.finish()
+        self.content_hash
     }
+}
+
+fn hash_profile_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    #[cfg(test)]
+    CONTENT_HASHES.with(|count| count.set(count.get() + 1));
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 // Profile hashes on this thread, so a test can bound how often a hot loop hashes a profile. ~keep
@@ -750,6 +758,17 @@ mod tests {
         v[20..24].copy_from_slice(b"Lab ");
         v[36..40].copy_from_slice(b"acsp");
         v
+    }
+
+    #[test]
+    fn content_hash_is_computed_once_per_profile() {
+        let profile = IccProfile::parse(minimal_header(b"CMYK", 4096), 4).expect("valid profile");
+        let before = CONTENT_HASHES.with(std::cell::Cell::get);
+        let first = profile.content_hash();
+        for _ in 0..50 {
+            assert_eq!(profile.content_hash(), first);
+        }
+        assert_eq!(CONTENT_HASHES.with(std::cell::Cell::get), before);
     }
 
     #[test]

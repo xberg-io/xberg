@@ -8,18 +8,9 @@
 //! such glyph, which surfaces as `?` or missing-glyph boxes on the
 //! round-trip PDF.
 //!
-//! This module locates a system font that covers a broad Unicode
-//! range — DejaVu Sans on Linux, falling back to FreeSans or Noto
-//! Sans — loads its raw bytes, and exposes them to the office
-//! writer so they can be registered alongside the source's embedded
-//! fonts. The caller decides per-span whether to route to the
-//! fallback via `needs_unicode_fallback`.
-//!
-//! The font is loaded at most once per process (cached via
-//! `OnceLock`). The bytes are cloned on each retrieval — a few
-//! hundred KB, ~once per round-trip, not a hot path.
-
-use std::sync::OnceLock;
+//! This module holds the resource names the office writer registers the
+//! fallback fonts under and the per-span script predicates
+//! (`needs_unicode_fallback`, `needs_cjk_fallback`) that route text to them.
 
 /// Resource-name we register the Unicode fallback under. Stable
 /// across docx / pptx / xlsx so the back-to-PDF code path can find
@@ -32,91 +23,6 @@ pub const UNICODE_FALLBACK_NAME: &str = "Pdfox-UnicodeFallback";
 /// present in the document, to keep small-doc round-trip output
 /// slim.
 pub const UNICODE_FALLBACK_CJK_NAME: &str = "Pdfox-UnicodeFallback-CJK";
-
-static CACHED_BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-static CACHED_CJK_BYTES: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-
-/// Load (and cache) a system Unicode-capable font. Returns the raw
-/// TTF bytes the office writer can hand to
-/// `register_embedded_font` / `embed_font`.
-///
-/// First match wins from a fixed candidate list — DejaVu Sans (very
-/// broad coverage, ships with most Linux distros), then GNU FreeSans
-/// (BSD-compatible), then Chrome OS / Noto Sans, then Tinos /
-/// Arimo. On systems with none of these the helper returns `None`
-/// and the round-trip silently degrades to the existing
-/// `?`-glyph behaviour rather than panicking.
-pub fn load_unicode_fallback_bytes() -> Option<Vec<u8>> {
-    CACHED_BYTES
-        .get_or_init(|| {
-            const CANDIDATES: &[&str] = &[
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-                "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-                "/usr/share/fonts/TTF/DejaVuSans.ttf",
-                "/Library/Fonts/DejaVuSans.ttf",
-                "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-                "/usr/share/fonts/gnu-free/FreeSans.ttf",
-                "/usr/share/fonts/chromeos/noto/NotoSans-Regular.ttf",
-                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-                // Last-resort: croscore (Liberation-equivalent) —
-                // Latin Extended + Greek + Cyrillic but not Hebrew /
-                // Arabic. Better than `?` for Latin Extended cases. ~keep
-                "/usr/share/fonts/chromeos/croscore/Arimo-Regular.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-            ];
-            for path in CANDIDATES {
-                if let Ok(bytes) = std::fs::read(path)
-                    && !bytes.is_empty()
-                {
-                    return Some(bytes);
-                }
-            }
-            None
-        })
-        .clone()
-}
-
-/// Load (and cache) a system CJK-capable font. Used as a secondary
-/// fallback when text contains Han / Hiragana / Katakana / Hangul
-/// characters that the general Unicode fallback (DejaVu Sans /
-/// FreeSans) doesn't cover.
-///
-/// Prefers a standalone TrueType file over a TTC since the office
-/// writer's font pipeline doesn't yet handle TrueType Collections.
-/// Returns `None` when no CJK font is found on the system — the
-/// renderer then falls back to `.notdef` and CJK glyphs render
-/// as the missing-glyph box (same behaviour as before this helper
-/// existed).
-pub fn load_cjk_fallback_bytes() -> Option<Vec<u8>> {
-    CACHED_CJK_BYTES
-        .get_or_init(|| {
-            const CANDIDATES: &[&str] = &[
-                // Broadest CJK coverage in a standalone TTF: Droid
-                // Sans Fallback Full covers Simplified Chinese,
-                // Traditional Chinese, Japanese (kana + most
-                // kanji), and basic Hangul. 4 MB. ~keep
-                "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-                "/usr/share/fonts/android/DroidSansFallbackFull.ttf",
-                // IPA Gothic (Japanese only, but a complete kanji
-                // set). Covers Chinese partially since
-                // many Han codepoints overlap. ~keep
-                "/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf",
-                "/usr/share/fonts/chromeos/ko-nanum/NanumGothic.ttf",
-                // Last resort: Unifont (covers ALL of Unicode but
-                // glyphs are bitmap-style 16×16 hex outlines). ~keep
-                "/usr/share/fonts/opentype/unifont/unifont.otf",
-            ];
-            for path in CANDIDATES {
-                if let Ok(bytes) = std::fs::read(path)
-                    && !bytes.is_empty()
-                {
-                    return Some(bytes);
-                }
-            }
-            None
-        })
-        .clone()
-}
 
 /// Returns `true` when the text contains at least one character in
 /// the CJK Unicode ranges. CJK script needs a different fallback

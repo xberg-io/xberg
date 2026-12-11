@@ -625,6 +625,34 @@ mod tests {
         assert!(!looks_like_real_stream(&[]));
     }
 
+    fn zlib(original: &[u8]) -> Vec<u8> {
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(original).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn corrected_header_retry_decodes_a_stream_whose_compression_method_nibble_is_wrong() {
+        let mut compressed = zlib(b"hello");
+        compressed[0] = (compressed[0] & 0xF0) | 0x07;
+        assert_ne!(compressed[0] & 0x0F, 8);
+
+        let direct = try_corrected_header(&compressed, DEFAULT_MAX_DECOMPRESSED_BYTES).unwrap();
+        assert_eq!(direct.as_deref(), Some(&b"hello"[..]));
+
+        let decoded = FlateDecoder::default().decode(&compressed, 0).unwrap();
+        assert_eq!(decoded, b"hello");
+    }
+
+    #[test]
+    fn corrected_header_retry_leaves_a_valid_header_alone() {
+        let compressed = zlib(b"hello");
+        assert_eq!(
+            try_corrected_header(&compressed, DEFAULT_MAX_DECOMPRESSED_BYTES).unwrap(),
+            None
+        );
+    }
+
     #[test]
     fn test_flate_decode_simple() {
         let decoder = FlateDecoder::default();

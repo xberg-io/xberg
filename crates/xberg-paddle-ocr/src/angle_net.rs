@@ -10,6 +10,8 @@ use crate::{
 const ANGLE_DST_WIDTH: u32 = 160;
 const ANGLE_DST_HEIGHT: u32 = 80;
 const ANGLE_COLS: usize = 2;
+/// Crops per classifier inference, matching the PaddleOCR default `cls_batch_num`.
+const ANGLE_BATCH_SIZE: usize = 6;
 
 pub struct AngleNet {
     backend: Option<Box<dyn ModelBackend>>,
@@ -55,9 +57,8 @@ impl AngleNet {
         let mut angles = Vec::with_capacity(part_imgs.len());
 
         if do_angle {
-            for img in part_imgs {
-                let angle = self.get_angle(img, cls_thresh)?;
-                angles.push(angle);
+            for chunk in part_imgs.chunks(ANGLE_BATCH_SIZE) {
+                angles.extend(self.get_angles_batch(chunk, cls_thresh)?);
             }
         } else {
             angles.extend(part_imgs.iter().map(|_| Angle::default()));
@@ -76,30 +77,63 @@ impl AngleNet {
         Ok(angles)
     }
 
-    fn get_angle(&self, img_src: &image::RgbImage, cls_thresh: f32) -> Result<Angle, OcrError> {
+    /// Classifies a chunk in one inference. A model exported with a fixed batch of one, or any
+    /// batched failure, falls back to per-crop inference so those models keep working and a
+    /// genuine error is still reported against a single crop.
+    fn get_angles_batch(&self, imgs: &[image::RgbImage], cls_thresh: f32) -> Result<Vec<Angle>, OcrError> {
         let Some(backend) = &self.backend else {
             return Err(OcrError::SessionNotInitialized);
         };
+        if imgs.len() > 1 {
+            let mut batch =
+                ndarray::Array4::<f32>::zeros((imgs.len(), 3, ANGLE_DST_HEIGHT as usize, ANGLE_DST_WIDTH as usize));
+            for (i, img) in imgs.iter().enumerate() {
+                batch
+                    .index_axis_mut(ndarray::Axis(0), i)
+                    .assign(&Self::preprocess(img).index_axis_move(ndarray::Axis(0), 0));
+            }
+            if let Ok((shape, data)) = inference::run_flat(backend.as_ref(), batch.into_dyn())
+                && shape.first() == Some(&imgs.len())
+                && data.len() == imgs.len() * ANGLE_COLS
+            {
+                return Ok(data
+                    .as_chunks::<ANGLE_COLS>()
+                    .0
+                    .iter()
+                    .map(|scores| Self::angle_from_scores(scores, cls_thresh))
+                    .collect());
+            }
+        }
+        imgs.iter().map(|img| self.get_angle(img, cls_thresh)).collect()
+    }
 
+    fn preprocess(img_src: &image::RgbImage) -> ndarray::Array4<f32> {
         let angle_img = image::imageops::resize(
             img_src,
             ANGLE_DST_WIDTH,
             ANGLE_DST_HEIGHT,
             image::imageops::FilterType::Triangle,
         );
+        OcrUtils::substract_mean_normalize(&angle_img, &IMAGENET_MEAN_VALUES, &IMAGENET_NORM_VALUES)
+    }
 
-        let input_tensors =
-            OcrUtils::substract_mean_normalize(&angle_img, &IMAGENET_MEAN_VALUES, &IMAGENET_NORM_VALUES);
+    fn get_angle(&self, img_src: &image::RgbImage, cls_thresh: f32) -> Result<Angle, OcrError> {
+        let Some(backend) = &self.backend else {
+            return Err(OcrError::SessionNotInitialized);
+        };
 
+        let input_tensors = Self::preprocess(img_src);
         let (_, src_data) = inference::run_flat(backend.as_ref(), input_tensors.into_dyn())?;
 
-        let mut angle = Self::score_to_angle(&src_data, ANGLE_COLS);
+        Ok(Self::angle_from_scores(&src_data, cls_thresh))
+    }
 
+    fn angle_from_scores(scores: &[f32], cls_thresh: f32) -> Angle {
+        let mut angle = Self::score_to_angle(scores, ANGLE_COLS);
         if angle.score < cls_thresh {
             angle.index = 0;
         }
-
-        Ok(angle)
+        angle
     }
 
     fn score_to_angle(src_data: &[f32], angle_cols: usize) -> Angle {
@@ -183,5 +217,105 @@ mod tests {
 
         assert_eq!(angles.len(), 2);
         assert!(angles.iter().all(|angle| angle.index == 0 && angle.score == 0.99));
+    }
+
+    /// Scores each batch item from its own pixel mean, for any batch size.
+    struct MeanClassifier {
+        max_batch: usize,
+        runs: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl MeanClassifier {
+        fn new(max_batch: usize) -> (Self, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+            let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            (
+                Self {
+                    max_batch,
+                    runs: runs.clone(),
+                },
+                runs,
+            )
+        }
+    }
+
+    impl ModelBackend for MeanClassifier {
+        fn name(&self) -> &str {
+            "mean-stub"
+        }
+
+        fn run(&self, input: inference::Tensor) -> Result<inference::Tensor, OcrError> {
+            let batch = input.shape()[0];
+            self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if batch > self.max_batch {
+                return Err(OcrError::SessionNotInitialized);
+            }
+            let rows = (0..batch).map(|i| {
+                let mean = input.index_axis(ndarray::Axis(0), i).mean().unwrap_or(0.0);
+                let upright = 1.0 / (1.0 + (-mean).exp());
+                [upright, 1.0 - upright]
+            });
+            let flat: Vec<f32> = rows.flatten().collect();
+            Ok(ndarray::Array2::from_shape_vec((batch, 2), flat)
+                .expect("shape")
+                .into_dyn())
+        }
+    }
+
+    fn varied_crops(count: u8) -> Vec<image::RgbImage> {
+        (0..count)
+            .map(|i| {
+                image::RgbImage::from_pixel(
+                    40 + u32::from(i) * 7,
+                    20,
+                    image::Rgb([
+                        (u32::from(i) * 37 % 256) as u8,
+                        (255 - u32::from(i) * 17 % 256) as u8,
+                        (u32::from(i) * 11) as u8,
+                    ]),
+                )
+            })
+            .collect()
+    }
+
+    fn per_crop(net: &AngleNet, crops: &[image::RgbImage], thresh: f32) -> Vec<Angle> {
+        crops
+            .iter()
+            .map(|c| net.get_angle(c, thresh).expect("single"))
+            .collect()
+    }
+
+    #[test]
+    fn batched_classification_equals_per_crop_classification() {
+        let mut net = AngleNet::new();
+        let (classifier, runs) = MeanClassifier::new(usize::MAX);
+        net.set_backend(Some(Box::new(classifier)));
+        let crops = varied_crops(14);
+
+        for thresh in [0.0, 0.5, 0.9] {
+            runs.store(0, std::sync::atomic::Ordering::SeqCst);
+            let batched = net.get_angles(&crops, true, false, thresh).expect("batched");
+            assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 3);
+            let single = per_crop(&net, &crops, thresh);
+            assert_eq!(batched.len(), single.len());
+            for (b, s) in batched.iter().zip(&single) {
+                assert_eq!(b.index, s.index);
+                assert_eq!(b.score, s.score);
+            }
+        }
+        let mixed = per_crop(&net, &crops, 0.0);
+        assert!(mixed.iter().any(|a| a.index == 0) && mixed.iter().any(|a| a.index == 1));
+    }
+
+    #[test]
+    fn a_classifier_limited_to_one_crop_per_run_gives_the_same_angles() {
+        let mut limited = AngleNet::new();
+        limited.set_backend(Some(Box::new(MeanClassifier::new(1).0)));
+        let mut free = AngleNet::new();
+        free.set_backend(Some(Box::new(MeanClassifier::new(usize::MAX).0)));
+        let crops = varied_crops(9);
+
+        let a = limited.get_angles(&crops, true, false, 0.5).expect("fallback");
+        let b = free.get_angles(&crops, true, false, 0.5).expect("batched");
+        assert!(a.iter().zip(&b).all(|(x, y)| x.index == y.index && x.score == y.score));
     }
 }

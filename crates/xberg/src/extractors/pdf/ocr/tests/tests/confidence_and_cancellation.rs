@@ -235,7 +235,7 @@ async fn failed_later_ocr_batch_discards_earlier_render_warnings() {
 
     let run_ocr = async |pdf: &[u8]| {
         extract_with_ocr(
-            Some(pdf),
+            Some(&bytes::Bytes::copy_from_slice(pdf)),
             None,
             #[cfg(feature = "layout-detection")]
             None,

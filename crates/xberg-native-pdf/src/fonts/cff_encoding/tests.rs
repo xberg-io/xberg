@@ -943,3 +943,20 @@ fn win_ansi_base_encoding_names_the_straight_quote_and_grave() {
     assert_eq!(base_encoding_glyph_name(&standard, 0x27), Some("quoteright"));
     assert_eq!(base_encoding_glyph_name(&standard, 0x60), Some("quoteleft"));
 }
+
+#[test]
+fn named_base_encodings_name_the_quote_and_grave_codes_per_annex_d() {
+    use crate::fonts::font_dict::Encoding;
+
+    let expected = [
+        ("WinAnsiEncoding", "quotesingle", "grave"),
+        ("MacRomanEncoding", "quotesingle", "grave"),
+        ("PDFDocEncoding", "quotesingle", "grave"),
+        ("StandardEncoding", "quoteright", "quoteleft"),
+    ];
+    for (name, code_39, code_96) in expected {
+        let encoding = Encoding::Standard(name.to_string());
+        assert_eq!(base_encoding_glyph_name(&encoding, 39), Some(code_39), "{name} code 39");
+        assert_eq!(base_encoding_glyph_name(&encoding, 96), Some(code_96), "{name} code 96");
+    }
+}

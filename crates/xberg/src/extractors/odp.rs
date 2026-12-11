@@ -232,7 +232,7 @@ fn process_page_object(
     builder: &mut InternalDocumentBuilder,
     style_map: &AHashMap<String, crate::extractors::odt::OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
-    image_data: &AHashMap<String, (Vec<u8>, String)>,
+    image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
     budget: &mut SecurityBudget,
     empty_changes: &AHashMap<String, crate::extractors::odt::OdtChangeRegion>,
@@ -375,7 +375,7 @@ fn extract_odp_master_page_text(archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>, 
 /// here).
 fn push_frame_image(
     image_node: roxmltree::Node,
-    image_data: &AHashMap<String, (Vec<u8>, String)>,
+    image_data: &AHashMap<String, (Bytes, String)>,
     builder: &mut InternalDocumentBuilder,
 ) {
     let href = image_node
@@ -398,7 +398,7 @@ fn push_frame_image(
         });
 
     let image = ExtractedImage {
-        data: Bytes::from(data),
+        data,
         format: Cow::Owned(format),
         image_kind: Some(image_kind),
         kind_confidence: Some(kind_confidence),
@@ -435,7 +435,7 @@ impl InternalDocumentExtractor for OdpExtractor {
         let cursor = Cursor::new(content.to_vec());
         let mut archive = zip::ZipArchive::new(cursor)
             .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
-        ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
+        ZipBombValidator::new(limits).validate(&mut archive)?;
 
         let mut budget = SecurityBudget::from_config(config);
         let max_pages = config.security_limits.as_ref().and_then(|limits| limits.max_pages);
@@ -444,16 +444,8 @@ impl InternalDocumentExtractor for OdpExtractor {
 
         let mut metadata_map = AHashMap::new();
 
-        let meta_cursor = archive.into_inner();
-        let mut meta_archive = zip::ZipArchive::new(meta_cursor).map_err(|e| {
-            crate::error::XbergError::parsing(format!("Failed to open ZIP archive for metadata: {}", e))
-        })?;
-        // Second, independent `ZipArchive::new` over the same bytes: needs its own
-        // validation call, the same gap DOCX has at `extractors/docx.rs:913`. ~keep
-        ZipBombValidator::new(limits).validate(&mut meta_archive)?;
-
         // ODP `meta.xml` uses the same ODF metadata schema as ODT. ~keep
-        if let Ok(props) = office_metadata::extract_odt_properties(&mut meta_archive) {
+        if let Ok(props) = office_metadata::extract_odt_properties(&mut archive) {
             if let Some(title) = props.title {
                 metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
             }

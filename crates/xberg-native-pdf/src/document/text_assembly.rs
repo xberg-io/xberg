@@ -450,7 +450,7 @@ impl PdfDocument {
         all_spans.extend(widget_spans);
 
         if all_spans.is_empty() {
-            let page = self.get_page(page_index)?;
+            let page = self.get_page_shared(page_index)?;
             let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
                 offset: 0,
                 reason: "Page is not a dictionary".to_string(),

@@ -595,7 +595,7 @@ impl<'doc> TextExtractor<'doc> {
         &self,
         properties: &Object,
     ) -> Option<std::collections::HashMap<String, Object>> {
-        crate::optional_content::resolve_bdc_properties(properties, self.resources.as_ref(), self.document)
+        crate::optional_content::resolve_bdc_properties(properties, self.resources.as_deref(), self.document)
     }
 
     /// Resolve a named color space from the /Resources /ColorSpace dictionary.
@@ -612,7 +612,7 @@ impl<'doc> TextExtractor<'doc> {
     fn resolve_color_space(&self, name: &str) -> Option<Vec<Object>> {
         let resources = self.resources.as_ref()?;
         let res_dict = if let Some(res_ref) = resources.as_reference() {
-            self.document?.load_object(res_ref).ok()?
+            self.document?.load_object_shared(res_ref).ok()?
         } else {
             resources.clone()
         };
