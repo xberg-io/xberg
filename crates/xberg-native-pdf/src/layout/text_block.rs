@@ -309,6 +309,39 @@ impl TextSpan {
         x2 > left && x1 < right && y2 > bottom && y1 < top
     }
 
+    /// `(low, high)` of the span's extent along **page** y, honouring its rotation.
+    ///
+    /// `bbox.width` and `bbox.height` are flattened onto the run's own axis, so for a turned run the
+    /// page-y extent is driven by the advance (`width`), not the font height: a 90 degree run advances
+    /// along page y. ~keep
+    pub fn page_y_extent(&self) -> (f32, f32) {
+        let (sin, cos) = self.rotation_degrees.to_radians().sin_cos();
+        let origin = self.bbox.y;
+        let advance = self.bbox.width * sin;
+        let cross = self.bbox.height * cos;
+        let corners = [origin, origin + advance, origin + cross, origin + advance + cross];
+        corners
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), corner| {
+                (low.min(*corner), high.max(*corner))
+            })
+    }
+
+    /// Whether a piece of a turned run is on the page, as the filters after the fold judge it alone:
+    /// it overlaps `bounds` ([`Self::overlaps`]), and, when it is turned, the middle of its page-y
+    /// extent lies between the bottom and the top of `bounds`, the test of the page-margin filter. ~keep
+    pub(crate) fn piece_is_on_page(&self, bounds: (f32, f32, f32, f32)) -> bool {
+        if !self.overlaps(bounds) {
+            return false;
+        }
+        if self.rotation_degrees.abs() <= f32::EPSILON {
+            return true;
+        }
+        let (low, high) = self.page_y_extent();
+        let middle = (low + high) / 2.0;
+        middle >= bounds.2 && middle <= bounds.3
+    }
+
     /// Whether the span is still the one ligature glyph the decoder marked: `ligature_glyph` is set
     /// and the text is still exactly a ligature's letters. Text added after the mark ends it.
     #[inline]

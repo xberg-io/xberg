@@ -3717,27 +3717,6 @@ pub(crate) fn baseline_is_inside_page_margins(
     baseline_y >= bottom_cutoff && baseline_y <= top_cutoff
 }
 
-/// `(low, high)` of a span's extent along **page** y, honouring its rotation.
-///
-/// A span's `bbox.width`/`bbox.height` are flattened onto the run's own axis
-/// (see `span_geometry`), so for a rotated run the page-y extent is driven by
-/// the advance (`width`), not the font height: a 90-degree run advances along
-/// page-y. The `span_geometry` helpers work in the span's *upright* frame,
-/// where the cross axis maps to page-x for such a run, so they are the wrong
-/// tool for a page-space margin test. ~keep
-fn span_page_y_extent(span: &xberg_native_pdf::layout::TextSpan) -> (f32, f32) {
-    let (sin, cos) = span.rotation_degrees.to_radians().sin_cos();
-    let origin = span.bbox.y;
-    let advance = span.bbox.width * sin;
-    let cross = span.bbox.height * cos;
-    let corners = [origin, origin + advance, origin + cross, origin + advance + cross];
-    corners
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), corner| {
-            (low.min(*corner), high.max(*corner))
-        })
-}
-
 /// Whether a span escapes the header/footer furniture bands.
 ///
 /// Unrotated spans keep the original single-baseline test byte-for-byte: their
@@ -3756,7 +3735,7 @@ fn span_is_inside_page_margins(
     if is_unrotated(span) {
         return baseline_is_inside_page_margins(span.bbox.y, page_bottom, page_top, margins);
     }
-    let (low, high) = span_page_y_extent(span);
+    let (low, high) = span.page_y_extent();
     baseline_is_inside_page_margins((low + high) / 2.0, page_bottom, page_top, margins)
 }
 

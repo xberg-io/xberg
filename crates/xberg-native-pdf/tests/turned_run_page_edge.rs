@@ -125,10 +125,21 @@ fn turned_run_ending_off_the_page_drops_its_off_page_piece() {
 }
 
 #[test]
+fn turned_run_ending_below_the_page_drops_its_off_page_piece() {
+    // Drawn downward, the last piece starts 5 pt below the bottom edge. Its own-frame box reaches up
+    // into the page, but its page extent lies below it.
+    let before_last: usize = PIECES[..4].iter().map(|piece| piece.len()).sum();
+    let start = -5.0 + before_last as f32 * ADVANCE;
+    let operators = drawn(&pieces(), 300.0, start, 270.0);
+    assert_reads(&operators, &["Quvel Darno", "Tesk Abrol"], &["Lomer", "Vistra"]);
+}
+
+#[test]
 fn glyph_label_crossing_the_page_edge_keeps_only_its_on_page_glyphs() {
-    // One show per glyph. The first four glyphs lie below the page, the last five on it.
+    // One show per glyph, each 5.4 pt long, the first at 30 pt below the page. The first five glyphs
+    // lie below the page or across its edge, the last three on it.
     let operators = drawn(&glyphs(LABEL), 300.0, -30.0, 90.0);
-    assert_reads(&operators, &["rafen"], &["Vis"]);
+    assert_reads(&operators, &["fen"], &["Vis"]);
 }
 
 #[test]
