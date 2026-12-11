@@ -780,3 +780,19 @@ async fn alternating_captioning_models_and_concurrent_requests_stay_independent(
         assert_eq!(result.model.precision, LocalCaptioningPrecision::Quantized);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn admission_wait_gives_up_after_the_model_wait_timeout() {
+    let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let _held = std::sync::Arc::clone(&semaphore).try_acquire_owned().unwrap();
+    let result =
+        super::control::run_controlled(semaphore, Default::default(), std::time::Instant::now(), |_| Ok(())).await;
+    assert!(
+        matches!(
+            result,
+            Err(crate::XbergError::Timeout { limit_ms, .. })
+                if limit_ms == crate::model_cache::MODEL_WAIT_TIMEOUT.as_millis() as u64
+        ),
+        "{result:?}"
+    );
+}
