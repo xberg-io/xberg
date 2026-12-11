@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **csv:** CSV and TSV parsing keeps every cell in one flat text buffer with offsets and builds the `Table.cells` strings once at the end, so a 50 MB table takes about half the allocations and 2.8 times less time to extract; content, tables and metadata are unchanged (#3869).
 - **native-pdf:** span de-duplication compares against the last kept span's text instead of copying it for every kept span; spans are unchanged. (#3893)
 - **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
 - **html:** the HTML extractor no longer decodes inline images in its structure pass, which discarded them (the dedicated image pass supplies them when the config asks), and borrows a UTF-8 page instead of copying it. Output is unchanged (#3861).
