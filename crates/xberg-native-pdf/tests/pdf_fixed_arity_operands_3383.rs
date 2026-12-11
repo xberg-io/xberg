@@ -8,8 +8,8 @@
 //! and a page whose text is translated by such a `cm` extracts empty.
 //!
 //! Poppler's `Gfx::execOp` applies the last N operands. These tests pin the
-//! same rule on every parser the text extractor routes through, including the
-//! >256 KiB prescan path (xberg-io/xberg#3383).
+//! same rule on every parser the text extractor routes through, including a
+//! stream above 256 KiB (xberg-io/xberg#3383).
 
 use xberg_native_pdf::content::{Operator, parse_and_execute_text_only, parse_content_stream};
 
@@ -77,11 +77,9 @@ fn a_surplus_name_operand_does_not_drop_a_rectangle() {
 }
 
 #[test]
-fn the_large_stream_prescan_path_applies_the_same_matrix() {
-    // Control: > 256 KiB routes `parse_and_execute_text_only` through the
-    // prescan, which reconstructs the CTM from its own forward scan and injects
-    // it around each region. That scan already took the trailing six operands;
-    // the assertion keeps it that way while the sequential readers change.
+fn the_large_stream_applies_the_same_matrix() {
+    // Control: a stream above 256 KiB takes the trailing six operands of `cm`
+    // as a small stream does.
     let mut stream = Vec::with_capacity(300 * 1024);
     while stream.len() < 280 * 1024 {
         stream.extend_from_slice(b"q 1 0 0 1 0 0 cm Q\n");
@@ -90,7 +88,7 @@ fn the_large_stream_prescan_path_applies_the_same_matrix() {
 
     assert!(
         stream.len() > 256 * 1024,
-        "the fixture must exceed the prescan threshold, got {}",
+        "the fixture must exceed 256 KiB, got {}",
         stream.len()
     );
     assert_eq!(executed_cms(&stream), vec![[1.0, 0.0, 0.0, 1.0, -300.0, 0.0]]);

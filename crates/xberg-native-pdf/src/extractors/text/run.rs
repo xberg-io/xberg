@@ -245,9 +245,8 @@ impl<'doc> TextExtractor<'doc> {
             parse_and_execute_text_only(content_stream, |op| self.execute_operator(op))
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
-            // filtering needs BDC/EMC. The text-only parser does not guarantee
-            // either — its >256KB prescan route parses only text regions — so
-            // use the full parser. ~keep
+            // filtering needs BDC/EMC. The text-only parser skips path and
+            // colour operators without building them, so use the full parser. ~keep
             let operators = parse_content_stream(content_stream)?;
             for op in operators {
                 self.execute_operator(op)?;

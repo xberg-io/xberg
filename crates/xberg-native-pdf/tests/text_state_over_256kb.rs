@@ -1,9 +1,8 @@
-//! Text state must survive the >256 KB prescan boundary.
+//! Text state must survive 256 KB of path filler.
 //!
-//! Streams past 256 KB route through the SIMD prescan, which parses each
-//! text region in isolation. State set before a region — the font, its
+//! State set before a text object — the font, its
 //! size, the fill colour, a `"` operator's spacing operands — belongs to
-//! the region all the same. The fixture sets state early, crosses the
+//! the text after it all the same. The fixture sets state early, crosses the
 //! boundary with ~280 KB of path filler, and draws text that never restates
 //! it; the extracted spans must carry the state from before the boundary.
 //!
@@ -13,7 +12,7 @@
 
 use xberg_native_pdf::PdfDocument;
 
-/// One-page PDF whose content stream crosses the prescan threshold.
+/// One-page PDF whose content stream is above 256 KB.
 /// Layout: red 24 pt text state + one marker line, ~280 KB of path filler,
 /// then two text blocks that rely on earlier state:
 /// - "After the big stream" with no `Tf` after the boundary;
@@ -38,7 +37,7 @@ fn big_stream_pdf_with_quote_spacing(aw: &str) -> Vec<u8> {
         content.extend_from_slice(b"0 0 m 1 1 l S\n");
     }
     content.extend_from_slice(b"BT /F1 12 Tf 1 0 0 1 100 400 Tm (space separated words) Tj ET\n");
-    assert!(content.len() > 256 * 1024, "fixture must cross the prescan threshold");
+    assert!(content.len() > 256 * 1024, "fixture must exceed 256 KB");
 
     let mut buf: Vec<u8> = Vec::new();
     let mut off = [0usize; 6];
@@ -79,7 +78,7 @@ fn big_stream_pdf_with_quote_spacing(aw: &str) -> Vec<u8> {
 }
 
 #[test]
-fn text_state_survives_the_prescan_boundary() {
+fn text_state_survives_the_boundary() {
     let doc = PdfDocument::from_bytes(big_stream_pdf()).expect("fixture parses");
     let text = doc.extract_text(0).expect("extract_text");
     assert!(
@@ -105,12 +104,12 @@ fn text_state_survives_the_prescan_boundary() {
 }
 
 /// The `"` operator's Tw operand is persistent state: text drawn in a later
-/// prescan region must still be spaced by it. The pair differs only in the
+/// text object must still be spaced by it. The pair differs only in the
 /// operand (0 vs 40), so the trailing span — two word gaps — must widen by
-/// exactly 80 pt; without operand tracking through the prescan the two
+/// exactly 80 pt; without operand tracking the two
 /// fixtures render identically.
 #[test]
-fn quote_operator_spacing_survives_the_prescan_boundary() {
+fn quote_operator_spacing_survives_the_boundary() {
     let width_of_trailing = |aw: &str| -> f32 {
         let doc = PdfDocument::from_bytes(big_stream_pdf_with_quote_spacing(aw)).expect("fixture parses");
         let spans = doc.extract_spans(0).expect("extract_spans");

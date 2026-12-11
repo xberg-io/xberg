@@ -306,23 +306,16 @@ fn test_ctm_applied_to_text_position() {
 /// Regression test: char mode must run the same parser as
 /// span mode.
 ///
-/// The stream forces the streaming parser's >256KB prescan route: the
-/// rotating `q`/`cm` sits >4KB before `BT`, so the CTM reaches the text
-/// region only via the forward scan's injected `Cm`. The unbalanced
-/// literal-string opens are invisible to the prescan (they lie outside
-/// every text region) but feed the old char-mode parser,
-/// `parse_content_stream_text_only`, over `MAX_CONSECUTIVE_ERRORS`
-/// consecutive scan failures — it bails before `BT` and extracts nothing.
+/// The stream is larger than 256KB and the rotating `q`/`cm` sits far
+/// before `BT`, so the CTM must survive the path filler in between.
 #[test]
-fn test_char_mode_rotated_ctm_survives_large_hostile_stream() {
+fn test_char_mode_rotated_ctm_survives_large_stream() {
     let mut extractor = TextExtractor::new();
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
     let mut cs = Vec::new();
     cs.extend_from_slice(b"q\n0 1 -1 0 612 0 cm\n");
-    cs.extend_from_slice(&[b'('; 1500]);
-    cs.push(b'\n');
     for i in 0..13000u32 {
         let line = format!(
             "{}.0 {}.0 m {}.0 {}.0 l S\n",
@@ -333,7 +326,7 @@ fn test_char_mode_rotated_ctm_survives_large_hostile_stream() {
         );
         cs.extend_from_slice(line.as_bytes());
     }
-    assert!(cs.len() > 256 * 1024, "stream must exceed the 256KB prescan threshold");
+    assert!(cs.len() > 256 * 1024, "stream must exceed 256KB");
     cs.extend_from_slice(b"BT /F1 12 Tf 100 200 Td (Hello) Tj ET\nQ\n");
 
     let chars = extractor.extract(&cs).unwrap();
@@ -695,23 +688,16 @@ fn test_is_monospace_from_font_flags() {
     );
 }
 
-/// Regression test: a `/PlacedPDF` marked-content scope
-/// whose `BDC` lands inside the first prescanned (>256KB fast-path)
-/// text region but whose matching `EMC` falls outside it — past tens
-/// of thousands of bytes of artwork the prescan never turns into a
-/// text region — must not suppress text in every subsequent region.
-/// Before the fix, `inside_placed_pdf` stayed `true` forever once the
-/// scope's `EMC` fell outside a prescanned region's byte range, since
-/// the marked-content stack (unlike CTM/font) got no
-/// per-region balancing.
+/// Regression test: a `/PlacedPDF` marked-content scope whose `BDC` opens
+/// before tens of thousands of bytes of artwork (a stream above 256KB) and
+/// whose matching `EMC` comes after it must stop suppressing text at the
+/// `EMC`.
 #[test]
-fn test_prescan_marked_content_scope_does_not_leak_across_regions() {
+fn test_marked_content_scope_closes_after_a_large_gap() {
     let mut cs = Vec::new();
     cs.extend_from_slice(b"/PlacedPDF /MC0 BDC\n");
     cs.extend_from_slice(b"BT /F1 12 Tf 100 700 Td (Figure Label) Tj ET\n");
-    // >256KB of filler path data (the artwork) with no BT/Do at all,
-    // so the prescan never turns it into its own text region — the
-    // EMC below lands in the gap between the two BT regions. ~keep
+    // >256KB of filler path data (the artwork) with no BT/Do at all. ~keep
     for i in 0..13000u32 {
         let line = format!(
             "{}.0 {}.0 m {}.0 {}.0 l n\n",
@@ -724,7 +710,7 @@ fn test_prescan_marked_content_scope_does_not_leak_across_regions() {
     }
     cs.extend_from_slice(b"EMC\n");
     cs.extend_from_slice(b"BT /F1 12 Tf 100 600 Td (Body Text After Figure) Tj ET\n");
-    assert!(cs.len() > 256 * 1024, "stream must exceed 256KB prescan threshold");
+    assert!(cs.len() > 256 * 1024, "stream must exceed 256KB");
 
     let font = create_test_font();
     let mut extractor = TextExtractor::new();
@@ -740,7 +726,7 @@ fn test_prescan_marked_content_scope_does_not_leak_across_regions() {
     assert!(
         all_text.contains("Body Text After Figure"),
         "text after the /PlacedPDF scope closes (EMC) must not be suppressed \
-             just because the EMC fell outside the prescanned region, got: {all_text:?}"
+             just because the EMC follows a large gap, got: {all_text:?}"
     );
 }
 

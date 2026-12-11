@@ -5,9 +5,8 @@
 //! optional-content state, and explicitly blesses callers supplying their own
 //! — so returning hidden text *by default* is legitimate. What is not is
 //! offering that mechanism and then ignoring it: above a 256 KB stream size
-//! the extractor took a prescan route that keeps only `BT..ET`/`Do` regions
-//! and discards the `BDC`/`EMC` pairs carrying optional-content membership,
-//! so the exclusion silently did nothing. The caller asked, got no error, and
+//! the extractor once lost the `BDC`/`EMC` pairs carrying optional-content
+//! membership, so the exclusion silently did nothing. The caller asked, got no error, and
 //! got the content — and hidden layers routinely hold draft text and
 //! pre-redaction content.
 //!
@@ -20,8 +19,7 @@ use std::collections::HashSet;
 use xberg_native_pdf::PdfDocument;
 
 /// One tagged-with-optional-content page. `padding_ops` no-op operators are
-/// appended so the caller can push the stream over the 256 KB prescan
-/// threshold without changing what the page says.
+/// appended so the caller can push the stream over 256 KB without changing what the page says.
 fn ocg_pdf(padding_ops: usize) -> Vec<u8> {
     let mut content = String::new();
     content.push_str("BT /F1 12 Tf 1 0 0 1 72 700 Tm (VisibleBody) Tj ET\n");
@@ -29,7 +27,7 @@ fn ocg_pdf(padding_ops: usize) -> Vec<u8> {
     content.push_str("BT /F1 12 Tf 1 0 0 1 72 660 Tm (SecretDraft) Tj ET\n");
     content.push_str("EMC\n");
     // Padding that is legal, side-effect free, and outside any text object,
-    // so it is exactly the material the prescan discards.
+    // so it is exactly the material a large stream skips.
     for _ in 0..padding_ops {
         content.push_str("q 1 0 0 1 0 0 cm Q\n");
     }
@@ -90,7 +88,7 @@ fn excluding_draft() -> HashSet<String> {
 /// Confirm the fixture really does straddle the threshold, so the two halves
 /// of this file are testing what they claim to.
 #[test]
-fn fixture_sizes_straddle_the_prescan_threshold() {
+fn fixture_sizes_straddle_256_kb() {
     assert!(ocg_pdf(0).len() < 256 * 1024, "small fixture must be under 256 KB");
     assert!(
         ocg_pdf(OVER_THRESHOLD).len() > 256 * 1024,
