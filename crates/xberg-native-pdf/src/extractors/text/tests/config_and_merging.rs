@@ -939,7 +939,7 @@ fn merged_text_with_a_slight_overlap(marked: bool) -> String {
     let mut extractor = TextExtractor::new();
     extractor.add_font("F1".to_string(), create_test_font());
     let first = snap_span("Plan", 100.0, 700.0, 20.0, 10.0, 0);
-    let second = snap_span("area", 119.9, 700.0, 20.0, 10.0, 1);
+    let second = snap_span("Area", 119.9, 700.0, 20.0, 10.0, 1);
     if marked {
         extractor.pen_continuations.insert(SpanKey::of(&second));
     }
@@ -955,8 +955,8 @@ fn merged_text_with_a_slight_overlap(marked: bool) -> String {
 
 #[test]
 fn a_marked_pen_continuation_merges_with_the_raw_gap_and_an_unmarked_span_takes_the_width_fallback() {
-    assert_eq!(merged_text_with_a_slight_overlap(true), "Planarea");
-    assert_eq!(merged_text_with_a_slight_overlap(false), "Plan area");
+    assert_eq!(merged_text_with_a_slight_overlap(true), "PlanArea");
+    assert_eq!(merged_text_with_a_slight_overlap(false), "Plan Area");
 }
 
 #[test]
