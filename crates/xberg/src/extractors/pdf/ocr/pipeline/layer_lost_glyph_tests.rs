@@ -345,7 +345,7 @@ async fn recovered_number_cannot_confirm_the_native_layer() {
             hidden_layer_backend: None,
             single_native_type0_page: None,
         },
-        &input,
+        &bytes::Bytes::from(input),
         &config,
         AllPagesFailedPolicy::ReturnError,
         MixedLayoutInputs::Resolve(None),
