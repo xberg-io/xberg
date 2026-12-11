@@ -166,6 +166,31 @@ where
     .map_err(|e| XbergError::transcription(format!("whisper inference failed: {e}")))
 }
 
+/// Where the audio to decode comes from.
+enum AudioSource<'a> {
+    Bytes(&'a [u8]),
+    #[cfg(not(target_arch = "wasm32"))]
+    Path(&'a std::path::Path),
+}
+
+/// [`AudioSource`] moved into the blocking decode task. A path is opened (and memory-mapped
+/// when large) inside the task instead of being copied into a `Vec` first.
+enum OwnedAudioSource {
+    Bytes(Vec<u8>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Path(std::path::PathBuf),
+}
+
+impl AudioSource<'_> {
+    fn into_owned(self) -> OwnedAudioSource {
+        match self {
+            Self::Bytes(bytes) => OwnedAudioSource::Bytes(bytes.to_vec()),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Path(path) => OwnedAudioSource::Path(path.to_path_buf()),
+        }
+    }
+}
+
 /// Decode audio, resolve/load the Whisper model, and run inference.
 ///
 /// This is the portion of transcription that [`TranscriptionExtractor::extract_content`]
@@ -173,16 +198,25 @@ where
 /// via [`apply_timeout`]. Split out as a free function (rather than inlined) so the
 /// timeout wrapper composes cleanly around it.
 async fn run_transcription_pipeline(
-    content: &[u8],
+    source: AudioSource<'_>,
     mime_type: &str,
     tcfg: &crate::core::config::transcription::TranscriptionConfig,
     cancel: Option<crate::cancellation::CancellationToken>,
 ) -> Result<InternalDocument> {
-    let bytes_owned = content.to_vec();
+    let source = source.into_owned();
     let max_bytes_for_decode = tcfg.max_bytes;
     let (pcm, tags): (PcmAudio, crate::transcription::tags::AudioTags) = task::spawn_blocking(move || {
-        let pcm = decode_audio_to_pcm(&bytes_owned, max_bytes_for_decode)?;
-        let tags = crate::transcription::tags::read_audio_tags(&bytes_owned);
+        let mapped;
+        let bytes: &[u8] = match &source {
+            OwnedAudioSource::Bytes(bytes) => bytes,
+            #[cfg(not(target_arch = "wasm32"))]
+            OwnedAudioSource::Path(path) => {
+                mapped = crate::core::io::open_file_bytes(path)?;
+                &mapped
+            }
+        };
+        let pcm = decode_audio_to_pcm(bytes, max_bytes_for_decode)?;
+        let tags = crate::transcription::tags::read_audio_tags(bytes);
         Ok::<_, XbergError>((pcm, tags))
     })
     .await
@@ -229,6 +263,37 @@ async fn run_transcription_pipeline(
     Ok(doc)
 }
 
+/// Validate the transcription config and size limit, then run the pipeline under its timeout.
+async fn extract_audio(
+    source: AudioSource<'_>,
+    len: u64,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let tcfg = config.transcription.as_ref().filter(|c| c.enabled).ok_or_else(|| {
+        XbergError::transcription(
+            "Transcription requested for audio/video input, but no `transcription` \
+                 config block was provided (or `enabled` is false). \
+                 Add `transcription = { enabled = true, model = \"tiny\" }` (or equivalent) \
+                 to your ExtractionConfig.",
+        )
+    })?;
+
+    if let Some(max_b) = tcfg.max_bytes
+        && len > max_b
+    {
+        return Err(XbergError::transcription(format!(
+            "Input size {len} bytes exceeds transcription.max_bytes limit of {max_b}"
+        )));
+    }
+
+    apply_timeout(
+        tcfg.timeout_ms,
+        run_transcription_pipeline(source, mime_type, tcfg, config.cancel_token.clone()),
+    )
+    .await
+}
+
 /// The transcription extractor.
 ///
 /// Priority is the normal default (50). If a user registers a custom
@@ -263,30 +328,18 @@ impl InternalDocumentExtractor for TranscriptionExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let tcfg = config.transcription.as_ref().filter(|c| c.enabled).ok_or_else(|| {
-            XbergError::transcription(
-                "Transcription requested for audio/video input, but no `transcription` \
-                     config block was provided (or `enabled` is false). \
-                     Add `transcription = { enabled = true, model = \"tiny\" }` (or equivalent) \
-                     to your ExtractionConfig.",
-            )
-        })?;
+        extract_audio(AudioSource::Bytes(content), content.len() as u64, mime_type, config).await
+    }
 
-        if let Some(max_b) = tcfg.max_bytes
-            && content.len() as u64 > max_b
-        {
-            return Err(XbergError::transcription(format!(
-                "Input size {} bytes exceeds transcription.max_bytes limit of {}",
-                content.len(),
-                max_b
-            )));
-        }
-
-        apply_timeout(
-            tcfg.timeout_ms,
-            run_transcription_pipeline(content, mime_type, tcfg, config.cancel_token.clone()),
-        )
-        .await
+    #[cfg(not(target_arch = "wasm32"))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let len = std::fs::metadata(path).map_err(XbergError::from)?.len();
+        extract_audio(AudioSource::Path(path), len, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -609,6 +662,61 @@ mod tests {
             msg.contains("exceed") || msg.contains("limit") || msg.contains("size"),
             "unexpected: {msg}"
         );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn silence_wav_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/audio/silence-1s.wav")
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn extract_path_enforces_max_bytes_from_the_file_length() {
+        let cfg = config_with_transcription(TranscriptionConfig {
+            max_bytes: Some(10),
+            ..Default::default()
+        });
+        let err = TranscriptionExtractor
+            .extract_path(&silence_wav_path(), "audio/wav", &cfg)
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("exceeds transcription.max_bytes"),
+            "unexpected: {err}"
+        );
+
+        let missing = TranscriptionExtractor
+            .extract_path(&silence_wav_path().with_file_name("missing.wav"), "audio/wav", &cfg)
+            .await;
+        assert!(matches!(missing, Err(XbergError::Io(_))));
+    }
+
+    /// `max_duration_ms: 0` fails right after the decode, before any model is resolved, so equal
+    /// errors from bytes and path input prove the path was decoded to the same PCM.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn extract_path_decodes_the_same_audio_as_extract_content() {
+        let path = silence_wav_path();
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("missing audio fixture {path:?}: {e}"));
+        let cfg = config_with_transcription(TranscriptionConfig {
+            max_duration_ms: Some(0),
+            ..Default::default()
+        });
+        let from_bytes = TranscriptionExtractor
+            .extract_content(&bytes, "audio/wav", &cfg)
+            .await
+            .unwrap_err()
+            .to_string();
+        let from_path = TranscriptionExtractor
+            .extract_path(&path, "audio/wav", &cfg)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            from_bytes.contains("exceeds transcription.max_duration_ms"),
+            "unexpected: {from_bytes}"
+        );
+        assert_eq!(from_bytes, from_path);
     }
 
     /// Regression test for #278: `TranscriptionConfig::timeout_ms` had zero readers —

@@ -763,18 +763,15 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     // shared `office:styles` rather than content.xml's automatic-styles
     // (#104); merge them in without overriding a same-named style already
     // found in content.xml.
-    if let Ok(styles_file) = archive.by_name("styles.xml") {
-        use std::io::Read;
-        let mut styles_xml = String::new();
-        if styles_file
-            .take(MAX_ODT_MEMBER_SIZE)
-            .read_to_string(&mut styles_xml)
-            .is_ok()
-            && let Ok(styles_doc) = Document::parse(&styles_xml)
-        {
-            for (name, ordered) in build_list_style_map(styles_doc.root_element()) {
-                list_style_map.entry(name).or_insert(ordered);
-            }
+    // styles.xml is read once and shared with the header/footer pass below.
+    let styles_xml = read_styles_xml(archive);
+    let styles_doc = match &styles_xml {
+        StylesXml::Text(text) => Document::parse(text).ok(),
+        _ => None,
+    };
+    if let Some(styles_doc) = &styles_doc {
+        for (name, ordered) in build_list_style_map(styles_doc.root_element()) {
+            list_style_map.entry(name).or_insert(ordered);
         }
     }
     let mut builder = InternalDocumentBuilder::new("odt");
@@ -805,7 +802,7 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
         }
     }
 
-    extract_odt_internal_headers_footers(archive, &mut builder);
+    extract_odt_internal_headers_footers(&styles_xml, styles_doc.as_ref(), &mut builder);
 
     let mut internal_doc = builder.build();
 
@@ -1302,17 +1299,39 @@ fn build_internal_list(
     Ok(())
 }
 
-/// Extract headers and footers from styles.xml for InternalDocumentBuilder.
-fn extract_odt_internal_headers_footers<R: std::io::Read + std::io::Seek>(
-    archive: &mut zip::ZipArchive<R>,
+/// The `styles.xml` member as read from the archive.
+enum StylesXml {
+    Missing,
+    Unreadable,
+    Text(String),
+}
+
+fn read_styles_xml<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>) -> StylesXml {
+    use std::io::Read;
+
+    let Ok(file) = archive.by_name("styles.xml") else {
+        return StylesXml::Missing;
+    };
+    let mut styles_xml = String::new();
+    match file.take(MAX_ODT_MEMBER_SIZE).read_to_string(&mut styles_xml) {
+        Ok(_) => StylesXml::Text(styles_xml),
+        Err(_) => StylesXml::Unreadable,
+    }
+}
+
+/// Extract headers and footers from the already-read styles.xml for InternalDocumentBuilder.
+///
+/// `parsed` is `None` when the text did not parse as XML.
+fn extract_odt_internal_headers_footers(
+    styles_xml: &StylesXml,
+    parsed: Option<&Document<'_>>,
     builder: &mut InternalDocumentBuilder,
 ) {
     use crate::types::document_structure::ContentLayer;
 
-    let mut styles_xml = String::new();
-    if let Ok(file) = archive.by_name("styles.xml") {
-        use std::io::Read;
-        if file.take(MAX_ODT_MEMBER_SIZE).read_to_string(&mut styles_xml).is_err() {
+    match styles_xml {
+        StylesXml::Missing => return,
+        StylesXml::Unreadable => {
             // The member exists but could not be decoded: unlike a missing
             // styles.xml (an ODT with no headers/footers at all, which is not a
             // loss), this is a real document whose header/footer content is now
@@ -1323,11 +1342,10 @@ fn extract_odt_internal_headers_footers<R: std::io::Read + std::io::Seek>(
             ));
             return;
         }
-    } else {
-        return;
+        StylesXml::Text(_) => {}
     }
 
-    let Ok(doc) = Document::parse(&styles_xml) else {
+    let Some(doc) = parsed else {
         builder.add_warning(crate::core::diagnostics::warning(
             ODT_WARNING_SOURCE,
             "styles.xml could not be parsed as XML; any headers and footers it defines were not extracted",
