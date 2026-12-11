@@ -3285,7 +3285,15 @@ mod tests {
         let images: Vec<String> = doc
             .images
             .iter()
-            .map(|i| format!("{}:{}x{:?}:{}", i.format, i.data.len(), i.width, i.description.clone().unwrap_or_default()))
+            .map(|i| {
+                format!(
+                    "{}:{}x{:?}:{}",
+                    i.format,
+                    i.data.len(),
+                    i.width,
+                    i.description.clone().unwrap_or_default()
+                )
+            })
             .collect();
         format!(
             "pre={:?}\nelements={elements:?}\ntables={:?}\nuris={uris:?}\nimages={images:?}",
@@ -3303,7 +3311,12 @@ mod tests {
     #[test]
     fn should_pin_every_output_format_with_and_without_image_extraction() {
         let mut observed = String::new();
-        for format in [OutputFormat::Markdown, OutputFormat::Plain, OutputFormat::Html, OutputFormat::Djot] {
+        for format in [
+            OutputFormat::Markdown,
+            OutputFormat::Plain,
+            OutputFormat::Html,
+            OutputFormat::Djot,
+        ] {
             for extract_images in [false, true] {
                 let config = ExtractionConfig {
                     output_format: format.clone(),
@@ -3316,7 +3329,10 @@ mod tests {
                 let doc = HtmlExtractor::new()
                     .extract_sync(PINNED_PAGE.as_bytes(), "text/html", &config)
                     .unwrap();
-                observed.push_str(&format!("### {format:?} images={extract_images}\n{}\n", observed_output(&doc)));
+                observed.push_str(&format!(
+                    "### {format:?} images={extract_images}\n{}\n",
+                    observed_output(&doc)
+                ));
             }
         }
         assert_eq!(observed, include_str!("html/pinned_output.txt"));
