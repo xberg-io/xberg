@@ -8,6 +8,7 @@ on:
       - ".github/workflows/ci-focused-pr.yaml"
       - ".github/workflows/ci-rust.yaml"
       - ".github/actions/setup-onnx-runtime/**"
+      - ".github/actions/setup-layout-models/**"
       - "scripts/ci/actions/setup-onnx-runtime/**"
       - "crates/**"
       - "packages/**"
@@ -34,6 +35,8 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/run-focused-pr-tests.sh"
+      - "scripts/ci/rust/verify-layout-models.sh"
+      - "scripts/ci/rust/test-verify-layout-models.sh"
       # The gitlink selects which corpus pages the suites fetch (through corpus.lock.json), so a
       # pin bump changes what the regression page suite verifies. ~keep
       - "test_documents"
@@ -44,6 +47,7 @@ on:
       - ".github/workflows/ci-focused-pr.yaml"
       - ".github/workflows/ci-rust.yaml"
       - ".github/actions/setup-onnx-runtime/**"
+      - ".github/actions/setup-layout-models/**"
       - "scripts/ci/actions/setup-onnx-runtime/**"
       - "crates/**"
       - "packages/**"
@@ -70,6 +74,8 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/run-focused-pr-tests.sh"
+      - "scripts/ci/rust/verify-layout-models.sh"
+      - "scripts/ci/rust/test-verify-layout-models.sh"
       # The gitlink selects which corpus pages the suites fetch (through corpus.lock.json), so a
       # pin bump changes what the regression page suite verifies. ~keep
       - "test_documents"
@@ -185,7 +191,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages]
+        suite: [pdf-ocr, office-pages, api-jobs, nli, pdf-table-paint, pdf-regression-pages, pdf-regression-pages-ocr]
         # ~keep The public test documents a suite reads. A suite that names some gets the test_documents
         # submodule, because the fetch action reads test_documents/corpus.lock.json from it.
         include:
@@ -206,6 +212,9 @@ jobs:
               vendored/docling/docx/table_with_equations.docx
               pptx/powerpoint_sample.pptx
           - suite: pdf-regression-pages
+            documents: |
+              pdf/regression_pages/**
+          - suite: pdf-regression-pages-ocr
             documents: |
               pdf/regression_pages/**
     steps:
@@ -250,13 +259,21 @@ jobs:
           verify-linux-archive: "true"
 
       - name: Setup ONNX Runtime for PDF table paint tests
-        if: matrix.suite == 'pdf-table-paint'
+        if: matrix.suite == 'pdf-table-paint' || matrix.suite == 'pdf-regression-pages-ocr'
         uses: ./.github/actions/setup-onnx-runtime
         with:
           verify-linux-archive: "true"
 
+      - name: Stage the layout models for the OCR regression pages
+        if: matrix.suite == 'pdf-regression-pages-ocr'
+        uses: ./.github/actions/setup-layout-models
+
+      - name: Check that a partial or corrupt layout model cache fails the suite
+        if: matrix.suite == 'pdf-regression-pages-ocr'
+        run: bash scripts/ci/rust/test-verify-layout-models.sh
+
       - name: Install OCR build dependencies and pinned English data
-        if: matrix.suite == 'pdf-ocr'
+        if: matrix.suite == 'pdf-ocr' || matrix.suite == 'pdf-regression-pages-ocr'
         shell: bash
         run: |
           sudo apt-get update

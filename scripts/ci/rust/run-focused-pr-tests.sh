@@ -2,7 +2,8 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint or pdf-regression-pages}"
+source scripts/ci/rust/verify-layout-models.sh
+suite="${1:?expected pdf-ocr, pdf-sparse-paddle, office-pages, api-jobs, pdf-table-paint, pdf-regression-pages or pdf-regression-pages-ocr}"
 case "$suite" in
 pdf-ocr) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types" ;;
 pdf-sparse-paddle) features="pdf,ocr,tokio-runtime,bundle-tessdata-eng,layout-types,paddle-ocr-tract" ;;
@@ -10,6 +11,7 @@ office-pages) features="office,excel,tokio-runtime" ;;
 api-jobs) features="api,tokio-runtime" ;;
 pdf-table-paint) features="pdf,layout-detection" ;;
 pdf-regression-pages) features="pdf" ;;
+pdf-regression-pages-ocr) features="pdf,ocr,layout-detection,bundle-tessdata-eng" ;;
 *)
   printf 'Unknown focused test suite: %s\n' "$suite" >&2
   exit 2
@@ -712,6 +714,7 @@ pdf-table-paint)
 pdf-regression-pages)
   # ~keep The snapshots are written with the default features on, as the test's TEST_COMMAND
   # names, so this suite runs the whole test file rather than run_exact's --no-default-features.
+  # ~keep The count is the tests that build with `pdf` alone; the OCR suite below runs the rest.
   expected=27
   cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
   cargo "${cargo_args[@]}" -- --list --color never 2>&1 | tee "$log_dir/list.log"
@@ -722,6 +725,70 @@ pdf-regression-pages)
   cargo "${cargo_args[@]}" -- --color never 2>&1 | tee "$log_dir/run.log"
   if ! grep -Fq "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log_dir/run.log"; then
     printf 'Expected exactly %s executed regression page tests\n' "$expected" >&2
+    exit 1
+  fi
+  passed=$((passed + expected))
+  ;;
+pdf-regression-pages-ocr)
+  # ~keep The OCR and table-layout read of the same pages. It needs the OCR features, so it is its
+  # own suite: the native suite above builds with `pdf` only and never compiles these tests.
+  # The route witnesses name the OCR backend of a known scan and the layout tables of a known page.
+  # The tests of the recorded variants build only with the OCR features, so they run here.
+  test_names=(
+    regression_pages_match_their_ocr_layout_snapshots
+    ocr_route_note_names_the_ci_layout_model_staging
+    input_checks::ocr_write_mode_refuses_a_same_name_page_with_different_bytes
+    route_witnesses::ocr_route_reads_a_known_scan_with_tesseract
+    route_witnesses::staged_layout_model_serves_a_known_table_page
+    route_witnesses::witnesses_reject_the_native_read_of_their_pages
+    route_witnesses::table_witness_names_a_failed_layout_stage
+    route_witnesses::scan_witness_refuses_an_untagged_ocr_element
+    route_witnesses::scan_witness_refuses_a_read_without_ocr_elements
+    input_checks::variants::a_page_passes_on_any_recorded_variant
+    input_checks::variants::a_page_matching_no_variant_fails_and_prints_it
+    input_checks::variants::write_mode_keeps_a_golden_whose_output_is_a_recorded_variant
+    input_checks::variants::a_variant_without_a_listed_page_fails
+    input_checks::variants::a_variant_differing_only_in_trailing_whitespace_does_not_match
+    input_checks::variants::an_empty_or_partial_output_does_not_match_a_variant
+    input_checks::variants::write_mode_keeps_the_golden_of_a_page_read_as_a_variant
+  )
+  expected=${#test_names[@]}
+  # ~keep The workflow stages both default layout models with its setup-layout-models step. The suite
+  # reads them offline from a copy in its own cache, so no result cache carries over between runs.
+  staged_layout="${XBERG_STAGED_LAYOUT_DIR:-$HOME/.cache/xberg/layout}"
+  if [ ! -d "$staged_layout" ]; then
+    printf 'The layout models are not staged in %s: run the setup-layout-models step first\n' "$staged_layout" >&2
+    exit 1
+  fi
+  mkdir -p "$XBERG_CACHE_DIR"
+  cp -R "$staged_layout" "$XBERG_CACHE_DIR/layout"
+  # ~keep The setup action skips its checksum step on an exact cache hit and accepts a cache with one
+  # model, so the suite checks the digests of the copy it reads.
+  if ! verify_layout_models "$XBERG_CACHE_DIR/layout"; then
+    printf 'The staged layout models in %s are partial or corrupt: clear the cache and run the setup-layout-models step again\n' "$staged_layout" >&2
+    exit 1
+  fi
+  cargo_args=(test --locked -p xberg --features "$features" --test pdf_regression_pages)
+  cargo "${cargo_args[@]}" -- --exact "${test_names[@]}" --list --color never 2>&1 | tee "$log_dir/list.log"
+  if ! grep -Fxq "$expected tests, 0 benchmarks" "$log_dir/list.log"; then
+    printf 'Expected exactly %s collected tests\n' "$expected" >&2
+    exit 1
+  fi
+  for test_name in "${test_names[@]}"; do
+    if ! grep -Fxq "$test_name: test" "$log_dir/list.log"; then
+      printf 'Expected a collected test: %s\n' "$test_name" >&2
+      exit 1
+    fi
+  done
+  cargo "${cargo_args[@]}" -- --exact "${test_names[@]}" --color never 2>&1 | tee "$log_dir/run.log"
+  for test_name in "${test_names[@]}"; do
+    if ! grep -Fxq "test $test_name ... ok" "$log_dir/run.log"; then
+      printf 'Expected an executed test: %s\n' "$test_name" >&2
+      exit 1
+    fi
+  done
+  if ! grep -Fq "test result: ok. $expected passed; 0 failed; 0 ignored;" "$log_dir/run.log"; then
+    printf 'Expected exactly %s executed tests\n' "$expected" >&2
     exit 1
   fi
   passed=$((passed + expected))
