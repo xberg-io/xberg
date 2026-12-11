@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 const BACKEND: &str = "band-route-backend";
 const PAGE: &[u8] = include_bytes!("../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
+static PAGE_BYTES: bytes::Bytes = bytes::Bytes::from_static(PAGE);
 const HEADER: &str = "Quarterly Review 2025";
 const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
                     Members agreed that the library needs new shelving before the spring.";
@@ -122,7 +123,7 @@ macro_rules! on_route {
         let mut native_only: Option<NativeOnlyLayoutInputs> = None;
         #[allow(unused_mut)]
         let mut $route = OcrRouteInputs {
-            content: PAGE,
+            content: &PAGE_BYTES,
             config: &config,
             path: None,
             layout_pages: None,

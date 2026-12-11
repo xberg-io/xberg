@@ -125,7 +125,7 @@ async fn read_full(
     });
     let (text, doc) = if let Some(pipeline) = config.ocr.as_ref().unwrap().pipeline.as_ref() {
         let output = run_ocr_pipeline(
-            Some(pdf),
+            Some(&bytes::Bytes::copy_from_slice(pdf)),
             Some(&prepared.0),
             Some(&prepared.1),
             config,
@@ -137,10 +137,16 @@ async fn read_full(
         .unwrap();
         (output.0, output.3)
     } else {
-        let output =
-            extract_with_ocr_with_page_hints(Some(pdf), Some(&prepared.0), Some(&prepared.1), config, None, hints)
-                .await
-                .unwrap();
+        let output = extract_with_ocr_with_page_hints(
+            Some(&bytes::Bytes::copy_from_slice(pdf)),
+            Some(&prepared.0),
+            Some(&prepared.1),
+            config,
+            None,
+            hints,
+        )
+        .await
+        .unwrap();
         (output.0, output.4)
     };
     (text, doc.map(|doc| doc.processing_warnings).unwrap_or_default())
@@ -177,7 +183,7 @@ async fn read_mixed(
             single_native_type0_page: None,
             raster_dpis,
         },
-        pdf,
+        &bytes::Bytes::copy_from_slice(pdf),
         config,
         AllPagesFailedPolicy::PreserveNative,
         MixedLayoutInputs::Prepared(Some(prepared)),

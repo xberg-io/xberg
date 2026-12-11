@@ -237,7 +237,7 @@ async fn read_two_image_page(
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        &two_image_pdf(),
+        &bytes::Bytes::copy_from_slice(&two_image_pdf()),
         &config,
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]

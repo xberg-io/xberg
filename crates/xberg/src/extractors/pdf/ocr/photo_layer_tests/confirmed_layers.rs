@@ -85,12 +85,26 @@ async fn should_give_a_forced_page_the_ocr_text_without_the_text_layer() {
         }),
         ..Default::default()
     };
-    let automatic = extract_mixed_ocr_native(TITLE, &boundary, &[1], &pdf, &config(None), None)
-        .await
-        .unwrap();
-    let forced = extract_mixed_ocr_native(TITLE, &boundary, &[1], &pdf, &config(Some(vec![1])), None)
-        .await
-        .unwrap();
+    let automatic = extract_mixed_ocr_native(
+        TITLE,
+        &boundary,
+        &[1],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config(None),
+        None,
+    )
+    .await
+    .unwrap();
+    let forced = extract_mixed_ocr_native(
+        TITLE,
+        &boundary,
+        &[1],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config(Some(vec![1])),
+        None,
+    )
+    .await
+    .unwrap();
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     assert_eq!(
@@ -183,9 +197,16 @@ async fn should_keep_the_native_page_when_the_noise_gate_discards_its_ocr_text()
         }),
         ..Default::default()
     };
-    let run = extract_mixed_ocr_native(TITLE, &boundary, &[1], &pdf, &config, None)
-        .await
-        .unwrap();
+    let run = extract_mixed_ocr_native(
+        TITLE,
+        &boundary,
+        &[1],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .unwrap();
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     assert_eq!(run.0, TITLE, "the native page stays");
@@ -230,7 +251,7 @@ async fn should_keep_the_title_first_in_the_page_by_page_whole_document_pipeline
         ..Default::default()
     };
     let result = Box::pin(extract_full_document_ocr_pipeline_per_page(
-        &pdf,
+        &bytes::Bytes::copy_from_slice(&pdf),
         &config,
         None,
         Some(hints),
@@ -323,12 +344,26 @@ async fn should_keep_every_layer_word_when_page_ocr_confirms_the_layer_and_reads
         ("single backend", [single_backend(PARTIAL), single_backend(FULL)]),
         ("pipeline", [pipeline(PARTIAL), pipeline(FULL)]),
     ] {
-        let confirmed = extract_mixed_ocr_native(&layer, &boundary(&layer), &[1], &pdf, &config[0], None)
-            .await
-            .unwrap();
-        let wrong_letters = extract_mixed_ocr_native(&wrong, &boundary(&wrong), &[1], &pdf, &config[1], None)
-            .await
-            .unwrap();
+        let confirmed = extract_mixed_ocr_native(
+            &layer,
+            &boundary(&layer),
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config[0],
+            None,
+        )
+        .await
+        .unwrap();
+        let wrong_letters = extract_mixed_ocr_native(
+            &wrong,
+            &boundary(&wrong),
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config[1],
+            None,
+        )
+        .await
+        .unwrap();
         results.push((route, confirmed.0, confirmed.1, wrong_letters.0));
     }
     for name in [PARTIAL, FULL] {

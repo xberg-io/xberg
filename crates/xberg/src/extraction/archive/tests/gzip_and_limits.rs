@@ -507,3 +507,58 @@ fn gzip_budget_includes_binary_output() {
     .unwrap_err();
     assert!(error.to_string().contains("data.bin"));
 }
+
+#[test]
+fn zip_text_member_bom_is_stripped_and_plain_member_is_unchanged() {
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zip = ZipWriter::new(&mut cursor);
+        let options = FileOptions::<'_, '_, ()>::default();
+        zip.start_file("bom.txt", options).unwrap();
+        zip.write_all("\u{FEFF}caf\u{e9} bom".as_bytes()).unwrap();
+        zip.start_file("plain.txt", options).unwrap();
+        zip.write_all("caf\u{e9} plain".as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    let bytes = cursor.into_inner();
+    let contents = extract_zip_text_content(
+        &bytes,
+        &default_limits(),
+        &mut DecompressedBudget::new(default_limits().max_archive_size as u64),
+    )
+    .unwrap();
+
+    assert_eq!(contents.len(), 2);
+    assert_eq!(contents.get("bom.txt").unwrap(), "caf\u{e9} bom");
+    assert_eq!(contents.get("plain.txt").unwrap(), "caf\u{e9} plain");
+}
+
+#[test]
+fn tar_duplicate_text_member_replaces_earlier_bom_prefixed_bytes() {
+    let mut builder = TarBuilder::new(Vec::new());
+    for content in ["\u{FEFF}old", "new"] {
+        let mut header = ::tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, "dup.txt", content.as_bytes()).unwrap();
+    }
+    let bytes = builder.into_inner().unwrap();
+    let limits = default_limits();
+
+    let members = extract_tar_members(
+        &bytes,
+        &limits,
+        &mut DecompressedBudget::new(limits.max_archive_size as u64),
+        None,
+        Some(limits.max_content_size as u64),
+    )
+    .unwrap();
+
+    assert_eq!(members.text.get("dup.txt").unwrap(), "new");
+    assert!(
+        !members.bytes.contains_key("dup.txt"),
+        "stale raw bytes of the replaced member must not survive"
+    );
+}
