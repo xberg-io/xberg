@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from typing import Any
 
 SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 
@@ -331,6 +332,36 @@ class CheckTests(unittest.TestCase):
         code, lines = self.check(env={"XBERG_FAKE_FAIL": "dir/b.txt|a.txt"})
         assert (code, "UNREAD only 17 of 20 documents read ok; at least 90% must" in lines) == (1, True)
 
+    def test_should_fail_a_shard_that_holds_no_document(self) -> None:
+        # 21 documents over 50 shards leave the last shard empty: 0 of 0 read ok is no pass
+        for extra in ([], ["--reference", str(self.ref)]):
+            with self.subTest(reference=bool(extra)):
+                code, out = self.cli(self.tmp / f"empty{len(extra)}", "--shard", "49/50", "--noise-passes", "1", *extra)
+                assert code == 1
+                assert "UNREAD only 0 of 0 documents read ok; at least 90% must" in out.splitlines()
+
+    def test_should_fail_a_shard_that_holds_fewer_than_ninety_percent_of_the_documents_of_the_reference(self) -> None:
+        # a corpus that lost documents: the ledger accepts each removal and every document left reads, so the count fails
+        self.put("bad.bin.fixed", "")
+        self.ledger(*(f"many/m{i:02d}.txt\t*\t2\t0\tremoved" for i in range(13)))
+        removed = [f"many/m{i:02d}.txt" for i in range(13)]
+
+        def findings(count: int) -> tuple[int, list[str]]:
+            self.tooling.write_text(json.dumps(dict(TOOLING, globs=[*TOOLING["globs"], *removed[:count]])))
+            code, lines = self.check()
+            return code, [ln for ln in lines if not ln.startswith("FIXED")]
+
+        # 18 of 20 documents is the floor, 17 is under it
+        assert findings(2) == (0, [])
+        shrunk = "SHRUNK the shard holds 17 documents, the reference holds 20 for it; at least 90%"
+        assert findings(3) == (1, [shrunk])
+        assert findings(13) == (1, [shrunk.replace("17", "7")])
+
+    def test_should_compare_a_shard_with_the_reference_documents_of_that_shard_only(self) -> None:
+        for i in range(2):
+            code, lines = self.check("--shard", f"{i}/2")
+            assert (code, [ln for ln in lines if ln.startswith("SHRUNK")]) == (0, [])
+
     def test_should_fail_a_reference_that_lists_a_document_as_ok_and_holds_no_words_of_it(self) -> None:
         (self.ref / "words" / "a.txt.tsv").unlink()
         code, lines = self.check()
@@ -382,6 +413,28 @@ class CheckTests(unittest.TestCase):
         assert sorted(p.name for p in (merged / "words").rglob("*.tsv")) == sorted(
             p.name for p in (self.ref / "words").rglob("*.tsv")
         )
+
+    def test_should_fail_the_nightly_flow_on_a_planted_lost_word_and_pass_without_it(self) -> None:
+        # the nightly flow with a fake extractor: two shards write, merge joins them, two shards check against the merge
+        for i in range(2):
+            assert self.cli(self.tmp / f"w{i}", "--shard", f"{i}/2", "--noise-passes", "1")[0] == 0
+        merged = self.tmp / "nightly"
+        done = run_full("merge", "--out", str(merged), "--commit", "abc123", str(self.tmp / "w0"), str(self.tmp / "w1"))
+        assert done.returncode == 0, done.stderr
+
+        def check_shards(env: dict[str, str]) -> list[tuple[int, list[str]]]:
+            results = []
+            for i in range(2):
+                out = self.tmp / f"c{i}-{len(env)}"
+                code, text = self.cli(
+                    out, "--reference", str(merged), "--shard", f"{i}/2", "--noise-passes", "1", env=env
+                )
+                results.append((code, [ln for ln in text.splitlines() if ln.startswith("LOST")]))
+            return results
+
+        assert check_shards({}) == [(0, []), (0, [])]
+        planted = check_shards({"XBERG_PLANT_LOSS": "a.txt"})
+        assert sorted(planted) == [(0, []), (1, ["LOST a.txt possible x1"])]
 
     def test_should_split_the_documents_over_two_shards_when_no_reference_exists(self) -> None:
         counts = []
@@ -636,16 +689,60 @@ class TessdataTests(unittest.TestCase):
 
 
 class MergeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="corpus-merge-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def part(
+        self, name: str, docs: list[str], *, declared: int | None = None, universe: int | None = 3, count: bool = True
+    ) -> Path:
+        """A shard's lists: the header declares `declared` rows (default: all) and `universe` documents."""
+        folder = self.tmp / name
+        (folder / "words").mkdir(parents=True)
+        header = "# test_documents pin1\n"
+        header += f"# documents {len(docs) if declared is None else declared}\n" if count else ""
+        header += "" if universe is None else f"# universe {universe}\n"
+        (folder / "manifest.tsv").write_text(header + "".join(f"{doc}\tok\t1\t0\t0\t3\n" for doc in docs))
+        for doc in docs:
+            (folder / "words" / f"{doc}.tsv").write_text("1\tword\n")
+        return folder
+
+    def merge(self, *parts: Path) -> subprocess.CompletedProcess[str]:
+        return run_full("merge", "--out", str(self.tmp / "m"), "--commit", "c0ffee", *map(str, parts))
+
+    def test_should_fail_a_part_whose_manifest_holds_fewer_rows_than_its_header_declares(self) -> None:
+        done = self.merge(self.part("p0", ["m.txt", "z.txt"], declared=3, universe=3))
+        assert (done.returncode, "declares" in done.stderr, (self.tmp / "m").exists()) == (1, True, False)
+
+    def test_should_fail_parts_that_hold_fewer_than_ninety_percent_of_the_documents_of_the_corpus(self) -> None:
+        # one shard of two reached the merge: 1 of 3 documents
+        done = self.merge(self.part("p0", ["m.txt"]))
+        assert (done.returncode, "1 of the 3 documents of the corpus" in done.stderr) == (1, True)
+        assert not (self.tmp / "m").exists()
+        # 9 of 10 is the floor
+        nine = [f"d{i}.txt" for i in range(9)]
+        assert self.merge(self.part("p2", nine, universe=10)).returncode == 0
+        done = self.merge(self.part("p3", nine[:-1], universe=10))
+        assert (done.returncode, "8 of the 10 documents" in done.stderr) == (1, True)
+
+    def test_should_fail_a_part_with_no_row_count_or_no_corpus_size_in_its_header(self) -> None:
+        for kind, part in {
+            "no universe": self.part("n0", ["a.txt"], universe=None),
+            "no document count": self.part("n1", ["a.txt"], count=False, universe=1),
+        }.items():
+            with self.subTest(kind=kind):
+                assert self.merge(part).returncode == 1
+
+    def test_should_fail_parts_that_disagree_on_the_size_of_the_corpus_or_share_a_document(self) -> None:
+        done = self.merge(self.part("a0", ["a.txt"], universe=2), self.part("a1", ["b.txt"], universe=3))
+        assert (done.returncode, "disagree" in done.stderr) == (1, True)
+        done = self.merge(self.part("b0", ["a.txt"], universe=2), self.part("b1", ["a.txt"], universe=2))
+        assert (done.returncode, "more than one part" in done.stderr) == (1, True)
+
     def test_should_merge_the_manifest_rows_sorted_and_keep_the_commit(self) -> None:
-        tmp = Path(tempfile.mkdtemp(prefix="corpus-merge-test-"))
-        self.addCleanup(shutil.rmtree, tmp)
-        for name, docs in (("p0", ["m.txt", "z.txt"]), ("p1", ["a.txt"])):
-            (tmp / name / "words").mkdir(parents=True)
-            rows = "".join(f"{doc}\tok\t1\t0\t0\t3\n" for doc in docs)
-            (tmp / name / "manifest.tsv").write_text(f"# test_documents pin1\n{rows}")
-            for doc in docs:
-                (tmp / name / "words" / f"{doc}.tsv").write_text("1\tword\n")
-        code, _ = run("merge", "--out", str(tmp / "m"), "--commit", "c0ffee", str(tmp / "p0"), str(tmp / "p1"))
+        tmp = self.tmp
+        p0, p1 = self.part("p0", ["m.txt", "z.txt"]), self.part("p1", ["a.txt"])
+        code = self.merge(p0, p1).returncode
         rows = (tmp / "m" / "manifest.tsv").read_text().splitlines()
         assert code == 0
         assert [r.split("\t")[0] for r in rows if not r.startswith("#")] == ["a.txt", "m.txt", "z.txt"]
@@ -653,24 +750,36 @@ class MergeTests(unittest.TestCase):
         assert rows[:2] == ["# commit c0ffee", "# test_documents pin1"]
 
     def test_should_merge_a_row_whose_document_name_starts_with_a_hash(self) -> None:
-        tmp = Path(tempfile.mkdtemp(prefix="corpus-merge-test-"))
-        self.addCleanup(shutil.rmtree, tmp)
-        (tmp / "p0").mkdir()
-        (tmp / "p0" / "manifest.tsv").write_text(
-            "# test_documents pin1\n#h.txt\tok\t1\t0\t0\t3\nb.txt\tok\t1\t0\t0\t3\n"
-        )
-        code, _ = run("merge", "--out", str(tmp / "m"), "--commit", "c0ffee", str(tmp / "p0"))
-        rows = (tmp / "m" / "manifest.tsv").read_text().splitlines()
+        code = self.merge(self.part("p0", ["#h.txt", "b.txt"], universe=2)).returncode
+        rows = (self.tmp / "m" / "manifest.tsv").read_text().splitlines()
         assert (code, [r.split("\t")[0] for r in rows if "\t" in r]) == (0, ["#h.txt", "b.txt"])
+
+
+def load_script() -> Any:
+    spec = importlib.util.spec_from_file_location("corpus_baseline", SCRIPT)
+    assert spec
+    assert spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class LedgerPathTests(unittest.TestCase):
+    def test_should_find_the_default_ledger_from_any_working_directory(self) -> None:
+        mod = load_script()
+        elsewhere = Path(tempfile.mkdtemp(prefix="corpus-cwd-test-"))
+        self.addCleanup(shutil.rmtree, elsewhere)
+        before = Path.cwd()
+        self.addCleanup(os.chdir, before)
+        os.chdir(elsewhere)
+        ledger = Path(mod.DEFAULT_LEDGER)
+        assert (ledger.is_absolute(), ledger.is_file()) == (True, True)
+        assert ledger == SCRIPT.parents[2] / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv"
 
 
 class WordTests(unittest.TestCase):
     def test_should_count_nfc_runs_without_case_folding(self) -> None:
-        spec = importlib.util.spec_from_file_location("corpus_baseline", SCRIPT)
-        assert spec
-        assert spec.loader
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        mod = load_script()
         text = "Café café Café, 3.14 snake_case"  # a decomposed and a composed Cafe are one word
         assert dict(mod.words_of(text)) == {"Café": 2, "café": 1, "3": 1, "14": 1, "snake_case": 1}
 
