@@ -162,8 +162,8 @@ impl ArchiveContents {
     #[cfg(feature = "office")]
     pub(crate) fn remove(&mut self, path: &str) -> Option<Vec<u8>> {
         self.extraction_metadata.file_list.retain(|entry| entry.path != path);
-        self.text_contents.remove(path);
-        self.file_bytes.remove(path)
+        let text = self.text_contents.remove(path);
+        self.file_bytes.remove(path).or_else(|| text.map(String::into_bytes))
     }
 }
 
@@ -249,7 +249,9 @@ pub(crate) async fn extract_members(
     let unreadable_entries: Vec<String> = extraction_metadata
         .file_list
         .iter()
-        .filter(|entry| !entry.is_dir && !file_bytes.contains_key(&entry.path))
+        .filter(|entry| {
+            !entry.is_dir && !file_bytes.contains_key(&entry.path) && !text_contents.contains_key(&entry.path)
+        })
         .map(|entry| entry.path.clone())
         .collect();
     if !unreadable_entries.is_empty() {
@@ -270,11 +272,20 @@ pub(crate) async fn extract_members(
         crate::core::diagnostics::push_warning(&mut processing_warnings, ARCHIVE_WARNING_SOURCE, message);
     }
 
-    if config.max_archive_depth > current_depth && !file_bytes.is_empty() {
+    if config.max_archive_depth > current_depth {
         // Path order, not hash order: once the shared budget runs out, which entries were
         // extracted must not change from run to run.
-        // Owned so each member's bytes are freed once its child is extracted.
-        let mut entries: Vec<(String, Vec<u8>)> = file_bytes.into_iter().collect();
+        // Owned bytes are freed once their child is extracted; a text-only member is borrowed from `text_contents`.
+        let text_only: Vec<(String, Cow<'_, [u8]>)> = text_contents
+            .iter()
+            .filter(|(path, _)| !file_bytes.contains_key(*path))
+            .map(|(path, text)| (path.clone(), Cow::Borrowed(text.as_bytes())))
+            .collect();
+        let mut entries: Vec<(String, Cow<'_, [u8]>)> = file_bytes
+            .into_iter()
+            .map(|(path, bytes)| (path, Cow::Owned(bytes)))
+            .chain(text_only)
+            .collect();
         entries.sort_by(|(left, _), (right, _)| left.cmp(right));
         for (path, bytes) in entries {
             // A timed-out extraction cancels this token (see
