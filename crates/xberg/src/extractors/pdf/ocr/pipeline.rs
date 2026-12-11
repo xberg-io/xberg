@@ -5701,7 +5701,7 @@ impl MixedOcrContext<'_> {
                 if let Some(document) = self.structured_ocr_pages.get_mut(&page) {
                     use crate::types::internal::{ElementKind, InternalElement};
                     let mut paragraph = InternalElement::text(ElementKind::Paragraph, supplement, 0);
-                    paragraph.page = Some(supplement_page_number(document, page));
+                    paragraph.page = Some(page);
                     document.push_element(paragraph);
                 }
             }
@@ -5756,38 +5756,6 @@ impl MixedOcrContext<'_> {
             #[cfg(feature = "formula-recognition")]
             formula_layout_inputs,
         }
-    }
-}
-
-/// The page number a supplement element takes inside a page's structured document. A rebuilt
-/// OCR page is assembled as a one-page document numbered 1, so the supplement follows the number
-/// its elements already carry and falls back to the source page.
-#[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
-fn supplement_page_number(document: &crate::types::internal::InternalDocument, page: u32) -> u32 {
-    document
-        .elements
-        .iter()
-        .find_map(|element| element.page)
-        .unwrap_or(page)
-}
-
-#[cfg(all(test, feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
-mod supplement_page_number_tests {
-    use super::supplement_page_number;
-    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
-
-    #[test]
-    fn a_supplement_takes_the_page_number_of_a_rebuilt_page_document() {
-        let mut document = InternalDocument::default();
-        let mut paragraph = InternalElement::text(ElementKind::Paragraph, "rebuilt", 0);
-        paragraph.page = Some(1);
-        document.push_element(paragraph);
-        assert_eq!(supplement_page_number(&document, 2), 1);
-    }
-
-    #[test]
-    fn a_supplement_on_an_empty_document_keeps_the_source_page() {
-        assert_eq!(supplement_page_number(&InternalDocument::default(), 2), 2);
     }
 }
 

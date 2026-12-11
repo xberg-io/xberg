@@ -29,14 +29,13 @@ pub(in crate::extractors::pdf) fn render_mixed_plain_pages(
             tracing::warn!(page, "Mixed OCR Plain page range differs from the accepted transcript");
             continue;
         }
-        let page_in_document = page_in_document(document, page);
-        match reconcile_mixed_plain_page(accepted, document, page_in_document) {
+        match reconcile_mixed_plain_page(accepted, document, page) {
             Ok(plain) => {
                 rendered.insert(page, plain);
             }
             Err(reason) => {
                 tracing::warn!(page, reason, "Declined mixed OCR Plain page rendering");
-                if let Some(plain) = render_transcript_tables_as_plain(accepted, document, page_in_document) {
+                if let Some(plain) = render_transcript_tables_as_plain(accepted, document, page) {
                     rendered.insert(page, plain);
                 }
             }
@@ -45,17 +44,6 @@ pub(in crate::extractors::pdf) fn render_mixed_plain_pages(
     if !rendered.is_empty() {
         *text = apply_ocr_page_replacements(text, &adjusted, &rendered);
         replacements.extend(rendered);
-    }
-}
-
-/// The number the page carries inside its own structured document. The rebuild of an OCR page
-/// assembles it as a one-page document, so its elements and tables are numbered 1 whatever the
-/// page's number in the source.
-fn page_in_document(document: &crate::types::internal::InternalDocument, page: u32) -> u32 {
-    if document.elements.iter().any(|element| element.page == Some(page)) {
-        page
-    } else {
-        1
     }
 }
 
