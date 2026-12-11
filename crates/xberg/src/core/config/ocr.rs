@@ -631,7 +631,10 @@ pub(crate) const KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: &str = "known_full_page_sc
 ///
 /// Both routes that read a picture the PDF places on a page use it: the page-render route for a
 /// page-covering scan, and the embedded-picture route for every placed picture.
-#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
 pub(crate) fn with_source_dpi(config: &OcrConfig, dpi: Option<f64>) -> std::borrow::Cow<'_, OcrConfig> {
     use std::borrow::Cow;
     let explicit = config
@@ -1899,7 +1902,10 @@ fn default_eng() -> Vec<String> {
 mod tests {
     use super::*;
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
     fn config_with_options(options: Option<serde_json::Value>) -> OcrConfig {
         OcrConfig {
             backend_options: options,
@@ -1907,7 +1913,10 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
     #[test]
     fn a_proven_resolution_is_merged_into_existing_options() {
         let base = config_with_options(Some(serde_json::json!({ "use_cache": false })));
@@ -1924,7 +1933,10 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
     #[test]
     fn a_caller_set_resolution_or_no_proof_leaves_the_config_alone() {
         use std::borrow::Cow;
@@ -1936,7 +1948,10 @@ mod tests {
         ));
     }
 
-    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    #[cfg(any(
+        all(feature = "ocr", feature = "tokio-runtime"),
+        all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+    ))]
     #[test]
     fn options_that_are_not_an_object_are_kept() {
         let base = config_with_options(Some(serde_json::json!("opaque")));
