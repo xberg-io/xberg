@@ -1877,7 +1877,7 @@ pub(super) fn level_outline_enumerated_headings(all_pages: &mut [Vec<PdfParagrap
         if paragraph.is_page_furniture {
             continue;
         }
-        let text = paragraph_plain_text(paragraph);
+        let text = paragraph_plain_text(paragraph).into_owned();
         let enumerator = outline_enumerator(&text);
         let promotable = match enumerator {
             Some(OutlineEnumerator::Letter) => true,
@@ -1986,15 +1986,23 @@ fn other_paragraphs_font_size(
 }
 
 /// A paragraph's segments joined by single spaces, ignoring any recorded `text`.
-pub(super) fn paragraph_plain_text(para: &PdfParagraph) -> String {
-    let mut text = String::new();
-    for (index, segment) in para.lines.iter().flat_map(|l| l.segments.iter()).enumerate() {
-        if index > 0 {
-            text.push(' ');
-        }
+///
+/// Borrows when the paragraph holds at most one segment, the common case.
+pub(super) fn paragraph_plain_text(para: &PdfParagraph) -> std::borrow::Cow<'_, str> {
+    let mut segments = para.lines.iter().flat_map(|l| l.segments.iter());
+    let Some(first) = segments.next() else {
+        return std::borrow::Cow::Borrowed("");
+    };
+    let Some(second) = segments.next() else {
+        return std::borrow::Cow::Borrowed(first.text.as_str());
+    };
+    let mut text = String::with_capacity(first.text.len() + second.text.len() + 1);
+    text.push_str(&first.text);
+    for segment in std::iter::once(second).chain(segments) {
+        text.push(' ');
         text.push_str(&segment.text);
     }
-    text
+    std::borrow::Cow::Owned(text)
 }
 
 /// A body-size bold title wraps in a narrow column: the Federal Register's three-column
@@ -2092,7 +2100,7 @@ pub(super) fn body_size_bold_signal_text(para: &PdfParagraph, body_font_size: f3
         && !looks_like_figure_label(trimmed)
         && !looks_like_bare_url(trimmed)
         && !super::layout_classify::is_separator_text(trimmed);
-    is_signal.then_some(text)
+    is_signal.then(|| text.into_owned())
 }
 
 /// On typography alone a bold body-size line needs at least this many words to read
@@ -2353,7 +2361,7 @@ fn effective_text_cow(para: &PdfParagraph) -> std::borrow::Cow<'_, str> {
     if !para.text.is_empty() {
         std::borrow::Cow::Borrowed(para.text.as_str())
     } else {
-        std::borrow::Cow::Owned(paragraph_plain_text(para))
+        paragraph_plain_text(para)
     }
 }
 
@@ -3164,7 +3172,10 @@ mod tests {
     fn marked_text(text: &str) -> (bool, String) {
         let mut pages = vec![vec![paragraph_with_text(text)]];
         mark_arxiv_noise(&mut pages);
-        (pages[0][0].is_page_furniture, paragraph_plain_text(&pages[0][0]))
+        (
+            pages[0][0].is_page_furniture,
+            paragraph_plain_text(&pages[0][0]).into_owned(),
+        )
     }
 
     #[test]
