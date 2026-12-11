@@ -770,3 +770,65 @@ fn wordperfect_header_table_keeps_its_place_among_the_header_paragraphs() {
     let table = order.iter().position(|is_table| *is_table).unwrap();
     assert!(table < caption, "table before the caption that follows it");
 }
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn extract_path_matches_extract_content_on_fixtures() {
+    use crate::core::config::ExtractionConfig;
+
+    let extractor = WordPerfectExtractor::new();
+    let config = ExtractionConfig::default();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/wordperfect");
+    let mut compared = 0;
+    for name in ["corel_wp6.wpd", "wp_mac1.wpd", "wp_mac3.wpd", "wp42.wp"] {
+        let path = dir.join(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("missing fixture {path:?}: {e}"));
+        let from_bytes = extractor
+            .extract_content(&bytes, "application/vnd.wordperfect", &config)
+            .await;
+        let from_path = extractor
+            .extract_path(&path, "application/vnd.wordperfect", &config)
+            .await;
+        match (from_bytes, from_path) {
+            (Ok(a), Ok(b)) => {
+                assert!(!a.elements.is_empty(), "{name}: fixture produced no elements");
+                assert_eq!(
+                    serde_json::to_string(&a.elements).unwrap(),
+                    serde_json::to_string(&b.elements).unwrap(),
+                    "{name}"
+                );
+                assert_eq!(a.mime_type, b.mime_type, "{name}");
+            }
+            (Err(a), Err(b)) => assert_eq!(a.to_string(), b.to_string(), "{name}"),
+            (a, b) => panic!("{name}: bytes and path disagree: {a:?} vs {b:?}"),
+        }
+        compared += 1;
+    }
+    assert_eq!(compared, 4);
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn extract_path_enforces_the_size_limit_and_reports_a_missing_file() {
+    use crate::core::config::ExtractionConfig;
+
+    let extractor = WordPerfectExtractor::new();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test_documents/wordperfect/corel_wp6.wpd");
+    let config = ExtractionConfig {
+        security_limits: Some(crate::SecurityLimits {
+            max_content_size: 8,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let err = extractor
+        .extract_path(&path, "application/vnd.wordperfect", &config)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("exceeds size limit"), "unexpected: {err}");
+
+    let missing = extractor
+        .extract_path(&path.with_file_name("missing.wpd"), "application/vnd.wordperfect", &ExtractionConfig::default())
+        .await;
+    assert!(matches!(missing, Err(crate::XbergError::Io(_))));
+}
