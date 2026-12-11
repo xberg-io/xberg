@@ -894,6 +894,28 @@ mod tests {
         assert_eq!(pages[1].content, "page 2 text");
     }
 
+    /// Pages are returned only when requested, so a cached result without them must not be
+    /// served to a request for pages, nor the reverse.
+    #[test]
+    fn extract_pages_changes_the_cache_key() {
+        let config = |extract_pages: bool| ExtractionConfig {
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        assert_ne!(
+            hash_extraction_config(&config(false), "application/pdf"),
+            hash_extraction_config(&config(true), "application/pdf"),
+        );
+        assert_ne!(
+            hash_extraction_config(&ExtractionConfig::default(), "application/pdf"),
+            hash_extraction_config(&config(true), "application/pdf"),
+        );
+    }
+
     #[test]
     fn keep_native_content_changes_the_cache_key() {
         let pages = |keep_native_content: bool| ExtractionConfig {
