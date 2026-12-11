@@ -131,6 +131,9 @@ where
         permit = semaphore.acquire_owned() => permit
             .map_err(|error| super::policy::invalid(format!("Local classifier semaphore closed: {error}")))?,
         error = wait_for_control(&options, started) => return Err(error),
+        () = tokio::time::sleep(crate::model_cache::MODEL_WAIT_TIMEOUT) => {
+            return Err(crate::model_cache::wait_timeout_error(crate::model_cache::MODEL_WAIT_TIMEOUT));
+        },
     };
     check_control(&options, started)?;
     let task = factory();

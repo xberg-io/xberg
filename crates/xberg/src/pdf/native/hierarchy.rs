@@ -1741,6 +1741,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
     // rayon's work-stealing pool needs OS threads; wasm32 has none. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::core::config::concurrency::ForkSafeCollect as _;
         use rayon::prelude::*;
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
         // Each page runs under the caller's subscriber and span, which rayon workers do not
@@ -1756,7 +1757,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
                     read(page)
                 })
             })
-            .collect();
+            .fork_safe_collect();
         pages.into_iter().collect()
     }
     #[cfg(target_arch = "wasm32")]

@@ -6,7 +6,7 @@
 //! Supports PowerPoint 97, 2000, XP, and 2003 (.ppt) files.
 
 mod embedded;
-pub(crate) use embedded::extract_ppt_embedded_objects;
+pub use embedded::PptEmbeddedObject;
 
 use crate::error::{Result, XbergError};
 use crate::extraction::office_art::{
@@ -52,6 +52,18 @@ pub struct PptExtractionResult {
     /// Non-fatal degradations encountered while extracting (see
     /// `core::diagnostics`). Empty when extraction was complete.
     pub processing_warnings: Vec<ProcessingWarning>,
+    /// Embedded OLE objects (GH#1660), read from the same compound-file open as the text.
+    /// Empty unless the caller passed [`EmbeddedObjectLimits`].
+    pub embedded_objects: Vec<PptEmbeddedObject>,
+}
+
+/// Bounds for reading a deck's embedded OLE objects during the text parse.
+#[derive(Clone, Copy)]
+pub(crate) struct EmbeddedObjectLimits {
+    /// Largest decompressed size of one object.
+    pub max_object_bytes: usize,
+    /// Most objects decompressed; the rest are skipped with one warning.
+    pub max_objects: usize,
 }
 
 /// One slide's text, numbered by its position in the deck's own persist
@@ -234,10 +246,23 @@ fn extract_images_if_requested(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn extract_ppt_text_with_options(
     content: &[u8],
     include_master_slides: bool,
     extract_images: bool,
+) -> Result<PptExtractionResult> {
+    extract_ppt_with_embedded_objects(content, include_master_slides, extract_images, None)
+}
+
+/// [`extract_ppt_text_with_options`] that also reads the deck's embedded OLE objects when
+/// `embedded` is set, from the stream and persist chain the text parse already resolved
+/// instead of reopening the compound file.
+pub(crate) fn extract_ppt_with_embedded_objects(
+    content: &[u8],
+    include_master_slides: bool,
+    extract_images: bool,
+    embedded: Option<EmbeddedObjectLimits>,
 ) -> Result<PptExtractionResult> {
     let cursor = Cursor::new(content);
     let mut comp = cfb::CompoundFile::open(cursor)
@@ -294,6 +319,20 @@ pub(crate) fn extract_ppt_text_with_options(
         &mut processing_warnings,
     );
 
+    let embedded_objects = match embedded {
+        Some(limits) => {
+            let (objects, warnings) = embedded::embedded_objects_in_stream(
+                &ppt_stream,
+                live_slides.as_ref(),
+                limits.max_object_bytes,
+                limits.max_objects,
+            );
+            processing_warnings.extend(warnings);
+            objects
+        }
+        None => Vec::new(),
+    };
+
     Ok(PptExtractionResult {
         text: text.trim().to_string(),
         slides,
@@ -302,6 +341,7 @@ pub(crate) fn extract_ppt_text_with_options(
         speaker_notes,
         images,
         processing_warnings,
+        embedded_objects,
     })
 }
 

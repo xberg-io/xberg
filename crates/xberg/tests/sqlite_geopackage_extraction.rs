@@ -497,3 +497,61 @@ async fn should_count_without_rowid_primary_key_schema_rows_towards_the_iteratio
     assert!(matches!(&error, XbergError::Security { .. }));
     assert!(error.to_string().contains("Too many iterations: 2 (max: 1)"));
 }
+
+#[tokio::test]
+async fn should_extract_the_same_tables_from_a_path_as_from_bytes() {
+    let bytes = database_bytes(
+        r#"
+        CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);
+        INSERT INTO notes VALUES (1, 'first'), (2, 'two, quoted "quoted"');
+        "#,
+    );
+    let directory = TempDir::new().expect("temporary directory should be created");
+    let path = directory.path().join("notes.sqlite");
+    std::fs::write(&path, &bytes).expect("database should be written");
+    let config = ExtractionConfig {
+        output_format: OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+
+    let from_bytes = extract_bytes_document(&bytes, SQLITE_MIME, &config)
+        .await
+        .expect("byte extraction should succeed");
+    let from_path = helpers::extract_uri_document(&path, Some(SQLITE_MIME), &config)
+        .await
+        .expect("path extraction should succeed");
+
+    let expected_cells = vec![
+        vec!["id", "body"],
+        vec!["1", "first"],
+        vec!["2", "two, quoted \"quoted\""],
+    ];
+    assert_eq!(from_bytes.tables[0].cells, expected_cells);
+    assert_eq!(from_path.tables[0].cells, expected_cells);
+    assert_eq!(from_path.tables[0].markdown, from_bytes.tables[0].markdown);
+    assert_eq!(from_path.content, from_bytes.content);
+    assert_eq!(
+        from_path.content,
+        "## notes\n\n| id | body |\n| --- | --- |\n| 1 | first |\n| 2 | two, quoted \"quoted\" |\n"
+    );
+}
+
+#[tokio::test]
+async fn should_reject_an_oversized_database_path_with_the_content_size_error() {
+    let bytes = database_bytes("CREATE TABLE records (value TEXT); INSERT INTO records VALUES ('visible');");
+    let byte_count = bytes.len();
+    let directory = TempDir::new().expect("temporary directory should be created");
+    let path = directory.path().join("large.sqlite");
+    std::fs::write(&path, &bytes).expect("database should be written");
+    let config = security_config(SecurityLimits {
+        max_content_size: byte_count - 1,
+        ..SecurityLimits::default()
+    });
+
+    let error = helpers::extract_uri_document(&path, Some(SQLITE_MIME), &config)
+        .await
+        .expect_err("oversized database must be rejected");
+
+    assert!(matches!(&error, XbergError::Security { .. }), "{error:?}");
+    assert!(error.to_string().contains(&format!("{byte_count} bytes")), "{error}");
+}

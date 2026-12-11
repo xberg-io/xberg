@@ -201,26 +201,37 @@ impl EpubExtractor {
             });
         if let Some(converted) = latex {
             let mut warnings = converted.warnings;
-            // The LaTeX pass extracts no images, so the plain pass's image warnings come from here.
-            match crate::extraction::html::extract_html_inline_images(xhtml, html_options) {
-                Ok((_, image_warnings)) => warnings.extend(
-                    image_warnings
-                        .into_iter()
-                        .filter(|w| w.kind == html_to_markdown_rs::WarningKind::ImageExtractionFailed),
-                ),
-                Err(err) => tracing::debug!(error = %err, "image warnings unavailable for a chapter with equations"),
-            }
+            warnings.extend(Self::image_failure_warnings(xhtml, html_options));
             return Ok((converted.markdown, warnings));
         }
-        let (converted, _, warnings) = crate::extraction::html::convert_html_to_markdown_with_metadata(
+        let (converted, _, mut warnings) = crate::extraction::html::convert_html_to_markdown_with_metadata(
             xhtml,
-            html_options,
+            html_options.clone(),
             Some(config.output_format.clone()),
         )?;
+        warnings.extend(Self::image_failure_warnings(xhtml, html_options));
         // A serialized MathML comment in the chapter would reach the output as text. Only the plain
         // pass is stripped here: run over written equations, the strip can unescape a tag.
         let converted = super::html::MATHML_COMMENT_RE.replace_all(&converted, "").into_owned();
         Ok((converted, warnings))
+    }
+
+    /// The text passes extract no images, so a chapter's invalid-image warnings come from a
+    /// separate image pass.
+    fn image_failure_warnings(
+        xhtml: &str,
+        html_options: Option<html_to_markdown_rs::ConversionOptions>,
+    ) -> Vec<html_to_markdown_rs::ProcessingWarning> {
+        match crate::extraction::html::extract_html_inline_images(xhtml, html_options) {
+            Ok((_, warnings)) => warnings
+                .into_iter()
+                .filter(|w| w.kind == html_to_markdown_rs::WarningKind::ImageExtractionFailed)
+                .collect(),
+            Err(err) => {
+                tracing::debug!(error = %err, "image warnings unavailable for a chapter");
+                Vec::new()
+            }
+        }
     }
 
     fn build_document_structure(

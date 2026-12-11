@@ -1,6 +1,26 @@
 use super::*;
 
 mod dense {
+    pub(super) fn dense_join(s: &str, kept_lines: &[super::LineInfo<'_>]) -> (String, Vec<(usize, usize)>) {
+        let mut mapping: Vec<(usize, usize)> = Vec::new();
+        let mut joined = String::with_capacity(s.len());
+        let mut new_pos = 0usize;
+        for (li, line_info) in kept_lines.iter().enumerate() {
+            if li > 0 {
+                joined.push('\n');
+                new_pos += 1;
+            }
+            let mut old_pos = line_info.start_in_s;
+            for ch in line_info.trimmed.chars() {
+                mapping.push((old_pos, new_pos));
+                joined.push(ch);
+                old_pos += ch.len_utf8();
+                new_pos += ch.len_utf8();
+            }
+        }
+        mapping.push((s.len(), new_pos));
+        (joined, mapping)
+    }
 
     fn dense_collapse(joined: &str) -> (String, Vec<(usize, usize)>) {
         let mut result = String::with_capacity(joined.len());
@@ -89,7 +109,8 @@ mod dense {
 
     pub(super) fn dense_normalize(s: &str) -> (String, Vec<(usize, usize)>) {
         let kept_lines = super::collect_kept_lines(s);
-        let (joined, mapping) = super::join_kept_lines(s, &kept_lines);
+        let joined = super::join_kept_lines(s, &kept_lines);
+        let mapping: Vec<(usize, usize)> = super::kept_offsets(s.len(), &kept_lines).collect();
         let (result, mapping2) = dense_collapse(&joined);
 
         let trimmed_result = result.trim();
@@ -137,4 +158,33 @@ fn mapping_records_entries_only_where_the_offset_changes() {
     let text = "a".repeat(10_000);
     let (_, mapping) = normalize_whitespace_with_mapping(&text);
     assert!(mapping.len() <= 3, "{} entries", mapping.len());
+}
+
+#[test]
+fn lazy_first_stage_offsets_equal_the_materialised_pairs() {
+    for sample in SAMPLES {
+        let kept_lines = collect_kept_lines(sample);
+        let (joined, dense) = dense::dense_join(sample, &kept_lines);
+        assert_eq!(
+            join_kept_lines(sample, &kept_lines),
+            joined,
+            "joined text for {sample:?}"
+        );
+        assert_eq!(
+            kept_offsets(sample.len(), &kept_lines).collect::<Vec<_>>(),
+            dense,
+            "offsets for {sample:?}"
+        );
+    }
+}
+
+#[test]
+fn plain_normalization_matches_the_text_of_the_mapped_one() {
+    for sample in SAMPLES {
+        assert_eq!(
+            normalize_whitespace(sample),
+            normalize_whitespace_with_mapping(sample).0,
+            "{sample:?}"
+        );
+    }
 }
