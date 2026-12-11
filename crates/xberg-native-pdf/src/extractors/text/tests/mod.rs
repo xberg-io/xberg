@@ -27,4 +27,4 @@ mod space_span_weight;
 mod tj_array_scans;
 mod turned_runs;
 mod turned_text_matrix_extents;
-mod utf8_cmap_advance;
+pub(in crate::extractors::text) mod utf8_cmap_advance;

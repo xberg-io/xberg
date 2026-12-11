@@ -43,26 +43,41 @@ fn collect_kept_lines(s: &str) -> Vec<LineInfo<'_>> {
     kept_lines
 }
 
-/// Join the kept lines with `\n`, producing the joined text and an offset mapping from `s`.
-fn join_kept_lines(s: &str, kept_lines: &[LineInfo<'_>]) -> (String, Vec<(usize, usize)>) {
-    let mut mapping: Vec<(usize, usize)> = Vec::new();
+/// Join the kept lines with `\n`.
+fn join_kept_lines(s: &str, kept_lines: &[LineInfo<'_>]) -> String {
     let mut joined = String::with_capacity(s.len());
-    let mut new_pos = 0usize;
     for (li, line_info) in kept_lines.iter().enumerate() {
         if li > 0 {
             joined.push('\n');
-            new_pos += 1;
         }
-        let mut old_pos = line_info.start_in_s;
-        for ch in line_info.trimmed.chars() {
-            mapping.push((old_pos, new_pos));
-            joined.push(ch);
-            old_pos += ch.len_utf8();
-            new_pos += ch.len_utf8();
-        }
+        joined.push_str(line_info.trimmed);
     }
-    mapping.push((s.len(), new_pos));
-    (joined, mapping)
+    joined
+}
+
+/// Yield the dense `(offset in s, offset in the joined text)` pair at every kept character
+/// boundary and at the end of `s`, without materialising them.
+fn kept_offsets<'a>(s_len: usize, kept_lines: &'a [LineInfo<'a>]) -> impl Iterator<Item = (usize, usize)> + 'a {
+    let mut joined_end = 0usize;
+    let lines = kept_lines.iter().enumerate().map(move |(index, line_info)| {
+        let new_start = if index > 0 { joined_end + 1 } else { 0 };
+        joined_end = new_start + line_info.trimmed.len();
+        (new_start, line_info)
+    });
+    let total = kept_lines.iter().map(|line| line.trimmed.len()).sum::<usize>() + kept_lines.len().saturating_sub(1);
+    lines
+        .flat_map(|(new_start, line_info)| {
+            line_info
+                .trimmed
+                .chars()
+                .scan((line_info.start_in_s, new_start), |(old, new), ch| {
+                    let pair = (*old, *new);
+                    *old += ch.len_utf8();
+                    *new += ch.len_utf8();
+                    Some(pair)
+                })
+        })
+        .chain(std::iter::once((s_len, total)))
 }
 
 /// Append `(old, new)` unless it continues the previous entry's shift, so a run of unchanged
@@ -140,40 +155,31 @@ fn strip_space_before_punctuation(trimmed: &str) -> (String, Vec<(usize, usize)>
     (cleaned, mapping3)
 }
 
-/// Compose the three stage mappings into a single `s`-to-`cleaned` offset mapping, rewriting
-/// the dense first-stage mapping in place and keeping only the entries where the shift changes.
+/// Compose the three stage mappings into a single `s`-to-`cleaned` offset mapping, keeping only
+/// the entries where the shift changes. `offsets` is the dense first-stage mapping, consumed
+/// lazily so it is never held in memory.
 fn compose_final_mapping(
-    mut mapping: Vec<(usize, usize)>,
+    offsets: impl Iterator<Item = (usize, usize)>,
     mapping2: &[(usize, usize)],
     mapping3: &[(usize, usize)],
     trim_start: usize,
 ) -> Vec<(usize, usize)> {
-    let mut kept = 0usize;
-    for index in 0..mapping.len() {
-        let (s_off, joined_off) = mapping[index];
+    let mut mapping: Vec<(usize, usize)> = Vec::new();
+    for (s_off, joined_off) in offsets {
         let result_off = apply_mapping(mapping2, joined_off);
         let cleaned_off = match result_off.checked_sub(trim_start) {
             Some(trimmed_off) => apply_mapping(mapping3, trimmed_off),
             None => 0,
         };
-        let continues_shift = kept > 0 && {
-            let (last_old, last_new) = mapping[kept - 1];
-            s_off.wrapping_sub(cleaned_off) == last_old.wrapping_sub(last_new)
-        };
-        if !continues_shift {
-            mapping[kept] = (s_off, cleaned_off);
-            kept += 1;
-        }
+        push_entry(&mut mapping, s_off, cleaned_off);
     }
-    mapping.truncate(kept);
     mapping.shrink_to_fit();
     mapping
 }
 
 pub(crate) fn normalize_whitespace_with_mapping(s: &str) -> (String, Vec<(usize, usize)>) {
     let kept_lines = collect_kept_lines(s);
-    let (joined, mapping) = join_kept_lines(s, &kept_lines);
-    drop(kept_lines);
+    let joined = join_kept_lines(s, &kept_lines);
     let (result, mapping2) = collapse_inline_whitespace(&joined);
     drop(joined);
 
@@ -182,7 +188,7 @@ pub(crate) fn normalize_whitespace_with_mapping(s: &str) -> (String, Vec<(usize,
 
     let (cleaned, mapping3) = strip_space_before_punctuation(trimmed_result);
 
-    let final_mapping = compose_final_mapping(mapping, &mapping2, &mapping3, trim_start);
+    let final_mapping = compose_final_mapping(kept_offsets(s.len(), &kept_lines), &mapping2, &mapping3, trim_start);
 
     (cleaned, final_mapping)
 }
@@ -264,25 +270,21 @@ pub fn normalize_whitespace(s: &str) -> String {
         }
     }
 
-    let result = result.trim().to_string();
+    let result = result.trim();
     let mut cleaned = String::with_capacity(result.len());
-    let chars: Vec<char> = result.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == ' '
-            && i + 1 < chars.len()
-            && matches!(chars[i + 1], '.' | ',' | ';' | ':' | '!' | '?' | '|')
-            && (i == 0 || chars[i - 1] != ' ')
-        {
-            i += 1;
-            continue;
+    let mut previous: Option<char> = None;
+    let mut chars = result.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let skip = ch == ' '
+            && ((chars
+                .peek()
+                .is_some_and(|next| matches!(next, '.' | ',' | ';' | ':' | '!' | '?' | '|'))
+                && previous != Some(' '))
+                || previous == Some('|'));
+        previous = Some(ch);
+        if !skip {
+            cleaned.push(ch);
         }
-        if chars[i] == ' ' && i > 0 && chars[i - 1] == '|' {
-            i += 1;
-            continue;
-        }
-        cleaned.push(chars[i]);
-        i += 1;
     }
     cleaned
 }

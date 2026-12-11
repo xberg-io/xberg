@@ -189,12 +189,15 @@ pub(crate) fn extract_gzip_with_bytes(
     };
 
     let mut contents = AHashMap::new();
-    if let Ok(text) = std::str::from_utf8(&decompressed) {
-        contents.insert(filename.clone(), text.to_owned());
-    }
-
     let mut file_bytes = AHashMap::new();
-    file_bytes.insert(filename, decompressed);
+    match String::from_utf8(decompressed) {
+        Ok(text) => {
+            contents.insert(filename, text);
+        }
+        Err(error) => {
+            file_bytes.insert(filename, error.into_bytes());
+        }
+    }
 
     Ok((metadata, contents, file_bytes))
 }

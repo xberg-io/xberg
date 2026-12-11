@@ -1344,3 +1344,26 @@ impl Iterator for ShownCodes<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_type0_code_that_maps_to_the_empty_string_counts_one_letter() {
+        let font = super::super::tests::utf8_cmap_advance::type0_font_with_space_empty_and_letter();
+        assert_eq!(letter_count_of(&font, 0x0002), 1);
+        assert_eq!(letter_count_of(&font, 0x0003), 1);
+        assert_eq!(count_letters(Some("")), 1);
+        assert_eq!(count_letters(Some("ffi")), 3);
+        assert_eq!(count_letters(None), 1);
+    }
+
+    #[test]
+    fn only_a_non_whitespace_or_unmapped_glyph_shows_ink() {
+        assert!(!shows_ink(Some(" ")));
+        assert!(!shows_ink(Some("")));
+        assert!(shows_ink(Some("A")));
+        assert!(shows_ink(None));
+    }
+}

@@ -92,6 +92,12 @@ pub struct CMap {
     pub wmode: u8,
 }
 
+/// A [`CMap`] hit: a stored string, or a character computed from a compressed range.
+enum Mapped<'a> {
+    Str(&'a str),
+    Char(char),
+}
+
 impl CMap {
     /// Unicode string for a character code.
     ///
@@ -104,32 +110,43 @@ impl CMap {
     /// any code a later `bfchar` redefined (§9.10.3); `ranges` only holds
     /// runs that were contiguous in the final `chars` state.
     pub fn get(&self, code: &u32) -> Option<std::borrow::Cow<'_, str>> {
-        if let Some(s) = self.chars.get(code) {
-            return Some(std::borrow::Cow::Borrowed(s));
+        Some(match self.lookup(*code)? {
+            Mapped::Str(s) => std::borrow::Cow::Borrowed(s),
+            Mapped::Char(ch) => std::borrow::Cow::Owned(ch.to_string()),
+        })
+    }
+
+    /// First character of the mapping for `code`, without allocating for a range hit.
+    pub fn first_char(&self, code: &u32) -> Option<char> {
+        match self.lookup(*code)? {
+            Mapped::Str(s) => s.chars().next(),
+            Mapped::Char(ch) => Some(ch),
+        }
+    }
+
+    fn lookup(&self, code: u32) -> Option<Mapped<'_>> {
+        if let Some(s) = self.chars.get(&code) {
+            return Some(Mapped::Str(s));
         }
 
         if let Ok(pos) = self.ranges.binary_search_by(|r| {
-            if r.end < *code {
-                std::cmp::Ordering::Less
-            } else if r.start > *code {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Equal
-            }
+            (r.end < code)
+                .then_some(std::cmp::Ordering::Less)
+                .or_else(|| (r.start > code).then_some(std::cmp::Ordering::Greater))
+                .unwrap_or(std::cmp::Ordering::Equal)
         }) {
             let r = &self.ranges[pos];
-            let cp = r.target.wrapping_add(*code - r.start);
-            if let Some(ch) = char::from_u32(cp) {
-                return Some(std::borrow::Cow::Owned(ch.to_string()));
+            if let Some(ch) = char::from_u32(r.target.wrapping_add(code - r.start)) {
+                return Some(Mapped::Char(ch));
             }
         }
 
         for range in &self.notdef_ranges {
-            if range.start <= *code
-                && *code <= range.end
+            if range.start <= code
+                && code <= range.end
                 && let Some(s) = self.chars.get(&range.target)
             {
-                return Some(std::borrow::Cow::Borrowed(s));
+                return Some(Mapped::Str(s));
             }
         }
 
