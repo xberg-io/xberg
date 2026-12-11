@@ -36,6 +36,10 @@ impl Default for WorkerRunOptions {
 
 /// Start and run Temporal worker(s) until Ctrl-C / SIGTERM or a fatal error.
 pub async fn run_worker(cfg: &RuntimeConfig, opts: WorkerRunOptions) -> TemporalResult<()> {
+    if let Err(err) = crate::deepseek_ocr::register_deepseek_api_ocr_backend() {
+        tracing::warn!(error = %err, "Failed to register built-in deepseek-api OCR backend");
+    }
+
     let store: Arc<dyn BlobStore> = Arc::new(ObjectStoreBlobStore::from_s3_config(&cfg.storage)?);
     let client = connect_temporal_client_with_store(&cfg.temporal, Arc::clone(&store)).await?;
     let runtime = Runtime::from_current_tokio(Default::default())

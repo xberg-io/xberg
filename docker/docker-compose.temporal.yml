@@ -24,6 +24,8 @@ x-xberg-env: &xberg-env
   S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
   S3_ALLOW_HTTP: ${S3_ALLOW_HTTP:-true}
   S3_PREFIX: ${S3_PREFIX:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
 
 x-xberg-common: &xberg-common
   image: ${XBERG_IMAGE:-xberg:full}

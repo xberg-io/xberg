@@ -200,7 +200,7 @@ ocr_strategy = "auto"               # "auto" (OCR scanned pages only) or set for
 
 [ocr]
 # Built-in backends:
-#   "tesseract" | "paddle-ocr" | "sceptre" | "vlm"
+#   "tesseract" | "paddle-ocr" | "sceptre" | "vlm" | "deepseek-api"
 #   "candle-trocr" | "candle-paddleocr-vl" | "candle-glm-ocr" | "candle-deepseek-ocr"
 backend = "tesseract"
 language = ["eng"]
@@ -216,9 +216,22 @@ output_format = "markdown"
 # output_format = "hocr"
 ```
 
-### Example: DeepSeek-OCR (Local Candle or Remote vLLM/Ollama)
+### Example: DeepSeek-OCR (Hosted DeepSeek OCR API, Local Candle, or Remote vLLM/Ollama)
 ```toml
-# Option A: Local pure-Rust Candle DeepSeek-OCR inside `xberg-ocr` workers
+# Option A: Official DeepSeek hosted OCR API (POST https://api.deepseek.com/v1/tools/ocr)
+# Set DEEPSEEK_API_KEY in `.env` (or pass api_key in backend_options).
+[ocr]
+backend = "deepseek-api"
+language = ["eng"]
+
+[ocr.backend_options]
+purpose = "rich_layout_recognition" # "text_recognition" (default) | "rich_layout_recognition"
+# base_url = "https://api.deepseek.com" # optional proxy/gateway override
+# timeout_secs = 300
+```
+
+```toml
+# Option B: Local pure-Rust Candle DeepSeek-OCR inside `xberg-ocr` workers
 [ocr]
 backend = "candle-deepseek-ocr"
 language = ["eng"]
@@ -232,7 +245,7 @@ model_id = "deepseek-ai/DeepSeek-OCR"
 ```
 
 ```toml
-# Option B: Remote DeepSeek-OCR / VLM served via vLLM, Ollama, or OpenAI-compatible gateway
+# Option C: Remote DeepSeek-OCR / VLM served via vLLM, Ollama, or OpenAI-compatible gateway
 [ocr]
 backend = "vlm"
 language = ["eng"]

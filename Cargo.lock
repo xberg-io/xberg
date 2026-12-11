@@ -11817,6 +11817,7 @@ dependencies = [
  "jiff",
  "object_store",
  "prost",
+ "reqwest",
  "rmp-serde",
  "serde",
  "serde_json",

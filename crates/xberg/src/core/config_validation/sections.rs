@@ -29,6 +29,7 @@ const VALID_OCR_BACKENDS: &[&str] = &[
     "candle-paddleocr-vl",
     "candle-glm-ocr",
     "candle-deepseek-ocr",
+    "deepseek-api",
 ];
 
 /// Common ISO 639-1 language codes (extended list).

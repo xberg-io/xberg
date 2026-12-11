@@ -10,6 +10,7 @@
 pub mod activities;
 pub mod client;
 pub mod config;
+pub mod deepseek_ocr;
 pub mod error;
 pub mod executor;
 mod payload_codec;
@@ -21,6 +22,9 @@ pub mod workflows;
 
 pub use client::{TemporalJobStatus, XbergTemporalClient};
 pub use config::{RuntimeConfig, StorageConfig, TaskQueueConfig, TemporalConfig};
+pub use deepseek_ocr::{
+    DEEPSEEK_API_BACKEND_NAME, DeepseekApiOcrBackend, DeepseekApiOptions, register_deepseek_api_ocr_backend,
+};
 pub use error::{Retryability, TemporalPipelineError, TemporalResult};
 pub use snapshot::{OffloadedImageRef, PipelineSnapshot};
 pub use storage::{BlobStore, ObjectRef, ObjectStoreBlobStore, S3CacheBackend};

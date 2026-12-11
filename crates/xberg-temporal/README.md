@@ -9,7 +9,7 @@ All workflows are started on the `xberg-cpu` task queue and dynamically dispatch
 | Task Queue (env override) | Responsibilities |
 |---|---|
 | `xberg-cpu` (`XBERG_TEMPORAL_CPU_QUEUE`) | Ingest/plan, native document extraction, archive unpack/merge, URL fetch/merge, atomic post-processing/redaction/rendering, standalone chunking |
-| `xberg-ocr` (`XBERG_TEMPORAL_OCR_QUEUE`) | PDF/image OCR (Tesseract, PaddleOCR, Sceptre, Candle VLM, remote VLM), layout detection, embedded-image OCR, audio transcription |
+| `xberg-ocr` (`XBERG_TEMPORAL_OCR_QUEUE`) | PDF/image OCR (Tesseract, PaddleOCR, Sceptre, Candle VLM, remote VLM, built-in `deepseek-api`), layout detection, embedded-image OCR, audio transcription |
 | `xberg-llm` (`XBERG_TEMPORAL_LLM_QUEUE`) | `liter-llm` schema-driven structured extraction (independent rate-limit/5xx retry policy) |
 | `xberg-embed` (`XBERG_TEMPORAL_EMBED_QUEUE`) | Finalization with ONNX/API embeddings, reranking, and standalone `EmbedTextWorkflow` |
 

@@ -10,7 +10,7 @@ use crate::error::{TemporalPipelineError, TemporalResult};
 /// Read a `.env` file (walking from the current working directory up through parent
 /// directories, matching standard dotenv discovery) without mutating process environment
 /// variables (preserving `#![deny(unsafe_code)]` under Rust 2024).
-fn load_dotenv_map() -> HashMap<String, String> {
+pub(crate) fn load_dotenv_map() -> HashMap<String, String> {
     let mut map = HashMap::new();
     let contents = env::current_dir().ok().and_then(|start| {
         let mut dir = Some(start.as_path());
@@ -48,7 +48,7 @@ fn load_dotenv_map() -> HashMap<String, String> {
     map
 }
 
-fn env_var(key: &str, dotenv: &HashMap<String, String>) -> Option<String> {
+pub(crate) fn env_var(key: &str, dotenv: &HashMap<String, String>) -> Option<String> {
     env::var(key)
         .ok()
         .filter(|v| !v.trim().is_empty())

@@ -27,7 +27,7 @@ pub(crate) fn canonical_ocr_backend_name(name: &str) -> String {
 pub(crate) fn ocr_backend_answers_in_markdown(backend: &str) -> bool {
     matches!(
         canonical_ocr_backend_name(backend).as_str(),
-        "vlm" | "candle-glm-ocr" | "candle-paddleocr-vl" | "candle-deepseek-ocr"
+        "vlm" | "candle-glm-ocr" | "candle-paddleocr-vl" | "candle-deepseek-ocr" | "deepseek-api"
     )
 }
 
