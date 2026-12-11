@@ -306,6 +306,10 @@ pub struct PageRenderer {
     /// numeric cap; 32 levels is well above any realistic nesting and
     /// keeps the stack usage bounded.
     smask_depth: u32,
+    /// Mask plane of the soft mask applied last on this page. Every paint under one soft mask
+    /// otherwise re-renders the mask form into a full-page pixmap. Only filled when no work
+    /// budget tracks the page, and cleared at every page start.
+    smask_alpha_cache: Option<SmaskAlphaCache>,
     /// Per-page CMYK + spot-ink compositing sidecar. When present,
     /// every opaque CMYK paint mirrors its plate values into the
     /// CMYK lanes so the compose-first and overprint-correction
@@ -370,6 +374,29 @@ pub struct PageRenderer {
     paint_operator_calls: usize,
     #[cfg(test)]
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    smask_form_renders: usize,
+}
+
+/// Everything that decides the mask plane of a soft mask: the form, how it is projected and
+/// the device frame it is rendered into.
+#[derive(Clone, PartialEq)]
+struct SmaskAlphaKey {
+    form_ref: crate::object::ObjectRef,
+    subtype: crate::content::graphics_state::SoftMaskSubtype,
+    backdrop: Option<Vec<f32>>,
+    transfer: Option<Object>,
+    transform: Transform,
+    width: u32,
+    height: u32,
+    depth: u32,
+}
+
+/// Per-pixel mask values for a key; `None` is a luminosity group that painted nothing, whose
+/// mask is discarded.
+struct SmaskAlphaCache {
+    key: SmaskAlphaKey,
+    alpha: Option<Arc<Vec<f32>>>,
 }
 
 /// Maximum SMask materialisation recursion depth. A cyclic
@@ -598,7 +625,14 @@ impl PageRenderer {
     ) -> Result<(RenderedImage, u32)> {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
-        self.render_page_with_workspace_retries(page_num, doc, png_budget, raster_budget::MAX_WORKSPACE_DPI_RETRIES)
+        let result = self.render_page_with_workspace_retries(
+            page_num,
+            doc,
+            png_budget,
+            raster_budget::MAX_WORKSPACE_DPI_RETRIES,
+        );
+        self.smask_alpha_cache = None;
+        result
     }
 
     fn render_page_with_workspace_retries(
@@ -657,6 +691,7 @@ impl PageRenderer {
         // amortising transform construction across paints within a
         // single page. ~keep
         self.icc_transform_cache.clear();
+        self.smask_alpha_cache = None;
         // Reset the H3b silent-K=0 warning latch so a new page's first
         // RGB-to-CMYK fallback under a declared-but-unparseable
         // /OutputIntents profile logs once on the new page (instead
@@ -3203,13 +3238,34 @@ impl PageRenderer {
         resources: &Object,
         base_transform: Transform,
     ) -> Result<bool> {
+        let track_mask = self.knockout_resources.active();
+        let cache_key = (!track_mask).then(|| SmaskAlphaKey {
+            form_ref: smask.form_ref,
+            subtype: smask.subtype,
+            backdrop: smask.backdrop.clone(),
+            transfer: smask.transfer.clone(),
+            transform: base_transform,
+            width: pixmap.width(),
+            height: pixmap.height(),
+            depth: self.smask_depth,
+        });
+        if let Some(cached) = cache_key
+            .as_ref()
+            .and_then(|key| self.smask_alpha_cache.as_ref().filter(|cache| cache.key == *key))
+        {
+            let Some(alpha) = cached.alpha.clone() else {
+                return Ok(true);
+            };
+            self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &alpha);
+            return Ok(true);
+        }
+
         // Render the Form XObject into a fresh pixmap. The pixmap
         // starts fully transparent for /S /Alpha (the spec default
         // backdrop is the black point, which projects to alpha=0).
         // For /S /Luminosity the optional /BC backdrop pre-fills with
         // the declared colour; absent /BC the spec default is the
         // colour space's black point (also fills with zeros). ~keep
-        let track_mask = self.knockout_resources.active();
         let mask_workspace = if track_mask {
             Some(self.knockout_resources.reserve(Some(pixmap.data().len()))?)
         } else {
@@ -3322,6 +3378,10 @@ impl PageRenderer {
         // The form's /Matrix is still composed on top of `base_transform`
         // by `render_form_xobject`, so the mask remains positioned by
         // its own matrix within the page-aligned device frame. ~keep
+        #[cfg(test)]
+        {
+            self.smask_form_renders += 1;
+        }
         let saved_shape = self.knockout_shape.take();
         let saved_sidecar = self.cmyk_sidecar.take();
         let mask_result = self.render_form_xobject(
@@ -3343,11 +3403,15 @@ impl PageRenderer {
         // literal reading of ISO 32000-1 11.6.5.2; an explicit /BC is a
         // deliberate backdrop and still applies. The pixmap is all zero until
         // the group paints, so "unchanged" means "still all zero". ~keep
+        let has_own_resources = form_dict.contains_key("Resources");
         if smask.subtype == crate::content::graphics_state::SoftMaskSubtype::Luminosity
             && smask.backdrop.is_none()
             && mask_pixmap.data().iter().all(|&byte| byte == 0)
         {
             tracing::debug!("luminosity soft-mask group painted nothing; discarding the mask");
+            if let Some(key) = cache_key.filter(|_| has_own_resources) {
+                self.smask_alpha_cache = Some(SmaskAlphaCache { key, alpha: None });
+            }
             return Ok(true);
         }
 
@@ -3362,11 +3426,9 @@ impl PageRenderer {
             .and_then(|tr_obj| doc.resolve_object(tr_obj).ok())
             .and_then(|resolved| parse_transfer_function(doc, &resolved));
 
-        // Apply the mask: pixmap = mask * pixmap + (1 - mask) * snapshot. ~keep
         let mask_data = mask_pixmap.data();
-        let dest = pixmap.data_mut();
-        debug_assert_eq!(mask_data.len(), dest.len());
-        debug_assert_eq!(snapshot.len(), dest.len());
+        debug_assert_eq!(mask_data.len(), pixmap.data().len());
+        debug_assert_eq!(snapshot.len(), pixmap.data().len());
 
         // §11.3.3 + §11.7.3: the SMask alpha is a single shape/opacity
         // value per pixel that applies to BOTH process and spot colour
@@ -3374,7 +3436,7 @@ impl PageRenderer {
         // attenuate the visible pixmap (RGB+α) AND, when the sidecar
         // is allocated, every spot lane against its pre-mirror
         // snapshot. ~keep
-        let pixel_count = dest.len() / 4;
+        let pixel_count = pixmap.data().len() / 4;
         // The alpha plane overlaps the mask pixmap, but starts after the mask form's
         // group and paint reservations have dropped.
         let _mask_and_alpha_workspace = if let Some(mask_workspace) = mask_workspace {
@@ -3388,8 +3450,7 @@ impl PageRenderer {
             None
         };
         let mut mask_alpha: Vec<f32> = Vec::with_capacity(pixel_count);
-        for px in 0..pixel_count {
-            let off = px * 4;
+        for off in (0..pixel_count * 4).step_by(4) {
             let mut m = match smask.subtype {
                 crate::content::graphics_state::SoftMaskSubtype::Alpha => mask_data[off + 3] as f32 / 255.0,
                 crate::content::graphics_state::SoftMaskSubtype::Luminosity => {
@@ -3404,7 +3465,32 @@ impl PageRenderer {
                 m = tf.eval(m).clamp(0.0, 1.0);
             }
             mask_alpha.push(m);
+        }
 
+        self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &mask_alpha);
+        if let Some(key) = cache_key.filter(|_| has_own_resources) {
+            self.smask_alpha_cache = Some(SmaskAlphaCache {
+                key,
+                alpha: Some(Arc::new(mask_alpha)),
+            });
+        }
+        Ok(true)
+    }
+
+    /// Blend the painted pixmap, CMYK plane and spot planes against their pre-paint snapshots,
+    /// weighted per pixel by `mask_alpha`: `dest = m * painted + (1 - m) * snapshot`.
+    fn blend_mask_alpha(
+        &mut self,
+        pixmap: &mut Pixmap,
+        snapshot: &[u8],
+        spot_snapshot: Option<&[u8]>,
+        cmyk_snapshot: Option<&[u8]>,
+        mask_alpha: &[f32],
+    ) {
+        let dest = pixmap.data_mut();
+        let pixel_count = dest.len() / 4;
+        for (px, &m) in mask_alpha.iter().enumerate().take(pixel_count) {
+            let off = px * 4;
             let inv_m = 1.0 - m;
             for c in 0..4 {
                 let painted = dest[off + c] as f32;
@@ -3452,8 +3538,6 @@ impl PageRenderer {
                 }
             }
         }
-
-        Ok(true)
     }
 
     /// Render annotations for a page.

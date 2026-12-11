@@ -82,6 +82,7 @@ const SPARSE_FONT_TIER_TOLERANCE: f32 = 0.5;
 const SPARSE_REPEATED_TIER_HEADING_LEVEL: u8 = 2;
 
 mod column_edge;
+mod loose_entries;
 mod prose_rows;
 mod script_evidence;
 mod stray_scripts;
@@ -2670,6 +2671,8 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         run_is_block,
     );
 
+    let short_entries = loose_entries::short_entry_advances(&lines, segments, &advances, &at_block_pitch);
+
     let mut gap_ys = Vec::new();
     for (index, pair) in lines.windows(2).enumerate() {
         let gap = pair[0].bottom - pair[1].top;
@@ -2684,7 +2687,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
         };
         let space_after =
             !at_block_pitch[index] && advance > leading + pair_height * PARAGRAPH_SPACING_HEIGHT_FACTOR && recurs();
-        if (gap > gap_threshold || advance > advance_threshold || space_after)
+        if (gap > gap_threshold || advance > advance_threshold || space_after || short_entries[index])
             && !(pair[0].monospace && pair[1].monospace)
         {
             gap_ys.push((pair[0].bottom + pair[1].top) / 2.0);
