@@ -4,6 +4,7 @@ fn layer(lines: &str) -> LayerFirst {
     LayerFirst {
         lines: lines.into(),
         lost_glyphs: 0,
+        source_layer: lines.into(),
         misread_ocr_rows: Vec::new(),
     }
 }
@@ -56,31 +57,70 @@ fn a_restored_row_whose_words_the_ocr_text_holds_writes_nothing() {
 }
 
 #[test]
-fn a_restored_row_with_one_uncovered_word_writes_only_that_word() {
+fn a_restored_row_with_one_uncovered_word_is_written_whole() {
     let first = layer("Widget 12 Gadget 40 Sprocket");
     let (flat, elements) = restore(TABLE, &first);
-    assert_eq!(flat, "Sprocket\n\nWidget 12\nGadget 40");
-    assert_eq!(elements.first().map(String::as_str), Some("Sprocket"));
+    assert_eq!(flat, "Widget 12 Gadget 40 Sprocket\n\nWidget 12\nGadget 40");
+    assert_eq!(
+        elements.first().map(String::as_str),
+        Some("Widget 12 Gadget 40 Sprocket")
+    );
     assert_eq!(elements.len(), 2, "{elements:?}");
     assert_eq!(restore_flat(TABLE, &first), flat);
 }
 
 #[test]
-fn a_token_read_differently_in_one_run_writes_only_the_uncovered_run() {
+fn a_token_read_differently_in_one_run_is_written_whole() {
     let ocr = "ZK9Q.ab@\ntotal";
     let first = layer("ZK9Q.ab2 total");
     let (flat, elements) = restore(ocr, &first);
-    assert_eq!(flat, "ab2\n\nZK9Q.ab@\ntotal");
-    assert_eq!(elements.first().map(String::as_str), Some("ab2"));
+    assert_eq!(flat, "ZK9Q.ab2 total\n\nZK9Q.ab@\ntotal");
+    assert_eq!(elements.first().map(String::as_str), Some("ZK9Q.ab2 total"));
     assert_eq!(restore_flat(ocr, &first), flat);
 }
 
 #[test]
-fn a_word_the_layer_repeats_is_written_as_often_as_the_ocr_text_lacks_it() {
+fn a_native_row_with_another_sign_is_written_beside_the_ocr_row() {
+    let first = layer("Total -100");
+    let (flat, _) = restore("Total 100", &first);
+    assert_eq!(flat, "Total -100\n\nTotal 100");
+    assert_eq!((count(&flat, "-100"), count(&flat, "100")), (1, 1));
+    assert_eq!(restore_flat("Total 100", &first), flat);
+}
+
+#[test]
+fn a_native_row_is_written_beside_the_ocr_row_that_misreads_a_word_of_it() {
+    let ocr = "The committeex met on Tuesday";
+    let first = layer("The committee met on Tuesday");
+    let (flat, elements) = restore(ocr, &first);
+    assert_eq!(flat, "The committee met on Tuesday\n\nThe committeex met on Tuesday");
+    assert_eq!(elements.len(), 2, "{elements:?}");
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
+fn case_and_clause_punctuation_do_not_make_a_word_another_word() {
+    let first = layer("TOTAL, (100).");
+    let (flat, _) = restore("Total 100", &first);
+    assert_eq!(flat, "Total 100");
+    assert_eq!(restore_flat("Total 100", &first), flat);
+}
+
+#[test]
+fn a_copy_that_a_row_not_restored_holds_does_not_cover_a_restored_word() {
+    let mut first = layer("Total 100");
+    first.source_layer = "Total 100\nTotal 100".into();
+    let (flat, _) = restore("Total 100", &first);
+    assert_eq!(flat, "Total 100\n\nTotal 100");
+    assert_eq!(count(&flat, "100"), 2);
+}
+
+#[test]
+fn a_row_that_repeats_a_word_the_ocr_text_holds_once_is_written_whole() {
     let first = layer("alpha beta alpha");
     let (flat, _) = restore("alpha beta", &first);
-    assert_eq!(flat, "alpha\n\nalpha beta");
-    assert_eq!(count(&flat, "alpha"), 2);
+    assert_eq!(flat, "alpha beta alpha\n\nalpha beta");
+    assert_eq!(count(&flat, "alpha"), 3);
     let (flat, _) = restore("gamma delta", &first);
     assert_eq!(flat, "alpha beta alpha\n\ngamma delta");
 }

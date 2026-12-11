@@ -1531,6 +1531,7 @@ fn a_misread_ocr_row_leaves_the_structured_page_once_and_an_emptied_element_leav
     let first = LayerFirst {
         lines: "total 12 cm3".to_string(),
         lost_glyphs: 0,
+        source_layer: String::new(),
         misread_ocr_rows: vec![MisreadOcrRow {
             page: None,
             line: Some(0),
@@ -1582,6 +1583,7 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
         let first = LayerFirst {
             lines: "total 12 cm3".to_string(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: vec![MisreadOcrRow {
                 page: Some(1),
                 line: Some(0),
