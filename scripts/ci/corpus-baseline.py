@@ -10,8 +10,11 @@ characters, no case folding. `run` reads the documents and writes their word lis
 With `--reference` (the lists of an earlier run) it also compares the new lists with those. A lost word, a document that
 read `ok` before and does not now, and a missing document fail the run; a gained word, a document that reads now and a
 new document print and pass. Every run prints the count of documents by read status and fails when it holds no
-document or when fewer than 90% read `ok`, with or without a reference. With a reference it also fails when it holds
-fewer than 90% of the reference's documents for its shard. `merge` fails when the parts do not add up to their own counts or hold
+document or when fewer than 90% read `ok`, with or without a reference. It also fails when the documents that read
+`ok` hold no words: against a reference, when fewer than 90% of the documents that held words still hold words or the
+words of those documents fall under 90% of the reference's; with no reference, when under half hold a word. With a
+reference it also fails when it holds fewer than 90% of the reference's documents for its shard, and a new document does
+not count as held. `merge` fails when the parts do not add up to their own counts or hold
 fewer than 90% of the documents of the corpus. Nothing is stored in the repository: the reference is the artifact of
 the last good nightly run.
 """
@@ -43,6 +46,10 @@ DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_basel
 # The floor, in percent, for three counts: the documents of a shard that read ok, the documents a shard holds
 # against the reference, and the documents a merge holds against the corpus. ~keep
 MIN_PERCENT = 90
+
+# The floor, in percent, for the documents that read ok and hold a word, when there is no reference to compare with
+# (the first run, a rebaseline, or a reference that holds no words). ~keep
+MIN_WORDY_PERCENT = 50
 
 Record = dict[str, Any]
 
@@ -275,6 +282,7 @@ def judge(
     ref: dict[str, Record],
     a: argparse.Namespace,
     ledger: Ledger,
+    *,
     files: list[str],
     everyone: list[str],
     runs: list[dict[str, Record]],
@@ -327,11 +335,41 @@ def judge(
     return found, accepted, notes
 
 
-def shrunk_shard(ref: dict[str, Record], slot: list[str], held: int) -> list[str]:
-    """A shard that holds fewer than 90% of the reference documents of its slot lost documents from the corpus."""
+def shrunk_shard(ref: dict[str, Record], slot: list[str], mine: list[str]) -> list[str]:
+    """A shard that holds fewer than 90% of the reference documents of its slot lost documents from the corpus.
+
+    Only a document that the reference lists counts as held, so a new document never stands in for a dropped one.
+    """
     want = sum(f in ref for f in slot)
+    held = sum(f in ref for f in mine)
     if held * 100 < want * MIN_PERCENT:
-        return [f"SHRUNK the shard holds {held} documents, the reference holds {want} for it; at least {MIN_PERCENT}%"]
+        return [f"SHRUNK the shard holds {held} of the {want} reference documents of its slot; at least {MIN_PERCENT}%"]
+    return []
+
+
+def thin_output(ref: dict[str, Record] | None, mine: list[str], runs: list[dict[str, Record]]) -> list[str]:
+    """Findings for a run whose documents read `ok` and hold no words, so it never becomes an empty reference.
+
+    With a reference, the documents that held words there must still hold words (at least 90% of them), and together
+    they must hold at least 90% of the reference's words. With no reference, or a reference that holds no words, at
+    least half of the documents that read ok must hold a word.
+    """
+    now = {f: sum(stable_core(runs, f)[1].values()) for f in mine if stable_core(runs, f)[0]["status"] == "ok"}
+    common = [f for f in now if ref is not None and f in ref and ref[f]["status"] == "ok"]
+    before = sum(ref[f]["words"] for f in common) if ref is not None else 0
+    if ref is not None and before:
+        wordy_before = sum(ref[f]["words"] > 0 for f in common)
+        wordy_now = sum(now[f] > 0 for f in common)
+        total_now = sum(now[f] for f in common)
+        found = []
+        if wordy_now * 100 < wordy_before * MIN_PERCENT:
+            found.append(f"EMPTY {wordy_now} of the {wordy_before} documents with words in the reference hold words")
+        if total_now * 100 < before * MIN_PERCENT:
+            found.append(f"THIN the documents of the reference hold {total_now} words, the reference holds {before}")
+        return [f"{line}; at least {MIN_PERCENT}%" for line in found]
+    wordy = sum(n > 0 for n in now.values())
+    if wordy * 100 < len(now) * MIN_WORDY_PERCENT:
+        return [f"EMPTY only {wordy} of {len(now)} documents that read ok hold words; at least {MIN_WORDY_PERCENT}%"]
     return []
 
 
@@ -362,12 +400,13 @@ def cmd_run(a: argparse.Namespace) -> int:
     # a broken extractor must never become the reference; a shard with no document reads nothing
     if not mine or reads["ok"] * 100 < len(mine) * MIN_PERCENT:
         found.append(f"UNREAD only {reads['ok']} of {len(mine)} documents read ok; at least {MIN_PERCENT}% must")
+    found += thin_output(ref, mine, runs)
     if ref is not None:
-        found += shrunk_shard(ref, slot, len(mine))
+        found += shrunk_shard(ref, slot, mine)
     if ref is None:
         print("NOREFERENCE no reference existed: the lists were written, nothing was compared")
     else:
-        judged, accepted, notes = judge(ref, a, ledger, mine, everyone, runs)
+        judged, accepted, notes = judge(ref, a, ledger, files=mine, everyone=everyone, runs=runs)
         found += judged
         for line in (*notes, *accepted):
             print(line)

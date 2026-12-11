@@ -8,13 +8,15 @@ No word list is stored in the repository. The reference is the artifact `corpus-
 
 The workflow runs nightly and on a manual dispatch from main, in two shards. It has no pull request trigger and no push trigger.
 Each run downloads the artifact of the last successful scheduled run on main and compares its new lists with it.
-Only the nightly run uploads lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days.
-If no successful nightly run exists, the run writes its lists, compares nothing and passes. It prints `no reference existed`.
-If a successful run exists but its artifact is gone, or holds no `manifest.tsv` or `commit.txt`, the run fails.
+Only the nightly run and a manual run with the `rebaseline` input upload lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days.
+A `rebaseline` run compares nothing: it judges its lists against the floors alone and publishes them as the new reference.
+If no successful nightly run exists, or its artifact is expired or gone, the run writes its lists, compares nothing and passes. It prints `no reference existed`. The next nightly run publishes the reference.
+If the artifact is listed but the download fails, or it holds no `manifest.tsv` or `commit.txt`, the run fails.
 If the reference lists a document as `ok` and holds no word list for it, the run fails with `INCOMPLETE`.
 A manual run waits for a running or a waiting nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists. Up to 100 runs wait in the queue; when it is full, GitHub cancels the newest run.
 Every run prints `READ ok=<n> error=<n> timeout=<n>`, the count of its documents by read status. If a shard holds no document, or fewer than 90% of its documents read `ok`, the run fails with `UNREAD`, with or without a reference. A broken extractor then never becomes the reference.
-If a shard holds fewer than 90% of the documents that the reference assigns to it, the run fails with `SHRUNK`. A document of the reference that left the corpus keeps its place in the split, so its leaving moves no other document to another shard. The workflow also stops when the test documents folder holds no file, or fewer than 90% of the number of documents in the reference.
+If the documents that read `ok` hold no words, the run fails with `EMPTY` or `THIN`, so an extractor that returns no text never becomes the reference.
+If a shard holds fewer than 90% of the documents that the reference assigns to it, the run fails with `SHRUNK`. A new document does not count as held. A document of the reference that left the corpus keeps its place in the split, so its leaving moves no other document to another shard. The workflow also stops when the test documents folder holds no file, or fewer than 90% of the number of documents in the reference.
 The step that joins the shards stops when a shard holds fewer rows than its header declares, when two shards list one document, or when the shards hold fewer than 90% of the documents of the corpus. It writes nothing then, so a cut-short run never becomes the reference.
 
 ## The lists
@@ -26,7 +28,7 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 | `commit.txt` | the commit of the run that wrote the lists |
 
 A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding.
-Each document is read twice. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
+A manual run reads each document twice. The nightly run reads it once, so it has no `noise 1` mark. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
 A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
 A document that fails to read gets one more try.
 
@@ -42,7 +44,9 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 | `MISSING <path>` | yes | a listed file is not on disk |
 | `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it, or its word list does not add up to the word total of the manifest |
 | `UNREAD only <n> of <m> documents read ok` | yes | the shard holds no document, or fewer than 90% of its documents read `ok` |
-| `SHRUNK the shard holds <n> documents, the reference holds <m> for it` | yes | the shard holds fewer than 90% of the documents that the reference assigns to it |
+| `SHRUNK the shard holds <n> of the <m> reference documents of its slot` | yes | the shard holds fewer than 90% of the reference documents that the reference assigns to it; a new document does not count |
+| `EMPTY ...` | yes | against a reference: fewer than 90% of the documents that held words still hold words. With no reference: under half of the documents that read `ok` hold a word |
+| `THIN ...` | yes | the documents of the reference hold under 90% of the words that the reference holds |
 | `FIXED <path> baseline=<a> now=ok` | no | the document did not read in the reference (`error` or `timeout`) and reads now |
 | `GAINED <path> <word> x<n>` | no | the document has `n` more copies of the word |
 | `NEW <path>` | no | the document is new: the reference does not list it |
