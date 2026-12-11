@@ -607,6 +607,17 @@ export XBERG_ENCODING_CACHE_MAX_BYTES=524288000  # 500 MB
 export XBERG_ENCODING_CACHE_MAX_BYTES=10485760   # 10 MB
 ```
 
+### XBERG_PDF_FONT_CACHE_ENTRIES
+
+**Type**: `usize` (non-negative integer)
+**Default**: `1024`
+
+Maximum number of parsed fonts the process-wide PDF font cache keeps across documents. The cache is also capped at 128 MB of embedded font programs. `0` disables it. An unparseable value is ignored with a warning. Read once, when the first PDF is opened.
+
+```bash title="PDF Font Cache Entry Limit"
+export XBERG_PDF_FONT_CACHE_ENTRIES=4096
+```
+
 ## LLM Integration
 
 Configure LLM-powered features such as structured extraction, vision-based OCR, and provider-hosted embeddings.

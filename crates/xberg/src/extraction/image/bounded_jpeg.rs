@@ -384,7 +384,7 @@ pub(crate) fn decode_sequential_gray_jpeg(
     let pixels = usize::try_from(u64::from(frame.width) * u64::from(frame.height)).ok()?;
     let mut decoder = Decoder::new(bytes);
     decoder.set_max_decoding_buffer_size(pixels);
-    let data = decoder.decode().ok()?;
+    let data = crate::core::config::concurrency::run_parallel(|| decoder.decode()).ok()?;
     let info = decoder.info()?;
     (info.pixel_format == PixelFormat::L8
         && (u32::from(info.width), u32::from(info.height)) == dimensions
@@ -410,7 +410,7 @@ fn decode(bytes: &[u8], frame: &Frame, scale: ReducedScale) -> Result<DecodedOcr
     let output_bytes = usize::try_from(u64::from(scale.width) * u64::from(scale.height) * frame.sampling.len() as u64)
         .map_err(|_| image_dimension_error(scale.width, scale.height, u64::MAX, u64::MAX))?;
     decoder.set_max_decoding_buffer_size(output_bytes);
-    let pixels = decoder.decode().map_err(failed)?;
+    let pixels = crate::core::config::concurrency::run_parallel(|| decoder.decode()).map_err(failed)?;
     let image = match decoder.info().map(|info| info.pixel_format) {
         Some(jpeg_decoder::PixelFormat::RGB24) => image::RgbImage::from_raw(scale.width, scale.height, pixels),
         Some(jpeg_decoder::PixelFormat::L8) => image::GrayImage::from_raw(scale.width, scale.height, pixels)

@@ -125,6 +125,7 @@ mod imp {
     use super::DecoderConfig;
     use crate::CandleOcrError;
     use crate::error::Result;
+    use crate::vendor::aha::{eager_attention_forward, modules::KvCache};
 
     /// Precomputed RoPE (Rotary Positional Embedding) cosines and sines.
     /// Supports both standard 1-D RoPE and multimodal RoPE (M-RoPE) with separate
@@ -399,7 +400,7 @@ mod imp {
     }
 
     /// Multi-query attention block with KV cache.
-    #[derive(Debug, Clone)]
+    #[derive(Debug)]
     struct Attention {
         q_proj: candle_nn::Linear,
         k_proj: candle_nn::Linear,
@@ -409,7 +410,7 @@ mod imp {
         num_kv_heads: usize,
         head_dim: usize,
         scale: f32,
-        kv_cache: Option<(Tensor, Tensor)>,
+        kv_cache: KvCache,
     }
 
     impl Attention {
@@ -453,12 +454,12 @@ mod imp {
                 num_kv_heads: config.num_key_value_heads,
                 head_dim,
                 scale,
-                kv_cache: None,
+                kv_cache: KvCache::new(2),
             })
         }
 
         fn reset_kv_cache(&mut self) {
-            self.kv_cache = None;
+            self.kv_cache.clear();
         }
 
         /// Forward with explicit position_ids for multimodal RoPE support.
@@ -486,51 +487,18 @@ mod imp {
             let q = self.apply_rope(&q, rope, position_ids)?;
             let k = self.apply_rope(&k, rope, position_ids)?;
 
-            let (k, v) = if let Some((prev_k, prev_v)) = &self.kv_cache {
-                (Tensor::cat(&[prev_k, &k], 1)?, Tensor::cat(&[prev_v, &v], 1)?)
-            } else {
-                (k, v)
-            };
-            self.kv_cache = Some((k.clone(), v.clone()));
+            let q = q.transpose(1, 2)?;
+            let k = k.transpose(1, 2)?;
+            let v = v.transpose(1, 2)?;
+            let (k, v) = self.kv_cache.append(&k, &v)?;
+
+            let k_len = k.dim(2)?;
+            let kv_offset = k_len - seq_len;
+            let mask =
+                causal_mask(seq_len, k_len, kv_offset, q.device(), q.dtype())?.reshape((1, 1, seq_len, k_len))?;
 
             let repeat_ratio = self.num_heads / self.num_kv_heads;
-            let k_expanded = k
-                .unsqueeze(3)?
-                .broadcast_as((batch_size, k.dim(1)?, self.num_kv_heads, repeat_ratio, self.head_dim))?
-                .reshape((batch_size, k.dim(1)?, self.num_heads, self.head_dim))?;
-            let v_expanded = v
-                .unsqueeze(3)?
-                .broadcast_as((batch_size, v.dim(1)?, self.num_kv_heads, repeat_ratio, self.head_dim))?
-                .reshape((batch_size, v.dim(1)?, self.num_heads, self.head_dim))?;
-
-            let q_reshaped = q
-                .permute([0, 2, 1, 3])?
-                .reshape((batch_size * self.num_heads, seq_len, self.head_dim))?;
-            let k_reshaped = k_expanded.permute([0, 2, 1, 3])?.reshape((
-                batch_size * self.num_heads,
-                k_expanded.dim(1)?,
-                self.head_dim,
-            ))?;
-            let v_reshaped = v_expanded.permute([0, 2, 1, 3])?.reshape((
-                batch_size * self.num_heads,
-                v_expanded.dim(1)?,
-                self.head_dim,
-            ))?;
-
-            let scores = q_reshaped.matmul(&k_reshaped.transpose(1, 2)?)?;
-            let scores = (scores * (self.scale as f64))?;
-
-            let k_len = k_reshaped.dim(1)?;
-            let kv_offset = k_len - seq_len;
-            let scores_dtype = scores.dtype();
-            let mask = causal_mask(seq_len, k_len, kv_offset, scores.device(), scores_dtype)?;
-            let scores = scores.broadcast_add(&mask)?;
-
-            let attn_weights = candle_nn::ops::softmax_last_dim(&scores)?;
-            let context = attn_weights.matmul(&v_reshaped)?;
-
-            let context = context.reshape((batch_size, self.num_heads, seq_len, self.head_dim))?;
-            let context = context.permute([0, 2, 1, 3])?;
+            let context = eager_attention_forward(&q, &k, &v, Some(repeat_ratio), Some(&mask), self.scale as f64)?;
             let context = context.reshape((batch_size, seq_len, q_size))?;
 
             Ok(context.apply(&self.out_proj)?)
@@ -630,7 +598,7 @@ mod imp {
     ///   - `post_mlp_layernorm`       — after MLP output (sandwich #4)
     ///
     /// The residual is added around the *post*-norm output of each sub-block.
-    #[derive(Debug, Clone)]
+    #[derive(Debug)]
     struct DecoderLayer {
         self_attn: Attention,
         mlp: Mlp,

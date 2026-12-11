@@ -4369,6 +4369,9 @@ pub(super) fn process_image_files_batch(
     #[cfg(not(target_arch = "wasm32"))]
     use rayon::prelude::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    use crate::core::config::concurrency::ForkSafeCollect as _;
+
     if let Err(e) = config.validate().map_err(OcrError::InvalidConfiguration) {
         return file_paths
             .into_iter()
@@ -4442,7 +4445,7 @@ pub(super) fn process_image_files_batch(
                     },
                 }
             })
-            .collect()
+            .fork_safe_collect()
     }
     #[cfg(target_arch = "wasm32")]
     {
