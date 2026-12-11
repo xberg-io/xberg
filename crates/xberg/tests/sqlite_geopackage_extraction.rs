@@ -521,7 +521,11 @@ async fn should_extract_the_same_tables_from_a_path_as_from_bytes() {
         .await
         .expect("path extraction should succeed");
 
-    let expected_cells = vec![vec!["id", "body"], vec!["1", "first"], vec!["2", "two, quoted \"quoted\""]];
+    let expected_cells = vec![
+        vec!["id", "body"],
+        vec!["1", "first"],
+        vec!["2", "two, quoted \"quoted\""],
+    ];
     assert_eq!(from_bytes.tables[0].cells, expected_cells);
     assert_eq!(from_path.tables[0].cells, expected_cells);
     assert_eq!(from_path.tables[0].markdown, from_bytes.tables[0].markdown);
