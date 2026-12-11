@@ -9,9 +9,11 @@ characters, no case folding. `run` reads the documents and writes their word lis
 (`path status words ocr noise cost_s`) and one `words/<path>.tsv` (`count<TAB>word`, sorted) per readable document.
 With `--reference` (the lists of an earlier run) it also compares the new lists with those. A lost word, a document that
 read `ok` before and does not now, and a missing document fail the run; a gained word, a document that reads now and a
-new document print and pass. Every run prints the count of documents by read status and fails when fewer than 90% read
-`ok`, with or without a reference. Nothing is stored in the repository: the reference is the artifact of the last good
-nightly run.
+new document print and pass. Every run prints the count of documents by read status and fails when it holds no
+document or when fewer than 90% read `ok`, with or without a reference. With a reference it also fails when it holds
+fewer than 90% of the reference's documents for its shard. `merge` fails when the parts do not add up to their own counts or hold
+fewer than 90% of the documents of the corpus. Nothing is stored in the repository: the reference is the artifact of
+the last good nightly run.
 """
 
 from __future__ import annotations
@@ -35,9 +37,12 @@ from typing import Any
 
 WORD = re.compile(r"\w+", re.UNICODE)
 HERE = Path(__file__).resolve().parent
-DEFAULT_LEDGER = "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv"
+# the repository root comes from this file's path, so the default ledger is found from any working directory
+DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_baseline/intended_losses.tsv")
 
-MIN_OK_PERCENT = 90
+# The floor, in percent, for three counts: the documents of a shard that read ok, the documents a shard holds
+# against the reference, and the documents a merge holds against the corpus. ~keep
+MIN_PERCENT = 90
 
 Record = dict[str, Any]
 
@@ -219,10 +224,14 @@ def stable_core(runs: list[dict[str, Record]], f: str) -> tuple[Record, Counter[
     return first, Counter({w: min(r[f]["words"][w] for r in runs) for w in shared}), False
 
 
-def write_lists(out: Path, files: list[str], runs: list[dict[str, Record]], pin: str) -> int:
-    """Write the manifest rows and word files of `files`; the return value is the number of noisy documents."""
+def write_lists(out: Path, files: list[str], runs: list[dict[str, Record]], pin: str, universe_size: int) -> int:
+    """Write the manifest rows and word files of `files`; the return value is the number of noisy documents.
+
+    The header holds the rows of this manifest and the documents of the whole corpus, so `merge` can check the parts.
+    """
     (out / "words").mkdir(parents=True, exist_ok=True)
     rows = [f"# test_documents {pin}", "# words: NFC, \\w+, no case folding; noise 1 = stable core"]
+    rows += [f"# documents {len(files)}", f"# universe {universe_size}"]
     noisy = 0
     for f in files:
         first, core, same = stable_core(runs, f)
@@ -318,6 +327,15 @@ def judge(
     return found, accepted, notes
 
 
+def shrunk_shard(a: argparse.Namespace, ref: dict[str, Record], held: int) -> list[str]:
+    """A shard that holds fewer than 90% of the documents the reference assigns to it was cut short, not corrected."""
+    costs = {f: r["cost"] for f, r in ref.items()}
+    want = len(shard_of(costs, sorted(ref), a.shard)) if a.shard else len(ref)
+    if held * 100 < want * MIN_PERCENT:
+        return [f"SHRUNK the shard holds {held} documents, the reference holds {want} for it; at least {MIN_PERCENT}%"]
+    return []
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     ledger = read_ledger(a.ledger)  # a malformed line ends the run before any document is read
     if a.reference and a.reference.resolve() == a.out.resolve():
@@ -332,12 +350,15 @@ def cmd_run(a: argparse.Namespace) -> int:
     gone = missing_files(a.root, mine)
     mine = [f for f in mine if f not in gone]
     runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
-    noisy = write_lists(a.out, mine, runs, gitlink(a.root))
+    noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone))
     found = [f"MISSING {f}" for f in gone]
     reads = Counter(stable_core(runs, f)[0]["status"] for f in mine)
     print(f"READ ok={reads['ok']} error={reads['error']} timeout={reads['timeout']}")
-    if reads["ok"] * 100 < len(mine) * MIN_OK_PERCENT:  # a broken extractor must never become the reference
-        found.append(f"UNREAD only {reads['ok']} of {len(mine)} documents read ok; at least {MIN_OK_PERCENT}% must")
+    # a broken extractor must never become the reference; a shard with no document reads nothing
+    if not mine or reads["ok"] * 100 < len(mine) * MIN_PERCENT:
+        found.append(f"UNREAD only {reads['ok']} of {len(mine)} documents read ok; at least {MIN_PERCENT}% must")
+    if ref is not None:
+        found += shrunk_shard(a, ref, len(mine))
     if ref is None:
         print("NOREFERENCE no reference existed: the lists were written, nothing was compared")
     else:
@@ -352,15 +373,36 @@ def cmd_run(a: argparse.Namespace) -> int:
 
 
 def cmd_merge(a: argparse.Namespace) -> int:
-    """Join the lists of the shards into one folder: one manifest, the union of the word files, the commit."""
+    """Join the lists of the shards into one folder: one manifest, the union of the word files, the commit.
+
+    Nothing is written unless every part holds the rows its header declares, no document is in two parts, and the
+    parts hold at least 90% of the documents of the corpus, so a cut-short shard never becomes the reference.
+    """
     rows: list[str] = []
     pin = "unknown"
+    sizes: set[int] = set()
     for part in a.parts:
+        header: dict[str, int] = {}
+        part_rows = []
         for line in (part / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
             if manifest_cells(line) is not None:
-                rows.append(line)
+                part_rows.append(line)
             elif line.startswith("# test_documents"):
                 pin = line.split(" ", 2)[2]
+            elif m := re.fullmatch(r"# (documents|universe) (\d+)", line):
+                header[m[1]] = int(m[2])
+        if header.get("documents") != len(part_rows) or "universe" not in header:
+            sys.exit(f"{part}: the manifest holds {len(part_rows)} rows but its header declares {header}")
+        rows += part_rows
+        sizes.add(header["universe"])
+    if len(sizes) != 1:
+        sys.exit(f"the parts disagree on the number of documents of the corpus: {sorted(sizes)}")
+    if len({r.split("\t", 1)[0] for r in rows}) != len(rows):
+        sys.exit("a document is listed by more than one part")
+    total = sizes.pop()
+    if not rows or len(rows) * 100 < total * MIN_PERCENT:
+        sys.exit(f"the parts hold {len(rows)} of the {total} documents of the corpus; at least {MIN_PERCENT}% must")
+    for part in a.parts:
         if (part / "words").is_dir():
             shutil.copytree(part / "words", a.out / "words", dirs_exist_ok=True)
     a.out.mkdir(parents=True, exist_ok=True)

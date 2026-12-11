@@ -12,13 +12,16 @@ Only the nightly run uploads lists. The artifact holds the commit in `commit.txt
 If no successful nightly run exists, the run writes its lists, compares nothing and passes. It prints `no reference existed`.
 If a successful run exists but its artifact is gone, or holds no `manifest.tsv` or `commit.txt`, the run fails.
 If the reference lists a document as `ok` and holds no word list for it, the run fails with `INCOMPLETE`.
-Every run prints `READ ok=<n> error=<n> timeout=<n>`, the count of its documents by read status. If fewer than 90% of its documents read `ok`, the run fails with `UNREAD`, with or without a reference. A broken extractor then never becomes the reference.
+A manual run waits for a running nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists.
+Every run prints `READ ok=<n> error=<n> timeout=<n>`, the count of its documents by read status. If a shard holds no document, or fewer than 90% of its documents read `ok`, the run fails with `UNREAD`, with or without a reference. A broken extractor then never becomes the reference.
+If a shard holds fewer than 90% of the documents that the reference assigns to it, the run fails with `SHRUNK`. The workflow also stops when the test documents folder holds no file, or fewer than 90% of the number of documents in the reference.
+The step that joins the shards stops when a shard holds fewer rows than its header declares, when two shards list one document, or when the shards hold fewer than 90% of the documents of the corpus. It writes nothing then, so a cut-short run never becomes the reference.
 
 ## The lists
 
 | file | content |
 |---|---|
-| `manifest.tsv` | `path status words ocr noise cost_s` for each document, the commit and the `test_documents` commit |
+| `manifest.tsv` | `path status words ocr noise cost_s` for each document, the commit and the `test_documents` commit; the lists of one shard also hold its row count (`# documents`) and the document count of the corpus (`# universe`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
 | `commit.txt` | the commit of the run that wrote the lists |
 
@@ -38,7 +41,8 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
 | `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it, or its word list does not add up to the word total of the manifest |
-| `UNREAD only <n> of <m> documents read ok` | yes | fewer than 90% of the documents of the run read `ok` |
+| `UNREAD only <n> of <m> documents read ok` | yes | the shard holds no document, or fewer than 90% of its documents read `ok` |
+| `SHRUNK the shard holds <n> documents, the reference holds <m> for it` | yes | the shard holds fewer than 90% of the documents that the reference assigns to it |
 | `FIXED <path> baseline=<a> now=ok` | no | the document did not read in the reference (`error` or `timeout`) and reads now |
 | `GAINED <path> <word> x<n>` | no | the document has `n` more copies of the word |
 | `NEW <path>` | no | the document is new: the reference does not list it |
