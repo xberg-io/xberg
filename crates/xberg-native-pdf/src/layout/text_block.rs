@@ -300,6 +300,15 @@ impl TextSpan {
         self.ink_extent = InkExtent::measured(range, &self.bbox);
     }
 
+    /// Whether the span keeps a part inside `(left, right, bottom, top)`, the test that decides
+    /// whether a span is on the page (`PdfDocument::offpage_span_bounds`). The box is the span's own,
+    /// measured from its origin along its own baseline. ~keep
+    pub(crate) fn overlaps(&self, (left, right, bottom, top): (f32, f32, f32, f32)) -> bool {
+        let (x1, x2) = (self.bbox.x, self.bbox.x + self.bbox.width);
+        let (y1, y2) = (self.bbox.y, self.bbox.y + self.bbox.height);
+        x2 > left && x1 < right && y2 > bottom && y1 < top
+    }
+
     /// Whether the span is still the one ligature glyph the decoder marked: `ligature_glyph` is set
     /// and the text is still exactly a ligature's letters. Text added after the mark ends it.
     #[inline]

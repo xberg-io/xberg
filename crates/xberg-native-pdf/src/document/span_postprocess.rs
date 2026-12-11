@@ -308,24 +308,28 @@ impl PdfDocument {
     /// `get_page_media_box` returns `(llx, lly, urx, ury)` - absolute corner
     /// coordinates per ISO 32000-1 s7.7.3.3, NOT `(x, y, width, height)`.
     pub(super) fn drop_offpage_spans(&self, page_index: usize, spans: &mut Vec<crate::layout::TextSpan>) {
-        if let Ok((llx, lly, urx, ury)) = self.get_page_visible_box(page_index) {
-            const EDGE_TOLERANCE_PT: f32 = 2.0;
-            // Normalise corners: some producers write the MediaBox with swapped
-            // corners (e.g. `[0 792 612 0]`, ury < lly). Taking min/max makes the
-            // bounds correct either way - without this a swapped box inverts the
-            // test below and drops the whole page's legitimate text. ~keep
-            let left = llx.min(urx) - EDGE_TOLERANCE_PT;
-            let right = llx.max(urx) + EDGE_TOLERANCE_PT;
-            let bottom = lly.min(ury) - EDGE_TOLERANCE_PT;
-            let top = lly.max(ury) + EDGE_TOLERANCE_PT;
-            spans.retain(|span| {
-                let sx1 = span.bbox.x;
-                let sx2 = span.bbox.x + span.bbox.width;
-                let sy1 = span.bbox.y;
-                let sy2 = span.bbox.y + span.bbox.height;
-                sx2 > left && sx1 < right && sy2 > bottom && sy1 < top
-            });
+        if let Some(bounds) = self.offpage_span_bounds(page_index) {
+            spans.retain(|span| span.overlaps(bounds));
         }
+    }
+
+    /// The bounds [`Self::drop_offpage_spans`] keeps a span within, `(left, right, bottom, top)`
+    /// with its edge tolerance applied, or `None` when the page has no visible box and every span
+    /// is kept. The text extractor reads the same bounds to judge each piece of a turned line
+    /// before the pieces fold, so one test decides a span wherever it is asked. ~keep
+    pub(crate) fn offpage_span_bounds(&self, page_index: usize) -> Option<(f32, f32, f32, f32)> {
+        const EDGE_TOLERANCE_PT: f32 = 2.0;
+        let (llx, lly, urx, ury) = self.get_page_visible_box(page_index).ok()?;
+        // Normalise corners: some producers write the MediaBox with swapped
+        // corners (e.g. `[0 792 612 0]`, ury < lly). Taking min/max makes the
+        // bounds correct either way - without this a swapped box inverts the
+        // test and drops the whole page's legitimate text. ~keep
+        Some((
+            llx.min(urx) - EDGE_TOLERANCE_PT,
+            llx.max(urx) + EDGE_TOLERANCE_PT,
+            lly.min(ury) - EDGE_TOLERANCE_PT,
+            lly.max(ury) + EDGE_TOLERANCE_PT,
+        ))
     }
 
     pub(super) fn postprocess_spans(

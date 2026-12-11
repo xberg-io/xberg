@@ -111,7 +111,15 @@ impl<'doc> TextExtractor<'doc> {
             // own scope on top. ~keep
             mcid_scope_stack: vec![crate::structure::McidScope::Page(0)],
             page_area: None,
+            offpage_bounds: None,
         }
+    }
+
+    /// Set the bounds a span must overlap to be on the page being read (see
+    /// `PdfDocument::offpage_span_bounds`). The fold of a turned run judges each piece against them
+    /// before the pieces join, so a piece off the page never joins the pieces on it. ~keep
+    pub(crate) fn set_offpage_bounds(&mut self, bounds: Option<(f32, f32, f32, f32)>) {
+        self.offpage_bounds = bounds;
     }
 
     /// Stamp this extractor with the page index it is processing.

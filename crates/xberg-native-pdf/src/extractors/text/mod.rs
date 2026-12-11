@@ -2714,6 +2714,10 @@ pub struct TextExtractor<'doc> {
     /// Page index and media-box area of the last page a Form XObject `Do` asked about. The page
     /// lookup behind it copies the page dictionary, and a page paints many forms. ~keep
     page_area: Option<(usize, Option<f32>)>,
+    /// The `(left, right, bottom, top)` a span must overlap to be on the page being read, as
+    /// `PdfDocument::offpage_span_bounds` gives it; `None` keeps every span. The fold of a turned
+    /// run reads it to judge each piece before the pieces join. ~keep
+    offpage_bounds: Option<(f32, f32, f32, f32)>,
 }
 
 /// Tracing target for every event raised under `extractors::text`, pinned to the
