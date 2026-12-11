@@ -56,7 +56,7 @@ async fn whole_document_retry_forwards_the_smaller_outer_cap_like_detached_retry
         outer
     );
     records.lock().unwrap().clear();
-    recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND)
+    recover_pipeline_document_from_image_xobjects(Some(&bytes::Bytes::copy_from_slice(&f.bytes)), &cfg, &ocr, BACKEND)
         .await
         .unwrap()
         .unwrap();
@@ -75,10 +75,15 @@ async fn whole_document_retry_preserves_the_smaller_explicit_ocr_cap() {
     let (_guard, records) = observer(Reply::Text);
     let inner = f.streams[0].len() + 1024;
     let (cfg, ocr) = config(inner * 2, inner);
-    let out = recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND)
-        .await
-        .unwrap()
-        .unwrap();
+    let out = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+        &cfg,
+        &ocr,
+        BACKEND,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(out.text, TEXT);
     let calls = records.lock().unwrap();
     assert_eq!(calls.len(), 1);
@@ -101,9 +106,14 @@ async fn over_cap_original_dct_never_reaches_either_retry_backend() {
         .unwrap();
     assert!(detached.is_none());
     assert!(records.lock().unwrap().is_empty());
-    let whole = recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND)
-        .await
-        .unwrap();
+    let whole = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+        &cfg,
+        &ocr,
+        BACKEND,
+    )
+    .await
+    .unwrap();
     assert!(
         whole.is_none(),
         "whole-document retry must apply the same stored-stream admission"
@@ -147,9 +157,14 @@ async fn empty_or_failed_retry_does_not_publish_successful_content() {
     let (cfg, ocr) = config(16_384, 16_384);
     for reply in [Reply::Empty, Reply::Fail] {
         let (_guard, records) = observer(reply);
-        let whole = recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND)
-            .await
-            .unwrap();
+        let whole = recover_pipeline_document_from_image_xobjects(
+            Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+            &cfg,
+            &ocr,
+            BACKEND,
+        )
+        .await
+        .unwrap();
         let detached = recover_pipeline_page_from_image_xobjects(&f.doc, 0, &cfg, &ocr, BACKEND)
             .await
             .unwrap();
@@ -173,7 +188,13 @@ async fn pre_cancelled_whole_document_retry_does_not_call_a_backend() {
     ));
     assert!(records.lock().unwrap().is_empty());
     assert!(matches!(
-        recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND).await,
+        recover_pipeline_document_from_image_xobjects(
+            Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+            &cfg,
+            &ocr,
+            BACKEND
+        )
+        .await,
         Err(crate::XbergError::Cancelled)
     ));
     assert!(records.lock().unwrap().is_empty());
@@ -185,10 +206,15 @@ async fn legacy_small_raw_image_recovery_is_not_lost_by_dct_budget_parity() {
     let f = fixture(1, true);
     let (_guard, records) = observer(Reply::Text);
     let (cfg, ocr) = config(16_384, 16_384);
-    let out = recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND)
-        .await
-        .unwrap()
-        .unwrap();
+    let out = recover_pipeline_document_from_image_xobjects(
+        Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+        &cfg,
+        &ocr,
+        BACKEND,
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_eq!(out.text, TEXT);
     let calls = records.lock().unwrap();
     assert_eq!(calls.len(), 1);
@@ -208,10 +234,15 @@ async fn raw_outer_filtered_dct_transport_does_not_claim_a_complete_projection()
     let (_guard, records) = observer(Reply::Text);
     let (cfg, ocr) = config(16_384, 16_384);
     assert!(
-        recover_pipeline_document_from_image_xobjects(Some(&f.bytes), &cfg, &ocr, BACKEND)
-            .await
-            .unwrap()
-            .is_none()
+        recover_pipeline_document_from_image_xobjects(
+            Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+            &cfg,
+            &ocr,
+            BACKEND
+        )
+        .await
+        .unwrap()
+        .is_none()
     );
     assert!(records.lock().unwrap().is_empty());
     let out = super::raw_collection_test_support::whole(&f.doc, &cfg, &ocr, BACKEND)
@@ -252,7 +283,13 @@ async fn forwarded_table_cell_limits(
         if detached {
             recover_pipeline_page_from_image_xobjects(&f.doc, 0, cfg, ocr, BACKEND).await
         } else {
-            recover_pipeline_document_from_image_xobjects(Some(&f.bytes), cfg, ocr, BACKEND).await
+            recover_pipeline_document_from_image_xobjects(
+                Some(&bytes::Bytes::copy_from_slice(&f.bytes)),
+                cfg,
+                ocr,
+                BACKEND,
+            )
+            .await
         }
         .unwrap()
         .expect("both retry routes return routing payload");

@@ -319,7 +319,8 @@ mod tests {
 
     fn exercise(case: Case) {
         let pdf = page_pdf();
-        let (source, count, rotations) = open_pdf_for_full_ocr(&pdf).expect("actual rotated PDF source");
+        let (source, count, rotations) =
+            open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("actual rotated PDF source");
         assert_eq!(count, 1);
         assert_eq!(rotations, [90]);
         assert_eq!(page_dimensions_pt(&source, 0), (200.0, 100.0));

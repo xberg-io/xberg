@@ -414,7 +414,7 @@ fn shared_rendered_pages_preserve_order_content_and_backing_buffers() {
 #[test]
 fn test_render_selected_pages_for_ocr_wide_pdf_does_not_fail() {
     let wide_pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(20000.0, 300.0);
-    let result = render_selected_pages_for_ocr(&wide_pdf, &[0]);
+    let result = render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&wide_pdf), &[0]);
     assert!(
         result.is_ok(),
         "render_selected_pages_for_ocr on wide page (the #1078 bug path) should succeed via safeguard, got: {:?}",
@@ -510,7 +510,15 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         ..Default::default()
     };
 
-    let result = extract_mixed_ocr_native(&native_text, &boundaries, &[1, 2, 3], &pdf, &config, None).await;
+    let result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[1, 2, 3],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await;
 
     let result = result.expect("one failed page must not discard the two successful OCR pages");
     assert_eq!(result.1.len(), 2);
@@ -558,9 +566,16 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         }),
         ..Default::default()
     };
-    let pipeline_result = extract_mixed_ocr_native(&native_text, &boundaries, &[1, 2, 3], &pdf, &pipeline_config, None)
-        .await
-        .expect("the pipeline loop must isolate the same middle-page failure");
+    let pipeline_result = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &[1, 2, 3],
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &pipeline_config,
+        None,
+    )
+    .await
+    .expect("the pipeline loop must isolate the same middle-page failure");
     assert_eq!(pipeline_result.1.len(), 2);
     assert_eq!(pipeline_result.1.get(&2), None);
     assert_eq!(
@@ -592,7 +607,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         blank_native,
         &blank_boundaries,
         &[1, 2],
-        &build_minimal_pdf_with_media_boxes(&[(612, 792), (504, 504)]),
+        &bytes::Bytes::copy_from_slice(&build_minimal_pdf_with_media_boxes(&[(612, 792), (504, 504)])),
         &config,
         None,
     )
@@ -629,7 +644,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         square_native,
         &square_boundaries,
         &[1, 2],
-        &square_pdf,
+        &bytes::Bytes::copy_from_slice(&square_pdf),
         &ExtractionConfig {
             force_ocr_pages: Some(vec![1, 2]),
             ocr: config.ocr.clone(),
@@ -649,7 +664,7 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
         square_native,
         &square_boundaries,
         &[1, 2],
-        &square_pdf,
+        &bytes::Bytes::copy_from_slice(&square_pdf),
         &ExtractionConfig {
             ocr: config.ocr.clone(),
             ..Default::default()
@@ -681,7 +696,7 @@ fn parallel_render_dispatches_across_more_than_one_thread() {
         .expect("building a dedicated 4-thread pool must succeed");
     // Warm every worker before the measured dispatch; see the doc comment above. ~keep
     pool.broadcast(|_| ());
-    let result = pool.install(|| render_selected_pages_for_ocr(&pdf, &page_indices));
+    let result = pool.install(|| render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&pdf), &page_indices));
     assert!(result.is_ok(), "rendering the fixture must succeed: {:?}", result.err());
     assert_eq!(result.unwrap().len(), page_count, "every requested page must come back");
 
@@ -725,7 +740,8 @@ fn parallel_render_guard_ignores_a_foreign_pools_thread() {
         .build()
         .expect("building the foreign single-thread pool must succeed");
     foreign_pool.broadcast(|_| ());
-    let result = foreign_pool.install(|| render_selected_pages_for_ocr(&pdf, &page_indices));
+    let result =
+        foreign_pool.install(|| render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&pdf), &page_indices));
     assert!(
         result.is_ok(),
         "rendering on the foreign pool must succeed: {:?}",
@@ -770,7 +786,7 @@ fn parallel_render_guard_fails_on_a_single_threaded_pool() {
         .build()
         .expect("building a dedicated single-thread pool must succeed");
     pool.broadcast(|_| ());
-    let result = pool.install(|| render_selected_pages_for_ocr(&pdf, &page_indices));
+    let result = pool.install(|| render_selected_pages_for_ocr(&bytes::Bytes::copy_from_slice(&pdf), &page_indices));
     assert!(result.is_ok(), "rendering the fixture must succeed: {:?}", result.err());
 
     let recorded = RENDER_CALL_THREAD_NAMES.get().unwrap().lock().unwrap().clone();
@@ -806,8 +822,8 @@ fn parallel_full_ocr_batch_render_dispatches_across_more_than_one_thread() {
 
     let page_count = 20;
     let pdf = build_minimal_multi_page_pdf(page_count);
-    let (doc, discovered_page_count, page_rotations) =
-        open_pdf_for_full_ocr(&pdf).expect("opening the fixture for full-document OCR must succeed");
+    let (doc, discovered_page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf))
+        .expect("opening the fixture for full-document OCR must succeed");
     assert_eq!(discovered_page_count, page_count, "the fixture must report every page");
 
     let pool = rayon::ThreadPoolBuilder::new()
@@ -1001,14 +1017,21 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
         ..Default::default()
     };
 
-    let rasters = extract_mixed_ocr_native("native", &[], &ocr_pages, &pdf, &config, None)
-        .await
-        .expect(
-            "a two-page raster batch must not be rejected wholesale against max_content_size; \
+    let rasters = extract_mixed_ocr_native(
+        "native",
+        &[],
+        &ocr_pages,
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect(
+        "a two-page raster batch must not be rejected wholesale against max_content_size; \
                  a Validation error here means the batch is summed against that limit again",
-        )
-        .4
-        .expect("include_page_rasters must return the captured rasters");
+    )
+    .4
+    .expect("include_page_rasters must return the captured rasters");
 
     assert_eq!(
         rasters.len(),
@@ -1159,9 +1182,16 @@ async fn mixed_ocr_keeps_as_many_pages_in_flight_as_the_thread_budget() {
         max_concurrent_ocr: None,
     });
 
-    extract_mixed_ocr_native("native", &[], &ocr_pages, &pdf, &config, None)
-        .await
-        .expect("the per-page OCR route must complete");
+    extract_mixed_ocr_native(
+        "native",
+        &[],
+        &ocr_pages,
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect("the per-page OCR route must complete");
 
     let observed = peak.load(Ordering::SeqCst);
     assert_eq!(
@@ -1497,16 +1527,30 @@ async fn mixed_ocr_holds_no_more_rasters_than_recognition_reads() {
 
     let bounded = {
         let _sessions = PinnedRecognitionSessions::set(SESSIONS);
-        extract_mixed_ocr_native(&native_text, &boundaries, &ocr_pages, &pdf, &config, None)
-            .await
-            .expect("the bounded per-page OCR route must complete")
+        extract_mixed_ocr_native(
+            &native_text,
+            &boundaries,
+            &ocr_pages,
+            &bytes::Bytes::copy_from_slice(&pdf),
+            &config,
+            None,
+        )
+        .await
+        .expect("the bounded per-page OCR route must complete")
     };
     let bounded_peak = peak.swap(0, Ordering::SeqCst);
     let bounded_calls = calls.swap(0, Ordering::SeqCst);
 
-    let unbounded = extract_mixed_ocr_native(&native_text, &boundaries, &ocr_pages, &pdf, &config, None)
-        .await
-        .expect("the unbounded per-page OCR route must complete");
+    let unbounded = extract_mixed_ocr_native(
+        &native_text,
+        &boundaries,
+        &ocr_pages,
+        &bytes::Bytes::copy_from_slice(&pdf),
+        &config,
+        None,
+    )
+    .await
+    .expect("the unbounded per-page OCR route must complete");
     let unbounded_peak = peak.load(Ordering::SeqCst);
     let unbounded_calls = calls.load(Ordering::SeqCst);
 

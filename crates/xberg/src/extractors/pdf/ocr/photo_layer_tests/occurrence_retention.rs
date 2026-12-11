@@ -40,9 +40,16 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_replaced_page(
     }];
     let mut results = Vec::new();
     for (route, config) in [("single backend", &single_backend), ("pipeline", &pipeline)] {
-        let output = extract_mixed_ocr_native(&layer, &boundary, &[1], &pdf, config, None)
-            .await
-            .unwrap();
+        let output = extract_mixed_ocr_native(
+            &layer,
+            &boundary,
+            &[1],
+            &bytes::Bytes::copy_from_slice(&pdf),
+            config,
+            None,
+        )
+        .await
+        .unwrap();
         results.push((route, output.1, output.2));
     }
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
@@ -110,7 +117,7 @@ async fn should_keep_ocr_alternatives_in_the_structured_page_of_a_whole_document
         ..Default::default()
     };
     let output = extract_with_ocr_with_page_hints(
-        Some(&pdf),
+        Some(&bytes::Bytes::copy_from_slice(&pdf)),
         None,
         #[cfg(feature = "layout-detection")]
         None,

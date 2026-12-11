@@ -57,9 +57,20 @@ impl PostProcessor for LanguageDetector {
             None => return Ok(()),
         };
 
-        match super::detect_language_details(&result.content, lang_config)
-            .map_err(|e| XbergError::Other(format!("Language detection failed: {}", e)))?
-        {
+        let detect = |content: &str, config: &crate::core::config::LanguageDetectionConfig| {
+            super::detect_language_details(content, config)
+                .map_err(|e| XbergError::Other(format!("Language detection failed: {}", e)))
+        };
+        let details = crate::core::runtime::offload_cpu(
+            result.content.len(),
+            || {
+                let (content, config) = (result.content.clone(), lang_config.clone());
+                move || detect(&content, &config)
+            },
+            || detect(&result.content, lang_config),
+        )
+        .await?;
+        match details {
             Some(details) => {
                 result.detected_languages = Some(details.iter().map(|detail| detail.language.clone()).collect());
                 result.detected_language_confidences = Some(details);
@@ -198,5 +209,37 @@ mod tests {
         let long_duration = processor.estimated_duration_ms(&long_result);
 
         assert!(long_duration > short_duration);
+    }
+
+    #[test]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn large_content_gives_the_same_result_on_the_blocking_pool() {
+        let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
+        let content = sentence.repeat(crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES / sentence.len() + 1);
+        assert!(content.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let config = ExtractionConfig {
+            language_detection: Some(crate::core::config::LanguageDetectionConfig {
+                enabled: true,
+                min_confidence: 0.5,
+                detect_multiple: true,
+            }),
+            ..Default::default()
+        };
+        let expected = super::super::detect_language_details(&content, config.language_detection.as_ref().unwrap())
+            .unwrap()
+            .expect("English text is detected");
+        let mut result = ExtractedDocument {
+            content,
+            mime_type: std::borrow::Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        crate::core::runtime::block_on_shared_runtime(LanguageDetector.process(&mut result, &config), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.detected_language_confidences.as_deref().map(<[_]>::len),
+            Some(expected.len())
+        );
+        assert_eq!(result.detected_languages.as_ref().unwrap()[0], expected[0].language);
     }
 }

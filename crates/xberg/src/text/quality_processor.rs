@@ -16,7 +16,6 @@ use crate::heuristics::confidence::ConfidenceSignals;
 use crate::plugins::{Plugin, PostProcessor, ProcessingStage};
 use crate::{ExtractedDocument, ExtractionConfig, Result};
 use async_trait::async_trait;
-#[cfg(test)]
 use std::borrow::Cow;
 
 /// Post-processor that calculates a quality score.
@@ -79,11 +78,20 @@ impl Plugin for QualityProcessor {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl PostProcessor for QualityProcessor {
     async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
-        let mut quality_score = if should_use_metadata(&result.metadata) {
-            crate::text::quality::calculate_quality_score(&result.content, Some(&result.metadata.additional))
-        } else {
-            crate::text::quality::calculate_quality_score(&result.content, None)
+        let score = |content: &str, metadata: Option<&ahash::AHashMap<Cow<'static, str>, serde_json::Value>>| {
+            Ok(crate::text::quality::calculate_quality_score(content, metadata))
         };
+        let use_metadata = should_use_metadata(&result.metadata);
+        let mut quality_score = crate::core::runtime::offload_cpu(
+            result.content.len(),
+            || {
+                let content = result.content.clone();
+                let metadata = use_metadata.then(|| result.metadata.additional.clone());
+                move || score(&content, metadata.as_ref())
+            },
+            || score(&result.content, use_metadata.then_some(&result.metadata.additional)),
+        )
+        .await?;
 
         if let Some(ocr_confidence) = ocr_confidence_for_cap(result) {
             quality_score = quality_score.min(ocr_confidence);
@@ -569,5 +577,27 @@ mod tests {
         let long_duration = processor.estimated_duration_ms(&long_result);
 
         assert!(long_duration > short_duration);
+    }
+
+    #[test]
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    fn large_content_gives_the_same_result_on_the_blocking_pool() {
+        let sentence = "The quick brown fox jumps over the lazy dog while the cat sleeps quietly. ";
+        let content = sentence.repeat(crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES / sentence.len() + 1);
+        assert!(content.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let config = ExtractionConfig {
+            enable_quality_processing: true,
+            ..Default::default()
+        };
+        let expected = crate::text::quality::calculate_quality_score(&content, None);
+        let mut result = ExtractedDocument {
+            content,
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        crate::core::runtime::block_on_shared_runtime(QualityProcessor.process(&mut result, &config), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.quality_score, Some(expected));
     }
 }

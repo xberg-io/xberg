@@ -351,15 +351,18 @@ fn collect_region_text(node: roxmltree::Node) -> String {
 /// aggregate cap fails the whole extraction with a `SecurityError` rather than
 /// silently dropping the remaining images, matching how [`pre_extract_formulas`]
 /// aborts on budget exhaustion instead of truncating.
-pub(crate) fn pre_extract_images(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
-) -> crate::error::Result<AHashMap<String, (Vec<u8>, String)>> {
+pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> crate::error::Result<AHashMap<String, (Bytes, String)>> {
     use std::io::Read;
 
     let mut images = AHashMap::new();
     let mut total_bytes: u64 = 0;
-    let names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok()?.name().ok().map(Cow::into_owned))
+    let names: Vec<String> = archive
+        .file_names()
+        .filter_map(|name| name.ok())
+        .filter(|name| name.starts_with("Pictures/"))
+        .map(Cow::into_owned)
         .collect();
 
     for name in names {
@@ -388,7 +391,7 @@ pub(crate) fn pre_extract_images(
                     }
                     .into());
                 }
-                images.insert(name, (buf, format.to_string()));
+                images.insert(name, (Bytes::from(buf), format.to_string()));
             }
         }
     }
@@ -404,15 +407,18 @@ pub(crate) fn pre_extract_images(
 /// Returns `Err` if the `SecurityBudget` is exhausted while converting a
 /// formula (matching the OMML converter's untrusted-input handling); this
 /// aborts the whole extraction rather than silently truncating a formula.
-pub(crate) fn pre_extract_formulas(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+pub(crate) fn pre_extract_formulas<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<AHashMap<String, String>> {
     use std::io::Read;
 
     let mut formulas = AHashMap::new();
-    let names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok()?.name().ok().map(Cow::into_owned))
+    let names: Vec<String> = archive
+        .file_names()
+        .filter_map(|name| name.ok())
+        .filter(|name| name.ends_with("/content.xml") && name != "content.xml")
+        .map(Cow::into_owned)
         .collect();
 
     for name in &names {
@@ -606,7 +612,7 @@ fn is_equation_number(text: &str) -> bool {
 /// in sync instead of drifting.
 fn handle_odt_frame(
     frame: roxmltree::Node,
-    image_data: &AHashMap<String, (Vec<u8>, String)>,
+    image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
     builder: &mut InternalDocumentBuilder,
 ) {
@@ -659,7 +665,7 @@ fn handle_odt_frame(
                 });
 
             let image = ExtractedImage {
-                data: Bytes::from(data),
+                data,
                 format: Cow::Owned(format),
                 image_index: 0,
                 page_number: None,
@@ -719,8 +725,8 @@ fn handle_odt_frame(
 ///
 /// `budget` enforces hostile-input limits (iteration count, cumulative content
 /// size). Any limit violation is converted into `XbergError::Security` via `?`.
-fn build_internal_document(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+fn build_internal_document<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<InternalDocument> {
     ensure_content_is_not_encrypted(archive)?;
@@ -808,7 +814,9 @@ fn build_internal_document(
     Ok(internal_doc)
 }
 
-fn ensure_content_is_not_encrypted(archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>) -> crate::error::Result<()> {
+fn ensure_content_is_not_encrypted<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+) -> crate::error::Result<()> {
     use std::io::Read;
 
     let Ok(file) = archive.by_name("META-INF/manifest.xml") else {
@@ -866,7 +874,7 @@ pub(crate) fn build_internal_elements(
     builder: &mut InternalDocumentBuilder,
     style_map: &AHashMap<String, OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
-    image_data: &AHashMap<String, (Vec<u8>, String)>,
+    image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
     budget: &mut SecurityBudget,
     change_map: &AHashMap<String, OdtChangeRegion>,
@@ -1202,7 +1210,7 @@ fn build_nested_internal_elements(
     builder: &mut InternalDocumentBuilder,
     style_map: &AHashMap<String, OdtStyleProps>,
     list_style_map: &AHashMap<String, bool>,
-    image_data: &AHashMap<String, (Vec<u8>, String)>,
+    image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
     budget: &mut SecurityBudget,
     change_map: &AHashMap<String, OdtChangeRegion>,
@@ -1247,7 +1255,7 @@ fn build_internal_list(
     list_node: roxmltree::Node,
     builder: &mut InternalDocumentBuilder,
     list_style_map: &AHashMap<String, bool>,
-    image_data: &AHashMap<String, (Vec<u8>, String)>,
+    image_data: &AHashMap<String, (Bytes, String)>,
     formula_data: &AHashMap<String, String>,
     budget: &mut SecurityBudget,
 ) -> crate::error::Result<()> {
@@ -1295,8 +1303,8 @@ fn build_internal_list(
 }
 
 /// Extract headers and footers from styles.xml for InternalDocumentBuilder.
-fn extract_odt_internal_headers_footers(
-    archive: &mut zip::ZipArchive<Cursor<Vec<u8>>>,
+fn extract_odt_internal_headers_footers<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
     builder: &mut InternalDocumentBuilder,
 ) {
     use crate::types::document_structure::ContentLayer;
@@ -1830,10 +1838,10 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     tracing::debug!(format = "odt", size_bytes = content.len(), "extraction starting");
     let limits = config.security_limits.clone().unwrap_or_default();
 
-    let cursor = Cursor::new(content.to_vec());
+    let cursor = Cursor::new(content);
     let mut archive = zip::ZipArchive::new(cursor)
         .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))?;
-    ZipBombValidator::new(limits.clone()).validate(&mut archive)?;
+    ZipBombValidator::new(limits).validate(&mut archive)?;
 
     let mut budget = SecurityBudget::from_config(config);
     let mut doc = build_internal_document(&mut archive, &mut budget)?;
@@ -1841,16 +1849,7 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
 
     let mut metadata_map = AHashMap::new();
 
-    let meta_cursor = archive.into_inner();
-    let mut meta_archive = zip::ZipArchive::new(meta_cursor)
-        .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive for metadata: {}", e)))?;
-    // The metadata archive is a second, independent `ZipArchive::new` over the
-    // same bytes (not a reused handle), so it needs its own validation call --
-    // otherwise `meta.xml` below would be read from an archive nothing ever
-    // checked, exactly the gap DOCX has at `extractors/docx.rs:913`. ~keep
-    ZipBombValidator::new(limits).validate(&mut meta_archive)?;
-
-    if let Ok(odt_props) = office_metadata::extract_odt_properties(&mut meta_archive) {
+    if let Ok(odt_props) = office_metadata::extract_odt_properties(&mut archive) {
         if let Some(title) = odt_props.title {
             metadata_map.insert(Cow::Borrowed("title"), serde_json::Value::String(title));
         }
@@ -2814,6 +2813,76 @@ mod tests {
             "a resolvable image reference must not warn, got {:?}",
             odt_warnings(&doc)
         );
+    }
+
+    /// A picture referenced twice is kept once: both elements share the pre-extracted
+    /// buffer instead of each copying it, and the bytes are unchanged.
+    #[tokio::test]
+    async fn should_share_one_buffer_between_frames_that_reference_the_same_picture() {
+        use std::io::Write;
+
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body>
+    <office:text>
+      <draw:frame><draw:image xlink:href="Pictures/shared.png"/></draw:frame>
+      <draw:frame><draw:image xlink:href="Pictures/shared.png"/></draw:frame>
+    </office:text>
+  </office:body>
+</office:document-content>"#
+        );
+        let payload = [0x89, b'P', b'N', b'G', 1, 2, 3, 4];
+
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let stored = zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/vnd.oasis.opendocument.text").unwrap();
+            zip.start_file("content.xml", stored).unwrap();
+            zip.write_all(content_xml.as_bytes()).unwrap();
+            zip.start_file("Pictures/shared.png", stored).unwrap();
+            zip.write_all(&payload).unwrap();
+            zip.finish().unwrap();
+        }
+        let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
+        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+
+        assert_eq!(doc.images.len(), 2);
+        assert_eq!(&doc.images[0].data[..], &payload[..]);
+        assert_eq!(&doc.images[1].data[..], &payload[..]);
+        assert_eq!(
+            doc.images[0].data.as_ptr(),
+            doc.images[1].data.as_ptr(),
+            "both frames must share the one extracted buffer"
+        );
+    }
+
+    /// The metadata pass reads `meta.xml` from the archive the body was parsed from.
+    #[tokio::test]
+    async fn should_read_metadata_from_the_archive_the_body_was_parsed_from() {
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body><office:text><text:p>Body</text:p></office:text></office:body>
+</office:document-content>"#
+        );
+        let meta_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"><office:meta><dc:title>Single Pass Title</dc:title></office:meta></office:document-meta>"#;
+        let archive = build_odt_zip(&[("content.xml", &content_xml), ("meta.xml", meta_xml)]);
+        let bytes = archive.into_inner().into_inner();
+
+        let doc = extract_odt_sync(
+            &bytes,
+            "application/vnd.oasis.opendocument.text",
+            &ExtractionConfig::default(),
+        )
+        .expect("extraction should succeed");
+
+        assert_eq!(doc.metadata.title.as_deref(), Some("Single Pass Title"));
     }
 
     /// #171: `styles.xml` present but not parseable as XML must warn instead of
