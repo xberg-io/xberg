@@ -342,7 +342,16 @@ impl PageRenderer {
                                 // Extracted ImageMask luma is black for the painting sample,
                                 // including after an inverted /Decode is folded in. Alpha has
                                 // the opposite polarity: black ink must be fully opaque. ~keep
-                                if !fold_mask_into_alpha(&mut rgba_image, &mask_gray, is_image_mask) {
+                                let room = self.masked_raster_limit(
+                                    pixmap,
+                                    transform,
+                                    (&pdf_image, &dynamic_image, &rgba_image),
+                                    u64::from(mw).saturating_mul(u64::from(mh)).saturating_mul(2),
+                                );
+                                let before = rgba_image.dimensions();
+                                let applied = fold_mask_into_alpha(&mut rgba_image, &mask_gray, is_image_mask, room);
+                                self.charge_widening(before, &rgba_image, (mw, mh), room);
+                                if !applied {
                                     // No mask sample to test: leave the base
                                     // image fully opaque rather than guessing. ~keep
                                     tracing::warn!(
@@ -437,7 +446,6 @@ impl PageRenderer {
                                             // 1-bit mask: each byte has 8 pixels, MSB first ~keep
                                             let iw = rgba_image.width();
                                             let ih = rgba_image.height();
-                                            let row_bytes = (mw as usize + 7) / 8;
                                             let inverted_decode = mask_dict
                                                 .get("Decode")
                                                 .and_then(Object::as_array)
@@ -447,30 +455,21 @@ impl PageRenderer {
                                                     Object::Real(value) => *value > 0.5,
                                                     _ => false,
                                                 });
-                                            for y in 0..ih {
-                                                let my =
-                                                    ((y as u64 * mh as u64 / ih as u64) as u32).min(mh - 1) as usize;
-                                                for x in 0..iw {
-                                                    let mx = ((x as u64 * mw as u64 / iw as u64) as u32).min(mw - 1)
-                                                        as usize;
-                                                    let byte_idx = my * row_bytes + mx / 8;
-                                                    let bit_idx = 7 - (mx % 8);
-                                                    // ImageMask default /Decode maps sample 0 to paint;
-                                                    // [1 0] reverses that polarity. ~keep
-                                                    let mask_val = if byte_idx < mask_data.len() {
-                                                        let bit = (mask_data[byte_idx] >> bit_idx) & 1 == 1;
-                                                        if if inverted_decode { bit } else { !bit } {
-                                                            255u8
-                                                        } else {
-                                                            0u8
-                                                        }
-                                                    } else {
-                                                        255u8
-                                                    };
-                                                    let pixel = rgba_image.get_pixel_mut(x, y);
-                                                    pixel[3] = ((pixel[3] as u32 * mask_val as u32) / 255) as u8;
-                                                }
-                                            }
+                                            let room = self.masked_raster_limit(
+                                                pixmap,
+                                                transform,
+                                                (&pdf_image, &dynamic_image, &rgba_image),
+                                                mask_data.len() as u64,
+                                            );
+                                            let before = rgba_image.dimensions();
+                                            fold_bilevel_stencil_into_alpha(
+                                                &mut rgba_image,
+                                                &mask_data,
+                                                (mw, mh),
+                                                inverted_decode,
+                                                room,
+                                            );
+                                            self.charge_widening(before, &rgba_image, (mw, mh), room);
                                             tracing::trace!(
                                                 "Applied stencil ImageMask ({}x{}) to image ({}x{})",
                                                 mw,
@@ -555,7 +554,18 @@ impl PageRenderer {
                     if let Ok(smask_dyn) = smask_image.to_dynamic_image() {
                         let smask_gray = smask_dyn.to_luma8();
 
-                        if !fold_mask_into_alpha(&mut rgba_image, &smask_gray, false) {
+                        let room = self.masked_raster_limit(
+                            pixmap,
+                            transform,
+                            (&pdf_image, &dynamic_image, &rgba_image),
+                            u64::from(smask_gray.width())
+                                .saturating_mul(u64::from(smask_gray.height()))
+                                .saturating_mul(2),
+                        );
+                        let before = rgba_image.dimensions();
+                        let applied = fold_mask_into_alpha(&mut rgba_image, &smask_gray, false, room);
+                        self.charge_widening(before, &rgba_image, (smask_gray.width(), smask_gray.height()), room);
+                        if !applied {
                             tracing::warn!(
                                 "Ignoring image SMask: it is {}x{} and carries no sample to test",
                                 smask_gray.width(),
@@ -572,16 +582,11 @@ impl PageRenderer {
         let mut color_is_premultiplied = false;
         if let Some(soft_mask) = pdf_image.soft_mask_in_data() {
             let opacity = soft_mask.samples();
-            if opacity.len() == rgba_image.width() as usize * rgba_image.height() as usize {
-                for (pixel, &alpha) in rgba_image.pixels_mut().zip(opacity) {
-                    if soft_mask.is_premultiplied() {
-                        let prior_alpha = u32::from(pixel[3]);
-                        for component in &mut pixel.0[..3] {
-                            *component = ((u32::from(*component) * prior_alpha) / 255) as u8;
-                        }
-                    }
-                    pixel[3] = ((u32::from(pixel[3]) * u32::from(alpha)) / 255) as u8;
-                }
+            // A /Mask the fold above widened leaves the raster larger than the opacity plane,
+            // which stays at the image's own size and is read by nearest neighbour. ~keep
+            let plane = (pdf_image.width(), pdf_image.height());
+            if opacity.len() as u64 == u64::from(plane.0) * u64::from(plane.1) && plane.0 > 0 && plane.1 > 0 {
+                fold_opacity_into_alpha(&mut rgba_image, opacity, plane, soft_mask.is_premultiplied());
                 color_is_premultiplied = soft_mask.is_premultiplied();
             } else {
                 tracing::warn!("Ignoring /SMaskInData: the opacity channel does not match the image size");
@@ -855,5 +860,64 @@ impl PageRenderer {
         }
 
         Ok(())
+    }
+}
+
+impl PageRenderer {
+    /// What the widening of one masked image may take: the device size it spans, and the bytes of
+    /// its raster. That is the room of the page's masked images that is left, held to the room the
+    /// source-image budget leaves on a budgeted page. `rasters` are the parent image, its decoded
+    /// raster and its paint raster; `mask_bytes` is what the mask's own rasters hold. ~keep
+    pub(super) fn masked_raster_limit(
+        &self,
+        pixmap: &Pixmap,
+        transform: Transform,
+        rasters: (
+            &crate::extractors::images::PdfImage,
+            &image::DynamicImage,
+            &image::RgbaImage,
+        ),
+        mask_bytes: u64,
+    ) -> MaskRoom {
+        let footprint = painted_footprint(
+            image_budget::Placement::new(transform).painted(),
+            (pixmap.width(), pixmap.height()),
+        );
+        let page_left = MAX_MASKED_IMAGE_BYTES.saturating_sub(self.masked_widened_bytes);
+        let Some(budget) = self.source_image_budget.as_ref() else {
+            return MaskRoom {
+                footprint,
+                max_bytes: page_left,
+                page_bound: true,
+            };
+        };
+        let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
+        let (parent, dynamic, paint) = rasters;
+        let budget_left = budget.masked_raster_room(
+            parent,
+            dynamic,
+            paint,
+            sidecar.saturating_add(pixmap.data().len() as u64),
+            mask_bytes,
+        );
+        MaskRoom {
+            footprint,
+            max_bytes: budget_left.min(page_left),
+            page_bound: page_left <= budget_left,
+        }
+    }
+
+    /// Charge the widening of one draw to the page's masked-raster bytes. A draw that the page's
+    /// cap held below the size it wanted counts as a fallback. `mask` is the mask's size. ~keep
+    fn charge_widening(&mut self, before: (u32, u32), widened: &image::RgbaImage, mask: (u32, u32), room: MaskRoom) {
+        let after = widened.dimensions();
+        if after != before {
+            self.masked_widened_bytes = self
+                .masked_widened_bytes
+                .saturating_add(u64::from(after.0) * u64::from(after.1) * 4);
+        }
+        if room.page_bound && after != widen_target(before, mask, room.footprint) {
+            self.masked_fallback_draws = self.masked_fallback_draws.saturating_add(1);
+        }
     }
 }
