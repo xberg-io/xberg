@@ -537,7 +537,7 @@ pub async fn run_pipeline(doc: InternalDocument, config: &ExtractionConfig) -> R
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        None,
+        Default::default(),
     )
     .await
 }
@@ -560,7 +560,7 @@ pub(crate) async fn run_pipeline_from_extractor(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    placement: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
+    placement: crate::extraction::image_ocr::pdf_gap::Published,
 ) -> Result<ExtractedDocument> {
     // ~keep Boxed in a frame of its own: `instrument` copies this body's future through the poll frame.
     crate::core::runtime::pin_boxed(|| {
@@ -601,7 +601,7 @@ async fn run_pipeline_with_isolated_registry(
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        None,
+        Default::default(),
     )
     .await
 }
@@ -649,7 +649,7 @@ async fn run_pipeline_impl(
         feature = "tokio-runtime",
         not(target_arch = "wasm32")
     ))]
-    placement: Option<crate::extraction::image_ocr::pdf_gap::Placement>,
+    placement: crate::extraction::image_ocr::pdf_gap::Published,
 ) -> Result<ExtractedDocument> {
     let source_page_count = if builtin_extractor == Some("pdf-extractor")
         && config
@@ -721,7 +721,7 @@ async fn run_pipeline_impl(
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        let image_positions = if let Some(placement) = placement
+        let image_positions = if let Some(placement) = placement.placement
             && image_positions == [0]
             && let Some(native) = crate::extraction::image_ocr::pdf_gap::native_anchor_text(&doc, &placement)
             && let Some(backend) = crate::extraction::image_ocr::pdf_gap::stock_backend(config)
@@ -762,6 +762,20 @@ async fn run_pipeline_impl(
             match crate::extraction::image_ocr::process_images_with_ocr(
                 images_to_process,
                 config,
+                #[cfg(all(
+                    feature = "pdf",
+                    feature = "ocr",
+                    feature = "tokio-runtime",
+                    not(target_arch = "wasm32")
+                ))]
+                &placement.dpis,
+                #[cfg(not(all(
+                    feature = "pdf",
+                    feature = "ocr",
+                    feature = "tokio-runtime",
+                    not(target_arch = "wasm32")
+                )))]
+                &std::collections::HashMap::new(),
                 &mut doc.processing_warnings,
                 repair_rows.then_some(&mut repaired_rows),
             )

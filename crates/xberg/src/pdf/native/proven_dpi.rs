@@ -59,6 +59,71 @@ fn placement_dpi(width: u32, height: u32, width_pt: f64, height_pt: f64) -> Opti
     (usable && dpi >= POINTS_PER_INCH).then_some(dpi)
 }
 
+/// The media box of a page whose placed extents are in points.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct PageFrame {
+    area: f32,
+    left: f32,
+    right: f32,
+    bottom: f32,
+    top: f32,
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl PageFrame {
+    fn of(doc: &xberg_native_pdf::PdfDocument, page_idx: usize) -> Option<Self> {
+        // Placed extents are in default user space units; only a unit of exactly one point makes
+        // them comparable to the 72-per-inch constant below, so other pages prove nothing. ~keep
+        if !doc
+            .get_page_user_unit(page_idx)
+            .is_ok_and(|unit| (unit - 1.0).abs() < f64::EPSILON)
+        {
+            return None;
+        }
+        let (x0, y0, x1, y1) = doc.get_page_media_box(page_idx).ok()?;
+        let area = ((x1 - x0) * (y1 - y0)).abs();
+        (area.is_finite() && area > f32::EPSILON).then(|| Self {
+            area,
+            left: x0.min(x1),
+            right: x0.max(x1),
+            bottom: y0.min(y1),
+            top: y0.max(y1),
+        })
+    }
+
+    /// The placements of the handles whose visible area is at least `min_cover` of the page.
+    fn placements(
+        &self,
+        handles: &[xberg_native_pdf::PdfImageHandle<'_>],
+        min_cover: f32,
+    ) -> std::collections::HashMap<usize, ProvenPlacement> {
+        let mut proven = std::collections::HashMap::new();
+        for handle in handles {
+            let Some((width_pt, height_pt)) = handle.placed_extent_points() else {
+                continue;
+            };
+            let bbox = &handle.bbox;
+            let visible_width = ((bbox.x + bbox.width).min(self.right) - bbox.x.max(self.left)).max(0.0);
+            let visible_height = ((bbox.y + bbox.height).min(self.top) - bbox.y.max(self.bottom)).max(0.0);
+            if visible_width * visible_height < self.area * min_cover {
+                continue;
+            }
+            let Some(dpi) = placement_dpi(handle.width, handle.height, width_pt, height_pt) else {
+                continue;
+            };
+            proven.insert(
+                handle.paint_order,
+                ProvenPlacement {
+                    dpi,
+                    declared_width: handle.width,
+                    declared_height: handle.height,
+                },
+            );
+        }
+        proven
+    }
+}
+
 /// Placement-proven resolution, by paint order, of each page-covering image whose placement is
 /// exactly known.
 ///
@@ -72,55 +137,98 @@ pub(crate) fn proven_source_dpis(
     doc: &xberg_native_pdf::PdfDocument,
     page_idx: usize,
 ) -> std::collections::HashMap<usize, ProvenPlacement> {
-    let mut proven = std::collections::HashMap::new();
-    // Placed extents are in default user space units; only a unit of exactly one point makes
-    // them comparable to the 72-per-inch constant below, so other pages prove nothing. ~keep
-    if !doc
-        .get_page_user_unit(page_idx)
-        .is_ok_and(|unit| (unit - 1.0).abs() < f64::EPSILON)
-    {
-        return proven;
-    }
-    let Ok((x0, y0, x1, y1)) = doc.get_page_media_box(page_idx) else {
-        return proven;
+    let Some(frame) = PageFrame::of(doc, page_idx) else {
+        return std::collections::HashMap::new();
     };
-    let page_area = ((x1 - x0) * (y1 - y0)).abs();
     let Ok(handles) = doc.page_image_handles(page_idx) else {
-        return proven;
+        return std::collections::HashMap::new();
     };
-    if !page_area.is_finite() || page_area <= f32::EPSILON {
-        return proven;
-    }
-    let (left, right) = (x0.min(x1), x0.max(x1));
-    let (bottom, top) = (y0.min(y1), y0.max(y1));
-    for handle in &handles {
-        let Some((width_pt, height_pt)) = handle.placed_extent_points() else {
+    frame.placements(&handles, PAGE_COVERING_MIN)
+}
+
+/// Placement-proven resolution, by paint order, of each of `handles` on the page, whatever share
+/// of the page it covers: the same placement rules as [`proven_source_dpis`] without its
+/// page-covering filter. `handles` are the page's image handles, so a caller that has them does
+/// not walk the content stream again.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn placed_source_dpis(
+    doc: &xberg_native_pdf::PdfDocument,
+    page_idx: usize,
+    handles: &[xberg_native_pdf::PdfImageHandle<'_>],
+) -> std::collections::HashMap<usize, ProvenPlacement> {
+    PageFrame::of(doc, page_idx).map_or_else(std::collections::HashMap::new, |frame| frame.placements(handles, 0.0))
+}
+
+/// The resolution each extracted picture takes from its placement, by `image_index`.
+///
+/// A picture matches the handle with its page, its pixel size and its painted box. It has a
+/// resolution only when every handle that matches has the same placed resolution and the bytes
+/// of the picture have the pixel size the PDF declares for it. Any other picture is absent, and
+/// the OCR read then keeps today's assumption about it.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn placed_picture_dpis(
+    doc: &xberg_native_pdf::PdfDocument,
+    images: &[crate::types::ExtractedImage],
+    limits: &SecurityLimits,
+) -> std::collections::HashMap<u32, f64> {
+    type PagePlacements<'a> = (
+        Vec<xberg_native_pdf::PdfImageHandle<'a>>,
+        std::collections::HashMap<usize, ProvenPlacement>,
+    );
+    let mut pages: std::collections::HashMap<usize, Option<PagePlacements<'_>>> = std::collections::HashMap::new();
+    let mut dpis = std::collections::HashMap::new();
+    for image in images {
+        let (Some(page_number), Some(bbox), Some(width), Some(height)) =
+            (image.page_number, image.bounding_box, image.width, image.height)
+        else {
             continue;
         };
-        let bbox = &handle.bbox;
-        let visible_width = ((bbox.x + bbox.width).min(right) - bbox.x.max(left)).max(0.0);
-        let visible_height = ((bbox.y + bbox.height).min(top) - bbox.y.max(bottom)).max(0.0);
-        if visible_width * visible_height < page_area * PAGE_COVERING_MIN {
+        if image.data.is_empty() || page_number == 0 {
             continue;
         }
-        let Some(dpi) = placement_dpi(handle.width, handle.height, width_pt, height_pt) else {
+        let page_idx = (page_number - 1) as usize;
+        let Some((handles, placements)) = pages
+            .entry(page_idx)
+            .or_insert_with(|| {
+                let handles = doc.page_image_handles(page_idx).ok()?;
+                let placements = placed_source_dpis(doc, page_idx, &handles);
+                Some((handles, placements))
+            })
+            .as_ref()
+        else {
             continue;
         };
-        proven.insert(
-            handle.paint_order,
-            ProvenPlacement {
-                dpi,
-                declared_width: handle.width,
-                declared_height: handle.height,
-            },
-        );
+        let matched: Vec<Option<&ProvenPlacement>> = handles
+            .iter()
+            .filter(|handle| {
+                handle.width == width
+                    && handle.height == height
+                    && bbox
+                        == crate::types::BoundingBox {
+                            x0: handle.bbox.x as f64,
+                            y0: handle.bbox.y as f64,
+                            x1: (handle.bbox.x + handle.bbox.width) as f64,
+                            y1: (handle.bbox.y + handle.bbox.height) as f64,
+                        }
+            })
+            .map(|handle| placements.get(&handle.paint_order))
+            .collect();
+        let Some(Some(first)) = matched.first().copied() else {
+            continue;
+        };
+        if matched.iter().any(|placement| placement != &Some(first)) {
+            continue;
+        }
+        if let Some(dpi) = first.confirmed_by(&image.format, &image.data, limits) {
+            dpis.insert(image.image_index, dpi);
+        }
     }
-    proven
+    dpis
 }
 
 #[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
 mod proven_source_dpi_tests {
-    use super::{placement_dpi, proven_source_dpis};
+    use super::{placed_source_dpis, placement_dpi, proven_source_dpis};
 
     const PLACEMENT: &[u8] = b"q 612 0 0 5760 0 0 cm /Scan Do Q";
     const SCAN: &[u8] = include_bytes!("../../../../../fixtures/repros/tall-scan-strips/jpeg-tall.pdf");
@@ -143,6 +251,12 @@ mod proven_source_dpi_tests {
 
     fn dpis_with_placement(placement: &[u8]) -> std::collections::HashMap<usize, super::ProvenPlacement> {
         proven_source_dpis(&patched(placement), 0)
+    }
+
+    fn placed_dpis_with_placement(placement: &[u8]) -> std::collections::HashMap<usize, super::ProvenPlacement> {
+        let document = patched(placement);
+        let handles = document.page_image_handles(0).expect("one painted image");
+        placed_source_dpis(&document, 0, &handles)
     }
 
     fn extent(placement: &[u8]) -> Option<(f64, f64)> {
@@ -169,6 +283,44 @@ mod proven_source_dpi_tests {
         let dpis = dpis_with_placement(PLACEMENT);
         assert_eq!(dpis.len(), 1, "{dpis:?}");
         assert!((dpis[&0].dpi - 150.0).abs() < 1e-6, "{dpis:?}");
+    }
+
+    #[test]
+    fn a_picture_that_does_not_cover_the_page_has_a_placed_resolution_and_no_proven_one() {
+        // 1275 x 12000 pixels over 153 x 1440 points: 600 ppi on both axes, a quarter of the page width.
+        let placement = &b"q 153 0 0 1440 0 0 cm /Scan Do Q"[..];
+        assert!(dpis_with_placement(placement).is_empty());
+        let placed = placed_dpis_with_placement(placement);
+        assert_eq!(placed.len(), 1, "{placed:?}");
+        assert!((placed[&0].dpi - 600.0).abs() < 1e-6, "{placed:?}");
+    }
+
+    #[test]
+    fn a_page_covering_scan_has_the_same_resolution_placed_and_proven() {
+        let placed = placed_dpis_with_placement(PLACEMENT);
+        let proven = dpis_with_placement(PLACEMENT);
+        assert_eq!(placed, proven);
+    }
+
+    #[test]
+    fn a_sheared_or_anisotropic_picture_has_no_placed_resolution() {
+        for (name, placement) in [
+            ("shear", &b"q 612 0 9 5760 0 0 cm /Scan Do Q"[..]),
+            ("anisotropic", &b"q 612 0 0 5000 0 0 cm /Scan Do Q"[..]),
+        ] {
+            assert!(placed_dpis_with_placement(placement).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_page_with_a_user_unit_has_no_placed_resolution() {
+        const PARENT: &[u8] = b"/Parent 2 0 R";
+        let start = SCAN.windows(PARENT.len()).position(|w| w == PARENT).unwrap();
+        let mut bytes = SCAN.to_vec();
+        bytes[start..start + PARENT.len()].copy_from_slice(b"/UserUnit 2  ");
+        let document = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("patched fixture opens");
+        let handles = document.page_image_handles(0).expect("one painted image");
+        assert!(placed_source_dpis(&document, 0, &handles).is_empty());
     }
 
     #[test]
