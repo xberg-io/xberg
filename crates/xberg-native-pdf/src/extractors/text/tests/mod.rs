@@ -21,6 +21,7 @@ mod pen_continuation;
 mod primary_lead_classification;
 mod primary_page_text;
 mod primary_tracked_gaps;
+mod redraw;
 mod run_continuation_bounds;
 mod script_gap_merge;
 mod space_span_weight;
