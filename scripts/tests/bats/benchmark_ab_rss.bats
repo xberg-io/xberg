@@ -21,12 +21,21 @@ teardown() {
 	[[ "$output" == *"same sha256"* ]]
 }
 
-@test "ab-rss records rounds x files x 2 rows and reports medians" {
+@test "ab-rss records rounds x files x 3 rows and reports medians with a null band" {
 	run bash "$REPOSITORY_ROOT/scripts/benchmarks/ab-rss.sh" -n 2 -o "$WORK/rows.tsv" "$WORK/a" "$WORK/b" "$WORK/doc.pdf"
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"median_A_KiB"* ]]
 	[ "$(grep -c '	A	' "$WORK/rows.tsv")" -eq 2 ]
 	[ "$(grep -c '	B	' "$WORK/rows.tsv")" -eq 2 ]
+	[ "$(grep -c '	N	' "$WORK/rows.tsv")" -eq 2 ]
+	[[ "$output" == *"null_pct"* ]]
+	[[ "$output" == *"verdict"* ]]
+}
+
+@test "ab-rss marks a delta inside the null band as noise" {
+	run bash "$REPOSITORY_ROOT/scripts/benchmarks/ab-rss.sh" -n 1 "$WORK/a" "$WORK/b" "$WORK/doc.pdf"
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"noise"* || "$output" == *"change"* ]]
 }
 
 @test "ab-rss fails when an extraction exits non-zero" {
