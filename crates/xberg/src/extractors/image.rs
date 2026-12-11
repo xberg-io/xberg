@@ -1302,16 +1302,15 @@ fn layout_route_whole_image_config(config: &ExtractionConfig) -> ExtractionConfi
 #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
 async fn prepare_layout_ocr(
     extractor: &ImageExtractor,
-    content: &[u8],
+    shared: &std::sync::Arc<Vec<u8>>,
     mime_type: &str,
     config: &ExtractionConfig,
     layout_config: crate::core::config::LayoutDetectionConfig,
 ) -> Result<LayoutOcrPreparation> {
+    let content = shared.as_slice();
     let whole_image_config = layout_route_whole_image_config(config);
     let acceleration = layout_config.acceleration.clone();
-    let whole_image_result = extractor
-        .extract_with_ocr(content, mime_type, &whole_image_config)
-        .await;
+    let whole_image_result = extractor.extract_with_ocr(shared, mime_type, &whole_image_config).await;
     let thread_budget = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
     let security_limits = config.security_limits.clone().unwrap_or_default();
     let (rgb, detection) = match detect_image_layout(content, layout_config, thread_budget, security_limits).await {
@@ -3401,13 +3400,14 @@ impl ImageExtractor {
         let _ = images;
         #[cfg(not(feature = "ocr"))]
         let _ = (walk, images);
-        Box::pin(self.ocr_one_image(content, mime_type, config)).await
+        let shared = std::sync::Arc::new(content.to_vec());
+        Box::pin(self.ocr_one_image(&shared, mime_type, config)).await
     }
 
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     async fn ocr_one_image(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -3425,7 +3425,7 @@ impl ImageExtractor {
     ))]
     async fn ocr_one_image(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -3443,7 +3443,7 @@ impl ImageExtractor {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     async fn extract_with_ocr(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -3459,7 +3459,7 @@ impl ImageExtractor {
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     async fn reread_standalone_table(
         &self,
-        _content: &[u8],
+        _content: &std::sync::Arc<Vec<u8>>,
         _mime_type: &str,
         _config: &ExtractionConfig,
         first: InternalDocument,
@@ -3472,7 +3472,7 @@ impl ImageExtractor {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     async fn reread_standalone_table(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
         first: InternalDocument,
@@ -3509,7 +3509,7 @@ impl ImageExtractor {
     #[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
     async fn extract_with_ocr_pass(
         &self,
-        content: &[u8],
+        shared_content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
         recover_tall: bool,
@@ -3517,6 +3517,7 @@ impl ImageExtractor {
         use crate::plugins::registry::get_ocr_backend_registry;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = recover_tall;
+        let content: &[u8] = shared_content.as_slice();
 
         let default_ocr_config = config.ocr_or_default();
         let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
@@ -3649,9 +3650,9 @@ impl ImageExtractor {
         let ocr_input: &[u8] = content;
 
         #[cfg(all(not(target_arch = "wasm32"), feature = "ocr-pipeline"))]
-        let ocr_bytes = std::sync::Arc::new(normalized_bytes.unwrap_or_else(|| content.to_vec()));
+        let ocr_bytes = normalized_bytes.map_or_else(|| std::sync::Arc::clone(shared_content), std::sync::Arc::new);
         #[cfg(all(not(target_arch = "wasm32"), not(feature = "ocr-pipeline")))]
-        let ocr_bytes = std::sync::Arc::new(content.to_vec());
+        let ocr_bytes = std::sync::Arc::clone(shared_content);
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
         let title_source = standalone_tesseract
             .as_deref()
@@ -4163,7 +4164,7 @@ impl ImageExtractor {
     #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     async fn extract_with_layout_ocr(
         &self,
-        content: &[u8],
+        content: &std::sync::Arc<Vec<u8>>,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -4180,7 +4181,8 @@ impl ImageExtractor {
         })?;
 
         let preparation = prepare_layout_ocr(self, content, mime_type, config, layout_config.into_owned()).await?;
-        self.complete_layout_ocr(content, mime_type, config, preparation).await
+        self.complete_layout_ocr(content.as_slice(), mime_type, config, preparation)
+            .await
     }
 
     /// ~keep Runs the layout OCR route after layout detection, then adds the warning for a table model
@@ -5929,11 +5931,11 @@ mod tests {
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     #[tokio::test]
     async fn a_cancelled_table_reread_ends_the_extraction_but_a_failed_one_keeps_the_first_read() {
-        let not_an_image = b"not an image";
+        let not_an_image = std::sync::Arc::new(b"not an image".to_vec());
 
         let failed = ImageExtractor::new()
             .reread_standalone_table(
-                not_an_image,
+                &not_an_image,
                 "image/png",
                 &ExtractionConfig::default(),
                 image_table_reread::sample_table_document(),
@@ -5949,7 +5951,7 @@ mod tests {
         };
         let cancelled = ImageExtractor::new()
             .reread_standalone_table(
-                not_an_image,
+                &not_an_image,
                 "image/png",
                 &cancelled_config,
                 image_table_reread::sample_table_document(),

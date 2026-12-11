@@ -2023,8 +2023,9 @@ impl TextRasterizer {
             // Unicode entry (e.g. ligatures and accented chars in symbolic TrueType
             // fonts that use the Mac Roman cmap path) are not silently treated as
             // spaces and dropped from the rendered output. ~keep
-            let char_str = font_info.char_to_unicode(char_code).unwrap_or_default();
-            let char_at_pos = char_str.chars().next().unwrap_or('\0');
+            let char_at_pos = font_info.with_char_to_unicode(char_code, |mapped| {
+                mapped.and_then(|s| s.chars().next()).unwrap_or('\0')
+            });
 
             if gid == 0 && !char_at_pos.is_whitespace() {
                 dropped.record("no glyph id", char_code, u32::from(gid));
@@ -2199,7 +2200,7 @@ impl TextRasterizer {
                 .to_unicode
                 .as_ref()
                 .and_then(|lazy| lazy.get())
-                .and_then(|cmap| cmap.get(&(cid as u32)).and_then(|s| s.chars().next()))
+                .and_then(|cmap| cmap.first_char(&(cid as u32)))
                 .filter(|c| !matches!(*c, '\u{FFFD}' | '\u{FFFE}' | '\u{FFFF}'))
                 .or_else(|| collection.cid_to_unicode(cid).and_then(char::from_u32));
             if let Some(c) = unicode {

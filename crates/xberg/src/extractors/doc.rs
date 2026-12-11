@@ -67,6 +67,66 @@ impl Plugin for DocExtractor {
     }
 }
 
+fn build_doc_document(
+    extracted: DocWithImages,
+    mime_type: &str,
+    config: &ExtractionConfig,
+) -> Result<InternalDocument> {
+    let result = extracted.text;
+    let pictures = extracted.pictures;
+    let mut doc = InternalDocument::new("doc");
+    doc.images = pictures.iter().map(|picture| picture.image.clone()).collect();
+    doc.mime_type = mime_type.to_string();
+    doc.processing_warnings.extend(result.processing_warnings);
+
+    doc.metadata = build_metadata(result.metadata);
+
+    // Elements follow Word's own paragraph structure, matching what the
+    // DOCX path does with `w:p`. The blank-line fallback is only for
+    // documents that carry no paragraph properties at all (Word 6/95, or
+    // the contiguous fallback), where there is nothing finer to use; those
+    // paths have no subdocuments either.
+    if result.paragraphs.is_empty() && result.subdocuments.is_empty() && pictures.is_empty() {
+        push_blank_line_chunks(&mut doc, &result.content);
+    } else {
+        let mut budget = SecurityBudget::from_config(config);
+        push_paragraph_elements_with_images(
+            &mut doc,
+            &result.paragraphs,
+            &pictures,
+            config.wants_own_bytes_in_result(),
+            &mut budget,
+        )?;
+        push_subdocuments(&mut doc, &result.subdocuments, config.content_filter.as_ref());
+    }
+
+    // As in the DOCX extractor, the content filter decides here whether
+    // header and footer text is kept.
+    if let Some(filter) = &config.content_filter {
+        doc.apply_furniture_filter(filter);
+        doc.elements.retain(|element| {
+            !(element.layer == ContentLayer::Footnote
+                && element.kind == ElementKind::FootnoteDefinition
+                && !filter.include_footnotes)
+        });
+    }
+
+    Ok(doc)
+}
+
+/// Parse and build a `.doc` document on the calling thread, for a file read off a path.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn extract_doc_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    crate::cancellation::check_cancelled(config.cancel_token.as_ref())?;
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let include_hidden_text = config
+        .content_filter
+        .as_ref()
+        .is_none_or(|filter| filter.include_hidden_text);
+    let extracted = parse_doc(content, &limits, config.needs_image_data(), include_hidden_text)?;
+    build_doc_document(extracted, mime_type, config)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for DocExtractor {
@@ -109,46 +169,17 @@ impl InternalDocumentExtractor for DocExtractor {
             }
         }?;
 
-        let result = extracted.text;
-        let pictures = extracted.pictures;
-        let mut doc = InternalDocument::new("doc");
-        doc.images = pictures.iter().map(|picture| picture.image.clone()).collect();
-        doc.mime_type = mime_type.to_string();
-        doc.processing_warnings.extend(result.processing_warnings);
+        build_doc_document(extracted, mime_type, config)
+    }
 
-        doc.metadata = build_metadata(result.metadata);
-
-        // Elements follow Word's own paragraph structure, matching what the
-        // DOCX path does with `w:p`. The blank-line fallback is only for
-        // documents that carry no paragraph properties at all (Word 6/95, or
-        // the contiguous fallback), where there is nothing finer to use; those
-        // paths have no subdocuments either.
-        if result.paragraphs.is_empty() && result.subdocuments.is_empty() && pictures.is_empty() {
-            push_blank_line_chunks(&mut doc, &result.content);
-        } else {
-            let mut budget = SecurityBudget::from_config(config);
-            push_paragraph_elements_with_images(
-                &mut doc,
-                &result.paragraphs,
-                &pictures,
-                config.wants_own_bytes_in_result(),
-                &mut budget,
-            )?;
-            push_subdocuments(&mut doc, &result.subdocuments, config.content_filter.as_ref());
-        }
-
-        // As in the DOCX extractor, the content filter decides here whether
-        // header and footer text is kept.
-        if let Some(filter) = &config.content_filter {
-            doc.apply_furniture_filter(filter);
-            doc.elements.retain(|element| {
-                !(element.layer == ContentLayer::Footnote
-                    && element.kind == ElementKind::FootnoteDefinition
-                    && !filter.include_footnotes)
-            });
-        }
-
-        Ok(doc)
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_doc_sync).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

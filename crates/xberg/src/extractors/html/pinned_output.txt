@@ -1,0 +1,48 @@
+### Markdown images=false
+pre=Some("---\ntitle: Pinned\n---\n\n# Report\n\nIntro **bold** [link](https://e.com)\n\n*Scores*\n\n| Name | Score |\n| ---- | ----- |\n| A    | 1     |\n\n![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)![remote](https://e.com/x.png)\n\nEnd\n")
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=[]
+### Markdown images=true
+pre=Some("---\ntitle: Pinned\n---\n\n# Report\n\nIntro **bold** [link](https://e.com)\n\n*Scores*\n\n| Name | Score |\n| ---- | ----- |\n| A    | 1     |\n\n![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)![remote](https://e.com/x.png)\n\nEnd\n")
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:", "Image { image_index: 0 }:a photo"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=["png:70xSome(1):a photo"]
+### Plain images=false
+pre=None
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=[]
+### Plain images=true
+pre=None
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:", "Image { image_index: 0 }:a photo"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=["png:70xSome(1):a photo"]
+### Html images=false
+pre=None
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=[]
+### Html images=true
+pre=None
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:", "Image { image_index: 0 }:a photo"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=["png:70xSome(1):a photo"]
+### Djot images=false
+pre=Some("---\ntitle: Pinned\n---\n\n# Report\n\nIntro *bold* [link](https://e.com)\n\n*Scores*\n\n| Name | Score |\n|----|-----|\n| A    | 1     |\n\n![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)![remote](https://e.com/x.png)\n\nEnd\n")
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=[]
+### Djot images=true
+pre=Some("---\ntitle: Pinned\n---\n\n# Report\n\nIntro *bold* [link](https://e.com)\n\n*Scores*\n\n| Name | Score |\n|----|-----|\n| A    | 1     |\n\n![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)![remote](https://e.com/x.png)\n\nEnd\n")
+elements=["GroupStart:", "Heading { level: 1 }:Report", "Paragraph:Intro bold link", "Paragraph:Scores", "Table { table_index: 0 }:", "Paragraph:![a photo](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==)", "Paragraph:![remote](https://e.com/x.png)", "Paragraph:End", "GroupEnd:", "Image { image_index: 0 }:a photo"]
+tables=[Table { cells: [["Name", "Score"], ["A", "1"]], markdown: "| Name | Score |\n| --- | --- |\n| A | 1 |\n", page_number: 0, bounding_box: None, table_id: None, cell_styles: [], columns: Some(["Name", "Score"]) }]
+uris=["https://e.com|Some(\"link\")", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==|Some(\"a photo\")", "https://e.com/x.png|Some(\"remote\")"]
+images=["png:70xSome(1):a photo"]

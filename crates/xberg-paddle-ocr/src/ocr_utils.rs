@@ -172,32 +172,6 @@ impl OcrUtils {
     pub fn mat_rotate_clock_wise_180(src: &mut image::RgbImage) {
         imageops::rotate180_in_place(src);
     }
-
-    /// Compute mean of f32 image values where mask > 0.
-    ///
-    /// Uses raw slice access instead of per-pixel get_pixel() for better
-    /// cache behavior and to enable auto-vectorization of the reduction.
-    pub fn calculate_mean_with_mask(
-        img: &image::ImageBuffer<image::Luma<f32>, Vec<f32>>,
-        mask: &image::ImageBuffer<image::Luma<u8>, Vec<u8>>,
-    ) -> f32 {
-        assert_eq!(img.width(), mask.width());
-        assert_eq!(img.height(), mask.height());
-
-        let img_raw = img.as_raw();
-        let mask_raw = mask.as_raw();
-        let mut sum: f32 = 0.0;
-        let mut count: u32 = 0;
-
-        for (px, &m) in img_raw.iter().zip(mask_raw.iter()) {
-            if m > 0 {
-                sum += *px;
-                count += 1;
-            }
-        }
-
-        if count == 0 { 0.0 } else { sum / count as f32 }
-    }
 }
 
 #[cfg(test)]
