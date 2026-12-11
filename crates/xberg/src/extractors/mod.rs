@@ -77,6 +77,9 @@ mod security_tests;
 #[cfg(all(test, feature = "office"))]
 mod docx_pin_tests;
 
+#[cfg(all(test, feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod office_path_pin_tests;
+
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
 
