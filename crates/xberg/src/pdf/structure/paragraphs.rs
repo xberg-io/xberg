@@ -5,6 +5,7 @@ use super::types::PdfParagraph;
 mod accent;
 mod display_rows;
 mod legend_rows;
+mod short_entry;
 use accent::accent_letter_over_formula_line;
 pub(super) use accent::accent_letter_over_formula_start;
 pub(super) use legend_rows::reattach_chart_legend_markers;
@@ -46,10 +47,12 @@ pub(super) fn merge_continuation_paragraphs_keeping_apart(
     }
 
     let old = std::mem::take(paragraphs);
+    let wrapped = short_entry::wrapped_lines(&old);
+    let stacked = short_entry::entries_not_continued(&old, &wrapped);
     let mut iter = old.into_iter();
     let mut current = iter.next().unwrap();
 
-    for next in iter {
+    for (next_index, next) in iter.enumerate().map(|(index, next)| (index + 1, next)) {
         let both_body = current.heading_level.is_none()
             && next.heading_level.is_none()
             && !current.is_list_item
@@ -141,6 +144,7 @@ pub(super) fn merge_continuation_paragraphs_keeping_apart(
             && !accent_letter_over_formula_line(&current, &next)
             && !display_rows::is_indexed_display_row(&next)
             && !display_rows::is_indexed_display_row(&current)
+            && !(stacked[next_index - 1] && gap_between(&current, &next, paragraph_gaps))
             && (!current_starts_section || heading_wrap_exempt)
             && !keep_apart(&current, &next);
 
@@ -204,6 +208,21 @@ fn page_number_before_gap(current: &PdfParagraph, next: &PdfParagraph, paragraph
     // previously kept the number separate. Preserve the measured break at that boundary.
     let segments: Vec<_> = next.lines.iter().flat_map(|line| &line.segments).collect();
     (2..segments.len()).any(|index| super::pipeline::adjacent_outer_sign_parent(&segments, index).is_some())
+}
+
+/// Whether a measured paragraph gap lies between the last line of `current` and the first of
+/// `next`.
+fn gap_between(current: &PdfParagraph, next: &PdfParagraph, paragraph_gaps: &[f32]) -> bool {
+    current
+        .lines
+        .last()
+        .and_then(|line| line.baseline_y)
+        .zip(next.lines.first().and_then(|line| line.baseline_y))
+        .is_some_and(|(current_baseline, next_baseline)| {
+            paragraph_gaps
+                .iter()
+                .any(|&gap| next_baseline < gap && gap < current_baseline)
+        })
 }
 
 fn paragraphs_share_rotation(current: &PdfParagraph, next: &PdfParagraph) -> bool {

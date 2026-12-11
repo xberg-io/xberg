@@ -86,6 +86,14 @@
 
 use ahash::{AHashMap, AHashSet};
 use std::sync::LazyLock;
+#[cfg(any(
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    feature = "quality",
+    test
+))]
+use std::sync::OnceLock;
 
 mod languages;
 
@@ -123,30 +131,86 @@ mod languages;
 /// }
 /// ```
 pub static STOPWORDS: LazyLock<AHashMap<String, AHashSet<String>>> = LazyLock::new(|| {
-    let mut map = AHashMap::new();
-
-    // Load stopwords by language family
-    languages::germanic::load_stopwords(&mut map);
-    languages::romance::load_stopwords(&mut map);
-    languages::slavic::load_stopwords(&mut map);
-    languages::asian::load_stopwords(&mut map);
-    languages::other::load_stopwords(&mut map);
-
-    apply_stopword_whitelist(&mut map);
-
-    map
+    all_sources()
+        .map(|(lang, json)| (lang.to_string(), parse_language(lang, json)))
+        .collect()
 });
 
-fn apply_stopword_whitelist(map: &mut AHashMap<String, AHashSet<String>>) {
-    const STOPWORD_REMOVALS: &[(&str, &[&str])] = &[("en", &["hello", "test", "world", "working", "great"])];
+/// Words removed from a language's embedded list.
+const STOPWORD_REMOVALS: &[(&str, &[&str])] = &[("en", &["hello", "test", "world", "working", "great"])];
 
-    for (lang, words) in STOPWORD_REMOVALS {
-        if let Some(set) = map.get_mut(*lang) {
-            for &word in *words {
-                set.remove(word);
+fn all_sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    [
+        languages::germanic::SOURCES,
+        languages::romance::SOURCES,
+        languages::slavic::SOURCES,
+        languages::asian::SOURCES,
+        languages::other::SOURCES,
+    ]
+    .into_iter()
+    .flatten()
+    .copied()
+}
+
+fn parse_language(lang: &str, json: &str) -> AHashSet<String> {
+    let words = serde_json::from_str::<Vec<String>>(json).unwrap_or_else(|e| {
+        panic!(
+            "Failed to parse embedded stopwords for language '{lang}': {e}. \
+            This indicates corrupted or malformed JSON in the embedded stopwords data. \
+            Please report this issue at https://github.com/xberg-io/xberg/issues"
+        )
+    });
+    let mut set: AHashSet<String> = words.into_iter().collect();
+    for (removal_lang, removed) in STOPWORD_REMOVALS {
+        if *removal_lang == lang {
+            for word in *removed {
+                set.remove(*word);
             }
         }
     }
+    set
+}
+
+/// A language's embedded JSON source and its set, parsed on first use.
+#[cfg(any(
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    feature = "quality",
+    test
+))]
+type LanguageSlot = (&'static str, OnceLock<AHashSet<String>>);
+
+/// One lazily parsed set per language, so a process that needs English never
+/// builds the other 63 lists.
+#[cfg(any(
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    feature = "quality",
+    test
+))]
+static LANGUAGE_SETS: LazyLock<AHashMap<&'static str, LanguageSlot>> =
+    LazyLock::new(|| {
+        all_sources()
+            .map(|(lang, json)| (lang, (json, OnceLock::new())))
+            .collect()
+    });
+
+/// The stopwords of the exact lowercase language code `lang`, parsed on first use.
+///
+/// Unlike [`STOPWORDS`], which builds every language at once, this parses only the
+/// requested language.
+#[cfg(any(
+    feature = "keywords-rake",
+    feature = "keywords-yake",
+    feature = "summarization",
+    feature = "quality",
+    test
+))]
+pub(crate) fn language_stopwords(lang: &str) -> Option<&'static AHashSet<String>> {
+    let (json, cell) = LANGUAGE_SETS.get(lang)?;
+    Some(cell.get_or_init(|| parse_language(lang, json)))
 }
 
 /// Get stopwords for a language with normalization.
@@ -213,7 +277,7 @@ fn apply_stopword_whitelist(map: &mut AHashMap<String, AHashSet<String>>) {
 ///
 /// This function performs two operations:
 /// 1. String normalization (lowercase + truncate) - O(1) for typical language codes
-/// 2. HashMap lookup in STOPWORDS - O(1) average case
+/// 2. Lookup of the language's lazily parsed set - O(1) after the first call for that language
 ///
 /// Total overhead is negligible (~10-50ns on modern CPUs).
 #[cfg(any(
@@ -239,7 +303,7 @@ pub(crate) fn get_stopwords(lang: &str) -> Option<&'static AHashSet<String>> {
         }
     };
 
-    STOPWORDS.get(lang_code)
+    language_stopwords(lang_code)
 }
 
 /// Get stopwords for a language with fallback support.
@@ -334,6 +398,19 @@ mod tests {
         assert!(stopwords.contains_key("es"));
         assert!(!stopwords.get("en").unwrap().is_empty());
         assert!(!stopwords.get("es").unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_language_stopwords_match_the_full_registry_for_every_language() {
+        for (lang, expected) in STOPWORDS.iter() {
+            let lazy = language_stopwords(lang).unwrap_or_else(|| panic!("{lang} missing from the lazy registry"));
+            assert_eq!(lazy, expected, "lazy set for {lang} differs from the registry");
+        }
+        assert!(language_stopwords("xx").is_none());
+        assert!(
+            !language_stopwords("en").unwrap().contains("hello"),
+            "whitelisted words stay removed"
+        );
     }
 
     #[test]
@@ -1428,18 +1505,20 @@ mod tests {
         }
     }
 
-    /// A lookup hands out the set held in [`STOPWORDS`], so repeating it costs a map probe and
-    /// never rebuilds or copies a list.
+    /// A lookup hands out one shared per-language set, so repeating it costs a map probe and
+    /// never rebuilds or copies a list; the set holds the same words as the [`STOPWORDS`] entry.
     #[test]
     fn test_repeated_lookups_return_the_shared_table() {
         for (code, key) in [("en", "en"), ("es-ES", "es"), ("DE_at", "de")] {
-            let shared = STOPWORDS.get(key).expect("the language is in the table");
+            let first = get_stopwords(code).expect("the language is found");
+            assert_eq!(
+                first,
+                STOPWORDS.get(key).expect("the language is in the table"),
+                "{code}: the lookup differs from the registry"
+            );
             for _ in 0..3 {
                 let found = get_stopwords(code).expect("the language is found");
-                assert!(
-                    std::ptr::eq(found, shared),
-                    "{code}: the lookup did not return the shared set"
-                );
+                assert!(std::ptr::eq(found, first), "{code}: the lookup did not return the shared set");
             }
         }
     }
