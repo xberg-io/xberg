@@ -699,3 +699,54 @@ fn untyped_header_with_no_table_under_it_is_still_dropped_gh3982() {
         usize::from(headers)
     });
 }
+
+const TABLE_TITLE: &str = "Rebate schedule continued";
+/// Helvetica 10 sets "Table 2024" 48.03 points wide, so the title ends where the last column's figures end.
+const TABLE_TITLE_TAIL: &str = "Table 2024";
+const TABLE_TITLE_TAIL_COL: i32 = 434;
+
+/// `table_page` with a title above the header, at the table's left edge and, when `across`, running on to
+/// its right edge: the caption across a table, further above the first row than three of its own heights.
+fn titled_table_page(across: bool) -> Page {
+    let mut page = table_page([0, 0, 842, 595], 0);
+    let title_rows = 18;
+    page.lines.push(cell_at(
+        page.media_box,
+        0,
+        Some(UNTYPED),
+        title_rows,
+        TABLE_COLUMNS[0],
+        TABLE_TITLE,
+    ));
+    if across {
+        page.lines.push(cell_at(
+            page.media_box,
+            0,
+            Some(UNTYPED),
+            title_rows,
+            TABLE_TITLE_TAIL_COL,
+            TABLE_TITLE_TAIL,
+        ));
+    }
+    page
+}
+
+#[test]
+fn untyped_title_across_the_whole_table_is_kept_with_the_header_it_stands_over() {
+    let pages = [titled_table_page(true)];
+    assert_count(&pages, TABLE_TITLE, "title across the table", |_| 1);
+    assert_count(&pages, TABLE_TITLE_TAIL, "end of the title across the table", |_| 1);
+    assert_count(&pages, RUNNING_HEAD, "running head above the title", |(headers, _)| {
+        usize::from(headers)
+    });
+}
+
+#[test]
+fn untyped_title_that_stops_short_of_the_table_edge_is_still_a_running_line() {
+    assert_count(
+        &[titled_table_page(false)],
+        TABLE_TITLE,
+        "short title",
+        |(headers, _)| usize::from(headers),
+    );
+}
