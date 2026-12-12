@@ -241,6 +241,28 @@ pub(crate) mod utf16le {
             None
         }
     }
+
+    /// As [get_string_from_pdfium_utf16le_bytes], but decodes straight from the UTF-16 code units
+    /// Pdfium wrote, without first copying them into an owned byte buffer.
+    #[inline]
+    pub(crate) fn get_string_from_pdfium_utf16_units(units: &[u16]) -> Option<String> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            get_string_from_pdfium_utf16le_bytes(bytemuck::cast_slice(units).to_vec())
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let string = String::from_utf16(units).ok()?;
+            let result = string.trim_end_matches(char::from(0));
+
+            if !result.is_empty() {
+                Some(result.to_owned())
+            } else {
+                None
+            }
+        }
+    }
 }
 
 pub(crate) mod files {
@@ -424,6 +446,28 @@ mod tests {
     use crate::utils::dates::*;
     use crate::utils::pixels::*;
     use crate::utils::utf16le::*;
+
+    #[test]
+    fn test_utf16_units_match_utf16le_bytes_decoding() {
+        let cases: [&str; 4] = ["Hello", "caf\u{e9} \u{1f600} \u{4e2d}\u{6587}", "", "trailing\0\0"];
+
+        for text in cases {
+            let mut units: Vec<u16> = text.encode_utf16().collect();
+            units.push(0);
+            let bytes: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
+
+            assert_eq!(
+                get_string_from_pdfium_utf16_units(&units),
+                get_string_from_pdfium_utf16le_bytes(bytes)
+            );
+        }
+
+        assert_eq!(
+            get_string_from_pdfium_utf16_units(&[0x48, 0x69, 0]),
+            Some("Hi".to_owned())
+        );
+        assert_eq!(get_string_from_pdfium_utf16_units(&[0xD800, 0x41]), None);
+    }
 
     #[test]
     fn test_unaligned_bgr_to_rgba() {
