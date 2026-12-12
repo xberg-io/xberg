@@ -46,7 +46,6 @@ pub fn parse_nonempty_cache_dir(value: &str) -> std::result::Result<PathBuf, Str
         feature = "embeddings",
         feature = "layout-detection",
         feature = "paddle-ocr",
-        feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
         feature = "captioning-onnx"

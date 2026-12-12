@@ -49,7 +49,6 @@ mod warm_report;
         feature = "embeddings",
         feature = "layout-detection",
         feature = "paddle-ocr",
-        feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
         feature = "captioning-onnx"

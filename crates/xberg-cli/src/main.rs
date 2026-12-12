@@ -96,7 +96,6 @@ use commands::overrides::ExtractionOverrides;
         feature = "embeddings",
         feature = "layout-detection",
         feature = "paddle-ocr",
-        feature = "tree-sitter",
         feature = "ner-onnx",
         feature = "classification-onnx",
         feature = "captioning-onnx"
@@ -617,7 +616,6 @@ enum CacheCommands {
             feature = "embeddings",
             feature = "layout-detection",
             feature = "paddle-ocr",
-            feature = "tree-sitter",
             feature = "ner-onnx",
             feature = "classification-onnx",
             feature = "captioning-onnx"
@@ -1229,7 +1227,6 @@ fn main() -> Result<()> {
                     feature = "embeddings",
                     feature = "layout-detection",
                     feature = "paddle-ocr",
-                    feature = "tree-sitter",
                     feature = "ner-onnx",
                     feature = "classification-onnx",
                     feature = "captioning-onnx"

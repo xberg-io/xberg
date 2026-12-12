@@ -27,6 +27,9 @@ const HASH_CHUNK: usize = 1024 * 1024;
 pub(crate) struct Trust {
     owner: u32,
     effective: u32,
+    /// Whether to ask the kernel if the effective user can write, which sees what mode bits do
+    /// not (ACL grants, a writable-by-owner mount). Tests that fake the effective uid turn it off.
+    probe_access: bool,
 }
 
 impl Trust {
@@ -34,13 +37,30 @@ impl Trust {
         Self {
             owner: 0,
             effective: effective_uid(),
+            probe_access: true,
         }
     }
 
-    /// Owned by the trusted owner, not group- or world-writable, and the effective user is not
-    /// that owner (which could write it regardless of mode).
-    fn holds(&self, metadata: &std::fs::Metadata) -> bool {
-        self.effective != self.owner && metadata.uid() == self.owner && metadata.mode() & 0o022 == 0
+    /// The current user as the trusted owner and a different effective user, without the kernel
+    /// access probe the real user would fail, so a test can seal and verify a store it owns.
+    #[cfg(test)]
+    pub(crate) fn standing_in_for_root() -> Self {
+        let me = effective_uid();
+        Self {
+            owner: me,
+            effective: me.wrapping_add(1),
+            probe_access: false,
+        }
+    }
+
+    /// Owned by the trusted owner, not group- or world-writable, not writable by the effective
+    /// user through any other grant, and the effective user is not that owner (which could write
+    /// it regardless of mode).
+    fn holds(&self, path: &Path, metadata: &std::fs::Metadata) -> bool {
+        self.effective != self.owner
+            && metadata.uid() == self.owner
+            && metadata.mode() & 0o022 == 0
+            && !(self.probe_access && writable_by_effective_user(path))
     }
 }
 
@@ -48,6 +68,27 @@ impl Trust {
 fn effective_uid() -> u32 {
     // SAFETY: geteuid takes no arguments, cannot fail and has no side effects.
     unsafe { libc::geteuid() }
+}
+
+/// Whether the kernel would let the effective user write `path`, ACLs included. Anything but a
+/// definite refusal counts as writable, so an unanswerable probe never grants trust.
+#[allow(unsafe_code)]
+fn writable_by_effective_user(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call; faccessat reads
+    // it and writes nothing.
+    let result = unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, libc::AT_EACCESS) };
+    if result == 0 {
+        return true;
+    }
+    !matches!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::EACCES | libc::EPERM | libc::EROFS)
+    )
 }
 
 /// The identity of a file's contents as the manifest records it.
@@ -181,7 +222,7 @@ fn parse_entry(line: &str) -> Option<(Identity, &str, &str)> {
 fn read_manifest(root: &Path, trust: Trust) -> Option<String> {
     let path = root.join(MANIFEST_NAME);
     let metadata = std::fs::symlink_metadata(&path).ok()?;
-    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES || !trust.holds(&metadata) {
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES || !trust.holds(&path, &metadata) {
         return None;
     }
     let mut text = String::new();
@@ -193,12 +234,13 @@ fn read_manifest(root: &Path, trust: Trust) -> Option<String> {
     text.strip_prefix(HEADER)?.strip_prefix('\n').map(str::to_string)
 }
 
-/// Whether a root-owned manifest in one of `roots` records `path` with the digest `expected` and
-/// the identity `path` has now, in a store nothing the effective user may write can have altered.
-pub(crate) fn vouches(path: &Path, expected: &str, roots: &[PathBuf], trust: Trust) -> bool {
-    let Ok(resolved) = std::fs::canonicalize(path) else {
-        return false;
-    };
+/// The metadata of the file `path` resolves to, when a root-owned manifest in one of `roots`
+/// records it with the digest `expected` and the identity it has now, in a store nothing the
+/// effective user may write can have altered. The metadata is that of the opened file the
+/// manifest entry was compared against, so a caller recording the file's identity records the
+/// one that was vouched for even if a symlink is repointed afterwards.
+pub(crate) fn vouches(path: &Path, expected: &str, roots: &[PathBuf], trust: Trust) -> Option<std::fs::Metadata> {
+    let resolved = std::fs::canonicalize(path).ok()?;
     for root in roots {
         let Ok(root) = std::fs::canonicalize(root) else {
             continue;
@@ -206,33 +248,28 @@ pub(crate) fn vouches(path: &Path, expected: &str, roots: &[PathBuf], trust: Tru
         let Ok(relative) = resolved.strip_prefix(&root) else {
             continue;
         };
-        let Some(relative) = relative.to_str() else {
-            return false;
-        };
-        let Ok(metadata) = std::fs::metadata(&resolved) else {
-            return false;
-        };
-        if !metadata.is_file() || !trust.holds(&metadata) || !directories_held(&root, &resolved, trust) {
-            return false;
+        let relative = relative.to_str()?;
+        let metadata = std::fs::File::open(&resolved).and_then(|file| file.metadata()).ok()?;
+        if !metadata.is_file() || !trust.holds(&resolved, &metadata) || !directories_held(&root, &resolved, trust) {
+            return None;
         }
-        let Some(manifest) = read_manifest(&root, trust) else {
-            return false;
-        };
+        let manifest = read_manifest(&root, trust)?;
         let current = Identity::of(&metadata);
         return manifest
             .lines()
             .filter_map(parse_entry)
             .any(|(identity, sha256, recorded)| {
                 recorded == relative && identity == current && sha256.eq_ignore_ascii_case(expected)
-            });
+            })
+            .then_some(metadata);
     }
-    false
+    None
 }
 
 fn directories_held(root: &Path, file: &Path, trust: Trust) -> bool {
     let mut dir = file.parent();
     while let Some(current) = dir {
-        if !std::fs::metadata(current).is_ok_and(|metadata| trust.holds(&metadata)) {
+        if !std::fs::metadata(current).is_ok_and(|metadata| trust.holds(current, &metadata)) {
             return false;
         }
         if current == root {
@@ -253,6 +290,7 @@ mod tests {
         Trust {
             owner: me,
             effective: me.wrapping_add(1),
+            probe_access: false,
         }
     }
 
@@ -277,7 +315,7 @@ mod tests {
         let (root, file) = store(b"weights");
         assert_eq!(seal_model_store(root.path()).unwrap(), 1);
 
-        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()));
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_some());
     }
 
     #[test]
@@ -287,7 +325,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::write(&file, b"wxights").unwrap();
 
-        assert!(!vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()));
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_none());
     }
 
     #[test]
@@ -296,7 +334,7 @@ mod tests {
         seal_model_store(root.path()).unwrap();
         std::fs::write(&file, b"wxights").unwrap();
 
-        assert!(!vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()));
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_none());
     }
 
     #[test]
@@ -304,7 +342,7 @@ mod tests {
         let (root, file) = store(b"weights");
         seal_model_store(root.path()).unwrap();
 
-        assert!(!vouches(&file, &sha(b"other"), &roots(&root), runtime_trust()));
+        assert!(vouches(&file, &sha(b"other"), &roots(&root), runtime_trust()).is_none());
     }
 
     #[test]
@@ -315,7 +353,7 @@ mod tests {
         let mode = std::os::unix::fs::PermissionsExt::from_mode(0o666);
         std::fs::set_permissions(&manifest, mode).unwrap();
 
-        assert!(!vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()));
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_none());
     }
 
     #[test]
@@ -324,7 +362,7 @@ mod tests {
         seal_model_store(root.path()).unwrap();
         std::fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o664)).unwrap();
 
-        assert!(!vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()));
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_none());
     }
 
     #[test]
@@ -335,9 +373,10 @@ mod tests {
         let same_user = Trust {
             owner: me,
             effective: me,
+            probe_access: false,
         };
 
-        assert!(!vouches(&file, &sha(b"weights"), &roots(&root), same_user));
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), same_user).is_none());
     }
 
     #[test]
@@ -347,6 +386,64 @@ mod tests {
         seal_model_store(root.path()).unwrap();
         seal_model_store(other.path()).unwrap();
 
-        assert!(!vouches(&outside, &sha(b"weights"), &roots(&root), runtime_trust()));
+        assert!(vouches(&outside, &sha(b"weights"), &roots(&root), runtime_trust()).is_none());
+    }
+
+    #[test]
+    fn vouching_returns_the_identity_of_the_file_a_symlink_resolves_to() {
+        use std::os::unix::fs::symlink;
+
+        let (root, blob) = store(b"weights");
+        let link = root.path().join("snapshot.onnx");
+        symlink(&blob, &link).unwrap();
+        seal_model_store(root.path()).unwrap();
+
+        let metadata = vouches(&link, &sha(b"weights"), &roots(&root), runtime_trust()).unwrap();
+
+        let target = std::fs::metadata(&blob).unwrap();
+        assert_eq!((metadata.dev(), metadata.ino()), (target.dev(), target.ino()));
+        let link_itself = std::fs::symlink_metadata(&link).unwrap();
+        assert_ne!(metadata.ino(), link_itself.ino());
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+
+    fn set_directory_modes(root: &Path, mode: u32) {
+        set_mode(root, mode);
+        for entry in std::fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                set_directory_modes(&path, mode);
+            }
+        }
+    }
+
+    #[test]
+    fn write_access_the_mode_bits_do_not_show_withdraws_trust() {
+        if effective_uid() == 0 {
+            return;
+        }
+        let me = std::fs::metadata(".").unwrap().uid();
+        let probing = Trust {
+            owner: me,
+            effective: me.wrapping_add(1),
+            probe_access: true,
+        };
+        let (root, file) = store(b"weights");
+        set_mode(&file, 0o444);
+        seal_model_store(root.path()).unwrap();
+        set_mode(&root.path().join(MANIFEST_NAME), 0o444);
+
+        // The running user owns and can write the directories, as an ACL grant would let it,
+        // while the mode bits say nothing about group or world.
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), runtime_trust()).is_some());
+        assert!(vouches(&file, &sha(b"weights"), &roots(&root), probing).is_none());
+
+        set_directory_modes(root.path(), 0o555);
+        let held = vouches(&file, &sha(b"weights"), &roots(&root), probing).is_some();
+        set_directory_modes(root.path(), 0o755);
+        assert!(held, "a store the effective user cannot write must still be trusted");
     }
 }
