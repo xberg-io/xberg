@@ -2828,6 +2828,13 @@ impl VisualLineTexts {
     }
 }
 
+/// Whether `line`, the first line of a column, carries on the sentence that `prev`, the last
+/// line of the column before it, leaves open: `prev` does not end a sentence and `line` opens in
+/// lowercase. The two tests are the ones that join two paragraphs inside a column.
+fn runs_on_in_next_column(prev: &SegmentData, line: &SegmentData) -> bool {
+    !super::paragraphs::text_ends_sentence(&prev.text) && super::paragraphs::text_starts_lowercase(&line.text)
+}
+
 // GH#1806: values mirror the column-gutter bounds already measured for the equivalent
 // span-level question in `pdf::native::text` (`MIN_DENSE_COLUMN_GUTTER_FRACTION`/`_PTS`,
 // `MAX_DENSE_COLUMN_GUTTER_FRACTION`, `FULL_WIDTH_FURNITURE_FRACTION`), restated here
@@ -3278,14 +3285,20 @@ fn blocks_to_paragraphs(
             // (see `page_column_corridor`), so it can never satisfy "opposite sides" and is
             // unaffected; a heading's own two sides sharing a baseline are two entries in
             // `lines`, not one, so `starts_new_line` (required here) already excludes that
-            // case, which `find_heading_runs` handles on its own path (GH#1809). ~keep
-            let crosses_column_corridor = starts_new_line
+            // case, which `find_heading_runs` handles on its own path (GH#1809). A paragraph that
+            // stops short of the end of a sentence at the foot of one column and carries on in
+            // lowercase at the top of the next is one paragraph, so across the corridor neither
+            // this term nor `crossed_gap` breaks it: the next column starts above the foot of the
+            // first, so every paragraph gap of the page lies between the two baselines (#4153). ~keep
+            let across_corridor = starts_new_line
                 && column_corridor.is_some_and(|(corridor_left, corridor_right)| {
                     let (prev_left, prev_right) = prev.upright_advance_extent();
                     let (line_left, line_right) = line.upright_advance_extent();
                     (prev_right <= corridor_left && line_left >= corridor_right)
                         || (line_right <= corridor_left && prev_left >= corridor_right)
                 });
+            let runs_on_across_corridor = across_corridor && runs_on_in_next_column(prev, line);
+            let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
             // An italic outline heading (`B. Motor Vehicle Emissions Budgets and Transportation
             // Conformity`) ends where the upright body beneath it begins. The heading and its
             // body share size, weight and line pitch, so without this term 2026-13845's
@@ -3299,7 +3312,7 @@ fn blocks_to_paragraphs(
                 || starts_section
                 || accent_over_formula
                 || follows_section
-                || crossed_gap
+                || (crossed_gap && !runs_on_across_corridor)
                 || crosses_column_corridor
                 || ends_italic_heading
         };
