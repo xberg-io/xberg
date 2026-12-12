@@ -45,7 +45,7 @@
 //! 18 reference, 19 reference_content, 20 seal, 21 table, 22 text, 23 vertical_text,
 //! 24 vision_footnote.
 
-use std::time::Instant;
+use web_time::Instant;
 
 use image::RgbImage;
 use ndarray::{Array2, Array4};

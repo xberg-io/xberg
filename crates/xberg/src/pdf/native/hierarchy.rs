@@ -1268,9 +1268,10 @@ fn resolve_untyped_pagination(
     if !(frame.height().is_finite() && frame.height() > 0.0) {
         return;
     }
-    let tables = table_extents(&page_text_data.spans, display_cols, display_rows);
+    let mut tables = table_extents(&page_text_data.spans, display_cols, display_rows);
     let line_height = median_line_height(&page_text_data.spans, display_rows);
     let mut pending: Vec<BandRun> = Vec::new();
+    let mut tagged_body: Vec<BandRun> = Vec::new();
     for (index, span) in page_text_data.spans.iter_mut().enumerate() {
         if span.artifact_type.as_ref() != Some(&untyped) {
             continue;
@@ -1278,23 +1279,50 @@ fn resolve_untyped_pagination(
         let bbox = span.page_bbox();
         let rows = display_rows(&bbox);
         span.artifact_type = untyped_tag_at_rows(rows.0, rows.1, frame);
-        if matches!(
-            span.artifact_type,
-            Some(ArtifactType::Pagination(
-                PaginationSubtype::Header | PaginationSubtype::PageNumber
-            ))
-        ) {
-            pending.push(BandRun {
-                index,
-                cols: display_cols(&bbox),
-                rows,
-            });
+        let run = BandRun {
+            index,
+            cols: display_cols(&bbox),
+            rows,
+        };
+        match span.artifact_type {
+            None if !span.text.trim().is_empty() => tagged_body.push(run),
+            Some(ArtifactType::Pagination(PaginationSubtype::Header | PaginationSubtype::PageNumber)) => {
+                pending.push(run);
+            }
+            _ => {}
         }
     }
-    release_table_lines(&mut page_text_data.spans, pending, tables, line_height);
+    let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
+    grow_tables_over_tagged_header_rows(&mut tables, tagged_body, column_slack);
+    release_table_lines(&mut page_text_data.spans, pending, tables, column_slack);
 }
 
-/// A span the position rule tagged as pagination, with its display extent.
+/// ~keep A producer that repeats a table's header rows on every page can tag them as untyped pagination, from
+/// the title down to the column heads, so the rows below the top band are body text that is not a table row: the
+/// `(line 1a)` and `And the number of allowances is:` cells of the IRS wage bracket tables. Each such span inside
+/// the table's columns that stands within [`TABLE_ROW_GAP_HEIGHTS`] of its own height above the table, or above a
+/// span already taken, grows `grown_rows` upward, so a title stacked on those rows is judged against their top.
+/// Untagged text never grows a table, so prose above a table does not carry a running head down to it.
+fn grow_tables_over_tagged_header_rows(tables: &mut [TableExtent], mut body: Vec<BandRun>, column_slack: f32) {
+    body.retain(|cell| {
+        [cell.cols.0, cell.cols.1, cell.rows.0, cell.rows.1]
+            .iter()
+            .all(|v| v.is_finite())
+    });
+    body.sort_by(|a, b| a.rows.0.total_cmp(&b.rows.0));
+    for table in tables {
+        for cell in body.iter().filter(|cell| cell.rows.0 >= table.rows.0) {
+            let reach = (cell.rows.1 - cell.rows.0) * TABLE_ROW_GAP_HEIGHTS;
+            let inside_columns =
+                cell.cols.0 >= table.cols.0 - column_slack && cell.cols.1 <= table.cols.1 + column_slack;
+            if inside_columns && cell.rows.0 <= table.grown_rows.1 + reach {
+                table.grown_rows.1 = table.grown_rows.1.max(cell.rows.1);
+            }
+        }
+    }
+}
+
+/// A span carrying an untyped pagination tag, with its display extent.
 struct BandRun {
     index: usize,
     cols: (f32, f32),
@@ -1305,13 +1333,13 @@ struct BandRun {
 /// band runs that a table reaches becomes body text. Lines are judged from the table upward, and a released line
 /// joins the rows that a caption set across the table's full width is judged against, so a table's title above
 /// the header it owns is kept without a running head standing as far from the same header being kept too. A
-/// title is set a little wider than the table's grid, by up to a line height of the page's own text
-/// (`line_height`).
+/// title is set a little wider than the table's grid, or centred on it, by up to a line height of the page's own
+/// text (`column_slack`).
 fn release_table_lines(
     spans: &mut [xberg_native_pdf::layout::TextSpan],
     mut pending: Vec<BandRun>,
     mut tables: Vec<TableExtent>,
-    line_height: f32,
+    column_slack: f32,
 ) {
     pending.sort_by(|a, b| b.rows.0.total_cmp(&a.rows.0));
     let mut lines: Vec<&[BandRun]> = Vec::new();
@@ -1325,7 +1353,6 @@ fn release_table_lines(
         lines.push(&pending[start..end]);
         start = end;
     }
-    let column_slack = TABLE_COLUMN_SLACK_PTS.max(line_height);
     for line in lines.into_iter().rev() {
         let cols = line.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |acc, run| {
             (acc.0.min(run.cols.0), acc.1.max(run.cols.1))
@@ -1371,13 +1398,15 @@ struct TableExtent {
 impl TableExtent {
     /// True when a run over `cols` and `rows` lies within the table's columns, give or take `column_slack`, inside
     /// the box or within [`TABLE_ROW_GAP_HEIGHTS`] of its own height of an edge: the spanning header or caption a
-    /// table owns.
+    /// table owns. A caption set across the table, or centred on it, is also judged against `grown_rows`; a
+    /// running head set flush with one edge of the table is not.
     fn reaches(&self, cols: (f32, f32), rows: (f32, f32), column_slack: f32) -> bool {
         let reach = (rows.1 - rows.0) * TABLE_ROW_GAP_HEIGHTS;
         let within = |extent: (f32, f32)| rows.0 <= extent.1 + reach && rows.1 >= extent.0 - reach;
         let inside_columns = cols.0 >= self.cols.0 - column_slack && cols.1 <= self.cols.1 + column_slack;
         let across_table = cols.0 <= self.cols.0 + column_slack && cols.1 >= self.cols.1 - column_slack;
-        inside_columns && (within(self.rows) || across_table && within(self.grown_rows))
+        let centred = ((cols.0 + cols.1) - (self.cols.0 + self.cols.1)).abs() / 2.0 <= column_slack;
+        inside_columns && (within(self.rows) || (across_table || centred) && within(self.grown_rows))
     }
 }
 
@@ -1741,6 +1770,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
     // rayon's work-stealing pool needs OS threads; wasm32 has none. ~keep
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use crate::core::config::concurrency::ForkSafeCollect as _;
         use rayon::prelude::*;
         let memo = reading_order_memo::ReadingOrderMemoShare::of_current_thread();
         // Each page runs under the caller's subscriber and span, which rayon workers do not
@@ -1756,7 +1786,7 @@ pub(super) fn read_pages<T: Send>(count: usize, read: impl Fn(usize) -> Result<T
                     read(page)
                 })
             })
-            .collect();
+            .fork_safe_collect();
         pages.into_iter().collect()
     }
     #[cfg(target_arch = "wasm32")]
@@ -3597,9 +3627,38 @@ mod tests {
         }
     }
 
+    /// Runs in a child process. While the scoped subscriber is the only live dispatcher,
+    /// tracing-core resolves a callsite's interest from the registering thread's default alone, so
+    /// a sibling test that first reaches `xberg::pdf::page_read` on a subscriber-less thread
+    /// caches it as `never` for the whole process and the capture records no page spans.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn read_pages_opens_each_page_span_under_the_callers_span() {
+        const CHILD_VARIABLE: &str = "XBERG_READ_PAGES_SPAN_PARENT_CHILD";
+        let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+        let test_name = format!("{module}::read_pages_opens_each_page_span_under_the_callers_span");
+        if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test_name.as_str()) {
+            read_pages_page_spans_under_a_scoped_subscriber();
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &test_name, "--nocapture"])
+            .env(CHILD_VARIABLE, &test_name)
+            .output()
+            .expect("isolated page span test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success()
+                && stdout.contains("running 1 test")
+                && stdout.lines().any(|line| line == format!("test {test_name} ... ok"))
+                && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+            "the child must run exactly this test and pass:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_pages_page_spans_under_a_scoped_subscriber() {
         use std::sync::{Arc, Mutex};
         use tracing_subscriber::layer::SubscriberExt;
 

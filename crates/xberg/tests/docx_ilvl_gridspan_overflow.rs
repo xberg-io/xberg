@@ -117,6 +117,10 @@ fn markdown_config() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Markdown,
+        pages: Some(xberg::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }

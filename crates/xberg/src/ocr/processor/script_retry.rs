@@ -1008,7 +1008,7 @@ pub(super) fn run(
     if cacheability::ocr_stop_requested() {
         return Ok(None);
     }
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let image = first
         .thresholded_image()
         .map_err(|e| engine_error("thresholded image", e))?;
@@ -2045,7 +2045,7 @@ mod tests {
     #[tokio::test]
     async fn retry_worker_skips_stages_when_deadline_has_passed_before_stop_signal() {
         let token = crate::cancellation::CancellationToken::new();
-        token.set_deadline(std::time::Instant::now());
+        token.set_deadline(web_time::Instant::now());
         assert!(!token.is_cancelled());
         assert!(!token.stop_requested());
         cacheability::with_ocr_cancellation(Some(&token), async {
@@ -2850,7 +2850,7 @@ mod tests {
                         match stop {
                             Some("cancel") => token.cancel(),
                             Some("soft stop") => token.request_stop(),
-                            Some("deadline") => token.set_deadline(std::time::Instant::now()),
+                            Some("deadline") => token.set_deadline(web_time::Instant::now()),
                             _ => {}
                         }
                         Err(engine_error("retry recognize", "injected Khmer error"))

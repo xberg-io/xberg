@@ -356,28 +356,26 @@ impl Plugin for PptExtractor {
     }
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl InternalDocumentExtractor for PptExtractor {
-    async fn extract_content(
-        &self,
-        content: &[u8],
+/// The embedded-object limits for `config`, or `None` when archive recursion is off.
+fn embedded_limits(config: &ExtractionConfig) -> Option<EmbeddedObjectLimits> {
+    (config.max_archive_depth > 0).then(|| {
+        let security_limits = config.security_limits.clone().unwrap_or_default();
+        EmbeddedObjectLimits {
+            max_object_bytes: config
+                .max_embedded_file_bytes
+                .unwrap_or(security_limits.max_archive_size as u64) as usize,
+            max_objects: security_limits.max_files_in_archive,
+        }
+    })
+}
+
+impl PptExtractor {
+    /// Build the document from a finished PPT parse, including embedded-object children.
+    async fn finish_document(
+        mut result: crate::extraction::ppt::PptExtractionResult,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let include_master_slides = config.content_filter.as_ref().is_some_and(|f| f.include_headers);
-        let extract_images = config.needs_image_data();
-
-        let embedded = (config.max_archive_depth > 0).then(|| {
-            let security_limits = config.security_limits.clone().unwrap_or_default();
-            EmbeddedObjectLimits {
-                max_object_bytes: config
-                    .max_embedded_file_bytes
-                    .unwrap_or(security_limits.max_archive_size as u64) as usize,
-                max_objects: security_limits.max_files_in_archive,
-            }
-        });
-        let mut result = run_ppt_extraction(content, config, include_master_slides, extract_images, embedded).await?;
         let embedded_objects = std::mem::take(&mut result.embedded_objects);
 
         let meta_title = result.metadata.title;
@@ -420,6 +418,52 @@ impl InternalDocumentExtractor for PptExtractor {
         };
 
         Ok(doc)
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+impl InternalDocumentExtractor for PptExtractor {
+    async fn extract_content(
+        &self,
+        content: &[u8],
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let include_master_slides = config.content_filter.as_ref().is_some_and(|f| f.include_headers);
+        let extract_images = config.needs_image_data();
+
+        let embedded = embedded_limits(config);
+        let result = run_ppt_extraction(content, config, include_master_slides, extract_images, embedded).await?;
+        Self::finish_document(result, mime_type, config).await
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let include_master_slides = config.content_filter.as_ref().is_some_and(|f| f.include_headers);
+        let extract_images = config.needs_image_data();
+        let embedded = embedded_limits(config);
+        check_cancelled(config.cancel_token.as_ref())?;
+        let path = path.to_path_buf();
+        let span = tracing::Span::current();
+        let result = tokio::task::spawn_blocking(move || -> crate::error::Result<_> {
+            let _guard = span.entered();
+            let bytes = crate::core::io::open_file_bytes(&path)?;
+            crate::extraction::ppt::extract_ppt_with_embedded_objects(
+                &bytes,
+                include_master_slides,
+                extract_images,
+                embedded,
+            )
+        })
+        .await
+        .map_err(|e| crate::error::XbergError::parsing(format!("PPT extraction task failed: {e}")))??;
+        Self::finish_document(result, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

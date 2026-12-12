@@ -1,0 +1,269 @@
+use super::*;
+use crate::document::PdfDocument;
+use crate::rendering::RenderOptions;
+use crate::rendering::page_renderer::PageRenderer;
+use std::sync::atomic::Ordering;
+
+const SIZE: u32 = 64;
+const FULL_BYTES: usize = (SIZE * SIZE * 4) as usize;
+
+fn document_from_objects(objects: &[String]) -> PdfDocument {
+    let mut bytes = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for offset in &offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len() + 1
+        )
+        .as_bytes(),
+    );
+    PdfDocument::from_bytes(bytes).expect("synthetic PDF")
+}
+
+fn stream(dict: &str, content: &str) -> String {
+    format!("<< {dict} /Length {} >>\nstream\n{content}\nendstream", content.len())
+}
+
+/// A page with a coloured backdrop that paints form `/Fm` under ExtGState `/GS`. The form is a
+/// transparency group with `group` entries and `bbox`; `/GS` may name the soft-mask form 6.
+fn group_document(ext_g_state: &str, group: &str, bbox: &str, form_content: &str) -> PdfDocument {
+    let mask = format!(
+        "0.8 g 0 0 {} {SIZE} re f 0.3 g {} 0 {} {SIZE} re f",
+        SIZE / 2,
+        SIZE / 2,
+        SIZE / 2
+    );
+    group_document_with_mask(ext_g_state, group, bbox, form_content, &mask)
+}
+
+/// [`group_document`] with `mask` as the content of soft-mask form 6. The form's resources name
+/// `/T3`, a Type 3 font whose glyph `a` paints a half-transparent 1.4-em square from -0.2 em.
+fn group_document_with_mask(ext_g_state: &str, group: &str, bbox: &str, form_content: &str, mask: &str) -> PdfDocument {
+    let page = format!("0.9 0.5 0.2 rg 0 0 {SIZE} {SIZE} re f /GS gs /Fm Do");
+    let type3 = "/T3 << /Type /Font /Subtype /Type3 /FontBBox [-200 -200 1200 1200] \
+                 /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 7 0 R >> \
+                 /Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] \
+                 /Resources << /ExtGState << /Half << /ca 0.5 >> >> >> >>";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIZE} {SIZE}] /Contents 4 0 R \
+             /Resources << /XObject << /Fm 5 0 R >> /ExtGState << /GS << {ext_g_state} >> >> >> >>"
+        ),
+        stream("", &page),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox {bbox} /Group << /S /Transparency {group} >> \
+                 /Resources << /ExtGState << /Half << /ca 0.5 /CA 0.6 >> >> /Font << {type3} >> >>"
+            ),
+            form_content,
+        ),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 {SIZE} {SIZE}] \
+                 /Group << /S /Transparency /CS /DeviceGray >>"
+            ),
+            mask,
+        ),
+        stream("", "1000 0 d0 /Half gs 0 0 1 rg -200 -200 1400 1400 re f"),
+    ];
+    document_from_objects(&objects)
+}
+
+/// Renders `doc` with the narrowed snapshots and with whole-page ones; returns both rasters and
+/// the snapshot bytes each run took.
+fn render_both(doc: &PdfDocument) -> ((Vec<u8>, usize), (Vec<u8>, usize)) {
+    let render = |full: bool| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.full_group_snapshots = full;
+        let image = renderer.render_page(doc, 0).expect("synthetic page renders");
+        assert_eq!(image.data.len(), FULL_BYTES, "the page renders at one pixel per point");
+        (image.data, renderer.rgba_snapshot_bytes.load(Ordering::Relaxed))
+    };
+    (render(false), render(true))
+}
+
+fn assert_narrowed_matches_full(doc: &PdfDocument, case: &str) -> usize {
+    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(doc);
+    assert!(
+        narrowed == full,
+        "{case}: the narrowed snapshot must render the same bytes as the whole-page one"
+    );
+    assert!(full_bytes > 0, "{case}: the control must take a snapshot");
+    assert!(
+        narrowed_bytes < full_bytes,
+        "{case}: the snapshot must be narrowed ({narrowed_bytes} of {full_bytes} bytes)"
+    );
+    narrowed_bytes
+}
+
+const SOFT_MASK: &str = "/SMask << /Type /Mask /S /Luminosity /G 6 0 R /BC [0.5] >> /ca 0.7";
+const BLEND_MODES: [&str; 8] = [
+    "Normal",
+    "Multiply",
+    "Screen",
+    "Difference",
+    "ColorDodge",
+    "SoftLight",
+    "Hue",
+    "Luminosity",
+];
+
+#[test]
+fn soft_masked_group_at_the_page_edge_matches_the_whole_page_snapshot() {
+    // The fill reaches the right and bottom raster edges and has anti-aliased left and top edges.
+    let content = "0 0.4 1 rg 20.3 0 43.7 30.6 re f /Half gs 1 0 0 rg 30.5 10.5 40 10 re f";
+    for mode in BLEND_MODES {
+        for isolated in [true, false] {
+            let doc = group_document(
+                &format!("{SOFT_MASK} /BM /{mode}"),
+                &format!("/I {isolated}"),
+                &format!("[0 0 {SIZE} {SIZE}]"),
+                content,
+            );
+            let bytes = assert_narrowed_matches_full(&doc, &format!("{mode} isolated={isolated}"));
+            // Columns 20..64 by the 31 bottom rows the fill reaches.
+            assert_eq!(bytes, 44 * 31 * 4, "{mode} isolated={isolated}: snapshot rect");
+        }
+    }
+}
+
+#[test]
+fn soft_masked_group_with_a_stroke_near_its_bbox_matches_the_whole_page_snapshot() {
+    // A wide mitred stroke reaches past the /BBox the group is clipped to.
+    let content = "6 w 0 j 0 0.6 0 RG 12.5 12.5 27 27 re S";
+    for isolated in [true, false] {
+        let doc = group_document(
+            &format!("{SOFT_MASK} /BM /Multiply"),
+            &format!("/I {isolated}"),
+            "[10 10 42 42]",
+            content,
+        );
+        let bytes = assert_narrowed_matches_full(&doc, &format!("stroke isolated={isolated}"));
+        // The /BBox, grown half a pixel and anti-aliased, spans rows and columns 9..55 at most.
+        assert!(bytes <= 46 * 46 * 4, "stroke isolated={isolated}: {bytes} bytes");
+    }
+}
+
+#[test]
+fn soft_masked_group_without_a_usable_bbox_matches_the_whole_page_snapshot() {
+    // A zero-extent /BBox is not honoured, so the stroke is bounded only by what it paints.
+    let content = "5 w 2 j 1 0 1 RG 8.2 8.2 m 30.7 40.1 l 50 9 l S";
+    let doc = group_document(&format!("{SOFT_MASK} /BM /Screen"), "/I false", "[0 0 0 0]", content);
+    assert_narrowed_matches_full(&doc, "unbounded stroke");
+}
+
+#[test]
+fn knockout_group_at_the_page_edge_matches_the_whole_page_snapshot() {
+    // Overlapping translucent paints, one reaching the raster corner and one stroked past /BBox.
+    let content = "/Half gs 0 0 1 rg 30.4 0 33.6 20.2 re f 1 0 0 rg 40 5 24 30 re f \
+                   4 w 0 0.5 0 RG 33.5 3.5 20 20 re S";
+    for (bbox, isolated) in [
+        (format!("[30 0 {SIZE} 36]"), true),
+        (format!("[30 0 {SIZE} 36]"), false),
+        ("[32 2 56 26]".to_string(), false),
+    ] {
+        let doc = group_document("/ca 1", &format!("/I {isolated} /K true"), &bbox, content);
+        assert_narrowed_matches_full(&doc, &format!("knockout {bbox} isolated={isolated}"));
+    }
+}
+
+#[test]
+fn soft_masked_knockout_group_matches_the_whole_page_snapshot() {
+    let content = "/Half gs 0 0 1 rg 30.4 0 33.6 20.2 re f 1 0 0 rg 40 5 24 30 re f";
+    let doc = group_document(
+        &format!("{SOFT_MASK} /BM /Multiply"),
+        "/I true /K true",
+        &format!("[30 0 {SIZE} 36]"),
+        content,
+    );
+    assert_narrowed_matches_full(&doc, "soft-masked knockout");
+}
+
+#[test]
+fn bounds_hold_exactly_the_touched_pixels() {
+    let touched = [(3, 1), (9, 1), (0, 4), (11, 5)];
+    let rect = PixelRect::bounding(12, 6, |pixel| touched.contains(&(pixel % 12, pixel / 12)));
+    assert_eq!(
+        rect,
+        Some(PixelRect {
+            left: 0,
+            top: 1,
+            right: 12,
+            bottom: 6
+        })
+    );
+    assert_eq!(PixelRect::bounding(12, 6, |_| false), None);
+}
+
+#[test]
+fn region_snapshot_restores_only_its_rectangle() {
+    let mut pixmap = Pixmap::new(5, 4).expect("pixmap");
+    for (index, byte) in pixmap.data_mut().iter_mut().enumerate() {
+        *byte = index as u8;
+    }
+    let original = pixmap.data().to_vec();
+    let rect = PixelRect {
+        left: 1,
+        top: 1,
+        right: 4,
+        bottom: 3,
+    };
+    let snapshot = RgbaSnapshot::region(&pixmap, Some(rect));
+    assert_eq!(snapshot.byte_len(), 3 * 2 * 4);
+    assert_eq!(snapshot.rows().map(|(first, _)| first).collect::<Vec<_>>(), vec![6, 11]);
+    pixmap.data_mut().fill(255);
+    snapshot.restore(&mut pixmap);
+    for (pixel, bytes) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (pixel % 5, pixel / 5);
+        let expected: &[u8] = if (1..4).contains(&x) && (1..3).contains(&y) {
+            &original[pixel * 4..pixel * 4 + 4]
+        } else {
+            &[255; 4]
+        };
+        assert_eq!(bytes.as_slice(), expected, "pixel ({x}, {y})");
+    }
+    assert_eq!(RgbaSnapshot::region(&pixmap, None).rows().count(), 0);
+}
+
+#[test]
+fn knockout_group_showing_type3_glyphs_past_its_clip_matches_the_whole_page_snapshot() {
+    // A Type 3 glyph procedure ignores the group's clip, so these two overlapping translucent
+    // glyphs paint well outside the 10-point /BBox, where they must still knock each other out.
+    let content = "BT /T3 20 Tf 25 25 Td (a) Tj 6 6 Td (a) Tj ET";
+    let doc = group_document("/ca 1", "/I false /K true", "[30 30 40 40]", content);
+    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
+    assert!(
+        narrowed == full,
+        "Type 3 glyphs must knock out as with whole-page snapshots"
+    );
+    assert!(full_bytes > 0, "the control must take a knockout snapshot");
+    assert_eq!(
+        narrowed_bytes, full_bytes,
+        "a group showing Type 3 text keeps the whole page"
+    );
+}
+
+#[test]
+fn soft_mask_transfer_yielding_nan_matches_the_whole_page_snapshot() {
+    // `0.5 + x^-1 * 0` is NaN where the luminosity is 0: the right half of the mask.
+    let transfer = "/TR << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N -1 >>";
+    let doc = group_document_with_mask(
+        &format!("/SMask << /Type /Mask /S /Luminosity /G 6 0 R {transfer} >>"),
+        "/I true",
+        &format!("[0 0 {SIZE} {SIZE}]"),
+        "0 0 1 rg 4 4 20 20 re f",
+        &format!("0.8 g 0 0 {} {SIZE} re f", SIZE / 2),
+    );
+    assert_narrowed_matches_full(&doc, "NaN transfer");
+}

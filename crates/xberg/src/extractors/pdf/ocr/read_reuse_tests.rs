@@ -940,7 +940,8 @@ fn retention_cap_does_not_follow_a_huge_requested_content_limit() {
 
 #[test]
 fn insert_clones_the_read_before_waiting_for_the_state_lock() {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
     let reuse = reuse();
     let backend = tesseract_typed_backend();
     let table = Arc::new(crate::types::Table {

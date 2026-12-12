@@ -129,6 +129,13 @@ use std::borrow::Cow;
 use crate::core::config::ExtractionConfig;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use crate::core::config::OcrQualityThresholds;
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+use crate::core::config::concurrency::ForkSafeCollect as _;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 use image::ImageEncoder;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -4628,7 +4635,7 @@ fn encode_selected_pages(
         page_images
             .par_iter()
             .map(|(page_idx, image)| encode_one_page(*page_idx, image, security_limits))
-            .collect()
+            .fork_safe_collect()
     }
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
     {
@@ -10506,7 +10513,7 @@ mod in_flight_page_tests {
             completion
         });
         wait.await.unwrap();
-        token.set_deadline(std::time::Instant::now());
+        token.set_deadline(web_time::Instant::now());
         assert!(token.time_limit_reached());
 
         let (result, expired) = join_set.join_next().await.unwrap().unwrap();

@@ -329,6 +329,17 @@ xberg batch documents/*.pdf --format json
 xberg batch documents/*.pdf --format text
 ```
 
+### Streaming Batch Output
+
+By default `batch` holds every result until the whole batch finishes, then writes one JSON envelope. `--stream` extracts the inputs in windows of 16 and writes each window as it finishes, so memory stays bounded by one window. The default output is unchanged.
+
+```bash title="Terminal"
+xberg batch documents/*.pdf --stream --format json
+xberg batch documents/*.pdf --stream --format text
+```
+
+With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}` object per line, in input order, then a final `{"summary": {"inputs", "results", "errors", "total_ms", "per_file_ms"}}` line. `source_index` and error `index` refer to the position in the whole input list. With `--output DIR`, files are written as each window finishes. `--format toon` is rejected under `--stream`.
+
 ### Batch with OCR
 
 ```bash title="Terminal"
@@ -1053,6 +1064,9 @@ xberg cache warm --layout-model pp_doc_layout_v3
 
 # Tesseract: choose the model sets (default: fast) and languages (default: all 126)
 xberg cache warm --tessdata-model fast,best --tessdata-languages eng,deu
+
+# Tesseract only: skip PaddleOCR and every other model family
+xberg cache warm --tessdata-only --tessdata-languages deu,deu_latf
 ```
 
 ### Model Manifest

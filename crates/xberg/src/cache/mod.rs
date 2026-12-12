@@ -363,7 +363,7 @@ mod tests {
             cache.set(&format!("k{i}"), vec![7u8; 4096], None, None, None).unwrap();
         }
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = web_time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             let remaining = std::fs::read_dir(cache.cache_dir())
                 .unwrap()
@@ -374,7 +374,7 @@ mod tests {
                 break;
             }
             assert!(
-                std::time::Instant::now() < deadline,
+                web_time::Instant::now() < deadline,
                 "cleanup never evicted: {remaining} left"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));

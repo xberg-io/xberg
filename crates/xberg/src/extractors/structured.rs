@@ -494,18 +494,18 @@ fn summarize_geojson(value: &serde_json::Value) -> serde_json::Value {
 }
 
 /// Builds the `metadata.additional` map for a structured-format extraction: field/format
-/// counts, the GeoJSON summarization flags when applicable, the flattened `path: value`
-/// view (xberg-io/xberg#166), and every parser-reported metadata entry. Split out of
+/// counts, the GeoJSON summarization flags when applicable, and every parser-reported
+/// metadata entry. The document's values live in `content`, never copied here. Split out of
 /// [`StructuredExtractor::extract_content`] purely to shorten that method.
 fn build_additional_metadata(
-    structured_result: &crate::extraction::structured::StructuredDataResult,
+    structured_result: crate::extraction::structured::StructuredDataResult,
     is_geojson: bool,
     summarize_geojson: bool,
 ) -> AHashMap<Cow<'static, str>, serde_json::Value> {
     let mut additional = AHashMap::new();
     additional.insert(
         Cow::Borrowed("field_count"),
-        serde_json::json!(structured_result.text_fields.len()),
+        serde_json::json!(structured_result.text_field_count),
     );
     additional.insert(
         Cow::Borrowed("data_format"),
@@ -516,23 +516,12 @@ fn build_additional_metadata(
             Cow::Borrowed("geojson_summarized"),
             serde_json::json!(summarize_geojson),
         );
-        if summarize_geojson && let Some(summary) = structured_result.value.as_ref() {
-            additional.insert(Cow::Borrowed("geojson_summary"), summary.clone());
+        if summarize_geojson && let Some(summary) = structured_result.value {
+            additional.insert(Cow::Borrowed("geojson_summary"), summary);
         }
     }
-    // Surface the full flattened `path: value` view instead of discarding it
-    // (xberg-io/xberg#166): the structured renderer above only emits headings/lists for
-    // a subset of shapes, so this is the one place a consumer can always get every leaf
-    // field as text, regardless of source format or nesting.
-    if !structured_result.flattened.is_empty() {
-        additional.insert(
-            Cow::Borrowed("flattened_fields"),
-            serde_json::json!(structured_result.flattened),
-        );
-    }
-
-    for (key, value) in &structured_result.metadata {
-        additional.insert(Cow::Owned(key.clone()), serde_json::json!(value));
+    for (key, value) in structured_result.metadata {
+        additional.insert(Cow::Owned(key), serde_json::Value::String(value));
     }
 
     additional
@@ -825,10 +814,9 @@ impl InternalDocumentExtractor for StructuredExtractor {
             _ => return Err(crate::XbergError::UnsupportedFormat(mime_type.to_string())),
         };
 
-        let additional = build_additional_metadata(&structured_result, is_geojson, summarize_geojson);
-
         let mut budget = SecurityBudget::from_config(config);
         let mut doc = build_internal_document(&structured_result, mime_type, &mut budget)?;
+        let additional = build_additional_metadata(structured_result, is_geojson, summarize_geojson);
         doc.mime_type = mime_type.to_string();
 
         doc.metadata = Metadata {

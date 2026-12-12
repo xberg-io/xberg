@@ -106,3 +106,139 @@ fn loose_one_line_entries_stay_separate_at_another_geometry() {
     let content = content(&page(14, 22.0, 34.0, &DAYS));
     assert_eq!(paragraphs(&content).len(), 5, "{content}");
 }
+
+const CLOSING: [&str; 3] = [
+    "Visitors who cannot come in person may write to the office and",
+    "ask for an appointment by post. The office answers every letter",
+    "within two weeks of receiving it.",
+];
+
+/// Six entries between two tight paragraphs: the second paragraph's first words do not join
+/// the last entry.
+#[test]
+fn loose_one_line_entries_between_two_tight_paragraphs_stay_separate() {
+    let days = [
+        "Monday 8 to 12",
+        "Tuesday 8 to 12",
+        "Wednesday closed",
+        "Thursday 8 to 12",
+        "Friday 8 to 11",
+        "Saturday closed",
+    ];
+    let mut stream = String::new();
+    let paragraph = [
+        "The office opens at eight in the morning and closes at noon on",
+        "weekdays. Visitors bring a valid identity card and the letter",
+        "they received by post.",
+    ];
+    for (k, text) in paragraph.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 720.0 - 16.0 * k as f32);
+    }
+    for (k, day) in days.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({day}) Tj ET\n", 688.0 - 23.0 * (k + 1) as f32);
+    }
+    let last = 688.0 - 23.0 * days.len() as f32;
+    for (k, text) in CLOSING.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", last - 23.0 - 16.0 * k as f32);
+    }
+
+    let content = content(&build(&stream));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 8, "{content}");
+    for (paragraph, day) in paragraphs[1..7].iter().zip(days) {
+        assert_eq!(paragraph.trim(), day, "{content}");
+    }
+}
+
+/// A 16pt heading, then `lines` at 10pt and `pitch` points apart, with no tight paragraph on
+/// the page to measure the leading from.
+fn below_a_heading(pitch: f32, lines: &[&str]) -> Vec<u8> {
+    let mut stream = String::from("BT /F1 16 Tf 72 720 Td (Opening hours) Tj ET\n");
+    for (k, text) in lines.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 692.0 - pitch * k as f32);
+    }
+    build(&stream)
+}
+
+#[test]
+fn loose_one_line_entries_directly_below_a_heading_stay_separate() {
+    let content = content(&below_a_heading(23.0, &DAYS));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 5, "{content}");
+    assert_eq!(paragraphs[0].trim(), "# Opening hours", "{content}");
+    for (paragraph, day) in paragraphs[1..].iter().zip(DAYS) {
+        assert_eq!(paragraph.trim(), day, "{content}");
+    }
+}
+
+/// Double-spaced prose below a heading has the same pitch as the entries, and here each line
+/// opens with a capital as an entry does, but its lines run to a prose measure: it stays one
+/// paragraph.
+#[test]
+fn double_spaced_prose_directly_below_a_heading_stays_one_paragraph() {
+    let prose = [
+        "The office opens at eight in the morning and closes at noon on",
+        "Weekdays and at ten on Saturdays. Visitors bring a valid identity",
+        "Card and the letter they received by post, which states the time",
+        "Of the appointment and the name of the clerk who will see them.",
+    ];
+    let content = content(&below_a_heading(23.0, &prose));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(paragraphs[0].trim(), "# Opening hours", "{content}");
+    assert_eq!(paragraphs[1].trim(), prose.join(" "), "{content}");
+}
+
+const WRAPPED_SENTENCE: [&str; 5] = [
+    "Alice and Bob visited Paris in",
+    "March, London in April, and Rome",
+    "In June. Then they returned to",
+    "Boston, where Carol met them at",
+    "Logan Airport on the first of July.",
+];
+
+/// GH#4144: a sentence wrapped in a narrow double-spaced column, each line opening with a
+/// capital, is one paragraph with no heading above it.
+#[test]
+fn wrapped_sentence_in_a_narrow_double_spaced_column_stays_one_paragraph() {
+    let stream: String = WRAPPED_SENTENCE
+        .iter()
+        .enumerate()
+        .map(|(k, text)| format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 720.0 - 23.0 * k as f32))
+        .collect();
+    let content = content(&build(&stream));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 1, "{content}");
+    assert_eq!(paragraphs[0].trim(), WRAPPED_SENTENCE.join(" "), "{content}");
+}
+
+/// GH#4144: the same sentence below a heading is one paragraph too.
+#[test]
+fn wrapped_sentence_in_a_narrow_double_spaced_column_below_a_heading_stays_one_paragraph() {
+    let content = content(&below_a_heading(23.0, &WRAPPED_SENTENCE));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(paragraphs[1].trim(), WRAPPED_SENTENCE.join(" "), "{content}");
+}
+
+/// GH#4144: a table's first line, `Day Hours`, is read with its rows, not apart from them.
+#[test]
+fn table_first_line_with_no_heading_is_not_split_from_its_rows() {
+    let lines = ["Day Hours", DAYS[0], DAYS[1], DAYS[2], DAYS[3]];
+    let stream: String = lines
+        .iter()
+        .enumerate()
+        .map(|(k, text)| format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 720.0 - 23.0 * k as f32))
+        .collect();
+    let content = content(&build(&stream));
+    assert_eq!(paragraphs(&content).len(), 1, "{content}");
+}
+
+/// A form label list below a heading is one paragraph per label: the heading says they are
+/// entries.
+#[test]
+fn form_labels_directly_below_a_heading_are_separate_paragraphs() {
+    let labels = ["First name", "Last name", "Street and number", "City and postcode"];
+    let content = content(&below_a_heading(23.0, &labels));
+    assert_eq!(paragraphs(&content).len(), 5, "{content}");
+}
