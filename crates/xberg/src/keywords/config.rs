@@ -205,7 +205,9 @@ impl Default for KeywordConfig {
         Self {
             algorithm: KeywordAlgorithm::default(),
             max_keywords: 10,
-            max_input_bytes: DEFAULT_MAX_INPUT_BYTES,
+            // A literal: alef reads `Default` field values into binding defaults and cannot
+            // evaluate a constant. Pinned to `DEFAULT_MAX_INPUT_BYTES` by a test. ~keep
+            max_input_bytes: 4_194_304,
             min_score: 0.0,
             ngram_range: NgramRange::default(),
             language: Some("en".to_string()),
@@ -315,8 +317,15 @@ impl KeywordConfig {
 
 #[cfg(test)]
 mod binding_value_serde_tests {
-    use super::{KeywordConfig, NgramRange};
+    use super::{DEFAULT_MAX_INPUT_BYTES, KeywordConfig, NgramRange};
     use serde_json::json;
+
+    #[test]
+    fn default_input_budget_matches_the_serde_default() {
+        assert_eq!(KeywordConfig::default().max_input_bytes, DEFAULT_MAX_INPUT_BYTES);
+        let parsed: KeywordConfig = serde_json::from_value(json!({})).expect("empty config must deserialize");
+        assert_eq!(parsed.max_input_bytes, DEFAULT_MAX_INPUT_BYTES);
+    }
 
     #[cfg(feature = "api")]
     fn assert_named_object_schema<T: utoipa::PartialSchema>(expected: serde_json::Value) {
