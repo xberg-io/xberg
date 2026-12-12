@@ -194,6 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **cli:** `xberg cache warm --tessdata-only` is rejected when combined with a flag that selects another model family (`--embedding-model`, `--all-embeddings`, `--layout-model`, `--all-table-models`, `--all-grammars`, `--grammar-groups`, `--grammars`, `--ner`, `--ner-model`, `--all-ner-models` and the captioning and classification flags), where it used to exit 0 without fetching them, and its summary no longer names a Hugging Face cache it never reads.
 - **benchmarks:** the `concurrency_scaling` bench sets `output_format = markdown`, so its layout cohort no longer panics on the validation that rejects layout with plain output (#4062). `scripts/benchmarks/ab-rss.sh` measures a byte copy of A as a null side, prints `null_pct` and marks a delta within that band as `noise`, and alternates the A/B order per round, because two byte-identical binaries read about +23% apart in peak RSS (#4075).
 - **benchmarks:** `scripts/benchmarks/ab-rss.sh` rejects an extraction that exits 0 with empty output, summarises fixture names that contain a backslash, and sets `MALLOC_ARENA_MAX=1` next to `MallocMaxMagazines` so glibc runs use one arena too (#4075).
 - **build:** a build with `ocr`/`candle-ocr` but no individual Candle OCR backend (the Dart and Swift binding feature sets) no longer fails on an unused engine-cache bound; the bounded cache is gated on the backends that use it.
