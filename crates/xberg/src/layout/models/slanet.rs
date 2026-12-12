@@ -195,7 +195,7 @@ impl SlanetModel {
             "SLANeXT: starting recognition"
         );
 
-        let preprocess_start = std::time::Instant::now();
+        let preprocess_start = web_time::Instant::now();
         let input_tensor = preprocess_slanet(table_img);
         let preprocess_ms = preprocess_start.elapsed().as_secs_f64() * 1000.0;
         let tensor = Tensor::from_array(input_tensor)?;
@@ -205,7 +205,7 @@ impl SlanetModel {
             "SLANeXT: preprocessing complete"
         );
 
-        let inference_start = std::time::Instant::now();
+        let inference_start = web_time::Instant::now();
         let outputs = self.session.run(inputs![
             self.input_name.as_str() => tensor
         ])?;

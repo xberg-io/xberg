@@ -7,7 +7,8 @@
 use crate::cancellation::CancellationToken;
 use crate::types::ExtractedDocument;
 use crate::{Result, XbergError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long extraction may keep running after the limit, to finish its page in hand and return
 /// the pages it holds. A stuck backend cannot hold the caller past it.

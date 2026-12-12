@@ -269,7 +269,7 @@ pub(crate) fn acquire_artifact_file_lock_with_timeout(
         .write(true)
         .open(path)
         .map_err(|error| format!("Failed to open model-cache lock {}: {error}", path.display()))?;
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => {
@@ -379,7 +379,7 @@ struct TracingDownloadProgress {
 struct TracingProgressState {
     total_bytes: u64,
     per_file_bytes: std::collections::HashMap<String, u64>,
-    last_render: Option<std::time::Instant>,
+    last_render: Option<web_time::Instant>,
 }
 
 #[cfg(model_download)]
@@ -391,7 +391,7 @@ impl TracingDownloadProgress {
         for file in files {
             state.per_file_bytes.insert(file.filename.clone(), file.bytes_completed);
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if state
             .last_render
             .is_some_and(|last| now.duration_since(last) < PROGRESS_RENDER_INTERVAL)
@@ -2546,7 +2546,8 @@ pub(crate) fn vendored_model_manifests() -> Vec<(&'static str, &'static str)> {
 #[cfg(test)]
 mod download_deadline_tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     #[test]
     fn with_download_deadline_returns_ok_for_fast_closure() {

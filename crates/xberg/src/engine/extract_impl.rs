@@ -19,7 +19,7 @@ use std::future::Future;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-use std::time::Instant;
+use web_time::Instant;
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 type PendingBatchItem<I = ExtractInput> = (usize, I, String);
@@ -441,7 +441,7 @@ async fn extract_batch_uncached<I: BatchInputRef>(
     // `extract_file_uncached`'s timeout handling), so the batch counter/histogram pair is
     // skipped on that target rather than risking a panic for a metrics-only side effect. ~keep
     #[cfg(all(feature = "otel", not(target_arch = "wasm32")))]
-    let batch_started = std::time::Instant::now();
+    let batch_started = web_time::Instant::now();
 
     // `extract_batch_concurrent` spawns tasks on `tokio::task::JoinSet`, which requires `Send`
     // futures; extractor futures are `!Send` on wasm32 (async_trait(?Send), see

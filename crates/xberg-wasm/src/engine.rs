@@ -701,11 +701,7 @@ mod tests {
         js_sys::JSON::stringify(value).expect("result serialises").into()
     }
 
-    /// `detectLayout` itself traps on wasm32 today: `LayoutEngine::detect_timed` and the RT-DETR
-    /// model call `std::time::Instant::now()`, which panics on `wasm32-unknown-unknown`. Drop the
-    /// `ignore` once the core timing no longer uses it; the handle shares that path. ~keep
     #[wasm_bindgen_test]
-    #[ignore = "detectLayout panics on wasm32: std::time::Instant is unsupported"]
     fn layout_handle_matches_free_function_across_two_calls() {
         let (Some(model_bytes), Some(image)) = (env_file("XBERG_WASM_TEST_RTDETR"), env_file("XBERG_WASM_TEST_IMAGE"))
         else {

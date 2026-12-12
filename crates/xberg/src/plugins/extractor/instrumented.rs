@@ -11,8 +11,8 @@ use crate::types::internal::InternalDocument;
 use async_trait::async_trait;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
 use tracing::Instrument;
+use web_time::Instant;
 
 /// A wrapper around an internal extractor that adds tracing spans and
 /// metrics recording automatically.
