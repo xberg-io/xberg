@@ -11,6 +11,8 @@
 //!
 //! The implementation follows Unicode standards and common complex script processing rules.
 
+use unicode_script::{Script, UnicodeScript};
+
 use crate::text::CharacterInfo;
 
 /// Detected complex script types
@@ -77,6 +79,55 @@ pub fn detect_complex_script(code: u32) -> Option<ComplexScript> {
         0x1800..=0x18AF => Some(ComplexScript::Mongolian),
         _ => None,
     }
+}
+
+/// Whether a character code is Han or kana: Hiragana and Katakana (U+3040..U+30FF), CJK Unified Ideographs
+/// Extension A and the main block (U+3400..U+4DBF, U+4E00..U+9FFF) and the supplementary ideograph planes
+/// (U+20000..U+2FA1F). Han and kana write no space between words, as Thai, Lao, Khmer and Burmese do. ~keep
+#[inline]
+pub fn is_han_or_kana(code: u32) -> bool {
+    matches!(code, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0x20000..=0x2FA1F)
+}
+
+/// The scripts written without a space between words: Han, Hiragana, Katakana and Bopomofo, Yi, Tangut, Nushu and
+/// Khitan; Thai, Lao, Khmer, Myanmar, the Tai scripts and Ahom; Tibetan; Javanese, Balinese and Buginese. ~keep
+const SPACELESS_SCRIPTS: [Script; 21] = [
+    Script::Han,
+    Script::Hiragana,
+    Script::Katakana,
+    Script::Bopomofo,
+    Script::Yi,
+    Script::Tangut,
+    Script::Nushu,
+    Script::Khitan_Small_Script,
+    Script::Thai,
+    Script::Lao,
+    Script::Khmer,
+    Script::Myanmar,
+    Script::Tai_Le,
+    Script::New_Tai_Lue,
+    Script::Tai_Tham,
+    Script::Tai_Viet,
+    Script::Ahom,
+    Script::Tibetan,
+    Script::Javanese,
+    Script::Balinese,
+    Script::Buginese,
+];
+
+/// Whether the last letter of `text` belongs to a script written without a space between words, by its Unicode
+/// Script Extensions property: a mark that such scripts share, as the ideographic full stop or the prolonged sound
+/// mark, counts with them. A character of every script, as a digit or Latin punctuation, does not. A combining mark
+/// (Script Inherited) takes the script of the letter it sits on, so the acute of a decomposed Latin `é` stays Latin
+/// although Tai Le also writes it. ~keep
+pub fn ends_in_spaceless_script(text: &str) -> bool {
+    text.chars()
+        .rev()
+        .find(|c| c.script() != Script::Inherited)
+        .is_some_and(|c| {
+            let scripts = c.script_extension();
+            !scripts.is_common() && SPACELESS_SCRIPTS.iter().any(|&script| scripts.contains_script(script))
+        })
 }
 
 /// Check if a character code is any complex script
@@ -513,5 +564,73 @@ mod tests {
         assert!(is_indic_diacritic(0x0CCD));
         // Malayalam ~keep
         assert!(is_indic_diacritic(0x0D4D));
+    }
+
+    /// Every script written without word spaces counts, outside the blocks `is_han_or_kana` names too: halfwidth
+    /// katakana, Han Extensions G, H and J, compatibility ideographs, the kana extension, the CJK marks, Bopomofo,
+    /// Tibetan, Yi, Tangut, Javanese, Khmer Symbols and Myanmar Extended-A. Latin, digits, Hangul, Devanagari and the
+    /// ideographic space do not. ~keep
+    #[test]
+    fn test_spaceless_script_reads_the_script_property() {
+        for c in [
+            '\u{4E00}',
+            '\u{3042}',
+            '\u{30A2}',
+            '\u{FF76}',
+            '\u{30FC}',
+            '\u{30000}',
+            '\u{31350}',
+            '\u{323B0}',
+            '\u{F900}',
+            '\u{31F0}',
+            '\u{3001}',
+            '\u{3002}',
+            '\u{3105}',
+            '\u{0F40}',
+            '\u{A000}',
+            '\u{17000}',
+            '\u{A984}',
+            '\u{0E01}',
+            '\u{0E81}',
+            '\u{1780}',
+            '\u{19E0}',
+            '\u{1000}',
+            '\u{AA60}',
+        ] {
+            assert!(ends_in_spaceless_script(&c.to_string()), "U+{:04X}", c as u32);
+        }
+        for c in [
+            'a', 'Z', '7', '.', ' ', '\u{3000}', '\u{AC00}', '\u{0915}', '\u{0301}', '\u{FF21}',
+        ] {
+            assert!(!ends_in_spaceless_script(&c.to_string()), "U+{:04X}", c as u32);
+        }
+    }
+
+    /// A combining mark counts with the letter under it: the acute of a decomposed `é` is Latin although Tai Le also
+    /// writes it, the voiced sound mark of a decomposed `が` is kana, and a mark with no letter before it is no script.
+    /// ~keep
+    #[test]
+    fn test_spaceless_script_reads_a_combining_mark_by_its_base_letter() {
+        assert!(!ends_in_spaceless_script("cafe\u{0301}"));
+        assert!(!ends_in_spaceless_script("e\u{0301}\u{0308}"));
+        assert!(ends_in_spaceless_script("\u{304B}\u{3099}"));
+        assert!(ends_in_spaceless_script("\u{1950}\u{0301}"));
+        assert!(!ends_in_spaceless_script("\u{0301}"));
+        assert!(!ends_in_spaceless_script(""));
+    }
+
+    /// The edges of every block that `is_han_or_kana` covers, and the first code on each side of it. ~keep
+    #[test]
+    fn test_han_or_kana_covers_each_block_and_stops_at_its_edges() {
+        for code in [
+            0x3040, 0x309F, 0x30A0, 0x30FF, 0x3400, 0x4DBF, 0x4E00, 0x9FFF, 0x20000, 0x2A6DF, 0x2A6E0, 0x2FA1F,
+        ] {
+            assert!(is_han_or_kana(code), "U+{code:04X}");
+        }
+        for code in [
+            0x303F, 0x3100, 0x33FF, 0x4DC0, 0x4DFF, 0xA000, 0xAC00, 0x1FFFF, 0x2FA20, 0x30000,
+        ] {
+            assert!(!is_han_or_kana(code), "U+{code:04X}");
+        }
     }
 }

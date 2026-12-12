@@ -150,7 +150,9 @@ fn configured_spans_keep_partial_overlap_and_two_point_edge_tolerance() {
 
 #[test]
 fn custom_merging_changes_segmentation_after_the_ordinary_cache_is_warm() {
-    let content = "BT /F1 12 Tf 1 0 0 1 10 100 Tm (A) Tj 1 0 0 1 30 100 Tm (B) Tj ET";
+    // `B` starts 1 pt inside the 8 pt of `A`: the Tm run continues it, and a config that starts a span at every
+    // Tm keeps the two apart. A `B` a word gap past `A` is two spans for either config.
+    let content = "BT /F1 12 Tf 1 0 0 1 10 100 Tm (A) Tj 1 0 0 1 17 100 Tm (B) Tj ET";
     let document = PdfDocument::from_bytes(pdf_with_page_entries(content, PAGE_BOX, "")).expect("valid PDF");
     assert_eq!(
         span_texts(document.extract_spans(0).expect("ordinary spans")),

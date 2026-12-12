@@ -1024,3 +1024,38 @@ fn test_analyze_tj_distribution_high_variance() {
     assert!(is_justified, "High variance should indicate justified text, cv={}", cv);
     assert!(cv > 0.5, "CV should be > 0.5 for justified text, got {}", cv);
 }
+
+/// A Han or kana character at the end of a run and a single Latin letter in another font, tight against it, stay two
+/// runs: the cross-font glue treats Han and kana as one script and Latin as another. The Latin control glues. ~keep
+#[test]
+fn test_merge_adjacent_spans_keeps_a_han_or_kana_run_apart_from_a_tight_latin_letter_in_another_font() {
+    let glued = |first: &str| {
+        let mut extractor = TextExtractor::new();
+        extractor.merging_config = SpanMergingConfig::legacy();
+        extractor.spans = vec![
+            TextSpan {
+                text: first.to_string(),
+                bbox: Rect::new(100.0, 700.0, 12.0, 12.0),
+                font_name: "F1".into(),
+                font_size: 12.0,
+                ..TextSpan::default()
+            },
+            TextSpan {
+                text: "Z".to_string(),
+                bbox: Rect::new(112.0, 700.0, 7.0, 12.0),
+                font_name: "F2".into(),
+                font_size: 12.0,
+                ..TextSpan::default()
+            },
+        ];
+        extractor.merge_adjacent_spans();
+        extractor.spans.len() == 1
+    };
+    assert!(
+        glued("a"),
+        "a Latin letter in another font glues to a tight Latin letter"
+    );
+    assert!(!glued("\u{56E2}"), "Han stays apart");
+    assert!(!glued("\u{3042}"), "Hiragana stays apart");
+    assert!(!glued("\u{30A2}"), "Katakana stays apart");
+}
