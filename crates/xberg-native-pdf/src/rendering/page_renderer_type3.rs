@@ -225,14 +225,14 @@ impl PageRenderer {
         }
         // The glyph procedure runs under the clip in force at the text show (§9.6.5, §8.5.4); its
         // own `W` narrows that clip and `Q` never pops below it. ~keep
-        #[cfg(test)]
-        if clip.is_some() {
-            self.type3_clip_shares += 1;
-        }
         self.form_entry = Some(FormEntry {
             gs: None,
             clip: clip.map(Arc::clone),
         });
+        #[cfg(test)]
+        if let (Some(caller), Some(entry)) = (clip, self.form_entry.as_ref().and_then(|e| e.clip.as_ref())) {
+            self.type3_clip_shares.push((Arc::clone(caller), Arc::clone(entry)));
+        }
         let result = self.execute_operators(pixmap, glyph_transform, &operators, doc, page_num, resources);
         self.type3_fill_lock = prev_lock;
         self.type3_depth -= 1;

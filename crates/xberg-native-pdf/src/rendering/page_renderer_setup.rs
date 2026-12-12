@@ -31,7 +31,7 @@ impl PageRenderer {
             form_depth: 0,
             form_entry: None,
             #[cfg(test)]
-            type3_clip_shares: 0,
+            type3_clip_shares: Vec::new(),
             pattern_depth: 0,
             type3_fill_lock: None,
             knockout_shape: None,

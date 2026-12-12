@@ -362,9 +362,9 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
-    /// Glyph procedures entered under a shared clip mask (a refcount bump, not a copy).
+    /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
     #[cfg(test)]
-    type3_clip_shares: usize,
+    type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
     form_depth: u32,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
