@@ -80,6 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **docker:** The full Docker images include the Fraktur model (`deu_latf`, also reached as `frk`) (#3723).
+- **docker:** `Dockerfile.full` sets `MALLOC_ARENA_MAX=2`, bounding glibc's per-core allocator arenas so resident memory of a long-running `serve` container stops ratcheting up to its peak concurrent load (#3870).
 - **docker:** The glibc Docker images use jemalloc with background purging instead of `MALLOC_ARENA_MAX=2`, which cost 2-3x throughput under concurrent requests; clear `LD_PRELOAD` to return to glibc malloc (#3870).
 - **concurrency:** `XBERG_WORKER_PROCESSES=N` divides the automatic thread budget (the cgroup quota or default cap, not an explicit `max_threads`) by `N`, rounded down to at least one, so `N` sibling worker processes in one container no longer run about `N` times the CPU quota in Rayon, Tokio and ONNX Runtime threads. Unset, `0` or non-numeric leaves the budget unchanged (#3850).
 - **chart:** `podSecurityContext.fsGroupChangePolicy` defaults to `OnRootMismatch`, so a pod restart no longer recursively re-chowns the cache volume. The recursive `g+rw` change made the saved ONNX graph cache be refused and rebuilt on every restart after the first (#3845).
