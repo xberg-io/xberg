@@ -1083,6 +1083,9 @@ pub(crate) fn extract_tables_heuristic(
             .fold(0.0_f32, f32::max)
             .max(792.0);
 
+        let table_segments = without_oblique_segments(segments);
+        let segments: &[crate::pdf::hierarchy::SegmentData] = &table_segments;
+
         let source_frame = source_columns::supports_page_frame(segments);
         let mut sources = Vec::new();
         let words = crate::pdf::table_reconstruct::project_segment_words(
@@ -1178,6 +1181,37 @@ pub(crate) fn extract_tables_heuristic(
             used_structure_tree,
         },
     })
+}
+
+/// Degrees within which a segment's rotation counts as a quarter turn rather than oblique.
+const QUARTER_TURN_TOLERANCE_DEGREES: f32 = 1.0;
+
+/// Whether a segment's text runs at an angle no table axis takes: not a multiple of 90 degrees.
+fn is_oblique(segment: &crate::pdf::hierarchy::SegmentData) -> bool {
+    let offset = segment.rotation_degrees.rem_euclid(90.0);
+    offset > QUARTER_TURN_TOLERANCE_DEGREES && offset < 90.0 - QUARTER_TURN_TOLERANCE_DEGREES
+}
+
+/// The page's segments without its oblique ones, when it also holds upright text.
+///
+/// An oblique run (a diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` watermark) projects into its
+/// own upright frame, so its words land as one row across the table's columns at coordinates no
+/// page-space word shares, and their cells absorb its words. It also turns the page frame off, so
+/// the rule under a header row is never attributed and the header is left above the table.
+fn without_oblique_segments(
+    segments: &[crate::pdf::hierarchy::SegmentData],
+) -> std::borrow::Cow<'_, [crate::pdf::hierarchy::SegmentData]> {
+    let has_upright = segments.iter().any(crate::pdf::hierarchy::SegmentData::is_unrotated);
+    if !has_upright || !segments.iter().any(is_oblique) {
+        return std::borrow::Cow::Borrowed(segments);
+    }
+    std::borrow::Cow::Owned(
+        segments
+            .iter()
+            .filter(|segment| !is_oblique(segment))
+            .cloned()
+            .collect(),
+    )
 }
 
 /// The regions with each leading title line taken out of its table, or `None` when no region

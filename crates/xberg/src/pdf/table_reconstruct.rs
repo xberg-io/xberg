@@ -120,6 +120,17 @@ pub(crate) fn split_segment_to_words(seg: &SegmentData, page_height: f32) -> Vec
     split_segment_to_words_lifted(seg, page_height, 0.0, 0.0)
 }
 
+/// Share of the whitespace byte after a word that the word's box takes.
+///
+/// Byte-proportional geometry gives that space the advance of an average glyph, but a space glyph
+/// is about half as wide. In a capitalised 8pt run the average glyph (about 5pt) exceeds the
+/// cell-merge gap (`CELL_MERGE_GAP_HEIGHT_RATIO` of the 8pt height, 4.8pt), so every word of a
+/// bank statement's `INWARD TRANSFER FUNMI DANJUMA` description became its own cell token and the
+/// description split across columns. Only the right edge moves: word lefts, which column
+/// detection reads, keep their byte-proportional positions. ~keep
+#[cfg(feature = "pdf")]
+const INTER_WORD_SPACE_SHARE: f32 = 0.5;
+
 /// Like [`split_segment_to_words`], with the same `advance_offset`/
 /// `top_offset` lift documented on [`segment_to_hocr_word_lifted`].
 #[cfg(feature = "pdf")]
@@ -167,8 +178,10 @@ fn split_segment_to_words_lifted(
         };
         search_start = offset + word.len();
 
+        let followed_by_space = text[search_start..].starts_with(char::is_whitespace);
+        let space_share = if followed_by_space { INTER_WORD_SPACE_SHARE } else { 0.0 };
         let frac_start = offset as f32 / total_bytes;
-        let frac_width = word.len() as f32 / total_bytes;
+        let frac_width = (word.len() as f32 + space_share) / total_bytes;
 
         words.push(HocrWord {
             text: word.to_string(),
@@ -2475,6 +2488,46 @@ pub(crate) fn is_well_formed_definition_grid(
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
+/// Fewest values each column of an exclusive value pair must hold.
+const EXCLUSIVE_VALUE_PAIR_MIN_VALUES: usize = 2;
+
+/// How many data rows fill exactly one column of an exclusive value pair.
+///
+/// A ledger sets each amount under `Debit` or under `Credit`, never both, so every transaction row
+/// leaves one of the two blank; with its date group rows that share alone can pass the empty-cell
+/// limit. Two adjacent columns after the first whose cells are all values, each holding at least
+/// [`EXCLUSIVE_VALUE_PAIR_MIN_VALUES`], and never both filled in one row, are one amount split by
+/// its sign: the blank beside each amount is not a missing cell. ~keep
+fn exclusive_value_pair_fills(data_rows: &[Vec<String>], columns: usize) -> usize {
+    let mut fills = 0;
+    let mut column = 1;
+    while column + 1 < columns {
+        let cells = |index: usize| {
+            data_rows
+                .iter()
+                .map(move |row| row.get(index).map_or("", |cell| cell.trim()))
+        };
+        let values = |index: usize| cells(index).filter(|cell| !cell.is_empty()).count();
+        let exclusive = cells(column)
+            .zip(cells(column + 1))
+            .all(|(left, right)| left.is_empty() || right.is_empty());
+        let all_values = [column, column + 1]
+            .iter()
+            .all(|&index| cells(index).all(|cell| cell.is_empty() || crate::table_core::text_is_value(cell)));
+        if exclusive
+            && all_values
+            && values(column) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
+            && values(column + 1) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
+        {
+            fills += values(column) + values(column + 1);
+            column += 2;
+        } else {
+            column += 1;
+        }
+    }
+    fills
+}
+
 fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: bool, definition_grid: bool) -> bool {
     if grid.len() < 2 {
         tracing::debug!(
@@ -2512,17 +2565,20 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
     let max_cols = grid.iter().map(|r| r.len()).max().unwrap_or(0);
     let total_cells = grid.len() * max_cols;
     if total_cells > 0 {
-        let empty_cells = grid.len() * max_cols
+        let paired_fills = exclusive_value_pair_fills(data_rows, max_cols);
+        let empty_cells = (grid.len() * max_cols
             - grid
                 .iter()
                 .flat_map(|row| row.iter())
                 .filter(|cell| !cell.trim().is_empty())
-                .count();
+                .count())
+        .saturating_sub(paired_fills);
         if !record_table && empty_cells * 100 > total_cells * max_empty_cell_percent {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "empty_cell_share",
                 empty_cells,
+                paired_fills,
                 total_cells,
                 limit_percent = max_empty_cell_percent,
                 rows = grid.len(),
@@ -5286,6 +5342,43 @@ mod tests {
     fn test_well_formed_rejects_single_column() {
         let grid = vec![vec!["Header".into()], vec!["Row 1".into()], vec!["Row 2".into()]];
         assert!(!is_well_formed_table(&grid), "Single-column grid should be rejected");
+    }
+
+    fn ledger_rows(rows: &[[&str; 4]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn debit_credit_pair_fills_count_the_amount_beside_each_blank() {
+        let data = ledger_rows(&[
+            ["02 Jan 2026", "", "", ""],
+            ["NIP CR/KEMI AJALA", "", "191,199.00", "574,232.00"],
+            ["POS/ORBIT ELECTRONICS", "41,934.65", "", "532,297.35"],
+            ["ATM WDL 62144121", "35,789.00", "", "496,508.35"],
+            ["03 Jan 2026", "", "", ""],
+            ["TRANSFER FROM BOLA LAWAL", "", "105,329.82", "601,838.17"],
+        ]);
+        assert_eq!(exclusive_value_pair_fills(&data, 4), 4);
+    }
+
+    #[test]
+    fn value_pair_filled_together_or_holding_words_is_not_exclusive() {
+        let both = ledger_rows(&[
+            ["Widget", "4", "2.50", "10.00"],
+            ["Gadget", "", "3.00", "3.00"],
+            ["Sprocket", "2", "", "8.00"],
+            ["Bolt", "6", "", "1.20"],
+        ]);
+        assert_eq!(exclusive_value_pair_fills(&both, 4), 0);
+        let words = ledger_rows(&[
+            ["Alpha", "12", "", "x"],
+            ["Beta", "", "see note", "y"],
+            ["Gamma", "7", "", "z"],
+            ["Delta", "", "14", "w"],
+        ]);
+        assert_eq!(exclusive_value_pair_fills(&words, 4), 0);
     }
 
     #[test]
