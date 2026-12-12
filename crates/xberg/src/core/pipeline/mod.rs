@@ -1697,8 +1697,30 @@ enum PagePictureText {
     /// An OCR text anchor only. It folds into a paragraph, which JSON `content` carries, while
     /// JSON leaves out the text of a picture that has an image element.
     AnchoredOnly,
-    /// None: a custom renderer that is not markup (`dot`, a registered one) leaves them out.
+    /// None: the renderer's output does not keep the text of a paragraph (`dot`, a registered
+    /// renderer that writes something else).
     None,
+}
+
+/// A word no document has. Rendered inside a paragraph, it tells whether a renderer's output
+/// keeps the text of a paragraph.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+const PARAGRAPH_TEXT_PROBE: &str = "xbergparagraphprobe";
+
+/// Whether the output of the renderer `name` keeps the text of a paragraph, found by rendering a
+/// one-paragraph document: what a renderer writes is not known from its name or from its being
+/// registered, since a registered renderer that keeps the default `render_result` returns the
+/// plain rendering and the built-in `djot` renderer writes paragraphs. A renderer that fails on
+/// the probe is taken to keep the text, as every format did before (#4231).
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn renderer_keeps_paragraph_text(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> bool {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut probe = InternalDocument::new("probe");
+    probe.push_element(InternalElement::text(ElementKind::Paragraph, PARAGRAPH_TEXT_PROBE, 0));
+    registry
+        .render(name, &probe)
+        .map_or(true, |rendered| rendered.contains(PARAGRAPH_TEXT_PROBE))
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -1715,6 +1737,7 @@ fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PageP
                 || registry.renders_markdown(name)
                 || registry.renders_html(name)
                 || !registry.is_registered(name)
+                || renderer_keeps_paragraph_text(&registry, name)
             {
                 PagePictureText::Every
             } else {

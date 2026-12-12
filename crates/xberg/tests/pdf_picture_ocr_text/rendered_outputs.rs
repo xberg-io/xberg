@@ -268,3 +268,50 @@ fn page_content_has_the_words_of_an_anchored_picture_when_content_has_them() {
         "no cell has the words in content, so the test checks nothing: {counts:?}"
     );
 }
+
+/// A registered custom renderer that keeps the default `render_result` (its output is the plain
+/// rendering of the document).
+struct DefaultRenderResult;
+
+impl xberg::plugins::Plugin for DefaultRenderResult {
+    fn name(&self) -> &str {
+        "pdf-picture-text-default-render"
+    }
+}
+
+impl xberg::plugins::Renderer for DefaultRenderResult {}
+
+/// Whether a renderer's output keeps the words decides page content, not that a renderer is
+/// registered: a registered renderer that keeps the default `render_result` and the built-in
+/// `djot` renderer write the picture words into `content`, so page 1 has them too (#4231).
+#[test]
+fn page_content_has_the_picture_words_when_a_custom_renderer_output_keeps_them() {
+    register_renderer(Arc::new(DefaultRenderResult)).expect("the renderer registers");
+    let formats = [
+        (
+            "default render_result",
+            OutputFormat::Custom("pdf-picture-text-default-render".to_string()),
+        ),
+        ("djot", OutputFormat::Custom("djot".to_string())),
+    ];
+    let backends = [
+        "picture-text-keeps-default-append-on",
+        "picture-text-keeps-default-append-off",
+        "picture-text-keeps-djot-append-on",
+        "picture-text-keeps-djot-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract_with_page_content_built_from_elements(backend, format.clone(), append_ocr_text);
+            assert_eq!(
+                words_in(run.page_content(1)),
+                words_in(&run.document.content),
+                "{format_name}, {setting}: page 1 {:?}, content {:?}",
+                run.page_content(1),
+                run.document.content
+            );
+        }
+    }
+}
