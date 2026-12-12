@@ -494,8 +494,8 @@ fn summarize_geojson(value: &serde_json::Value) -> serde_json::Value {
 }
 
 /// Builds the `metadata.additional` map for a structured-format extraction: field/format
-/// counts, the GeoJSON summarization flags when applicable, the flattened `path: value`
-/// view (xberg-io/xberg#166), and every parser-reported metadata entry. Split out of
+/// counts, the GeoJSON summarization flags when applicable, and every parser-reported
+/// metadata entry. The document's values live in `content`, never copied here. Split out of
 /// [`StructuredExtractor::extract_content`] purely to shorten that method.
 fn build_additional_metadata(
     structured_result: crate::extraction::structured::StructuredDataResult,
@@ -505,7 +505,7 @@ fn build_additional_metadata(
     let mut additional = AHashMap::new();
     additional.insert(
         Cow::Borrowed("field_count"),
-        serde_json::json!(structured_result.text_fields.len()),
+        serde_json::json!(structured_result.text_field_count),
     );
     additional.insert(
         Cow::Borrowed("data_format"),
@@ -520,23 +520,6 @@ fn build_additional_metadata(
             additional.insert(Cow::Borrowed("geojson_summary"), summary);
         }
     }
-    // Surface the full flattened `path: value` view instead of discarding it
-    // (xberg-io/xberg#166): the structured renderer above only emits headings/lists for
-    // a subset of shapes, so this is the one place a consumer can always get every leaf
-    // field as text, regardless of source format or nesting.
-    if !structured_result.flattened.is_empty() {
-        additional.insert(
-            Cow::Borrowed("flattened_fields"),
-            serde_json::Value::Array(
-                structured_result
-                    .flattened
-                    .into_iter()
-                    .map(serde_json::Value::String)
-                    .collect(),
-            ),
-        );
-    }
-
     for (key, value) in structured_result.metadata {
         additional.insert(Cow::Owned(key), serde_json::Value::String(value));
     }

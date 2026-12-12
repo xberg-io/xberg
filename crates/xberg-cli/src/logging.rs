@@ -329,16 +329,18 @@ mod tests {
         });
 
         let captured = targets.lock().expect("recording layer mutex poisoned");
-        assert!(
+        // The `=warn` cap is only emitted when the engine is compiled in (`pdf-surface`); without
+        // it nothing quiets that target, so both events pass.
+        let expected = if cfg!(feature = "pdf-surface") { 1 } else { 2 };
+        assert_eq!(
             captured
                 .iter()
                 .filter(|target| *target == "xberg_native_pdf::fonts")
-                .count()
-                == 1,
-            "exactly one event at the engine target must survive: the INFO suppressed by \
-             `=warn`, the WARN kept. Two means the directive did not match (stale prefix); \
-             zero means the filter is dropping warnings it should keep; \
-             captured targets: {captured:?}"
+                .count(),
+            expected,
+            "with `pdf-surface` exactly one engine event must survive (the INFO suppressed by \
+             `=warn`, the WARN kept; two means the directive did not match, zero means warnings \
+             are dropped); without it both pass; captured targets: {captured:?}"
         );
         assert!(
             captured.iter().any(|target| target == "xberg::extract"),

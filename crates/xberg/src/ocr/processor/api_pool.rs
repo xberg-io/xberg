@@ -808,7 +808,7 @@ mod tests {
         let pool = ResourcePool::new(1);
         let _held = pool.checkout::<(), _>("eng", || Ok(1)).unwrap();
         let stopped = std::sync::atomic::AtomicBool::new(false);
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let result = std::thread::scope(|scope| {
             let waiter = scope.spawn(|| {
                 pool.checkout_until("deu", || stopped.load(Ordering::SeqCst).then_some("stopped"), || Ok(2))

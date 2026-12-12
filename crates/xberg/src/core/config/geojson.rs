@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default, deny_unknown_fields)]
 #[cfg_attr(feature = "alef-meta", alef(since = "1.1.0"))]
 pub struct GeoJsonExtractionConfig {
-    /// Include every coordinate in rendered content and `flattened_fields` metadata.
+    /// Include every coordinate in rendered content.
     ///
     /// Defaults to `false`. When false, extraction reports feature, property, geometry,
     /// position-count, bounds, truncation, and discarded-category metadata and emits a

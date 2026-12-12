@@ -330,68 +330,21 @@ impl InternalDocumentExtractor for CodeExtractor {
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
         tracing::debug!(format = "code", size_bytes = content.len(), "extraction starting");
-        let mut budget = SecurityBudget::from_config(config);
-        budget.account_text(content.len())?;
-        let source = String::from_utf8_lossy(content);
-        // `Cow::Owned` here means `from_utf8_lossy` had to allocate a replacement copy,
-        // which it only does when it found at least one undecodable byte sequence to
-        // substitute U+FFFD for; valid UTF-8 input is returned unchanged as
-        // `Cow::Borrowed` (#171). ~keep
-        let decoded_lossily = matches!(source, Cow::Owned(_));
-
-        #[cfg(feature = "notebook")]
-        if let Some(document) = Self::extract_text_notebook(&source, mime_type, config, &mut budget)? {
-            return Ok(document);
-        }
-
-        let language = tslp::detect_language_from_content(&source)
-            .or_else(|| config.source_name.as_deref().and_then(tslp::detect_language_from_path))
-            .or_else(|| Self::language_from_mime(mime_type))
-            .ok_or_else(|| {
-                crate::XbergError::UnsupportedFormat(
-                    "Cannot detect programming language from content (no shebang line). \
-                     Use extract_file with a file path for extension-based detection."
-                        .to_string(),
-                )
-            })?;
-
-        let mut doc = Self::extract_with_language(&source, language, config)?;
-        if decoded_lossily {
-            crate::core::diagnostics::push_lossy_decode_warning(
-                &mut doc.processing_warnings,
-                CODE_WARNING_SOURCE,
-                "source file",
-            );
-        }
-        tracing::debug!(
-            element_count = doc.elements.len(),
-            format = "code",
-            "extraction complete"
-        );
-        Ok(doc)
+        crate::core::io::extract_bytes_offloaded(content, mime_type, config, extract_bytes_sync).await
     }
 
-    async fn extract_path(&self, path: &Path, _mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
-        let mut budget = SecurityBudget::from_config(config);
-        let file = std::fs::File::open(path)?;
-        let declared_size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
-        budget.account_text(declared_size)?;
-        let max_content_size = config
-            .security_limits
-            .as_ref()
-            .map(|limits| limits.max_content_size)
-            .unwrap_or_else(|| crate::extractors::security::SecurityLimits::default().max_content_size);
-        let max_read = u64::try_from(max_content_size).unwrap_or(u64::MAX).saturating_add(1);
-        let mut source = String::with_capacity(declared_size);
-        file.take(max_read).read_to_string(&mut source)?;
-        budget.account_text(source.len().saturating_sub(declared_size))?;
-        #[cfg(feature = "notebook")]
-        if let Some(document) = Self::extract_text_notebook(&source, _mime_type, config, &mut budget)? {
-            return Ok(document);
-        }
-        let language = Self::detect_language(path, &source)
-            .or_else(|error| Self::language_from_mime(_mime_type).map(str::to_string).ok_or(error))?;
-        Self::extract_with_language(&source, &language, config)
+    async fn extract_path(&self, path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+        let declared_size =
+            std::fs::metadata(path).map_or(0, |metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX));
+        crate::core::runtime::offload_cpu(
+            declared_size,
+            || {
+                let (path, mime_type, config) = (path.to_path_buf(), mime_type.to_owned(), config.clone());
+                move || extract_path_sync(&path, &mime_type, &config)
+            },
+            || extract_path_sync(path, mime_type, config),
+        )
+        .await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
@@ -400,6 +353,106 @@ impl InternalDocumentExtractor for CodeExtractor {
 
     fn priority(&self) -> i32 {
         50
+    }
+}
+
+fn extract_bytes_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    #[cfg(test)]
+    offload_probe::record(content.len());
+    let mut budget = SecurityBudget::from_config(config);
+    budget.account_text(content.len())?;
+    let source = String::from_utf8_lossy(content);
+    // `Cow::Owned` here means `from_utf8_lossy` had to allocate a replacement copy,
+    // which it only does when it found at least one undecodable byte sequence to
+    // substitute U+FFFD for; valid UTF-8 input is returned unchanged as
+    // `Cow::Borrowed` (#171). ~keep
+    let decoded_lossily = matches!(source, Cow::Owned(_));
+
+    #[cfg(feature = "notebook")]
+    if let Some(document) = CodeExtractor::extract_text_notebook(&source, mime_type, config, &mut budget)? {
+        return Ok(document);
+    }
+
+    let language = tslp::detect_language_from_content(&source)
+        .or_else(|| config.source_name.as_deref().and_then(tslp::detect_language_from_path))
+        .or_else(|| CodeExtractor::language_from_mime(mime_type))
+        .ok_or_else(|| {
+            crate::XbergError::UnsupportedFormat(
+                "Cannot detect programming language from content (no shebang line). \
+                 Use extract_file with a file path for extension-based detection."
+                    .to_string(),
+            )
+        })?;
+
+    let mut doc = CodeExtractor::extract_with_language(&source, language, config)?;
+    if decoded_lossily {
+        crate::core::diagnostics::push_lossy_decode_warning(
+            &mut doc.processing_warnings,
+            CODE_WARNING_SOURCE,
+            "source file",
+        );
+    }
+    tracing::debug!(
+        element_count = doc.elements.len(),
+        format = "code",
+        "extraction complete"
+    );
+    Ok(doc)
+}
+
+fn extract_path_sync(path: &Path, mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    #[cfg(test)]
+    offload_probe::record(
+        std::fs::metadata(path).map_or(0, |metadata| usize::try_from(metadata.len()).unwrap_or(usize::MAX)),
+    );
+    let mut budget = SecurityBudget::from_config(config);
+    let file = std::fs::File::open(path)?;
+    let declared_size = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+    budget.account_text(declared_size)?;
+    let max_content_size = config
+        .security_limits
+        .as_ref()
+        .map(|limits| limits.max_content_size)
+        .unwrap_or_else(|| crate::extractors::security::SecurityLimits::default().max_content_size);
+    let max_read = u64::try_from(max_content_size).unwrap_or(u64::MAX).saturating_add(1);
+    let mut source = String::with_capacity(declared_size);
+    file.take(max_read).read_to_string(&mut source)?;
+    budget.account_text(source.len().saturating_sub(declared_size))?;
+    #[cfg(feature = "notebook")]
+    if let Some(document) = CodeExtractor::extract_text_notebook(&source, mime_type, config, &mut budget)? {
+        return Ok(document);
+    }
+    let language = CodeExtractor::detect_language(path, &source).or_else(|error| {
+        CodeExtractor::language_from_mime(mime_type)
+            .map(str::to_string)
+            .ok_or(error)
+    })?;
+    CodeExtractor::extract_with_language(&source, &language, config)
+}
+
+/// Records which thread ran extraction, keyed by input length, so tests can tell the blocking pool
+/// from the caller.
+#[cfg(test)]
+mod offload_probe {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+
+    static RUNS: Mutex<Vec<(usize, ThreadId)>> = Mutex::new(Vec::new());
+
+    pub(super) fn record(input_len: usize) {
+        RUNS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((input_len, std::thread::current().id()));
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    pub(super) fn thread_for(input_len: usize) -> Option<ThreadId> {
+        RUNS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .rev()
+            .find(|(len, _)| *len == input_len)
+            .map(|(_, thread)| *thread)
     }
 }
 
@@ -513,6 +566,65 @@ mod tests {
                 ..Default::default()
             }),
             ..Default::default()
+        }
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn large_source_is_extracted_off_the_async_worker_and_small_source_inline() {
+        use crate::core::runtime::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime};
+        let config = disabled_tree_sitter_config("big.py");
+        let line = "value = 1  # padding\n";
+        for (len, offloaded) in [(OFFLOAD_MIN_TEXT_BYTES + 1, true), (OFFLOAD_MIN_TEXT_BYTES - 3, false)] {
+            let source = line.repeat(len / line.len() + 1)[..len].to_string();
+            let source_len = source.len();
+            let config = config.clone();
+            let bytes_source = source.clone();
+            let (caller, from_bytes) = block_on_shared_runtime(
+                async move {
+                    let caller = std::thread::current().id();
+                    let doc = CodeExtractor::new()
+                        .extract_content(bytes_source.as_bytes(), SOURCE_CODE_MIME_TYPE, &config)
+                        .await;
+                    (caller, doc)
+                },
+                None,
+            )
+            .unwrap();
+            let from_bytes = from_bytes.expect("bytes extraction");
+            let ran_on = offload_probe::thread_for(source_len).expect("extraction ran");
+            assert_eq!(ran_on != caller, offloaded, "bytes input of {source_len} bytes");
+
+            let mut file = tempfile::Builder::new()
+                .suffix(".py")
+                .tempfile()
+                .expect("temporary source file");
+            std::io::Write::write_all(&mut file, source.as_bytes()).expect("write source fixture");
+            let path = file.path().to_path_buf();
+            let config = disabled_tree_sitter_config("big.py");
+            let (caller, from_path) = block_on_shared_runtime(
+                async move {
+                    let caller = std::thread::current().id();
+                    let doc = CodeExtractor::new()
+                        .extract_path(&path, SOURCE_CODE_MIME_TYPE, &config)
+                        .await;
+                    (caller, doc)
+                },
+                None,
+            )
+            .unwrap();
+            let from_path = from_path.expect("path extraction");
+            let ran_on = offload_probe::thread_for(source_len).expect("path extraction ran");
+            assert_eq!(ran_on != caller, offloaded, "path input of {source_len} bytes");
+
+            let texts = |doc: &InternalDocument| {
+                doc.elements
+                    .iter()
+                    .map(|element| element.text.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(texts(&from_path), texts(&from_bytes));
+            assert!(!texts(&from_bytes).is_empty());
         }
     }
 

@@ -612,7 +612,7 @@ mod tests {
         path: &std::path::Path,
         make_inputs: impl Fn(&[String]) -> Vec<(String, InferenceTensor)>,
     ) -> (f64, Vec<f64>) {
-        let load_start = std::time::Instant::now();
+        let load_start = web_time::Instant::now();
         let session = backend.load(path, None).unwrap();
         let load_ms = load_start.elapsed().as_secs_f64() * 1000.0;
 
@@ -623,7 +623,7 @@ mod tests {
         let mut samples = Vec::with_capacity(LATENCY_RUNS);
         for _ in 0..LATENCY_RUNS {
             let inputs = make_inputs(&names);
-            let start = std::time::Instant::now();
+            let start = web_time::Instant::now();
             session.run(inputs).unwrap();
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
         }

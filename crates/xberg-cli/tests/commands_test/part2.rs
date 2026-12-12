@@ -25,6 +25,7 @@ fn test_no_color_env_disables_ansi_in_output() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_chunk_size_too_large_error() {
     let (_dir, file_path) = create_temp_file();
