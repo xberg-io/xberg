@@ -112,6 +112,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **cli:** `xberg batch --stream` extracts inputs in windows of 16 and writes each window as it finishes (JSON Lines with `--format json`, plain documents with `--format text`, files with `--output`), so peak memory is one window of results instead of the whole batch. The default envelope output is unchanged (#3832).
 - **benchmarks:** the harness reports character and word error rate (`cer`, `wer`) per fixture, report-only, and ships the `handwriting-page-v1` cohort with a PAGE XML line-scoring library function for handwriting evaluation. (#3722)
 
+### Removed
+
+- **Breaking, rust:** deprecated Rust-only items are removed. Use the replacement: `PdfDocument::page_count()` for `page_count_u32`, `PdfDocument::from_bytes` for `open_from_bytes`, `erase_header` / `erase_footer` for `edit_header` / `edit_footer`, `decompress_ccitt` with `CcittParams { k: -1, .. }` for `decompress_ccitt_group4`, `PaddleOcrEngine` for `OcrLite` and the `class_name` field for `LayoutRegion::class()` / `LayoutDetection::class()`. `ConversionOptions::expand_ligatures` (no effect), `DocumentStructure::node_rendered_offset` (always `None`) and the candle GLM-OCR `forward_compat` shim have no replacement and are gone. Still deprecated until the bindings are regenerated: `paddle_ocr_config` and the CLI `--output-format` flag.
+
 ### Changed
 
 - **heuristics:** `boundaries_from_extraction_result` returns `Result` and errors when the result has no pages, instead of treating it as one page and returning bogus `1-1` ranges. The default extraction config returns no pages, so request them with `pages.extract_pages = true` (#4199).
