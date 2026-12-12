@@ -90,7 +90,7 @@ use engine::EmbeddingEngine;
 use std::sync::Arc;
 
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 #[cfg(feature = "embeddings")]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -187,7 +187,7 @@ impl EmbeddingEngineCacheKey {
 
 #[cfg(feature = "embeddings")]
 static ENGINE_CACHE: LazyLock<EngineCache<EmbeddingEngineCacheKey, EmbeddingEngine>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Global semaphore that limits concurrent ONNX embedding inference calls.
 ///
@@ -631,6 +631,10 @@ const CUSTOM_MODEL_FILE: &str = "onnx/model.onnx";
 mod eviction;
 #[cfg(feature = "embeddings")]
 pub(crate) use eviction::clear_onnx_engine_cache;
+#[cfg(all(test, feature = "embeddings"))]
+pub(crate) use eviction::resident_limit;
+#[cfg(all(test, feature = "static-embeddings"))]
+pub(crate) use eviction::static_resident_limit;
 #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
 pub use eviction::{clear_engine_cache, evict_model, set_engine_cache_limit};
 
@@ -1077,7 +1081,7 @@ struct StaticEngineCacheKey {
 
 #[cfg(feature = "static-embeddings")]
 static STATIC_ENGINE_CACHE: LazyLock<EngineCache<StaticEngineCacheKey, static_engine::StaticEmbeddingEngine>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Get or initialize a static-embedding engine from cache, downloading model
 /// files on first use (native/Android only — see [`static_engine`]).

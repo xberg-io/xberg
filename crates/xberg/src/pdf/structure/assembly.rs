@@ -35,8 +35,19 @@ pub(crate) fn assemble_internal_document(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> InternalDocument {
-    let mut document =
-        assemble_internal_document_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
+    assemble_internal_document_ref(&pages, tables, images, image_positions, hyphen_witnesses)
+}
+
+/// [`assemble_internal_document`] over borrowed pages, for callers that keep using them. ~keep
+#[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn assemble_internal_document_ref(
+    pages: &[Vec<PdfParagraph>],
+    tables: &[crate::types::Table],
+    images: Option<&[crate::types::ExtractedImage]>,
+    image_positions: &[(u32, u32)],
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> InternalDocument {
+    let mut document = assemble_pages_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
     for element in &mut document.elements {
         super::pipeline::finalize_element_hyphens(element);
@@ -70,6 +81,17 @@ pub(crate) fn assemble_single_page_document(
 /// accounting.
 pub(crate) fn assemble_internal_document_with_inline_math(
     pages: Vec<Vec<PdfParagraph>>,
+    tables: &[crate::types::Table],
+    images: Option<&[crate::types::ExtractedImage]>,
+    image_positions: &[(u32, u32)],
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    inline_math: bool,
+) -> InternalDocument {
+    assemble_pages_with_inline_math(&pages, tables, images, image_positions, hyphen_witnesses, inline_math)
+}
+
+fn assemble_pages_with_inline_math(
+    pages: &[Vec<PdfParagraph>],
     tables: &[crate::types::Table],
     images: Option<&[crate::types::ExtractedImage]>,
     image_positions: &[(u32, u32)],

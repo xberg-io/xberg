@@ -84,10 +84,10 @@ impl PostProcessor for KeywordExtractor {
         }
 
         let extract = |content: &str, config: &super::KeywordConfig| {
-            super::extract_keywords(content, config)
+            super::extract_keywords_with_coverage(content, config)
                 .map_err(|e| XbergError::Other(format!("Keyword extraction failed: {}", e)))
         };
-        let keywords = crate::core::runtime::offload_cpu(
+        let (keywords, coverage) = crate::core::runtime::offload_cpu(
             result.content.len(),
             || {
                 let (content, config) = (result.content.clone(), keyword_config.clone());
@@ -96,6 +96,19 @@ impl PostProcessor for KeywordExtractor {
             || extract(&result.content, keyword_config),
         )
         .await?;
+
+        if let Some(covered) = coverage {
+            crate::core::diagnostics::push_warning(
+                &mut result.processing_warnings,
+                "keyword_extraction",
+                format!(
+                    "Document exceeds keywords.max_input_bytes ({} bytes); keywords were scored on {:.1}% of the \
+                     text, sampled evenly across the document",
+                    keyword_config.max_input_bytes,
+                    covered * 100.0
+                ),
+            );
+        }
 
         result.extracted_keywords = Some(keywords);
 

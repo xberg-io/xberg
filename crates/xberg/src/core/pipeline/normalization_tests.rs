@@ -679,8 +679,8 @@ fn thread_clock() -> std::time::Duration {
 
 #[cfg(not(unix))]
 fn thread_clock() -> std::time::Duration {
-    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+    static ORIGIN: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
+    ORIGIN.get_or_init(web_time::Instant::now).elapsed()
 }
 
 /// Moving an offset inside a run of marks costs a bounded amount per step, not a pass over the

@@ -1035,6 +1035,8 @@ impl ExtractionConfig {
     ///   Without this, all elements would incorrectly get `page_number=1`.
     /// - Auto-enabling `extract_pages` when chunking is configured, because the chunker
     ///   needs page boundaries to assign correct page numbers to chunks.
+    /// - Auto-enabling `extract_pages` when a PDF option asks for per-page data (the heading
+    ///   hierarchy, vector geometry or plan regions), which is returned on the pages.
     pub(crate) fn normalized(&self) -> std::borrow::Cow<'_, Self> {
         let needs_pages = |cfg: &Self| -> bool {
             match &cfg.pages {
@@ -1046,14 +1048,32 @@ impl ExtractionConfig {
         let needs_pages_for_elements =
             self.result_format == crate::types::ResultFormat::ElementBased && needs_pages(self);
         let needs_pages_for_chunking = self.chunking.is_some() && needs_pages(self);
+        let needs_pages_for_pdf_page_data = needs_pages(self) && self.requests_pdf_page_data();
 
-        if needs_pages_for_elements || needs_pages_for_chunking {
+        if needs_pages_for_elements || needs_pages_for_chunking || needs_pages_for_pdf_page_data {
             let mut config = self.clone();
             let page_config = config.pages.get_or_insert_with(super::super::page::PageConfig::default);
             page_config.extract_pages = true;
             return std::borrow::Cow::Owned(config);
         }
         std::borrow::Cow::Borrowed(self)
+    }
+
+    /// Whether a PDF option asks for data that is returned on `PageContent`: the heading
+    /// hierarchy, vector geometry or plan regions. Each of them already turns on per-page
+    /// tracking in the PDF extractor, so the pages that carry it must be returned.
+    #[cfg(feature = "pdf")]
+    fn requests_pdf_page_data(&self) -> bool {
+        self.pdf_options.as_ref().is_some_and(|options| {
+            options.hierarchy.as_ref().is_some_and(|hierarchy| hierarchy.enabled)
+                || options.extract_vector_geometry
+                || options.plan_regions.as_ref().is_some_and(|regions| regions.enabled)
+        })
+    }
+
+    #[cfg(not(feature = "pdf"))]
+    fn requests_pdf_page_data(&self) -> bool {
+        false
     }
 
     fn validate_nested_llm_configs(&self, validate: fn(&LlmConfig) -> crate::Result<()>) -> crate::Result<()> {
@@ -1394,6 +1414,61 @@ fn default_true() -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::super::ocr::TessdataModel;
+
+    fn pages_requested(config: &ExtractionConfig) -> bool {
+        config
+            .normalized()
+            .pages
+            .as_ref()
+            .is_some_and(|pages| pages.extract_pages)
+    }
+
+    #[test]
+    fn pages_are_requested_only_by_the_flag_or_an_option_that_needs_them() {
+        assert!(!pages_requested(&ExtractionConfig::default()));
+        assert!(pages_requested(&ExtractionConfig {
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }));
+        assert!(pages_requested(&ExtractionConfig {
+            chunking: Some(Default::default()),
+            ..Default::default()
+        }));
+        assert!(pages_requested(&ExtractionConfig {
+            result_format: crate::types::ResultFormat::ElementBased,
+            ..Default::default()
+        }));
+    }
+
+    #[test]
+    #[cfg(feature = "pdf")]
+    fn pdf_hierarchy_and_geometry_request_the_pages_that_carry_them() {
+        use crate::core::config::{HierarchyConfig, PdfConfig};
+
+        let with_options = |options: PdfConfig| ExtractionConfig {
+            pdf_options: Some(options),
+            ..Default::default()
+        };
+        assert!(pages_requested(&with_options(PdfConfig {
+            hierarchy: Some(HierarchyConfig::default()),
+            ..Default::default()
+        })));
+        assert!(pages_requested(&with_options(PdfConfig {
+            extract_vector_geometry: true,
+            ..Default::default()
+        })));
+        assert!(!pages_requested(&with_options(PdfConfig {
+            hierarchy: Some(HierarchyConfig {
+                enabled: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })));
+        assert!(!pages_requested(&with_options(PdfConfig::default())));
+    }
 
     #[test]
     fn the_top_level_model_set_reaches_ocr_without_creating_a_section() {

@@ -135,6 +135,26 @@ pub use config::{
     PaddleOcrVlTaskKind, TrocrBackendOptions,
 };
 
+/// Bound the resident engines of every Candle OCR pool, or lift the bound with `None`.
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
+))]
+pub(crate) fn set_engine_cache_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    #[cfg(feature = "candle-trocr")]
+    trocr_backend::set_resident_limit(max_resident);
+    #[cfg(feature = "candle-paddleocr-vl")]
+    paddleocr_vl_backend::set_resident_limit(max_resident);
+    #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+    glm_ocr_backend::set_resident_limit(max_resident);
+    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    deepseek_ocr_backend::set_resident_limit(max_resident);
+}
+
 #[cfg(feature = "candle-trocr")]
 pub use trocr_backend::TrocrBackend;
 

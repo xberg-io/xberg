@@ -13,7 +13,7 @@ use crate::candle_ocr::config::{
     CandleTrocrVariant, TrocrBackendOptions, parse_backend_options, validate_optional_non_empty,
 };
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -101,7 +101,7 @@ fn admit_trocr_preprocessing(decode: &PreparedCandleImageDecode<'_>, limits: &Se
 /// and is expensive (~400 MB per variant). The cache ensures each
 /// `(variant, device, cache_dir, revision)` combination is loaded at most once per process.
 static ENGINE_POOL: LazyLock<EngineCache<EngineKey, TrocrEngine>> =
-    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Return a cached engine for `(variant, preference)`, initialising one on first use.
 ///
@@ -350,6 +350,16 @@ impl OcrBackend for TrocrBackend {
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
     // `RequiresUpright` default.
+}
+
+/// Bound the resident engines of this module's cache, or lift the bound with `None`.
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    ENGINE_POOL.set_limit(max_resident);
+}
+
+#[cfg(test)]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    ENGINE_POOL.limit()
 }
 
 #[cfg(test)]

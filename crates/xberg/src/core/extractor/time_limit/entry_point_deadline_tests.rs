@@ -3,7 +3,8 @@ use crate::plugins::{Plugin, PostProcessor, ProcessingStage, register_post_proce
 use crate::types::ExtractedDocument;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 const LIMIT_SECS: u64 = 1;
 const FAILSAFE: Duration = Duration::from_secs(4);

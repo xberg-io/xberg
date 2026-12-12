@@ -188,3 +188,57 @@ fn double_spaced_prose_directly_below_a_heading_stays_one_paragraph() {
     assert_eq!(paragraphs[0].trim(), "# Opening hours", "{content}");
     assert_eq!(paragraphs[1].trim(), prose.join(" "), "{content}");
 }
+
+const WRAPPED_SENTENCE: [&str; 5] = [
+    "Alice and Bob visited Paris in",
+    "March, London in April, and Rome",
+    "In June. Then they returned to",
+    "Boston, where Carol met them at",
+    "Logan Airport on the first of July.",
+];
+
+/// GH#4144: a sentence wrapped in a narrow double-spaced column, each line opening with a
+/// capital, is one paragraph with no heading above it.
+#[test]
+fn wrapped_sentence_in_a_narrow_double_spaced_column_stays_one_paragraph() {
+    let stream: String = WRAPPED_SENTENCE
+        .iter()
+        .enumerate()
+        .map(|(k, text)| format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 720.0 - 23.0 * k as f32))
+        .collect();
+    let content = content(&build(&stream));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 1, "{content}");
+    assert_eq!(paragraphs[0].trim(), WRAPPED_SENTENCE.join(" "), "{content}");
+}
+
+/// GH#4144: the same sentence below a heading is one paragraph too.
+#[test]
+fn wrapped_sentence_in_a_narrow_double_spaced_column_below_a_heading_stays_one_paragraph() {
+    let content = content(&below_a_heading(23.0, &WRAPPED_SENTENCE));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(paragraphs[1].trim(), WRAPPED_SENTENCE.join(" "), "{content}");
+}
+
+/// GH#4144: a table's first line, `Day Hours`, is read with its rows, not apart from them.
+#[test]
+fn table_first_line_with_no_heading_is_not_split_from_its_rows() {
+    let lines = ["Day Hours", DAYS[0], DAYS[1], DAYS[2], DAYS[3]];
+    let stream: String = lines
+        .iter()
+        .enumerate()
+        .map(|(k, text)| format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 720.0 - 23.0 * k as f32))
+        .collect();
+    let content = content(&build(&stream));
+    assert_eq!(paragraphs(&content).len(), 1, "{content}");
+}
+
+/// A form label list below a heading is one paragraph per label: the heading says they are
+/// entries.
+#[test]
+fn form_labels_directly_below_a_heading_are_separate_paragraphs() {
+    let labels = ["First name", "Last name", "Street and number", "City and postcode"];
+    let content = content(&below_a_heading(23.0, &labels));
+    assert_eq!(paragraphs(&content).len(), 5, "{content}");
+}

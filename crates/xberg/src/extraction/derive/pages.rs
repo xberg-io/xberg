@@ -1868,6 +1868,38 @@ mod plain_page_rerender_tests {
     }
 
     #[test]
+    fn page_tables_share_one_copy_per_table_and_skip_an_index_past_the_end() {
+        let mut doc = InternalDocument::new("pdf");
+        let table = |cell: &str| Table {
+            cells: vec![vec![cell.to_string()]],
+            markdown: cell.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(doc.push_table(table("first")), 0);
+        assert_eq!(doc.push_table(table("second")), 1);
+        for (page, table_index) in [(1, 0), (1, 0), (1, 5), (2, 0)] {
+            doc.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(page));
+        }
+
+        let pages = build_pages(&doc, false).expect("pages");
+        assert_eq!(pages.iter().map(|page| page.page_number).collect::<Vec<_>>(), [1, 2]);
+        let [first, second] = [&pages[0].tables, &pages[1].tables];
+        assert_eq!(first.len(), 2, "the index past the end adds no table");
+        assert_eq!(second.len(), 1);
+        assert!(
+            Arc::ptr_eq(&first[0], &first[1]),
+            "two references on a page share one copy"
+        );
+        assert!(Arc::ptr_eq(&first[0], &second[0]), "two pages share one copy");
+        assert_eq!(first[0].cells, [["first"]]);
+        assert_eq!(
+            Arc::strong_count(&first[0]),
+            3,
+            "one copy behind the three page entries"
+        );
+    }
+
+    #[test]
     fn every_page_of_a_docx_document_with_ocr_pages_gets_its_part_of_the_plain_content() {
         let mut doc = office_doc_with(
             vec![page(1, "| one |"), page(2, "native | two"), page(3, "| three |")],
