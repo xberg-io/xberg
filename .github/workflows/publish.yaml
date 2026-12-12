@@ -2060,6 +2060,8 @@ jobs:
 
   cli-binaries:
     name: Build CLI binary (${{ matrix.target }})
+    # Slowest legs without an order file run 92-110 minutes (windows-msvc, aarch64-apple-darwin; runs 37050069547, 45392205350). ~keep
+    timeout-minutes: 180
     needs: [prepare, check-cli]
     if: >-
       ${{ !inputs.plugins-only && (needs.prepare.outputs.release_cli == 'true' && (needs.check-cli.outputs.exists != 'true' || needs.prepare.outputs.force_republish == 'true')) }}
@@ -2070,14 +2072,15 @@ jobs:
         # `ort-dynamic` keeps ONNX Runtime out of the link: the CLI loads the pinned runtime
         # shipped beside it on first model use, so text-only runs never map it. The Windows
         # archives still link onnxruntime.dll; their closure gates require that import.
-        # `order_file` lays out the code a training run touches contiguously (ADR-0020); the thin-LTO
-        # aarch64 gnu leg renames promoted local functions per module, so its names would not match. ~keep
+        # `order_file: true` lays out the code a training run touches contiguously (ADR-0020); the thin-LTO
+        # aarch64 gnu leg renames promoted local functions per module, so its names would not match.
+        # Off on every leg: the training build is unbounded and killed the v1.5.5 legs (#4094). ~keep
         include:
           - {
               os: ubuntu-24.04,
               target: x86_64-unknown-linux-gnu,
               extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic",
-              order_file: true,
+              order_file: false,
             }
           - {
               os: ubuntu-24.04-arm,
@@ -2088,7 +2091,7 @@ jobs:
               os: macos-26,
               target: aarch64-apple-darwin,
               extra_cargo_args: "--features ort-dynamic,mcp,mcp-http,api,heic,candle-metal",
-              order_file: true,
+              order_file: false,
             }
           - { os: windows-2022, target: x86_64-pc-windows-msvc }
     steps:
