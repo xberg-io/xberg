@@ -406,9 +406,15 @@ struct SmaskAlphaKey {
 /// mask is discarded.
 struct SmaskAlphaCache {
     key: SmaskAlphaKey,
-    alpha: Option<Arc<Vec<f32>>>,
-    /// Counts the plane in the page working-memory limit while the cache holds it.
-    _retained: Option<knockout_resources::Retention>,
+    /// `Discarded` for a luminosity group that painted nothing; `Plane` when the plane is kept
+    /// by `knockout_resources`, which may evict it to satisfy a reservation.
+    kind: SmaskAlphaKind,
+}
+
+#[derive(Clone, Copy)]
+enum SmaskAlphaKind {
+    Discarded,
+    Plane,
 }
 
 /// Maximum SMask materialisation recursion depth. A cyclic
@@ -645,6 +651,7 @@ impl PageRenderer {
             raster_budget::MAX_WORKSPACE_DPI_RETRIES,
         );
         self.smask_alpha_cache = None;
+        self.knockout_resources.release_plane();
         result
     }
 
@@ -672,7 +679,6 @@ impl PageRenderer {
                 return result;
             }
             self.cmyk_sidecar = None;
-            self.smask_alpha_cache = None;
             self.smask_cache_refused = true;
             self.knockout_resources.reset_attempt();
             // ~keep Each refused reservation may expose a later peak. When measured retries
@@ -3259,15 +3265,21 @@ impl PageRenderer {
             depth: self.smask_depth,
             form_depth: self.form_depth,
         });
-        if let Some(cached) = cache_key
+        if let Some(kind) = cache_key
             .as_ref()
             .and_then(|key| self.smask_alpha_cache.as_ref().filter(|cache| cache.key == *key))
+            .map(|cache| cache.kind)
         {
-            let Some(alpha) = cached.alpha.clone() else {
-                return Ok(true);
-            };
-            self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &alpha);
-            return Ok(true);
+            match kind {
+                SmaskAlphaKind::Discarded => return Ok(true),
+                SmaskAlphaKind::Plane => {
+                    if let Some(alpha) = self.knockout_resources.plane() {
+                        self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &alpha);
+                        return Ok(true);
+                    }
+                    self.smask_alpha_cache = None;
+                }
+            }
         }
 
         // Render the Form XObject into a fresh pixmap. The pixmap
@@ -3422,8 +3434,7 @@ impl PageRenderer {
             if let Some(key) = cache_key.filter(|_| has_own_resources) {
                 self.smask_alpha_cache = Some(SmaskAlphaCache {
                     key,
-                    alpha: None,
-                    _retained: None,
+                    kind: SmaskAlphaKind::Discarded,
                 });
             }
             return Ok(true);
@@ -3483,12 +3494,10 @@ impl PageRenderer {
         self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &mask_alpha);
         if let Some(key) = cache_key.filter(|_| has_own_resources && !self.smask_cache_refused) {
             self.smask_alpha_cache = None;
-            let plane_bytes = mask_alpha.len() * std::mem::size_of::<f32>();
-            if let Some(retained) = self.knockout_resources.retain(plane_bytes) {
+            if self.knockout_resources.keep_plane(Arc::new(mask_alpha)) {
                 self.smask_alpha_cache = Some(SmaskAlphaCache {
                     key,
-                    alpha: Some(Arc::new(mask_alpha)),
-                    _retained: Some(retained),
+                    kind: SmaskAlphaKind::Plane,
                 });
             }
         }

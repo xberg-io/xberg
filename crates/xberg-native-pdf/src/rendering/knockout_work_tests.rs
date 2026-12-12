@@ -1357,22 +1357,18 @@ fn a_cached_mask_plane_counts_in_the_page_working_limit() {
         (
             image.0.data,
             renderer.smask_form_renders,
-            renderer.knockout_resources.retained_bytes(),
+            renderer.knockout_resources.plane_bytes(),
         )
     };
     let (fits, fits_renders, fits_live) = render(PAGE_BYTES + PLANE_BYTES);
     let (over, over_renders, over_live) = render(PAGE_BYTES + PLANE_BYTES - 1);
     assert_eq!(fits_renders, 1, "a plane that fits the limit is cached");
-    assert_eq!(
-        fits_live as usize,
-        PAGE_BYTES + PLANE_BYTES,
-        "the page counts the cached plane"
-    );
+    assert_eq!(fits_live, PLANE_BYTES, "the page counts the cached plane");
     assert_eq!(
         over_renders, 3,
         "a plane past the limit is not kept; each paint redraws the mask"
     );
-    assert_eq!(over_live as usize, PAGE_BYTES, "a refused plane counts nothing");
+    assert_eq!(over_live, 0, "a refused plane counts nothing");
     assert_eq!(fits, over, "the pixels do not depend on the cache");
 }
 
@@ -1774,10 +1770,8 @@ fn soft_mask_cache_replaces_the_kept_plane_when_a_new_mask_fits_alone() {
         renderer.smask_form_renders, 2,
         "mask B replaces mask A's plane in the one plane the limit allows, so its second paint hits"
     );
-    assert_eq!(
-        renderer.knockout_resources.retained_bytes() as usize,
-        PAGE_BYTES + PLANE_BYTES
-    );
+    assert_eq!(renderer.knockout_resources.plane_bytes(), PLANE_BYTES);
+    assert_eq!(renderer.knockout_resources.retained_bytes() as usize, PAGE_BYTES);
 }
 
 #[test]
@@ -1794,6 +1788,136 @@ fn soft_mask_cache_survives_a_paint_after_the_mask_is_reset_to_none() {
     assert_eq!(px(&data, 34, 62), RED, "a paint after /SMask /None is unmasked");
     assert_eq!(px(&data, 58, 62), [255, 51, 51, 255]);
     assert_eq!(renders, 1, "the reset paint does not discard the cached plane");
+}
+
+/// A soft-masked paint, then a knockout group that holds a group: the cached mask plane is live
+/// when the nested group reserves its workspace.
+fn soft_mask_then_nested_knockout_page() -> PdfDocument {
+    forms_document(
+        "72 72",
+        "q /SM gs 1 0 0 rg 4 4 40 40 re f Q /KO Do",
+        &[
+            form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f"),
+            form("KO", Some(true), "/G Do"),
+            form("G", Some(false), "0 0 1 rg 20 20 40 40 re f"),
+        ],
+    )
+}
+
+#[test]
+fn a_cached_mask_plane_never_lowers_the_dpi_a_page_renders_at() {
+    use crate::rendering::page_renderer::PngRenderBudget;
+
+    const REQUESTED_DPI: u32 = 144;
+    const MINIMUM_DPI: u32 = 72;
+    const QUARTER: usize = 144 * 144 * 4 / 4;
+    let doc = soft_mask_then_nested_knockout_page();
+    let render = |quarters: usize, cache_allowed: bool| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(REQUESTED_DPI).as_raw());
+        renderer.smask_cache_refused = !cache_allowed;
+        let budget = PngRenderBudget {
+            max_working_bytes: quarters * QUARTER,
+            minimum_dpi: MINIMUM_DPI,
+        };
+        let (image, dpi) = renderer
+            .render_page_with_workspace_retries(0, &doc, Some(budget), 8)
+            .expect("page renders");
+        (image.width, dpi, image.data)
+    };
+    let mut lowered = 0;
+    for quarters in 18..=48 {
+        let without_cache = render(quarters, false);
+        let with_cache = render(quarters, true);
+        assert_eq!(
+            (with_cache.0, with_cache.1),
+            (without_cache.0, without_cache.1),
+            "{quarters} quarters: the cache changed the rendered size"
+        );
+        assert_eq!(
+            with_cache.2, without_cache.2,
+            "{quarters} quarters: the cache changed pixels"
+        );
+        lowered += usize::from(without_cache.1 < REQUESTED_DPI);
+    }
+    assert!(lowered > 0, "some limit must lower the DPI for the comparison to bite");
+}
+
+/// A soft-masked paint, then three nested groups: at 288 dpi the innermost group's workspace is
+/// refused, which forces a lower-DPI retry.
+fn soft_mask_then_three_groups_page() -> PdfDocument {
+    forms_document(
+        "100 100",
+        "q /SM gs 1 0 0 rg 4 4 40 40 re f Q /Outer Do",
+        &[
+            form("Mask", None, "0.8 g 0 0 50 100 re f 0.3 g 50 0 50 100 re f"),
+            form("Outer", Some(false), "0 g 0 0 10 10 re f /Middle Do"),
+            form("Middle", Some(false), "/Inner Do"),
+            form("Inner", Some(false), "0 g 0 0 10 10 re f"),
+        ],
+    )
+}
+
+fn retry_budget() -> crate::rendering::page_renderer::PngRenderBudget {
+    use crate::rendering::page_renderer::{PNG_FIXED_OVERHEAD, PngRenderBudget};
+    PngRenderBudget {
+        max_working_bytes: 400 * 400 * 12 + PNG_FIXED_OVERHEAD,
+        minimum_dpi: 72,
+    }
+}
+
+#[test]
+fn a_workspace_refusal_turns_the_soft_mask_cache_off_for_the_retry() {
+    let doc = soft_mask_then_three_groups_page();
+    let mut roomy = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    roomy
+        .render_page_with_workspace_retries(0, &doc, Some(retry_budget()), 8)
+        .expect("page renders");
+    assert!(
+        !roomy.smask_cache_refused,
+        "a page without a refusal keeps its cache on"
+    );
+
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(288).as_raw());
+    let (_, dpi) = renderer
+        .render_page_with_workspace_retries(0, &doc, Some(retry_budget()), 8)
+        .expect("page renders");
+    assert!(dpi < 288, "the workspace refusal forces a lower DPI");
+    assert!(
+        renderer.smask_cache_refused,
+        "the refusal turns the cache off for the retry"
+    );
+}
+
+#[test]
+fn a_page_start_turns_the_soft_mask_cache_back_on_after_a_refusal() {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(288).as_raw());
+    renderer
+        .render_page_with_budget(0, &soft_mask_then_three_groups_page(), Some(retry_budget()))
+        .expect("page renders");
+    assert!(renderer.smask_cache_refused, "the first page was refused");
+    let renders = renderer.smask_form_renders;
+    renderer
+        .render_page_with_budget(0, &soft_masked_page(SOFT_MASKED_PAINTS), None)
+        .expect("page renders");
+    assert_eq!(
+        renderer.smask_form_renders - renders,
+        1,
+        "the next page draws its mask once and reuses the plane"
+    );
+}
+
+#[test]
+fn a_new_soft_mask_plane_replaces_the_old_one_before_it_is_counted() {
+    let mut resources = KnockoutResources::default();
+    resources.reset(Some(24));
+    resources.canvas(8);
+    assert!(resources.keep_plane(Arc::new(vec![0.0; 4])));
+    assert!(
+        resources.keep_plane(Arc::new(vec![1.0; 4])),
+        "two planes never coexist, so a second plane of the same size fits"
+    );
+    assert_eq!(resources.plane_bytes(), 16);
+    assert_eq!(resources.retained_bytes(), 8);
 }
 
 fn white_snapshot(width: u32, height: u32) -> super::super::RgbaSnapshot {
