@@ -791,6 +791,7 @@ async fn run_pipeline_impl(
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     fold_embedded_image_ocr_text_with_gap(
         &mut doc,
+        page_content_has_picture_text(&config.output_format),
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1686,6 +1687,29 @@ fn mark_embedded_image_rows(doc: &mut InternalDocument, positions: &[usize], rep
     }
 }
 
+/// Whether the prebuilt page content of an extractor takes the OCR text of a picture, which is
+/// the case when `content` of the same output format has it: the plain rendering writes it, and
+/// so does a renderer of markup. JSON and a custom renderer that is not markup (`dot`, a
+/// registered one) leave it out of `content`, so they leave it out of page content (#4231). ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn page_content_has_picture_text(output_format: &crate::core::config::OutputFormat) -> bool {
+    use crate::core::config::OutputFormat;
+
+    match output_format {
+        OutputFormat::Json => false,
+        OutputFormat::Custom(name) => {
+            crate::plugins::ensure_renderers_initialized();
+            let registry = crate::plugins::registry::get_renderer_registry();
+            let registry = registry.read();
+            name == "plain"
+                || registry.renders_markdown(name)
+                || registry.renders_html(name)
+                || !registry.is_registered(name)
+        }
+        _ => true,
+    }
+}
+
 /// Put the OCR text of each embedded picture where every later step reads it.
 ///
 /// An OCR text anchor (`InternalElement::image_ocr_text_anchor`) becomes a paragraph that
@@ -1698,6 +1722,7 @@ fn mark_embedded_image_rows(doc: &mut InternalDocument, positions: &[usize], rep
 fn fold_embedded_image_ocr_text(doc: &mut InternalDocument) {
     fold_embedded_image_ocr_text_with_gap(
         doc,
+        true,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1711,6 +1736,7 @@ fn fold_embedded_image_ocr_text(doc: &mut InternalDocument) {
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn fold_embedded_image_ocr_text_with_gap(
     doc: &mut InternalDocument,
+    page_content_has_picture_text: bool,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -1755,6 +1781,7 @@ fn fold_embedded_image_ocr_text_with_gap(
         };
 
         if let (Some(text), Some(page_number)) = (text, page_number)
+            && page_content_has_picture_text
             && let Some(page) = doc
                 .prebuilt_pages
                 .as_mut()

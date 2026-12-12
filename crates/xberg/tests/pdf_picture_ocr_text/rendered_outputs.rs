@@ -144,3 +144,68 @@ fn json_dot_and_custom_renderer_content_has_no_picture_words_when_pages_are_not_
         "each row: format, setting, picture words in `content`"
     );
 }
+
+/// With pages requested, page 1 follows the rule `content` follows for the same output format
+/// and `append_ocr_text` setting: JSON output, the built-in custom renderer `dot` and a
+/// registered custom renderer carry no picture words in either (#4231).
+#[test]
+fn json_dot_and_custom_renderer_page_content_has_the_picture_words_content_has() {
+    register_renderer(Arc::new(FixedLineRenderer {
+        name: FIXED_LINE_RENDERER,
+        line: FIXED_LINE,
+    }))
+    .expect("the renderer registers");
+    let formats = [
+        ("json", OutputFormat::Json),
+        ("dot", OutputFormat::Custom("dot".to_string())),
+        ("custom renderer", OutputFormat::Custom(FIXED_LINE_RENDERER.to_string())),
+    ];
+    let backends = [
+        "picture-text-pages-json-append-on",
+        "picture-text-pages-json-append-off",
+        "picture-text-pages-dot-append-on",
+        "picture-text-pages-dot-append-off",
+        "picture-text-pages-custom-append-on",
+        "picture-text-pages-custom-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    let mut counts = Vec::new();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract_with_page_content_built_from_elements(backend, format.clone(), append_ocr_text);
+            counts.push((
+                format_name,
+                setting,
+                words_in(&run.document.content),
+                words_in(run.page_content(1)),
+            ));
+        }
+    }
+
+    assert_eq!(
+        counts,
+        vec![
+            ("json", "append_ocr_text on", 0, 0),
+            ("json", "append_ocr_text off", 0, 0),
+            ("dot", "append_ocr_text on", 0, 0),
+            ("dot", "append_ocr_text off", 0, 0),
+            ("custom renderer", "append_ocr_text on", 0, 0),
+            ("custom renderer", "append_ocr_text off", 0, 0),
+        ],
+        "each row: format, setting, picture words in `content`, in page 1"
+    );
+}
+
+/// Markdown with `append_ocr_text` on writes the picture words into `content` and into page 1.
+#[test]
+fn markdown_page_content_and_content_both_have_the_picture_words_with_append_ocr_text_on() {
+    let run = extract_with_page_content_built_from_elements(
+        "picture-text-pages-markdown-append-on",
+        OutputFormat::Markdown,
+        true,
+    );
+
+    assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
+    assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
+}
