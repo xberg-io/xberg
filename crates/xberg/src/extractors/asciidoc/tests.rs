@@ -316,3 +316,19 @@ fn should_preserve_repeated_invalid_targets_with_a_late_closing_delimiter() {
         assert_eq!(paragraphs(&source), [source]);
     }
 }
+
+#[test]
+fn should_not_emit_page_and_thematic_breaks_as_text() {
+    let doc = parse("Before.\n\n<<<\n\nMiddle.\n\n'''\n\nAfter.\n");
+    let paragraphs: Vec<_> = doc
+        .elements
+        .iter()
+        .filter(|e| e.kind == ElementKind::Paragraph)
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(paragraphs, ["Before.", "Middle.", "After."]);
+    assert_eq!(
+        doc.elements.iter().filter(|e| e.kind == ElementKind::PageBreak).count(),
+        1
+    );
+}
