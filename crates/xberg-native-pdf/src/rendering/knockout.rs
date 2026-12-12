@@ -337,10 +337,27 @@ const TYPE3_SCAN_DEPTH: u32 = 16;
 /// Forms a single scan may decode before it gives up and takes the group to show Type 3 text.
 const TYPE3_SCAN_FORM_BUDGET: usize = 256;
 
+/// The font in force at a point of a stream: its resource name, which a child form resolves through
+/// its own `/Resources` when it defines that name, and whether the font the name resolved to is Type 3.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct FontInForce {
+    name: Option<String>,
+    type3: bool,
+}
+
+/// Whether `resources` has a `/Font` entry called `font`.
+fn font_is_defined(doc: &PdfDocument, resources: &Object, font: &str) -> bool {
+    resources
+        .as_dict()
+        .and_then(|resources| resources.get("Font"))
+        .and_then(|fonts| doc.resolve_object(fonts).ok())
+        .is_some_and(|fonts| fonts.as_dict().is_some_and(|fonts| fonts.get(font).is_some()))
+}
+
 /// State shared by one Type 3 scan: the verdict per form (keyed by the font in force on entry) so a
 /// form reachable along many paths is decoded once, and the decodes left before the scan gives up.
 struct Type3Scan {
-    verdicts: HashMap<(ObjectRef, bool), bool>,
+    verdicts: HashMap<(ObjectRef, FontInForce), bool>,
     budget: usize,
     decodes: usize,
 }
@@ -359,11 +376,15 @@ impl Type3Scan {
 /// before any `Tf` uses the font in force where the stream starts, Type 3 when `inherited` is
 /// true; a font, form, nesting depth or scan budget that cannot be resolved counts as Type 3.
 fn may_show_type3_text(doc: &PdfDocument, operators: &[Operator], resources: &Object, inherited: bool) -> bool {
+    let font = FontInForce {
+        name: None,
+        type3: inherited,
+    };
     scan_type3_text(
         doc,
         operators,
         resources,
-        inherited,
+        &font,
         0,
         &mut Type3Scan::new(TYPE3_SCAN_FORM_BUDGET),
     )
@@ -373,26 +394,36 @@ fn scan_type3_text(
     doc: &PdfDocument,
     operators: &[Operator],
     resources: &Object,
-    inherited: bool,
+    inherited: &FontInForce,
     depth: u32,
     scan: &mut Type3Scan,
 ) -> bool {
     if depth > TYPE3_SCAN_DEPTH {
         return true;
     }
-    let mut type3 = inherited;
+    let mut font = inherited.clone();
     let mut saved = Vec::new();
     for operator in operators {
         match operator {
-            Operator::SaveState => saved.push(type3),
-            Operator::RestoreState => type3 = saved.pop().unwrap_or(true),
-            Operator::Tf { font, .. } => type3 = !font_is_not_type3(doc, resources, font),
+            Operator::SaveState => saved.push(font.clone()),
+            Operator::RestoreState => {
+                font = saved.pop().unwrap_or(FontInForce {
+                    name: None,
+                    type3: true,
+                });
+            }
+            Operator::Tf { font: name, .. } => {
+                font = FontInForce {
+                    name: Some(name.clone()),
+                    type3: !font_is_not_type3(doc, resources, name),
+                };
+            }
             Operator::Do { name } => {
-                if scan_form_type3_text(doc, name, resources, type3, depth, scan) {
+                if scan_form_type3_text(doc, name, resources, &font, depth, scan) {
                     return true;
                 }
             }
-            operator if type3 && super::is_text_show_operator(operator) => return true,
+            operator if font.type3 && super::is_text_show_operator(operator) => return true,
             _ => {}
         }
     }
@@ -404,7 +435,7 @@ fn scan_form_type3_text(
     doc: &PdfDocument,
     name: &str,
     resources: &Object,
-    inherited: bool,
+    inherited: &FontInForce,
     depth: u32,
     scan: &mut Type3Scan,
 ) -> bool {
@@ -425,8 +456,8 @@ fn scan_form_type3_text(
     let own_resources = dict.get("Resources");
     let memo_key = reference
         .filter(|_| own_resources.is_some())
-        .map(|reference| (reference, inherited));
-    if let Some(verdict) = memo_key.and_then(|key| scan.verdicts.get(&key)) {
+        .map(|reference| (reference, inherited.clone()));
+    if let Some(verdict) = memo_key.as_ref().and_then(|key| scan.verdicts.get(key)) {
         return *verdict;
     }
     if scan.decodes >= scan.budget {
@@ -452,11 +483,20 @@ fn scan_form_type3_text(
         Some(Err(_)) => return true,
         None => resources,
     };
-    if let Some(key) = memo_key {
+    if let Some(key) = &memo_key {
         // A form that reaches itself adds nothing new on the way back round.
-        scan.verdicts.insert(key, false);
+        scan.verdicts.insert(key.clone(), false);
     }
-    let verdict = scan_type3_text(doc, &operators, form_resources, inherited, depth + 1, scan);
+    // The renderer resolves the font name in force through the form's own /Resources when it
+    // defines that name, so the parent's verdict only carries over when it does not.
+    let entry_font = match &inherited.name {
+        Some(name) if own_resources.is_some() && font_is_defined(doc, form_resources, name) => FontInForce {
+            name: inherited.name.clone(),
+            type3: !font_is_not_type3(doc, form_resources, name),
+        },
+        _ => inherited.clone(),
+    };
+    let verdict = scan_type3_text(doc, &operators, form_resources, &entry_font, depth + 1, scan);
     if let Some(key) = memo_key {
         scan.verdicts.insert(key, verdict);
     }
@@ -943,6 +983,15 @@ mod tests {
     }
 
     fn scan_chain(doc: &PdfDocument, budget: usize, inherited: bool) -> (bool, usize) {
+        scan_chain_with_font(doc, budget, inherited, None)
+    }
+
+    fn scan_chain_with_font(
+        doc: &PdfDocument,
+        budget: usize,
+        inherited: bool,
+        font_name: Option<&str>,
+    ) -> (bool, usize) {
         let resources = Object::Dictionary(
             [(
                 "XObject".to_string(),
@@ -957,7 +1006,11 @@ mod tests {
         );
         let operators = crate::content::parser::parse_content_stream(b"/C Do").expect("page content");
         let mut scan = Type3Scan::new(budget);
-        let verdict = scan_type3_text(doc, &operators, &resources, inherited, 0, &mut scan);
+        let font = FontInForce {
+            name: font_name.map(str::to_string),
+            type3: inherited,
+        };
+        let verdict = scan_type3_text(doc, &operators, &resources, &font, 0, &mut scan);
         (verdict, scan.decodes)
     }
 
@@ -975,6 +1028,17 @@ mod tests {
         let (verdict, decodes) = scan_chain(&doc, 3, false);
         assert!(verdict);
         assert_eq!(decodes, 3);
+    }
+
+    #[test]
+    fn type3_scan_resolves_the_inherited_font_name_in_the_child_resources() {
+        let show = "BT (a) Tj ET";
+        let redefined = form_chain(2, 1, show, "Type3");
+        assert!(scan_chain_with_font(&redefined, TYPE3_SCAN_FORM_BUDGET, false, Some("F1")).0);
+        let kept = form_chain(2, 1, show, "Type1");
+        assert!(!scan_chain_with_font(&kept, TYPE3_SCAN_FORM_BUDGET, false, Some("F1")).0);
+        assert!(scan_chain_with_font(&kept, TYPE3_SCAN_FORM_BUDGET, true, Some("F9")).0);
+        assert!(!scan_chain_with_font(&kept, TYPE3_SCAN_FORM_BUDGET, false, Some("F9")).0);
     }
 
     #[test]
