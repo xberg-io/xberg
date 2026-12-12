@@ -309,7 +309,7 @@ fn bang_before_a_link_stays_escaped() {
 /// Long runs of the characters stay fast: every check is linear in the text.
 #[test]
 fn the_pass_is_linear() {
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let underscores_after_backslash = format!("a\\{}b", "_".repeat(100_000));
     for source in [
         "a>".repeat(100_000),
@@ -330,7 +330,7 @@ fn the_pass_is_linear() {
     // node it takes minutes, so the generous bound only fails on that regression, not on a loaded machine.
     let source = "a` b ".repeat(32_000);
     let annotations = (0..32_000u32).map(|i| bold(i * 5 + 3, i * 5 + 4)).collect();
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     let markdown = render(&source, annotations, false);
     assert!(markdown.contains("a\\` **b**"), "{}", &markdown[..60]);
     assert!(

@@ -218,7 +218,7 @@ pub(crate) fn convert_html_to_markdown_with_tables(
     Option<html_to_markdown_rs::types::DocumentStructure>,
     Vec<ConversionWarning>,
 )> {
-    convert_html_structured(
+    let (content, metadata, tables, structure, warnings, _) = convert_html_structured(
         html,
         options,
         output_format,
@@ -226,7 +226,8 @@ pub(crate) fn convert_html_to_markdown_with_tables(
             tables: true,
             images: true,
         },
-    )
+    )?;
+    Ok((content, metadata, tables, structure, warnings))
 }
 
 /// Which by-products of the structured conversion the caller keeps.
@@ -250,6 +251,7 @@ pub(crate) fn convert_html_structured(
     Vec<TableData>,
     Option<html_to_markdown_rs::types::DocumentStructure>,
     Vec<ConversionWarning>,
+    Vec<InlineImage>,
 )> {
     check_wasm_size_limit(html)?;
 
@@ -257,6 +259,9 @@ pub(crate) fn convert_html_structured(
     let mut opts = resolve_conversion_options(options, format);
     opts.include_document_structure = true;
     opts.extract_images = parts.images;
+    // html-to-markdown-rs drops inline `<svg>` from `images` unless this is set; the Markdown
+    // text already embeds the SVG as a data URI either way. ~keep
+    opts.capture_svg = opts.capture_svg || parts.images;
 
     #[cfg(not(target_arch = "wasm32"))]
     if html_requires_large_stack(html.len()) {
@@ -279,6 +284,7 @@ fn convert_single_pass(
     Vec<TableData>,
     Option<html_to_markdown_rs::types::DocumentStructure>,
     Vec<ConversionWarning>,
+    Vec<InlineImage>,
 )> {
     let result =
         convert_html(html, Some(options)).map_err(|e| XbergError::parsing(format!("HTML conversion failed: {}", e)))?;
@@ -295,7 +301,14 @@ fn convert_single_pass(
     };
     let content = result.content.unwrap_or_default();
 
-    Ok((content, metadata, tables, result.document, result.warnings))
+    Ok((
+        content,
+        metadata,
+        tables,
+        result.document,
+        result.warnings,
+        result.images,
+    ))
 }
 
 /// Extract `TableData` entries from the document structure's Table nodes.
@@ -335,6 +348,7 @@ fn extract_tables_from_document(result: &html_to_markdown_rs::types::ConversionR
 /// inline images embedded in the HTML document. Uses plain text output format
 /// for minimal conversion overhead since only images are needed.
 /// Returns an empty vector when no images are found, plus the conversion's warnings.
+#[cfg(feature = "office")]
 pub(crate) fn extract_html_inline_images(
     html: &str,
     options: Option<ConversionOptions>,

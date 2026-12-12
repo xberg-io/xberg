@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use web_time::Instant;
 
 use super::control::{WorkerControl, check_control, run_controlled, run_controlled_with_factory};
 use super::policy::{invalid, model_identity, validate_config, validate_request};
