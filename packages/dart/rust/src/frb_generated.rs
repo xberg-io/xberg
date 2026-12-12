@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -929693589; // alef:dart-schema-salt original=2142136632
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1076767645; // alef:dart-schema-salt original=2142136632
 
 // Section: executor
 
@@ -16043,9 +16043,8 @@ const _: fn() = || {
         let _: String = StructuredDataResult.content;
         let _: String = StructuredDataResult.format;
         let _: std::collections::HashMap<String, String> = StructuredDataResult.metadata;
-        let _: Vec<String> = StructuredDataResult.text_fields;
+        let _: i64 = StructuredDataResult.text_field_count;
         let _: Option<String> = StructuredDataResult.value;
-        let _: Vec<String> = StructuredDataResult.flattened;
     }
     {
         let StructuredExtractionConfig = None::<crate::StructuredExtractionConfig>.unwrap();
@@ -27385,16 +27384,14 @@ impl SseDecode for crate::StructuredDataResult {
         let mut var_content = <String>::sse_decode(deserializer);
         let mut var_format = <String>::sse_decode(deserializer);
         let mut var_metadata = <std::collections::HashMap<String, String>>::sse_decode(deserializer);
-        let mut var_textFields = <Vec<String>>::sse_decode(deserializer);
+        let mut var_textFieldCount = <i64>::sse_decode(deserializer);
         let mut var_value = <Option<String>>::sse_decode(deserializer);
-        let mut var_flattened = <Vec<String>>::sse_decode(deserializer);
         return crate::StructuredDataResult {
             content: var_content,
             format: var_format,
             metadata: var_metadata,
-            text_fields: var_textFields,
+            text_field_count: var_textFieldCount,
             value: var_value,
-            flattened: var_flattened,
         };
     }
 }
@@ -36182,9 +36179,8 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::StructuredDataResult> {
             self.0.content.into_into_dart().into_dart(),
             self.0.format.into_into_dart().into_dart(),
             self.0.metadata.into_into_dart().into_dart(),
-            self.0.text_fields.into_into_dart().into_dart(),
+            self.0.text_field_count.into_into_dart().into_dart(),
             self.0.value.into_into_dart().into_dart(),
-            self.0.flattened.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -45518,9 +45514,8 @@ impl SseEncode for crate::StructuredDataResult {
         <String>::sse_encode(self.content, serializer);
         <String>::sse_encode(self.format, serializer);
         <std::collections::HashMap<String, String>>::sse_encode(self.metadata, serializer);
-        <Vec<String>>::sse_encode(self.text_fields, serializer);
+        <i64>::sse_encode(self.text_field_count, serializer);
         <Option<String>>::sse_encode(self.value, serializer);
-        <Vec<String>>::sse_encode(self.flattened, serializer);
     }
 }
 

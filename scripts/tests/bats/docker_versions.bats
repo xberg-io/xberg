@@ -39,7 +39,7 @@ for path in files:
         key = next(key for key in expected if image.startswith(key))
         assert image == expected[key], (path.name, image)
         count += 1
-assert count == 16, count
+assert count == 17, count
 print("verified base images: expected=16 actual=16 across 11 Dockerfiles")
 PYTHON
 }

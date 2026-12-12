@@ -26804,16 +26804,12 @@ extension StructuredDataResultRef {
         RustString(ptr: __swift_bridge__$StructuredDataResult$metadata(ptr))
     }
 
-    public func __alef_owned_vec_text_fields() -> RustVec<RustString> {
-        RustVec(ptr: __swift_bridge__$StructuredDataResult$text_fields(ptr))
+    public func textFieldCount() -> UInt {
+        __swift_bridge__$StructuredDataResult$text_field_count(ptr)
     }
 
     public func value() -> Optional<RustString> {
         { let val = __swift_bridge__$StructuredDataResult$value(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
-    }
-
-    public func __alef_owned_vec_flattened() -> RustVec<RustString> {
-        RustVec(ptr: __swift_bridge__$StructuredDataResult$flattened(ptr))
     }
 }
 extension StructuredDataResult: Vectorizable {
