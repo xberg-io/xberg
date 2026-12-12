@@ -73,7 +73,7 @@ ignore = false
 registries = []
 
 [bans]
-multiple-versions = "warn"
+multiple-versions = "deny"
 wildcards = "allow"
 highlight = "all"
 workspace-default-features = "allow"
@@ -83,7 +83,89 @@ deny = []
 
 #[[bans.features]]
 
-skip = []
+# The older half of every duplicate that ships today (decision on #3873). A new duplicate, or a
+# further version of a crate listed here, fails the gate: resolve it or add an entry with its cause.
+skip = [
+  { crate = "alloc-no-stdlib@2.0.4", reason = "via alloc-stdlib, brotli-decompressor" },
+  { crate = "alloc-stdlib@0.2.4", reason = "via brotli-decompressor" },
+  { crate = "base64@0.13.1", reason = "via spm_precompiled" },
+  { crate = "base64@0.22.1", reason = "via hf-hub, ocipkg, ureq, xet-client and others" },
+  { crate = "bit-set@0.8.0", reason = "via fancy-regex" },
+  { crate = "bit-vec@0.8.0", reason = "via bit-set" },
+  { crate = "bitflags@1.3.2", reason = "via nix, png" },
+  { crate = "block-buffer@0.10.4", reason = "via digest" },
+  { crate = "brotli-decompressor@5.0.3", reason = "via heifer, lopdf" },
+  { crate = "cfb@0.14.0", reason = "via infer" },
+  { crate = "cfb@0.16.0", reason = "via unhwp" },
+  { crate = "compact_str@0.9.1", reason = "via tokenizers" },
+  { crate = "core-foundation@0.9.4", reason = "via system-configuration" },
+  { crate = "crypto-common@0.1.7", reason = "via crypto-common, digest" },
+  { crate = "darling@0.20.11", reason = "via derive_builder_core" },
+  { crate = "darling_core@0.20.11", reason = "via darling, darling_macro" },
+  { crate = "darling_macro@0.20.11", reason = "via darling" },
+  { crate = "dashmap@5.5.3", reason = "via oslog" },
+  { crate = "digest@0.10.7", reason = "via crc-fast, digest, md-5, sha2" },
+  { crate = "dirs@6.0.0", reason = "via shellexpand, xet-runtime" },
+  { crate = "fancy-regex@0.14.0", reason = "tokenizers 0.21 via model2vec-rs" },
+  { crate = "fancy-regex@0.17.0", reason = "via tokenizers" },
+  { crate = "fancy-regex@0.19.2", reason = "via candle-transformers" },
+  { crate = "fancy-regex@0.20.2", reason = "via jsonschema" },
+  { crate = "fax@0.2.7", reason = "via tiff" },
+  { crate = "foldhash@0.1.5", reason = "via hashbrown" },
+  { crate = "getrandom@0.2.17", reason = "via getrandom, hf-hub, redox_users, ring and others" },
+  { crate = "getrandom@0.3.4", reason = "via crawlberg, jsonschema, jsonschema-value, liter-llm and others" },
+  { crate = "gif@0.13.3", reason = "mel_spec pins the image 0.24 stack (decision on #3873)" },
+  { crate = "hashbrown@0.14.5", reason = "via dashmap" },
+  { crate = "hashbrown@0.15.5", reason = "via whatlang" },
+  { crate = "hashbrown@0.16.1", reason = "via safetensors, string-interner" },
+  { crate = "image@0.24.9", reason = "mel_spec pins the image 0.24 stack (decision on #3873)" },
+  { crate = "itertools@0.13.0", reason = "via bindgen 0.72 (rb-sys, Ruby binding)" },
+  { crate = "itertools@0.14.0", reason = "via imageproc, rayon-cond, tokenizers, xet-core-structures and others" },
+  { crate = "libloading@0.8.9", reason = "via clang-sys" },
+  { crate = "lock_api@0.4.14", reason = "via dashmap, parking_lot, spin" },
+  { crate = "lru@0.18.5", reason = "via rqrr-zeroize" },
+  { crate = "lzma-rust2@0.15.8", reason = "via ort-sys" },
+  { crate = "lzma-rust2@0.25.0", reason = "via zip" },
+  { crate = "md-5@0.10.6", reason = "via flutter_rust_bridge_macros" },
+  { crate = "miniz_oxide@0.8.9", reason = "via exr, heifer, png" },
+  { crate = "ndarray@0.16.1", reason = "mel_spec pins ndarray 0.16 (decision on #3873)" },
+  { crate = "nom@7.1.3", reason = "via cexpr, iso6709parse, nom, spm_precompiled" },
+  { crate = "parking_lot@0.12.5", reason = "via candle-core, moka, prometheus, referencing and others" },
+  { crate = "parking_lot_core@0.9.12", reason = "via dashmap, parking_lot" },
+  { crate = "png@0.17.16", reason = "mel_spec pins the image 0.24 stack (decision on #3873)" },
+  { crate = "pulldown-cmark@0.9.6", reason = "via skeptic" },
+  { crate = "pulldown-cmark-to-cmark@22.0.3", reason = "via unparser-shared" },
+  { crate = "quick-xml@0.41.0", reason = "via biblib, inferno" },
+  { crate = "r-efi@5.3.0", reason = "via getrandom" },
+  { crate = "rand@0.9.5", reason = "via candle-core, candle-transformers, float8, half and others" },
+  { crate = "rand_core@0.9.5", reason = "via rand, rand_chacha" },
+  { crate = "rand_distr@0.5.1", reason = "via candle-core, float8, half" },
+  { crate = "redox_syscall@0.5.18", reason = "via parking_lot_core" },
+  { crate = "safetensors@0.5.3", reason = "model2vec-rs pins tokenizers 0.21 and safetensors 0.5 (decision on #3873)" },
+  { crate = "serde_spanned@0.6.9", reason = "via toml, toml_edit" },
+  { crate = "shlex@1.3.0", reason = "via bindgen 0.72 (rb-sys, Ruby binding)" },
+  { crate = "spin@0.9.9", reason = "via multer" },
+  { crate = "strum@0.27.2", reason = "via biblatex" },
+  { crate = "strum_macros@0.27.2", reason = "via strum" },
+  { crate = "syn@1.0.109", reason = "via swift-bridge-build, swift-bridge-ir, swift-bridge-macro" },
+  { crate = "syn@2.0.119", reason = "via aws-smithy-runtime-api-macros, axum-macros, cbindgen, darling_core and others" },
+  { crate = "thiserror@1.0.69", reason = "via cargo_metadata, fast-socks5, oci-spec, ocipkg and others" },
+  { crate = "thiserror-impl@1.0.69", reason = "via thiserror" },
+  { crate = "tiff@0.9.1", reason = "mel_spec pins the image 0.24 stack (decision on #3873)" },
+  { crate = "tokenizers@0.21.4", reason = "model2vec-rs pins tokenizers 0.21 and safetensors 0.5 (decision on #3873)" },
+  { crate = "toml@0.8.23", reason = "via ocipkg, toml, typst-syntax" },
+  { crate = "toml@0.9.12+spec-1.1.0", reason = "via cbindgen" },
+  { crate = "toml_datetime@0.6.11", reason = "via toml, toml_edit" },
+  { crate = "toml_datetime@0.7.5+spec-1.1.0", reason = "via toml" },
+  { crate = "tower-http@0.6.11", reason = "via reqwest, tower-http" },
+  { crate = "wasi@0.11.1+wasi-snapshot-preview1", reason = "via getrandom, mio" },
+  { crate = "weezl@0.1.12", reason = "via gif, tiff" },
+  { crate = "windows-link@0.2.1", reason = "via backtrace, chrono, jiff, jni and others" },
+  { crate = "windows-sys@0.52.0", reason = "via ring, socket2" },
+  { crate = "windows-sys@0.59.0", reason = "via fd-lock" },
+  { crate = "windows-sys@0.61.2", reason = "via colored, crawlberg-chromiumoxide, errno, mio and others" },
+  { crate = "winnow@0.7.15", reason = "via toml, toml_edit" },
+]
 skip-tree = []
 
 [sources]

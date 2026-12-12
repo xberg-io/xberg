@@ -194,8 +194,8 @@ impl ExcelExtractor {
     /// non-empty). A sheet hidden in the workbook (`hidden_sheets` metadata) has
     /// `" (hidden)"` appended to its heading so hidden content is distinguishable from
     /// visible content (xberg-io/xberg#119). Additionally, `prebuilt_pages` is set to
-    /// `Some(Vec<PageContent>)` with one entry per sheet so that `ExtractedDocument.pages`
-    /// is always `Some` for Excel.
+    /// `Some(Vec<PageContent>)` with one entry per sheet; the pipeline returns them as
+    /// `ExtractedDocument.pages` only when `pages.extract_pages` is set.
     ///
     /// Empty sheets still produce a `PageContent` entry so the page index aligns with the
     /// sheet index. The top-level `content` remains the concatenation of all per-sheet
