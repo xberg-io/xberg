@@ -1,0 +1,504 @@
+//! Re-read a sparse whole-page Tesseract read that cut its text lines apart at word gaps.
+//!
+//! Sparse segmentation (PSM 11) has no layout model: on a letter-spaced or monospaced scan it ends a
+//! text block wherever one word gap is a little wider than the rest, so one printed line comes back
+//! as several one-line blocks. Each piece is recognized without the rest of its line, which costs
+//! characters (`99.75` read as `99` and `J75`), and is assembled as a paragraph of its own, which
+//! moves a label after its value and promotes pieces to headings. A single-column read (PSM 4)
+//! keeps each line whole.
+
+use super::{has_robust_word_confidence_distribution, merge_primary_warnings_into_selected, usable_word_confidences};
+use crate::cancellation::{CancellationToken, check_cancelled};
+use crate::core::config::OcrConfig;
+use crate::plugins::OcrBackend;
+use crate::types::{ExtractedDocument, OcrBoundingGeometry, OcrElement, OcrElementLevel};
+use std::sync::Arc;
+
+const SPLIT_LINE_RETRY_PSM: i32 = 4;
+
+/// A cut between two pieces of one row counts as a word gap up to this multiple of the page's
+/// median gap between words inside a piece. On the EvalMatch lease scan the cuts measure 1.1-1.3
+/// word gaps; a column gutter or a table column measures several. ~keep
+const MAX_WORD_GAP_MULTIPLE: u32 = 2;
+
+/// A cut whose gap overlaps this many other cuts' gaps on the same x range is a column edge the
+/// sparse read keeps on purpose: a label column (`Record 01` beside its text) or a gutter.
+const MIN_ALIGNED_NEIGHBOURS: usize = 2;
+
+const MIN_SPLIT_ROWS: usize = 3;
+
+/// Word-gap cuts per row of text, as `(numerator, denominator)`, from which a read counts as split.
+/// The EvalMatch lease, memo and receipt scans measure 0.75-1.36 at 150 and 300 dpi; no other
+/// corpus image, test fixture or rendered scanned page without a prose gutter exceeds 0.46. ~keep
+const MIN_CUTS_PER_ROW: (usize, usize) = (5, 8);
+
+/// Fewest gaps between words inside a piece from which a median word gap is taken.
+const MIN_WORD_GAPS: usize = 8;
+
+/// Words with at least this many letters make a piece prose for the gutter test.
+const MIN_PROSE_WORD_LETTERS: usize = 2;
+const MIN_PROSE_WORDS: usize = 2;
+
+/// Bounds the pairwise geometry below; a page with more pieces than this is not re-read.
+const MAX_LINES: usize = 4_000;
+const MAX_WORDS: usize = 20_000;
+
+/// The single-column read must keep this share of the sparse read's confident words, in percent.
+/// Low-confidence words are left out of the count: the sparse read turns each dashed rule into a
+/// dozen `ee` words the single-column read drops. Where the sparse read broke one word in two
+/// (`Commer ci al`) the single-column read has fewer; the EvalMatch receipt keeps 90 percent. ~keep
+const MIN_RETAINED_WORDS_PERCENT: usize = 85;
+const MAX_RETAINED_WORDS_PERCENT: usize = 115;
+const CONFIDENT_WORD: f64 = 0.5;
+
+#[derive(Clone, Copy)]
+struct Piece {
+    bounds: [u32; 4],
+    prose: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Cut {
+    from: u32,
+    to: u32,
+    prose: bool,
+}
+
+fn bounds(element: &OcrElement) -> Option<[u32; 4]> {
+    let OcrBoundingGeometry::Rectangle {
+        left,
+        top,
+        width,
+        height,
+    } = element.geometry
+    else {
+        return None;
+    };
+    (width > 0 && height > 0).then(|| [left, top, left.saturating_add(width), top.saturating_add(height)])
+}
+
+fn contains_center(outer: [u32; 4], inner: [u32; 4]) -> bool {
+    let x = inner[0] / 2 + inner[2] / 2;
+    let y = inner[1] / 2 + inner[3] / 2;
+    outer[0] <= x && x <= outer[2] && outer[1] <= y && y <= outer[3]
+}
+
+fn same_row(a: [u32; 4], b: [u32; 4]) -> bool {
+    let overlap = a[3].min(b[3]).saturating_sub(a[1].max(b[1]));
+    overlap * 2 > (a[3] - a[1]).min(b[3] - b[1])
+}
+
+fn prose_word(text: &str) -> bool {
+    text.chars().filter(|character| character.is_alphabetic()).count() >= MIN_PROSE_WORD_LETTERS
+}
+
+/// The pieces (sparse-read lines) and the median gap between words inside one piece.
+fn pieces_and_word_gap(elements: &[OcrElement]) -> Option<(Vec<Piece>, u32)> {
+    let mut lines = Vec::new();
+    let mut words = Vec::new();
+    for element in elements {
+        let Some(rectangle) = bounds(element).filter(|_| !element.text.trim().is_empty()) else {
+            continue;
+        };
+        match element.level {
+            OcrElementLevel::Line => lines.push(rectangle),
+            OcrElementLevel::Word => words.push((rectangle, element.text.as_str())),
+            _ => {}
+        }
+    }
+    if lines.len() > MAX_LINES || words.len() > MAX_WORDS {
+        return None;
+    }
+    let mut gaps = Vec::new();
+    let mut pieces = Vec::with_capacity(lines.len());
+    for line in lines {
+        let mut inside: Vec<_> = words.iter().filter(|(word, _)| contains_center(line, *word)).collect();
+        inside.sort_unstable_by_key(|(word, _)| word[0]);
+        gaps.extend(inside.windows(2).map(|pair| pair[1].0[0].saturating_sub(pair[0].0[2])));
+        let prose_words = inside.iter().filter(|(_, text)| prose_word(text)).count();
+        pieces.push(Piece {
+            bounds: line,
+            prose: prose_words >= MIN_PROSE_WORDS,
+        });
+    }
+    if gaps.len() < MIN_WORD_GAPS {
+        return None;
+    }
+    let middle = gaps.len() / 2;
+    let (_, &mut median, _) = gaps.select_nth_unstable(middle);
+    (median > 0).then_some((pieces, median))
+}
+
+/// The cut between each piece and the nearest piece to its right on the same row.
+fn cuts(pieces: &[Piece]) -> Vec<Cut> {
+    pieces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, piece)| {
+            let right = pieces
+                .iter()
+                .enumerate()
+                .filter(|&(other, next)| {
+                    other != index && next.bounds[0] >= piece.bounds[2] && same_row(piece.bounds, next.bounds)
+                })
+                .min_by_key(|(_, next)| next.bounds[0])?
+                .1;
+            Some(Cut {
+                from: piece.bounds[2],
+                to: right.bounds[0],
+                prose: piece.prose && right.prose,
+            })
+        })
+        .collect()
+}
+
+fn aligned(cut: &Cut, all: &[&Cut]) -> bool {
+    all.iter()
+        .filter(|other| !std::ptr::eq(**other, cut) && other.from < cut.to && cut.from < other.to)
+        .count()
+        >= MIN_ALIGNED_NEIGHBOURS
+}
+
+/// Whether the sparse read cut most of its rows at a word gap, at no shared column edge, on a page
+/// without a prose column gutter.
+pub(super) fn splits_lines(primary: &ExtractedDocument) -> bool {
+    if !primary.tables.is_empty() {
+        return false;
+    }
+    let Some((pieces, word_gap)) = primary.ocr_elements.as_deref().and_then(pieces_and_word_gap) else {
+        return false;
+    };
+    let cuts = cuts(&pieces);
+    let limit = word_gap.saturating_mul(MAX_WORD_GAP_MULTIPLE);
+    let (narrow, wide): (Vec<&Cut>, Vec<&Cut>) = cuts.iter().partition(|cut| cut.to - cut.from <= limit);
+    let gutter = wide.iter().filter(|cut| cut.prose && aligned(cut, &wide)).count() >= MIN_SPLIT_ROWS;
+    let word_gap_cuts = narrow.iter().filter(|cut| !aligned(cut, &narrow)).count();
+    let rows = pieces.len().saturating_sub(cuts.len()).max(1);
+    let (numerator, denominator) = MIN_CUTS_PER_ROW;
+    !gutter && word_gap_cuts >= MIN_SPLIT_ROWS && word_gap_cuts * denominator >= rows * numerator
+}
+
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len() as f64
+}
+
+fn confident(confidences: &[f64]) -> usize {
+    confidences
+        .iter()
+        .filter(|&&confidence| confidence >= CONFIDENT_WORD)
+        .count()
+}
+
+/// A single-column read is kept only when it reads about the same words, at least as confidently.
+fn improves(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+    let before = usable_word_confidences(primary);
+    let after = usable_word_confidences(candidate);
+    let (kept, read) = (confident(&after), confident(&before));
+    read > 0
+        && kept * 100 >= read * MIN_RETAINED_WORDS_PERCENT
+        && kept * 100 <= read * MAX_RETAINED_WORDS_PERCENT
+        && has_robust_word_confidence_distribution(candidate)
+        && mean(&after) >= mean(&before)
+}
+
+pub(super) async fn retry(
+    backend: &Arc<dyn OcrBackend>,
+    bytes: Arc<Vec<u8>>,
+    effective: &OcrConfig,
+    cancel: Option<&CancellationToken>,
+    primary: ExtractedDocument,
+) -> crate::Result<ExtractedDocument> {
+    retry_split_lines(
+        cancel,
+        async || {
+            let mut config = effective.clone();
+            config.tesseract_config.get_or_insert_default().psm = Some(SPLIT_LINE_RETRY_PSM);
+            backend.process_image_owned(bytes, &config).await
+        },
+        primary,
+    )
+    .await
+}
+
+async fn retry_split_lines(
+    cancel: Option<&CancellationToken>,
+    read: impl AsyncFnOnce() -> crate::Result<ExtractedDocument>,
+    primary: ExtractedDocument,
+) -> crate::Result<ExtractedDocument> {
+    if !splits_lines(&primary) {
+        return Ok(primary);
+    }
+    check_cancelled(cancel)?;
+    let result = read().await;
+    check_cancelled(cancel)?;
+    match result {
+        Ok(mut candidate) if improves(&primary, &candidate) => {
+            tracing::debug!("Selected single-column segmentation for a sparse read that split its lines");
+            merge_primary_warnings_into_selected(&primary, &mut candidate);
+            Ok(candidate)
+        }
+        Err(error @ crate::XbergError::Cancelled) => Err(error),
+        Err(error) => {
+            tracing::warn!(%error, "Single-column re-read of a split sparse read failed");
+            Ok(primary)
+        }
+        Ok(_) => Ok(primary),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::OcrConfidence;
+
+    const HEIGHT: u32 = 30;
+    const CHAR: u32 = 20;
+    const SPACE: u32 = 40;
+
+    fn element(text: &str, level: OcrElementLevel, left: u32, top: u32, width: u32, confidence: f64) -> OcrElement {
+        OcrElement {
+            text: text.into(),
+            geometry: OcrBoundingGeometry::Rectangle {
+                left,
+                top,
+                width,
+                height: HEIGHT,
+            },
+            confidence: OcrConfidence {
+                detection: None,
+                recognition: confidence,
+            },
+            level,
+            ..OcrElement::default()
+        }
+    }
+
+    /// One line element per piece, each piece a run of words set `SPACE` apart starting at its x.
+    fn read(rows: &[&[(u32, &str)]], confidence: f64) -> ExtractedDocument {
+        let mut elements = Vec::new();
+        for (row, pieces) in rows.iter().enumerate() {
+            let top = 100 + row as u32 * 3 * HEIGHT;
+            for &(start, text) in pieces.iter() {
+                let mut left = start;
+                let first = elements.len();
+                for word in text.split_whitespace() {
+                    let width = word.chars().count() as u32 * CHAR;
+                    elements.push(element(word, OcrElementLevel::Word, left, top, width, confidence));
+                    left += width + SPACE;
+                }
+                elements.insert(
+                    first,
+                    element(
+                        text,
+                        OcrElementLevel::Line,
+                        start,
+                        top,
+                        left - SPACE - start,
+                        confidence,
+                    ),
+                );
+            }
+        }
+        ExtractedDocument {
+            ocr_elements: Some(elements),
+            ..ExtractedDocument::default()
+        }
+    }
+
+    fn whole(rows: &[&str], confidence: f64) -> ExtractedDocument {
+        let rows: Vec<Vec<(u32, &str)>> = rows.iter().map(|row| vec![(100, *row)]).collect();
+        let rows: Vec<&[(u32, &str)]> = rows.iter().map(Vec::as_slice).collect();
+        read(&rows, confidence)
+    }
+
+    /// Where a piece starts when it follows `before` (starting at `start`) after a gap of `gap`.
+    fn after(start: u32, before: &str, gap: u32) -> u32 {
+        let words = before.split_whitespace().count() as u32;
+        start + before.chars().filter(|c| !c.is_whitespace()).count() as u32 * CHAR + (words - 1) * SPACE + gap
+    }
+
+    #[test]
+    fn a_read_that_cut_lines_at_word_gaps_is_split() {
+        let gap = SPACE + SPACE / 4;
+        let primary = read(
+            &[
+                &[
+                    (100, "Landlord: Brazos Industrial"),
+                    (after(100, "Landlord: Brazos Industrial", gap), "Partners LP"),
+                ],
+                &[(100, "Tenant:"), (after(100, "Tenant:", gap), "Lone Star Cold Chain")],
+                &[
+                    (100, "Year 1 Monthly"),
+                    (after(100, "Year 1 Monthly", gap), "Base Rent: due"),
+                ],
+                &[(100, "Annual Escalation: fixed on each anniversary")],
+            ],
+            0.85,
+        );
+
+        assert!(splits_lines(&primary));
+    }
+
+    #[test]
+    fn whole_lines_are_not_split() {
+        let primary = whole(
+            &[
+                "Landlord: Brazos Industrial Partners LP",
+                "Tenant: Lone Star Cold Chain",
+                "Year 1 Monthly Base Rent: due",
+            ],
+            0.9,
+        );
+
+        assert!(!splits_lines(&primary));
+    }
+
+    #[test]
+    fn cuts_that_line_up_in_one_column_are_kept() {
+        let gap = SPACE + SPACE / 4;
+        let label = "Record 01";
+        let start = after(100, label, gap);
+        let primary = read(
+            &[
+                &[(100, label), (start, "the quarterly accounts match")],
+                &[(100, label), (start, "the quarterly accounts match")],
+                &[(100, label), (start, "the quarterly accounts match")],
+                &[(100, label), (start, "the quarterly accounts match")],
+            ],
+            0.95,
+        );
+
+        assert!(!splits_lines(&primary));
+    }
+
+    /// The right column's own word-gap cuts sit at four different x ranges, so only the aligned
+    /// prose gutter can keep this page on its sparse read.
+    #[test]
+    fn a_prose_gutter_keeps_the_sparse_read() {
+        let narrow = SPACE + SPACE / 4;
+        let gutter = 4 * SPACE;
+        let left = "along should end river";
+        let right = after(100, left, gutter);
+        let rows: Vec<Vec<(u32, &str)>> = [
+            "of it",
+            "the would",
+            "local for council",
+            "neighborhood before neighborhood",
+        ]
+        .into_iter()
+        .map(|first| {
+            vec![
+                (100, left),
+                (right, first),
+                (after(right, first, narrow), "along of the"),
+            ]
+        })
+        .collect();
+        let rows: Vec<&[(u32, &str)]> = rows.iter().map(Vec::as_slice).collect();
+
+        assert!(!splits_lines(&read(&rows, 0.95)));
+    }
+
+    #[test]
+    fn a_read_with_a_table_is_not_split() {
+        let gap = SPACE + SPACE / 4;
+        let mut primary = read(
+            &[
+                &[
+                    (100, "Landlord: Brazos"),
+                    (after(100, "Landlord: Brazos", gap), "Partners LP"),
+                ],
+                &[
+                    (100, "Tenant: Lone"),
+                    (after(100, "Tenant: Lone", gap), "Star Cold Chain"),
+                ],
+                &[(100, "Year 1"), (after(100, "Year 1", gap), "Monthly Base Rent: due")],
+            ],
+            0.85,
+        );
+        primary.tables.push(crate::types::Table::default());
+
+        assert!(!splits_lines(&primary));
+    }
+
+    #[test]
+    fn the_single_column_read_must_keep_the_words_and_their_confidence() {
+        let primary = whole(&["one two three four five six seven eight nine ten"], 0.85);
+
+        assert!(improves(
+            &primary,
+            &whole(&["one two three four five six seven eight nine"], 0.93)
+        ));
+        assert!(!improves(
+            &primary,
+            &whole(&["one two three four five six seven eight nine ten"], 0.80)
+        ));
+        assert!(!improves(
+            &primary,
+            &whole(&["one two three four five six seven"], 0.95)
+        ));
+        assert!(!improves(
+            &primary,
+            &whole(&["one two three four five six seven eight nine ten"], 0.20)
+        ));
+    }
+
+    #[test]
+    fn low_confidence_words_the_single_column_read_drops_do_not_count() {
+        let mut primary = whole(&["one two three four five six seven eight nine ten"], 0.85);
+        let rule = whole(&["ee ee ee ee ee ee ee ee ee ee ee ee"], 0.3);
+        primary
+            .ocr_elements
+            .as_mut()
+            .unwrap()
+            .extend(rule.ocr_elements.unwrap());
+
+        assert!(improves(
+            &primary,
+            &whole(&["one two three four five six seven eight nine ten"], 0.93)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_split_read_is_replaced_by_a_better_single_column_read() {
+        let gap = SPACE + SPACE / 4;
+        let primary = read(
+            &[
+                &[
+                    (100, "Landlord: Brazos"),
+                    (after(100, "Landlord: Brazos", gap), "Partners LP"),
+                ],
+                &[
+                    (100, "Tenant: Lone"),
+                    (after(100, "Tenant: Lone", gap), "Star Cold Chain"),
+                ],
+                &[(100, "Year 1"), (after(100, "Year 1", gap), "Monthly Base Rent: due")],
+            ],
+            0.85,
+        );
+        let candidate = whole(
+            &[
+                "Landlord: Brazos Partners LP",
+                "Tenant: Lone Star Cold Chain",
+                "Year 1 Monthly Base Rent: due",
+            ],
+            0.93,
+        );
+        let expected = candidate.ocr_elements.as_ref().map(Vec::len);
+
+        let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
+
+        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), expected);
+    }
+
+    #[tokio::test]
+    async fn a_whole_read_is_not_read_again() {
+        let primary = whole(&["Landlord: Brazos Partners LP", "Tenant: Lone Star Cold Chain"], 0.9);
+
+        let selected = retry_split_lines(None, async || panic!("must not re-read"), primary)
+            .await
+            .unwrap();
+
+        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), Some(11));
+    }
+}

@@ -1474,6 +1474,20 @@ fn is_implicit_horizontal_tesseract(config: &crate::core::config::OcrConfig) -> 
         && !has_vertical_tesseract_language(config)
 }
 
+/// Whether the read used the sparse whole-image segmentation xberg chose, rather than one the
+/// caller set or a page route's own (a single-block PDF page reads with PSM 6).
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+fn is_implicit_whole_image_psm(
+    original: &crate::core::config::OcrConfig,
+    effective: &crate::core::config::OcrConfig,
+) -> bool {
+    is_implicit_horizontal_tesseract(original)
+        && effective.tesseract_config.as_ref().and_then(|c| c.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn tesseract_table_page_text(
     raw: &str,
@@ -2682,6 +2696,12 @@ mod image_color_threshold;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 #[path = "image_paddle_fallback.rs"]
 mod image_paddle_fallback;
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+#[path = "image_split_line_retry.rs"]
+mod image_split_line_retry;
 #[cfg(all(paddle_ocr, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) use image_paddle_fallback::{
     model_request as paddle_fallback_model_request, model_state as paddle_fallback_model_state,
@@ -2846,6 +2866,12 @@ async fn process_whole_image_ocr(
 
     let standard_retry = allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(original_config, &primary);
     if !rtl_retry && !standard_retry {
+        let primary = if is_implicit_whole_image_psm(original_config, effective_config.as_ref()) {
+            image_split_line_retry::retry(backend, image_bytes, effective_config.as_ref(), cancel_token, primary)
+                .await?
+        } else {
+            primary
+        };
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {
