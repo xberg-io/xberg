@@ -3759,8 +3759,8 @@ mod tests {
 
     #[cfg(not(unix))]
     fn render_clock() -> std::time::Duration {
-        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+        static ORIGIN: std::sync::OnceLock<web_time::Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(web_time::Instant::now).elapsed()
     }
 
     /// Annotations of one block are scanned once, not once per annotation (GH#2099). Quadratic

@@ -10513,7 +10513,7 @@ mod in_flight_page_tests {
             completion
         });
         wait.await.unwrap();
-        token.set_deadline(std::time::Instant::now());
+        token.set_deadline(web_time::Instant::now());
         assert!(token.time_limit_reached());
 
         let (result, expired) = join_set.join_next().await.unwrap().unwrap();
