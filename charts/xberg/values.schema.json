@@ -117,7 +117,8 @@
             "key": { "type": "string" }
           }
         },
-        "allowUnauthenticated": { "type": "boolean" }
+        "allowUnauthenticated": { "type": "boolean" },
+        "warm": { "type": "string" }
       }
     },
     "ocr": {

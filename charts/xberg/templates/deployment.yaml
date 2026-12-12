@@ -103,6 +103,10 @@ spec:
                   key: {{ .key | default "token" | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.xberg.warm }}
+            - name: XBERG_WARM
+              value: {{ . | quote }}
+            {{- end }}
             {{- if .Values.xberg.allowUnauthenticated }}
             - name: XBERG_ALLOW_UNAUTHENTICATED
               value: "true"
@@ -126,7 +130,7 @@ spec:
             failureThreshold: 3
           readinessProbe:
             httpGet:
-              path: /health
+              path: /ready
               port: http
             initialDelaySeconds: 5
             periodSeconds: 10

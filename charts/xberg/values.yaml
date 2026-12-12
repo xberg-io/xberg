@@ -146,6 +146,9 @@ xberg:
     key: "token"
   # -- Start without authentication (XBERG_ALLOW_UNAUTHENTICATED=true), e.g. behind a trusted proxy
   allowUnauthenticated: false
+  # -- Model families to build before the pod reports ready (XBERG_WARM), comma-separated:
+  # "layout", "embeddings". Empty skips warming. The readiness probe (/ready) returns 503 until done.
+  warm: ""
 
 ocr:
   # -- Tesseract model set (XBERG_OCR_TESSDATA_MODEL): "fast" (tessdata_fast) or "best"

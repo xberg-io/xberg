@@ -305,6 +305,7 @@ The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` in
 | `XBERG_API_TOKEN`                 | unset       | Bearer token required on every route except `GET /health` |
 | `XBERG_ALLOW_UNAUTHENTICATED`     | `false`     | Allow binding a non-loopback host without a token          |
 | `XBERG_CORS_ORIGINS`              | unset       | Comma-separated allowed origins (`*` allows all)           |
+| `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`. `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes |
 
 ### Authentication and CORS
 

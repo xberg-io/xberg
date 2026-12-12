@@ -29,6 +29,7 @@ use super::{
         job_status_handler, not_found_handler, version_handler,
     },
     openweb::{openweb_docling_handler, openweb_external_handler},
+    readiness::{Readiness, ready_handler},
     types::{ApiSizeLimits, ApiState},
 };
 
@@ -212,7 +213,7 @@ fn build_cors_layer(server_config: &ServerConfig) -> CorsLayer {
 
 /// Cap how many extraction requests process concurrently so a burst of large
 /// uploads applies backpressure instead of exhausting memory (#1368). Applied to the
-/// extraction routes only: `/health`, `/info`, `/version` and `/detect` (a MIME sniff, not an
+/// extraction routes only: `/health`, `/ready`, `/info`, `/version` and `/detect` (a MIME sniff, not an
 /// extraction) must keep answering while every slot is busy, or orchestrator probes fail on a saturated but healthy pod. ~keep
 fn apply_concurrency_limit(router: Router<ApiState>, max_concurrent_requests: usize) -> Router<ApiState> {
     if max_concurrent_requests > 0 {
@@ -270,12 +271,23 @@ pub(crate) fn create_router_with_limits_and_server_config(
     limits: ApiSizeLimits,
     server_config: ServerConfig,
 ) -> Router {
-    build_router(
+    create_router_with_readiness(config, limits, server_config, Readiness::ready())
+}
+
+/// Like [`create_router_with_limits_and_server_config`], with `GET /ready` driven by `readiness`.
+pub(crate) fn create_router_with_readiness(
+    config: ExtractionConfig,
+    limits: ApiSizeLimits,
+    server_config: ServerConfig,
+    readiness: Readiness,
+) -> Router {
+    build_router_with_readiness(
         config,
         limits,
         server_config,
         resolve_max_concurrent_requests(),
         ApiAuth::from_env(),
+        readiness,
     )
 }
 
@@ -285,6 +297,24 @@ fn build_router(
     server_config: ServerConfig,
     max_concurrent_requests: usize,
     auth: ApiAuth,
+) -> Router {
+    build_router_with_readiness(
+        config,
+        limits,
+        server_config,
+        max_concurrent_requests,
+        auth,
+        Readiness::ready(),
+    )
+}
+
+fn build_router_with_readiness(
+    config: ExtractionConfig,
+    limits: ApiSizeLimits,
+    server_config: ServerConfig,
+    max_concurrent_requests: usize,
+    auth: ApiAuth,
+    readiness: Readiness,
 ) -> Router {
     let state = build_api_state(config, &server_config, max_concurrent_requests);
 
@@ -322,11 +352,12 @@ fn build_router(
     }
 
     // The auth layer is added after the concurrency limit so it runs first: a rejected
-    // request never occupies an extraction slot. `/health` stays outside it for probes.
+    // request never occupies an extraction slot. `/health` and `/ready` stay outside it for probes.
     protected = auth.protect(protected);
 
     let router = Router::new()
         .route("/health", get(health_handler))
+        .route("/ready", get(ready_handler).with_state(readiness))
         .merge(protected)
         .fallback(not_found_handler)
         .layer(DefaultBodyLimit::max(limits.max_request_body_bytes))
@@ -368,6 +399,45 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn ready_follows_the_readiness_gate_while_health_stays_open() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use tower::ServiceExt;
+
+        let readiness = Readiness::warming();
+        let router = build_router_with_readiness(
+            ExtractionConfig::default(),
+            ApiSizeLimits::default(),
+            ServerConfig::default(),
+            1,
+            ApiAuth::new(Some("s3cret-token"), false),
+            readiness.clone(),
+        );
+        let get = |uri: &'static str| {
+            let router = router.clone();
+            async move {
+                router
+                    .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap()
+                    .status()
+            }
+        };
+
+        assert_eq!(get("/ready").await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(get("/health").await, StatusCode::OK);
+        readiness.mark_ready();
+        assert_eq!(get("/ready").await, StatusCode::OK);
+        assert_eq!(
+            get("/info").await,
+            StatusCode::UNAUTHORIZED,
+            "/ready must not open other routes"
+        );
+    }
+
+    #[tokio::test]
     async fn probes_answer_while_every_extraction_slot_is_busy() {
         use axum::{body::Body, http::Request};
         use std::{convert::Infallible, time::Duration};
@@ -393,7 +463,7 @@ mod tests {
         let holder = tokio::spawn(holder);
         tokio::time::sleep(Duration::from_millis(100)).await;
 
-        for uri in ["/health", "/info", "/version"] {
+        for uri in ["/health", "/ready", "/info", "/version"] {
             let response = tokio::time::timeout(
                 Duration::from_secs(2),
                 router
