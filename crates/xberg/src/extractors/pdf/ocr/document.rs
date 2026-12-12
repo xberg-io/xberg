@@ -5382,13 +5382,8 @@ fn restructured_document_retains_prose(
         return true;
     }
 
-    let baseline = crate::pdf::structure::assemble_internal_document(
-        pages.to_vec(),
-        collected_tables,
-        None,
-        &[],
-        &Default::default(),
-    );
+    let baseline =
+        crate::pdf::structure::assemble_internal_document_ref(pages, collected_tables, None, &[], &Default::default());
     let baseline_text = crate::rendering::render_plain(&baseline);
     let restructured_text = restructured_text_with_furniture(doc);
     let retention = ocr_structure_heuristic_char_retention(&restructured_text, &baseline_text);

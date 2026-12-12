@@ -50,7 +50,7 @@ fn should_preserve_all_equal_key_distinct_geometry_ocr_rows_while_restoring_nati
     let mut jobs = 0;
     for count in [250usize, 2000] {
         for sample in 0..3 {
-            let start = std::time::Instant::now();
+            let start = web_time::Instant::now();
             let (mut document, first, unowned) = repeated_rows(count);
             assert_eq!(document.elements.len(), count + 1);
             assert_eq!(first.lines.lines().count(), count);

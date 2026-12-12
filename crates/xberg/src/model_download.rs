@@ -219,6 +219,9 @@ pub(crate) fn download_lock(key: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A lock nobody holds or waits on has a strong count of 1: drop it so the map does not grow
+    // with every distinct model file a caller names.
+    map.retain(|_, lock| Arc::strong_count(lock) > 1);
     Arc::clone(map.entry(key.to_string()).or_default())
 }
 
@@ -266,7 +269,7 @@ pub(crate) fn acquire_artifact_file_lock_with_timeout(
         .write(true)
         .open(path)
         .map_err(|error| format!("Failed to open model-cache lock {}: {error}", path.display()))?;
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
             Ok(()) => {
@@ -376,7 +379,7 @@ struct TracingDownloadProgress {
 struct TracingProgressState {
     total_bytes: u64,
     per_file_bytes: std::collections::HashMap<String, u64>,
-    last_render: Option<std::time::Instant>,
+    last_render: Option<web_time::Instant>,
 }
 
 #[cfg(model_download)]
@@ -388,7 +391,7 @@ impl TracingDownloadProgress {
         for file in files {
             state.per_file_bytes.insert(file.filename.clone(), file.bytes_completed);
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         if state
             .last_render
             .is_some_and(|last| now.duration_since(last) < PROGRESS_RENDER_INTERVAL)
@@ -2543,7 +2546,8 @@ pub(crate) fn vendored_model_manifests() -> Vec<(&'static str, &'static str)> {
 #[cfg(test)]
 mod download_deadline_tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
+    use web_time::Instant;
 
     #[test]
     fn with_download_deadline_returns_ok_for_fast_closure() {
@@ -2683,6 +2687,19 @@ mod tests {
 
         assert!(std::sync::Arc::ptr_eq(&a1, &a2), "same key must share one lock");
         assert!(!std::sync::Arc::ptr_eq(&a1, &b), "distinct keys must not share a lock");
+    }
+
+    #[test]
+    fn download_lock_forgets_a_key_nobody_holds() {
+        let idle = std::sync::Arc::downgrade(&download_lock("xberg-io/idle-model/model.onnx"));
+        let held = download_lock("xberg-io/held-model/model.onnx");
+        let _other = download_lock("xberg-io/other-model/model.onnx");
+
+        assert!(idle.upgrade().is_none(), "an idle lock stayed in the map");
+        assert!(
+            std::sync::Arc::ptr_eq(&held, &download_lock("xberg-io/held-model/model.onnx")),
+            "a held lock must survive the prune"
+        );
     }
 
     #[test]

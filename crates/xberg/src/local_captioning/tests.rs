@@ -786,7 +786,7 @@ async fn admission_wait_gives_up_after_the_model_wait_timeout() {
     let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
     let _held = std::sync::Arc::clone(&semaphore).try_acquire_owned().unwrap();
     let result =
-        super::control::run_controlled(semaphore, Default::default(), std::time::Instant::now(), |_| Ok(())).await;
+        super::control::run_controlled(semaphore, Default::default(), web_time::Instant::now(), |_| Ok(())).await;
     assert!(
         matches!(
             result,

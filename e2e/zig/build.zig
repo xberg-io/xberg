@@ -35,7 +35,6 @@ pub fn build(b: *std.Build) void {
     xberg_module.addLibraryPath(.{ .cwd_relative = ffi_path });
     xberg_module.addIncludePath(.{ .cwd_relative = ffi_include });
     xberg_module.linkSystemLibrary("xberg_ffi", .{});
-    xberg_module.linkSystemLibrary("heif", .{});
     xberg_module.addRPath(.{ .cwd_relative = ffi_path_abs });
 
     const _alloc = b.allocator;

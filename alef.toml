@@ -5529,9 +5529,6 @@ python = "uv run --no-sync ruff check --fix {dir} && uv run --no-sync ruff forma
 go = "gofmt -w {dir}"
 rust = "(cd {dir} && cargo fmt --all)"
 
-[crates.e2e.extra_system_libs]
-zig = ["heif"]
-
 [crates.e2e.fields]
 chunks_have_content = "chunks_have_content"
 
