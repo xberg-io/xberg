@@ -25,7 +25,7 @@ use std::sync::Arc;
 use engine::SparseEmbeddingEngine;
 
 #[cfg(feature = "sparse-embeddings")]
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 /// Default ONNX file for a `Custom` SPLADE repo when none is specified.
 #[cfg(feature = "sparse-embeddings")]
@@ -211,7 +211,7 @@ impl SparseEmbeddingEngineCacheKey {
 
 #[cfg(feature = "sparse-embeddings")]
 static ENGINE_CACHE: LazyLock<EngineCache<SparseEmbeddingEngineCacheKey, SparseEmbeddingEngine>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Bounds concurrent blocking inference tasks spawned by [`embed_sparse_async`].
 #[cfg(all(feature = "sparse-embeddings", feature = "tokio-runtime"))]
@@ -354,11 +354,16 @@ pub fn clear_engine_cache() -> usize {
 /// Bound the number of sparse-embedding engines kept resident, or lift the bound with `None`.
 ///
 /// When a new engine would exceed the bound, the least recently used one is
-/// dropped first. Lowering the bound drops engines at once. The default is no bound.
+/// dropped first. Lowering the bound drops engines at once. The default is 2 engines.
 #[cfg(feature = "sparse-embeddings")]
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
     ENGINE_CACHE.set_limit(max_resident);
+}
+
+#[cfg(all(test, feature = "sparse-embeddings"))]
+pub(crate) fn resident_limit() -> NonZeroUsize {
+    ENGINE_CACHE.limit()
 }
 
 #[cfg(feature = "sparse-embeddings")]
