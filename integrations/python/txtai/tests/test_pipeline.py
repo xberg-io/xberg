@@ -296,3 +296,47 @@ def test_ato_documents_matches_sync(pipeline: XbergPipeline, sample_html_path: P
     async_docs = asyncio.run(pipeline.ato_documents(str(sample_html_path)))
 
     assert sync_docs == async_docs
+
+
+def test_more_than_one_group_preserves_input_order(pipeline: XbergPipeline, tmp_path: Path) -> None:
+    paths = []
+    for number in range(70):
+        path = tmp_path / f"doc_{number:02d}.txt"
+        path.write_text(f"document number {number}")
+        paths.append(str(path))
+
+    docs = pipeline(paths)
+
+    assert [doc["metadata"]["source"] for doc in docs] == paths
+    assert [doc["content"].strip() for doc in docs] == [f"document number {number}" for number in range(70)]
+
+
+def test_to_documents_more_than_one_group_preserves_input_order(pipeline: XbergPipeline, tmp_path: Path) -> None:
+    paths = []
+    for number in range(40):
+        path = tmp_path / f"doc_{number:02d}.txt"
+        path.write_text(f"document number {number}")
+        paths.append(str(path))
+
+    documents = pipeline.to_documents(paths)
+
+    assert [document_id for document_id, _, _ in documents] == paths
+
+
+def test_error_in_second_group_reports_index_in_full_input_list(
+    pipeline: XbergPipeline,
+    sample_txt_path: Path,
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "does_not_exist.pdf"
+    paths = [str(sample_txt_path)] * 40
+    paths[35] = str(missing)
+
+    with pytest.raises(ExtractionFailedError) as exc_info:
+        pipeline(paths)
+
+    errors = exc_info.value.errors
+    assert len(errors) == 1
+    assert errors[0].index == 35
+    assert errors[0].source == str(missing)
+    assert "input[35]" in str(exc_info.value)

@@ -158,6 +158,10 @@ fn default_tesseract() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
         ocr: Some(OcrConfig::default()),
+        pages: Some(xberg::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }

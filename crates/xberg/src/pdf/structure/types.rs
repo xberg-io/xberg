@@ -24,10 +24,7 @@ impl PdfLine {
     }
 
     pub(crate) fn valid_native_scripts(&self) -> Vec<&crate::pdf::native::hierarchy::script_evidence::ScriptOwner> {
-        self.native_scripts
-            .iter()
-            .filter(|owner| owner.survives(&self.segments))
-            .collect()
+        crate::pdf::native::hierarchy::script_evidence::ScriptOwner::surviving(&self.native_scripts, &self.segments)
     }
 }
 

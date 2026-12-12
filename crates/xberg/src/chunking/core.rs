@@ -94,7 +94,7 @@ pub(crate) fn chunk_text_with_heading_source(
         return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop);
     }
 
-    let text_chunks = split_text_by_sizing(text, config)?;
+    let (text_chunks, measured_sizes) = split_text_by_sizing(text, config)?;
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
@@ -118,6 +118,12 @@ pub(crate) fn chunk_text_with_heading_source(
         }
     }
 
+    let lengths_before_headers: Vec<usize> = if measured_sizes.is_some() {
+        chunks.iter().map(|chunk| chunk.content.len()).collect()
+    } else {
+        Vec::new()
+    };
+
     if config.chunker_type == ChunkerType::Markdown && config.table_chunking == TableChunkingMode::RepeatHeader {
         inject_table_headers(&mut chunks);
     }
@@ -128,7 +134,21 @@ pub(crate) fn chunk_text_with_heading_source(
     // changes `content` past `build_chunks`). `token_count` must describe the
     // content it is stored next to, so it is never counted against a
     // heading-breadcrumb prefix that no longer exists in `content` (#1393).
-    if let Some(counter) = resolve_token_counter(&config.sizing) {
+    // The splitter already measured each chunk it returned with the tokenizer sizer; only a chunk
+    // whose content changed afterwards (a repeated table header) is measured again.
+    if let Some(sizes) = measured_sizes {
+        let mut counter = None;
+        for ((chunk, size), length_before) in chunks.iter_mut().zip(sizes).zip(lengths_before_headers) {
+            chunk.metadata.token_count = if chunk.content.len() == length_before {
+                Some(size)
+            } else {
+                counter
+                    .get_or_insert_with(|| resolve_token_counter(&config.sizing))
+                    .as_ref()
+                    .map(|count| count(&chunk.content))
+            };
+        }
+    } else if let Some(counter) = resolve_token_counter(&config.sizing) {
         for chunk in &mut chunks {
             chunk.metadata.token_count = Some(counter(&chunk.content));
         }
@@ -139,7 +159,10 @@ pub(crate) fn chunk_text_with_heading_source(
     Ok(ChunkingResult { chunks, chunk_count })
 }
 
-fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Vec<&'a str>> {
+/// Chunk texts, with the sizes the splitter measured for them when `config.sizing` is a tokenizer.
+type SplitChunks<'a> = (Vec<&'a str>, Option<Vec<usize>>);
+
+fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<SplitChunks<'a>> {
     Ok(match &config.sizing {
         #[cfg(feature = "chunking-tokenizers")]
         crate::core::config::ChunkSizing::Tokenizer { model, .. } => {
@@ -152,7 +175,7 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Ve
                     .with_overlap(config.overlap)
                     .map(|c| c.with_trim(config.trim))
                     .map_err(|e| crate::XbergError::validation(format!("Invalid chunking configuration: {}", e)))?;
-                split_with_config(text, &config.chunker_type, chunk_config)
+                split_with_config_sized(text, &config.chunker_type, chunk_config)
             } else {
                 let tokenizer = super::tokenizer_cache::get_or_init_tokenizer(model).map_err(|e| match e {
                     crate::XbergError::Validation { message, source } => crate::XbergError::Validation {
@@ -170,12 +193,12 @@ fn split_text_by_sizing<'a>(text: &'a str, config: &ChunkingConfig) -> Result<Ve
                     .with_overlap(config.overlap)
                     .map(|c| c.with_trim(config.trim))
                     .map_err(|e| crate::XbergError::validation(format!("Invalid chunking configuration: {}", e)))?;
-                split_with_config(text, &config.chunker_type, chunk_config)
+                split_with_config_sized(text, &config.chunker_type, chunk_config)
             }
         }
         _ => {
             let chunk_config = build_chunk_config(config.max_characters, config.overlap, config.trim)?;
-            split_with_config(text, &config.chunker_type, chunk_config)
+            (split_with_config(text, &config.chunker_type, chunk_config), None)
         }
     })
 }
@@ -274,6 +297,22 @@ fn split_with_config<'a, S: ChunkSizer>(
         }
         ChunkerType::Markdown => MarkdownSplitter::new(config).chunks(text).collect(),
     }
+}
+
+/// [`split_with_config`], also returning the size the sizer measured for each chunk.
+#[cfg(feature = "chunking-tokenizers")]
+fn split_with_config_sized<'a, S: ChunkSizer>(
+    text: &'a str,
+    chunker_type: &ChunkerType,
+    config: ChunkConfig<S>,
+) -> SplitChunks<'a> {
+    let (chunks, sizes): (Vec<&str>, Vec<usize>) = match chunker_type {
+        ChunkerType::Text | ChunkerType::Yaml | ChunkerType::Semantic => {
+            TextSplitter::new(config).chunks_with_sizes(text).unzip()
+        }
+        ChunkerType::Markdown => MarkdownSplitter::new(config).chunks_with_sizes(text).unzip(),
+    };
+    (chunks, Some(sizes))
 }
 
 /// Prepend the table header to every chunk that is a continuation of a split table.

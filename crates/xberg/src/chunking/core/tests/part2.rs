@@ -1003,3 +1003,145 @@ fn test_tokenizer_sizing_with_shared_arc_matches_owned_clone() {
         "sizer must not retain the Arc"
     );
 }
+
+#[cfg(feature = "chunking-tokenizers")]
+mod token_sizes {
+    use super::*;
+    use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+    use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingWordTokenizer {
+        name: String,
+        calls: AtomicUsize,
+    }
+    impl Plugin for CountingWordTokenizer {
+        fn name(&self) -> &str {
+            &self.name
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+    impl TokenizerBackend for CountingWordTokenizer {
+        fn count_tokens(&self, text: &str) -> usize {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            text.split_whitespace().count()
+        }
+    }
+
+    const PROSE: &str = "Alpha beta gamma delta epsilon.\n\nZeta eta theta iota kappa lambda mu.\nNu xi omicron pi rho sigma tau upsilon phi chi psi omega.\n\nOne two three four five six seven eight nine ten eleven twelve.";
+    const TABLE: &str = "# Data\n\n| name | value |\n|------|-------|\n| a | 1 |\n| b | 2 |\n| c | 3 |\n| d | 4 |\n| e | 5 |\n| f | 6 |\n\nClosing words after the table here.";
+
+    fn config(name: &str, chunker_type: ChunkerType, trim: bool, overlap: usize, max: usize) -> ChunkingConfig {
+        ChunkingConfig {
+            max_characters: max,
+            overlap,
+            trim,
+            chunker_type,
+            sizing: crate::core::config::ChunkSizing::Tokenizer {
+                model: name.to_string(),
+                cache_dir: None,
+            },
+            ..Default::default()
+        }
+    }
+
+    fn register(name: &str) -> Arc<CountingWordTokenizer> {
+        let backend = Arc::new(CountingWordTokenizer {
+            name: name.to_string(),
+            calls: AtomicUsize::new(0),
+        });
+        register_tokenizer_backend(backend.clone()).unwrap();
+        backend
+    }
+
+    fn rows(result: &ChunkingResult) -> Vec<(String, usize, usize, Option<usize>)> {
+        result
+            .chunks
+            .iter()
+            .map(|c| {
+                (
+                    c.content.clone(),
+                    c.metadata.byte_start,
+                    c.metadata.byte_end,
+                    c.metadata.token_count,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn chunk_content_offsets_and_token_counts_are_pinned() {
+        let _guard = TokenizerRegistryGuard::acquire();
+        let name = "chunking-core-pinned-word-tokenizer";
+        register(name);
+        let mut cases = [
+            ("text-trim-overlap", PROSE, config(name, ChunkerType::Text, true, 3, 8)),
+            ("text-notrim", PROSE, config(name, ChunkerType::Text, false, 0, 8)),
+            (
+                "markdown-trim-overlap",
+                PROSE,
+                config(name, ChunkerType::Markdown, true, 2, 10),
+            ),
+            (
+                "markdown-table",
+                TABLE,
+                config(name, ChunkerType::Markdown, true, 0, 12),
+            ),
+        ];
+        cases[3].2.table_chunking = TableChunkingMode::RepeatHeader;
+        let expected: [&str; 4] = [
+            r##"[("Alpha beta gamma delta epsilon.", 0, 31, Some(5)), ("Zeta eta theta iota kappa lambda mu.", 33, 69, Some(7)), ("Nu xi omicron pi rho sigma tau upsilon", 70, 108, Some(8)), ("sigma tau upsilon phi chi psi omega.", 91, 127, Some(7)), ("One two three four five six seven eight", 129, 168, Some(8)), ("six seven eight nine ten eleven twelve.", 153, 192, Some(7))]"##,
+            r##"[("Alpha beta gamma delta epsilon.\n\n", 0, 33, Some(5)), ("Zeta eta theta iota kappa lambda mu.\n", 33, 70, Some(7)), ("Nu xi omicron pi rho sigma tau upsilon ", 70, 109, Some(8)), ("phi chi psi omega.\n\n", 109, 129, Some(4)), ("One two three four five six seven eight ", 129, 169, Some(8)), ("nine ten eleven twelve.", 169, 192, Some(4))]"##,
+            r##"[("Alpha beta gamma delta epsilon.", 0, 31, Some(5)), ("Zeta eta theta iota kappa lambda mu.", 33, 69, Some(7)), ("Nu xi omicron pi rho sigma tau upsilon phi chi", 70, 116, Some(10)), ("phi chi psi omega.", 109, 127, Some(4)), ("One two three four five six seven eight nine ten", 129, 177, Some(10)), ("nine ten eleven twelve.", 169, 192, Some(4))]"##,
+            r##"[("# Data", 0, 6, Some(2)), ("| name | value |\n|------|-------|\n| a | 1 |", 8, 51, Some(11)), ("| name | value |\n|------|-------|\n| b | 2 |\n| c | 3 |", 52, 71, Some(16)), ("| name | value |\n|------|-------|\n| d | 4 |\n| e | 5 |", 72, 91, Some(16)), ("| name | value |\n|------|-------|\n| f | 6 |\n\nClosing words after the table here.", 92, 138, Some(17))]"##,
+        ];
+        for ((label, text, cfg), want) in cases.iter().zip(expected) {
+            let result = chunk_text(text, cfg, None).unwrap();
+            assert_eq!(format!("{:?}", rows(&result)), want, "{label}");
+        }
+    }
+
+    #[test]
+    fn chunks_are_not_sized_again_after_the_splitter_measured_them() {
+        use crate::chunking::builder::{TokenizerBackendSizer, build_chunk_config};
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        let name = "chunking-core-counting-word-tokenizer";
+        let backend = register(name);
+        for chunker_type in [ChunkerType::Text, ChunkerType::Markdown] {
+            let cfg = config(name, chunker_type, true, 3, 8);
+
+            backend.calls.store(0, Ordering::SeqCst);
+            let chunk_config = build_chunk_config(cfg.max_characters, cfg.overlap, cfg.trim)
+                .unwrap()
+                .with_sizer(TokenizerBackendSizer(backend.clone()));
+            let split = split_with_config(PROSE, &chunker_type, chunk_config);
+            let splitter_calls = backend.calls.load(Ordering::SeqCst);
+
+            backend.calls.store(0, Ordering::SeqCst);
+            let result = chunk_text(PROSE, &cfg, None).unwrap();
+            let chunk_text_calls = backend.calls.load(Ordering::SeqCst);
+
+            assert!(
+                split.len() > 1,
+                "{chunker_type:?}: the text must split into several chunks"
+            );
+            assert_eq!(result.chunks.len(), split.len(), "{chunker_type:?}");
+            assert_eq!(
+                chunk_text_calls,
+                splitter_calls,
+                "{chunker_type:?}: chunk_text sized the {} chunks again after the splitter measured them",
+                split.len()
+            );
+        }
+    }
+}

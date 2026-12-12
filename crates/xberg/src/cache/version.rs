@@ -177,8 +177,10 @@
 /// Invalidate cached PDFs whose document structure deleted the spaces between Hangul words, and whose Korean page then failed the structure coverage check and fell back to flat text (#4059). ~keep
 /// Invalidate cached PDFs that joined one-line entries set apart by space after, such as opening hours, into one paragraph when the entries end without punctuation (#3987). ~keep
 /// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
+/// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
+/// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
 /// Invalidate cached PDFs whose table heading rows over a closed-box table were merged into the paragraph beside it (#3784). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 75;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 77;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -386,7 +388,8 @@ mod tests {
         (62, "928fdb28f0b2840cb71f5f97a3c8fb1a6a84b72b2de391bfd749e3f03456332a"),
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
-        (75, "417b94ace710fb437d2c8f0888cf2361ab2b44187fcfb6396fc279ef89b43160"),
+        (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
+        (77, "66bdffceb90e0860144e5b26954c6e1f518b97853421f1e8f3e0dadde17dea6b"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

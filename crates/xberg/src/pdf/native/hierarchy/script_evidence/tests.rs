@@ -756,3 +756,118 @@ fn should_read_every_page_as_a_page_by_page_loop_does() {
         .collect();
     assert_eq!(format!("{pages:?}"), format!("{sequential:?}"));
 }
+
+#[test]
+fn segment_key_borrowed_comparisons_agree_with_owned_key_equality() {
+    let base = SegmentData {
+        text: "2".to_owned(),
+        x: 100.0,
+        y: 700.0,
+        width: 4.0,
+        height: 8.0,
+        font_size: 8.0,
+        baseline_y: 704.5,
+        rotation_degrees: 0.0,
+        is_bold: false,
+        is_italic: false,
+        is_monospace: false,
+        assigned_role: None,
+        ocr_heading_spans: None,
+        ink_extent: None,
+    };
+    let variants: Vec<SegmentData> = vec![
+        base.clone(),
+        base.clone(),
+        SegmentData {
+            text: "3".to_owned(),
+            ..base.clone()
+        },
+        SegmentData {
+            text: "2 ".to_owned(),
+            ..base.clone()
+        },
+        SegmentData {
+            x: f32::from_bits(base.x.to_bits() + 1),
+            ..base.clone()
+        },
+        SegmentData {
+            baseline_y: 704.6,
+            ..base.clone()
+        },
+        SegmentData {
+            rotation_degrees: f32::from_bits(1),
+            ..base.clone()
+        },
+        SegmentData {
+            is_bold: true,
+            ..base.clone()
+        },
+        SegmentData {
+            is_italic: true,
+            ..base.clone()
+        },
+        SegmentData {
+            is_monospace: true,
+            ..base.clone()
+        },
+        SegmentData {
+            assigned_role: Some(1),
+            ..base.clone()
+        },
+    ];
+    let mut equal_pairs = 0;
+    for (i, a) in variants.iter().enumerate() {
+        for (j, b) in variants.iter().enumerate() {
+            let expected = SegmentKey::from(a) == SegmentKey::from(b);
+            assert_eq!(SegmentKey::from(a).matches(b), expected, "matches {i} {j}");
+            assert_eq!(SegmentKey::same_segment(a, b), expected, "same_segment {i} {j}");
+            equal_pairs += usize::from(expected);
+        }
+    }
+    assert_eq!(
+        equal_pairs,
+        variants.len() + 2,
+        "diagonal plus the duplicate pair in both orders"
+    );
+}
+
+#[test]
+fn follows_requires_the_exact_next_script_after_the_exact_base_or_a_run_member() {
+    let captured = page(vec![
+        span("Author", 100.0, 700.0, 40.0, 12.0),
+        span("1", 140.0, 704.5, 4.0, 8.0),
+        span(",", 144.0, 704.5, 2.0, 8.0),
+        span("2", 146.0, 704.5, 4.0, 8.0),
+    ]);
+    let [author, one, comma, two] = [0, 1, 2, 3].map(|index| captured.segments[index].clone());
+    let owner = captured
+        .owners
+        .iter()
+        .find(|owner| owner.script_ordinal == 3)
+        .expect("owner of the last script");
+    let run: Vec<_> = owner.run_members().iter().map(|key| key.text.as_str()).collect();
+    assert_eq!(run, ["1", ",", "2"], "the run holds every script of the group");
+
+    assert!(owner.follows(&author, &two), "the base itself");
+    assert!(owner.follows(&one, &two), "the first run member alone");
+    assert!(owner.follows(&comma, &two), "the second run member alone");
+
+    let restyled = |segment: &SegmentData| SegmentData {
+        is_bold: true,
+        ..segment.clone()
+    };
+    assert!(!owner.follows(&restyled(&author), &two), "base text with another style");
+    assert!(
+        !owner.follows(&restyled(&one), &two),
+        "run member text with another style"
+    );
+    assert!(
+        !owner.follows(&author, &restyled(&two)),
+        "script text with another style"
+    );
+    let shifted = SegmentData {
+        x: author.x + 1.0,
+        ..author.clone()
+    };
+    assert!(!owner.follows(&shifted, &two), "base text at another position");
+}

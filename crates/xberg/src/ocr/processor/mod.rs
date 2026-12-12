@@ -45,7 +45,7 @@ use crate::ocr::types::BatchItemResult;
 use crate::ocr::types::TesseractConfig;
 use crate::types::OcrExtractionResult;
 #[cfg(feature = "otel")]
-use std::time::Instant;
+use web_time::Instant;
 
 tokio::task_local! {
     pub(super) static CAPTURE_REGION_HOCR: bool;

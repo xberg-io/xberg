@@ -148,7 +148,7 @@ RUN apt-get update && \
         tini \
         python3 libpng16-16t64 libjpeg62-turbo libtiff6 zlib1g \
         libgif7 libwebp7 libwebpmux3 libopenjp2-7 \
-        libarchive13t64 libcurl4t64 libgomp1 \
+        libarchive13t64 libcurl4t64 libgomp1 libjemalloc2 \
         tesseract-ocr \
         tesseract-ocr-eng \
         tesseract-ocr-osd \
@@ -165,7 +165,9 @@ RUN apt-get update && \
         tesseract-ocr-hin \
         && \
     apt-get clean && \
-    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* && \
+    ln -s "/usr/lib/$(uname -m)-linux-gnu/libjemalloc.so.2" /usr/local/lib/libjemalloc.so && \
+    test -e /usr/local/lib/libjemalloc.so
 
 COPY --from=builder /usr/local/lib/libtesseract.so* /usr/local/lib/
 COPY --from=builder /usr/local/lib/libleptonica.so* /usr/local/lib/
@@ -221,12 +223,14 @@ RUN set -eu; \
 ARG XBERG_BUILD_ID
 
 # xberg-cli subscriber defaults in logging.rs, so they won't emit DEBUG.
-# MALLOC_ARENA_MAX: glibc otherwise creates up to 8 arenas per core and rarely returns freed memory,
-# so RSS ratchets to the highest concurrent peak. ~keep
+# jemalloc replaces glibc malloc: glibc arenas ratchet RSS to the peak concurrent load, and capping
+# them with MALLOC_ARENA_MAX=2 cost 2-3x throughput under concurrent requests. Background purging
+# returns freed pages. Clear LD_PRELOAD to return to glibc malloc. ~keep
 ENV XBERG_CACHE_DIR=/app/.xberg \
     HF_HOME=/app/.xberg/huggingface \
     RUST_LOG=info \
-    MALLOC_ARENA_MAX=2 \
+    LD_PRELOAD=/usr/local/lib/libjemalloc.so \
+    MALLOC_CONF=background_thread:true,dirty_decay_ms:1000,muzzy_decay_ms:0,narenas:4 \
     LD_LIBRARY_PATH=/usr/local/lib:/usr/lib:/lib \
     PDFIUM_DYNAMIC_LIB_PATH=/usr/local/lib \
     XBERG_BUILD_ID=${XBERG_BUILD_ID}
