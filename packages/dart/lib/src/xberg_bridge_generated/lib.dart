@@ -11742,8 +11742,14 @@ class KeywordConfig {
   /// Algorithm to use for extraction.
   final KeywordAlgorithm algorithm;
 
-  /// Maximum number of keywords to extract (default: 10).
+  /// Maximum number of keywords to extract (default: 10, at most 1000).
   final PlatformInt64 maxKeywords;
+
+  /// Maximum bytes of text scored (default: 4 MiB, must be at least 1).
+  ///
+  /// Longer text is scored on 32 evenly spaced, line-snapped windows of the
+  /// document and a processing warning reports the sampled fraction.
+  final PlatformInt64 maxInputBytes;
 
   /// Minimum score threshold (0.0-1.0, default: 0.0).
   ///
@@ -11756,6 +11762,8 @@ class KeywordConfig {
   /// (1, 1) = unigrams only
   /// (1, 2) = unigrams and bigrams
   /// (1, 3) = unigrams, bigrams, and trigrams (default)
+  ///
+  /// The maximum is limited to 5.
   final NgramRange ngramRange;
 
   /// Language code for stopword filtering (e.g., "en", "de", "fr").
@@ -11772,6 +11780,7 @@ class KeywordConfig {
   const KeywordConfig({
     required this.algorithm,
     required this.maxKeywords,
+    required this.maxInputBytes,
     required this.minScore,
     required this.ngramRange,
     this.language,
@@ -11783,6 +11792,7 @@ class KeywordConfig {
   int get hashCode =>
       algorithm.hashCode ^
       maxKeywords.hashCode ^
+      maxInputBytes.hashCode ^
       minScore.hashCode ^
       ngramRange.hashCode ^
       language.hashCode ^
@@ -11796,6 +11806,7 @@ class KeywordConfig {
           runtimeType == other.runtimeType &&
           algorithm == other.algorithm &&
           maxKeywords == other.maxKeywords &&
+          maxInputBytes == other.maxInputBytes &&
           minScore == other.minScore &&
           ngramRange == other.ngramRange &&
           language == other.language &&

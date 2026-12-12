@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1040797036; // alef:dart-schema-salt original=2142136632
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1076767645; // alef:dart-schema-salt original=2142136632
 
 // Section: executor
 
@@ -14841,6 +14841,7 @@ const _: fn() = || {
         let KeywordConfig = None::<crate::KeywordConfig>.unwrap();
         let _: crate::KeywordAlgorithm = KeywordConfig.algorithm;
         let _: i64 = KeywordConfig.max_keywords;
+        let _: i64 = KeywordConfig.max_input_bytes;
         let _: f64 = KeywordConfig.min_score;
         let _: crate::NgramRange = KeywordConfig.ngram_range;
         let _: Option<String> = KeywordConfig.language;
@@ -21264,6 +21265,7 @@ impl SseDecode for crate::KeywordConfig {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_algorithm = <crate::KeywordAlgorithm>::sse_decode(deserializer);
         let mut var_maxKeywords = <i64>::sse_decode(deserializer);
+        let mut var_maxInputBytes = <i64>::sse_decode(deserializer);
         let mut var_minScore = <f64>::sse_decode(deserializer);
         let mut var_ngramRange = <crate::NgramRange>::sse_decode(deserializer);
         let mut var_language = <Option<String>>::sse_decode(deserializer);
@@ -21272,6 +21274,7 @@ impl SseDecode for crate::KeywordConfig {
         return crate::KeywordConfig {
             algorithm: var_algorithm,
             max_keywords: var_maxKeywords,
+            max_input_bytes: var_maxInputBytes,
             min_score: var_minScore,
             ngram_range: var_ngramRange,
             language: var_language,
@@ -32982,6 +32985,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::KeywordConfig> {
         [
             self.0.algorithm.into_into_dart().into_dart(),
             self.0.max_keywords.into_into_dart().into_dart(),
+            self.0.max_input_bytes.into_into_dart().into_dart(),
             self.0.min_score.into_into_dart().into_dart(),
             self.0.ngram_range.into_into_dart().into_dart(),
             self.0.language.into_into_dart().into_dart(),
@@ -40491,6 +40495,7 @@ impl SseEncode for crate::KeywordConfig {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::KeywordAlgorithm>::sse_encode(self.algorithm, serializer);
         <i64>::sse_encode(self.max_keywords, serializer);
+        <i64>::sse_encode(self.max_input_bytes, serializer);
         <f64>::sse_encode(self.min_score, serializer);
         <crate::NgramRange>::sse_encode(self.ngram_range, serializer);
         <Option<String>>::sse_encode(self.language, serializer);

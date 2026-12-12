@@ -611,7 +611,7 @@ fn native_ocr_stopped(token: &crate::cancellation::CancellationToken) -> bool {
 fn native_ocr_stop_check_observes_expired_deadline_without_stop_flag() {
     let token = crate::cancellation::CancellationToken::new();
     assert!(!native_ocr_stopped(&token));
-    token.set_deadline(std::time::Instant::now());
+    token.set_deadline(web_time::Instant::now());
     assert!(!token.stop_requested());
     assert!(!token.is_cancelled());
     assert!(native_ocr_stopped(&token));

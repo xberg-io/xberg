@@ -175,7 +175,7 @@ fn prose_with_extra_region(pdf: &[u8], protected: bool) -> Vec<u8> {
     let [handle] = handles.as_slice() else {
         panic!("expected one full-page image")
     };
-    let mut raster = handle.decode().unwrap().to_dynamic_image().unwrap().to_luma8();
+    let mut raster = handle.decode().unwrap().into_dynamic_image().unwrap().to_luma8();
     assert_eq!(raster.dimensions(), (4960, 7016));
     let mark = if protected {
         let word = image::imageops::crop_imm(&raster, 590, 642, 660, 170).to_image();
