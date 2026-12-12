@@ -1782,10 +1782,9 @@ impl FontInfo {
                 Self::parse_encoding(&resolved_enc_obj, doc, font_program_enc_cache.as_ref(), is_type3)?;
 
             // When /Encoding is a named encoding (e.g., /WinAnsiEncoding) AND the font
-            // has an embedded program, merge the font program's encoding. This handles
-            // fonts where the program maps glyphs to non-standard code positions
-            // (e.g., space at 0xCA) that the named encoding maps differently.
-            // The font program's mappings override the standard encoding. ~keep
+            // has an embedded program, merge the font program's encoding. Per ISO 32000-1
+            // §9.6.6.1 the named encoding is the base, so the program's built-in encoding
+            // only fills the codes the named encoding leaves undefined. ~keep
             if matches!(parsed_enc, Encoding::Standard(_))
                 && let Some(prog_enc) = &font_program_enc_cache
             {
@@ -1827,6 +1826,9 @@ impl FontInfo {
                         custom_map.insert(code, ch);
                     }
                     for (&code, &ch) in prog_enc {
+                        if custom_map.contains_key(&code) {
+                            continue;
+                        }
                         custom_map.insert(code, ch);
                         if !is_ligature_char(ch) {
                             continue;
