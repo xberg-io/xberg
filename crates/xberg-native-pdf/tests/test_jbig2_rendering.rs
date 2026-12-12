@@ -55,7 +55,7 @@ mod tests {
         let decoded_mask = text_mask
             .decode()
             .expect("decode the referenced JBIG2 text mask")
-            .to_dynamic_image()
+            .into_dynamic_image()
             .expect("materialize decoded JBIG2 pixels")
             .to_luma8();
         let mask_dark = decoded_mask.pixels().filter(|pixel| pixel[0] < 100).count();
