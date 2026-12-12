@@ -215,6 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **asciidoc:** an escaped pipe (`\|`) inside a table cell stays a literal pipe in the cell instead of splitting it (#4233).
 - **wasm:** `detectLayout` no longer traps with "time not implemented on this platform". Core timing used `std::time::Instant`, whose `now()` panics on `wasm32-unknown-unknown`; every `Instant` in `xberg` is now `web_time::Instant` (the std type on native targets, `performance.now` on wasm), and `tests/no_std_instant.rs` fails if `std::time::Instant` returns to `crates/xberg/src` (#4212).
 - **pdf:** the kept soft-mask plane no longer lowers the DPI of a page near its memory limit. The plane is dropped when a reservation would pass the limit and is not counted against it otherwise, so a page renders at the DPI it had before the plane was kept; the retry handling of the plane is covered by tests (#4207, #4197).
 - **pdf:** the title of an IRS Publication 15-T Wage Bracket table page and the payroll period under it are no longer dropped as a running header on a page whose content stream is over 256 KiB. The producer tags the table's repeated header rows, title included, as an untyped `/Artifact << /Type /Pagination >>`; since #4052 read that tag on these pages, the title in the top band was dropped. A top-band line centred on a table is now kept when the tagged header rows below the band stack down to the table's rows; a running head set flush with the table's edge is still dropped (#4126).
