@@ -34,7 +34,7 @@
 
 use std::collections::HashMap;
 
-mod mac_encoding_tables;
+pub(crate) mod mac_encoding_tables;
 use mac_encoding_tables::{mac_roman_byte_to_name, standard_encoding_byte_to_name};
 mod sid_names;
 use sid_names::sid_to_name;
