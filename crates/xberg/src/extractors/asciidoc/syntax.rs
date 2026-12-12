@@ -166,9 +166,25 @@ pub(super) fn count_columns(spec: &str) -> usize {
 }
 
 /// Split a `|a |b |c` table row into cells, discarding cell specifiers such as `2+`.
+///
+/// `\|` is a literal `|` inside a cell, not a cell separator.
 pub(super) fn split_table_row(line: &str) -> Vec<String> {
+    let mut fragments = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                current.push('|');
+            }
+            '|' => fragments.push(std::mem::take(&mut current)),
+            _ => current.push(ch),
+        }
+    }
+    fragments.push(current);
     let mut cells = Vec::new();
-    for fragment in line.split('|').skip(1) {
+    for fragment in fragments.iter().skip(1) {
         let trimmed = fragment.trim();
         let is_spec = !trimmed.is_empty()
             && trimmed.len() <= 4
