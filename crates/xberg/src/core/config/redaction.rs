@@ -606,7 +606,12 @@ mod tests {
             message.contains("RedactionConfig.countries[1]: `ZZ` has no national identifier detectors"),
             "{message}"
         );
-        assert!(message.contains("supported: DE"), "{message}");
+        let supported = super::supported_countries();
+        assert!(supported.contains(&"DE"), "{supported:?}");
+        assert!(
+            message.ends_with(&format!("supported: {}", supported.join(", "))),
+            "{message}"
+        );
     }
 
     #[test]
