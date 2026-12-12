@@ -113,20 +113,87 @@ pub use types::{Keyword, KeywordAlgorithm};
 /// # Ok::<(), xberg::XbergError>(())
 /// ```
 pub fn extract_keywords(text: &str, config: &KeywordConfig) -> Result<Vec<Keyword>> {
+    extract_keywords_with_coverage(text, config).map(|(keywords, _)| keywords)
+}
+
+/// Number of evenly spaced windows scored when the text exceeds `max_input_bytes`.
+const SAMPLE_WINDOWS: usize = 32;
+
+/// Build the text to score: `text` itself within the budget, otherwise
+/// `SAMPLE_WINDOWS` evenly spaced windows snapped to line breaks, joined by `\n`.
+/// Returns the covered fraction when it sampled.
+fn sample_text(text: &str, budget: usize) -> (std::borrow::Cow<'_, str>, Option<f64>) {
+    if text.len() <= budget {
+        return (std::borrow::Cow::Borrowed(text), None);
+    }
+    let window = (budget.saturating_sub(SAMPLE_WINDOWS - 1) / SAMPLE_WINDOWS).max(1);
+    let span = text.len() - window;
+    let mut sampled = String::with_capacity(budget);
+    for i in 0..SAMPLE_WINDOWS {
+        let raw_start = span * i / (SAMPLE_WINDOWS - 1);
+        let raw_end = raw_start + window;
+        let bytes = text.as_bytes();
+        let start = if raw_start == 0 {
+            0
+        } else {
+            match bytes[raw_start..raw_end].iter().position(|&b| b == b'\n') {
+                Some(offset) => raw_start + offset + 1,
+                None => text.ceil_char_boundary(raw_start),
+            }
+        };
+        let end = if raw_end == text.len() {
+            raw_end
+        } else {
+            match bytes[raw_start..raw_end].iter().rposition(|&b| b == b'\n') {
+                Some(offset) => raw_start + offset,
+                None => text.floor_char_boundary(raw_end),
+            }
+        };
+        if start >= end {
+            continue;
+        }
+        if !sampled.is_empty() {
+            sampled.push('\n');
+        }
+        sampled.push_str(&text[start..end]);
+    }
+    let covered = sampled.len() as f64 / text.len() as f64;
+    (std::borrow::Cow::Owned(sampled), Some(covered))
+}
+
+/// [`extract_keywords`] that also returns the fraction of `text` scored when it
+/// was sampled down to `max_input_bytes` (`None` when the whole text was scored).
+pub(crate) fn extract_keywords_with_coverage(
+    text: &str,
+    config: &KeywordConfig,
+) -> Result<(Vec<Keyword>, Option<f64>)> {
     config.validate()?;
 
-    match config.algorithm {
+    let (scored, coverage) = sample_text(text, config.max_input_bytes);
+    let sampled = coverage.is_some();
+    let scored = scored.as_ref();
+
+    let keywords = match config.algorithm {
         #[cfg(feature = "keywords-yake")]
-        KeywordAlgorithm::Yake => yake::extract_keywords_yake(text, config),
+        KeywordAlgorithm::Yake => yake::extract_keywords_yake(scored, config),
 
         #[cfg(feature = "keywords-rake")]
-        KeywordAlgorithm::Rake => rake::extract_keywords_rake(text, config),
+        KeywordAlgorithm::Rake => rake::extract_keywords_rake(scored, config),
 
         #[cfg(not(any(feature = "keywords-yake", feature = "keywords-rake")))]
         _ => Err(crate::XbergError::Other(
             "No keyword extraction algorithm feature enabled".to_string(),
         )),
+    };
+
+    let mut keywords = keywords?;
+    if sampled {
+        for keyword in &mut keywords {
+            keyword.positions = None;
+        }
+        types::locate_all(&mut keywords, text);
     }
+    Ok((keywords, coverage))
 }
 
 /// One-time initialization guard for the keyword extraction processor registry.
@@ -284,6 +351,186 @@ mod tests {
             }
             other => panic!("expected validation error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn should_reject_ngram_max_above_limit_and_max_keywords_above_limit() {
+        for config in [
+            KeywordConfig {
+                ngram_range: NgramRange { min: 1, max: 6 },
+                ..Default::default()
+            },
+            KeywordConfig {
+                max_keywords: 1001,
+                ..Default::default()
+            },
+            KeywordConfig {
+                max_input_bytes: 0,
+                ..Default::default()
+            },
+        ] {
+            assert!(
+                matches!(
+                    extract_keywords("some text", &config),
+                    Err(crate::XbergError::Validation { .. })
+                ),
+                "{config:?} must be rejected"
+            );
+        }
+        let at_limit = KeywordConfig {
+            ngram_range: NgramRange { min: 1, max: 5 },
+            max_keywords: 1000,
+            ..Default::default()
+        };
+        assert!(extract_keywords("some text here", &at_limit).is_ok());
+    }
+
+    #[test]
+    fn should_not_sample_text_within_the_budget() {
+        let text = "alpha beta\ngamma delta\n".repeat(50);
+        let (scored, coverage) = sample_text(&text, text.len());
+        assert!(matches!(scored, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(coverage, None);
+    }
+
+    #[test]
+    fn should_sample_windows_on_char_boundaries_within_budget() {
+        let text = "héllo wörld ✓ 日本語\nsecond line ✓\n".repeat(2000);
+        for budget in [1usize, 40, 500, 4096] {
+            let (scored, coverage) = sample_text(&text, budget);
+            let covered = coverage.expect("must sample");
+            assert!(covered < 1.0);
+            assert!(
+                scored.len() <= budget.max(SAMPLE_WINDOWS * 2),
+                "budget {budget}: {}",
+                scored.len()
+            );
+        }
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    fn multi_part_text() -> (String, String) {
+        let part_a = "The committee reviewed budget forecasts and staffing schedules every quarter.\n".repeat(1500);
+        let part_b = "Photosynthesis in the chloroplast and the thylakoid of a leaf.\n".repeat(4000);
+        let mixed = format!("{part_a}{part_b}");
+        (mixed, part_b)
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    fn budget_configs() -> Vec<KeywordConfig> {
+        let configs = vec![
+            #[cfg(feature = "keywords-yake")]
+            KeywordConfig::yake(),
+            #[cfg(feature = "keywords-rake")]
+            KeywordConfig::rake(),
+        ];
+        configs
+    }
+
+    /// RAKE orders equal-score keywords by hash order, so compare by text with no top-N cut.
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    fn by_text(mut keywords: Vec<Keyword>) -> Vec<Keyword> {
+        keywords.sort_by(|a, b| a.text.cmp(&b.text));
+        keywords
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[test]
+    fn should_return_identical_keywords_when_text_fits_the_budget() {
+        let (text, _) = multi_part_text();
+        for config in budget_configs() {
+            let config = KeywordConfig {
+                max_keywords: 1000,
+                ..config
+            };
+            let default_budget = by_text(extract_keywords(&text, &config).unwrap());
+            let generous = KeywordConfig {
+                max_input_bytes: text.len() * 4,
+                ..config.clone()
+            };
+            let (keywords, coverage) = extract_keywords_with_coverage(&text, &generous).unwrap();
+            assert_eq!(coverage, None);
+            assert_eq!(by_text(keywords), default_budget);
+        }
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[test]
+    fn should_sample_across_the_document_deterministically_with_valid_positions() {
+        let (text, _) = multi_part_text();
+        for config in budget_configs() {
+            let config = KeywordConfig {
+                max_input_bytes: text.len() / 4,
+                max_keywords: 1000,
+                ..config
+            };
+            let (first, coverage) = extract_keywords_with_coverage(&text, &config).unwrap();
+            let (second, _) = extract_keywords_with_coverage(&text, &config).unwrap();
+            assert_eq!(
+                by_text(first.clone()),
+                by_text(second),
+                "{:?} sampling must be deterministic",
+                config.algorithm
+            );
+
+            let covered = coverage.expect("text above the budget must report coverage");
+            assert!(covered > 0.0 && covered <= 0.25, "covered {covered}");
+
+            let top = extract_keywords(
+                &text,
+                &KeywordConfig {
+                    max_keywords: 10,
+                    ..config.clone()
+                },
+            )
+            .unwrap();
+            assert!(
+                top.iter().any(|k| k.text.to_lowercase().contains("photosynthesis")
+                    || k.text.to_lowercase().contains("chloroplast")
+                    || k.text.to_lowercase().contains("thylakoid")),
+                "{:?}: a part-B term must reach the top keywords, got {:?}",
+                config.algorithm,
+                top.iter().map(|k| &k.text).collect::<Vec<_>>()
+            );
+
+            let chars: Vec<char> = text.chars().collect();
+            for keyword in &first {
+                let positions = keyword.positions.as_ref().expect("sampled keyword must be located");
+                let needle: Vec<char> = keyword.text.to_lowercase().chars().collect();
+                for &position in positions {
+                    let found: String = chars[position..position + needle.len()].iter().collect();
+                    assert_eq!(found.to_lowercase(), keyword.text.to_lowercase());
+                }
+            }
+        }
+    }
+
+    #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
+    #[tokio::test]
+    async fn should_warn_when_the_processor_samples() {
+        use crate::plugins::PostProcessor;
+        let (text, _) = multi_part_text();
+        let mut result = crate::types::ExtractedDocument {
+            content: text.clone(),
+            mime_type: std::borrow::Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+        let config = crate::ExtractionConfig {
+            keywords: Some(KeywordConfig {
+                max_input_bytes: text.len() / 4,
+                ..budget_configs().remove(0)
+            }),
+            ..Default::default()
+        };
+        KeywordExtractor.process(&mut result, &config).await.unwrap();
+        assert!(result.extracted_keywords.is_some());
+        let warning = result
+            .processing_warnings
+            .iter()
+            .find(|w| w.source == "keyword_extraction")
+            .expect("sampling must push a warning");
+        assert!(warning.message.contains("max_input_bytes"), "{}", warning.message);
+        assert!(warning.message.contains('%'), "{}", warning.message);
     }
 
     #[cfg(all(feature = "keywords-yake", feature = "keywords-rake"))]

@@ -750,3 +750,59 @@ fn untyped_title_that_stops_short_of_the_table_edge_is_still_a_running_line() {
         |(headers, _)| usize::from(headers),
     );
 }
+
+const CENTRED_TITLE: &str = "Weekly payroll tables";
+/// Helvetica 10 sets `CENTRED_TITLE` 94.47 points wide and the table spans 72 to 482.24, so a title starting at
+/// 230 is centred on the table to within a tenth of a point.
+const CENTRED_TITLE_COL: i32 = 230;
+
+/// A page set like the IRS wage bracket tables (#4126): a title centred on the table in the top band, two lines
+/// of column heads below the band, then the rows. The title carries the untyped tag; the column heads carry it
+/// when `tagged_heads`, as a producer that repeats a table's header rows on every page tags them; the rows do not.
+fn stacked_header_page(tagged_heads: bool) -> Page {
+    let heads = tagged_heads.then_some(UNTYPED);
+    let at = |tag, rows, col, text: &str| cell_at([0, 0, 612, 792], 0, tag, rows, col, text);
+    let mut lines = vec![
+        at(Some(UNTYPED), 5, TABLE_COLUMNS[0], RUNNING_HEAD),
+        at(Some(UNTYPED), 50, CENTRED_TITLE_COL, CENTRED_TITLE),
+        at(heads, 85, TABLE_COLUMNS[0], "Wage"),
+        at(heads, 85, TABLE_COLUMNS[2], "Allowances"),
+        at(heads, 100, TABLE_COLUMNS[0], "At least"),
+    ];
+    for row in 0..5 {
+        for (index, col) in TABLE_COLUMNS.into_iter().enumerate() {
+            lines.push(at(
+                None,
+                120 + 12 * row,
+                col,
+                &format!("{}", 1000 + 100 * row + index as i32),
+            ));
+        }
+    }
+    Page::new(lines)
+}
+
+#[test]
+fn untyped_title_centred_on_tagged_header_rows_of_a_table_is_kept_gh4126() {
+    let pages = [stacked_header_page(true)];
+    assert_count(&pages, CENTRED_TITLE, "centred title over tagged heads", |_| 1);
+    assert_count(&pages, "Allowances", "tagged column head below the band", |_| 1);
+    assert_count(
+        &pages,
+        RUNNING_HEAD,
+        "flush running head above the title",
+        |(headers, _)| usize::from(headers),
+    );
+}
+
+#[test]
+fn untyped_centred_title_over_untagged_text_far_from_the_rows_is_still_a_running_line_gh4126() {
+    let pages = [stacked_header_page(false)];
+    assert_count(&pages, "Allowances", "untagged column head", |_| 1);
+    assert_count(
+        &pages,
+        CENTRED_TITLE,
+        "centred title over untagged heads",
+        |(headers, _)| usize::from(headers),
+    );
+}

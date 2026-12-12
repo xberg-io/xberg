@@ -649,16 +649,19 @@ enum CacheCommands {
 
         /// Download all embedding model presets (fast, balanced, quality, multilingual)
         #[cfg(feature = "embeddings")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         all_embeddings: bool,
 
         /// Download a specific embedding model preset
         #[cfg(feature = "embeddings")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "PRESET")]
         embedding_model: Option<String>,
 
         /// Download all table structure models including SLANeXT variants (~730MB)
         #[cfg(feature = "layout-detection")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(
             long,
             help = "Download all table structure models including SLANeXT variants (~730MB)"
@@ -667,6 +670,7 @@ enum CacheCommands {
 
         /// Also download the weights of this layout model: rt_detr (always included) or pp_doc_layout_v3 (~131MB)
         #[cfg(feature = "layout-detection")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(
             long,
             help = "Also download the weights of this layout model: rt_detr (always included) or pp_doc_layout_v3 (~131MB)"
@@ -675,61 +679,73 @@ enum CacheCommands {
 
         /// Download all tree-sitter grammar parsers
         #[cfg(feature = "tree-sitter")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         all_grammars: bool,
 
         /// Download specific tree-sitter grammar groups (comma-separated: web,systems,scripting,data,jvm,functional)
         #[cfg(feature = "tree-sitter")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "GROUPS", value_delimiter = ',')]
         grammar_groups: Option<Vec<String>>,
 
         /// Download specific tree-sitter grammars by language name (comma-separated)
         #[cfg(feature = "tree-sitter")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "LANGUAGES", value_delimiter = ',')]
         grammars: Option<Vec<String>>,
 
         /// Download the default xberg GLiNER NER model alias
         #[cfg(feature = "ner-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         ner: bool,
 
         /// Download a specific xberg GLiNER NER model alias or catalog id
         #[cfg(feature = "ner-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "MODEL")]
         ner_model: Option<String>,
 
         /// Download every GLiNER NER model variant xberg knows about
         #[cfg(feature = "ner-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long)]
         all_ner_models: bool,
 
         /// Stage an experimental local captioning candidate so its first request needs no network
         #[cfg(feature = "captioning-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "ID")]
         captioning_model: Option<String>,
 
         /// Captioning graph quantization: quantized (default) or fp32
         #[cfg(feature = "captioning-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "PRECISION")]
         captioning_precision: Option<String>,
 
         /// Captioning backend; only onnx_cpu is implemented
         #[cfg(feature = "captioning-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "BACKEND")]
         captioning_backend: Option<String>,
 
         /// Stage an experimental local classification candidate so its first request needs no network
         #[cfg(feature = "classification-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "ID")]
         classification_model: Option<String>,
 
         /// Classification graph quantization; only quantized is usable on this host
         #[cfg(feature = "classification-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "PRECISION")]
         classification_precision: Option<String>,
 
         /// Classification backend; only onnx_cpu is implemented
         #[cfg(feature = "classification-onnx")]
+        #[cfg_attr(any(feature = "ocr", feature = "paddle-ocr"), arg(conflicts_with = "tessdata_only"))]
         #[arg(long, value_name = "BACKEND")]
         classification_backend: Option<String>,
 
@@ -1832,7 +1848,15 @@ mod tree_sitter_cli_tests {
         assert_eq!(tessdata_languages, ["eng", "deu"]);
     }
 
-    #[cfg(feature = "paddle-ocr")]
+    #[cfg(all(
+        any(feature = "ocr", feature = "paddle-ocr"),
+        any(
+            feature = "embeddings",
+            feature = "layout-detection",
+            feature = "paddle-ocr",
+            feature = "tree-sitter"
+        )
+    ))]
     #[test]
     fn should_parse_cache_warm_tessdata_only_flag() {
         let parse = |extra: &[&str]| {
@@ -1846,6 +1870,66 @@ mod tree_sitter_cli_tests {
         };
         assert!(parse(&["--tessdata-only", "--tessdata-languages", "deu,deu_latf"]));
         assert!(!parse(&["--tessdata-languages", "deu"]));
+    }
+
+    /// `--tessdata-only` skips every model family, so a flag that selects one is a mistake clap
+    /// must reject rather than let the run succeed without fetching it.
+    macro_rules! tessdata_only_conflicts_with {
+        ($($name:ident: $feature:literal => [$($arg:literal),+]),+ $(,)?) => {$(
+            #[cfg(all(any(feature = "ocr", feature = "paddle-ocr"), feature = $feature))]
+            #[test]
+            fn $name() {
+                let args = ["xberg", "cache", "warm", "--tessdata-only", $($arg),+];
+                let error = Cli::try_parse_from(args)
+                    .err()
+                    .expect("--tessdata-only with a model-selecting flag must be rejected");
+                assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+                assert!(error.to_string().contains("--tessdata-only"), "{error}");
+            }
+        )+};
+    }
+
+    tessdata_only_conflicts_with! {
+        should_reject_tessdata_only_with_all_embeddings: "embeddings" => ["--all-embeddings"],
+        should_reject_tessdata_only_with_embedding_model: "embeddings" => ["--embedding-model", "balanced"],
+        should_reject_tessdata_only_with_all_table_models: "layout-detection" => ["--all-table-models"],
+        should_reject_tessdata_only_with_layout_model: "layout-detection" => ["--layout-model", "pp_doc_layout_v3"],
+        should_reject_tessdata_only_with_all_grammars: "tree-sitter" => ["--all-grammars"],
+        should_reject_tessdata_only_with_grammar_groups: "tree-sitter" => ["--grammar-groups", "web"],
+        should_reject_tessdata_only_with_grammars: "tree-sitter" => ["--grammars", "go"],
+        should_reject_tessdata_only_with_ner: "ner-onnx" => ["--ner"],
+        should_reject_tessdata_only_with_ner_model: "ner-onnx" => ["--ner-model", "x"],
+        should_reject_tessdata_only_with_all_ner_models: "ner-onnx" => ["--all-ner-models"],
+        should_reject_tessdata_only_with_captioning_model: "captioning-onnx" => ["--captioning-model", "x"],
+        should_reject_tessdata_only_with_captioning_precision: "captioning-onnx" => ["--captioning-precision", "fp32"],
+        should_reject_tessdata_only_with_captioning_backend: "captioning-onnx" => ["--captioning-backend", "onnx_cpu"],
+        should_reject_tessdata_only_with_classification_model: "classification-onnx" => ["--classification-model", "x"],
+        should_reject_tessdata_only_with_classification_precision: "classification-onnx" => ["--classification-precision", "quantized"],
+        should_reject_tessdata_only_with_classification_backend: "classification-onnx" => ["--classification-backend", "onnx_cpu"],
+    }
+
+    #[cfg(all(
+        any(feature = "ocr", feature = "paddle-ocr"),
+        any(
+            feature = "embeddings",
+            feature = "layout-detection",
+            feature = "paddle-ocr",
+            feature = "tree-sitter"
+        )
+    ))]
+    #[test]
+    fn should_accept_tessdata_only_with_the_tessdata_filters() {
+        Cli::try_parse_from([
+            "xberg",
+            "cache",
+            "warm",
+            "--tessdata-only",
+            "--tessdata-model",
+            "fast,best",
+            "--tessdata-languages",
+            "eng",
+        ])
+        .expect("--tessdata-only must stay compatible with the tessdata filters");
     }
 
     /// `xberg tree-sitter download go zig --groups web,systems` must parse the

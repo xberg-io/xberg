@@ -83,13 +83,23 @@ pub(crate) fn clear_onnx_engine_cache() -> usize {
 /// The bound applies to each backend's cache: at most `max_resident` ONNX engines
 /// and at most `max_resident` static (model2vec) engines stay loaded. When a new
 /// engine would exceed the bound, the least recently used one is dropped first.
-/// Lowering the bound drops engines at once. The default is no bound.
+/// Lowering the bound drops engines at once. The default is 2 engines.
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
     #[cfg(feature = "embeddings")]
     ENGINE_CACHE.set_limit(max_resident);
     #[cfg(feature = "static-embeddings")]
     STATIC_ENGINE_CACHE.set_limit(max_resident);
+}
+
+#[cfg(all(test, feature = "embeddings"))]
+pub(crate) fn resident_limit() -> NonZeroUsize {
+    ENGINE_CACHE.limit()
+}
+
+#[cfg(all(test, feature = "static-embeddings"))]
+pub(crate) fn static_resident_limit() -> NonZeroUsize {
+    STATIC_ENGINE_CACHE.limit()
 }
 
 #[cfg(test)]
@@ -123,14 +133,8 @@ mod tests {
         assert!(err.to_string().contains("no local model to evict"), "{err}");
     }
 
-    // `set_engine_cache_limit` has no test here: it only forwards to the process-global
-    // `ENGINE_CACHE`/`STATIC_ENGINE_CACHE`, which are populated exclusively by
-    // `get_or_init_engine`/`get_or_init_static_engine` downloading a real model. There is no
-    // seam at this layer to insert a resident engine without a live download, so a round-trip
-    // test here can only call the setter and assert `Ok(())`, which passes whether or not the
-    // bound does anything (confirmed: it still passes with `EngineCache::set_limit` neutered).
-    // The actual eviction-on-bound and eviction-on-lower behavior is proven with real,
-    // network-free `u32` engines in `super::super::engine_cache`'s own bound tests
-    // (`bound_of_n_with_n_plus_one_models_drops_the_least_recently_used` and
-    // `lowering_the_limit_drops_engines_at_once`). ~keep
+    // `set_engine_cache_limit` forwards to the process-global caches, which only a real model
+    // download populates. The bound's behaviour is proven with network-free engines in
+    // `engine_cache`'s tests, and that the setter reaches each cache is proven by
+    // `set_engine_cache_limits_bounds_every_cache_and_defaults_to_two`. ~keep
 }
