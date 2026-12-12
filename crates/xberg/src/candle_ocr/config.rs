@@ -223,7 +223,8 @@ where
         )));
     }
     // The PDF OCR route stamps `source_dpi`, `page_rotation_degrees`, and (GH#1894)
-    // `known_full_page_scan`, and (when the request disables caching) `use_cache` into every backend's shared `backend_options` object regardless of
+    // `known_full_page_scan`, and (when the request disables caching) `use_cache` into every
+    // backend's shared `backend_options` object regardless of
     // which backend will read it (xberg#1672,
     // `extractors::pdf::ocr::pipeline::ocr_config_with_page_rotation_hint`), and
     // `OcrConfig::backend_options`'s own contract says unknown keys are silently ignored. No

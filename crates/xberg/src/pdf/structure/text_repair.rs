@@ -604,7 +604,7 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
                 let welds_a_witnessed_word =
                     is_witnessed_word(left_word, word_witnesses) || is_witnessed_word(right_word, word_witnesses);
 
-                if !welds_a_witnessed_word {
+                if !welds_a_witnessed_word && !is_function_word_before_i_or_l(left_word, right_word) {
                     result.push(ch);
                     chars.next();
                     continue;
@@ -623,6 +623,13 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     } else {
         Cow::Owned(result)
     }
+}
+
+/// "of" and "if" are the commonest words ending in `f`, so a short document that uses one only once
+/// has no witness for it. A decomposed ligature never leaves either before a word starting with `i`
+/// or `l` ("of inbound", "if line"); a split `ffi`/`ffl` ligature continues with `f` ("of fice").
+fn is_function_word_before_i_or_l(left_word: &str, right_word: &str) -> bool {
+    matches!(left_word.to_ascii_lowercase().as_str(), "of" | "if") && right_word.starts_with(['i', 'l', 'I', 'L'])
 }
 
 /// Whether `word` is long enough to count as evidence, and is attested in the
@@ -1255,6 +1262,16 @@ mod tests {
     fn test_repair_ligature_spaces_preserves_word_boundary_via_right_witness() {
         let witnesses: WordWitnesses = ["instructions"].into_iter().map(str::to_string).collect();
         assert_eq!(repair_ligature_spaces("of instructions", &witnesses), "of instructions");
+    }
+
+    #[test]
+    fn test_repair_ligature_spaces_keeps_unwitnessed_of_and_if_before_i_or_l() {
+        let witnesses = WordWitnesses::default();
+        assert_eq!(
+            repair_ligature_spaces("60% of inbound PDFs if late", &witnesses),
+            "60% of inbound PDFs if late"
+        );
+        assert_eq!(repair_ligature_spaces("the of fice", &witnesses), "the office");
     }
 
     /// GH#1591: a witness shorter than `MIN_LIGATURE_WITNESS_WORD_LEN` cannot itself
