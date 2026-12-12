@@ -184,6 +184,97 @@ impl XbergEngine {
     }
 }
 
+/// RT-DETR page-layout model retained in WASM linear memory.
+///
+/// [`detect_layout`] parses and optimises the whole ONNX graph on every call; this handle does
+/// it once in the constructor, so each [`LayoutModel::detect`] only decodes the image and runs
+/// inference. Weights are caller-supplied bytes, never embedded in the `.wasm` (see
+/// [`detect_layout`]).
+///
+/// Inference is synchronous and wasm32 is single-threaded, so `detect` holds the thread until it
+/// returns; drive it from a Web Worker to avoid main-thread jank. Linear memory never shrinks, so
+/// call `free()` from JS when finished to make the model's memory reusable.
+///
+/// ```js
+/// const model = new LayoutModel(rtdetrBytes);
+/// const first = model.detect(pageOne);
+/// const second = model.detect(pageTwo);
+/// model.free();
+/// ```
+#[wasm_bindgen(js_name = "LayoutModel")]
+pub struct LayoutModel {
+    engine: xberg::layout::LayoutEngine,
+}
+
+#[wasm_bindgen(js_class = "LayoutModel")]
+impl LayoutModel {
+    /// Build the model from RT-DETR `.onnx` bytes the host has already fetched.
+    ///
+    /// # Errors
+    ///
+    /// Returns a JS error if the bytes do not parse as an RT-DETR model.
+    #[wasm_bindgen(constructor)]
+    pub fn new(model_bytes: Vec<u8>) -> Result<LayoutModel, JsValue> {
+        let engine = xberg::layout::LayoutEngine::from_rtdetr_bytes(&model_bytes, None)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(LayoutModel { engine })
+    }
+
+    /// Detect page layout in an encoded image (PNG/JPEG/…). Returns the same `DetectionResult`
+    /// object as [`detect_layout`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a JS error if the image cannot be decoded or inference fails.
+    pub fn detect(&mut self, image_bytes: Vec<u8>) -> Result<JsValue, JsValue> {
+        let result = self
+            .engine
+            .detect_image_bytes(&image_bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
+/// PP-LCNet document-orientation model retained in WASM linear memory.
+///
+/// [`detect_orientation`] rebuilds the model on every call; this handle builds it on the first
+/// [`OrientationModel::detect`] and reuses it afterwards. The constructor only keeps the model
+/// bytes, so a malformed model surfaces from the first `detect`, not from `new`. Those bytes stay
+/// resident alongside the built model until `free()` is called from JS.
+///
+/// Inference is synchronous; see [`LayoutModel`] for the threading and memory notes.
+#[wasm_bindgen(js_name = "OrientationModel")]
+pub struct OrientationModel {
+    detector: xberg::doc_orientation::DocOrientationDetector,
+}
+
+#[wasm_bindgen(js_class = "OrientationModel")]
+impl OrientationModel {
+    /// Keep PP-LCNet `.onnx` bytes the host has already fetched.
+    #[wasm_bindgen(constructor)]
+    #[must_use]
+    pub fn new(model_bytes: Vec<u8>) -> OrientationModel {
+        OrientationModel {
+            detector: xberg::doc_orientation::DocOrientationDetector::from_bytes(model_bytes, None),
+        }
+    }
+
+    /// Detect the page rotation of an encoded image (PNG/JPEG/…). Returns the same
+    /// `OrientationResult` object as [`detect_orientation`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a JS error if the model cannot be loaded, the image cannot be decoded, or
+    /// inference fails.
+    pub fn detect(&self, image_bytes: Vec<u8>) -> Result<JsValue, JsValue> {
+        let result = self
+            .detector
+            .detect_image_bytes(&image_bytes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+}
+
 /// Detect page layout (RT-DETR) from encoded image bytes using a caller-supplied
 /// ONNX model.
 ///
@@ -194,17 +285,15 @@ impl XbergEngine {
 /// Inference runs entirely in Rust through the pure-Rust tract engine; the returned
 /// value is a `DetectionResult` object (bounding boxes, classes, confidences).
 ///
+/// This rebuilds the model on every call; for more than one image construct a
+/// [`LayoutModel`] once and call its `detect`.
+///
 /// Only RT-DETR detection is available on WASM; the ORT-only layout models
 /// (`PP-DocLayout-V3`, YOLO) and table-structure recognition (TATR, SLANeXT) are not.
 #[wasm_bindgen(js_name = "detectLayout")]
 #[allow(clippy::missing_errors_doc)]
 pub fn detect_layout(image_bytes: Vec<u8>, model_bytes: Vec<u8>) -> Result<JsValue, JsValue> {
-    let mut engine = xberg::layout::LayoutEngine::from_rtdetr_bytes(&model_bytes, None)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let result = engine
-        .detect_image_bytes(&image_bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+    LayoutModel::new(model_bytes)?.detect(image_bytes)
 }
 
 /// Detect document page orientation (PP-LCNet) from encoded image bytes using a
@@ -212,14 +301,11 @@ pub fn detect_layout(image_bytes: Vec<u8>, model_bytes: Vec<u8>) -> Result<JsVal
 ///
 /// See [`detect_layout`] for the bytes contract. Returns an `OrientationResult`
 /// object with the detected rotation (0/90/180/270 degrees) and its confidence.
+/// For more than one image construct an [`OrientationModel`] once.
 #[wasm_bindgen(js_name = "detectOrientation")]
 #[allow(clippy::missing_errors_doc)]
 pub fn detect_orientation(image_bytes: Vec<u8>, model_bytes: Vec<u8>) -> Result<JsValue, JsValue> {
-    let detector = xberg::doc_orientation::DocOrientationDetector::from_bytes(model_bytes, None);
-    let result = detector
-        .detect_image_bytes(&image_bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_wasm_bindgen::to_value(&result).map_err(|e| JsValue::from_str(&e.to_string()))
+    OrientationModel::new(model_bytes).detect(image_bytes)
 }
 
 /// Reusable Sceptre tract OCR engine for the opt-in browser worker build.
@@ -581,6 +667,72 @@ mod tests {
         // either way the wired path must surface an error, not trap. ~keep
         let result = detect_orientation(vec![0u8; 8], b"not an onnx model".to_vec());
         assert!(result.is_err());
+    }
+
+    #[wasm_bindgen_test]
+    fn layout_model_rejects_invalid_model_bytes() {
+        assert!(LayoutModel::new(b"not an onnx model".to_vec()).is_err());
+    }
+
+    #[wasm_bindgen_test]
+    fn orientation_model_errors_on_invalid_input() {
+        let model = OrientationModel::new(b"not an onnx model".to_vec());
+        assert!(model.detect(vec![0u8; 8]).is_err());
+    }
+
+    /// Read a model file named by an environment variable under Node.
+    ///
+    /// The real weights run to hundreds of MB and are not in the repository, so the
+    /// retained-handle tests need `XBERG_WASM_TEST_RTDETR`, `XBERG_WASM_TEST_ORIENTATION` and
+    /// `XBERG_WASM_TEST_IMAGE` set; CI does not set them, and the tests then return early. ~keep
+    fn env_file(var: &str) -> Option<Vec<u8>> {
+        let path = eval(&format!("process.env.{var}")).as_string()?;
+        let read = js_sys::Function::new_with_args(
+            "p",
+            "return new Uint8Array(process.getBuiltinModule('fs').readFileSync(p))",
+        );
+        let value = read
+            .call1(&JsValue::NULL, &JsValue::from_str(&path))
+            .expect("model file readable");
+        Some(value.unchecked_into::<js_sys::Uint8Array>().to_vec())
+    }
+
+    fn json(value: &JsValue) -> String {
+        js_sys::JSON::stringify(value).expect("result serialises").into()
+    }
+
+    /// `detectLayout` itself traps on wasm32 today: `LayoutEngine::detect_timed` and the RT-DETR
+    /// model call `std::time::Instant::now()`, which panics on `wasm32-unknown-unknown`. Drop the
+    /// `ignore` once the core timing no longer uses it; the handle shares that path. ~keep
+    #[wasm_bindgen_test]
+    #[ignore = "detectLayout panics on wasm32: std::time::Instant is unsupported"]
+    fn layout_handle_matches_free_function_across_two_calls() {
+        let (Some(model_bytes), Some(image)) = (env_file("XBERG_WASM_TEST_RTDETR"), env_file("XBERG_WASM_TEST_IMAGE"))
+        else {
+            return;
+        };
+        let expected = json(&detect_layout(image.clone(), model_bytes.clone()).expect("free function"));
+        assert!(expected.contains("detections"), "unexpected result shape: {expected}");
+
+        let mut model = LayoutModel::new(model_bytes).expect("model builds");
+        assert_eq!(json(&model.detect(image.clone()).expect("first call")), expected);
+        assert_eq!(json(&model.detect(image).expect("second call")), expected);
+    }
+
+    #[wasm_bindgen_test]
+    fn orientation_handle_matches_free_function_across_two_calls() {
+        let (Some(model_bytes), Some(image)) = (
+            env_file("XBERG_WASM_TEST_ORIENTATION"),
+            env_file("XBERG_WASM_TEST_IMAGE"),
+        ) else {
+            return;
+        };
+        let expected = json(&detect_orientation(image.clone(), model_bytes.clone()).expect("free function"));
+        assert!(expected.contains("degrees"), "unexpected result shape: {expected}");
+
+        let model = OrientationModel::new(model_bytes);
+        assert_eq!(json(&model.detect(image.clone()).expect("first call")), expected);
+        assert_eq!(json(&model.detect(image).expect("second call")), expected);
     }
 
     #[cfg(feature = "sceptre-wasm")]
