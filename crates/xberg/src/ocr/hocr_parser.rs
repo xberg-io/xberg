@@ -16,7 +16,7 @@
 //!         ocrx_word  →  word text with bbox and confidence
 //! ```
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use memchr::memchr;
 
@@ -199,6 +199,9 @@ pub(crate) fn parse_hocr_to_internal_document_with_page_offset_and_stats(
             table_rows: None,
             claimed_words: None,
             occurrences: None,
+            kept_lines: None,
+            line_sink: None,
+            replacements: None,
         },
     )
 }
@@ -235,12 +238,15 @@ pub(crate) fn parse_hocr_with_occurrences(
             table_rows: None,
             claimed_words: None,
             occurrences: Some(&mut capture),
+            kept_lines: None,
+            line_sink: None,
+            replacements: None,
         },
     );
     (result, (!capture.exhausted).then_some(capture.words))
 }
 
-type PositionedWord = ([u32; 4], String);
+pub(crate) type PositionedWord = ([u32; 4], String);
 
 struct HocrLinePolicy<'a> {
     dictionary_filter: Option<&'a DictionaryLineFilter<'a>>,
@@ -248,15 +254,134 @@ struct HocrLinePolicy<'a> {
     table_rows: Option<(&'a BoundingBox, ExactTableRows)>,
     claimed_words: Option<HashSet<PositionedWord>>,
     occurrences: Option<&'a mut HocrOccurrenceCapture>,
+    /// Keeps only the lines whose box is in the set.
+    kept_lines: Option<&'a HashSet<[u32; 4]>>,
+    /// Receives the lines that remain after every other policy.
+    line_sink: Option<&'a mut Vec<HocrLineSummary>>,
+    /// Replaces the words of the lines whose box is a key, after the other policies.
+    replacements: Option<&'a HashMap<[u32; 4], Vec<WordReading>>>,
 }
 
-pub(crate) fn parse_hocr_preserving_rejected_table_words(
+/// One word of a read: its box, its text and its confidence.
+#[derive(Debug, Clone)]
+pub(crate) struct WordReading {
+    pub(crate) bbox: [u32; 4],
+    pub(crate) text: String,
+    pub(crate) confidence: f64,
+}
+
+/// One physical line of a hOCR read: the box of its words, its text and the mean confidence of
+/// its words.
+pub(crate) struct HocrLineSummary {
+    pub(crate) bbox: [u32; 4],
+    pub(crate) text: String,
+    pub(crate) confidence: f64,
+    pub(crate) words: Vec<WordReading>,
+}
+
+fn line_box(line: &HocrLineInfo) -> Option<[u32; 4]> {
+    line.words
+        .iter()
+        .filter(|word| word.x1 > 0 || word.y1 > 0)
+        .fold(None, |bounds: Option<[u32; 4]>, word| {
+            Some(match bounds {
+                None => [word.x0, word.y0, word.x1, word.y1],
+                Some(b) => [
+                    b[0].min(word.x0),
+                    b[1].min(word.y0),
+                    b[2].max(word.x1),
+                    b[3].max(word.y1),
+                ],
+            })
+        })
+}
+
+fn line_summary(line: &HocrLineInfo) -> Option<HocrLineSummary> {
+    let bbox = line_box(line)?;
+    let text = line
+        .words
+        .iter()
+        .map(|word| word.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let confidences: Vec<f64> = line.words.iter().filter_map(|word| word.confidence).collect();
+    let confidence = if confidences.is_empty() {
+        0.0
+    } else {
+        confidences.iter().sum::<f64>() / confidences.len() as f64
+    };
+    let words = line
+        .words
+        .iter()
+        .filter(|word| word.x1 > 0 || word.y1 > 0)
+        .map(|word| WordReading {
+            bbox: [word.x0, word.y0, word.x1, word.y1],
+            text: word.text.clone(),
+            confidence: word.confidence.unwrap_or(0.0),
+        })
+        .collect();
+    Some(HocrLineSummary {
+        bbox,
+        text,
+        confidence,
+        words,
+    })
+}
+
+/// The lines of a hOCR read, in document order, after the dictionary filter.
+pub(crate) fn hocr_line_summaries(
     hocr_html: &str,
-    dictionary_filter: &DictionaryLineFilter<'_>,
+    dictionary_filter: Option<&DictionaryLineFilter<'_>>,
+    protected: Option<&HashSet<PositionedWord>>,
+) -> Vec<HocrLineSummary> {
+    let mut lines = Vec::new();
+    parse_hocr_document(
+        hocr_html,
+        0,
+        HocrLinePolicy {
+            dictionary_filter,
+            protected_words: protected,
+            table_rows: None,
+            claimed_words: None,
+            occurrences: None,
+            kept_lines: None,
+            line_sink: Some(&mut lines),
+            replacements: None,
+        },
+    );
+    lines
+}
+
+/// Parses a hOCR read of a merged page: only the lines whose box is in `kept` stay, the words of
+/// the lines in `replacements` are replaced, and the rows of `table` are claimed out of the lines.
+pub(crate) fn parse_hocr_merge_lines(
+    hocr_html: &str,
+    dictionary_filter: Option<&DictionaryLineFilter<'_>>,
     page_offset: u32,
-    rejected_regions: &[Vec<HocrWord>],
+    kept: &HashSet<[u32; 4]>,
+    replacements: Option<&HashMap<[u32; 4], Vec<WordReading>>>,
+    table: Option<(&BoundingBox, &[Vec<String>])>,
+    protected: Option<&HashSet<PositionedWord>>,
 ) -> HocrParseResult {
-    let protected_words = rejected_regions
+    parse_hocr_document(
+        hocr_html,
+        page_offset,
+        HocrLinePolicy {
+            dictionary_filter,
+            protected_words: protected,
+            table_rows: table.map(|(bbox, cells)| (bbox, ExactTableRows::new(cells))),
+            claimed_words: None,
+            occurrences: None,
+            kept_lines: Some(kept),
+            line_sink: None,
+            replacements,
+        },
+    )
+}
+
+/// The words of the rejected table regions, by box and text.
+pub(crate) fn protected_table_words(rejected_regions: &[Vec<HocrWord>]) -> HashSet<PositionedWord> {
+    rejected_regions
         .iter()
         .flatten()
         .map(|word| {
@@ -270,7 +395,16 @@ pub(crate) fn parse_hocr_preserving_rejected_table_words(
                 text_without_underscore_marks(&word.text).trim().to_owned(),
             )
         })
-        .collect();
+        .collect()
+}
+
+pub(crate) fn parse_hocr_preserving_rejected_table_words(
+    hocr_html: &str,
+    dictionary_filter: &DictionaryLineFilter<'_>,
+    page_offset: u32,
+    rejected_regions: &[Vec<HocrWord>],
+) -> HocrParseResult {
+    let protected_words = protected_table_words(rejected_regions);
     parse_hocr_document(
         hocr_html,
         page_offset,
@@ -280,6 +414,9 @@ pub(crate) fn parse_hocr_preserving_rejected_table_words(
             table_rows: None,
             claimed_words: None,
             occurrences: None,
+            kept_lines: None,
+            line_sink: None,
+            replacements: None,
         },
     )
 }
@@ -308,6 +445,9 @@ pub(crate) fn parse_hocr_without_claimed_table_rows(
             table_rows: Some((bbox, rows)),
             claimed_words: None,
             occurrences: None,
+            kept_lines: None,
+            line_sink: None,
+            replacements: None,
         },
     )
     .document
@@ -352,6 +492,9 @@ fn proved_fragment_policy(words: Vec<&HocrWord>) -> HocrLinePolicy<'static> {
         table_rows: None,
         claimed_words: Some(claimed_words),
         occurrences: None,
+        kept_lines: None,
+        line_sink: None,
+        replacements: None,
     }
 }
 
@@ -1031,6 +1174,9 @@ fn parse_paragraph(
         }
     }
 
+    if let Some(kept) = line_policy.kept_lines {
+        lines.retain(|line| line_box(line).is_some_and(|bounds| kept.contains(&bounds)));
+    }
     if let Some((bbox, rows)) = line_policy.table_rows.as_mut() {
         lines.retain(|line| {
             !line_is_inside_table(line, bbox)
@@ -1040,6 +1186,44 @@ fn parse_paragraph(
 
     if let Some(words) = line_policy.claimed_words.as_mut() {
         lines.retain(|line| !claim_proved_table_fragment(line, words));
+    }
+
+    if let Some(replacements) = line_policy.replacements {
+        for line in &mut lines {
+            let Some(words) = line_box(line).and_then(|bounds| replacements.get(&bounds)) else {
+                continue;
+            };
+            let old = std::mem::take(&mut line.words);
+            // The line keeps the height of the first read, whatever boxes the second read gives its words: the
+            // font size and the heading decision of the line come from that height. ~keep
+            let top = old.iter().map(|word| word.y0).min();
+            let bottom = old.iter().map(|word| word.y1).max();
+            line.words = words
+                .iter()
+                .filter_map(|word| {
+                    let overlap =
+                        |old: &HocrWordInfo| i64::from(old.x1.min(word.bbox[2])) - i64::from(old.x0.max(word.bbox[0]));
+                    let donor = old.iter().max_by_key(|candidate| overlap(candidate))?;
+                    Some(HocrWordInfo {
+                        input_offset: donor.input_offset,
+                        text: word.text.clone(),
+                        x0: word.bbox[0],
+                        y0: top.unwrap_or(word.bbox[1]),
+                        x1: word.bbox[2],
+                        y1: bottom.unwrap_or(word.bbox[3]),
+                        confidence: Some(word.confidence),
+                        font_size: donor.font_size,
+                        text_angle: donor.text_angle,
+                        font_name: donor.font_name.clone(),
+                        is_bold: donor.is_bold,
+                        is_italic: donor.is_italic,
+                    })
+                })
+                .collect();
+        }
+    }
+    if let Some(sink) = line_policy.line_sink.as_mut() {
+        sink.extend(lines.iter().filter_map(line_summary));
     }
 
     let all_words: Vec<&HocrWordInfo> = lines.iter().flat_map(|l| l.words.iter()).collect();

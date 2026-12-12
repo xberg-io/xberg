@@ -1571,6 +1571,7 @@ fn project_final_span(
         rotation_degrees: span.rotation_degrees,
         assigned_role,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     };
     segment.set_ink_x_range(ink);
@@ -3177,6 +3178,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         }
     }

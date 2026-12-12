@@ -24,6 +24,7 @@ fn seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }

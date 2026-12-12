@@ -1522,3 +1522,44 @@ fn a_long_run_is_carried_by_one_row_holding_its_words_out_of_order() {
         "a long line whose words are all whole cell words of one row is table text"
     );
 }
+
+fn merged_scan_page(second_read_counts: bool) -> Vec<SegmentData> {
+    let mut page = Vec::new();
+    for index in 0..30 {
+        page.push(role_seg(
+            &format!("a first read body line {index:02}"),
+            10.0,
+            false,
+            None,
+        ));
+    }
+    for index in 0..3 {
+        page.push(role_seg(&format!("Heading {index}"), 20.0, false, None));
+    }
+    for _ in 0..20 {
+        let mut line = role_seg(&"a long line only the second read holds ".repeat(3), 20.0, false, None);
+        if !second_read_counts {
+            line.heading_text = Some(Box::from(""));
+        }
+        page.push(line);
+    }
+    page
+}
+
+fn heading_levels(page: Vec<SegmentData>) -> Vec<Option<u8>> {
+    let (map, _) = build_heading_map(&[page], &[None], &[0], 3).expect("the heading map builds");
+    map.into_iter().map(|(_, level)| level).collect()
+}
+
+/// The second read of a merged scan page adds body text: its lines add no block to the heading map.
+#[test]
+fn lines_only_the_second_read_holds_leave_the_heading_map_of_the_first_read() {
+    assert!(
+        heading_levels(merged_scan_page(false)).iter().any(Option::is_some),
+        "the heading font keeps its level when the second read's lines are not counted"
+    );
+    assert!(
+        heading_levels(merged_scan_page(true)).iter().all(Option::is_none),
+        "control: counted, the second read's lines make the heading font the body font"
+    );
+}

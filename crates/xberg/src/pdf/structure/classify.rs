@@ -3122,6 +3122,7 @@ mod tests {
                 rotation_degrees: 0.0,
                 assigned_role: None,
                 ocr_heading_spans: None,
+                heading_text: None,
                 ink_extent: None,
             })
             .collect();
@@ -3791,6 +3792,7 @@ mod tests {
                 rotation_degrees: 0.0,
                 assigned_role: None,
                 ocr_heading_spans: None,
+                heading_text: None,
                 ink_extent: None,
             })
             .collect();
@@ -4596,6 +4598,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         }];
         let lines = vec![super::super::types::PdfLine {
@@ -5790,6 +5793,7 @@ mod tests {
                     rotation_degrees: 0.0,
                     assigned_role: None,
                     ocr_heading_spans: None,
+                    heading_text: None,
                     ink_extent: None,
                 }],
                 baseline_y: Some(700.0 - i as f32 * 12.0),

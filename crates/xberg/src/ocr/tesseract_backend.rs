@@ -255,6 +255,12 @@ impl TesseractBackend {
         internal.tessdata_model = config.effective_tessdata_model();
         internal.source_dpi = Self::source_dpi_from_backend_options(config);
         internal.known_full_page_scan = Self::known_full_page_scan_from_backend_options(config);
+        internal.automatic_segmentation_retry = config
+            .backend_options
+            .as_ref()
+            .and_then(|options| options.get(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         if let Some(use_cache) = Self::use_cache_from_backend_options(config) {
             internal.use_cache = use_cache;
         }

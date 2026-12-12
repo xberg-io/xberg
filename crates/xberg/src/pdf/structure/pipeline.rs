@@ -206,11 +206,14 @@ fn build_heading_map(
     // font as "body" and over-promotes every larger run to a heading. ~keep
     for &i in heuristic_pages {
         for seg in &all_page_segments[i] {
-            if seg.text.trim().is_empty() {
+            // A line only the second read of a merged scan page holds adds no block, and a line it
+            // reworded counts the first read's text: the second read adds body text, not font mass. ~keep
+            let counted = seg.heading_text.as_deref().unwrap_or(&seg.text);
+            if seg.text.trim().is_empty() || counted.trim().is_empty() {
                 continue;
             }
             all_blocks.push(TextBlock {
-                text: seg.text.clone(),
+                text: counted.to_owned(),
                 bbox: empty_bbox,
                 font_size: seg.font_size,
             });

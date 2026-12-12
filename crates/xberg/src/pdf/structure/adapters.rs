@@ -1043,6 +1043,11 @@ fn make_ocr_line_paragraphs(
         .map(|(line_index, text)| {
             let mut paragraph =
                 make_ocr_line_paragraph(text, line_index, line_count, block_bbox, font_size, is_bold, is_italic);
+            if let Some(heading_text) = heading_text_of_line(element, line_index, line_count)
+                && let Some(segment) = paragraph.lines.first_mut().and_then(|line| line.segments.first_mut())
+            {
+                segment.heading_text = Some(heading_text);
+            }
             let line_end = offset + text.len();
             for span in &element.ocr_source_spans {
                 if span.destination >= offset && span.destination + span.source.len() <= line_end {
@@ -1055,6 +1060,27 @@ fn make_ocr_line_paragraphs(
             paragraph
         })
         .collect()
+}
+
+/// The text the heading map counts for one line of an element of a merged page, or `None` when the
+/// element counts its own text. An element whose recorded text has another line count than the element
+/// counts its own text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn heading_text_of_line(
+    element: &crate::types::internal::InternalElement,
+    line_index: usize,
+    line_count: usize,
+) -> Option<Box<str>> {
+    let recorded = element
+        .attributes
+        .as_ref()?
+        .get(crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE)?;
+    if recorded.is_empty() {
+        return Some(Box::from(""));
+    }
+    let mut lines = recorded.split('\n');
+    let line = lines.nth(line_index)?;
+    (line_index + 1 + lines.count() == line_count).then(|| Box::from(line))
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -1974,6 +2000,7 @@ fn make_ocr_pdf_line(
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     };
     types::PdfLine {
@@ -2074,6 +2101,60 @@ mod tests {
             "First soft-wrapped body line\ncontinues on the next visual line"
         );
         assert_eq!(paragraphs[0].lines.len(), 2);
+    }
+
+    fn element_recording_heading_text(text: &str, recorded: &str) -> InternalDocument {
+        let mut doc = InternalDocument::new("test");
+        let mut elem = InternalElement::text(
+            ElementKind::OcrText {
+                level: OcrElementLevel::Block,
+            },
+            text,
+            0,
+        );
+        elem.bbox = Some(BoundingBox {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 200.0,
+            y1: 50.0,
+        });
+        elem.attributes.get_or_insert_with(Default::default).insert(
+            crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+            recorded.to_owned(),
+        );
+        doc.push_element(elem);
+        doc
+    }
+
+    fn counted_texts(doc: &InternalDocument) -> Vec<Option<String>> {
+        let paragraphs = ocr_doc_to_paragraphs(doc, 1000, OcrFontSizeScale::uniform(1.0));
+        let pages = [paragraphs];
+        segments_from_ocr_pages(&pages)
+            .remove(0)
+            .into_iter()
+            .map(|segment| segment.heading_text.map(String::from))
+            .collect()
+    }
+
+    #[test]
+    fn an_element_records_the_text_the_heading_map_counts_for_each_of_its_lines() {
+        let doc = element_recording_heading_text("alpha bravo charlie\ndelta echo", "alpha bravo\ndelta");
+        assert_eq!(
+            counted_texts(&doc),
+            [Some("alpha bravo".to_owned()), Some("delta".to_owned())]
+        );
+    }
+
+    #[test]
+    fn an_element_recording_no_text_counts_nothing_for_every_line() {
+        let doc = element_recording_heading_text("alpha bravo\ndelta echo", "");
+        assert_eq!(counted_texts(&doc), [Some(String::new()), Some(String::new())]);
+    }
+
+    #[test]
+    fn an_element_recording_another_line_count_counts_its_own_text() {
+        let doc = element_recording_heading_text("alpha bravo\ndelta echo", "alpha");
+        assert_eq!(counted_texts(&doc), [None, None]);
     }
 
     fn sparse_line_document(lines: &[(&str, f64, f64)]) -> InternalDocument {
