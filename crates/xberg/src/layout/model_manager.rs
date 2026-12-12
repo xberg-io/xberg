@@ -43,6 +43,8 @@ fn publish_lock(path: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Drop locks nobody holds or waits on (strong count 1) so the map does not grow per path.
+    locks.retain(|_, lock| Arc::strong_count(lock) > 1);
     Arc::clone(locks.entry(path.to_path_buf()).or_default())
 }
 

@@ -886,7 +886,7 @@ mod tests {
                         if cancel {
                             token.cancel();
                         } else {
-                            token.set_deadline(std::time::Instant::now());
+                            token.set_deadline(web_time::Instant::now());
                         }
                     }
                     Some("1,2".to_owned())

@@ -461,7 +461,8 @@ pub struct WarmOptions {
 
 /// Resolve the Hugging Face cache label shown in the warm summary: `Some` only when at
 /// least one requested model source actually reads the HF cache (paddle-ocr always does;
-/// embeddings/ner-onnx depend on what was requested).
+/// embeddings/ner-onnx depend on what was requested). `--tessdata-only` skips every other
+/// family, so it never reads the HF cache.
 #[cfg(any(
     feature = "embeddings",
     feature = "ner-onnx",
@@ -471,12 +472,25 @@ pub struct WarmOptions {
 ))]
 fn resolve_hf_cache_label(
     hf_cache_dir: &Option<PathBuf>,
-    #[cfg_attr(not(any(feature = "embeddings", feature = "ner-onnx")), allow(unused_variables))] options: &WarmOptions,
+    #[cfg_attr(
+        not(any(
+            feature = "embeddings",
+            feature = "ner-onnx",
+            feature = "ocr",
+            feature = "paddle-ocr"
+        )),
+        allow(unused_variables)
+    )]
+    options: &WarmOptions,
 ) -> Option<String> {
+    #[cfg(any(feature = "ocr", feature = "paddle-ocr"))]
+    if options.tessdata_only {
+        return None;
+    }
     let uses_hf_cache = {
         #[cfg(feature = "paddle-ocr")]
         {
-            !options.tessdata_only
+            true
         }
         #[cfg(not(feature = "paddle-ocr"))]
         {
@@ -812,6 +826,15 @@ fn warm_ner_models(
 ))]
 fn warm_model_families(
     options: &WarmOptions,
+    #[cfg_attr(
+        not(any(
+            feature = "ocr",
+            feature = "paddle-ocr",
+            feature = "formula-recognition",
+            feature = "layout-detection"
+        )),
+        allow(unused_variables)
+    )]
     cache_base: &Path,
     #[cfg(any(
         feature = "embeddings",
@@ -1073,10 +1096,6 @@ mod tessdata_warm_tests {
             cfg!(feature = "paddle-ocr")
         );
         assert!(tessdata_requested(&WarmOptions {
-            tessdata_only: true,
-            ..Default::default()
-        }));
-        assert!(tessdata_requested(&WarmOptions {
             tessdata_languages: vec!["eng".to_string()],
             ..Default::default()
         }));
@@ -1084,5 +1103,83 @@ mod tessdata_warm_tests {
             tessdata_models: vec![xberg::TessdataModel::Best],
             ..Default::default()
         }));
+    }
+    /// Only a build without `paddle-ocr` leaves this term as the sole reason tessdata is requested.
+    #[test]
+    fn tessdata_only_alone_requests_tessdata() {
+        assert!(tessdata_requested(&WarmOptions {
+            tessdata_only: true,
+            ..Default::default()
+        }));
+    }
+
+    /// Every model flag a build knows, set at once, to show `--tessdata-only` outranks all of them.
+    fn options_selecting_every_family(tessdata_only: bool) -> WarmOptions {
+        #[allow(unused_mut)]
+        let mut options = WarmOptions {
+            tessdata_only,
+            tessdata_models: vec![xberg::TessdataModel::Fast],
+            tessdata_languages: vec!["eng".to_string()],
+            ..Default::default()
+        };
+        #[cfg(feature = "embeddings")]
+        {
+            options.embedding_model = Some("balanced".to_string());
+        }
+        #[cfg(feature = "layout-detection")]
+        {
+            options.all_table_models = true;
+        }
+        #[cfg(feature = "tree-sitter")]
+        {
+            options.all_grammars = true;
+        }
+        #[cfg(feature = "ner-onnx")]
+        {
+            options.ner = true;
+        }
+        options
+    }
+
+    #[cfg(any(
+        feature = "embeddings",
+        feature = "ner-onnx",
+        feature = "paddle-ocr",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    ))]
+    #[test]
+    fn tessdata_only_never_labels_a_hugging_face_cache() {
+        let hf_cache = Some(PathBuf::from("/hf"));
+        assert_eq!(
+            resolve_hf_cache_label(&hf_cache, &options_selecting_every_family(true)),
+            None
+        );
+        assert_eq!(
+            resolve_hf_cache_label(&hf_cache, &options_selecting_every_family(false)),
+            Some("/hf".to_string())
+        );
+    }
+
+    #[test]
+    fn tessdata_only_warm_fetches_no_other_model_family() {
+        let cache = tempfile::tempdir().unwrap();
+        let tessdata = cache.path().join("tessdata").join("fast");
+        std::fs::create_dir_all(&tessdata).unwrap();
+        std::fs::write(tessdata.join("eng.traineddata"), b"cached").unwrap();
+
+        warm_command(
+            Some(cache.path().to_path_buf()),
+            WireFormat::Json,
+            options_selecting_every_family(true),
+        )
+        .expect("a tessdata-only warm of a cached language must succeed without touching other families");
+
+        let mut top_level: Vec<String> = std::fs::read_dir(cache.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        top_level.sort();
+        assert_eq!(top_level, ["tessdata"]);
     }
 }
