@@ -8,6 +8,7 @@
 pub mod graphics_state;
 pub mod operators;
 pub mod parser;
+mod skip;
 
 pub use graphics_state::{GraphicsState, GraphicsStateStack, Matrix};
 pub use operators::{Operator, TextElement};
