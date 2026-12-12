@@ -284,7 +284,7 @@ pub(crate) async fn ask_vlm_many(
     concurrency: usize,
 ) -> Vec<(crate::Result<String>, u64)> {
     let total = requests.len();
-    let batch_started = std::time::Instant::now();
+    let batch_started = web_time::Instant::now();
     let mut results: Vec<Option<(crate::Result<String>, u64)>> = (0..total).map(|_| None).collect();
     let mut pending = requests.enumerate();
     let mut spawned = std::collections::HashMap::new();
@@ -302,7 +302,7 @@ pub(crate) async fn ask_vlm_many(
             let origin = (request.page, request.region);
             let llm_config = llm_config.clone();
             let task = set.spawn(async move {
-                let started = std::time::Instant::now();
+                let started = web_time::Instant::now();
                 let answer = ask_vlm_one(&request, &llm_config).await;
                 (index, answer, started.elapsed().as_millis() as u64)
             });

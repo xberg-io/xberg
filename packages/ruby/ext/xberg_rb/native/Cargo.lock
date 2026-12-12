@@ -9091,6 +9091,7 @@ dependencies = [
  "utoipa",
  "uuid",
  "v_htmlescape",
+ "web-time",
  "whatlang",
  "windows-sys 0.101.0",
  "xberg-candle-ocr",
