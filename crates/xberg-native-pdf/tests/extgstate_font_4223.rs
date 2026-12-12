@@ -4,8 +4,8 @@
 mod common;
 
 use common::build_pdf_from_objects;
-use xberg_native_pdf::rendering::{render_page, RenderOptions};
 use xberg_native_pdf::PdfDocument;
+use xberg_native_pdf::rendering::{RenderOptions, render_page};
 
 /// The shown string; the font's `/Differences` read it as `TEXT_DECODED`, which a page in the
 /// fallback font does not.

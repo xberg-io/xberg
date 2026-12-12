@@ -1,7 +1,7 @@
-use super::region_snapshot::{mask_coverage_bounds, PixelRect, RgbaSnapshot};
-use super::{is_paint_operator, PageRenderer};
-use crate::content::operators::Operator;
+use super::region_snapshot::{PixelRect, RgbaSnapshot, mask_coverage_bounds};
+use super::{PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
+use crate::content::operators::Operator;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
@@ -931,7 +931,7 @@ impl PageRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rendering::{sidecar::CmykSidecar, RenderOptions};
+    use crate::rendering::{RenderOptions, sidecar::CmykSidecar};
 
     #[test]
     fn a_font_that_does_not_load_classifies_nothing() {

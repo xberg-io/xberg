@@ -13,7 +13,11 @@ impl<'doc> TextExtractor<'doc> {
     /// when it has a `/Font`, so a page of thousands of states copies none of them.
     fn ext_g_state_font(&self, dict_name: &str) -> Option<crate::rendering::ext_gstate::ExtGStateFont> {
         let doc = self.document?;
-        let shared = |object: &Object| object.as_reference().and_then(|reference| doc.load_object_shared(reference).ok());
+        let shared = |object: &Object| {
+            object
+                .as_reference()
+                .and_then(|reference| doc.load_object_shared(reference).ok())
+        };
         let resources = self.resources.as_deref()?;
         let loaded_resources = shared(resources);
         let resources = loaded_resources.as_deref().unwrap_or(resources);
@@ -30,7 +34,9 @@ impl<'doc> TextExtractor<'doc> {
         if !has_font {
             return None;
         }
-        crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc).ok()?.font
+        crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
+            .ok()?
+            .font
     }
 
     /// Execute a single operator.
