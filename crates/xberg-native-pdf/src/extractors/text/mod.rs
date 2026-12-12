@@ -2064,9 +2064,9 @@ impl TjBuffer {
         let unmapped_type3 = cached_font.as_ref().is_some_and(|font| {
             font.subtype == "Type3" && provenance_cache.resolve(font) == crate::fonts::MappingProvenance::Fallback
         });
+        let (user_h_scale, size_scale) = Matrix::text_scales(&state.text_matrix, &state.ctm);
+        let effective_font_size = state.font_size * size_scale;
         let combined = state.ctm.multiply(&state.text_matrix);
-        let effective_font_size = state.font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
-        let user_h_scale = (combined.a * combined.a + combined.c * combined.c).sqrt();
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,
@@ -2713,6 +2713,10 @@ pub struct TextExtractor<'doc> {
     /// Page index and media-box area of the last page a Form XObject `Do` asked about. The page
     /// lookup behind it copies the page dictionary, and a page paints many forms. ~keep
     page_area: Option<(usize, Option<f32>)>,
+    /// The `(left, right, bottom, top)` a span must overlap to be on the page being read, as
+    /// `PdfDocument::offpage_span_bounds` gives it; `None` keeps every span. The fold of a turned
+    /// run reads it to judge each piece before the pieces join. ~keep
+    offpage_bounds: Option<(f32, f32, f32, f32)>,
 }
 
 /// Tracing target for every event raised under `extractors::text`, pinned to the
@@ -2910,4 +2914,5 @@ pub use ordering_snap::script_stacks;
 pub(crate) use ordering_snap::{OrderingSpan, ordering_script_bases};
 pub use script_stack::{MAX_STACK_MEMBERS, StackSpan, script_stack, stack_parents, stack_reading_order};
 mod tj_arrays;
+mod turned_runs;
 mod xobjects;

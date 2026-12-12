@@ -1030,7 +1030,15 @@ fn append_span_separator(
         } else {
             span_start - previous_end
         };
-        append_visual_word_gap(text, visual_gap, span.font_size);
+        // Two turned spans whose extents overlap past the kerning limit do not continue each other, in
+        // either order: a script drawn beside a run (an exponent, an index) is its own word.
+        let starts_inside =
+            !is_unrotated(span) && is_ltr_pair(previous, span) && visual_gap < -span.font_size * VISUAL_WORD_GAP_RATIO;
+        if starts_inside {
+            text.push(' ');
+        } else {
+            append_visual_word_gap(text, visual_gap, span.font_size);
+        }
     } else if baseline_gap > paragraph_gap_threshold {
         text.push_str("\n\n");
     } else {
@@ -1038,8 +1046,12 @@ fn append_span_separator(
     }
 }
 
+/// A gap wider than this share of the font size separates two words; a start inside the span before it by more than
+/// this share is a new word too, when the pair is turned.
+const VISUAL_WORD_GAP_RATIO: f32 = 0.15;
+
 fn append_visual_word_gap(text: &mut String, gap: f32, font_size: f32) {
-    if gap > font_size * 0.15 {
+    if gap > font_size * VISUAL_WORD_GAP_RATIO {
         text.push(' ');
     }
 }
@@ -3705,27 +3717,6 @@ pub(crate) fn baseline_is_inside_page_margins(
     baseline_y >= bottom_cutoff && baseline_y <= top_cutoff
 }
 
-/// `(low, high)` of a span's extent along **page** y, honouring its rotation.
-///
-/// A span's `bbox.width`/`bbox.height` are flattened onto the run's own axis
-/// (see `span_geometry`), so for a rotated run the page-y extent is driven by
-/// the advance (`width`), not the font height: a 90-degree run advances along
-/// page-y. The `span_geometry` helpers work in the span's *upright* frame,
-/// where the cross axis maps to page-x for such a run, so they are the wrong
-/// tool for a page-space margin test. ~keep
-fn span_page_y_extent(span: &xberg_native_pdf::layout::TextSpan) -> (f32, f32) {
-    let (sin, cos) = span.rotation_degrees.to_radians().sin_cos();
-    let origin = span.bbox.y;
-    let advance = span.bbox.width * sin;
-    let cross = span.bbox.height * cos;
-    let corners = [origin, origin + advance, origin + cross, origin + advance + cross];
-    corners
-        .iter()
-        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), corner| {
-            (low.min(*corner), high.max(*corner))
-        })
-}
-
 /// Whether a span escapes the header/footer furniture bands.
 ///
 /// Unrotated spans keep the original single-baseline test byte-for-byte: their
@@ -3744,7 +3735,7 @@ fn span_is_inside_page_margins(
     if is_unrotated(span) {
         return baseline_is_inside_page_margins(span.bbox.y, page_bottom, page_top, margins);
     }
-    let (low, high) = span_page_y_extent(span);
+    let (low, high) = span.page_y_extent();
     baseline_is_inside_page_margins((low + high) / 2.0, page_bottom, page_top, margins)
 }
 
@@ -3932,6 +3923,10 @@ mod margin_notes;
 #[cfg(test)]
 #[path = "text/span_carrier_tests.rs"]
 mod span_carrier_tests;
+
+#[cfg(test)]
+#[path = "text/script_break_tests.rs"]
+mod script_break_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]

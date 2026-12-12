@@ -990,5 +990,7 @@ impl TextLine {
     }
 }
 
+mod page_test;
+
 #[cfg(test)]
 mod tests;
