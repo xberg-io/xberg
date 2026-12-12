@@ -80,7 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **docker:** The full Docker images include the Fraktur model (`deu_latf`, also reached as `frk`) (#3723).
 - **docker:** `Dockerfile.full` sets `MALLOC_ARENA_MAX=2`, bounding glibc's per-core allocator arenas so resident memory of a long-running `serve` container stops ratcheting up to its peak concurrent load (#3870).
+- **docker:** The glibc Docker images use jemalloc with background purging instead of `MALLOC_ARENA_MAX=2`, which cost 2-3x throughput under concurrent requests; clear `LD_PRELOAD` to return to glibc malloc (#3870).
 - **concurrency:** `XBERG_WORKER_PROCESSES=N` divides the automatic thread budget (the cgroup quota or default cap, not an explicit `max_threads`) by `N`, rounded down to at least one, so `N` sibling worker processes in one container no longer run about `N` times the CPU quota in Rayon, Tokio and ONNX Runtime threads. Unset, `0` or non-numeric leaves the budget unchanged (#3850).
 - **chart:** `podSecurityContext.fsGroupChangePolicy` defaults to `OnRootMismatch`, so a pod restart no longer recursively re-chowns the cache volume. The recursive `g+rw` change made the saved ONNX graph cache be refused and rebuilt on every restart after the first (#3845).
 - **pdf:** `layout.vlm_regions` sends native-page table regions to `ocr.vlm_config` with PaddleOCR-VL's `Table Recognition:` task prompt (`table_prompt`) at temperature 0 (and, with `figures: true`, picture regions with xberg's figure prompt), whatever `ocr.vlm_fallback` says and in place of its region selection. On either route, a table region's OTSL answer is written as a Markdown table and a table answer cut off at `max_tokens` is refused. These are primary reads, so they take no `vlm_escalation_max_pages` slot.
@@ -109,11 +111,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **csv:** CSV and TSV parsing keeps every cell in one flat text buffer with offsets and builds the `Table.cells` strings once at the end, so a 50 MB table takes about half the allocations and 2.8 times less time to extract; content, tables and metadata are unchanged (#3869).
 - **native-pdf:** span de-duplication compares against the last kept span's text instead of copying it for every kept span; spans are unchanged. (#3893)
 - **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
+- **ocr:** assembling the OCR document structure reads the pages by reference instead of copying every page's paragraphs for the prose-retention check and the layout-ordered assembly; results are unchanged. (#3893)
 - **html:** the HTML extractor no longer decodes inline images in its structure pass, which discarded them (the dedicated image pass supplies them when the config asks), and borrows a UTF-8 page instead of copying it. Output is unchanged (#3861).
 - **html:** the HTML extractor takes its inline images, SVG included, from the structure pass instead of parsing the page a second time for them, and no longer copies the converted text to pre-render it. Output is unchanged (#3861).
-- **pdf:** a page whose paints share one soft mask renders the mask form once and reuses its mask plane, instead of re-rendering the form into a full-page pixmap after every paint. Output pixels are unchanged.
+- **pdf:** the renderer keeps the mask plane of the last soft mask it applied on a page and reuses it for the next paint under the same mask, instead of re-rendering the mask form after every paint. It applies only to a mask form with its own `/Resources`, only outside knockout groups, and holds one mask at a time, so a page that alternates between two masks redraws at each change. The plane counts toward the page working-memory limit and is not kept when it would pass it. A mask drawn at a different form nesting depth is not reused, so output pixels are unchanged. (#4146, #4147)
 - **runtime:** the shared runtime and the `serve` and `mcp` runtimes cap the Tokio blocking pool at eight threads per unit of the thread budget (`max_threads`, cgroup quota or default cap), within 64 to 512, instead of Tokio's 512; surplus blocking tasks queue rather than spawn threads. The `Dockerfile.full` allocator stays on `MALLOC_ARENA_MAX=2` (#3870).
 - **engine:** the per-item and http(s) URL groups of a mixed batch draw from one concurrency budget, so a batch no longer runs a URL conversion on top of a full set of per-item workers (#3831).
 - **csv,sqlite:** a CSV or SQLite file read from a path is read and parsed inside one blocking task, mapped rather than copied for the hop, and SQLite deserializes straight from the mapped file instead of through an extra owned copy of the database; output is unchanged. SQLite in-memory input now runs on the shared blocking helper (#3869).
@@ -122,6 +126,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **odt,odp,doc,ppt:** an ODP or DOC file read from a path is read and parsed inside one blocking task, and a PPT file is opened inside its blocking task, so a mapped file is no longer copied to the heap before the hop. ODT and ODP open their ZIP archive over the input slice instead of a copy of it. Output is unchanged (#3816).
 - **wordperfect,transcription:** a WordPerfect or audio file read from a path is opened inside the blocking task and decoded from the mapped file instead of being copied to the heap first; byte input still copies and output is unchanged (#4171).
 - **odt:** the list-style merge and the header/footer pass share one read and parse of `styles.xml` instead of each reading it; output and warnings are unchanged (#4166).
+- **Breaking (odt,odp):** ODT and ODP return embedded image bytes only when image data is requested (`images.extract_images`, embedded-image OCR, captioning or QR codes), as the other formats do. Images stay listed with the same count, format and descriptions but with empty `data`, and Markdown image links name the package path (`Pictures/<file>`). (#3890)
 - **pages:** building pages from elements clones a table only when a page references it, instead of every table of the document; output is unchanged. The spreadsheet and page table copies that remain need a shared table type in the public result and are tracked in (#3868).
 - **html,rtf,epub,odt,hwp,markdown,email,pst:** extraction of in-memory input of 64 KiB or more parses on the blocking pool instead of an async worker, as path input already did; smaller input, foreign runtimes and wasm32 parse inline, and output is unchanged. Image decoding and DPI normalisation stay inline (#3862).
 - **json:** JSON, JSONL, YAML and TOML extraction moves the flattened fields, parser metadata and the GeoJSON summary into `metadata.additional` instead of copying them; output is unchanged (#3866).
@@ -191,6 +196,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **pdf:** the native PDF engine reads a ToUnicode range-mapped character, the byte-to-character table and the rasterizer's per-glyph character without allocating a `String` for each; decoded text is unchanged (#3888).
 - **pdf:** the native PDF engine decodes each glyph of a simple font into an inline buffer instead of an owned `String`, and takes `Tf` font names and `BDC` operands out of the parsed operand list or borrows an inline marked-content dictionary instead of cloning them; extracted text and spans are unchanged (#3888).
 - **bindings:** alef is bumped to 0.135.16 and the bindings are regenerated. The Java binding now declares the `Option<Vec<u8>>` accessors `xberg_email_attachment_data` and `xberg_extract_input_bytes` with their `out_len` parameter, matching the C header (alef#1090).
+- **Breaking (Rust):** `PdfError` no longer converts from lopdf 0.45 errors (`From<lopdf::Error>` of that release); the conversion from the lopdf version xberg depends on remains. The `lopdf` 0.45 dependency is dropped from the lock. (#3873)
+- **deps:** `deny.toml` sets `multiple-versions = "deny"` with a reasoned skip list of the duplicate crate versions that ship today, so a new duplicate fails the license/bans gate (`mise run rust:check:licenses`) instead of arriving unnoticed. (#3873)
 
 ### Fixed
 
