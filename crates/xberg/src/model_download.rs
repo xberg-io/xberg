@@ -219,6 +219,9 @@ pub(crate) fn download_lock(key: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A lock nobody holds or waits on has a strong count of 1: drop it so the map does not grow
+    // with every distinct model file a caller names.
+    map.retain(|_, lock| Arc::strong_count(lock) > 1);
     Arc::clone(map.entry(key.to_string()).or_default())
 }
 
@@ -2683,6 +2686,19 @@ mod tests {
 
         assert!(std::sync::Arc::ptr_eq(&a1, &a2), "same key must share one lock");
         assert!(!std::sync::Arc::ptr_eq(&a1, &b), "distinct keys must not share a lock");
+    }
+
+    #[test]
+    fn download_lock_forgets_a_key_nobody_holds() {
+        let idle = std::sync::Arc::downgrade(&download_lock("xberg-io/idle-model/model.onnx"));
+        let held = download_lock("xberg-io/held-model/model.onnx");
+        let _other = download_lock("xberg-io/other-model/model.onnx");
+
+        assert!(idle.upgrade().is_none(), "an idle lock stayed in the map");
+        assert!(
+            std::sync::Arc::ptr_eq(&held, &download_lock("xberg-io/held-model/model.onnx")),
+            "a held lock must survive the prune"
+        );
     }
 
     #[test]

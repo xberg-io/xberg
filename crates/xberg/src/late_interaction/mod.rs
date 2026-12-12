@@ -28,7 +28,7 @@ use std::sync::Arc;
 use engine::LateInteractionEngine;
 
 #[cfg(feature = "late-interaction")]
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 /// Default ONNX file for a `Custom` ColBERT repo when none is specified.
 #[cfg(feature = "late-interaction")]
@@ -330,7 +330,7 @@ impl LateInteractionEngineCacheKey {
 
 #[cfg(feature = "late-interaction")]
 static ENGINE_CACHE: LazyLock<EngineCache<LateInteractionEngineCacheKey, LateInteractionEngine>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Bounds concurrent blocking inference tasks spawned by [`embed_multi_vector_async`].
 #[cfg(all(feature = "late-interaction", feature = "tokio-runtime"))]
@@ -494,11 +494,16 @@ pub fn clear_engine_cache() -> usize {
 /// Bound the number of late-interaction engines kept resident, or lift the bound with `None`.
 ///
 /// When a new engine would exceed the bound, the least recently used one is
-/// dropped first. Lowering the bound drops engines at once. The default is no bound.
+/// dropped first. Lowering the bound drops engines at once. The default is 2 engines.
 #[cfg(feature = "late-interaction")]
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
     ENGINE_CACHE.set_limit(max_resident);
+}
+
+#[cfg(all(test, feature = "late-interaction"))]
+pub(crate) fn resident_limit() -> NonZeroUsize {
+    ENGINE_CACHE.limit()
 }
 
 #[cfg(feature = "late-interaction")]

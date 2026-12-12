@@ -113,6 +113,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **engine-cache:** every in-memory model engine cache (dense, static, sparse and late-interaction embeddings, rerankers, tokenizers, GLiNER and Candle NER, Whisper, Candle OCR) now keeps at most 2 engines and drops the least recently used one, instead of growing with every distinct model, path or revision a request names. This is a behaviour change: a process that alternates between more than 2 models per cache reloads them; raise the bound with the new `xberg::set_engine_cache_limits(Some(n))`, or lift it with `None`. The per-family `set_engine_cache_limit` setters stay. A caller still holding an evicted engine keeps using it. The per-file download and publish lock maps also drop locks nobody holds. (#3856)
 - **csv:** CSV and TSV parsing keeps every cell in one flat text buffer with offsets and builds the `Table.cells` strings once at the end, so a 50 MB table takes about half the allocations and 2.8 times less time to extract; content, tables and metadata are unchanged (#3869).
 - **native-pdf:** span de-duplication compares against the last kept span's text instead of copying it for every kept span; spans are unchanged. (#3893)
 - **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
