@@ -179,7 +179,8 @@
 /// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 76;
+/// Invalidate cached PDFs whose two shows in a standard-14 font that overlap by a hair were split into two words (#3990). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 77;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -388,6 +389,7 @@ mod tests {
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
+        (77, "0f662dab82a4811c08833ad94fd38e3aa597bc0d8cc27a91d17b9f3d7a19a9f4"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
