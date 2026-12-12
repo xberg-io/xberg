@@ -1488,6 +1488,25 @@ fn is_implicit_whole_image_psm(
         && effective.tesseract_config.as_ref().and_then(|c| c.psm) == Some(WHOLE_IMAGE_TESSERACT_PSM)
 }
 
+/// Re-read `primary`, a read of `image_bytes` with `effective`, as a single column when it is an
+/// implicit sparse read that cut its text lines apart (see `image_split_line_retry`).
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
+pub(crate) async fn retry_split_sparse_lines(
+    backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
+    image_bytes: std::sync::Arc<Vec<u8>>,
+    (original, effective): (&crate::core::config::OcrConfig, &crate::core::config::OcrConfig),
+    cancel_token: Option<&crate::cancellation::CancellationToken>,
+    primary: crate::types::ExtractedDocument,
+) -> crate::Result<crate::types::ExtractedDocument> {
+    if !is_implicit_whole_image_psm(original, effective) {
+        return Ok(primary);
+    }
+    image_split_line_retry::retry(backend, image_bytes, effective, cancel_token, primary).await
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 fn tesseract_table_page_text(
     raw: &str,
@@ -2866,12 +2885,14 @@ async fn process_whole_image_ocr(
 
     let standard_retry = allow_standard_retry && !rtl_retry && should_retry_sparse_image_ocr(original_config, &primary);
     if !rtl_retry && !standard_retry {
-        let primary = if is_implicit_whole_image_psm(original_config, effective_config.as_ref()) {
-            image_split_line_retry::retry(backend, image_bytes, effective_config.as_ref(), cancel_token, primary)
-                .await?
-        } else {
-            primary
-        };
+        let primary = retry_split_sparse_lines(
+            backend,
+            image_bytes,
+            (original_config, effective_config.as_ref()),
+            cancel_token,
+            primary,
+        )
+        .await?;
         return Ok(apply_rtl_capture_public_policy(original_config, primary));
     }
     if cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled) {

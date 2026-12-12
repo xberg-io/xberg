@@ -189,12 +189,23 @@ fn confident(confidences: &[f64]) -> usize {
         .count()
 }
 
+/// Whether both reads turned the image the same way before reading it. A read that detects the
+/// orientation itself (`auto_rotate`) does so again for the single-column read, and its boxes are
+/// only interchangeable with the sparse read's in the same frame.
+fn same_orientation(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+    use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+    [OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY]
+        .iter()
+        .all(|key| primary.metadata.additional.get(*key) == candidate.metadata.additional.get(*key))
+}
+
 /// A single-column read is kept only when it reads about the same words, at least as confidently.
 fn improves(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
     let before = usable_word_confidences(primary);
     let after = usable_word_confidences(candidate);
     let (kept, read) = (confident(&after), confident(&before));
-    read > 0
+    same_orientation(primary, candidate)
+        && read > 0
         && kept * 100 >= read * MIN_RETAINED_WORDS_PERCENT
         && kept * 100 <= read * MAX_RETAINED_WORDS_PERCENT
         && has_robust_word_confidence_distribution(candidate)
@@ -440,6 +451,28 @@ mod tests {
         assert!(!improves(
             &primary,
             &whole(&["one two three four five six seven eight nine ten"], 0.20)
+        ));
+    }
+
+    #[test]
+    fn a_single_column_read_turned_another_way_is_not_kept() {
+        use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
+        let turned = |degrees: i64, confidence: f64| {
+            let mut read = whole(&["one two three four five six seven eight nine ten"], confidence);
+            read.metadata
+                .additional
+                .insert(OCR_AUTO_ROTATED_METADATA_KEY.into(), true.into());
+            read.metadata
+                .additional
+                .insert(OCR_ORIENTATION_DEGREES_METADATA_KEY.into(), degrees.into());
+            read
+        };
+
+        assert!(improves(&turned(180, 0.85), &turned(180, 0.93)));
+        assert!(!improves(&turned(180, 0.85), &turned(90, 0.93)));
+        assert!(!improves(
+            &turned(180, 0.85),
+            &whole(&["one two three four five six seven eight nine ten"], 0.93)
         ));
     }
 
