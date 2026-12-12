@@ -284,7 +284,8 @@ async fn benchmark_split_fixture(fixture: &SplitFixture) -> Result<Option<SplitD
     }
 
     let gt_starts: BTreeSet<u32> = fixture.boundaries.iter().map(|b| b.start_page).collect();
-    let boundaries = boundaries_from_extraction_result(&doc, &MultidocThresholds::default());
+    let boundaries = boundaries_from_extraction_result(&doc, &MultidocThresholds::default())
+        .map_err(|e| Error::Benchmark(format!("boundary detection failed for {}: {e}", fixture.name)))?;
     let predicted = segment_starts(&boundaries, total_pages);
     let (precision, recall, f1) = boundary_prf1(&predicted, &gt_starts);
 
@@ -388,7 +389,8 @@ pub async fn run_threshold_sweep(config: &SplitBenchmarkConfig) -> Result<Vec<Sw
             };
             let mut f1_sum = 0.0;
             for (doc, total_pages, gt_starts) in &parsed {
-                let boundaries = boundaries_from_extraction_result(doc, &thresholds);
+                let boundaries = boundaries_from_extraction_result(doc, &thresholds)
+                    .map_err(|e| Error::Benchmark(format!("boundary detection failed: {e}")))?;
                 let predicted = segment_starts(&boundaries, *total_pages);
                 let (_, _, f1) = boundary_prf1(&predicted, gt_starts);
                 f1_sum += f1;

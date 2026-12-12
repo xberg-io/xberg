@@ -1,9 +1,10 @@
+use super::region_snapshot::{PixelRect, RgbaSnapshot, mask_coverage_bounds};
 use super::{PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
-use crate::object::Object;
+use crate::object::{Object, ObjectRef};
 use std::collections::{HashMap, HashSet};
 use tiny_skia::{PathBuilder, Pixmap, Transform};
 
@@ -133,19 +134,17 @@ impl PatternShape {
 }
 
 pub(super) struct KnockoutBackdrop {
-    rgba: Vec<u8>,
+    rgba: RgbaSnapshot,
     cmyk: Option<Vec<u8>>,
     spots: Option<Vec<u8>>,
 }
 
 impl KnockoutBackdrop {
-    pub(super) fn capture(renderer: &PageRenderer, pixmap: &Pixmap) -> Self {
-        #[cfg(test)]
-        renderer
-            .rgba_snapshot_bytes
-            .fetch_add(pixmap.data().len(), std::sync::atomic::Ordering::Relaxed);
+    /// Holds the pixels inside `bounds`, which must contain every pixel the group's paints can
+    /// reach; `None` holds none, for a group whose clip admits no pixel.
+    pub(super) fn capture(renderer: &PageRenderer, pixmap: &Pixmap, bounds: Option<PixelRect>) -> Self {
         Self {
-            rgba: pixmap.data().to_vec(),
+            rgba: renderer.group_snapshot(pixmap, bounds),
             cmyk: renderer.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec()),
             spots: renderer
                 .cmyk_sidecar
@@ -155,7 +154,7 @@ impl KnockoutBackdrop {
     }
 
     pub(super) fn restore(&self, renderer: &mut PageRenderer, pixmap: &mut Pixmap) {
-        pixmap.data_mut().copy_from_slice(&self.rgba);
+        self.rgba.restore(pixmap);
         if let Some(sidecar) = renderer.cmyk_sidecar.as_mut() {
             if let Some(cmyk) = &self.cmyk {
                 sidecar.restore_cmyk(cmyk);
@@ -167,7 +166,18 @@ impl KnockoutBackdrop {
     }
 
     fn merge(&mut self, renderer: &PageRenderer, scratch: &Pixmap, backdrop: &Self, shape: &KnockoutShape) {
-        merge_lanes(&mut self.rgba, scratch.data(), &backdrop.rgba, &shape.coverage, true);
+        // Outside the held rectangle no paint reached: scratch, accumulator and backdrop agree
+        // there, so the merge would leave those pixels as they are.
+        for ((first, accumulator), (_, initial)) in self.rgba.rows_mut().zip(backdrop.rgba.rows()) {
+            let pixels = accumulator.len() / 4;
+            merge_lanes(
+                accumulator,
+                &scratch.data()[first * 4..(first + pixels) * 4],
+                initial,
+                &shape.coverage[first..first + pixels],
+                true,
+            );
+        }
         if let Some(sidecar) = &renderer.cmyk_sidecar {
             if let (Some(accumulator), Some(initial)) = (&mut self.cmyk, &backdrop.cmyk) {
                 merge_lanes(accumulator, sidecar.cmyk(), initial, &shape.coverage, true);
@@ -210,10 +220,16 @@ pub(super) struct KnockoutGroup {
 }
 
 impl KnockoutGroup {
-    fn new(renderer: &PageRenderer, pixmap: &Pixmap) -> Self {
+    /// `clip` is the clip the group's operators start from; every paint in the group is confined
+    /// to it, so the backdrops hold only the pixels it covers.
+    fn new(renderer: &PageRenderer, pixmap: &Pixmap, clip: Option<&tiny_skia::Mask>) -> Self {
+        let full = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
+        let bounds = clip
+            .filter(|clip| (clip.width(), clip.height()) == (pixmap.width(), pixmap.height()))
+            .map_or(Some(full), mask_coverage_bounds);
         Self {
-            backdrop: KnockoutBackdrop::capture(renderer, pixmap),
-            accumulator: KnockoutBackdrop::capture(renderer, pixmap),
+            backdrop: KnockoutBackdrop::capture(renderer, pixmap, bounds),
+            accumulator: KnockoutBackdrop::capture(renderer, pixmap, bounds),
             shape: KnockoutShape::new(pixmap.width(), pixmap.height()),
             pending_paint: false,
         }
@@ -314,6 +330,177 @@ fn font_is_not_type3(doc: &PdfDocument, resources: &Object, font: &str) -> bool 
                 .map(|font| font.get("Subtype").and_then(Object::as_name) != Some("Type3"))
         })
         .unwrap_or(false)
+}
+
+/// Form nesting past which a knockout group is taken to show Type 3 text.
+const TYPE3_SCAN_DEPTH: u32 = 16;
+/// Forms a single scan may decode before it gives up and takes the group to show Type 3 text.
+const TYPE3_SCAN_FORM_BUDGET: usize = 256;
+
+/// The font in force at a point of a stream: its resource name, which a child form resolves through
+/// its own `/Resources` when it defines that name, and whether the font the name resolved to is Type 3.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct FontInForce {
+    name: Option<String>,
+    type3: bool,
+}
+
+/// Whether `resources` has a `/Font` entry called `font`.
+fn font_is_defined(doc: &PdfDocument, resources: &Object, font: &str) -> bool {
+    resources
+        .as_dict()
+        .and_then(|resources| resources.get("Font"))
+        .and_then(|fonts| doc.resolve_object(fonts).ok())
+        .is_some_and(|fonts| fonts.as_dict().is_some_and(|fonts| fonts.get(font).is_some()))
+}
+
+/// State shared by one Type 3 scan: the verdict per form (keyed by the font in force on entry) so a
+/// form reachable along many paths is decoded once, and the decodes left before the scan gives up.
+struct Type3Scan {
+    verdicts: HashMap<(ObjectRef, FontInForce), bool>,
+    budget: usize,
+    decodes: usize,
+}
+
+impl Type3Scan {
+    fn new(budget: usize) -> Self {
+        Self {
+            verdicts: HashMap::new(),
+            budget,
+            decodes: 0,
+        }
+    }
+}
+
+/// Whether `operators`, or a form XObject they paint, may show text in a Type 3 font. A show
+/// before any `Tf` uses the font in force where the stream starts, Type 3 when `inherited` is
+/// true; a font, form, nesting depth or scan budget that cannot be resolved counts as Type 3.
+fn may_show_type3_text(doc: &PdfDocument, operators: &[Operator], resources: &Object, inherited: bool) -> bool {
+    let font = FontInForce {
+        name: None,
+        type3: inherited,
+    };
+    scan_type3_text(
+        doc,
+        operators,
+        resources,
+        &font,
+        0,
+        &mut Type3Scan::new(TYPE3_SCAN_FORM_BUDGET),
+    )
+}
+
+fn scan_type3_text(
+    doc: &PdfDocument,
+    operators: &[Operator],
+    resources: &Object,
+    inherited: &FontInForce,
+    depth: u32,
+    scan: &mut Type3Scan,
+) -> bool {
+    if depth > TYPE3_SCAN_DEPTH {
+        return true;
+    }
+    let mut font = inherited.clone();
+    let mut saved = Vec::new();
+    for operator in operators {
+        match operator {
+            Operator::SaveState => saved.push(font.clone()),
+            Operator::RestoreState => {
+                font = saved.pop().unwrap_or(FontInForce {
+                    name: None,
+                    type3: true,
+                });
+            }
+            Operator::Tf { font: name, .. } => {
+                font = FontInForce {
+                    name: Some(name.clone()),
+                    type3: !font_is_not_type3(doc, resources, name),
+                };
+            }
+            Operator::Do { name } => {
+                if scan_form_type3_text(doc, name, resources, &font, depth, scan) {
+                    return true;
+                }
+            }
+            operator if font.type3 && super::is_text_show_operator(operator) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// [`scan_type3_text`] for the XObject `name` paints: false for anything but a form.
+fn scan_form_type3_text(
+    doc: &PdfDocument,
+    name: &str,
+    resources: &Object,
+    inherited: &FontInForce,
+    depth: u32,
+    scan: &mut Type3Scan,
+) -> bool {
+    let Ok(found) = PageRenderer::named_xobject(name, resources, doc) else {
+        return true;
+    };
+    let Some((xobject, reference)) = found else {
+        return false;
+    };
+    let Object::Stream { dict, .. } = &*xobject else {
+        return false;
+    };
+    if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
+        return false;
+    }
+    // A form without its own /Resources reads the caller's, so its verdict is not a function of
+    // the form alone and is not memoized.
+    let own_resources = dict.get("Resources");
+    let memo_key = reference
+        .filter(|_| own_resources.is_some())
+        .map(|reference| (reference, inherited.clone()));
+    if let Some(verdict) = memo_key.as_ref().and_then(|key| scan.verdicts.get(key)) {
+        return *verdict;
+    }
+    if scan.decodes >= scan.budget {
+        return true;
+    }
+    scan.decodes += 1;
+    let data = match reference {
+        Some(reference) => doc.decode_stream_with_encryption(&xobject, reference),
+        None => xobject.decode_stream_data(),
+    };
+    let Some(operators) = data
+        .ok()
+        .and_then(|data| crate::content::parser::parse_content_stream(&data).ok())
+    else {
+        return true;
+    };
+    let resolved;
+    let form_resources = match own_resources.map(|own| doc.resolve_object(own)) {
+        Some(Ok(own)) => {
+            resolved = own;
+            &resolved
+        }
+        Some(Err(_)) => return true,
+        None => resources,
+    };
+    if let Some(key) = &memo_key {
+        // A form that reaches itself adds nothing new on the way back round.
+        scan.verdicts.insert(key.clone(), false);
+    }
+    // The renderer resolves the font name in force through the form's own /Resources when it
+    // defines that name, so the parent's verdict only carries over when it does not.
+    let entry_font = match &inherited.name {
+        Some(name) if own_resources.is_some() && font_is_defined(doc, form_resources, name) => FontInForce {
+            name: inherited.name.clone(),
+            type3: !font_is_not_type3(doc, form_resources, name),
+        },
+        _ => inherited.clone(),
+    };
+    let verdict = scan_type3_text(doc, &operators, form_resources, &entry_font, depth + 1, scan);
+    if let Some(key) = memo_key {
+        scan.verdicts.insert(key, verdict);
+    }
+    verdict
 }
 
 fn path_pixels(pixmap: &Pixmap, path: &tiny_skia::Path, transform: Transform, padding: f64) -> usize {
@@ -662,7 +849,13 @@ impl PageRenderer {
             return self.execute_without_knockout(pixmap, base_transform, operators, doc, page_num, resources);
         };
         let parent_shape = self.knockout_shape.take();
-        let mut group = KnockoutGroup::new(self, pixmap);
+        // A Type 3 glyph procedure starts from no clip, so a group that may show one can paint
+        // outside its own clip and keeps the whole page.
+        let clip = entry
+            .as_ref()
+            .and_then(|entry| entry.clip.as_ref())
+            .filter(|_| !may_show_type3_text(doc, operators, resources, true));
+        let mut group = KnockoutGroup::new(self, pixmap, clip);
         self.form_entry = entry.clone();
         let result = self.execute_operators_with_backdrop(
             pixmap,
@@ -713,7 +906,6 @@ impl PageRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::ObjectRef;
     use crate::rendering::{RenderOptions, sidecar::CmykSidecar};
 
     fn document_with_failing_child(knockout: bool) -> PdfDocument {
@@ -758,6 +950,104 @@ mod tests {
             .as_bytes(),
         );
         PdfDocument::from_bytes(bytes).expect("synthetic PDF")
+    }
+
+    /// A chain of `levels` forms, objects 4.., each painting the next `fan_out` times; the last
+    /// paints `leaf`. Object 3 is the page's resource holder naming the first form.
+    fn form_chain(levels: usize, fan_out: usize, leaf: &str, font_subtype: &str) -> PdfDocument {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [] /Count 0 >>".to_string(),
+            "<< /Marker true >>".to_string(),
+        ];
+        for level in 0..levels {
+            let last = level + 1 == levels;
+            let content = if last {
+                leaf.to_string()
+            } else {
+                "/C Do ".repeat(fan_out)
+            };
+            let child = if last {
+                String::new()
+            } else {
+                format!("/C {} 0 R", 5 + level)
+            };
+            objects.push(format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << \
+                /XObject << {child} >> /Font << /F1 << /Type /Font /Subtype /{font_subtype} >> >> >> \
+                /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ));
+        }
+        document_from_objects(&objects)
+    }
+
+    fn scan_chain(doc: &PdfDocument, budget: usize, inherited: bool) -> (bool, usize) {
+        scan_chain_with_font(doc, budget, inherited, None)
+    }
+
+    fn scan_chain_with_font(
+        doc: &PdfDocument,
+        budget: usize,
+        inherited: bool,
+        font_name: Option<&str>,
+    ) -> (bool, usize) {
+        let resources = Object::Dictionary(
+            [(
+                "XObject".to_string(),
+                Object::Dictionary(
+                    [("C".to_string(), Object::Reference(ObjectRef::new(4, 0)))]
+                        .into_iter()
+                        .collect(),
+                ),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let operators = crate::content::parser::parse_content_stream(b"/C Do").expect("page content");
+        let mut scan = Type3Scan::new(budget);
+        let font = FontInForce {
+            name: font_name.map(str::to_string),
+            type3: inherited,
+        };
+        let verdict = scan_type3_text(doc, &operators, &resources, &font, 0, &mut scan);
+        (verdict, scan.decodes)
+    }
+
+    #[test]
+    fn type3_scan_decodes_a_branching_form_tree_once_per_form() {
+        let doc = form_chain(8, 10, "q Q", "Type1");
+        let (verdict, decodes) = scan_chain(&doc, TYPE3_SCAN_FORM_BUDGET, false);
+        assert!(!verdict, "no form shows text");
+        assert_eq!(decodes, 8, "each form decodes once however many Do paint it");
+    }
+
+    #[test]
+    fn type3_scan_over_budget_assumes_type3_text() {
+        let doc = form_chain(8, 10, "q Q", "Type1");
+        let (verdict, decodes) = scan_chain(&doc, 3, false);
+        assert!(verdict);
+        assert_eq!(decodes, 3);
+    }
+
+    #[test]
+    fn type3_scan_resolves_the_inherited_font_name_in_the_child_resources() {
+        let show = "BT (a) Tj ET";
+        let redefined = form_chain(2, 1, show, "Type3");
+        assert!(scan_chain_with_font(&redefined, TYPE3_SCAN_FORM_BUDGET, false, Some("F1")).0);
+        let kept = form_chain(2, 1, show, "Type1");
+        assert!(!scan_chain_with_font(&kept, TYPE3_SCAN_FORM_BUDGET, false, Some("F1")).0);
+        assert!(scan_chain_with_font(&kept, TYPE3_SCAN_FORM_BUDGET, true, Some("F9")).0);
+        assert!(!scan_chain_with_font(&kept, TYPE3_SCAN_FORM_BUDGET, false, Some("F9")).0);
+    }
+
+    #[test]
+    fn type3_scan_finds_type3_text_in_a_nested_form_only() {
+        let show = "BT /F1 12 Tf (a) Tj ET";
+        let type3 = form_chain(3, 2, show, "Type3");
+        assert!(scan_chain(&type3, TYPE3_SCAN_FORM_BUDGET, false).0);
+        let type1 = form_chain(3, 2, show, "Type1");
+        assert!(!scan_chain(&type1, TYPE3_SCAN_FORM_BUDGET, false).0);
     }
 
     #[test]

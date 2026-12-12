@@ -1112,7 +1112,7 @@ fn soft_mask_runtime_charges_the_canvas_and_alpha_plane() {
         stream("/Subtype /Form /BBox [0 0 2 2]", ""),
     ]);
     let resources = doc.get_page_resources(0).expect("page resources");
-    let snapshot = [255; 16];
+    let snapshot = white_snapshot(2, 2);
     for limit in [31, 32] {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
         renderer.knockout_resources.reset(Some(limit));
@@ -1131,7 +1131,7 @@ fn soft_mask_runtime_charges_the_canvas_and_alpha_plane() {
         );
         if limit == 32 {
             assert!(result.expect("two four-byte planes fit"));
-            assert_eq!(pixmap.data(), snapshot);
+            assert_eq!(pixmap.data(), [255; 16]);
         } else {
             assert!(
                 result
@@ -1170,7 +1170,7 @@ fn soft_mask_runtime_keeps_the_canvas_reserved_while_rendering_the_form() {
         let mut pixmap = tiny_skia::Pixmap::new(2, 2).expect("paint canvas");
         let result = renderer.apply_smask_after_paint_inner(
             &mut pixmap,
-            &[255; 16],
+            &white_snapshot(2, 2),
             None,
             None,
             &alpha_mask(),
@@ -1557,7 +1557,7 @@ fn soft_mask_cache_redraws_for_a_canvas_of_another_size() {
     for (index, (width, height)) in [(72, 72), (36, 72), (36, 36), (36, 36)].into_iter().enumerate() {
         let mut canvas = tiny_skia::Pixmap::new(width, height).expect("canvas");
         canvas.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
-        let snapshot = vec![255; canvas.data().len()];
+        let snapshot = white_snapshot(width, height);
         let applied = renderer
             .apply_smask_after_paint_inner(
                 &mut canvas,
@@ -1918,4 +1918,10 @@ fn a_new_soft_mask_plane_replaces_the_old_one_before_it_is_counted() {
     );
     assert_eq!(resources.plane_bytes(), 16);
     assert_eq!(resources.retained_bytes(), 8);
+}
+
+fn white_snapshot(width: u32, height: u32) -> super::super::RgbaSnapshot {
+    let mut pixmap = tiny_skia::Pixmap::new(width, height).expect("snapshot canvas");
+    pixmap.fill(tiny_skia::Color::WHITE);
+    super::super::RgbaSnapshot::full(&pixmap)
 }

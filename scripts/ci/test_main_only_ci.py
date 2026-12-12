@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,14 +20,15 @@ if TYPE_CHECKING:
 
 WORKFLOWS = Path(__file__).parents[2] / ".github" / "workflows"
 MAIN_GUARD = ast.dump(ast.parse("github.ref == 'refs/heads/main'", mode="eval").body)
-EXPECTED_WORKFLOWS = 19
-EXPECTED_JOBS = 85
-EXPECTED_CHECKOUTS = 84
+EXPECTED_WORKFLOWS = 20
+EXPECTED_JOBS = 89
+EXPECTED_CHECKOUTS = 88
 # Focused regression tests on main pushes and main dispatches; tested separately for its dispatch modes.
 FOCUSED_PR_WORKFLOW = "ci-focused-pr.yaml"
 ACTIONS_BUMP_WORKFLOW = "maintenance-actions-bump.yaml"
-# Benchmark runs take 6-9 hours, so a newer dispatch on the same ref queues behind the running one.
-QUEUED_WORKFLOW = "benchmarks"
+# Benchmark runs take 6-9 hours, so a newer dispatch on the same ref queues behind the running one. A manual run of
+# the corpus word check queues behind the nightly run, which publishes the reference the next run compares with.
+QUEUED_WORKFLOWS = {"benchmarks", "ci-corpus-baseline"}
 PYTHON_CALLBACK_SMOKE = "python-callback-smoke"
 PYTHON_CALLBACK_SMOKE_GUARD = (
     "github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && "
@@ -66,7 +72,7 @@ def keeps_latest_ci_run(concurrency: object, workflow: str) -> bool:
     """Cancel superseded runs within one workflow's stable ref group; the queued workflow never cancels."""
     return (
         isinstance(concurrency, dict)
-        and concurrency.get("cancel-in-progress") is (workflow != QUEUED_WORKFLOW)
+        and concurrency.get("cancel-in-progress") is (workflow not in QUEUED_WORKFLOWS)
         and concurrency.get("group") == f"{workflow}-${{{{ github.ref }}}}"
     )
 
@@ -120,6 +126,312 @@ def focused_pr_violations(workflow: dict) -> list[str]:
             if is_checkout and step.get("with", {}).get("persist-credentials") is not False:
                 violations.append(f"{name}: checkout must not persist credentials")
     return violations
+
+
+CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
+# The nightly run and a manual run that asks to rebaseline write the reference; no other run does.
+PUBLISHING_RUN = "github.event_name == 'schedule' || inputs.rebaseline"
+
+
+REQUIRE_REFERENCE = "--require-reference"
+# The shortest prefix that argparse resolves to the flag: "--re" also fits --reference and --root.
+REQUIRE_REFERENCE_SHORTEST = "--req"
+BASELINE_SCRIPT = Path(__file__).parent / "corpus-baseline.py"
+
+
+def corpus_baseline_violations(workflow: dict) -> list[str]:
+    """Keep the word check on its two triggers, read-only, and the reference written by the nightly run alone."""
+    violations = []
+    if set(workflow.get("on", workflow.get(True))) != {"schedule", "workflow_dispatch"}:
+        violations.append("triggers must be schedule and workflow_dispatch")
+    rebaseline = (workflow.get("on", workflow.get(True)).get("workflow_dispatch") or {}).get("inputs", {})
+    if set(rebaseline) != {"rebaseline"} or rebaseline["rebaseline"].get("type") != "boolean":
+        violations.append("the manual run takes one boolean input, rebaseline")
+    elif rebaseline["rebaseline"].get("default") is not False:
+        violations.append("a manual run must not rebaseline unless it is asked to")
+    if workflow.get("permissions") != {"actions": "read", "contents": "read"}:
+        violations.append("permissions must stay actions: read and contents: read")
+    if workflow.get("concurrency", {}).get("cancel-in-progress") is not False:
+        violations.append("a manual run must queue behind the nightly run, never cancel it before it publishes")
+    # with the default queue of one, a later run cancels the nightly run that waits ~keep
+    if workflow.get("concurrency", {}).get("queue") != "max":
+        violations.append("a later manual run must not cancel a waiting nightly run: the queue must be max")
+    for name, job in workflow["jobs"].items():
+        if "permissions" in job:
+            violations.append(f"{name}: a job must not widen the permissions")
+        installed = False
+        for step in job["steps"]:
+            run_text = step.get("run", "")
+            installed |= step.get("uses") == "./.github/actions/install-system-deps"
+            # the flag, or any prefix argparse resolves to it, anywhere in a run text, comments included
+            if REQUIRE_REFERENCE_SHORTEST in run_text:
+                violations.append(f"{name}: the nightly run must not require a reference, the first run has none")
+            if "ldd " in run_text and not installed:
+                violations.append(f"{name}: the library check must run after the system libraries are installed")
+            publishes = str(step.get("uses", "")).startswith("actions/upload-artifact@")
+            keeps_to_publishing_run = PUBLISHING_RUN in (job.get("if", "") + step.get("if", ""))
+            if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_publishing_run:
+                violations.append(f"{name}: only the nightly run and a rebaseline run may upload word lists")
+    return violations
+
+
+class CorpusBaselineWorkflowTests(unittest.TestCase):
+    def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+        assert corpus_baseline_violations(workflow) == []
+
+    def test_corpus_baseline_check_stops_before_the_run_when_the_documents_on_disk_are_gone_or_few(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+        step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+        text = step["run"].replace("${{ matrix.shard }}", "0/2")
+
+        def run_step(on_disk: int, listed: int | None) -> tuple[int, bool]:
+            """The step with `on_disk` files, a reference of `listed` rows (none: no reference) and a fake python3."""
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "bin").mkdir()
+                fake = root / "bin" / "python3"
+                fake.write_text(f'#!/bin/sh\necho "$@" >> "{root / "calls"}"\n')
+                fake.chmod(0o700)
+                (root / "test_documents" / ".git").mkdir(parents=True)
+                (root / "test_documents" / ".git" / "config").write_text("not a document\n")
+                for n in range(on_disk):
+                    (root / "test_documents" / f"d{n}.txt").write_text("x\n")
+                if listed is not None:
+                    (root / "reference").mkdir()
+                    rows = "".join(f"d{n}.txt\tok\t1\t0\t0\t1\n" for n in range(listed))
+                    (root / "reference" / "manifest.tsv").write_text("# test_documents pin\n" + rows)
+                script = root / "step.sh"
+                script.write_text(text)
+                env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "RUNNER_TEMP": str(root)}
+                done = subprocess.run(
+                    ["bash", "-e", "-o", "pipefail", str(script)], cwd=root, env=env, capture_output=True, check=False
+                )
+                return done.returncode, (root / "calls").exists()
+
+        assert run_step(10, None) == (0, True)  # no reference: any document count passes
+        assert run_step(0, None) == (1, False)  # no document on disk
+        assert run_step(90, 100) == (0, True)  # 90% of the reference is the floor
+        assert run_step(89, 100) == (1, False)
+        assert run_step(0, 0) == (1, False)  # an empty reference does not excuse an empty folder
+
+    @staticmethod
+    def check_step(name: str) -> dict:
+        workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+        return next(s for s in workflow["jobs"]["check"]["steps"] if s.get("name", "").startswith(name))
+
+    @staticmethod
+    def run_script(text: str, files: dict[str, str], env: dict[str, str]) -> tuple[subprocess.CompletedProcess, Path]:
+        """Run a step's text as GitHub does, in a folder that holds `files`; the folder is returned for the checks."""
+        root = Path(tempfile.mkdtemp(prefix="corpus-step-"))
+        for rel, body in files.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(body)
+            (root / rel).chmod(0o700)
+        (root / "step.sh").write_text(text)
+        env = {"PATH": f"{root / 'bin'}:/usr/bin:/bin", "RUNNER_TEMP": str(root), "GH_REPO": "o/r", **env}
+        done = subprocess.run(
+            ["bash", "-e", "-o", "pipefail", str(root / "step.sh")], cwd=root, env=env, capture_output=True, check=False
+        )
+        return done, root
+
+    def test_corpus_baseline_check_fails_on_a_missing_library_even_when_a_command_follows(self) -> None:
+        text = self.check_step("Check the libraries")["run"] + "\necho a later command\n"
+
+        def run_ldd(listing: str) -> int:
+            fake = f"#!/bin/sh\nprintf '%s\\n' '{listing}'\n"
+            done, root = self.run_script(text, {"bin/ldd": fake, "cli/xberg": ""}, {})
+            self.addCleanup(shutil.rmtree, root)
+            return done.returncode
+
+        assert run_ldd("\tlibc.so.6 => /lib/libc.so.6") == 0
+        assert run_ldd("\tlibonnxruntime.so => not found") == 1
+
+    def test_corpus_baseline_check_takes_the_newest_live_artifact_of_main_as_the_reference(self) -> None:
+        text = self.check_step("Download the reference lists")["run"]
+        # The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real
+        # jq, so the expression that picks the reference is on the tested path.
+        gh = (
+            "#!/bin/sh\n"
+            'echo "$1 $2 $3" >> calls\n'
+            'case "$1" in\n'
+            '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
+            '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
+            '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
+            '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
+            '    jq -r "$expr" payload.json ;;\n'
+            "esac\n"
+        )
+
+        def artifact(run: int, created: str, expired: bool = False, branch: str = "main") -> dict:
+            return {
+                "name": "corpus-words",
+                "expired": expired,
+                "created_at": created,
+                "workflow_run": {"id": run, "head_branch": branch},
+            }
+
+        def run_download(artifacts: list[dict], **env: str) -> tuple[int, str, str | None]:
+            files = {"bin/gh": gh, "payload.json": json.dumps({"artifacts": artifacts})}
+            done, root = self.run_script(text, files, env)
+            self.addCleanup(shutil.rmtree, root)
+            calls = (root / "calls").read_text() if (root / "calls").exists() else ""
+            reference = root / "reference" / "commit.txt"
+            return done.returncode, calls, reference.read_text().strip() if reference.exists() else None
+
+        scheduled = artifact(7, "2026-12-09T03:20:00Z")
+        # a rebaseline run (9) published after the nightly run (7): its artifact is the reference, in either order
+        rebaseline = artifact(9, "2026-12-10T10:00:00Z")
+        for listing in ([rebaseline, scheduled], [scheduled, rebaseline]):
+            assert run_download(listing)[::2] == (0, "run-9")
+        # a manual check run (10) published nothing, so it holds no artifact and the nightly run stays the reference
+        code, calls, reference = run_download([scheduled])
+        assert (code, reference) == (0, "run-7")
+        listing = "repos/o/r/actions/artifacts?name=corpus-words&per_page=100"
+        assert calls.splitlines() == [f"api {listing} --jq", "run download 7"]
+
+        def no_reference(artifacts: list[dict]) -> bool:
+            code, calls, reference = run_download(artifacts)
+            return (code, "run download" in calls, reference) == (0, False, None)
+
+        # the newest artifact expired: the live one is the reference, and an expired one is never downloaded
+        expired = artifact(9, "2026-12-10T10:00:00Z", expired=True)
+        assert run_download([expired, scheduled])[::2] == (0, "run-7")
+        assert no_reference([expired])
+        # only artifacts from main count
+        other = artifact(11, "2026-12-11T10:00:00Z", branch="feature")
+        assert run_download([other, scheduled])[::2] == (0, "run-7")
+        assert no_reference([other])
+        assert no_reference([])
+        # a rebaseline run asks nothing of GitHub, and the input reaches the step
+        assert self.check_step("Download the reference lists")["env"]["REBASELINE"] == "${{ inputs.rebaseline }}"
+        assert run_download([scheduled], REBASELINE="true") == (0, "", None)
+        assert run_download([scheduled], REBASELINE="false")[::2] == (0, "run-7")
+        # a failed download of a live artifact, or a failed lookup, is no silent pass
+        assert run_download([scheduled], FAKE_DOWNLOAD_FAILS="1")[0] != 0
+        assert run_download([scheduled], FAKE_API_FAILS="1")[0] != 0
+
+    def test_corpus_baseline_every_run_reads_each_document_twice_by_the_script_default(self) -> None:
+        step = self.check_step("Read the documents")
+        assert "env" not in step
+        text = step["run"].replace("${{ matrix.shard }}", "0/2")
+        fake = '#!/bin/sh\necho "$@" > calls\n'
+        files = {"bin/python3": fake, "test_documents/d.txt": "x\n"}
+        done, root = self.run_script(text, files, {})
+        self.addCleanup(shutil.rmtree, root)
+        assert done.returncode == 0, done.stderr
+        assert "--noise-passes" not in (root / "calls").read_text()
+
+    def test_corpus_baseline_check_forbids_the_flag_and_every_prefix_in_every_run_text(self) -> None:
+        command = "python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root td"
+        flag = REQUIRE_REFERENCE
+        shell_forms = {
+            "on the command": f"{command} {flag}\n",
+            "before a semicolon": f"{command} {flag}; echo done\n",
+            "before then": f"if {command} {flag}; then echo ok; fi\n",
+            "before a pipe": f"{command} {flag}|tee log\n",
+            "before a redirect": f"{command} {flag}>log\n",
+            "before &&": f"{command} {flag}&& echo done\n",
+            "in a comment line": f"# Never add {flag} here.\n{command}\n",
+            "in a comment after the command": f"{command} # {flag} is not wanted\n",
+            "inside a here-document": f"cat <<EOF\n{flag}\nEOF\n{command}\n",
+        }
+        lengths = range(len(REQUIRE_REFERENCE_SHORTEST), len(flag))
+        prefixes = {f"the prefix {flag[:n]}": f"{command} {flag[:n]}\n" for n in lengths}
+        clean = {"no flag": f"{command}\n", "the flag --reference": f"{command} --reference reference\n"}
+        for label, text in {**shell_forms, **prefixes, **clean}.items():
+            workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+            step["run"] = text
+            with self.subTest(label=label):
+                assert bool(corpus_baseline_violations(workflow)) == (label not in clean)
+
+    def test_corpus_baseline_script_resolves_the_shortest_prefix_to_the_flag(self) -> None:
+        def run(option: str) -> subprocess.CompletedProcess[str]:
+            argv = [sys.executable, str(BASELINE_SCRIPT), "run", "--exe", "x", "--root", "x", "--out", "x"]
+            argv += ["--reference", "/no/such/folder", option]
+            return subprocess.run(argv, capture_output=True, text=True, check=False, timeout=60)
+
+        assert "no reference lists" in run(REQUIRE_REFERENCE_SHORTEST).stderr
+        assert "ambiguous option" in run(REQUIRE_REFERENCE_SHORTEST[:-1]).stderr
+
+    def test_corpus_baseline_check_rejects_each_widening(self) -> None:
+        def mutated(change: Callable[[dict], None]) -> dict:
+            workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
+            change(workflow)
+            return workflow
+
+        def add_push_trigger(workflow: dict) -> None:
+            workflow[True]["push"] = {"branches": ["main"]}
+
+        def grant_write(workflow: dict) -> None:
+            workflow["permissions"]["contents"] = "write"
+
+        def grant_write_to_a_job(workflow: dict) -> None:
+            workflow["jobs"]["publish"]["permissions"] = {"actions": "write"}
+
+        def publish_from_a_manual_run(workflow: dict) -> None:
+            job = workflow["jobs"]["publish"]
+            job["if"] = job["if"].replace(f" && ({PUBLISHING_RUN})", "")
+
+        def publish_from_every_manual_run(workflow: dict) -> None:
+            job = workflow["jobs"]["publish"]
+            job["if"] = job["if"].replace("inputs.rebaseline", "github.event_name == 'workflow_dispatch'")
+
+        def rebaseline_by_default(workflow: dict) -> None:
+            workflow[True]["workflow_dispatch"]["inputs"]["rebaseline"]["default"] = True
+
+        def take_a_second_manual_input(workflow: dict) -> None:
+            workflow[True]["workflow_dispatch"]["inputs"]["ref"] = {"type": "string"}
+
+        def drop_the_rebaseline_input(workflow: dict) -> None:
+            del workflow[True]["workflow_dispatch"]["inputs"]["rebaseline"]
+
+        def upload_the_parts_from_a_manual_run(workflow: dict) -> None:
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "if" in s)
+            del step["if"]
+
+        def cancel_the_nightly_run(workflow: dict) -> None:
+            workflow["concurrency"]["cancel-in-progress"] = True
+
+        def drop_the_cancellation_setting(workflow: dict) -> None:
+            del workflow["concurrency"]["cancel-in-progress"]
+
+        def cancel_a_waiting_nightly_run(workflow: dict) -> None:
+            workflow["concurrency"]["queue"] = "single"
+
+        def drop_the_queue_setting(workflow: dict) -> None:
+            del workflow["concurrency"]["queue"]
+
+        def check_the_libraries_without_installing_them(workflow: dict) -> None:
+            steps = workflow["jobs"]["check"]["steps"]
+            steps[:] = [s for s in steps if s.get("uses") != "./.github/actions/install-system-deps"]
+
+        def require_a_reference(workflow: dict) -> None:
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+            step["run"] = step["run"].rstrip("\n") + f" {REQUIRE_REFERENCE}\n"
+            own_line = any(ln.strip().startswith(REQUIRE_REFERENCE) for ln in step["run"].splitlines())
+            assert not own_line, "the flag sits on the corpus command"
+
+        for change in [
+            add_push_trigger,
+            grant_write,
+            grant_write_to_a_job,
+            publish_from_a_manual_run,
+            publish_from_every_manual_run,
+            rebaseline_by_default,
+            take_a_second_manual_input,
+            drop_the_rebaseline_input,
+            upload_the_parts_from_a_manual_run,
+            cancel_the_nightly_run,
+            drop_the_cancellation_setting,
+            cancel_a_waiting_nightly_run,
+            drop_the_queue_setting,
+            check_the_libraries_without_installing_them,
+            require_a_reference,
+        ]:
+            with self.subTest(change=change.__name__):
+                assert corpus_baseline_violations(mutated(change))
 
 
 class MainOnlyCiTests(unittest.TestCase):
@@ -243,7 +555,7 @@ class MainOnlyCiTests(unittest.TestCase):
         for path in paths:
             with self.subTest(workflow=path.name):
                 group = f"{path.stem}-${{{{ github.ref }}}}"
-                cancels = path.stem != QUEUED_WORKFLOW
+                cancels = path.stem not in QUEUED_WORKFLOWS
                 assert keeps_latest_ci_run({"group": group, "cancel-in-progress": cancels}, path.stem)
                 assert not keeps_latest_ci_run({"group": group, "cancel-in-progress": not cancels}, path.stem)
 
@@ -253,7 +565,7 @@ class MainOnlyCiTests(unittest.TestCase):
         for path in paths:
             with self.subTest(workflow=path.name):
                 workflow = yaml.safe_load(path.read_text())
-                expected = path.stem != QUEUED_WORKFLOW
+                expected = path.stem not in QUEUED_WORKFLOWS
                 assert workflow["concurrency"]["cancel-in-progress"] is expected, (
                     f"{path}: superseded runs must {'cancel' if expected else 'queue'}"
                 )
