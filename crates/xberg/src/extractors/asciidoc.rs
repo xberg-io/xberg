@@ -228,6 +228,18 @@ impl<'a> AsciiDocParser<'a> {
             self.index += 1;
             return;
         }
+        // `<<<` is a page break and `'''` a thematic break: markup, not text.
+        if trimmed == "<<<" {
+            self.close_lists();
+            self.builder.push_page_break();
+            self.index += 1;
+            return;
+        }
+        if trimmed == "'''" {
+            self.close_lists();
+            self.index += 1;
+            return;
+        }
         if let Some(entry) = parse_attribute_entry(trimmed) {
             self.attributes.insert(entry.0, entry.1);
             self.index += 1;
