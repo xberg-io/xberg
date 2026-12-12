@@ -11,7 +11,7 @@ use crate::XbergError;
 use crate::core::config::{ChunkingConfig, ConcurrencyConfig, ExtractionConfig, PageConfig};
 use crate::core::extractor::extract_bytes;
 use crate::types::ExtractedDocument;
-use std::time::Instant;
+use web_time::Instant;
 
 const LIMIT_SECS: u64 = 2;
 /// Unread pages stay in the document as empty pages, so a stage after the loop that ignores the

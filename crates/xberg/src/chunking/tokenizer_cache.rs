@@ -19,7 +19,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, LazyLock};
 
 use crate::XbergError;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 /// Default model used by [`count_tokens`] when no model is specified.
 ///
@@ -91,7 +91,8 @@ fn cache_key(source: &TokenizerSource<'_>) -> String {
 ///
 /// Keyed by the string produced by [`cache_key`].  Once a tokenizer is parsed
 /// it is stored here to avoid re-parsing on subsequent calls.
-static TOKENIZER_CACHE: LazyLock<EngineCache<String, tokenizers::Tokenizer>> = LazyLock::new(EngineCache::unbounded);
+static TOKENIZER_CACHE: LazyLock<EngineCache<String, tokenizers::Tokenizer>> =
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Load a tokenizer from `source` without consulting the cache.
 fn load_tokenizer(source: &TokenizerSource<'_>) -> crate::Result<tokenizers::Tokenizer> {
@@ -307,6 +308,16 @@ fn whitespace_token_estimate(text: &str) -> usize {
 #[cfg(test)]
 pub(crate) fn seed_pretrained_for_test(model: &str, tokenizer: Arc<tokenizers::Tokenizer>) {
     TOKENIZER_CACHE.insert(cache_key(&TokenizerSource::Pretrained(model)), tokenizer);
+}
+
+/// Bound the resident engines of this module's cache, or lift the bound with `None`.
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    TOKENIZER_CACHE.set_limit(max_resident);
+}
+
+#[cfg(test)]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    TOKENIZER_CACHE.limit()
 }
 
 #[cfg(test)]

@@ -56,6 +56,22 @@ impl Drop for Reservation {
     }
 }
 
+/// Bytes a page keeps alive past the paint that built them, counted in the working limit until
+/// dropped. Unlike a [`Reservation`] it takes no nesting slot, so it does not mark a group active.
+pub(super) struct Retention {
+    live: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl Drop for Retention {
+    fn drop(&mut self) {
+        // A page reset zeroes the counter first; never wrap below zero. ~keep
+        let _ = self.live.try_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
+            Some(live.saturating_sub(self.bytes))
+        });
+    }
+}
+
 pub(super) struct KnockoutReservation {
     _workspace: Reservation,
     native: Arc<AtomicUsize>,
@@ -153,6 +169,20 @@ impl KnockoutResources {
         Ok(WorkFallback {
             _scope: scope,
             degraded: Arc::clone(&self.degraded),
+        })
+    }
+
+    /// Counts `bytes` kept past this paint, or `None` when they would pass the working limit.
+    /// A refusal is not latched: the caller just does not keep the bytes.
+    pub(super) fn retain(&mut self, bytes: usize) -> Option<Retention> {
+        let next = self.live.load(Ordering::Relaxed).checked_add(bytes)?;
+        if next > self.limit {
+            return None;
+        }
+        self.live.fetch_add(bytes, Ordering::Relaxed);
+        Some(Retention {
+            live: Arc::clone(&self.live),
+            bytes,
         })
     }
 
@@ -299,6 +329,32 @@ mod tests {
         resources.canvas(8);
         assert_eq!(resources.workspace_shortfall(), None);
         assert!(resources.reserve(Some(16)).is_ok(), "a new page resets the refusal");
+    }
+
+    #[test]
+    fn retained_bytes_count_until_dropped_and_never_pass_the_limit() {
+        let mut resources = KnockoutResources::default();
+        resources.reset(Some(24));
+        resources.canvas(8);
+        assert!(resources.retain(17).is_none(), "25 bytes pass the 24 byte limit");
+        assert_eq!(resources.retained_bytes(), 8, "a refusal keeps nothing");
+        assert_eq!(
+            resources.workspace_shortfall(),
+            None,
+            "a refusal is not a workspace failure"
+        );
+        let kept = resources.retain(16).expect("exact boundary fits");
+        assert_eq!(resources.retained_bytes(), 24);
+        assert!(!resources.active(), "retained bytes take no nesting slot");
+        assert!(resources.reserve(Some(1)).is_err(), "retained bytes leave no room");
+        resources.reset_attempt();
+        resources.canvas(8);
+        drop(kept);
+        assert_eq!(
+            resources.retained_bytes(),
+            0,
+            "dropping after a reset saturates at zero"
+        );
     }
 
     #[test]

@@ -516,7 +516,7 @@ pub(crate) fn discard_new_render_warnings_on_error<T>(render: impl FnOnce() -> R
 /// indexed `collect` preserves `page_indices`' order, so merging afterwards needs no sort. ~keep
 #[cfg(all(
     feature = "pdf",
-    any(feature = "ocr", feature = "ocr-pipeline"),
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"),
     feature = "tokio-runtime",
     not(target_arch = "wasm32")
 ))]

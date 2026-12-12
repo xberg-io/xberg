@@ -34,7 +34,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 #[cfg(feature = "reranker")]
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 
 /// Path of the ONNX model inside a `Custom` reranker repository when none is given.
 #[cfg(feature = "reranker")]
@@ -135,7 +135,7 @@ impl RerankerEngineCacheKey {
 
 #[cfg(feature = "reranker")]
 static ENGINE_CACHE: LazyLock<EngineCache<RerankerEngineCacheKey, RerankerEngine>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Global semaphore that limits concurrent ONNX reranker inference calls.
 ///
@@ -560,11 +560,16 @@ pub fn clear_engine_cache() -> usize {
 /// Bound the number of reranker engines kept resident, or lift the bound with `None`.
 ///
 /// When a new engine would exceed the bound, the least recently used one is
-/// dropped first. Lowering the bound drops engines at once. The default is no bound.
+/// dropped first. Lowering the bound drops engines at once. The default is 2 engines.
 #[cfg(feature = "reranker")]
 #[cfg_attr(alef, alef(skip))]
 pub fn set_engine_cache_limit(max_resident: Option<NonZeroUsize>) {
     ENGINE_CACHE.set_limit(max_resident);
+}
+
+#[cfg(all(test, feature = "reranker"))]
+pub(crate) fn resident_limit() -> NonZeroUsize {
+    ENGINE_CACHE.limit()
 }
 
 /// Resolve model info (repo, model file, additional_files, max_length, head) from a RerankerModelType config.

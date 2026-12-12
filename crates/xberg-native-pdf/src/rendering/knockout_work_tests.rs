@@ -1286,3 +1286,512 @@ fn soft_masked_paints_render_the_pinned_pixels_from_one_mask_render() {
         "the soft mask changes the pixels"
     );
 }
+
+fn render_pixels(doc: &PdfDocument) -> Vec<u8> {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.render_page(doc, 0).expect("page renders").data
+}
+
+/// A chain of `depth` plain forms whose innermost one paints under the soft mask, then a
+/// top-level paint under the same mask in a different spot.
+fn nested_soft_mask_page(depth: usize) -> PdfDocument {
+    let names: Vec<String> = (1..=depth).map(|index| format!("F{index}")).collect();
+    let mut forms: Vec<Form<'_>> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let content = match names.get(index + 1) {
+                Some(next) => format!("/{next} Do"),
+                None => "/SM gs 0 1 0 rg 0 0 20 20 re f".to_string(),
+            };
+            form(name, None, content)
+        })
+        .collect();
+    forms.push(form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f"));
+    forms_document("72 72", "/F1 Do /SM gs 0 0 1 rg 36 36 30 30 re f", &forms)
+}
+
+/// Rows 6..36 and columns 36..66 of a 72 x 72 RGBA page: where the top-level paint lands.
+fn top_level_paint_region(data: &[u8]) -> Vec<u8> {
+    (6..36)
+        .flat_map(|row| data[(row * 72 + 36) * 4..(row * 72 + 66) * 4].iter().copied())
+        .collect()
+}
+
+#[test]
+fn a_mask_cut_off_by_the_form_nesting_limit_is_not_reused_at_a_shallower_depth() {
+    let control = top_level_paint_region(&render_pixels(&forms_document(
+        "72 72",
+        "/SM gs 0 0 1 rg 36 36 30 30 re f",
+        &[form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f")],
+    )));
+    let unmasked = top_level_paint_region(&render_pixels(&forms_document(
+        "72 72",
+        "0 0 1 rg 36 36 30 30 re f",
+        &[],
+    )));
+    assert_ne!(control, unmasked, "the mask changes the top-level paint");
+
+    let at_limit = render_pixels(&nested_soft_mask_page(16));
+    assert_eq!(
+        top_level_paint_region(&at_limit),
+        control,
+        "the top-level paint draws its own mask after a mask drawn at the nesting limit"
+    );
+    let below_limit = render_pixels(&nested_soft_mask_page(15));
+    assert_eq!(top_level_paint_region(&below_limit), control);
+}
+
+#[test]
+fn a_cached_mask_plane_counts_in_the_page_working_limit() {
+    const PAGE_BYTES: usize = 72 * 72 * 4;
+    const PLANE_BYTES: usize = 72 * 72 * std::mem::size_of::<f32>();
+    let doc = soft_masked_page(SOFT_MASKED_PAINTS);
+    let render = |limit: usize| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.knockout_resources.reset(Some(limit));
+        let mut dpi = 72;
+        let image = renderer
+            .render_page_at_dpi(0, &doc, None, &mut dpi)
+            .expect("page renders");
+        (
+            image.0.data,
+            renderer.smask_form_renders,
+            renderer.knockout_resources.retained_bytes(),
+        )
+    };
+    let (fits, fits_renders, fits_live) = render(PAGE_BYTES + PLANE_BYTES);
+    let (over, over_renders, over_live) = render(PAGE_BYTES + PLANE_BYTES - 1);
+    assert_eq!(fits_renders, 1, "a plane that fits the limit is cached");
+    assert_eq!(
+        fits_live as usize,
+        PAGE_BYTES + PLANE_BYTES,
+        "the page counts the cached plane"
+    );
+    assert_eq!(
+        over_renders, 3,
+        "a plane past the limit is not kept; each paint redraws the mask"
+    );
+    assert_eq!(over_live as usize, PAGE_BYTES, "a refused plane counts nothing");
+    assert_eq!(fits, over, "the pixels do not depend on the cache");
+}
+
+/// A 72 x 72 page whose resources hold `extra` and whose objects from number 5 are `objects`.
+fn cache_page(extra: &str, content: &str, objects: &[String]) -> PdfDocument {
+    let mut all = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Contents 4 0 R /Resources << {extra} >> >>"),
+        stream("", content),
+    ];
+    all.extend_from_slice(objects);
+    pdf(&all)
+}
+
+/// A form with its own `/Resources` (`resources`) and `/Matrix` painting `content`.
+fn cache_form(resources: &str, extra: &str, content: &str) -> String {
+    stream(
+        &format!("/Type /XObject /Subtype /Form /BBox [0 0 72 72] /Resources << {resources} >> {extra}"),
+        content,
+    )
+}
+
+fn px(data: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let at = (y * 72 + x) * 4;
+    [data[at], data[at + 1], data[at + 2], data[at + 3]]
+}
+
+/// Renders the page and returns its pixels and the number of times a mask form was drawn.
+fn render_counting(doc: &PdfDocument) -> (Vec<u8>, usize) {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let image = renderer.render_page(doc, 0).expect("page renders");
+    (image.data, renderer.smask_form_renders)
+}
+
+const WHITE: [u8; 4] = [255, 255, 255, 255];
+const RED: [u8; 4] = [255, 0, 0, 255];
+
+/// A red paint at `x`, 20 pt square on the bottom row; its device pixel row is 62.
+fn red_at(x: u32) -> String {
+    format!("1 0 0 rg {x} 0 20 20 re f ")
+}
+
+#[test]
+fn soft_mask_cache_redraws_when_the_page_alternates_between_two_masks() {
+    let masks = [
+        cache_form("", "", "0.8 g 0 0 72 72 re f"),
+        cache_form("", "", "0.3 g 0 0 72 72 re f"),
+    ];
+    let extra = "/ExtGState << /A << /SMask << /S /Luminosity /G 5 0 R >> >> \
+                 /B << /SMask << /S /Luminosity /G 6 0 R >> >> >>";
+    let doc = cache_page(
+        extra,
+        &format!("/A gs {}/B gs {}/A gs {}", red_at(0), red_at(24), red_at(48)),
+        &masks,
+    );
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(px(&data, 10, 62), [255, 51, 51, 255], "first paint under the 0.8 mask");
+    assert_eq!(
+        px(&data, 34, 62),
+        [255, 178, 178, 255],
+        "second paint under the 0.3 mask"
+    );
+    assert_eq!(
+        px(&data, 58, 62),
+        [255, 51, 51, 255],
+        "the third paint draws mask A again, not the cached B"
+    );
+    assert_eq!(renders, 3, "each change of mask is a miss");
+}
+
+#[test]
+fn soft_mask_cache_redraws_when_only_the_mask_subtype_changes() {
+    let masks = [cache_form("", "", "0.5 g 0 0 72 72 re f")];
+    let extra = "/ExtGState << /L << /SMask << /S /Luminosity /G 5 0 R >> >> \
+                 /A << /SMask << /S /Alpha /G 5 0 R >> >> >>";
+    let doc = cache_page(extra, &format!("/L gs {}/A gs {}", red_at(0), red_at(24)), &masks);
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(px(&data, 10, 62), [255, 127, 127, 255], "luminosity of a 0.5 gray");
+    assert_eq!(px(&data, 34, 62), RED, "the alpha of a painted form is 1");
+    assert_eq!(renders, 2);
+}
+
+#[test]
+fn soft_mask_cache_redraws_when_only_the_backdrop_changes() {
+    let masks = [cache_form("", "", "0.5 g 0 0 36 72 re f")];
+    let extra = "/ExtGState << /K << /SMask << /S /Luminosity /G 5 0 R /BC [0] >> >> \
+                 /W << /SMask << /S /Luminosity /G 5 0 R /BC [1] >> >> >>";
+    let doc = cache_page(extra, "/K gs 1 0 0 rg 40 0 20 20 re f /W gs 40 0 20 20 re f", &masks);
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(
+        px(&data, 50, 62),
+        RED,
+        "a white backdrop masks nothing outside the form"
+    );
+    assert_eq!(renders, 2);
+    let black_only = cache_page(extra, "/K gs 1 0 0 rg 40 0 20 20 re f", &masks);
+    assert_eq!(
+        px(&render_counting(&black_only).0, 50, 62),
+        WHITE,
+        "a black backdrop hides the paint"
+    );
+}
+
+#[test]
+fn soft_mask_cache_redraws_when_only_the_transfer_function_changes() {
+    let masks = [cache_form("", "", "0.5 g 0 0 72 72 re f")];
+    let extra = "/ExtGState << /P << /SMask << /S /Luminosity /G 5 0 R >> >> \
+                 /T << /SMask << /S /Luminosity /G 5 0 R \
+                 /TR << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >> >> >> >>";
+    let doc = cache_page(extra, &format!("/P gs {}/T gs {}", red_at(0), red_at(24)), &masks);
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(px(&data, 10, 62), [255, 127, 127, 255], "no transfer function");
+    assert_eq!(px(&data, 34, 62), [255, 191, 191, 255], "0.5 squared is 0.25");
+    assert_eq!(renders, 2);
+}
+
+#[test]
+fn soft_mask_cache_redraws_when_only_the_transform_changes() {
+    let res = "/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R >> >> >>";
+    let objects = [
+        cache_form("", "", "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f"),
+        cache_form(res, "", "/SM gs 1 0 0 rg 0 0 72 72 re f"),
+        cache_form(res, "/Matrix [0.5 0 0 0.5 0 0]", "/SM gs 1 0 0 rg 0 0 72 72 re f"),
+    ];
+    let doc = cache_page("/XObject << /F1 6 0 R /F2 7 0 R >>", "/F1 Do /F2 Do", &objects);
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(
+        px(&data, 50, 5),
+        [255, 178, 178, 255],
+        "the unscaled form sees the 0.3 half"
+    );
+    assert_eq!(
+        px(&data, 5, 70),
+        [255, 10, 10, 255],
+        "the half-scale form paints under the 0.8 half"
+    );
+    assert_eq!(
+        px(&data, 20, 70),
+        [255, 36, 36, 255],
+        "the half-scale form draws the mask at its own scale: 20 pt is in the 0.3 half"
+    );
+    assert_eq!(renders, 2);
+}
+
+#[test]
+fn soft_mask_cache_does_not_reuse_a_mask_drawn_at_another_mask_depth() {
+    let cyclic = "/ExtGState << /SC << /SMask << /S /Luminosity /G 5 0 R /BC [1] >> >> >>";
+    let objects = [
+        cache_form(cyclic, "", "/SC gs 0 g 0 0 72 72 re f"),
+        cache_form(cyclic, "", "/SC gs 1 g 0 0 72 72 re f"),
+        cache_form(cyclic, "", "/SC gs 1 0 0 rg 0 0 20 20 re f"),
+    ];
+    let doc = cache_page(
+        "/ExtGState << /SD << /SMask << /S /Luminosity /G 6 0 R >> >> >> /XObject << /F 7 0 R >>",
+        "/F Do /SD gs 1 0 0 rg 40 0 20 20 re f",
+        &objects,
+    );
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(
+        px(&data, 10, 62),
+        WHITE,
+        "the paint inside the plain form is hidden by the depth-one mask"
+    );
+    assert_eq!(
+        px(&data, 50, 62),
+        RED,
+        "the same mask drawn one level deeper inside another mask comes out inverted"
+    );
+    assert_eq!(renders, 33, "the nested draw of the cyclic mask is a miss");
+}
+
+#[test]
+fn soft_mask_cache_redraws_for_a_canvas_of_another_size() {
+    use crate::content::graphics_state::{SoftMaskForm, SoftMaskSubtype};
+    let doc = cache_page("", "", &[cache_form("", "", "0.5 g 0 0 72 72 re f")]);
+    let resources = doc.get_page_resources(0).expect("page resources");
+    let mask = SoftMaskForm {
+        form_ref: crate::object::ObjectRef::new(5, 0),
+        subtype: SoftMaskSubtype::Luminosity,
+        backdrop: None,
+        transfer: None,
+    };
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.load_resources(&doc, &resources).expect("load resources");
+    for (index, (width, height)) in [(72, 72), (36, 72), (36, 36), (36, 36)].into_iter().enumerate() {
+        let mut canvas = tiny_skia::Pixmap::new(width, height).expect("canvas");
+        canvas.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
+        let snapshot = vec![255; canvas.data().len()];
+        let applied = renderer
+            .apply_smask_after_paint_inner(
+                &mut canvas,
+                &snapshot,
+                None,
+                None,
+                &mask,
+                &doc,
+                0,
+                &resources,
+                tiny_skia::Transform::identity(),
+            )
+            .expect("mask applies");
+        assert!(applied);
+        assert_eq!(
+            &canvas.data()[..4],
+            &[255, 127, 127, 255],
+            "canvas {index} is masked to 0.5"
+        );
+        assert_eq!(
+            renderer.smask_form_renders,
+            [1, 2, 3, 3][index],
+            "a canvas of another width or height is a miss; the same canvas again is a hit"
+        );
+    }
+}
+
+#[test]
+fn soft_mask_cache_is_not_used_while_a_knockout_group_tracks_the_paint() {
+    let res = "/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R >> >> >>";
+    let objects = [
+        cache_form("", "", "0.5 g 0 0 72 72 re f"),
+        cache_form(
+            res,
+            "/Group << /S /Transparency /I true /K true >>",
+            "/SM gs 1 0 0 rg 0 0 20 20 re f 24 0 20 20 re f 48 0 20 20 re f",
+        ),
+    ];
+    let doc = cache_page("/XObject << /Fm 6 0 R >>", "/Fm Do", &objects);
+    let (data, renders) = render_counting(&doc);
+    for x in [10, 34, 58] {
+        assert_eq!(px(&data, x, 62), [255, 127, 127, 255], "paint at x={x} is masked");
+    }
+    assert_eq!(renders, 3, "each paint in a knockout group draws the mask itself");
+}
+
+/// A mask without its own `/Resources` (object 5) reads the resources of the form that paints under it.
+/// Forms 6 and 7 each paint a red square under it, at x = 0 and x = 30, and give it an `Fm` that is
+/// object 8 (0.5 gray), object 9 (0.2 gray) or absent.
+fn borrowed_resources_page(fm6: Option<u32>, fm7: Option<u32>) -> PdfDocument {
+    let host = |fm: Option<u32>, x: u32| {
+        let xobject = fm.map(|number| format!("/Fm {number} 0 R")).unwrap_or_default();
+        cache_form(
+            &format!("/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R >> >> >> /XObject << {xobject} >>"),
+            "",
+            &format!("/SM gs {}", red_at(x)),
+        )
+    };
+    let objects = [
+        stream("/Type /XObject /Subtype /Form /BBox [0 0 72 72]", "/Fm Do"),
+        host(fm6, 0),
+        host(fm7, 30),
+        cache_form("", "", "0.5 g 0 0 72 72 re f"),
+        cache_form("", "", "0.2 g 0 0 72 72 re f"),
+    ];
+    cache_page("/XObject << /F6 6 0 R /F7 7 0 R >>", "/F6 Do /F7 Do", &objects)
+}
+
+#[test]
+fn soft_mask_cache_does_not_share_a_borrowing_mask_plane_between_hosts() {
+    let (data, renders) = render_counting(&borrowed_resources_page(Some(8), Some(9)));
+    assert_eq!(
+        px(&data, 10, 62),
+        [255, 127, 127, 255],
+        "the first host's Fm is 0.5 gray"
+    );
+    assert_eq!(
+        px(&data, 40, 62),
+        [255, 204, 204, 255],
+        "the second host's Fm is 0.2 gray"
+    );
+    assert_eq!(renders, 2, "the mask is drawn once per host");
+}
+
+#[test]
+fn soft_mask_cache_does_not_share_a_discarded_borrowing_mask_between_hosts() {
+    let (data, renders) = render_counting(&borrowed_resources_page(None, Some(8)));
+    assert_eq!(px(&data, 10, 62), RED, "a mask that paints nothing is discarded");
+    assert_eq!(
+        px(&data, 40, 62),
+        [255, 127, 127, 255],
+        "the second host's mask paints and is not discarded"
+    );
+    assert_eq!(renders, 2, "the mask is drawn once per host");
+}
+
+#[test]
+fn soft_mask_cache_remembers_a_discarded_mask_that_has_its_own_resources() {
+    let res = "/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R >> >> >>";
+    let objects = [cache_form("", "", "")];
+    let doc = cache_page(
+        res,
+        &format!("/SM gs {}{}{}", red_at(0), red_at(24), red_at(48)),
+        &objects,
+    );
+    let (data, renders) = render_counting(&doc);
+    for x in [10, 34, 58] {
+        assert_eq!(px(&data, x, 62), RED, "an empty luminosity mask is discarded at x={x}");
+    }
+    assert_eq!(renders, 1, "the discard is cached");
+}
+
+#[test]
+fn soft_mask_cache_is_not_kept_once_the_page_refused_it() {
+    let doc = soft_masked_page(SOFT_MASKED_PAINTS);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.smask_cache_refused = true;
+    let mut dpi = 72;
+    renderer
+        .render_page_at_dpi(0, &doc, None, &mut dpi)
+        .expect("page renders");
+    assert_eq!(
+        renderer.smask_form_renders, 3,
+        "a refused cache draws the mask for each paint"
+    );
+}
+
+#[test]
+fn soft_mask_cache_refusal_ends_with_the_page() {
+    let doc = soft_masked_page(SOFT_MASKED_PAINTS);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.smask_cache_refused = true;
+    renderer.render_page(&doc, 0).expect("page renders");
+    assert_eq!(
+        renderer.smask_form_renders, 1,
+        "the next page starts with the cache allowed"
+    );
+}
+
+fn page_with_mask(mask: &str) -> PdfDocument {
+    forms_document("72 72", "/SM gs 1 0 0 rg 4 4 40 40 re f", &[form("Mask", None, mask)])
+}
+
+#[test]
+fn soft_mask_cache_is_dropped_when_the_page_ends() {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let mut dpi = 72;
+    renderer
+        .render_page_at_dpi(0, &page_with_mask("0.8 g 0 0 72 72 re f"), None, &mut dpi)
+        .expect("page renders");
+    assert!(
+        renderer.smask_alpha_cache.is_some(),
+        "the page keeps its mask while it renders"
+    );
+    renderer
+        .render_page(&page_with_mask("0.8 g 0 0 72 72 re f"), 0)
+        .expect("page renders");
+    assert!(
+        renderer.smask_alpha_cache.is_none(),
+        "a finished page leaves no mask behind"
+    );
+}
+
+#[test]
+fn soft_mask_cache_is_dropped_when_the_next_page_starts() {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let mut dpi = 72;
+    let first = renderer
+        .render_page_at_dpi(0, &page_with_mask("0.8 g 0 0 72 72 re f"), None, &mut dpi)
+        .expect("first page renders")
+        .0
+        .data;
+    let second = renderer
+        .render_page_at_dpi(0, &page_with_mask("0.3 g 0 0 72 72 re f"), None, &mut dpi)
+        .expect("second page renders")
+        .0
+        .data;
+    assert_eq!(px(&first, 20, 40), [255, 51, 51, 255]);
+    assert_eq!(
+        px(&second, 20, 40),
+        [255, 178, 178, 255],
+        "the second page's mask has the first one's object number but its own content"
+    );
+    assert_eq!(renderer.smask_form_renders, 2, "each page draws its mask");
+}
+
+#[test]
+fn soft_mask_cache_replaces_the_kept_plane_when_a_new_mask_fits_alone() {
+    const PAGE_BYTES: usize = 72 * 72 * 4;
+    const PLANE_BYTES: usize = 72 * 72 * std::mem::size_of::<f32>();
+    let masks = [
+        cache_form("", "", "0.8 g 0 0 72 72 re f"),
+        cache_form("", "", "0.3 g 0 0 72 72 re f"),
+    ];
+    let extra = "/ExtGState << /A << /SMask << /S /Luminosity /G 5 0 R >> >> \
+                 /B << /SMask << /S /Luminosity /G 6 0 R >> >> >>";
+    let doc = cache_page(
+        extra,
+        &format!("/A gs {}/B gs {}{}", red_at(0), red_at(24), red_at(48)),
+        &masks,
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.knockout_resources.reset(Some(PAGE_BYTES + PLANE_BYTES));
+    let mut dpi = 72;
+    let (image, _) = renderer
+        .render_page_at_dpi(0, &doc, None, &mut dpi)
+        .expect("page renders");
+    assert_eq!(px(&image.data, 58, 62), [255, 178, 178, 255]);
+    assert_eq!(
+        renderer.smask_form_renders, 2,
+        "mask B replaces mask A's plane in the one plane the limit allows, so its second paint hits"
+    );
+    assert_eq!(
+        renderer.knockout_resources.retained_bytes() as usize,
+        PAGE_BYTES + PLANE_BYTES
+    );
+}
+
+#[test]
+fn soft_mask_cache_survives_a_paint_after_the_mask_is_reset_to_none() {
+    let masks = [cache_form("", "", "0.8 g 0 0 72 72 re f")];
+    let extra = "/ExtGState << /A << /SMask << /S /Luminosity /G 5 0 R >> >> /N << /SMask /None >> >>";
+    let doc = cache_page(
+        extra,
+        &format!("/A gs {}/N gs {}/A gs {}", red_at(0), red_at(24), red_at(48)),
+        &masks,
+    );
+    let (data, renders) = render_counting(&doc);
+    assert_eq!(px(&data, 10, 62), [255, 51, 51, 255]);
+    assert_eq!(px(&data, 34, 62), RED, "a paint after /SMask /None is unmasked");
+    assert_eq!(px(&data, 58, 62), [255, 51, 51, 255]);
+    assert_eq!(renders, 1, "the reset paint does not discard the cached plane");
+}

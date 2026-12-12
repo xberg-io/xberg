@@ -55,9 +55,11 @@ fn wildomar_page_tables_match_final_selection_in_all_output_modes() {
                         if tables { 2 } else { 0 },
                         "format={format}, structure={structure}, pages={pages}, tables={tables}"
                     );
-                    if pages || structured {
+                    if pages {
                         assert_eq!(result.pages.as_ref().unwrap().len(), 1);
                         assert_page_tables(&result);
+                    } else {
+                        assert!(result.pages.is_none(), "pages are returned only when requested");
                     }
                     if tables && structured {
                         assert_eq!(result.tables[0].table_id.as_deref(), Some("table-1"));
