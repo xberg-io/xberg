@@ -342,7 +342,7 @@ fn source_raster(bytes: &[u8]) -> image::GrayImage {
     );
     let images = pdf.page_image_handles(0).unwrap();
     assert_eq!(images.len(), 1);
-    let image = images[0].decode().unwrap().to_dynamic_image().unwrap().to_luma8();
+    let image = images[0].decode().unwrap().into_dynamic_image().unwrap().to_luma8();
     assert_eq!(image.dimensions(), (1276, 1650));
     image
 }

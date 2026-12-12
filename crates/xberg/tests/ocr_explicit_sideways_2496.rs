@@ -199,7 +199,7 @@ fn explicit_language_block_recovers_the_counterclockwise_source_grid() {
     let (_, mut config) = controls();
     let source = PdfDocument::from_bytes(PDF.to_vec()).unwrap();
     let images = source.page_image_handles(0).unwrap();
-    let raster = images[0].decode().unwrap().to_dynamic_image().unwrap().to_rgb8();
+    let raster = images[0].decode().unwrap().into_dynamic_image().unwrap().to_rgb8();
     let counterclockwise = image_pdf(&image::imageops::rotate180(&raster));
     config.ocr = Some(OcrConfig::default());
     let actual = extract("explicit-counterclockwise", &counterclockwise, &config);
@@ -219,7 +219,7 @@ fn explicit_language_block_recovers_the_upside_down_source_grid() {
     let (upright_pdf, mut config) = controls();
     let source = PdfDocument::from_bytes(PDF.to_vec()).unwrap();
     let images = source.page_image_handles(0).unwrap();
-    let sideways = images[0].decode().unwrap().to_dynamic_image().unwrap().to_rgb8();
+    let sideways = images[0].decode().unwrap().into_dynamic_image().unwrap().to_rgb8();
     let upside_down_pdf = image_pdf(&image::imageops::rotate270(&sideways));
     config.ocr = Some(
         serde_json::from_value(serde_json::json!({
@@ -254,7 +254,7 @@ fn caller_psm1_word_elements_on_an_upside_down_page_carry_no_internal_marker() {
     let (_, mut config) = controls();
     let source = PdfDocument::from_bytes(PDF.to_vec()).unwrap();
     let images = source.page_image_handles(0).unwrap();
-    let sideways = images[0].decode().unwrap().to_dynamic_image().unwrap().to_rgb8();
+    let sideways = images[0].decode().unwrap().into_dynamic_image().unwrap().to_rgb8();
     let upside_down_pdf = image_pdf(&image::imageops::rotate270(&sideways));
     config.ocr = Some(OcrConfig {
         element_config: Some(xberg::types::OcrElementConfig {
@@ -443,7 +443,7 @@ fn language_only_without_cached_osd_recovers_the_counterclockwise_and_upside_dow
     }
     let source = PdfDocument::from_bytes(PDF.to_vec()).unwrap();
     let images = source.page_image_handles(0).unwrap();
-    let sideways = images[0].decode().unwrap().to_dynamic_image().unwrap().to_rgb8();
+    let sideways = images[0].decode().unwrap().into_dynamic_image().unwrap().to_rgb8();
     let models = tempfile::tempdir().unwrap();
     let config = no_osd_config(models.path(), None);
     for (name, raster) in [
@@ -967,7 +967,7 @@ fn controls() -> (Vec<u8>, ExtractionConfig) {
     let images = source.page_image_handles(0).unwrap();
     assert_eq!(images.len(), 1);
     assert_eq!((images[0].width, images[0].height), (1650, 1276));
-    let raster = images[0].decode().unwrap().to_dynamic_image().unwrap().to_rgb8();
+    let raster = images[0].decode().unwrap().into_dynamic_image().unwrap().to_rgb8();
     assert!(
         raster
             .pixels()
