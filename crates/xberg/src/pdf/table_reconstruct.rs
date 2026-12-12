@@ -1504,12 +1504,6 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
         .unwrap_or(first_numeric_row)
 }
 
-/// Whether the first row labels every column and holds no digit, as a column header row does.
-///
-/// When the first row with enough digit cells sits deeper than the header can reach, the rows in
-/// between are body rows (section labels, wrapped descriptions), not more header rows: a
-/// complete label row above them is the whole header (the `Security | Shares | Value` row of
-/// pb_fqr-retail-blackrock-global-allocation-fund-inc_page8). ~keep
 /// Fewest later rows that must share the second row's filled cells for it to read as a body row.
 const BODY_SHAPE_MIN_REPEATS: usize = 3;
 
@@ -1536,6 +1530,12 @@ fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
             == BODY_SHAPE_MIN_REPEATS
 }
 
+/// Whether the first row labels every column and holds no digit, as a column header row does.
+///
+/// When the first row with enough digit cells sits deeper than the header can reach, the rows in
+/// between are body rows (section labels, wrapped descriptions), not more header rows: a
+/// complete label row above them is the whole header (the `Security | Shares | Value` row of
+/// pb_fqr-retail-blackrock-global-allocation-fund-inc_page8). ~keep
 fn starts_with_complete_label_row(table: &[Vec<String>]) -> bool {
     table.first().is_some_and(|row| {
         !row.is_empty() && row.iter().all(|cell| !cell.trim().is_empty()) && digit_cell_count(row) == 0
