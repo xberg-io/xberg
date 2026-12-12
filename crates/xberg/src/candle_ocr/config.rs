@@ -223,7 +223,7 @@ where
         )));
     }
     // The PDF OCR route stamps `source_dpi`, `page_rotation_degrees`, and (GH#1894)
-    // `known_full_page_scan` into every backend's shared `backend_options` object regardless of
+    // `known_full_page_scan`, and (when the request disables caching) `use_cache` into every backend's shared `backend_options` object regardless of
     // which backend will read it (xberg#1672,
     // `extractors::pdf::ocr::pipeline::ocr_config_with_page_rotation_hint`), and
     // `OcrConfig::backend_options`'s own contract says unknown keys are silently ignored. No
@@ -236,6 +236,7 @@ where
         obj.remove(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION);
         obj.remove(crate::core::config::ocr::PAGE_ROTATION_DEGREES_BACKEND_OPTION);
         obj.remove(crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION);
+        obj.remove(crate::core::config::ocr::USE_CACHE_BACKEND_OPTION);
     }
     serde_json::from_value(value)
         .map_err(|error| XbergError::validation(format!("invalid {backend_name} backend_options: {error}")))
@@ -508,6 +509,28 @@ mod tests {
         // A hint alongside a real option must still combine correctly, not disappear with the
         // rest of the object.
         let mixed = serde_json::json!({"source_dpi": 150.0, "task": "table"});
+        let paddle_mixed: PaddleOcrVlBackendOptions =
+            parse_backend_options(Some(&mixed), "candle-paddleocr-vl").unwrap();
+        assert_eq!(paddle_mixed.task, Some(PaddleOcrVlTaskKind::Table));
+    }
+
+    /// `ExtractionConfig::use_cache = false` (`--no-cache`) is forwarded as `use_cache: false`
+    /// in the shared `backend_options` of every OCR backend; strict candle option structs must
+    /// not reject it.
+    #[test]
+    fn should_ignore_use_cache_in_candle_backend_options() {
+        let cache_off = serde_json::json!({"use_cache": false});
+        let trocr: TrocrBackendOptions = parse_backend_options(Some(&cache_off), "candle-trocr").unwrap();
+        assert_eq!(trocr, TrocrBackendOptions::default());
+        let paddle: PaddleOcrVlBackendOptions = parse_backend_options(Some(&cache_off), "candle-paddleocr-vl").unwrap();
+        assert_eq!(paddle, PaddleOcrVlBackendOptions::default());
+        let glm: GlmOcrBackendOptions = parse_backend_options(Some(&cache_off), "candle-glm-ocr").unwrap();
+        assert_eq!(glm, GlmOcrBackendOptions::default());
+        let deepseek: DeepseekOcrBackendOptions =
+            parse_backend_options(Some(&cache_off), "candle-deepseek-ocr").unwrap();
+        assert_eq!(deepseek, DeepseekOcrBackendOptions::default());
+
+        let mixed = serde_json::json!({"use_cache": false, "task": "table"});
         let paddle_mixed: PaddleOcrVlBackendOptions =
             parse_backend_options(Some(&mixed), "candle-paddleocr-vl").unwrap();
         assert_eq!(paddle_mixed.task, Some(PaddleOcrVlTaskKind::Table));
