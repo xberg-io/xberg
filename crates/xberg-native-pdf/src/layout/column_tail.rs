@@ -229,7 +229,11 @@ mod tests {
         page.extend(columns());
         assert!(closes_column_set(&page, &line(592.0 - 36.0, 11.0, true, false)));
         // With the title as the column's only other line the column has one line to measure from.
-        let two = vec![line(760.0, 11.0, true, false), line(700.0, 11.0, false, true), line(686.0, 11.0, false, true)];
+        let two = vec![
+            line(760.0, 11.0, true, false),
+            line(700.0, 11.0, false, true),
+            line(686.0, 11.0, false, true),
+        ];
         assert!(!closes_column_set(&two, &line(600.0, 11.0, true, false)));
     }
 
