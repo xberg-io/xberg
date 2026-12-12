@@ -51,7 +51,7 @@ jobs:
           submodules: false
 
       - name: Test the baseline script
-        run: python3 -m unittest scripts/ci/test_corpus_baseline.py
+        run: python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_baseline_retry.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
