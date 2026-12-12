@@ -228,3 +228,111 @@ fn type3_font_selected_by_ext_g_state_beside_a_colliding_resource_paints_its_own
     assert_ne!(plain, raster(pdf("", "", "")), "the glyphs paint");
     assert_eq!(colliding, plain);
 }
+
+/// A Type 3 font whose one glyph, `a`, is a filled square of `size` glyph units.
+fn type3_font_objects(font: u32, procs: u32, size: u32) -> [(u32, String); 2] {
+    let procedure = format!("1000 0 d0 0 0 {size} {size} re f");
+    [
+        (
+            font,
+            format!(
+                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+                 /CharProcs << /a {procs} 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> \
+                 /FirstChar 97 /LastChar 97 /Widths [1000] >>"
+            ),
+        ),
+        (
+            procs,
+            format!("<< /Length {} >>\nstream\n{procedure}\nendstream", procedure.len()),
+        ),
+    ]
+}
+
+fn stream(id: u32, dict: &str, content: &str) -> (u32, String) {
+    (
+        id,
+        format!("<< {dict} /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    )
+}
+
+/// The page selects font 8 (a small square) through `/GS0`, then draws a form whose own `/Font`
+/// resource, named `font5_name`, is font 5 (a large square). A resource name that decodes to the
+/// key the ExtGState reader gave font 8 must still select font 5.
+fn form_resource_named(font5_name: &str) -> Vec<u8> {
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R /Resources << /XObject \
+             << /Fm 9 0 R >> /ExtGState << /GS0 << /Font [8 0 R 40] >> >> >> >>"
+                .to_string(),
+        ),
+        stream(4, "", "/GS0 gs BT 20 100 Td (a) Tj ET /Fm Do"),
+        stream(
+            9,
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 200 150] /Resources << /Font << /{font5_name} 5 0 R >> >>"
+            ),
+            &format!("BT /{font5_name} 40 Tf 20 20 Td (a) Tj ET"),
+        ),
+    ];
+    objects.extend(type3_font_objects(5, 6, 1000));
+    objects.extend(type3_font_objects(8, 10, 400));
+    build_pdf_from_objects(&objects)
+}
+
+#[test]
+fn font_resource_named_like_an_ext_g_state_key_draws_its_own_type3_font() {
+    let colliding = raster(form_resource_named("~gs#208#200"));
+    let plain = raster(form_resource_named("F5"));
+    assert_ne!(plain, raster(pdf("", "", "")), "the glyphs paint");
+    assert_eq!(colliding, plain);
+}
+
+/// Two annotations: the first selects font 5 (a large square) through `/GS0`, the second names
+/// font 8 (a small square) `second_name` and selects it with `Tf`. A resource scope must not
+/// carry the first annotation's ExtGState font into the second.
+fn annotations(second_name: &str) -> Vec<u8> {
+    let appearance = |id: u32, resources: &str, content: &str| {
+        stream(
+            id,
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 100 50] /Resources << {resources} >>"),
+            content,
+        )
+    };
+    let annotation = |rect: &str, appearance: u32| {
+        format!("<< /Type /Annot /Subtype /Stamp /Rect [{rect}] /F 4 /AP << /N {appearance} 0 R >> >>")
+    };
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Annots [11 0 R 12 0 R] >>".to_string(),
+        ),
+        (11, annotation("10 10 110 60", 13)),
+        (12, annotation("10 80 110 130", 14)),
+        appearance(
+            13,
+            "/ExtGState << /GS0 << /Font [5 0 R 40] >> >>",
+            "/GS0 gs BT 2 2 Td (a) Tj ET",
+        ),
+        appearance(
+            14,
+            &format!("/Font << /{second_name} 8 0 R >>"),
+            &format!("BT /{second_name} 40 Tf 2 2 Td (a) Tj ET"),
+        ),
+    ];
+    objects.extend(type3_font_objects(5, 6, 1000));
+    objects.extend(type3_font_objects(8, 10, 400));
+    build_pdf_from_objects(&objects)
+}
+
+#[test]
+fn ext_g_state_font_of_one_annotation_does_not_leak_into_the_next() {
+    let colliding = raster(annotations("~gs#205#200"));
+    let plain = raster(annotations("F8"));
+    assert_ne!(plain, raster(pdf("", "", "")), "the glyphs paint");
+    assert_eq!(colliding, plain);
+}

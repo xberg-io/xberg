@@ -41,8 +41,9 @@ impl PageRenderer {
             return;
         };
         if vacant {
+            self.ext_g_state_fonts
+                .insert(key.clone(), (Arc::clone(&info), font.reference.clone()));
             self.fonts.insert(key.clone(), info);
-            self.ext_g_state_fonts.insert(key.clone(), font.reference.clone());
         }
         self.op_tf(st, &key, font.size);
     }
