@@ -1782,10 +1782,9 @@ impl FontInfo {
                 Self::parse_encoding(&resolved_enc_obj, doc, font_program_enc_cache.as_ref(), is_type3)?;
 
             // When /Encoding is a named encoding (e.g., /WinAnsiEncoding) AND the font
-            // has an embedded program, merge the font program's encoding. This handles
-            // fonts where the program maps glyphs to non-standard code positions
-            // (e.g., space at 0xCA) that the named encoding maps differently.
-            // The font program's mappings override the standard encoding. ~keep
+            // has an embedded program, merge the font program's encoding. Per ISO 32000-1
+            // §9.6.6.1 the named encoding is the base, so the program's built-in encoding
+            // only fills the codes the named encoding leaves undefined. ~keep
             if matches!(parsed_enc, Encoding::Standard(_))
                 && let Some(prog_enc) = &font_program_enc_cache
             {
@@ -1827,6 +1826,9 @@ impl FontInfo {
                         custom_map.insert(code, ch);
                     }
                     for (&code, &ch) in prog_enc {
+                        if custom_map.contains_key(&code) {
+                            continue;
+                        }
                         custom_map.insert(code, ch);
                         if !is_ligature_char(ch) {
                             continue;
@@ -3529,9 +3531,8 @@ impl FontInfo {
             '\u{02D9}', '\u{02DD}', '\u{02DB}', '\u{02C7}',
         ];
         match &self.encoding {
-            // The per-family tables already measure the ASCII range of a named encoding, whose
-            // lookup reads code 96 as a grave even under StandardEncoding's `quoteleft`;
-            // MacRomanEncoding's 96 is the grave. ~keep
+            // The per-family tables already measure the ASCII range of a named encoding;
+            // MacRomanEncoding's 96 is the grave, StandardEncoding's is `quoteleft`. ~keep
             Encoding::Standard(name) if code > 126 || (code == 96 && name == "MacRomanEncoding") => {
                 standard_encoding_lookup(name, code).is_some_and(|glyph| {
                     let mut glyphs = glyph.chars();
@@ -6692,11 +6693,13 @@ pub(super) fn standard_encoding_lookup(encoding: &str, code: u8) -> Option<Strin
             // Using ISO-8859-1 fallback here would produce wrong characters for ligatures,
             // smart quotes, accents, and other typographic characters. ~keep
             if (32..=126).contains(&code) {
-                // Most codes in 32–126 match ASCII, with one notable exception:
+                // Most codes in 32–126 match ASCII, with two exceptions:
                 // 0x27 = "quoteright" → U+2019 (RIGHT SINGLE QUOTATION MARK)
+                // 0x60 = "quoteleft" → U+2018 (LEFT SINGLE QUOTATION MARK)
                 // All other printable ASCII codes are identity-mapped. ~keep
                 let ch = match code {
                     0x27 => '\u{2019}',
+                    0x60 => '\u{2018}',
                     _ => code as char,
                 };
                 Some(ch.to_string())
