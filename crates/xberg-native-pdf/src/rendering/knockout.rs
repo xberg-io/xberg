@@ -1,3 +1,4 @@
+use super::region_snapshot::{PixelRect, RgbaSnapshot, mask_coverage_bounds};
 use super::{PageRenderer, is_paint_operator};
 use crate::content::GraphicsState;
 use crate::content::operators::Operator;
@@ -133,19 +134,17 @@ impl PatternShape {
 }
 
 pub(super) struct KnockoutBackdrop {
-    rgba: Vec<u8>,
+    rgba: RgbaSnapshot,
     cmyk: Option<Vec<u8>>,
     spots: Option<Vec<u8>>,
 }
 
 impl KnockoutBackdrop {
-    pub(super) fn capture(renderer: &PageRenderer, pixmap: &Pixmap) -> Self {
-        #[cfg(test)]
-        renderer
-            .rgba_snapshot_bytes
-            .fetch_add(pixmap.data().len(), std::sync::atomic::Ordering::Relaxed);
+    /// Holds the pixels inside `bounds`, which must contain every pixel the group's paints can
+    /// reach; `None` holds none, for a group whose clip admits no pixel.
+    pub(super) fn capture(renderer: &PageRenderer, pixmap: &Pixmap, bounds: Option<PixelRect>) -> Self {
         Self {
-            rgba: pixmap.data().to_vec(),
+            rgba: renderer.group_snapshot(pixmap, bounds),
             cmyk: renderer.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec()),
             spots: renderer
                 .cmyk_sidecar
@@ -155,7 +154,7 @@ impl KnockoutBackdrop {
     }
 
     pub(super) fn restore(&self, renderer: &mut PageRenderer, pixmap: &mut Pixmap) {
-        pixmap.data_mut().copy_from_slice(&self.rgba);
+        self.rgba.restore(pixmap);
         if let Some(sidecar) = renderer.cmyk_sidecar.as_mut() {
             if let Some(cmyk) = &self.cmyk {
                 sidecar.restore_cmyk(cmyk);
@@ -167,7 +166,18 @@ impl KnockoutBackdrop {
     }
 
     fn merge(&mut self, renderer: &PageRenderer, scratch: &Pixmap, backdrop: &Self, shape: &KnockoutShape) {
-        merge_lanes(&mut self.rgba, scratch.data(), &backdrop.rgba, &shape.coverage, true);
+        // Outside the held rectangle no paint reached: scratch, accumulator and backdrop agree
+        // there, so the merge would leave those pixels as they are.
+        for ((first, accumulator), (_, initial)) in self.rgba.rows_mut().zip(backdrop.rgba.rows()) {
+            let pixels = accumulator.len() / 4;
+            merge_lanes(
+                accumulator,
+                &scratch.data()[first * 4..(first + pixels) * 4],
+                initial,
+                &shape.coverage[first..first + pixels],
+                true,
+            );
+        }
         if let Some(sidecar) = &renderer.cmyk_sidecar {
             if let (Some(accumulator), Some(initial)) = (&mut self.cmyk, &backdrop.cmyk) {
                 merge_lanes(accumulator, sidecar.cmyk(), initial, &shape.coverage, true);
@@ -210,10 +220,16 @@ pub(super) struct KnockoutGroup {
 }
 
 impl KnockoutGroup {
-    fn new(renderer: &PageRenderer, pixmap: &Pixmap) -> Self {
+    /// `clip` is the clip the group's operators start from; every paint in the group is confined
+    /// to it, so the backdrops hold only the pixels it covers.
+    fn new(renderer: &PageRenderer, pixmap: &Pixmap, clip: Option<&tiny_skia::Mask>) -> Self {
+        let full = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
+        let bounds = clip
+            .filter(|clip| (clip.width(), clip.height()) == (pixmap.width(), pixmap.height()))
+            .map_or(Some(full), mask_coverage_bounds);
         Self {
-            backdrop: KnockoutBackdrop::capture(renderer, pixmap),
-            accumulator: KnockoutBackdrop::capture(renderer, pixmap),
+            backdrop: KnockoutBackdrop::capture(renderer, pixmap, bounds),
+            accumulator: KnockoutBackdrop::capture(renderer, pixmap, bounds),
             shape: KnockoutShape::new(pixmap.width(), pixmap.height()),
             pending_paint: false,
         }
@@ -662,7 +678,7 @@ impl PageRenderer {
             return self.execute_without_knockout(pixmap, base_transform, operators, doc, page_num, resources);
         };
         let parent_shape = self.knockout_shape.take();
-        let mut group = KnockoutGroup::new(self, pixmap);
+        let mut group = KnockoutGroup::new(self, pixmap, entry.as_ref().and_then(|entry| entry.clip.as_ref()));
         self.form_entry = entry.clone();
         let result = self.execute_operators_with_backdrop(
             pixmap,
