@@ -171,12 +171,16 @@ pub(super) fn path_paint_bounds(
         return whole;
     };
     let reach = stroke.map_or(0.0, |gs| {
-        let scale = (transform.sx * transform.sx
-            + transform.kx * transform.kx
-            + transform.ky * transform.ky
-            + transform.sy * transform.sy)
-            .sqrt();
-        gs.line_width.abs() / 2.0 * scale * gs.miter_limit.max(std::f32::consts::SQRT_2)
+        // f64: squaring tiny f32 coefficients underflows to zero while a huge width still reaches.
+        let (sx, kx, ky, sy) = (
+            f64::from(transform.sx),
+            f64::from(transform.kx),
+            f64::from(transform.ky),
+            f64::from(transform.sy),
+        );
+        let scale = (sx * sx + kx * kx + ky * ky + sy * sy).sqrt();
+        let miter = f64::from(gs.miter_limit.max(std::f32::consts::SQRT_2));
+        (f64::from(gs.line_width.abs()) / 2.0 * scale * miter) as f32
     });
     let margin = PATH_PIXEL_MARGIN + reach;
     if !margin.is_finite() {

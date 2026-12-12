@@ -465,3 +465,22 @@ fn paint_bounds_cover_the_stroke_and_stay_on_the_raster() {
         "a paint past the raster holds nothing"
     );
 }
+
+#[test]
+fn paint_bounds_reach_a_wide_stroke_under_a_tiny_transform() {
+    let pixmap = Pixmap::new(64, 64).expect("pixmap");
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(0.0, 0.0);
+    builder.line_to(1.0, 0.0);
+    let path = builder.finish().expect("path");
+    let tiny = tiny_skia::Transform::from_row(1e-25, 0.0, 0.0, 1e-25, 32.0, 32.0);
+    let gs = crate::content::graphics_state::GraphicsState {
+        line_width: 1e26,
+        ..Default::default()
+    };
+    let stroke = path_paint_bounds(&pixmap, &path, tiny, Some(&gs)).expect("stroke bounds");
+    assert!(
+        stroke.left <= 32 - 5 && stroke.right >= 32 + 5 && stroke.top <= 32 - 5 && stroke.bottom >= 32 + 5,
+        "a stroke reaching 5 device pixels is covered, got {stroke:?}"
+    );
+}
