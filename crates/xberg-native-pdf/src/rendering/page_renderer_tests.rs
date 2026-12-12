@@ -1474,3 +1474,16 @@ fn type3_glyph_in_a_form_is_bounded_by_the_caller_clip_and_its_own_clip() {
     assert_eq!(columns, (20..60).collect::<Vec<_>>());
     assert_eq!(rows, (40..80).collect::<Vec<_>>());
 }
+
+/// Every glyph of a string shown under one clip enters its procedure with a handle on that mask
+/// (`Arc` clone), not a page-sized copy.
+#[test]
+fn type3_glyphs_under_one_clip_share_the_mask() {
+    use crate::document::PdfDocument;
+
+    let content = b"q 0 0 100 100 re W n BT /T3 5 Tf 1 0 0 rg 10 10 Td (AAAA) Tj ET Q";
+    let doc = PdfDocument::from_bytes(build_type3_rect_pdf_showing(content)).expect("parse");
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72));
+    renderer.render_page(&doc, 0).expect("render page");
+    assert_eq!(renderer.type3_clip_shares, 4);
+}

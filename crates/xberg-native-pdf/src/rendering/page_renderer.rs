@@ -362,6 +362,9 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
+    /// Glyph procedures entered under a shared clip mask (a refcount bump, not a copy).
+    #[cfg(test)]
+    type3_clip_shares: usize,
     form_depth: u32,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
@@ -469,7 +472,7 @@ enum ScnColorSpaceResolution {
 #[derive(Clone)]
 pub(super) struct FormEntry {
     pub(super) gs: Option<GraphicsState>,
-    pub(super) clip: Option<tiny_skia::Mask>,
+    pub(super) clip: Option<Arc<tiny_skia::Mask>>,
 }
 
 /// Read-only paint context threaded through the post-paint colour-lane
@@ -1242,7 +1245,7 @@ impl PageRenderer {
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
         // Depth 0 carries the caller's clip; `Q` never pops below it.
         if let Some(clip) = entry.and_then(|e| e.clip) {
-            st.clip_stack[0] = Some(Arc::new(clip));
+            st.clip_stack[0] = Some(clip);
         }
         for op in operators {
             if self.image_selection.is_some_and(|(_, include)| include) {
@@ -2511,7 +2514,7 @@ impl PageRenderer {
                     seed.blend_mode = "Normal".to_string();
                     seed
                 }),
-                clip: bbox_clip,
+                clip: bbox_clip.map(Arc::new),
             };
             let mut work_fallback = None;
             self.form_entry = Some(group_entry.clone());
@@ -2628,7 +2631,8 @@ impl PageRenderer {
                         .then(|| form_bbox_clip(dict, doc, pixmap, combined_transform))
                         .flatten(),
                     invocation.and_then(|context| context.clip),
-                ),
+                )
+                .map(Arc::new),
             });
             self.execute_operators(pixmap, combined_transform, &operators, doc, page_num, form_resources)?;
         }

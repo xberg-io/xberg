@@ -853,7 +853,7 @@ impl PageRenderer {
         // outside its own clip and keeps the whole page.
         let clip = entry
             .as_ref()
-            .and_then(|entry| entry.clip.as_ref())
+            .and_then(|entry| entry.clip.as_deref())
             .filter(|_| !may_show_type3_text(doc, operators, resources, true));
         let mut group = KnockoutGroup::new(self, pixmap, clip);
         self.form_entry = entry.clone();
