@@ -10625,7 +10625,7 @@ mod unread_page_blank_flag_tests {
         ) -> crate::Result<crate::types::ExtractedDocument> {
             if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                 if self.fail_after_stop {
-                    self.token.set_deadline(std::time::Instant::now());
+                    self.token.set_deadline(web_time::Instant::now());
                 } else {
                     self.token.request_stop();
                 }
@@ -10694,7 +10694,7 @@ mod unread_page_blank_flag_tests {
             ..Default::default()
         };
 
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let result = extract_whole_pdf(&shifted_to_unicode_pdf_pages(WRONG_MAPPING_PROSE, 0, 4, true), &config).await;
         let took = started.elapsed();
 

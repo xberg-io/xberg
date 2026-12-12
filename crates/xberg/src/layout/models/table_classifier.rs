@@ -117,7 +117,7 @@ impl TableClassifier {
 
         let input_tensor = preprocess_lcnet(table_img)?;
 
-        let inference_start = std::time::Instant::now();
+        let inference_start = web_time::Instant::now();
         let outputs = self
             .session
             .run(vec![(
