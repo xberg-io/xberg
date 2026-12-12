@@ -515,6 +515,15 @@ impl OrgModeExtractor {
                                 }
                             }
                         }
+                        // A priority cookie (`[#A]`, `[#1]`) follows the keyword and is not heading text.
+                        if let Some(rest) = heading_text.strip_prefix("[#")
+                            && let Some(close) = rest.find(']')
+                            && (1..=2).contains(&close)
+                            && rest[..close].chars().all(|c| c.is_ascii_alphanumeric())
+                            && (rest.len() == close + 1 || rest[close + 1..].starts_with(' '))
+                        {
+                            heading_text = rest[close + 1..].trim_start();
+                        }
                         if let Some(tag_start) = heading_text.rfind(" :") {
                             let potential_tags = &heading_text[tag_start + 1..];
                             if potential_tags.ends_with(':') && potential_tags.len() > 2 {
@@ -1535,6 +1544,24 @@ mod tests {
             !content.contains("[["),
             "Raw org link syntax should be stripped by inline markup processing"
         );
+    }
+
+    #[test]
+    fn test_heading_drops_the_priority_cookie() {
+        let headings = |src: &str| -> Vec<String> {
+            OrgModeExtractor::build_internal_document(src)
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Heading { .. }))
+                .map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(headings("* TODO [#A] Task :tag:\n"), ["Task"]);
+        assert_eq!(headings("** [#B] Plain\n"), ["Plain"]);
+        assert_eq!(headings("* DONE [#1] Numbered\n"), ["Numbered"]);
+        // Brackets that are not a priority cookie stay.
+        assert_eq!(headings("* [#ABC] not a cookie\n"), ["[#ABC] not a cookie"]);
+        assert_eq!(headings("* [2024-01-01] dated\n"), ["[2024-01-01] dated"]);
     }
 
     #[test]
