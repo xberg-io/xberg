@@ -29,6 +29,7 @@ fn native(rows: Vec<TableRow>, has_header: bool, col_count: usize) -> NativeTabl
         has_header,
         col_count,
         bbox: None,
+        closed_box: false,
     }
 }
 

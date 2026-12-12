@@ -72,6 +72,7 @@ fn fixture() -> (Vec<SegmentData>, TableSources, Table) {
         has_header: false,
         col_count: 1,
         bbox: None,
+        closed_box: false,
     };
     let table = Table {
         cells: vec![vec!["0.6 0.4".into()]],

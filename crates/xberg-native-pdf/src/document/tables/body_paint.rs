@@ -486,6 +486,7 @@ fn body_at(events: &[Paint]) -> Option<Table> {
         has_header: false,
         col_count: axes.len() + 1,
         bbox: Some(bounds),
+        closed_box: false,
     })
 }
 

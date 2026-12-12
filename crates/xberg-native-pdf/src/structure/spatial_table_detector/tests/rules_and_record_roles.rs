@@ -1148,6 +1148,7 @@ fn test_reject_table_with_too_many_empty_cells() {
         has_header: true,
         col_count,
         bbox: None,
+        closed_box: false,
     };
     // 5 rows * 12 cols = 60 total, 3 + 4*2 = 11 filled, 49 empty → 81.7% empty ~keep
     assert!(
@@ -1181,6 +1182,7 @@ fn test_valid_table_passes_validation() {
         has_header: true,
         col_count,
         bbox: None,
+        closed_box: false,
     };
     assert!(is_valid_table(&table), "Well-populated table should pass validation");
 }
@@ -1232,6 +1234,7 @@ fn test_narrow_shallow_table_rejected_as_false_positive() {
         has_header: false,
         col_count,
         bbox: None,
+        closed_box: false,
     };
     assert!(
         !is_valid_table(&table),
@@ -1275,6 +1278,7 @@ fn test_narrow_deep_table_still_accepted() {
         has_header: true,
         col_count,
         bbox: None,
+        closed_box: false,
     };
     assert!(
         is_valid_table(&table),
@@ -1324,6 +1328,7 @@ fn test_narrow_sparse_table_with_missing_right_value_accepted() {
         has_header: false,
         col_count,
         bbox: None,
+        closed_box: false,
     };
     assert!(
         is_valid_table(&table),

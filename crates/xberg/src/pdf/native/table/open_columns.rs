@@ -305,6 +305,7 @@ mod tests {
             has_header: true,
             col_count: 2,
             bbox: Some(Rect::new(100.0, TABLE_TOP - height, 100.0, height)),
+            closed_box: false,
         }
     }
 

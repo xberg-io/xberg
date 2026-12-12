@@ -24,6 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
 use xberg_native_pdf::elements::{PathContent, PathOperation};
 
+pub(crate) mod closed_box;
 mod definition_grid;
 mod leading_titles;
 mod open_columns;
@@ -42,6 +43,8 @@ pub(crate) struct NativeTable {
     pub scripts: Option<scripts::TableScripts>,
     pub complete_leading_header: bool,
     pub source_members: Option<source_members::TableSources>,
+    /// A closed box formed a cell of the table. ~keep
+    pub closed_box: bool,
 }
 
 pub(crate) fn finite_table_bounds(bounds: BoundingBox) -> bool {
@@ -429,6 +432,7 @@ fn append_tagged_tables(
             grid,
             scripts: None,
             source_members: None,
+            closed_box: false,
         });
     }
 }
@@ -534,6 +538,7 @@ fn append_extracted_table(
         ..Default::default()
     };
     tables.push(NativeTable {
+        closed_box: extracted_table.closed_box,
         scripts: scripts::capture(&extracted_table, &table.cells, context.source_spans),
         complete_leading_header: complete_leading_header(&extracted_table),
         source_members: context
@@ -5197,6 +5202,7 @@ mod tests {
             col_count: 3,
             has_header: true,
             bbox: None,
+            ..Default::default()
         };
         let (cells, markdown, grid) = convert_extracted_table(&table);
         let grid = grid.unwrap();
@@ -5267,6 +5273,7 @@ mod tests {
             has_header: true,
             col_count: 2,
             bbox: None,
+            ..Default::default()
         };
 
         let (cells, markdown, _) = convert_extracted_table(&table);
@@ -5312,6 +5319,7 @@ mod tests {
             has_header: false,
             col_count: 1,
             bbox: None,
+            ..Default::default()
         };
 
         let (cells, markdown, _) = convert_extracted_table(&table);
@@ -5328,6 +5336,7 @@ mod tests {
             has_header: false,
             col_count: 0,
             bbox: None,
+            ..Default::default()
         };
 
         let (cells, markdown, _) = convert_extracted_table(&table);

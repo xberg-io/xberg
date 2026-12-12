@@ -620,6 +620,7 @@ fn restart_grid(y: f32, values: [&str; 2]) -> Table {
         has_header: false,
         col_count: 5,
         bbox: Some(Rect::new(0.0, y, 300.0, 50.0)),
+        closed_box: false,
     }
 }
 
@@ -657,6 +658,7 @@ fn outlined_grid(x: f32, y: f32, width: f32, rows: &[&[&str]]) -> OutlinedGrid {
         has_header: false,
         col_count: rows[0].len(),
         bbox: Some(Rect::new(x, y, width, height)),
+        closed_box: false,
     };
     let horizontal = [y, y + height].map(|coord| Edge {
         coord,
