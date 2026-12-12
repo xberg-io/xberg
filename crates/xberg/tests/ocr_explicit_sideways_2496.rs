@@ -342,18 +342,20 @@ fn upright_osd_preserves_its_existing_cells_and_content() {
     {
         // Invariants first: the per-page pipeline route keeps every matched source token and
         // does not duplicate prose (the whole-document route's pre-existing duplication reads
-        // ~942 words, i.e. 469 words beyond its 473 matches; this route serves exactly the 13
-        // non-source words). The SHAs are additional byte-level pins so the served contract
-        // cannot drift silently. ~keep
+        // ~942 words, i.e. 469 words beyond its 473 matches; this route serves exactly the 15
+        // misread non-source tokens
+        // that Tesseract 5.5.5 emits (5.5.4 emitted 13, hashing
+        // 358bb58799d345222e25af8e3d98340dc21cf0fa75ed25a73e63126b71c7c83b). The SHAs are
+        // additional byte-level pins so the served contract cannot drift silently. ~keep
         assert_eq!(source_matches(&result.content), 473);
         assert_eq!(
             result.content.split_whitespace().count() - source_matches(&result.content),
-            13,
+            15,
             "no duplicated prose: only the non-source words beyond the 473 matches"
         );
         assert_eq!(
             hex::encode(Sha256::digest(result.content.as_bytes())),
-            "358bb58799d345222e25af8e3d98340dc21cf0fa75ed25a73e63126b71c7c83b"
+            "68f71a8f374b26355cbc015e0625b15a2271794dac67368f5201c4b1a7027dd3"
         );
         assert_eq!(
             hex::encode(Sha256::digest(serde_json::to_vec(&result.tables[0].cells).unwrap())),
