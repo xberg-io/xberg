@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1615050847; // alef:dart-schema-salt original=2142136632
+  int get rustContentHash => -929693589; // alef:dart-schema-salt original=2142136632
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -22576,16 +22576,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   KeywordConfig dco_decode_keyword_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return KeywordConfig(
       algorithm: dco_decode_keyword_algorithm(arr[0]),
       maxKeywords: dco_decode_i_64(arr[1]),
-      minScore: dco_decode_f_64(arr[2]),
-      ngramRange: dco_decode_ngram_range(arr[3]),
-      language: dco_decode_opt_String(arr[4]),
-      yakeParams: dco_decode_opt_box_autoadd_yake_params(arr[5]),
-      rakeParams: dco_decode_opt_box_autoadd_rake_params(arr[6]),
+      maxInputBytes: dco_decode_i_64(arr[2]),
+      minScore: dco_decode_f_64(arr[3]),
+      ngramRange: dco_decode_ngram_range(arr[4]),
+      language: dco_decode_opt_String(arr[5]),
+      yakeParams: dco_decode_opt_box_autoadd_yake_params(arr[6]),
+      rakeParams: dco_decode_opt_box_autoadd_rake_params(arr[7]),
     );
   }
 
@@ -32726,6 +32727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_algorithm = sse_decode_keyword_algorithm(deserializer);
     var var_maxKeywords = sse_decode_i_64(deserializer);
+    var var_maxInputBytes = sse_decode_i_64(deserializer);
     var var_minScore = sse_decode_f_64(deserializer);
     var var_ngramRange = sse_decode_ngram_range(deserializer);
     var var_language = sse_decode_opt_String(deserializer);
@@ -32734,6 +32736,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return KeywordConfig(
       algorithm: var_algorithm,
       maxKeywords: var_maxKeywords,
+      maxInputBytes: var_maxInputBytes,
       minScore: var_minScore,
       ngramRange: var_ngramRange,
       language: var_language,
@@ -44695,6 +44698,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_keyword_algorithm(self.algorithm, serializer);
     sse_encode_i_64(self.maxKeywords, serializer);
+    sse_encode_i_64(self.maxInputBytes, serializer);
     sse_encode_f_64(self.minScore, serializer);
     sse_encode_ngram_range(self.ngramRange, serializer);
     sse_encode_opt_String(self.language, serializer);
