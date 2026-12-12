@@ -43,6 +43,19 @@ pub mod tree_sitter;
 ))]
 mod warm_report;
 
+#[cfg(all(
+    unix,
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
+pub use cache::seal_model_store_command;
 #[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
 pub use cache::seed_classic_ocr_command;
 #[cfg(any(

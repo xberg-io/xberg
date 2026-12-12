@@ -90,6 +90,19 @@ use commands::embed_command;
 ))]
 use commands::load_config;
 use commands::overrides::ExtractionOverrides;
+#[cfg(all(
+    unix,
+    any(
+        feature = "embeddings",
+        feature = "layout-detection",
+        feature = "paddle-ocr",
+        feature = "tree-sitter",
+        feature = "ner-onnx",
+        feature = "classification-onnx",
+        feature = "captioning-onnx"
+    )
+))]
+use commands::seal_model_store_command;
 #[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
 use commands::seed_classic_ocr_command;
 #[cfg(feature = "api")]
@@ -595,6 +608,32 @@ enum CacheCommands {
     Manifest {
         /// Output format (text or json)
         #[arg(short, long, default_value = "json")]
+        format: WireFormat,
+    },
+
+    #[cfg(all(
+        unix,
+        any(
+            feature = "embeddings",
+            feature = "layout-detection",
+            feature = "paddle-ocr",
+            feature = "tree-sitter",
+            feature = "ner-onnx",
+            feature = "classification-onnx",
+            feature = "captioning-onnx"
+        )
+    ))]
+    /// Record the SHA-256 identity of every file in a read-only model store
+    ///
+    /// Writes `.xberg-store-manifest` in the store root so processes that find the
+    /// store through XBERG_MODEL_PATH can skip re-hashing files. Run as root against
+    /// a store the runtime user cannot write; the manifest is ignored otherwise.
+    SealModelStore {
+        /// Model store root (a Hugging Face cache root listed in XBERG_MODEL_PATH)
+        root: PathBuf,
+
+        /// Output format (text or json)
+        #[arg(short, long, default_value = "text")]
         format: WireFormat,
     },
 
@@ -1183,6 +1222,21 @@ fn main() -> Result<()> {
             }
             CacheCommands::Manifest { format } => {
                 manifest_command(format)?;
+            }
+            #[cfg(all(
+                unix,
+                any(
+                    feature = "embeddings",
+                    feature = "layout-detection",
+                    feature = "paddle-ocr",
+                    feature = "tree-sitter",
+                    feature = "ner-onnx",
+                    feature = "classification-onnx",
+                    feature = "captioning-onnx"
+                )
+            ))]
+            CacheCommands::SealModelStore { root, format } => {
+                seal_model_store_command(root, format)?;
             }
             #[cfg(all(feature = "paddle-ocr", feature = "sceptre-ocr"))]
             CacheCommands::SeedClassicOcr { cache_dir, format } => {
