@@ -132,8 +132,16 @@ pub(super) fn split_inline_admonition(line: &str) -> Option<(&'static str, &str)
     })
 }
 
-/// List marker depth (1-based) and orderedness for `* `, `** `, `- `, `. `, `.. `.
+/// List marker depth (1-based) and orderedness for `* `, `** `, `- `, `. `, `.. `, `1. `.
 pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
+    // An ordered list can also number its items explicitly: `1. first`, `2. second`.
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits > 0 {
+        return line[digits..]
+            .strip_prefix(". ")
+            .filter(|rest| !rest.trim().is_empty())
+            .map(|_| (1, true));
+    }
     let first = line.chars().next()?;
     let ordered = match first {
         '*' => false,

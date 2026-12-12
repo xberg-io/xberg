@@ -115,6 +115,22 @@ fn should_detect_list_markers_with_depth() {
     assert_eq!(list_marker(". first"), Some((1, true)));
     assert_eq!(list_marker(".. second"), Some((2, true)));
     assert_eq!(list_marker(".Block title"), None);
+    assert_eq!(list_marker("1. first"), Some((1, true)));
+    assert_eq!(list_marker("10. tenth"), Some((1, true)));
+    assert_eq!(list_marker("1.5 GHz"), None);
+    assert_eq!(list_marker("2024."), None);
+}
+
+#[test]
+fn should_read_explicitly_numbered_items_as_an_ordered_list() {
+    let doc = parse("1. first\n2. second\n");
+    let items: Vec<_> = doc
+        .elements
+        .iter()
+        .filter(|e| e.kind == ElementKind::ListItem { ordered: true })
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(items, ["first", "second"]);
 }
 
 #[test]
