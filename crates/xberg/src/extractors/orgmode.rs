@@ -572,6 +572,21 @@ impl OrgModeExtractor {
                 continue;
             }
 
+            // Consecutive fixed-width lines (`: text`, or `:` alone) are one example block,
+            // shown without the `: ` prefix.
+            if Self::is_fixed_width_line(trimmed) {
+                let mut block_content = String::new();
+                while i < lines.len() && Self::is_fixed_width_line(lines[i].trim()) {
+                    if !block_content.is_empty() {
+                        block_content.push('\n');
+                    }
+                    block_content.push_str(lines[i].trim().strip_prefix(": ").unwrap_or(""));
+                    i += 1;
+                }
+                b.push_code(block_content.trim_end(), None, None, None);
+                continue;
+            }
+
             if trimmed.starts_with("#+BEGIN_EXAMPLE") || trimmed.starts_with("#+begin_example") {
                 i += 1;
                 let mut block_content = String::new();
@@ -1033,6 +1048,9 @@ impl OrgModeExtractor {
         if Self::is_comment_line(trimmed) {
             return true;
         }
+        if Self::is_fixed_width_line(trimmed) {
+            return true;
+        }
         if trimmed.starts_with('|') && trimmed.ends_with('|') {
             return true;
         }
@@ -1043,6 +1061,12 @@ impl OrgModeExtractor {
             return true;
         }
         false
+    }
+
+    /// Check if a trimmed line is an Org fixed-width line: `:` alone or followed by a space.
+    /// Drawer lines such as `:PROPERTIES:` are not.
+    fn is_fixed_width_line(trimmed: &str) -> bool {
+        trimmed == ":" || trimmed.starts_with(": ")
     }
 
     /// Check if a trimmed line is an Org comment: `#` alone or followed by whitespace.
@@ -1534,6 +1558,20 @@ mod tests {
         assert!(
             !content.contains("[["),
             "Raw org link syntax should be stripped by inline markup processing"
+        );
+    }
+
+    #[test]
+    fn test_fixed_width_lines_are_an_example_block() {
+        let doc = OrgModeExtractor::build_internal_document("Output:\n: $ ls\n:   a.txt\n:\n: done\nAfter.\n");
+        let elements: Vec<_> = doc.elements.iter().map(|e| (e.kind.clone(), e.text.as_str())).collect();
+        assert_eq!(
+            elements,
+            [
+                (crate::types::internal::ElementKind::Paragraph, "Output:"),
+                (crate::types::internal::ElementKind::Code, "$ ls\n  a.txt\n\ndone"),
+                (crate::types::internal::ElementKind::Paragraph, "After."),
+            ]
         );
     }
 
