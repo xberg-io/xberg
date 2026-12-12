@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 10 non-Rust components and 880 Rust crates
+It covers 10 non-Rust components and 879 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -173,7 +173,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-880 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
+879 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -8436,7 +8436,7 @@ Applies to: geo-types 0.7.21
 
 ### T-2fb01e6708ea
 
-Source: `LICENSE`. Applies to 2 entries.
+Source: `LICENSE`. Applies to 1 entry.
 
 ```text
 MIT License
@@ -8462,7 +8462,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: lopdf 0.45.0, lopdf 0.48.0
+Applies to: lopdf 0.48.0
 
 ### T-3085885678bb
 
