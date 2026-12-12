@@ -198,7 +198,7 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
-        let mut smask = self.paint_mask_snapshots(pixmap, gs_clone)?;
+        let mut smask = self.paint_mask_snapshots(pixmap, gs_clone, PixelRect::of(pixmap))?;
         let spot_image = synthetic
             .as_dict()
             .and_then(|dict| dict.get("ColorSpace"))
@@ -256,10 +256,10 @@ impl PageRenderer {
         } = env;
         let mut snapshots = PaintModulatorSnapshots {
             process_path: None,
-            cmyk_compose: self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true),
-            overprint: self.overprint_snapshot(pixmap, gs_clone, doc, true),
-            spot: self.spot_paint_snapshot(pixmap, gs_clone, true),
-            smask: self.paint_mask_snapshots(pixmap, gs_clone)?,
+            cmyk_compose: self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true, PixelRect::of(pixmap)),
+            overprint: self.overprint_snapshot(pixmap, gs_clone, doc, true, PixelRect::of(pixmap)),
+            spot: self.spot_paint_snapshot(pixmap, gs_clone, true, PixelRect::of(pixmap)),
+            smask: self.paint_mask_snapshots(pixmap, gs_clone, PixelRect::of(pixmap))?,
         };
         let stencil = self.stencil_writes_process(gs_clone, doc);
         // Overprint and compose-first also write a stencil's process plates. ~keep
@@ -344,8 +344,8 @@ impl PageRenderer {
             // gradient interpolator, not the current colour, so the fill colour is no source for
             // the overprint and compose-first corrections; a process shading writes its own colour
             // into the sidecar instead (#3530). ~keep
-            let mut smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-            let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
+            let mut smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, PixelRect::of(pixmap))?;
+            let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true, PixelRect::of(pixmap));
             let own_colour = self.cmyk_sidecar.is_some() && !self.shading_paints_spot_colours(name, resources, doc);
             self.keep_process_for_mask(&mut smask_snap, own_colour || spot_shading.is_some());
             let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour);
@@ -452,21 +452,21 @@ impl PageRenderer {
         let smask_snap = if group_boundary {
             None
         } else {
-            self.paint_mask_snapshots(pixmap, gs_clone)?
+            self.paint_mask_snapshots(pixmap, gs_clone, PixelRect::of(pixmap))?
         };
         // An image that is not a mask paints the colours of its own samples, so the current colour
         // gives it no overprint source, compose-first colour or spot inks (#3530); one in a
         // Separation or DeviceN space writes its own tints into the spot lanes (#3557). ~keep
         let (overprint_snap, cmyk_compose_snap) = if image_mask {
             (
-                self.overprint_snapshot(pixmap, gs_clone, doc, true),
-                self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true),
+                self.overprint_snapshot(pixmap, gs_clone, doc, true, PixelRect::of(pixmap)),
+                self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true, PixelRect::of(pixmap)),
             )
         } else {
             (None, None)
         };
         let spot_snap = if image_mask {
-            self.spot_paint_snapshot(pixmap, gs_clone, true)
+            self.spot_paint_snapshot(pixmap, gs_clone, true, PixelRect::of(pixmap))
         } else {
             None
         };
