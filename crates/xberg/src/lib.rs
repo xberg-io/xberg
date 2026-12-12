@@ -541,6 +541,49 @@ pub fn embed_texts(texts: Vec<String>, config: &core::config::EmbeddingConfig) -
 #[cfg_attr(alef, alef(skip))]
 pub use embeddings::embed_texts_async;
 
+/// Bound every in-memory model engine cache, or lift the bound with `None`.
+///
+/// Covers the dense, static, sparse and late-interaction embedding, reranker, tokenizer,
+/// GLiNER, Candle NER, Whisper and Candle OCR caches. Each keeps at most `max_resident`
+/// engines and drops the least recently used one when a new engine would exceed that. Lowering
+/// the bound drops engines at once; a caller still holding a dropped engine keeps it until it
+/// drops its handle. The default is 2 engines per cache, because a cache key comes from request
+/// settings (model, path, revision) and a model is hundreds of MB to several GB.
+///
+/// The per-family setters (`embeddings::set_engine_cache_limit` and its reranker, sparse and
+/// late-interaction counterparts) bound one cache and stay available. Not bound to other
+/// languages, like them, because the argument is a `NonZeroUsize` option and the call configures
+/// the host process rather than an extraction.
+#[cfg_attr(alef, alef(skip))]
+pub fn set_engine_cache_limits(max_resident: Option<std::num::NonZeroUsize>) {
+    let _ = max_resident;
+    #[cfg(any(feature = "embeddings", feature = "static-embeddings"))]
+    embeddings::set_engine_cache_limit(max_resident);
+    #[cfg(feature = "reranker")]
+    reranking::set_engine_cache_limit(max_resident);
+    #[cfg(feature = "sparse-embeddings")]
+    sparse_embeddings::set_engine_cache_limit(max_resident);
+    #[cfg(feature = "late-interaction")]
+    late_interaction::set_engine_cache_limit(max_resident);
+    #[cfg(feature = "chunking-tokenizers")]
+    chunking::tokenizer_cache::set_resident_limit(max_resident);
+    #[cfg(feature = "ner-onnx")]
+    text::ner::gline::set_resident_limit(max_resident);
+    #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
+    text::ner::candle::set_resident_limit(max_resident);
+    #[cfg(feature = "transcription")]
+    extractors::transcription::set_resident_limit(max_resident);
+    #[cfg(any(
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+        )
+    ))]
+    candle_ocr::set_engine_cache_limit(max_resident);
+}
+
 /// Drop every resident model engine: dense, static, sparse and late-interaction
 /// embeddings, rerankers and PaddleOCR engines. Returns the number of engines removed.
 ///

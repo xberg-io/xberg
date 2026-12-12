@@ -21,7 +21,7 @@ fn control() -> WorkerControl {
     WorkerControl {
         state: Arc::new(RequestState::default()),
         options: Default::default(),
-        started: std::time::Instant::now(),
+        started: web_time::Instant::now(),
     }
 }
 

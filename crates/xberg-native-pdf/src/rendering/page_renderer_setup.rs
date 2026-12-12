@@ -25,6 +25,7 @@ impl PageRenderer {
             icc_transform_cache: IccTransformCache::new(),
             smask_depth: 0,
             smask_alpha_cache: None,
+            smask_cache_refused: false,
             cmyk_sidecar: None,
             force_cmyk_sidecar: false,
             k_zero_warning_emitted: false,

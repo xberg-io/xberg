@@ -2201,10 +2201,10 @@ def test_cli_order_file_is_trained_on_the_release_build_inputs_and_verified() ->
     block = workflow_job(WORKFLOW, "cli-binaries")
     entries = matrix_entries(block)
     ordered = [entry for entry in entries if entry.get("order_file")]
-    assert {entry["target"] for entry in ordered} == {
-        "x86_64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-    }, "the order file needs fat LTO; the thin-LTO aarch64 gnu leg renames promoted locals per module"
+    assert not ordered, "the order-file training build is unbounded and sank the v1.5.5 CLI legs (#4094)"
+    assert block["timeout-minutes"] <= 240, "an unbounded leg held a runner for the 6-hour job limit (#4094)"
+    for entry in ordered:
+        assert entry["target"] in {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"}, "needs fat LTO"
     for entry in ordered:
         assert "cargo_features" not in entry, f"{entry['target']}: the generator reads extra_cargo_args only"
         assert entry["extra_cargo_args"].startswith("--features ")

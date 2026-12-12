@@ -113,29 +113,26 @@ mod tests {
         }
     }
 
-    /// Guards the direction of the fix: the reported list is the static catalogue minus the
-    /// formats with no compiled-in extractor, and it is strictly smaller whenever the format
-    /// features are absent.
+    /// `list_supported_formats` already resolves the catalogue against the extractor registry,
+    /// so the CLI's own registry filter must be the identity on it: it may never drop or add a
+    /// row, whatever feature set was compiled in. (Over-reporting of compiled-out formats is
+    /// covered by `compiled_in_formats_tracks_the_compiled_feature_set`.)
     #[test]
     fn compiled_in_formats_is_a_subset_of_the_static_catalogue() {
         let compiled_in = compiled_in_formats().expect("listing compiled-in formats must succeed");
         let catalogue = list_supported_formats();
 
-        assert!(
-            compiled_in.len() <= catalogue.len(),
-            "compiled-in formats ({}) cannot exceed the static catalogue ({})",
-            compiled_in.len(),
-            catalogue.len()
+        assert!(!catalogue.is_empty(), "the catalogue must list the ungated formats");
+        assert_eq!(
+            compiled_in
+                .iter()
+                .map(|f| (&f.extension, &f.mime_type))
+                .collect::<Vec<_>>(),
+            catalogue
+                .iter()
+                .map(|f| (&f.extension, &f.mime_type))
+                .collect::<Vec<_>>(),
+            "the CLI filter must agree with the registry-resolved catalogue"
         );
-
-        if !cfg!(feature = "formats-no-heic") {
-            assert!(
-                compiled_in.len() < catalogue.len(),
-                "without the format features the catalogue ({}) must over-report relative to the \
-                 compiled-in list ({}) — equal lengths mean the filter did nothing",
-                catalogue.len(),
-                compiled_in.len()
-            );
-        }
     }
 }

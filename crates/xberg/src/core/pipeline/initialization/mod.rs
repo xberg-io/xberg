@@ -679,7 +679,7 @@ mod tests {
                 })
             })
         });
-        let update_started_deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let update_started_deadline = web_time::Instant::now() + Duration::from_secs(30);
         loop {
             match update_started_receiver.recv_timeout(Duration::from_millis(10)) {
                 Ok(()) => break,
@@ -688,7 +688,7 @@ mod tests {
                     panic!("the registry update was refused until the retry limit and never started: {outcome:?}");
                 }
                 Err(_) => assert!(
-                    std::time::Instant::now() < update_started_deadline,
+                    web_time::Instant::now() < update_started_deadline,
                     "the registry update never reported that it started"
                 ),
             }
@@ -699,10 +699,10 @@ mod tests {
         // sleep before the first read is a timing assumption that fails when the woken thread is not
         // scheduled within it, so wait for the retry to appear, then hold the window to prove that a
         // blocked waiter adds no further ones. ~keep
-        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let deadline = web_time::Instant::now() + Duration::from_secs(30);
         while retry_count.load(Ordering::Relaxed) == 0 {
             assert!(
-                std::time::Instant::now() < deadline,
+                web_time::Instant::now() < deadline,
                 "the initializer never reported its retry"
             );
             std::thread::sleep(Duration::from_millis(1));

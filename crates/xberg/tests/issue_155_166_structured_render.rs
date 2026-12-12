@@ -1,6 +1,6 @@
 //! Regression tests for #155 (structural rendering for YAML/TOML/JSONL and
-//! top-level JSON arrays) and #166 (surfacing the flattened structured-data
-//! view instead of discarding it).
+//! top-level JSON arrays) and #166 (structured-data values stay in `content`
+//! and are not copied into `metadata.additional`).
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
@@ -115,29 +115,102 @@ async fn should_render_structure_for_jsonl() {
     );
 }
 
-/// #166: the flattened `path: value` view must be surfaced in metadata instead of
-/// silently discarded.
-#[tokio::test]
-async fn should_surface_flattened_fields_in_metadata() {
-    let config = ExtractionConfig::default();
-    let json = br#"{"user": {"name": "Alice", "role": "Engineer"}}"#;
+/// Keys the extraction pipeline adds to every document, whatever its format.
+const PIPELINE_KEYS: [&str; 5] = [
+    "extraction_method",
+    "final_uri",
+    "source_index",
+    "source_kind",
+    "source_uri",
+];
 
-    let extraction = extract_bytes_document(json, "application/json", &config)
+/// Structured formats keep every leaf value in `content` and copy none of it into
+/// `metadata.additional`: only the format and text-field count are reported.
+async fn assert_values_in_content_only(input: &[u8], mime: &str, values: &[&str], field_count: u64, format: &str) {
+    let extraction = extract_bytes_document(input, mime, &ExtractionConfig::default())
         .await
-        .expect("json extraction should succeed");
+        .expect("structured extraction should succeed");
 
-    let flattened = extraction
+    for value in values {
+        assert!(
+            extraction.content.contains(value),
+            "{mime}: leaf value {value:?} missing from content: {}",
+            extraction.content
+        );
+    }
+    let mut keys: Vec<&str> = extraction
         .metadata
         .additional
-        .get("flattened_fields")
-        .expect("flattened_fields metadata must be present")
-        .as_array()
-        .expect("flattened_fields must be a JSON array");
-
-    let flattened: Vec<&str> = flattened.iter().map(|v| v.as_str().unwrap()).collect();
+        .keys()
+        .map(|key| key.as_ref())
+        .filter(|key| !PIPELINE_KEYS.contains(key))
+        .collect();
+    keys.sort_unstable();
     assert_eq!(
-        flattened,
-        vec!["user.name: Alice", "user.role: Engineer"],
-        "flattened view should contain every leaf path:value pair"
+        keys,
+        ["data_format", "field_count"],
+        "{mime}: unexpected metadata.additional keys"
     );
+    assert_eq!(extraction.metadata.additional["data_format"], format);
+    assert_eq!(extraction.metadata.additional["field_count"], field_count);
+}
+
+#[tokio::test]
+async fn should_keep_json_object_values_in_content_only() {
+    assert_values_in_content_only(
+        br#"{"user": {"name": "Alice", "role": "Engineer"}, "count": 3, "ok": true}"#,
+        "application/json",
+        &["Alice", "Engineer", "3", "true"],
+        1,
+        "json",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn should_keep_json_array_values_in_content_only() {
+    assert_values_in_content_only(
+        br#"[{"name": "Ada"}, {"name": "Grace"}, "plain", 4]"#,
+        "application/json",
+        &["Ada", "Grace", "plain", "4"],
+        2,
+        "json",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn should_keep_jsonl_values_in_content_only() {
+    assert_values_in_content_only(
+        b"{\"name\": \"Alice\", \"n\": 1}\n{\"name\": \"Bob\", \"nested\": {\"id\": \"x7\"}}\n",
+        "application/x-ndjson",
+        &["Alice", "Bob", "x7", "1"],
+        3,
+        "jsonl",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn should_keep_yaml_values_in_content_only() {
+    assert_values_in_content_only(
+        b"title: Report\nitems:\n  - alpha\n  - beta\nowner:\n  name: Ada\n",
+        "application/yaml",
+        &["Report", "alpha", "beta", "Ada"],
+        2,
+        "yaml",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn should_keep_toml_values_in_content_only() {
+    assert_values_in_content_only(
+        b"title = \"Report\"\nversion = 7\n[owner]\nname = \"Ada\"\n",
+        "application/toml",
+        &["Report", "7", "Ada"],
+        2,
+        "toml",
+    )
+    .await;
 }
