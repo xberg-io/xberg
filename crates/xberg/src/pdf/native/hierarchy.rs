@@ -1578,7 +1578,8 @@ const WATERMARK_MIN_FONT_RATIO: f32 = 1.5;
 /// ([`SegmentData::is_oblique`]) set at least [`WATERMARK_MIN_FONT_RATIO`] times the size of the
 /// upright text beside it. A diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` drawn over every
 /// page of a statement carries no `/Artifact` tag, and was read as a heading on each page. A page
-/// with no upright text keeps everything: its oblique text is the page. ~keep
+/// whose oblique text outweighs its upright text keeps everything: its oblique text is the page,
+/// and the upright text beside it is furniture such as a folio. ~keep
 fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
     let mut upright_sizes: Vec<f32> = segments
         .iter()
@@ -1590,10 +1591,15 @@ fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
     }
     upright_sizes.sort_by(f32::total_cmp);
     let body_size = upright_sizes[upright_sizes.len() / 2];
-    segments
-        .into_iter()
-        .filter(|segment| !(segment.is_oblique() && segment.font_size >= body_size * WATERMARK_MIN_FONT_RATIO))
-        .collect()
+    let is_watermark =
+        |segment: &SegmentData| segment.is_oblique() && segment.font_size >= body_size * WATERMARK_MIN_FONT_RATIO;
+    let chars = |segment: &SegmentData| segment.text.chars().filter(|c| !c.is_whitespace()).count();
+    let watermark_chars: usize = segments.iter().filter(|segment| is_watermark(segment)).map(chars).sum();
+    let upright_chars: usize = segments.iter().filter(|segment| !segment.is_oblique()).map(chars).sum();
+    if watermark_chars >= upright_chars {
+        return segments;
+    }
+    segments.into_iter().filter(|segment| !is_watermark(segment)).collect()
 }
 
 pub(super) fn project_flat_painted_span(span: &xberg_native_pdf::layout::TextSpan) -> SegmentData {
@@ -3234,6 +3240,7 @@ mod tests {
             seg("Narration", 36.0, 766.0, 8.0, true),
             seg("ATM WDL 62144121", 36.0, 748.0, 8.0, false),
             seg("35,789.00", 346.0, 748.0, 8.0, false),
+            seg("CARD PAYMENT PALM MART LAGOS NG", 36.0, 730.0, 8.0, false),
             rotated(
                 seg("SYNTHETIC - NOT A REAL BANK STATEMENT", 64.0, 187.0, 30.0, true),
                 45.0,
@@ -3243,7 +3250,25 @@ mod tests {
             .into_iter()
             .map(|segment| segment.text)
             .collect();
-        assert_eq!(kept, ["Narration", "ATM WDL 62144121", "35,789.00"]);
+        assert_eq!(
+            kept,
+            [
+                "Narration",
+                "ATM WDL 62144121",
+                "35,789.00",
+                "CARD PAYMENT PALM MART LAGOS NG"
+            ]
+        );
+    }
+
+    #[test]
+    fn oblique_body_text_beside_a_small_upright_folio_is_kept() {
+        let segments = vec![
+            seg("Page 3", 300.0, 20.0, 7.0, false),
+            rotated(seg("Grand opening of the north wing", 80.0, 300.0, 14.0, true), 30.0),
+            rotated(seg("Doors open at nine on Saturday", 80.0, 270.0, 14.0, false), 30.0),
+        ];
+        assert_eq!(super::without_oblique_watermarks(segments).len(), 3);
     }
 
     #[test]

@@ -881,11 +881,15 @@ fn carrier_segments_drop_a_large_diagonal_watermark() {
     let spans = vec![
         span("Narration", 36.0, 766.0, 36.0, 8.0),
         span("ATM WDL 62144121", 36.0, 748.0, 75.0, 8.0),
+        span("CARD PAYMENT PALM MART LAGOS NG", 36.0, 730.0, 140.0, 8.0),
         watermark,
     ];
     let texts = |segments: &[SegmentData]| segments.iter().map(|segment| segment.text.clone()).collect::<Vec<_>>();
 
-    assert_eq!(texts(&page(spans.clone()).segments), ["Narration", "ATM WDL 62144121"]);
+    assert_eq!(
+        texts(&page(spans.clone()).segments),
+        ["Narration", "ATM WDL 62144121", "CARD PAYMENT PALM MART LAGOS NG"]
+    );
 
     let kept = NativePageSegments::from_final_spans(
         spans,
