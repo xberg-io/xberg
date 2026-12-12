@@ -6,7 +6,7 @@ use crate::commands::cohort_contract::cohort_contract_summary;
 use crate::commands::parse_pipeline_names;
 use crate::commands::pipeline_benchmark::parse_sort_metric;
 use crate::commands::run::{
-    XBERG_RUN_PIPELINES, compute_framework_coverage, normalize_run_frameworks, parse_model_provenance,
+    XBERG_RUN_PIPELINES, compute_framework_coverage, finalize_run, normalize_run_frameworks, parse_model_provenance,
     parse_pdf_backends, require_rusage_max_rss, selected_frameworks_use_tesseract, should_register_xberg_pipeline,
     validate_framework_result_cardinality, write_run_artifacts_and_check_gate,
 };
@@ -753,4 +753,74 @@ fn run_cli_parses_require_rusage_max_rss() {
             ..
         })
     ));
+}
+
+fn run_args(output: &std::path::Path, require_rusage: bool) -> crate::commands::run::RunArgs {
+    let mut argv = vec![
+        "benchmark-harness",
+        "run",
+        "--fixtures",
+        "f",
+        "--output",
+        output.to_str().unwrap(),
+    ];
+    if require_rusage {
+        argv.push("--require-rusage-max-rss");
+    }
+    match Cli::try_parse_from(argv).unwrap().command {
+        Commands::Run(args) => args,
+        _ => panic!("expected run command"),
+    }
+}
+
+#[test]
+fn finalize_run_rejects_sampled_memory_only_when_rusage_is_required() {
+    let sampled = sample_result("healthy", true, ErrorKind::None);
+    assert_eq!(sampled.metrics.memory_method, MemoryMethod::Sampled);
+
+    let required = tempfile::tempdir().unwrap();
+    let message = finalize_run(
+        std::slice::from_ref(&sampled),
+        sample_provenance(),
+        &[],
+        &run_args(required.path(), true),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        message.contains("1 of 1 row(s)") && message.contains("healthy /tmp/healthy.pdf (sampled)"),
+        "unexpected message: {message}"
+    );
+    assert!(
+        required.path().join("results.json").exists(),
+        "artifacts are written before the memory-method check"
+    );
+
+    let optional = tempfile::tempdir().unwrap();
+    finalize_run(
+        std::slice::from_ref(&sampled),
+        sample_provenance(),
+        &[],
+        &run_args(optional.path(), false),
+    )
+    .expect("sampled memory is accepted when the flag is off");
+
+    let mut rusage = sampled;
+    rusage.metrics.memory_method = MemoryMethod::RusageMaxRss;
+    let exact = tempfile::tempdir().unwrap();
+    finalize_run(&[rusage], sample_provenance(), &[], &run_args(exact.path(), true))
+        .expect("rusage rows satisfy the flag");
+}
+
+#[test]
+fn finalize_run_rejects_empty_results_before_the_rusage_check() {
+    let output = tempfile::tempdir().unwrap();
+    let message = finalize_run(&[], sample_provenance(), &[], &run_args(output.path(), true))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.contains("No benchmark results were produced"),
+        "unexpected message: {message}"
+    );
+    assert!(!output.path().join("results.json").exists());
 }

@@ -118,6 +118,7 @@ fn test_extract_with_json_output() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_with_chunking() {
     let test_file = get_test_file("text/simple.txt");
@@ -195,6 +196,7 @@ fn test_extract_directory_not_file() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_invalid_chunk_size_zero() {
     let test_file = get_test_file("text/simple.txt");
@@ -218,6 +220,7 @@ fn test_extract_invalid_chunk_size_zero() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_invalid_chunk_size_too_large() {
     let test_file = get_test_file("text/simple.txt");
@@ -241,6 +244,7 @@ fn test_extract_invalid_chunk_size_too_large() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_invalid_overlap_equals_chunk_size() {
     let test_file = get_test_file("text/simple.txt");
@@ -595,8 +599,11 @@ fn test_extract_help() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("Extract text from a document"));
-    assert!(stdout.contains("--chunk-size"));
-    assert!(stdout.contains("--chunk-overlap"));
+    #[cfg(any(feature = "core-cli", feature = "analysis"))]
+    {
+        assert!(stdout.contains("--chunk-size"));
+        assert!(stdout.contains("--chunk-overlap"));
+    }
 }
 
 #[test]
@@ -625,6 +632,44 @@ fn test_batch_help() {
     assert!(stdout.contains("Batch extract from multiple documents"));
 }
 
+/// Flags every build exposes, plus those whose feature is compiled in; a flag missing from
+/// `--help` while its feature is on still fails the tests below.
+fn extraction_override_flags() -> Vec<&'static str> {
+    let mut flags = shared_extract_batch_flags();
+    flags.extend(["--include-structure"]);
+    #[cfg(feature = "ocr-surface")]
+    flags.extend(["--ocr-auto-rotate"]);
+    #[cfg(any(feature = "core-cli", feature = "analysis"))]
+    flags.extend(["--chunking-tokenizer"]);
+    flags
+}
+
+fn shared_extract_batch_flags() -> Vec<&'static str> {
+    let mut flags = vec![
+        "--no-cache",
+        "--content-format",
+        "--acceleration",
+        "--max-concurrent",
+        "--max-threads",
+        "--extract-pages",
+        "--page-markers",
+        "--extract-images",
+        "--target-dpi",
+        "--msg-codepage",
+    ];
+    #[cfg(feature = "ocr-surface")]
+    flags.extend(["--ocr", "--ocr-backend", "--ocr-language", "--force-ocr"]);
+    #[cfg(any(feature = "core-cli", feature = "analysis"))]
+    flags.extend(["--chunk", "--chunk-size", "--chunk-overlap"]);
+    #[cfg(feature = "analysis")]
+    flags.extend(["--quality", "--detect-language", "--token-reduction"]);
+    #[cfg(feature = "layout-detection")]
+    flags.extend(["--layout", "--layout-confidence", "--layout-table-model"]);
+    #[cfg(feature = "pdf-surface")]
+    flags.extend(["--pdf-password"]);
+    flags
+}
+
 #[test]
 fn test_extract_help_shows_all_extraction_override_flags() {
     let output = Command::new(get_binary_path())
@@ -636,35 +681,7 @@ fn test_extract_help_shows_all_extraction_override_flags() {
 
     let stdout = String::from_utf8_lossy(&output.stdout);
 
-    let expected_flags = [
-        "--ocr",
-        "--ocr-backend",
-        "--ocr-language",
-        "--force-ocr",
-        "--no-cache",
-        "--ocr-auto-rotate",
-        "--chunk",
-        "--chunk-size",
-        "--chunk-overlap",
-        "--chunking-tokenizer",
-        "--content-format",
-        "--include-structure",
-        "--quality",
-        "--detect-language",
-        "--layout",
-        "--layout-confidence",
-        "--layout-table-model",
-        "--acceleration",
-        "--max-concurrent",
-        "--max-threads",
-        "--extract-pages",
-        "--page-markers",
-        "--extract-images",
-        "--target-dpi",
-        "--pdf-password",
-        "--token-reduction",
-        "--msg-codepage",
-    ];
+    let expected_flags = extraction_override_flags();
 
     for flag in &expected_flags {
         assert!(
@@ -694,32 +711,7 @@ fn test_batch_has_same_extraction_flags_as_extract() {
     let extract_help = String::from_utf8_lossy(&extract_output.stdout);
     let batch_help = String::from_utf8_lossy(&batch_output.stdout);
 
-    let shared_flags = [
-        "--ocr",
-        "--ocr-backend",
-        "--ocr-language",
-        "--force-ocr",
-        "--no-cache",
-        "--chunk",
-        "--chunk-size",
-        "--chunk-overlap",
-        "--content-format",
-        "--quality",
-        "--detect-language",
-        "--layout",
-        "--layout-confidence",
-        "--layout-table-model",
-        "--acceleration",
-        "--max-concurrent",
-        "--max-threads",
-        "--extract-pages",
-        "--page-markers",
-        "--extract-images",
-        "--target-dpi",
-        "--pdf-password",
-        "--token-reduction",
-        "--msg-codepage",
-    ];
+    let shared_flags = shared_extract_batch_flags();
 
     for flag in &shared_flags {
         assert!(
@@ -748,6 +740,7 @@ fn create_temp_file() -> (tempfile::TempDir, String) {
     (dir, path_str)
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_chunk_size_zero_error() {
     let (_dir, file_path) = create_temp_file();
@@ -767,6 +760,7 @@ fn test_extract_chunk_size_zero_error() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_extract_chunk_overlap_exceeds_size_error() {
     let (_dir, file_path) = create_temp_file();
@@ -935,6 +929,7 @@ fn test_embed_help_shows_correct_flags() {
     );
 }
 
+#[cfg(any(feature = "core-cli", feature = "analysis"))]
 #[test]
 fn test_chunk_help_shows_correct_flags() {
     let output = Command::new(get_binary_path())

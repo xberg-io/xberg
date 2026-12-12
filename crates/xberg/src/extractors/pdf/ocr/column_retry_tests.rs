@@ -1,7 +1,8 @@
 use super::{Word, interleaving, retry_until_stop, source_order_improves};
 use crate::cancellation::CancellationToken;
 use std::future::{pending, poll_fn};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 #[tokio::test]
 async fn stopped_or_expired_retry_never_polls_the_backend() {

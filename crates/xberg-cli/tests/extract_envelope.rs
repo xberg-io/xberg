@@ -6,7 +6,10 @@
 //!  - `batch --format json` emits `{ results, total_ms, per_file_ms }` shape
 //!  - `result.metadata.ocr_used` exists as a bool field
 //!  - `--pdf-backend xyz` exits non-zero and mentions "native"
+//!
+//! Every case extracts a PDF, so the target is empty without `pdf-surface`.
 
+#![cfg(feature = "pdf-surface")]
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 
 use std::path::{Path, PathBuf};

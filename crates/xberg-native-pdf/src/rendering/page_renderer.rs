@@ -310,6 +310,9 @@ pub struct PageRenderer {
     /// otherwise re-renders the mask form into a full-page pixmap. Only filled when no work
     /// budget tracks the page, and cleared at every page start.
     smask_alpha_cache: Option<SmaskAlphaCache>,
+    /// Set once a workspace refusal forces a lower-DPI retry, so the retry does not spend limit
+    /// on the cache again. Cleared at every page start.
+    smask_cache_refused: bool,
     /// Per-page CMYK + spot-ink compositing sidecar. When present,
     /// every opaque CMYK paint mirrors its plate values into the
     /// CMYK lanes so the compose-first and overprint-correction
@@ -390,6 +393,9 @@ struct SmaskAlphaKey {
     width: u32,
     height: u32,
     depth: u32,
+    /// The form nesting limit cuts a mask's drawing short, so the same mask drawn at another form
+    /// depth can come out differently.
+    form_depth: u32,
 }
 
 /// Per-pixel mask values for a key; `None` is a luminosity group that painted nothing, whose
@@ -397,6 +403,8 @@ struct SmaskAlphaKey {
 struct SmaskAlphaCache {
     key: SmaskAlphaKey,
     alpha: Option<Arc<Vec<f32>>>,
+    /// Counts the plane in the page working-memory limit while the cache holds it.
+    _retained: Option<knockout_resources::Retention>,
 }
 
 /// Maximum SMask materialisation recursion depth. A cyclic
@@ -625,6 +633,7 @@ impl PageRenderer {
     ) -> Result<(RenderedImage, u32)> {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
+        self.smask_cache_refused = false;
         let result = self.render_page_with_workspace_retries(
             page_num,
             doc,
@@ -659,6 +668,8 @@ impl PageRenderer {
                 return result;
             }
             self.cmyk_sidecar = None;
+            self.smask_alpha_cache = None;
+            self.smask_cache_refused = true;
             self.knockout_resources.reset_attempt();
             // ~keep Each refused reservation may expose a later peak. When measured retries
             // run out, try the floor once without resetting the page's paint count.
@@ -3248,6 +3259,7 @@ impl PageRenderer {
             width: pixmap.width(),
             height: pixmap.height(),
             depth: self.smask_depth,
+            form_depth: self.form_depth,
         });
         if let Some(cached) = cache_key
             .as_ref()
@@ -3410,7 +3422,11 @@ impl PageRenderer {
         {
             tracing::debug!("luminosity soft-mask group painted nothing; discarding the mask");
             if let Some(key) = cache_key.filter(|_| has_own_resources) {
-                self.smask_alpha_cache = Some(SmaskAlphaCache { key, alpha: None });
+                self.smask_alpha_cache = Some(SmaskAlphaCache {
+                    key,
+                    alpha: None,
+                    _retained: None,
+                });
             }
             return Ok(true);
         }
@@ -3468,11 +3484,16 @@ impl PageRenderer {
         }
 
         self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &mask_alpha);
-        if let Some(key) = cache_key.filter(|_| has_own_resources) {
-            self.smask_alpha_cache = Some(SmaskAlphaCache {
-                key,
-                alpha: Some(Arc::new(mask_alpha)),
-            });
+        if let Some(key) = cache_key.filter(|_| has_own_resources && !self.smask_cache_refused) {
+            self.smask_alpha_cache = None;
+            let plane_bytes = mask_alpha.len() * std::mem::size_of::<f32>();
+            if let Some(retained) = self.knockout_resources.retain(plane_bytes) {
+                self.smask_alpha_cache = Some(SmaskAlphaCache {
+                    key,
+                    alpha: Some(Arc::new(mask_alpha)),
+                    _retained: Some(retained),
+                });
+            }
         }
         Ok(true)
     }
