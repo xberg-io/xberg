@@ -8667,7 +8667,9 @@ fn apply_text_repair_to_structure_tree_paragraphs(
     witnesses: &TextRepairWitnesses,
 ) {
     let bullet_glyphs = source_bullet_glyphs(paragraphs);
-    apply_to_all_segments(paragraphs, |text| fused_text_repairs(text, witnesses));
+    apply_to_all_segments(paragraphs, |text, monospace| {
+        fused_text_repairs(text, witnesses, monospace)
+    });
     dehyphenate_paragraphs(paragraphs, has_positions, &witnesses.hyphens);
     split_embedded_list_items_with_sources(paragraphs, &bullet_glyphs);
     synchronize_paragraph_text_metadata(paragraphs);

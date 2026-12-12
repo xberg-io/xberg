@@ -39,7 +39,7 @@ fn a_ligature_code_point_before_a_space_joins_its_word_only_in_ocr_text_on_both_
             ocr_text,
             ..Default::default()
         };
-        assert_eq!(super::fused_text_repairs("\u{FB01} eld", &witnesses), expected);
+        assert_eq!(super::fused_text_repairs("\u{FB01} eld", &witnesses, false), expected);
     }
 }
 
