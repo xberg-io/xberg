@@ -82,7 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **docker:** The full Docker images include the Fraktur model (`deu_latf`, also reached as `frk`) (#3723).
 - **docker:** `Dockerfile.full` sets `MALLOC_ARENA_MAX=2`, bounding glibc's per-core allocator arenas so resident memory of a long-running `serve` container stops ratcheting up to its peak concurrent load (#3870).
+- **docker:** The glibc Docker images use jemalloc with background purging instead of `MALLOC_ARENA_MAX=2`, which cost 2-3x throughput under concurrent requests; clear `LD_PRELOAD` to return to glibc malloc (#3870).
 - **concurrency:** `XBERG_WORKER_PROCESSES=N` divides the automatic thread budget (the cgroup quota or default cap, not an explicit `max_threads`) by `N`, rounded down to at least one, so `N` sibling worker processes in one container no longer run about `N` times the CPU quota in Rayon, Tokio and ONNX Runtime threads. Unset, `0` or non-numeric leaves the budget unchanged (#3850).
 - **chart:** `podSecurityContext.fsGroupChangePolicy` defaults to `OnRootMismatch`, so a pod restart no longer recursively re-chowns the cache volume. The recursive `g+rw` change made the saved ONNX graph cache be refused and rebuilt on every restart after the first (#3845).
 - **pdf:** `layout.vlm_regions` sends native-page table regions to `ocr.vlm_config` with PaddleOCR-VL's `Table Recognition:` task prompt (`table_prompt`) at temperature 0 (and, with `figures: true`, picture regions with xberg's figure prompt), whatever `ocr.vlm_fallback` says and in place of its region selection. On either route, a table region's OTSL answer is written as a Markdown table and a table answer cut off at `max_tokens` is refused. These are primary reads, so they take no `vlm_escalation_max_pages` slot.
@@ -111,8 +113,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **csv:** CSV and TSV parsing keeps every cell in one flat text buffer with offsets and builds the `Table.cells` strings once at the end, so a 50 MB table takes about half the allocations and 2.8 times less time to extract; content, tables and metadata are unchanged (#3869).
 - **native-pdf:** span de-duplication compares against the last kept span's text instead of copying it for every kept span; spans are unchanged. (#3893)
 - **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
+- **ocr:** assembling the OCR document structure reads the pages by reference instead of copying every page's paragraphs for the prose-retention check and the layout-ordered assembly; results are unchanged. (#3893)
 - **html:** the HTML extractor no longer decodes inline images in its structure pass, which discarded them (the dedicated image pass supplies them when the config asks), and borrows a UTF-8 page instead of copying it. Output is unchanged (#3861).
 - **html:** the HTML extractor takes its inline images, SVG included, from the structure pass instead of parsing the page a second time for them, and no longer copies the converted text to pre-render it. Output is unchanged (#3861).
 - **pdf:** a page whose paints share one soft mask renders the mask form once and reuses its mask plane, instead of re-rendering the form into a full-page pixmap after every paint. Output pixels are unchanged.
