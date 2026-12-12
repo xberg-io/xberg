@@ -151,12 +151,12 @@ fn already_follows_its_base(
         return false;
     };
     !moved.contains(base)
-        && SegmentKey::from(before[start]) == *base
+        && base.matches(before[start])
         && insertions[base]
             .iter()
             .take(rank)
             .zip(&before[start + 1..index])
-            .all(|(owner, segment)| SegmentKey::from(owner.script.as_ref()) == SegmentKey::from(*segment))
+            .all(|(owner, segment)| SegmentKey::same_segment(owner.script.as_ref(), segment))
 }
 
 fn run_context_survives(
@@ -172,7 +172,7 @@ fn run_context_survives(
         && !paragraphs[base].lines.iter().any(|line| {
             line.segments
                 .windows(2)
-                .any(|pair| SegmentKey::from(&pair[0]) == base_key && SegmentKey::from(&pair[1]) == *right)
+                .any(|pair| base_key.matches(&pair[0]) && right.matches(&pair[1]))
         })
     {
         return false;

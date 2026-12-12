@@ -128,12 +128,18 @@ impl GlyphDropTally {
 /// # Returns
 /// Best-effort Unicode string representation, or "?" if no mapping possible
 pub(crate) fn fallback_char_to_unicode(char_code: u32) -> String {
+    with_fallback_char_to_unicode(char_code, str::to_owned)
+}
+
+/// [`fallback_char_to_unicode`] handed to `f` as a borrow, so a caller that appends the fallback to
+/// its own buffer does not allocate per glyph. ~keep
+pub(crate) fn with_fallback_char_to_unicode<R>(char_code: u32, f: impl FnOnce(&str) -> R) -> R {
     if let Some(s) = fallback_typography_symbol(char_code)
         .or_else(|| fallback_math_symbol(char_code))
         .or_else(|| fallback_greek_letter(char_code))
         .or_else(|| fallback_currency_symbol(char_code))
     {
-        return s.to_string();
+        return f(s);
     }
 
     if let Some(ch) = char::from_u32(char_code) {
@@ -141,12 +147,12 @@ pub(crate) fn fallback_char_to_unicode(char_code: u32) -> String {
             tracing::trace!("Private Use Area character: U+{:04X}", char_code);
         }
         if ch == LOST_SYMBOL_GLYPH_MARKER {
-            return "\u{FFFD}".to_string();
+            return f("\u{FFFD}");
         }
-        ch.to_string()
+        f(ch.encode_utf8(&mut [0u8; 4]))
     } else {
         tracing::trace!("Character code 0x{:04X} is not a valid Unicode code point", char_code);
-        "?".to_string()
+        f("?")
     }
 }
 
@@ -154,10 +160,19 @@ pub(crate) fn fallback_char_to_unicode(char_code: u32) -> String {
 /// The raw procedure code is not Unicode, and control-valued codes would
 /// otherwise disappear before the fabricated-text gate can count them. ~keep
 pub(crate) fn fallback_extraction_char_to_unicode(unmapped_type3: bool, char_code: u32) -> String {
+    with_fallback_extraction_char_to_unicode(unmapped_type3, char_code, str::to_owned)
+}
+
+/// [`fallback_extraction_char_to_unicode`] handed to `f` as a borrow.
+pub(crate) fn with_fallback_extraction_char_to_unicode<R>(
+    unmapped_type3: bool,
+    char_code: u32,
+    f: impl FnOnce(&str) -> R,
+) -> R {
     if unmapped_type3 {
-        return "?".to_string();
+        return f("?");
     }
-    fallback_char_to_unicode(char_code)
+    with_fallback_char_to_unicode(char_code, f)
 }
 
 /// Typographic punctuation fallbacks (dashes, quotes, bullet, ellipsis,
@@ -647,11 +662,17 @@ pub(crate) fn without_symbol_marker(text: &str) -> std::borrow::Cow<'_, str> {
 /// A preserved U+FFFD of a symbol font becomes [`LOST_SYMBOL_GLYPH_MARKER`]. Runs after the
 /// drop branch of each decoder, so a decode that drops unmapped glyphs never sees it. ~keep
 pub(crate) fn mark_symbol_font_losses(decoded: String, font: Option<&FontInfo>, policy: DecodePolicy) -> String {
-    if policy.preserve_unmapped && font.is_some_and(FontInfo::is_symbol_font) && decoded.contains('\u{FFFD}') {
+    if marks_symbol_font_losses(&decoded, font, policy) {
         decoded.replace('\u{FFFD}', &LOST_SYMBOL_GLYPH_MARKER.to_string())
     } else {
         decoded
     }
+}
+
+/// Whether [`mark_symbol_font_losses`] would replace a U+FFFD of `decoded`, for a caller that
+/// marks char by char without building the replaced string. ~keep
+pub(crate) fn marks_symbol_font_losses(decoded: &str, font: Option<&FontInfo>, policy: DecodePolicy) -> bool {
+    policy.preserve_unmapped && font.is_some_and(FontInfo::is_symbol_font) && decoded.contains('\u{FFFD}')
 }
 
 /// Decode `bytes` for a simple (non-Type0) font via its precomputed
