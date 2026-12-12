@@ -582,6 +582,57 @@ async fn bounded_batch_scheduler_caps_in_flight_tasks() {
 }
 
 #[tokio::test]
+async fn streamed_batch_hands_over_an_item_before_the_slowest_one_finishes() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let pending = (0..2).collect::<VecDeque<_>>();
+    let delivered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut sink = {
+        let gate = Arc::clone(&gate);
+        let delivered = Arc::clone(&delivered);
+        move |_: ExtractionResult| {
+            delivered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            gate.notify_one();
+        }
+    };
+
+    let sink_ref: &mut BatchItemSink = &mut sink;
+    let sink = std::sync::Mutex::new(sink_ref);
+    let retained = tokio::time::timeout(
+        Duration::from_secs(10),
+        run_bounded_batch_tasks_with(
+            pending,
+            2,
+            {
+                let gate = Arc::clone(&gate);
+                move |index| {
+                    let gate = Arc::clone(&gate);
+                    async move {
+                        if index == 1 {
+                            gate.notified().await;
+                        }
+                        BatchItemResult {
+                            index,
+                            source: index.to_string(),
+                            result: Ok(ExtractionResult::default()),
+                        }
+                    }
+                }
+            },
+            Some(&sink),
+        ),
+    )
+    .await
+    .expect("item 1 only finishes once item 0 was handed to the sink, so the sink ran before the batch ended")
+    .unwrap();
+
+    assert!(retained.is_empty(), "streamed items must not be retained");
+    assert_eq!(delivered.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn batch_input_progress_scope_reports_zero_based_item_indices() {
     use std::sync::{Arc, Mutex};
 

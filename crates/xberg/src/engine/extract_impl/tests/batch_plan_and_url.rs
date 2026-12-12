@@ -608,3 +608,66 @@ async fn shared_batch_budget_bounds_combined_concurrency_across_groups() {
 
     assert_eq!(peak.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn streamed_error_output_reports_its_own_summary_counts() {
+    let item = BatchItemResult {
+        index: 3,
+        source: "missing.txt".into(),
+        result: Err(XbergError::Other("boom".into())),
+    };
+
+    let output = batch_item_output(item);
+
+    assert_eq!(output.errors.len(), 1);
+    assert_eq!(output.summary.inputs, 1);
+    assert_eq!(output.summary.errors, 1);
+    assert_eq!(output.summary.results, 0);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_url_config_delivers_bounded_windows_with_global_indices() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempdir().unwrap();
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let inputs: Vec<ExtractInput> = (0..total)
+        .map(|n| {
+            let path = dir.path().join(format!("doc{n}.txt"));
+            File::create(&path)
+                .unwrap()
+                .write_all(format!("body {n}").as_bytes())
+                .unwrap();
+            ExtractInput::from_uri(path.to_string_lossy())
+        })
+        .collect();
+    let mut config = ExtractionConfig::default();
+    config.url.crawl.follow_document_urls = true;
+    config.url.crawl.document_url_depth = Some(1);
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(
+            inputs.into_iter().map(ExtractInputWithOptions::new).collect(),
+            &config,
+            move |item| sink_deliveries.lock().unwrap().push(item),
+        )
+        .await
+        .unwrap();
+
+    let deliveries = deliveries.lock().unwrap();
+    assert_eq!(
+        deliveries.len(),
+        2,
+        "one delivery per window, not one for the whole batch"
+    );
+    let mut indices: Vec<u64> = deliveries
+        .iter()
+        .flat_map(|output| &output.results)
+        .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+        .collect();
+    indices.sort_unstable();
+    assert_eq!(indices, (0..total as u64).collect::<Vec<_>>());
+}

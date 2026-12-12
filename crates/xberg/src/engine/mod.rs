@@ -342,6 +342,34 @@ impl Engine {
         self.extract_batch_inputs(inputs, config).await
     }
 
+    /// Extract a batch and hand each input's output to `on_item` as soon as it finishes.
+    ///
+    /// Peak memory is bounded by the items in flight rather than the whole batch. Outputs
+    /// arrive in completion order; `source_index` on each result and `index` on each error
+    /// identify the input. The batch cache is not consulted, and a config that follows
+    /// document URLs recursively delivers a single combined output at the end.
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    pub async fn extract_batch_streaming(
+        &self,
+        inputs: Vec<ExtractInputWithOptions>,
+        config: &ExtractionConfig,
+        on_item: impl FnMut(ExtractionResult) + Send + 'static,
+    ) -> Result<()> {
+        let (engine, config) = (self.clone(), config.clone());
+        let on_item: Box<extract_impl::BatchItemSink> = Box::new(on_item);
+        let work = async move {
+            Box::pin(seams::scope_progress(
+                Arc::clone(&engine.inner.progress),
+                None,
+                extract_impl::extract_batch_streaming(&engine.inner, inputs, &config, on_item),
+            ))
+            .await
+        };
+        #[cfg(test)]
+        let work = inherit_test_task_locals(work);
+        crate::core::runtime::run_on_large_stack(work).await?
+    }
+
     async fn extract_batch_inputs<I: extract_impl::BatchInputRef + Send + 'static>(
         &self,
         inputs: Vec<I>,
