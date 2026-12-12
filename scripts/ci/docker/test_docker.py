@@ -38,6 +38,7 @@ BEST_TESSDATA_DIR = "/usr/share/xberg/tessdata/best"
 BEST_TESSDATA_LICENSE = "/usr/local/share/licenses/tessdata_best/LICENSE"
 BEST_TESSDATA_MANIFEST = REPO_ROOT / "scripts/ci/tessdata/tessdata_best.sha256"
 FAST_TESSDATA_GLOB = "/usr/share/tesseract-ocr/*/tessdata"
+JEMALLOC_MARKER = "libjemalloc"
 
 
 def format_image_size(size_bytes: int) -> str:
@@ -725,6 +726,54 @@ def test_api_health(t: TestRunner) -> None:
     t.docker_rm(name)
 
 
+def maps_load_jemalloc(maps: str) -> bool:
+    """Return whether a /proc/<pid>/maps listing contains a mapped jemalloc library."""
+    return any(JEMALLOC_MARKER in line for line in maps.splitlines())
+
+
+def server_maps(t: TestRunner, name: str) -> str:
+    """Read /proc/<pid>/maps of the xberg server process inside a running container."""
+    script = (
+        'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = xberg ] && cat "$p/maps" && exit 0; done; exit 1'
+    )
+    r = subprocess.run(
+        ["docker", "exec", name, "/bin/sh", "-c", script], check=False, capture_output=True, text=True, timeout=30
+    )
+    t.debug(f"server maps exit {r.returncode}, {len(r.stdout)} bytes")
+    return r.stdout if r.returncode == 0 else ""
+
+
+def test_jemalloc_preloaded(t: TestRunner) -> None:
+    """Prove the server runs under jemalloc, and that the check fails once LD_PRELOAD is cleared.
+
+    ~keep The negative control runs the same image with LD_PRELOAD emptied: if the maps check still
+    passed there, it would be matching something other than the preload.
+    """
+    for preload_cleared in (False, True):
+        t.start(
+            "Server maps jemalloc" if not preload_cleared else "Server does not map jemalloc with LD_PRELOAD cleared"
+        )
+        port = 9000 + random.randint(0, 999)
+        env = ["-e", "LD_PRELOAD="] if preload_cleared else []
+        name = t.docker_run_detached("-p", f"{port}:8000", *API_TOKEN_ENV_ARGS, *env, t.image)
+        try:
+            if not _wait_for_api(port):
+                t.fail_test("jemalloc preload", f"Health endpoint not responding on port {port}")
+                continue
+            maps = server_maps(t, name)
+            if not maps:
+                t.fail_test("jemalloc preload", "could not read the server's /proc/<pid>/maps")
+                continue
+            mapped = maps_load_jemalloc(maps)
+            if mapped != preload_cleared:
+                t.pass_test()
+            else:
+                state = "missing from" if not preload_cleared else "present in"
+                t.fail_test("jemalloc preload", f"libjemalloc {state} the server's /proc/<pid>/maps")
+        finally:
+            t.docker_rm(name)
+
+
 def test_api_requires_token_off_loopback(t: TestRunner) -> None:
     t.start("API refuses to start without a token on 0.0.0.0")
     name = t.container_name()
@@ -1271,6 +1320,7 @@ def run_core_full_tests(t: TestRunner) -> None:
         test_paddle_ocr_extraction(t)
 
     test_api_health(t)
+    test_jemalloc_preloaded(t)
     test_api_requires_token_off_loopback(t)
     test_api_extract(t)
     test_api_info(t)
