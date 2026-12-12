@@ -128,8 +128,9 @@ fn build_internal_document<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     budget: &mut SecurityBudget,
     max_pages: Option<usize>,
+    load_image_data: bool,
 ) -> crate::error::Result<InternalDocument> {
-    let image_data = pre_extract_images(archive)?;
+    let image_data = pre_extract_images(archive, load_image_data)?;
     let formula_data = pre_extract_formulas(archive, budget)?;
 
     let mut xml_content = String::new();
@@ -403,6 +404,7 @@ fn push_frame_image(
     let image = ExtractedImage {
         data,
         format: Cow::Owned(format),
+        source_path: Some(href.to_string()),
         image_kind: Some(image_kind),
         kind_confidence: Some(kind_confidence),
         ..Default::default()
@@ -424,7 +426,7 @@ fn extract_odp_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
 
     let mut budget = SecurityBudget::from_config(config);
     let max_pages = config.security_limits.as_ref().and_then(|limits| limits.max_pages);
-    let mut doc = build_internal_document(&mut archive, &mut budget, max_pages)?;
+    let mut doc = build_internal_document(&mut archive, &mut budget, max_pages, config.needs_image_data())?;
     doc.mime_type = mime_type.to_string();
 
     let mut metadata_map = AHashMap::new();
@@ -662,6 +664,68 @@ mod tests {
                  <text:p>Hello Slide</text:p>
                </draw:text-box></draw:frame></draw:page>"#,
         )
+    }
+
+    fn odp_with_picture() -> Vec<u8> {
+        let content_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content
+    xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+    xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+    xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <office:body><office:presentation>
+    <draw:page draw:name="One"><draw:frame><draw:image xlink:href="Pictures/photo.png"/></draw:frame></draw:page>
+  </office:presentation></office:body>
+</office:document-content>"#;
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+            let stored = zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(ODP_MIME.as_bytes()).unwrap();
+            let deflated =
+                zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("content.xml", deflated).unwrap();
+            zip.write_all(content_xml.as_bytes()).unwrap();
+            zip.start_file("Pictures/photo.png", deflated).unwrap();
+            zip.write_all(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32)).unwrap();
+            zip.finish().unwrap();
+        }
+        buf
+    }
+
+    /// GH#3890: the picture is listed with its package path but its bytes are read only when
+    /// image data is requested (extraction, embedded-image OCR, captioning or QR codes).
+    #[tokio::test]
+    async fn test_odp_reads_picture_bytes_only_when_image_data_is_requested() {
+        let bytes = odp_with_picture();
+        let extractor = OdpExtractor::new();
+
+        let default = extractor
+            .extract_content(&bytes, ODP_MIME, &ExtractionConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(default.images.len(), 1);
+        assert!(default.images[0].data.is_empty());
+        assert_eq!(default.images[0].format, "png");
+        assert_eq!(default.images[0].source_path.as_deref(), Some("Pictures/photo.png"));
+
+        let requested = [
+            ExtractionConfig {
+                images: Some(crate::core::config::ImageExtractionConfig::default()),
+                ..Default::default()
+            },
+            ExtractionConfig {
+                ocr: Some(crate::core::config::OcrConfig::default()),
+                ..Default::default()
+            },
+        ];
+        for config in requested {
+            assert!(config.needs_image_data());
+            let doc = extractor.extract_content(&bytes, ODP_MIME, &config).await.unwrap();
+            assert_eq!(doc.images.len(), 1);
+            assert!(!doc.images[0].data.is_empty());
+        }
     }
 
     #[tokio::test]

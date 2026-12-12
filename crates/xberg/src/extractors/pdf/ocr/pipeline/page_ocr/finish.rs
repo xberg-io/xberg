@@ -545,8 +545,8 @@ impl PageOcrContext<'_> {
                         false
                     }
                 } {
-                    Some(crate::pdf::structure::assemble_internal_document(
-                        pages.clone(),
+                    Some(crate::pdf::structure::assemble_internal_document_ref(
+                        &pages,
                         &collected_tables,
                         None,
                         &[],

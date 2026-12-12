@@ -1971,6 +1971,10 @@ async fn test_nfc_normalization_applies_to_page_content() {
             enabled: false,
             ..Default::default()
         }),
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
         ..Default::default()
     };
 
@@ -2007,6 +2011,10 @@ async fn nfc_normalization_applies_to_the_kept_text_layer() {
     let config = ExtractionConfig {
         postprocessor: Some(crate::core::config::PostProcessorConfig {
             enabled: false,
+            ..Default::default()
+        }),
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
             ..Default::default()
         }),
         ..Default::default()
@@ -2059,6 +2067,10 @@ async fn page_ranges_index_the_content_after_nfc_shortens_it() {
             enabled: false,
             ..Default::default()
         }),
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
         ..Default::default()
     };
 
@@ -2105,6 +2117,10 @@ async fn page_ranges_of_a_document_without_nfc_changes_stay_put() {
     let config = ExtractionConfig {
         postprocessor: Some(crate::core::config::PostProcessorConfig {
             enabled: false,
+            ..Default::default()
+        }),
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
             ..Default::default()
         }),
         ..Default::default()

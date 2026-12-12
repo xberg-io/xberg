@@ -37,6 +37,8 @@ BEST_VARIANT_SUFFIX = "-best"
 BEST_TESSDATA_DIR = "/usr/share/xberg/tessdata/best"
 BEST_TESSDATA_LICENSE = "/usr/local/share/licenses/tessdata_best/LICENSE"
 BEST_TESSDATA_MANIFEST = REPO_ROOT / "scripts/ci/tessdata/tessdata_best.sha256"
+FAST_TESSDATA_GLOB = "/usr/share/tesseract-ocr/*/tessdata"
+JEMALLOC_MARKER = "libjemalloc"
 
 
 def format_image_size(size_bytes: int) -> str:
@@ -462,9 +464,12 @@ def test_ocr_extraction(t: TestRunner) -> None:
 
 
 def expected_best_models() -> list[str]:
-    """The traineddata files the best images must ship, from the checked-in download manifest."""
+    """The traineddata files the best images must ship: the download manifest, plus frk, a link to deu_latf."""
     names = [line.split("  ", 1)[1] for line in BEST_TESSDATA_MANIFEST.read_text().splitlines()]
-    return sorted(name for name in names if name.endswith(".traineddata"))
+    models = {name for name in names if name.endswith(".traineddata")}
+    if "deu_latf.traineddata" in models:
+        models.add("frk.traineddata")
+    return sorted(models)
 
 
 def test_best_tessdata_layout(t: TestRunner) -> None:
@@ -490,8 +495,11 @@ def test_best_tessdata_layout(t: TestRunner) -> None:
         t.fail_test("tessdata_best layout", f"Exit code {r.returncode}: {r.stderr.strip()[-500:]}")
 
 
-def run_offline_ocr(t: TestRunner, *extra_args: str) -> tuple[int, str]:
-    """OCR the fixture image without a network, so no model can be downloaded."""
+def run_offline_ocr(t: TestRunner, *extra_args: str, ocr_args: tuple[str, ...] = ()) -> tuple[int, str]:
+    """OCR the fixture image without a network, so no model can be downloaded.
+
+    ``extra_args`` go to ``docker run``; ``ocr_args`` go to ``xberg extract``.
+    """
     r = t.docker_run(
         "--name",
         t.container_name(),
@@ -507,6 +515,7 @@ def run_offline_ocr(t: TestRunner, *extra_args: str) -> tuple[int, str]:
         "/data/images/ocr_image.jpg",
         "--ocr",
         "true",
+        *ocr_args,
     )
     return r.returncode, (r.stdout + r.stderr).strip()
 
@@ -533,6 +542,63 @@ def test_best_ocr_offline(t: TestRunner) -> None:
         t.pass_test()
     else:
         t.fail_test("Hidden tessdata_best", f"OCR succeeded without the best models; output: {out[:300]}")
+
+
+def fraktur_shell_checks(t: TestRunner) -> str:
+    """Shell that finds the image's Fraktur model directory and loads the model offline.
+
+    Tesseract exits nonzero when it cannot load a language, so the exit code proves the model is
+    loadable; the unknown-language control proves that exit code can fail.
+    """
+    if t.is_best:
+        locate = f"dir={BEST_TESSDATA_DIR}"
+    else:
+        locate = f'dir="$(dirname "$(ls {FAST_TESSDATA_GLOB}/deu_latf.traineddata | head -n 1)")"'
+    return f"""
+        {locate}
+        test -s "$dir/deu_latf.traineddata"
+        test "$(sha256sum "$dir/deu_latf.traineddata" | cut -d' ' -f1)" = "$(sha256sum "$dir/frk.traineddata" | cut -d' ' -f1)"
+        for lang in deu_latf frk; do
+            tesseract /data/images/ocr_image.jpg stdout --tessdata-dir "$dir" -l "$lang" >/dev/null
+        done
+        if tesseract /data/images/ocr_image.jpg stdout --tessdata-dir "$dir" -l deu_latf_missing >/dev/null 2>&1; then
+            echo "tesseract accepted a language with no model" >&2
+            exit 1
+        fi
+        """
+
+
+def test_fraktur_model(t: TestRunner) -> None:
+    """The full images ship the Fraktur model (deu_latf, also frk), loadable with no network.
+
+    ~keep No Fraktur document exists in test_documents, so the check loads the model through
+    Tesseract on the English fixture rather than asserting recognized text.
+    """
+    t.start("Fraktur model (deu_latf and frk) loads offline")
+    r = t.docker_run(
+        "--name",
+        t.container_name(),
+        "--network",
+        "none",
+        "-v",
+        f"{TEST_DOCS_DIR}:/data:ro",
+        "--entrypoint",
+        "/bin/sh",
+        t.image,
+        "-exc",
+        fraktur_shell_checks(t),
+    )
+    if r.returncode != 0:
+        t.fail_test("Fraktur model", f"Exit code {r.returncode}: {r.stderr.strip()[-500:]}")
+        return
+    t.pass_test()
+
+    t.start("xberg OCR accepts frk offline")
+    code, out = run_offline_ocr(t, ocr_args=("--ocr-language", "frk"))
+    if code == 0 and len(out) > 10:
+        t.pass_test()
+    else:
+        t.fail_test("frk OCR", f"Exit code {code}: {out[:300]}")
 
 
 def test_paddle_ocr_extraction(t: TestRunner) -> None:
@@ -658,6 +724,54 @@ def test_api_health(t: TestRunner) -> None:
         t.pass_test()
 
     t.docker_rm(name)
+
+
+def maps_load_jemalloc(maps: str) -> bool:
+    """Return whether a /proc/<pid>/maps listing contains a mapped jemalloc library."""
+    return any(JEMALLOC_MARKER in line for line in maps.splitlines())
+
+
+def server_maps(t: TestRunner, name: str) -> str:
+    """Read /proc/<pid>/maps of the xberg server process inside a running container."""
+    script = (
+        'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = xberg ] && cat "$p/maps" && exit 0; done; exit 1'
+    )
+    r = subprocess.run(
+        ["docker", "exec", name, "/bin/sh", "-c", script], check=False, capture_output=True, text=True, timeout=30
+    )
+    t.debug(f"server maps exit {r.returncode}, {len(r.stdout)} bytes")
+    return r.stdout if r.returncode == 0 else ""
+
+
+def test_jemalloc_preloaded(t: TestRunner) -> None:
+    """Prove the server runs under jemalloc, and that the check fails once LD_PRELOAD is cleared.
+
+    ~keep The negative control runs the same image with LD_PRELOAD emptied: if the maps check still
+    passed there, it would be matching something other than the preload.
+    """
+    for preload_cleared in (False, True):
+        t.start(
+            "Server maps jemalloc" if not preload_cleared else "Server does not map jemalloc with LD_PRELOAD cleared"
+        )
+        port = 9000 + random.randint(0, 999)
+        env = ["-e", "LD_PRELOAD="] if preload_cleared else []
+        name = t.docker_run_detached("-p", f"{port}:8000", *API_TOKEN_ENV_ARGS, *env, t.image)
+        try:
+            if not _wait_for_api(port):
+                t.fail_test("jemalloc preload", f"Health endpoint not responding on port {port}")
+                continue
+            maps = server_maps(t, name)
+            if not maps:
+                t.fail_test("jemalloc preload", "could not read the server's /proc/<pid>/maps")
+                continue
+            mapped = maps_load_jemalloc(maps)
+            if mapped != preload_cleared:
+                t.pass_test()
+            else:
+                state = "missing from" if not preload_cleared else "present in"
+                t.fail_test("jemalloc preload", f"libjemalloc {state} the server's /proc/<pid>/maps")
+        finally:
+            t.docker_rm(name)
 
 
 def test_api_requires_token_off_loopback(t: TestRunner) -> None:
@@ -1201,10 +1315,12 @@ def run_core_full_tests(t: TestRunner) -> None:
         test_best_ocr_offline(t)
 
     if t.base_variant == "full":
+        test_fraktur_model(t)
         test_doc_extraction(t)
         test_paddle_ocr_extraction(t)
 
     test_api_health(t)
+    test_jemalloc_preloaded(t)
     test_api_requires_token_off_loopback(t)
     test_api_extract(t)
     test_api_info(t)
