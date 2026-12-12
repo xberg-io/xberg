@@ -209,3 +209,62 @@ fn markdown_page_content_and_content_both_have_the_picture_words_with_append_ocr
     assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
     assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
 }
+
+/// With placeholders off the picture is an OCR text anchor, which folds into a paragraph of the
+/// document. JSON, `dot` and a registered custom renderer then carry the words in `content` and
+/// in page 1 alike, or in neither (#4231).
+#[test]
+fn page_content_has_the_words_of_an_anchored_picture_when_content_has_them() {
+    register_renderer(Arc::new(FixedLineRenderer {
+        name: FIXED_LINE_RENDERER,
+        line: FIXED_LINE,
+    }))
+    .expect("the renderer registers");
+    let formats = [
+        ("json", OutputFormat::Json),
+        ("dot", OutputFormat::Custom("dot".to_string())),
+        ("custom renderer", OutputFormat::Custom(FIXED_LINE_RENDERER.to_string())),
+    ];
+    let backends = [
+        "picture-text-anchored-json-append-on",
+        "picture-text-anchored-json-append-off",
+        "picture-text-anchored-dot-append-on",
+        "picture-text-anchored-dot-append-off",
+        "picture-text-anchored-custom-append-on",
+        "picture-text-anchored-custom-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    let mut counts = Vec::new();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract(backend, &text_page_with_picture(), WORDS_FROM_THE_PICTURE, |config| {
+                config.output_format = format.clone();
+                config.pages = Some(PageConfig {
+                    extract_pages: true,
+                    ..Default::default()
+                });
+                config.images = Some(ImageExtractionConfig {
+                    inject_placeholders: false,
+                    append_ocr_text,
+                    ..Default::default()
+                });
+            });
+            assert_eq!(run.picture_calls, 1, "{format_name}, {setting}: one OCR call");
+            counts.push((
+                format_name,
+                setting,
+                words_in(&run.document.content),
+                words_in(run.page_content(1)),
+            ));
+        }
+    }
+
+    for (format_name, setting, content_words, page_words) in &counts {
+        assert_eq!(content_words, page_words, "{format_name}, {setting}: {counts:?}");
+    }
+    assert!(
+        counts.iter().any(|(_, _, content_words, _)| *content_words > 0),
+        "no cell has the words in content, so the test checks nothing: {counts:?}"
+    );
+}

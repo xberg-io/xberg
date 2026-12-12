@@ -791,7 +791,7 @@ async fn run_pipeline_impl(
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     fold_embedded_image_ocr_text_with_gap(
         &mut doc,
-        page_content_has_picture_text(&config.output_format),
+        page_picture_text(&config.output_format),
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1687,26 +1687,41 @@ fn mark_embedded_image_rows(doc: &mut InternalDocument, positions: &[usize], rep
     }
 }
 
-/// Whether the prebuilt page content of an extractor takes the OCR text of a picture, which is
-/// the case when `content` of the same output format has it: the plain rendering writes it, and
-/// so does a renderer of markup. JSON and a custom renderer that is not markup (`dot`, a
-/// registered one) leave it out of `content`, so they leave it out of page content (#4231). ~keep
+/// Which pictures put their OCR text into the prebuilt page content of an extractor, so that page
+/// content has the words exactly when `content` of the same output format has them (#4231).
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn page_content_has_picture_text(output_format: &crate::core::config::OutputFormat) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PagePictureText {
+    /// Every picture: the plain rendering writes them, and so does a renderer of markup.
+    Every,
+    /// An OCR text anchor only. It folds into a paragraph, which JSON `content` carries, while
+    /// JSON leaves out the text of a picture that has an image element.
+    AnchoredOnly,
+    /// None: a custom renderer that is not markup (`dot`, a registered one) leaves them out.
+    None,
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PagePictureText {
     use crate::core::config::OutputFormat;
 
     match output_format {
-        OutputFormat::Json => false,
+        OutputFormat::Json => PagePictureText::AnchoredOnly,
         OutputFormat::Custom(name) => {
             crate::plugins::ensure_renderers_initialized();
             let registry = crate::plugins::registry::get_renderer_registry();
             let registry = registry.read();
-            name == "plain"
+            if name == "plain"
                 || registry.renders_markdown(name)
                 || registry.renders_html(name)
                 || !registry.is_registered(name)
+            {
+                PagePictureText::Every
+            } else {
+                PagePictureText::None
+            }
         }
-        _ => true,
+        _ => PagePictureText::Every,
     }
 }
 
@@ -1722,7 +1737,7 @@ fn page_content_has_picture_text(output_format: &crate::core::config::OutputForm
 fn fold_embedded_image_ocr_text(doc: &mut InternalDocument) {
     fold_embedded_image_ocr_text_with_gap(
         doc,
-        true,
+        PagePictureText::Every,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1736,7 +1751,7 @@ fn fold_embedded_image_ocr_text(doc: &mut InternalDocument) {
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn fold_embedded_image_ocr_text_with_gap(
     doc: &mut InternalDocument,
-    page_content_has_picture_text: bool,
+    page_picture_text: PagePictureText,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -1781,7 +1796,11 @@ fn fold_embedded_image_ocr_text_with_gap(
         };
 
         if let (Some(text), Some(page_number)) = (text, page_number)
-            && page_content_has_picture_text
+            && match page_picture_text {
+                PagePictureText::Every => true,
+                PagePictureText::AnchoredOnly => anchored_image.is_some(),
+                PagePictureText::None => false,
+            }
             && let Some(page) = doc
                 .prebuilt_pages
                 .as_mut()
