@@ -121,7 +121,7 @@ fn extract_csv_document(content: &[u8], mime_type: &str, config: &ExtractionConf
     tracing::debug!(format = "csv", size_bytes = content.len(), "extraction starting");
     let mut budget = SecurityBudget::from_config(config);
     let (rows, delimiter) = parse_budgeted_csv(content, mime_type, config, &mut budget)?;
-    let (table, csv_metadata) = build_csv_table_and_metadata(rows, delimiter);
+    let (table, csv_metadata, content_text) = build_csv_table_and_metadata(rows, delimiter);
 
     let mut builder = InternalDocumentBuilder::new("csv");
 
@@ -138,7 +138,6 @@ fn extract_csv_document(content: &[u8], mime_type: &str, config: &ExtractionConf
     // told apart from a clean decode without changing that shared helper (out of
     // this extractor's scope), so no lossy-decode warning is emitted for CSV. ~keep
 
-    let content_text = render_plain_text(&table.cells);
     let table_element = builder.push_table(table, None, None);
     builder.set_owned_text(table_element, content_text);
 
@@ -166,7 +165,7 @@ fn parse_budgeted_csv(
     mime_type: &str,
     config: &ExtractionConfig,
     budget: &mut SecurityBudget,
-) -> Result<(Vec<Vec<String>>, char)> {
+) -> Result<(FlatRows, char)> {
     let text = decode_csv_bytes(content);
     let csv_config = config.csv.as_ref();
     let comment_prefixes: &[String] = csv_config.map(|c| c.comment_prefixes.as_slice()).unwrap_or(&[]);
@@ -186,9 +185,11 @@ fn parse_budgeted_csv(
 
     let mut widest_row = 0usize;
     let mut charged_cells = 0usize;
-    let rows = parse_csv_rows(&filtered_text, delimiter, |row, row_count| {
+    let rows = parse_csv_rows(&filtered_text, delimiter, |rows| {
         budget.step()?;
-        widest_row = widest_row.max(row.len());
+        let row_count = rows.row_count();
+        let row = rows.last_row_cells();
+        widest_row = widest_row.max(rows.row_len(row_count - 1));
         let rectangular_cells = row_count.checked_mul(widest_row).ok_or_else(|| {
             crate::XbergError::validation("CSV table dimensions overflow the supported size".to_string())
         })?;
@@ -207,17 +208,19 @@ fn parse_budgeted_csv(
 
 /// Builds the rendered [`Table`] and [`CsvMetadata`] from parsed rows. Split out of
 /// [`CsvExtractor::extract_content`] purely to shorten that method.
-fn build_csv_table_and_metadata(rows: Vec<Vec<String>>, delimiter: char) -> (Table, CsvMetadata) {
-    let row_count = rows.len();
-    let col_count = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+fn build_csv_table_and_metadata(rows: FlatRows, delimiter: char) -> (Table, CsvMetadata, String) {
+    let row_count = rows.row_count();
+    let col_count = rows.max_row_len();
     let has_header = detect_header(&rows);
     let column_types = infer_column_types(&rows, has_header);
 
     let markdown = build_markdown_table(&rows, has_header);
-    let columns = has_header.then(|| rows.first().cloned()).flatten();
+    let content_text = render_plain_text(&rows);
+    let cells = rows.into_rows();
+    let columns = has_header.then(|| cells.first().cloned()).flatten();
 
     let table = Table {
-        cells: rows,
+        cells,
         markdown,
         page_number: 1,
         bounding_box: None,
@@ -241,7 +244,7 @@ fn build_csv_table_and_metadata(rows: Vec<Vec<String>>, delimiter: char) -> (Tab
         },
     };
 
-    (table, csv_metadata)
+    (table, csv_metadata, content_text)
 }
 
 /// Maximum number of non-blank lines sampled by [`detect_delimiter`].
@@ -274,11 +277,11 @@ fn detect_delimiter(text: &str) -> char {
         .join("\n");
 
     for &candidate in CANDIDATES {
-        let rows = parse_csv(&sample, candidate);
-        if rows.len() < 2 {
+        let rows = parse_csv_flat(&sample, candidate);
+        if rows.row_count() < 2 {
             continue;
         }
-        let col_counts: Vec<usize> = rows.iter().map(|r| r.len()).collect();
+        let col_counts: Vec<usize> = (0..rows.row_count()).map(|r| rows.row_len(r)).collect();
         let first_count = col_counts[0];
         if first_count <= 1 {
             continue;
@@ -319,70 +322,183 @@ fn strip_comment_lines<'a>(text: &'a str, prefixes: &[String]) -> Cow<'a, str> {
     Cow::Owned(result)
 }
 
-/// Parse CSV text into rows of fields, handling RFC 4180 quoted fields.
-fn parse_csv(text: &str, delimiter: char) -> Vec<Vec<String>> {
-    parse_csv_rows(text, delimiter, |_, _| Ok(())).expect("unbudgeted CSV parsing cannot fail")
+/// Parsed CSV cells held in one text buffer: `ends[i]` is the end offset of field `i` in `data`
+/// (a field starts where the previous one ends) and `row_ends[r]` is the field count up to and
+/// including row `r`. Parsing allocates nothing per cell; owned cells are built once by
+/// [`FlatRows::into_rows`].
+#[derive(Debug, Default)]
+struct FlatRows {
+    data: String,
+    ends: Vec<usize>,
+    row_ends: Vec<usize>,
 }
 
+impl FlatRows {
+    fn row_count(&self) -> usize {
+        self.row_ends.len()
+    }
+
+    fn row_field_range(&self, row: usize) -> std::ops::Range<usize> {
+        let start = if row == 0 { 0 } else { self.row_ends[row - 1] };
+        start..self.row_ends[row]
+    }
+
+    fn row_len(&self, row: usize) -> usize {
+        let range = self.row_field_range(row);
+        range.end - range.start
+    }
+
+    fn max_row_len(&self) -> usize {
+        (0..self.row_count()).map(|row| self.row_len(row)).max().unwrap_or(0)
+    }
+
+    fn field(&self, index: usize) -> &str {
+        let start = if index == 0 { 0 } else { self.ends[index - 1] };
+        &self.data[start..self.ends[index]]
+    }
+
+    fn cell(&self, row: usize, col: usize) -> Option<&str> {
+        let range = self.row_field_range(row);
+        (col < range.end - range.start).then(|| self.field(range.start + col))
+    }
+
+    fn row_cells(&self, row: usize) -> impl Iterator<Item = &str> {
+        self.row_field_range(row).map(|index| self.field(index))
+    }
+
+    fn last_row_cells(&self) -> impl Iterator<Item = &str> {
+        self.row_cells(self.row_count() - 1)
+    }
+
+    fn into_rows(self) -> Vec<Vec<String>> {
+        (0..self.row_count())
+            .map(|row| self.row_cells(row).map(str::to_owned).collect())
+            .collect()
+    }
+}
+
+/// Row access shared by the flat parse buffer and owned rows.
+trait CsvRows {
+    fn row_count(&self) -> usize;
+    fn row_len(&self, row: usize) -> usize;
+    fn cell(&self, row: usize, col: usize) -> Option<&str>;
+
+    fn max_row_len(&self) -> usize {
+        (0..self.row_count()).map(|row| self.row_len(row)).max().unwrap_or(0)
+    }
+
+    fn row_cells(&self, row: usize) -> impl Iterator<Item = &str> {
+        (0..self.row_len(row)).filter_map(move |col| self.cell(row, col))
+    }
+}
+
+impl CsvRows for FlatRows {
+    fn row_count(&self) -> usize {
+        FlatRows::row_count(self)
+    }
+
+    fn row_len(&self, row: usize) -> usize {
+        FlatRows::row_len(self, row)
+    }
+
+    fn cell(&self, row: usize, col: usize) -> Option<&str> {
+        FlatRows::cell(self, row, col)
+    }
+}
+
+impl CsvRows for Vec<Vec<String>> {
+    fn row_count(&self) -> usize {
+        self.len()
+    }
+
+    fn row_len(&self, row: usize) -> usize {
+        self[row].len()
+    }
+
+    fn cell(&self, row: usize, col: usize) -> Option<&str> {
+        self[row].get(col).map(String::as_str)
+    }
+}
+
+/// Parse CSV text into rows of fields, handling RFC 4180 quoted fields.
+#[cfg(test)]
+fn parse_csv(text: &str, delimiter: char) -> Vec<Vec<String>> {
+    parse_csv_flat(text, delimiter).into_rows()
+}
+
+fn parse_csv_flat(text: &str, delimiter: char) -> FlatRows {
+    parse_csv_rows(text, delimiter, |_| Ok(())).expect("unbudgeted CSV parsing cannot fail")
+}
+
+/// Parses `text` into a [`FlatRows`], calling `account_row` after each row is complete (the row
+/// is then the last one in the buffer).
 fn parse_csv_rows(
     text: &str,
     delimiter: char,
-    mut account_row: impl FnMut(&[String], usize) -> Result<()>,
-) -> Result<Vec<Vec<String>>> {
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut current_row: Vec<String> = Vec::new();
-    let mut current_field = String::new();
+    mut account_row: impl FnMut(&FlatRows) -> Result<()>,
+) -> Result<FlatRows> {
+    let mut rows = FlatRows {
+        data: String::with_capacity(text.len()),
+        ..Default::default()
+    };
+    let mut field_start = 0usize;
+    let mut row_start_fields = 0usize;
     let mut in_quotes = false;
     let mut chars = text.chars().peekable();
+
+    macro_rules! end_field {
+        () => {{
+            rows.ends.push(rows.data.len());
+            field_start = rows.data.len();
+        }};
+    }
+    macro_rules! end_row {
+        () => {{
+            end_field!();
+            rows.row_ends.push(rows.ends.len());
+            row_start_fields = rows.ends.len();
+            account_row(&rows)?;
+        }};
+    }
 
     while let Some(c) = chars.next() {
         if in_quotes {
             if c == '"' {
                 if chars.peek() == Some(&'"') {
-                    current_field.push('"');
+                    rows.data.push('"');
                     chars.next();
                 } else {
                     in_quotes = false;
                 }
             } else {
-                current_field.push(c);
+                rows.data.push(c);
             }
         } else {
             match c {
-                '"' if current_field.is_empty() => {
+                '"' if rows.data.len() == field_start => {
                     in_quotes = true;
                 }
-                c if c == delimiter => {
-                    current_row.push(std::mem::take(&mut current_field));
-                }
+                c if c == delimiter => end_field!(),
                 '\r' => {
                     if chars.peek() == Some(&'\n') {
                         chars.next();
                     }
-                    current_row.push(std::mem::take(&mut current_field));
                     // A genuinely blank line (e.g. a spacer row mid-file) must be kept as its
                     // own row so subsequent row indices don't shift (xberg-io/xberg#164).
-                    account_row(&current_row, rows.len() + 1)?;
-                    rows.push(current_row);
-                    current_row = Vec::new();
+                    end_row!();
                 }
-                '\n' => {
-                    current_row.push(std::mem::take(&mut current_field));
-                    account_row(&current_row, rows.len() + 1)?;
-                    rows.push(current_row);
-                    current_row = Vec::new();
-                }
+                '\n' => end_row!(),
                 _ => {
-                    current_field.push(c);
+                    rows.data.push(c);
                 }
             }
         }
     }
 
-    if !current_field.is_empty() || !current_row.is_empty() {
-        current_row.push(current_field);
-        account_row(&current_row, rows.len() + 1)?;
-        rows.push(current_row);
+    if rows.data.len() > field_start || rows.ends.len() > row_start_fields {
+        rows.ends.push(rows.data.len());
+        rows.row_ends.push(rows.ends.len());
+        account_row(&rows)?;
     }
 
     Ok(rows)
@@ -473,39 +589,33 @@ fn is_csv_number(cell: &str) -> bool {
 /// required at least one numeric data cell — misclassified all-text tables such
 /// as `Name,City / Alice,NYC` as headerless, rendering a broken blank header row
 /// (xberg-io/xberg#1369).
-fn detect_header(rows: &[Vec<String>]) -> bool {
-    if rows.len() < 2 {
+fn detect_header(rows: &impl CsvRows) -> bool {
+    if rows.row_count() < 2 || rows.row_len(0) < 2 {
         return false;
     }
 
-    let first_row = &rows[0];
-    if first_row.len() < 2 {
-        return false;
-    }
-
-    !first_row.iter().any(|cell| is_csv_number(cell))
+    !rows.row_cells(0).any(is_csv_number)
 }
 
 /// Infer column types by scanning the first N data rows.
 ///
 /// Returns a vector of type strings: "numeric", "text", or "date" per column.
-fn infer_column_types(rows: &[Vec<String>], has_header: bool) -> Vec<String> {
-    if rows.is_empty() {
+fn infer_column_types(rows: &impl CsvRows, has_header: bool) -> Vec<String> {
+    let row_count = rows.row_count();
+    if row_count == 0 {
         return Vec::new();
     }
 
-    let col_count = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let col_count = rows.max_row_len();
     if col_count == 0 {
         return Vec::new();
     }
 
     let data_start = if has_header { 1 } else { 0 };
-    let scan_end = rows.len().min(data_start + 20);
+    let scan_end = row_count.min(data_start + 20);
     if data_start >= scan_end {
         return vec!["text".to_string(); col_count];
     }
-
-    let data_rows = &rows[data_start..scan_end];
 
     let date_patterns: &[&regex::Regex] = &[&DATE_RE_ISO, &DATE_RE_US, &DATE_RE_EU];
 
@@ -515,8 +625,8 @@ fn infer_column_types(rows: &[Vec<String>], has_header: bool) -> Vec<String> {
             let mut date_count = 0usize;
             let mut non_empty_count = 0usize;
 
-            for row in data_rows {
-                let cell = row.get(col_idx).map(|s| s.trim()).unwrap_or("");
+            for row in data_start..scan_end {
+                let cell = rows.cell(row, col_idx).map(str::trim).unwrap_or("");
                 if cell.is_empty() {
                     continue;
                 }
@@ -553,25 +663,30 @@ fn infer_column_types(rows: &[Vec<String>], has_header: bool) -> Vec<String> {
 /// cell is empty after trimming are omitted entirely, rather than surviving as a
 /// blank-looking line of bare separators. The Markdown table and `result.tables`
 /// keep such rows, since they still convey real structure there.
-fn render_plain_text(cells: &[Vec<String>]) -> String {
+fn render_plain_text(rows: &impl CsvRows) -> String {
     let mut out = String::new();
-    for row in cells {
-        if row.iter().all(|cell| cell.trim().is_empty()) {
+    for row in 0..rows.row_count() {
+        if rows.row_cells(row).all(|cell| cell.trim().is_empty()) {
             continue;
         }
-        out.push_str(&row.join(" "));
+        for (col, cell) in rows.row_cells(row).enumerate() {
+            if col > 0 {
+                out.push(' ');
+            }
+            out.push_str(cell);
+        }
         out.push('\n');
     }
     out
 }
 
 /// Build a Markdown table from parsed rows.
-fn build_markdown_table(rows: &[Vec<String>], has_header: bool) -> String {
-    if rows.is_empty() {
+fn build_markdown_table(rows: &impl CsvRows, has_header: bool) -> String {
+    if rows.row_count() == 0 {
         return String::new();
     }
 
-    let col_count = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let col_count = rows.max_row_len();
     if col_count == 0 {
         return String::new();
     }
@@ -590,10 +705,10 @@ fn build_markdown_table(rows: &[Vec<String>], has_header: bool) -> String {
         markdown.push('\n');
     }
 
-    for (i, row) in rows.iter().enumerate() {
+    for i in 0..rows.row_count() {
         markdown.push('|');
         for j in 0..col_count {
-            let cell = row.get(j).map(|s| s.trim()).unwrap_or("");
+            let cell = rows.cell(i, j).map(str::trim).unwrap_or("");
             markdown.push(' ');
             crate::rendering::common::push_escaped_cell(&mut markdown, cell);
             markdown.push_str(" |");

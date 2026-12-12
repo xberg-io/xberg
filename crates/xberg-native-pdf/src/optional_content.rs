@@ -23,6 +23,7 @@
 //!  - ISO 32000-1:2008 §8.11.2.2 — Optional Content Membership Dictionaries
 //!  - ISO 32000-1:2008 §7.9.2 — Text string encoding (UTF-16BE/LE/PDFDocEncoding)
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::document::PdfDocument;
@@ -185,8 +186,18 @@ pub fn resolve_bdc_properties(
     resources: Option<&Object>,
     doc: Option<&PdfDocument>,
 ) -> Option<HashMap<String, Object>> {
+    resolve_bdc_properties_cow(properties, resources, doc).map(Cow::into_owned)
+}
+
+/// [`resolve_bdc_properties`] borrowing an inline dictionary instead of copying it, which is the
+/// common `BDC` operand. A name reference resolves through the document and stays owned. ~keep
+pub(crate) fn resolve_bdc_properties_cow<'a>(
+    properties: &'a Object,
+    resources: Option<&Object>,
+    doc: Option<&PdfDocument>,
+) -> Option<Cow<'a, HashMap<String, Object>>> {
     if let Some(dict) = properties.as_dict() {
-        return Some(dict.clone());
+        return Some(Cow::Borrowed(dict));
     }
 
     let prop_name = properties.as_name()?;
@@ -215,7 +226,7 @@ pub fn resolve_bdc_properties(
     } else {
         prop_obj.as_dict()?
     };
-    Some(resolved.clone())
+    Some(Cow::Owned(resolved.clone()))
 }
 
 /// Collect the `/Name` strings of every OCG referenced by an OCMD `/OCGs` entry.

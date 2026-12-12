@@ -3,36 +3,15 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-#[cfg(any(
-    feature = "embeddings",
-    feature = "static-embeddings",
-    feature = "reranker",
-    feature = "sparse-embeddings",
-    feature = "late-interaction",
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-    )
-))]
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
 
 use lru::LruCache;
 
-/// Resident engines each Candle OCR pool keeps by default. A model is hundreds of MB to
-/// several GB and its key comes from request settings, so an unbounded pool would grow
-/// with every distinct path, revision or dtype a caller sends.
-#[cfg(any(
-    feature = "candle-trocr",
-    feature = "candle-paddleocr-vl",
-    all(
-        not(target_arch = "wasm32"),
-        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-    )
-))]
-pub(crate) const CANDLE_OCR_RESIDENT_ENGINES: NonZeroUsize = match NonZeroUsize::new(2) {
+/// Resident engines each cache keeps by default. A model is hundreds of MB to several GB
+/// and its key comes from request settings, so an unbounded cache would grow with every
+/// distinct model, path, revision or dtype a caller sends.
+pub(crate) const DEFAULT_RESIDENT_ENGINES: NonZeroUsize = match NonZeroUsize::new(2) {
     Some(limit) => limit,
     None => NonZeroUsize::MIN,
 };
@@ -50,22 +29,7 @@ pub(crate) struct EngineCache<K, V> {
 
 impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// A cache with no bound on the number of resident engines.
-    #[cfg(any(
-        test,
-        feature = "embeddings",
-        feature = "static-embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction",
-        feature = "chunking-tokenizers",
-        feature = "transcription",
-        feature = "ner-onnx",
-        feature = "ner-candle-backend",
-        all(
-            not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-        )
-    ))]
+    #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "candle-deepseek-ocr")))]
     pub(crate) fn unbounded() -> Self {
         Self {
             inner: RwLock::new(LruCache::unbounded()),
@@ -74,14 +38,6 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     }
 
     /// A cache that keeps at most `max_resident` engines, dropping the least recently used.
-    #[cfg(any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        all(
-            not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-        )
-    ))]
     pub(crate) fn bounded(max_resident: NonZeroUsize) -> Self {
         Self {
             inner: RwLock::new(LruCache::new(max_resident)),
@@ -181,16 +137,15 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
     /// Bound the number of resident engines, or lift the bound with `None`.
     ///
     /// Lowering the bound below the current count drops the least recently
-    /// used engines at once.
-    #[cfg(any(
-        feature = "embeddings",
-        feature = "static-embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction"
-    ))]
+    /// used engines at once. A caller still holding a dropped engine keeps it.
     pub(crate) fn set_limit(&self, max_resident: Option<NonZeroUsize>) {
         self.write().resize(max_resident.unwrap_or(NonZeroUsize::MAX));
+    }
+
+    /// The bound on resident engines.
+    #[cfg(test)]
+    pub(crate) fn limit(&self) -> NonZeroUsize {
+        self.inner.read().unwrap_or_else(PoisonError::into_inner).cap()
     }
 
     /// The number of resident engines.
@@ -201,13 +156,6 @@ impl<K: Hash + Eq + Clone, V> EngineCache<K, V> {
 
     /// Whether an engine for `key` is resident. Does not change its recency.
     #[cfg(test)]
-    #[cfg(any(
-        feature = "embeddings",
-        feature = "static-embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction"
-    ))]
     pub(crate) fn contains(&self, key: &K) -> bool {
         self.inner.read().unwrap_or_else(PoisonError::into_inner).contains(key)
     }
@@ -235,14 +183,6 @@ mod tests {
             .expect("init cannot fail")
     }
 
-    #[cfg(any(
-        feature = "candle-trocr",
-        feature = "candle-paddleocr-vl",
-        all(
-            not(target_arch = "wasm32"),
-            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-        )
-    ))]
     #[test]
     fn bounded_cache_drops_the_least_recently_used_engine() {
         let cache: EngineCache<String, u32> = EngineCache::bounded(NonZeroUsize::MIN.saturating_add(1));
@@ -255,6 +195,100 @@ mod tests {
         assert!(cache.get(&"b".to_string()).is_none(), "b was least recently used");
         assert!(cache.get(&"a".to_string()).is_some());
         assert!(cache.get(&"c".to_string()).is_some());
+    }
+
+    #[test]
+    fn a_third_distinct_key_evicts_the_least_recently_used_engine_by_default() {
+        let cache: EngineCache<String, u32> = EngineCache::bounded(DEFAULT_RESIDENT_ENGINES);
+        load(&cache, "a", 1);
+        load(&cache, "b", 2);
+        load(&cache, "a", 1);
+        load(&cache, "c", 3);
+        assert_eq!(DEFAULT_RESIDENT_ENGINES.get(), 2);
+        assert_eq!(cache.len(), 2);
+        assert!(cache.contains(&"a".to_string()));
+        assert!(!cache.contains(&"b".to_string()));
+        assert!(cache.contains(&"c".to_string()));
+    }
+
+    #[test]
+    fn an_evicted_engine_stays_usable_by_a_caller_holding_it() {
+        let cache: EngineCache<String, u32> = EngineCache::bounded(NonZeroUsize::MIN);
+        let held = load(&cache, "a", 1);
+        load(&cache, "b", 2);
+        assert!(!cache.contains(&"a".to_string()), "a was evicted by b");
+        assert_eq!(*held, 1);
+        assert_eq!(Arc::strong_count(&held), 1, "only the caller keeps it alive");
+    }
+
+    #[test]
+    fn many_distinct_keys_never_exceed_the_bound() {
+        let cache: EngineCache<String, u32> = EngineCache::bounded(DEFAULT_RESIDENT_ENGINES);
+        for i in 0..100 {
+            load(&cache, &format!("model-{i}"), i);
+            assert!(cache.len() <= DEFAULT_RESIDENT_ENGINES.get());
+        }
+        assert!(cache.building.lock().unwrap().is_empty(), "build slots are released");
+    }
+
+    /// Every engine cache starts bounded at the default and follows `set_engine_cache_limits`.
+    /// Process-global, so this is the one test that changes the limits.
+    #[test]
+    fn set_engine_cache_limits_bounds_every_cache_and_defaults_to_two() {
+        #[allow(clippy::vec_init_then_push)] // each push is feature-gated
+        let limits = || -> Vec<(&'static str, NonZeroUsize)> {
+            let mut limits = Vec::new();
+            #[cfg(feature = "embeddings")]
+            limits.push(("embeddings", crate::embeddings::resident_limit()));
+            #[cfg(feature = "static-embeddings")]
+            limits.push(("static-embeddings", crate::embeddings::static_resident_limit()));
+            #[cfg(feature = "reranker")]
+            limits.push(("reranker", crate::reranking::resident_limit()));
+            #[cfg(feature = "sparse-embeddings")]
+            limits.push(("sparse", crate::sparse_embeddings::resident_limit()));
+            #[cfg(feature = "late-interaction")]
+            limits.push(("late-interaction", crate::late_interaction::resident_limit()));
+            #[cfg(feature = "chunking-tokenizers")]
+            limits.push(("tokenizer", crate::chunking::tokenizer_cache::resident_limit()));
+            #[cfg(feature = "ner-onnx")]
+            limits.push(("gliner", crate::text::ner::gline::resident_limit()));
+            #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
+            limits.push(("candle-ner", crate::text::ner::candle::resident_limit()));
+            #[cfg(feature = "transcription")]
+            limits.push(("whisper", crate::extractors::transcription::resident_limit()));
+            #[cfg(feature = "candle-trocr")]
+            limits.push(("trocr", crate::candle_ocr::trocr_backend::resident_limit()));
+            #[cfg(feature = "candle-paddleocr-vl")]
+            limits.push((
+                "paddleocr-vl",
+                crate::candle_ocr::paddleocr_vl_backend::resident_limit(),
+            ));
+            #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+            limits.push(("glm-ocr", crate::candle_ocr::glm_ocr_backend::resident_limit()));
+            #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+            limits.push((
+                "deepseek-ocr",
+                crate::candle_ocr::deepseek_ocr_backend::resident_limit(),
+            ));
+            limits
+        };
+
+        let defaults = limits();
+        assert!(!defaults.is_empty(), "no engine cache is compiled in this feature set");
+        for (name, limit) in &defaults {
+            assert_eq!(*limit, DEFAULT_RESIDENT_ENGINES, "{name} does not start at the default");
+        }
+
+        let five = NonZeroUsize::new(5);
+        crate::set_engine_cache_limits(five);
+        for (name, limit) in limits() {
+            assert_eq!(Some(limit), five, "{name} ignored set_engine_cache_limits");
+        }
+
+        crate::set_engine_cache_limits(Some(DEFAULT_RESIDENT_ENGINES));
+        for (name, limit) in limits() {
+            assert_eq!(limit, DEFAULT_RESIDENT_ENGINES, "{name} was not restored");
+        }
     }
 
     #[test]
@@ -353,13 +387,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(
-        feature = "embeddings",
-        feature = "static-embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction"
-    ))]
     fn bound_of_n_with_n_plus_one_models_drops_the_least_recently_used() {
         let cache = cache();
         cache.set_limit(NonZeroUsize::new(2));
@@ -375,13 +402,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(
-        feature = "embeddings",
-        feature = "static-embeddings",
-        feature = "reranker",
-        feature = "sparse-embeddings",
-        feature = "late-interaction"
-    ))]
     fn lowering_the_limit_drops_engines_at_once() {
         let cache = cache();
         load(&cache, "a", 1);

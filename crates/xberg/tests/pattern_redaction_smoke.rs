@@ -371,5 +371,8 @@ fn country_without_detectors_fails_validation_and_lists_supported_codes() {
         ..RedactionConfig::default()
     };
     let err = redaction.validate().expect_err("US has no detectors yet");
-    assert!(err.to_string().contains("supported: DE, ES, FR, IT, NL, PL"), "{err}");
+    assert!(
+        err.to_string().contains("supported: AT, DE, ES, FR, IT, NL, PL"),
+        "{err}"
+    );
 }

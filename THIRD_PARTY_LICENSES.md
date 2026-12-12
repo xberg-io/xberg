@@ -11,7 +11,7 @@ native build scripts, the Dockerfiles, the OCR build scripts, the vendored sourc
 the pinned asset checksum manifests — so this file describes the release it ships with rather
 than a hand-maintained snapshot.
 
-It covers 10 non-Rust components and 880 Rust crates
+It covers 10 non-Rust components and 879 Rust crates
 resolved from 12 shipped dependency graphs (normal and build dependencies, all
 platforms). The Rust crate texts are collected from the same graphs `cargo deny` audits:
 
@@ -103,6 +103,36 @@ The musl CLI statically links the native mimalloc allocator through the `mimallo
 `libmimalloc-sys`. The wrapper and bundled C allocator use the same MIT terms with the copyright
 notices carried in those crates' license texts, reproduced below under the Rust entries.
 
+## jemalloc (glibc Docker images) — BSD-2-Clause
+
+The glibc `core` and `full` images install Debian's `libjemalloc2` package and load it through
+`LD_PRELOAD` as the process allocator. The package is dynamically linked at run time and not
+modified; its license is reproduced here:
+
+```text
+Copyright (C) 2002-present Jason Evans <jasone@canonware.com>.
+All rights reserved.
+Copyright (C) 2007-2012 Mozilla Foundation.  All rights reserved.
+Copyright (C) 2009-present Facebook, Inc.  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted
+provided that the following conditions are met:
+1. Redistributions of source code must retain the above copyright notice(s), this list of
+   conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice(s), this list of
+   conditions and the following disclaimer in the documentation and/or other materials provided
+   with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDER(S) ``AS IS'' AND ANY EXPRESS OR IMPLIED
+WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## Tesseract OCR + Leptonica
 
 - **Feature:** `xberg-tesseract` builds Tesseract 5.5.5 and Leptonica
@@ -143,7 +173,7 @@ with their digests:
 
 ## Rust crate dependencies
 
-880 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
+879 crates from 12 shipped dependency graphs, 513 distinct license texts. Each crate
 appears under every distinct license text it ships, and a crate that ships no license file of its
 own is covered by the canonical SPDX text for its declared expression. Build-only dependencies are
 listed because they are part of the audited graph, not because their code is redistributed.
@@ -8406,7 +8436,7 @@ Applies to: geo-types 0.7.21
 
 ### T-2fb01e6708ea
 
-Source: `LICENSE`. Applies to 2 entries.
+Source: `LICENSE`. Applies to 1 entry.
 
 ```text
 MIT License
@@ -8432,7 +8462,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-Applies to: lopdf 0.45.0, lopdf 0.48.0
+Applies to: lopdf 0.48.0
 
 ### T-3085885678bb
 

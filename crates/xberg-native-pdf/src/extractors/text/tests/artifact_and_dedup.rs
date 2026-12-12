@@ -1033,3 +1033,35 @@ fn test_deduplicate_remembers_recent_positions_past_the_history_limit() {
         "the second copy of the latest position is dropped"
     );
 }
+
+/// A quarter-turned glyph: the content check's bar along Y is 0.53 pt, so spans 0.99 pt apart on one
+/// rounded baseline are duplicates only to the geometric check.
+fn vertical_glyph(text: &str, x: f32, y: f32, sequence: usize) -> TextSpan {
+    dedup_span(text, Rect::new(x, y, 8.0, 1.776), 90.0, sequence)
+}
+
+#[test]
+fn test_deduplicate_geometric_check_drops_a_repeat_of_the_last_kept_span() {
+    let mut extractor = TextExtractor::new();
+    extractor.spans = vec![
+        vertical_glyph("a", 200.0, 500.0, 0),
+        vertical_glyph("l", 100.0, 299.5, 1),
+        vertical_glyph("l", 100.5, 300.49, 2),
+    ];
+    extractor.deduplicate_overlapping_spans();
+    let texts: Vec<&str> = extractor.spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["a", "l"], "the repeat of the last kept span is a duplicate");
+}
+
+#[test]
+fn test_deduplicate_geometric_check_keeps_a_repeat_of_an_earlier_span_after_another_span() {
+    let mut extractor = TextExtractor::new();
+    extractor.spans = vec![
+        vertical_glyph("l", 100.0, 299.5, 0),
+        vertical_glyph("m", 100.5, 300.49, 1),
+        vertical_glyph("l", 101.0, 300.49, 2),
+    ];
+    extractor.deduplicate_overlapping_spans();
+    let texts: Vec<&str> = extractor.spans.iter().map(|span| span.text.as_str()).collect();
+    assert_eq!(texts, ["l", "m", "l"], "only the last kept span's text counts");
+}

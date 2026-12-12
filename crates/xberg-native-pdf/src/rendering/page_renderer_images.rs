@@ -329,7 +329,7 @@ impl PageRenderer {
                                     sidecar.saturating_add(pixmap.data().len() as u64),
                                 )?;
                             }
-                            if let Ok(mask_dyn) = mask_image.to_dynamic_image() {
+                            if let Ok(mask_dyn) = mask_image.into_dynamic_image() {
                                 let mask_gray = mask_dyn.to_luma8();
                                 let is_image_mask = mask_stream
                                     .as_dict()
@@ -552,7 +552,7 @@ impl PageRenderer {
                             sidecar.saturating_add(pixmap.data().len() as u64),
                         )?;
                     }
-                    if let Ok(smask_dyn) = smask_image.to_dynamic_image() {
+                    if let Ok(smask_dyn) = smask_image.into_dynamic_image() {
                         let smask_gray = smask_dyn.to_luma8();
 
                         if !fold_mask_into_alpha(&mut rgba_image, &smask_gray, false) {

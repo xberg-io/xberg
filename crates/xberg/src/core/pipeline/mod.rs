@@ -1101,8 +1101,23 @@ async fn run_pipeline_impl(
     }
 
     format::finish_output_format(&mut result, &config.output_format)?;
+    drop_unrequested_pages(&mut result, config);
 
     Ok(result)
+}
+
+/// Pages are always derived because confidence, counts, chunk page ranges and element output read
+/// them; they are returned only when the normalized config asks for them (#3868). Runs after every
+/// consumer in the pipeline.
+fn drop_unrequested_pages(result: &mut ExtractedDocument, config: &ExtractionConfig) {
+    let requested = config
+        .normalized()
+        .pages
+        .as_ref()
+        .is_some_and(|pages| pages.extract_pages);
+    if !requested {
+        result.pages = None;
+    }
 }
 
 /// Whether a Middle or Late post-processor will run, and so may read `result.chunks`.
@@ -1291,6 +1306,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     }
 
     format::finish_output_format(&mut result, &config.output_format)?;
+    drop_unrequested_pages(&mut result, config);
 
     Ok(result)
 }

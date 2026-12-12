@@ -54,7 +54,7 @@ fn graph_verification_cost() {
             load();
             (0..RUNS)
                 .map(|_| {
-                    let start = std::time::Instant::now();
+                    let start = web_time::Instant::now();
                     load();
                     start.elapsed()
                 })
@@ -106,7 +106,7 @@ fn graph_load_peak_rss() {
         )
         .unwrap();
         let before = max_rss();
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let session = match mode.as_str() {
             "path" => builder.commit_from_file(&file).unwrap(),
             "memory" => builder.commit_from_memory(&fs::read(&file).unwrap()).unwrap(),
