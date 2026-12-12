@@ -1,0 +1,2 @@
+# Intended losses of the corpus word check. One line for each lost word: <path><TAB><word><TAB><count in the reference><TAB><count now><TAB><reason>.
+# A line accepts that one loss and no other. A document that left the corpus uses the word `*`, the word total of the reference and 0.
