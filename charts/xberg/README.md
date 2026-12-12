@@ -45,6 +45,7 @@ Values are validated against `values.schema.json`. Common keys:
 | `xberg.apiTokenSecret.name` | `""`        | Existing Secret with the API bearer token (`XBERG_API_TOKEN`); required unless `allowUnauthenticated` is true. |
 | `xberg.apiTokenSecret.key`  | `token`     | Key in that Secret.                                      |
 | `xberg.allowUnauthenticated` | `false`    | Start without a token (`XBERG_ALLOW_UNAUTHENTICATED`).   |
+| `xberg.warm` | `""` | Model families to build before the pod is ready (`XBERG_WARM`: `layout`, `embeddings`); `/ready` answers 503 until done. |
 | `cache.enabled`      | `true`             | Persist downloaded models on a PVC (90 MB–1.2 GB each). |
 | `cache.size`         | `2Gi`              | Cache PVC size.                                          |
 | `cache.seedFromImage` | `true`            | Copy the image's `/app/.xberg` models into the cache volume at pod start. |

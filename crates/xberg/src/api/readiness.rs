@@ -1,0 +1,250 @@
+//! Readiness gate and opt-in startup model warming.
+//!
+//! `XBERG_WARM` names model families (`layout`, `embeddings`) whose sessions are built before
+//! the server reports ready. `GET /ready` answers 503 until the warm-up finishes and 200
+//! afterwards; `GET /health` stays a cheap liveness probe. Without `XBERG_WARM` the gate
+//! starts open.
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use axum::{Json, extract::State, http::StatusCode};
+use serde::{Deserialize, Serialize};
+
+use crate::{ExtractionConfig, Result, error::XbergError};
+
+/// Environment variable listing the model families to warm at startup.
+pub(crate) const WARM_ENV: &str = "XBERG_WARM";
+
+/// Shared readiness flag behind `GET /ready`.
+#[derive(Debug, Clone)]
+pub(crate) struct Readiness(Arc<AtomicBool>);
+
+impl Readiness {
+    pub(crate) fn ready() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub(crate) fn warming() -> Self {
+        Self(Arc::new(AtomicBool::new(false)))
+    }
+
+    pub(crate) fn mark_ready(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Response body of `GET /ready`.
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct ReadyResponse {
+    /// `ready` once startup warming has finished, `warming` before.
+    #[cfg_attr(feature = "api", schema(example = "ready"))]
+    pub status: String,
+}
+
+/// Readiness endpoint handler.
+///
+/// GET /ready
+#[cfg_attr(
+    feature = "api",
+    utoipa::path(
+        get,
+        path = "/ready",
+        tag = "health",
+        responses(
+            (status = 200, description = "Startup warming finished; the server accepts traffic", body = ReadyResponse),
+            (status = 503, description = "Startup warming still running", body = ReadyResponse),
+        )
+    )
+)]
+pub(crate) async fn ready_handler(State(readiness): State<Readiness>) -> (StatusCode, Json<ReadyResponse>) {
+    if readiness.is_ready() {
+        (
+            StatusCode::OK,
+            Json(ReadyResponse {
+                status: "ready".to_string(),
+            }),
+        )
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(ReadyResponse {
+                status: "warming".to_string(),
+            }),
+        )
+    }
+}
+
+/// A model family that `XBERG_WARM` can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WarmFamily {
+    Layout,
+    Embeddings,
+}
+
+/// Parse a comma-separated family list. Empty entries are ignored; an unknown name is an error
+/// so a typo does not silently leave the pod cold.
+pub(crate) fn parse_families(raw: &str) -> Result<Vec<WarmFamily>> {
+    let mut families = Vec::new();
+    for name in raw.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let family = match name.to_ascii_lowercase().as_str() {
+            "layout" => WarmFamily::Layout,
+            "embeddings" => WarmFamily::Embeddings,
+            other => {
+                return Err(XbergError::validation(format!(
+                    "{WARM_ENV}: unknown model family '{other}'. Supported: layout, embeddings"
+                )));
+            }
+        };
+        if !families.contains(&family) {
+            families.push(family);
+        }
+    }
+    Ok(families)
+}
+
+/// Read and validate `XBERG_WARM` against what this build and config can warm.
+pub(crate) fn families_from_env(config: &ExtractionConfig) -> Result<Vec<WarmFamily>> {
+    let Ok(raw) = std::env::var(WARM_ENV) else {
+        return Ok(Vec::new());
+    };
+    let families = parse_families(&raw)?;
+    for family in &families {
+        check_available(*family, config)?;
+    }
+    Ok(families)
+}
+
+fn check_available(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
+    let _ = config;
+    match family {
+        WarmFamily::Layout => {
+            #[cfg(not(all(
+                feature = "layout-detection",
+                any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+            )))]
+            return Err(XbergError::validation(format!(
+                "{WARM_ENV}=layout requires a build with the 'layout-detection' feature"
+            )));
+            #[cfg(all(
+                feature = "layout-detection",
+                any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+            ))]
+            Ok(())
+        }
+        WarmFamily::Embeddings => {
+            #[cfg(not(feature = "embeddings"))]
+            return Err(XbergError::validation(format!(
+                "{WARM_ENV}=embeddings requires a build with the 'embeddings' feature"
+            )));
+            #[cfg(feature = "embeddings")]
+            {
+                if config.chunking.as_ref().and_then(|c| c.embedding.as_ref()).is_none() {
+                    return Err(XbergError::validation(format!(
+                        "{WARM_ENV}=embeddings requires chunking.embedding in the extraction config"
+                    )));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Build the session for one family; the result stays in the process-wide cache that
+/// extraction requests draw from.
+fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
+    let _ = config;
+    match family {
+        WarmFamily::Layout => {
+            #[cfg(all(
+                feature = "layout-detection",
+                any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+            ))]
+            {
+                let layout_config = config.layout.clone().unwrap_or_default();
+                let thread_budget =
+                    crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
+                let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
+                    .map_err(|e| XbergError::Other(format!("layout warm-up failed: {e}")))?;
+                crate::layout::return_engine(engine);
+            }
+        }
+        WarmFamily::Embeddings =>
+        {
+            #[cfg(feature = "embeddings")]
+            if let Some(embedding) = config.chunking.as_ref().and_then(|c| c.embedding.as_ref()) {
+                crate::embeddings::warm_model(&embedding.model, embedding.cache_dir.clone())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Warm `families` on the blocking pool, then open the gate. A failure is logged and leaves the
+/// gate closed, so the orchestrator keeps the pod out of rotation instead of serving cold.
+pub(crate) fn spawn_warming(families: Vec<WarmFamily>, config: Arc<ExtractionConfig>, readiness: Readiness) {
+    tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        for family in &families {
+            if let Err(e) = warm_family(*family, &config) {
+                tracing::error!(family = ?family, error = %e, "startup warm-up failed; /ready stays 503");
+                return;
+            }
+            tracing::info!(family = ?family, elapsed_ms = started.elapsed().as_millis() as u64, "model family warmed");
+        }
+        readiness.mark_ready();
+        tracing::info!(
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "startup warm-up complete"
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{Router, body::Body, http::Request, routing::get};
+    use tower::ServiceExt;
+
+    async fn ready_status(readiness: &Readiness) -> StatusCode {
+        let router = Router::new()
+            .route("/ready", get(ready_handler))
+            .with_state(readiness.clone());
+        router
+            .oneshot(Request::builder().uri("/ready").body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+            .status()
+    }
+
+    #[tokio::test]
+    async fn ready_is_503_until_warm_then_200() {
+        let readiness = Readiness::warming();
+        assert_eq!(ready_status(&readiness).await, StatusCode::SERVICE_UNAVAILABLE);
+        readiness.mark_ready();
+        assert_eq!(ready_status(&readiness).await, StatusCode::OK);
+    }
+
+    #[test]
+    fn parse_families_accepts_known_names_and_dedupes() {
+        assert_eq!(
+            parse_families(" layout, Embeddings ,layout,").unwrap(),
+            vec![WarmFamily::Layout, WarmFamily::Embeddings]
+        );
+        assert!(parse_families("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn parse_families_rejects_unknown_names() {
+        let err = parse_families("layout,ocr").unwrap_err().to_string();
+        assert!(err.contains("unknown model family 'ocr'"), "{err}");
+    }
+}

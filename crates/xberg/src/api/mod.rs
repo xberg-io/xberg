@@ -8,6 +8,7 @@
 //! - `POST /extract` - Extract text from uploaded files (multipart form data)
 //! - `POST /detect` - Detect MIME type of an uploaded file (multipart form data)
 //! - `GET /health` - Health check endpoint
+//! - `GET /ready` - Readiness endpoint: 503 until `XBERG_WARM` warm-up finishes, then 200
 //! - `GET /info` - Server information
 //! - `GET /version` - Version information
 //! - `GET /cache/stats` - Get cache statistics
@@ -95,6 +96,7 @@ pub(crate) mod jobs;
 #[cfg(feature = "api")]
 pub mod openapi;
 mod openweb;
+pub(crate) mod readiness;
 mod response;
 mod router;
 mod startup;

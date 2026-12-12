@@ -1,7 +1,7 @@
 //! Optional bearer-token authentication for the REST API.
 //!
-//! The token comes from `XBERG_API_TOKEN`. With a token set, every route except `GET /health`
-//! requires `Authorization: Bearer <token>`. Without one the API is open, which is only
+//! The token comes from `XBERG_API_TOKEN`. With a token set, every route except `GET /health` and
+//! `GET /ready` requires `Authorization: Bearer <token>`. Without one the API is open, which is only
 //! acceptable when it cannot be reached from another host: binding a non-loopback address
 //! without a token is refused at startup unless `XBERG_ALLOW_UNAUTHENTICATED` is truthy.
 

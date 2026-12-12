@@ -82,6 +82,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **api:** `XBERG_WARM=layout,embeddings` builds those model sessions at `serve` startup, and the new `GET /ready` answers 503 until that finishes and 200 after; `/health` is unchanged. `embeddings` needs `chunking.embedding` in the config, and a failed warm-up leaves `/ready` at 503. The chart sets it with `xberg.warm` and its readiness probe now hits `/ready` (#3846).
 - **wasm:** `LayoutModel` and `OrientationModel` keep an RT-DETR or PP-LCNet model in WebAssembly memory across calls: construct one from the `.onnx` bytes and call `detect(imageBytes)`, which returns what `detectLayout` / `detectOrientation` return. Those functions build the model on every call and are unchanged. `LayoutModel` builds the graph in its constructor; `OrientationModel` builds it on the first `detect`. Call `free()` when done (#3871).
 - **docker:** The full Docker images include the Fraktur model (`deu_latf`, also reached as `frk`) (#3723).
 - **docker:** `Dockerfile.full` sets `MALLOC_ARENA_MAX=2`, bounding glibc's per-core allocator arenas so resident memory of a long-running `serve` container stops ratcheting up to its peak concurrent load (#3870).
