@@ -18,6 +18,7 @@ impl PageRenderer {
             image_selection: None,
             image_selection_matches: 0,
             fonts: HashMap::new(),
+            ext_g_state_fonts: HashMap::new(),
             color_spaces: HashMap::new(),
             excluded_layers_snapshot: None,
             icc_transform_cache: IccTransformCache::new(),

@@ -49,10 +49,11 @@ fn group_document(ext_g_state: &str, group: &str, bbox: &str, form_content: &str
 /// `/T3`, a Type 3 font whose glyph `a` paints a half-transparent 1.4-em square from -0.2 em.
 fn group_document_with_mask(ext_g_state: &str, group: &str, bbox: &str, form_content: &str, mask: &str) -> PdfDocument {
     let page = format!("0.9 0.5 0.2 rg 0 0 {SIZE} {SIZE} re f /GS gs /Fm Do");
-    let type3 = "/T3 << /Type /Font /Subtype /Type3 /FontBBox [-200 -200 1200 1200] \
+    let type3_body = "<< /Type /Font /Subtype /Type3 /FontBBox [-200 -200 1200 1200] \
                  /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 7 0 R >> \
                  /Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] \
                  /Resources << /ExtGState << /Half << /ca 0.5 >> >> >> >>";
+    let type3 = format!("/T3 {type3_body}");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -64,7 +65,8 @@ fn group_document_with_mask(ext_g_state: &str, group: &str, bbox: &str, form_con
         stream(
             &format!(
                 "/Type /XObject /Subtype /Form /BBox {bbox} /Group << /S /Transparency {group} >> \
-                 /Resources << /ExtGState << /Half << /ca 0.5 /CA 0.6 >> >> /Font << {type3} >> >>"
+                 /Resources << /ExtGState << /Half << /ca 0.5 /CA 0.6 >> /T3Font << /Font [8 0 R 20] >> >> \
+                 /Font << {type3} /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>"
             ),
             form_content,
         ),
@@ -76,6 +78,7 @@ fn group_document_with_mask(ext_g_state: &str, group: &str, bbox: &str, form_con
             mask,
         ),
         stream("", "1000 0 d0 /Half gs 0 0 1 rg -200 -200 1400 1400 re f"),
+        type3_body.to_string(),
     ];
     document_from_objects(&objects)
 }
@@ -241,6 +244,23 @@ fn knockout_group_showing_type3_glyphs_past_its_clip_matches_the_whole_page_snap
     // A Type 3 glyph procedure ignores the group's clip, so these two overlapping translucent
     // glyphs paint well outside the 10-point /BBox, where they must still knock each other out.
     let content = "BT /T3 20 Tf 25 25 Td (a) Tj 6 6 Td (a) Tj ET";
+    let doc = group_document("/ca 1", "/I false /K true", "[30 30 40 40]", content);
+    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
+    assert!(
+        narrowed == full,
+        "Type 3 glyphs must knock out as with whole-page snapshots"
+    );
+    assert!(full_bytes > 0, "the control must take a knockout snapshot");
+    assert_eq!(
+        narrowed_bytes, full_bytes,
+        "a group showing Type 3 text keeps the whole page"
+    );
+}
+
+#[test]
+fn knockout_group_showing_type3_glyphs_selected_by_ext_g_state_keeps_the_whole_page() {
+    // `/F1` is not Type 3; the font in force is not either until the `gs` selects one by reference (#4223).
+    let content = "BT /F1 20 Tf 25 25 Td /T3Font gs (a) Tj 6 6 Td (a) Tj ET";
     let doc = group_document("/ca 1", "/I false /K true", "[30 30 40 40]", content);
     let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
     assert!(

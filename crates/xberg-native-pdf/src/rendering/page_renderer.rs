@@ -24,7 +24,7 @@ use crate::content::parser::parse_content_stream;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
-use crate::rendering::ext_gstate::{ParsedExtGState, parse_ext_g_state_inner};
+use crate::rendering::ext_gstate::{ExtGStateFont, ParsedExtGState, parse_ext_g_state_inner};
 use crate::rendering::path_rasterizer::PathRasterizer;
 use crate::rendering::resolution::{
     DeviceColor, IccTransformCache, LogicalColor, PaintIntent, PaintKind, PaintSide, ResolutionContext,
@@ -283,6 +283,8 @@ pub struct PageRenderer {
     image_selection_matches: usize,
     /// Font cache (name -> FontInfo) for current context
     fonts: HashMap<String, Arc<FontInfo>>,
+    /// The font reference of each key of `fonts` that an ExtGState `/Font` registered.
+    ext_g_state_fonts: HashMap<String, Object>,
     /// Color space cache (name -> Object) for current context
     color_spaces: HashMap<String, Object>,
     /// Snapshot of `options.excluded_layers` wrapped in an `Arc` so that every
@@ -703,6 +705,7 @@ impl PageRenderer {
         self.reported_source_budget_exceeded = false;
         self.source_image_budget = png_budget.map(|budget| image_budget::ImageBudget::new(budget.max_working_bytes));
         self.fonts.clear();
+        self.ext_g_state_fonts.clear();
         self.color_spaces.clear();
         // The qcms transform cache is per-page: dropping every entry
         // keeps memory bounded when the renderer is reused across many

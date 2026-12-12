@@ -17,6 +17,34 @@ impl PageRenderer {
             ParsedExtGState::default()
         });
         entry.apply(st.gs_stack.current_mut());
+        if let Some(font) = entry.font.clone() {
+            self.select_ext_g_state_font(st, doc, &font);
+        }
+    }
+
+    /// Select the ExtGState `/Font` as `Tf` would. The font is registered under a key made from its
+    /// object number, because the renderer's font map is keyed by resource name; a resource that
+    /// has that name keeps it and the font takes the next free key.
+    fn select_ext_g_state_font(&mut self, st: &mut OpLoopState<'_>, doc: &PdfDocument, font: &ExtGStateFont) {
+        let info = match doc.get_or_load_font_for_rendering(&font.reference) {
+            Ok(info) => info,
+            Err(error) => {
+                tracing::debug!(
+                    target: crate::LOG_TARGET_ROOT,
+                    error_code = error.telemetry_code(),
+                    "ignoring an ExtGState /Font that cannot be loaded"
+                );
+                return;
+            }
+        };
+        let Some((key, vacant)) = font.free_key(|key| self.fonts.get(key).cloned(), &info) else {
+            return;
+        };
+        if vacant {
+            self.fonts.insert(key.clone(), info);
+            self.ext_g_state_fonts.insert(key.clone(), font.reference.clone());
+        }
+        self.op_tf(st, &key, font.size);
     }
 
     pub(super) fn op_begin_marked_content_dict(
