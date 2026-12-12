@@ -254,7 +254,7 @@ fn is_unspaced_script_char(c: char) -> bool {
 /// Han and kana text should not have spaces between them; Hangul keeps the
 /// spaces the page draws.
 pub(super) fn needs_space_between(prev: &str, next: &str) -> bool {
-    let prev_ends_unspaced = prev.chars().last().is_some_and(is_unspaced_script_char);
+    let prev_ends_unspaced = prev.chars().next().is_some_and(is_unspaced_script_char);
     let next_starts_unspaced = next.chars().next().is_some_and(is_unspaced_script_char);
     !(prev_ends_unspaced && next_starts_unspaced)
 }
@@ -368,6 +368,38 @@ mod tests {
         assert!(!needs_space_between("\u{4E00}", "\u{4E01}"));
         assert!(needs_space_between("hello", "\u{4E00}"));
         assert!(needs_space_between("\u{4E00}", "hello"));
+    }
+
+    /// Each pair has a Han or Hangul character at the end the rule reads, so moving the end of the
+    /// Hangul range, reading the wrong end of a word, or spacing the Han extension planes changes
+    /// one answer. U+D7AF is unassigned but a valid scalar that the range still includes.
+    #[test]
+    fn test_needs_space_between_pins_every_hangul_clause() {
+        let cases: [(&str, &str, bool); 12] = [
+            ("\u{4E00}", "\u{AC00}", true),
+            ("\u{4E00}", "\u{D7A3}", true),
+            ("\u{4E00}", "\u{D7AF}", true),
+            ("\u{4E00}\u{AC00}", "\u{4E01}", true),
+            ("\u{AC00}\u{4E00}", "\u{4E01}", false),
+            ("\u{4E00}", "\u{4E01}\u{AC00}", false),
+            ("\u{4E00}", "\u{AC00}\u{4E01}", true),
+            ("\u{20000}", "\u{4E00}", false),
+            ("\u{4E00}", "\u{20000}", false),
+            ("\u{20000}", "\u{2A700}", false),
+            ("\u{3042}", "\u{AC00}", true),
+            ("\u{30A2}", "\u{4E00}", false),
+        ];
+        for (prev, next, spaced) in cases {
+            assert_eq!(needs_space_between(prev, next), spaced, "{prev:?} then {next:?}");
+        }
+        let reversed: [(&str, &str, bool); 3] = [
+            ("\u{AC00}", "\u{4E00}", true),
+            ("\u{D7A3}", "\u{4E00}", true),
+            ("\u{D7AF}", "\u{4E00}", true),
+        ];
+        for (prev, next, spaced) in reversed {
+            assert_eq!(needs_space_between(prev, next), spaced, "{prev:?} then {next:?}");
+        }
     }
 
     fn segment(text: &str, x: f32, width: f32, font_size: f32, baseline_y: f32) -> SegmentData {
