@@ -69,7 +69,7 @@ impl crate::plugins::OcrBackend for StopOnFailure {
             match self.trigger {
                 StopTrigger::Request => self.token.request_stop(),
                 StopTrigger::Deadline | StopTrigger::CancelAtDeadline | StopTrigger::CancelWithOcrErrorAtDeadline => {
-                    self.token.set_deadline(std::time::Instant::now());
+                    self.token.set_deadline(web_time::Instant::now());
                 }
             }
             if matches!(self.trigger, StopTrigger::CancelWithOcrErrorAtDeadline) {

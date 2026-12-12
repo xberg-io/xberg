@@ -19,7 +19,7 @@ use crate::candle_ocr::config::{
 };
 use crate::candle_ocr::default_dtype_for;
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
 use crate::types::ExtractedDocument;
@@ -69,7 +69,7 @@ impl EnginePoolKey {
 type PooledEngine = Arc<parking_lot::Mutex<DeepseekOCREngine>>;
 
 static ENGINE_POOL: LazyLock<EngineCache<EnginePoolKey, parking_lot::Mutex<DeepseekOCREngine>>> =
-    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Resolved devices keyed by the preference that produced them.
 ///
@@ -427,6 +427,16 @@ impl OcrBackend for DeepseekOcrBackend {
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
     // `RequiresUpright` default.
+}
+
+/// Bound the resident engines of this module's cache, or lift the bound with `None`.
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    ENGINE_POOL.set_limit(max_resident);
+}
+
+#[cfg(test)]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    ENGINE_POOL.limit()
 }
 
 #[cfg(test)]

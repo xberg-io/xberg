@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn test_tokenize_a_long_run_of_open_brackets_is_linear() {
         let input = format!("{}>", "<".repeat(1_000_000));
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let tokens = tokenize(&input);
         assert_eq!(tokens, vec![Token::Text(&input)]);
         assert!(

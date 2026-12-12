@@ -276,10 +276,10 @@ const RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
 /// file it just wrote answered from a memo waits out [`RACY_WINDOW`].
 #[cfg(all(test, any(unix, windows)))]
 pub(crate) fn wait_until_settled(path: &Path) {
-    let deadline = std::time::Instant::now() + RACY_WINDOW * 5;
+    let deadline = web_time::Instant::now() + RACY_WINDOW * 5;
     while !FileStamp::of_path(path).is_some_and(|stamp| stamp.settled_at(std::time::SystemTime::now())) {
         assert!(
-            std::time::Instant::now() < deadline,
+            web_time::Instant::now() < deadline,
             "{} did not settle; is its timestamp in the future?",
             path.display()
         );

@@ -380,7 +380,7 @@ fn hold_after_marked_page(
     if !text.contains(HOLD_PAGE_LOOP_MARKER) {
         return;
     }
-    let started = std::time::Instant::now();
+    let started = web_time::Instant::now();
     while !stop_next()
         && !cancel_token.is_some_and(crate::cancellation::CancellationToken::is_cancelled)
         && started.elapsed() < FAILSAFE

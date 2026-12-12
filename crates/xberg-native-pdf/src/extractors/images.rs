@@ -10,6 +10,7 @@ use crate::error::{Error, Result};
 use crate::extractors::ccitt_bilevel;
 use crate::geometry::Rect;
 use crate::object::ObjectRef;
+use std::borrow::Cow;
 use std::cmp::min;
 use std::path::Path;
 
@@ -606,8 +607,21 @@ impl PdfImage {
             ) => tints.map_samples(self.width, self.height, pixels),
             (ImageData::Jpeg(jpeg_data), Some(tints)) => tints.map_image(self.jpeg_to_dynamic_image(jpeg_data)?),
             (ImageData::Jpeg(jpeg_data), _) => self.jpeg_to_dynamic_image(jpeg_data),
-            (ImageData::Raw { pixels, format }, _) => self.raw_to_dynamic_image(pixels, format),
+            (ImageData::Raw { pixels, format }, _) => self.raw_to_dynamic_image(Cow::Borrowed(pixels), format),
         }
+    }
+
+    /// By-value [`to_dynamic_image`](Self::to_dynamic_image): the same pixels, but a raw
+    /// RGB or DeviceGray raster is moved into the result instead of copied. Every other
+    /// image kind decodes exactly as `to_dynamic_image` does.
+    pub fn into_dynamic_image(mut self) -> Result<image::DynamicImage> {
+        let tinted = self.devicen_tints.is_some() || self.separation_tints.is_some();
+        if !tinted && let ImageData::Raw { pixels, format } = &mut self.data {
+            let pixels = std::mem::take(pixels);
+            let format = *format;
+            return self.raw_to_dynamic_image(Cow::Owned(pixels), &format);
+        }
+        self.to_dynamic_image()
     }
 
     /// [`to_dynamic_image`](Self::to_dynamic_image) for `ImageData::Jpeg`.
@@ -633,30 +647,30 @@ impl PdfImage {
     }
 
     /// [`to_dynamic_image`](Self::to_dynamic_image) for `ImageData::Raw`.
-    fn raw_to_dynamic_image(&self, pixels: &[u8], format: &PixelFormat) -> Result<image::DynamicImage> {
+    fn raw_to_dynamic_image(&self, pixels: Cow<'_, [u8]>, format: &PixelFormat) -> Result<image::DynamicImage> {
         let is_1bpc_gray = self.bits_per_component == 1 && matches!(self.color_space, ColorSpace::DeviceGray);
         if is_1bpc_gray && self.ccitt_params.is_some() {
-            return self.ccitt_to_dynamic_image(pixels);
+            return self.ccitt_to_dynamic_image(&pixels);
         }
         if is_1bpc_gray {
-            return self.unpack_1bpc_gray_to_dynamic_image(pixels);
+            return self.unpack_1bpc_gray_to_dynamic_image(&pixels);
         }
         match (format, self.color_space) {
             (PixelFormat::RGB, ColorSpace::DeviceRGB) => {
-                image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(self.width, self.height, pixels.to_vec())
+                image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(self.width, self.height, pixels.into_owned())
                     .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
                     .map(image::DynamicImage::ImageRgb8)
             }
             (PixelFormat::Grayscale, ColorSpace::DeviceGray) => {
-                image::ImageBuffer::<image::Luma<u8>, Vec<u8>>::from_raw(self.width, self.height, pixels.to_vec())
+                image::ImageBuffer::<image::Luma<u8>, Vec<u8>>::from_raw(self.width, self.height, pixels.into_owned())
                     .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
                     .map(image::DynamicImage::ImageLuma8)
             }
             _ => {
                 let rgb_pixels = match format {
-                    PixelFormat::Grayscale => gray_to_rgb(pixels),
-                    PixelFormat::CMYK => cmyk_to_rgb_with_transform(pixels, self.build_icc_transform().as_ref()),
-                    PixelFormat::RGB => pixels.to_vec(),
+                    PixelFormat::Grayscale => gray_to_rgb(&pixels),
+                    PixelFormat::CMYK => cmyk_to_rgb_with_transform(&pixels, self.build_icc_transform().as_ref()),
+                    PixelFormat::RGB => pixels.into_owned(),
                 };
                 image::ImageBuffer::<image::Rgb<u8>, Vec<u8>>::from_raw(self.width, self.height, rgb_pixels)
                     .ok_or_else(|| Error::Decode("Invalid image dimensions".to_string()))
@@ -6175,5 +6189,101 @@ mod gray_widening_tests {
         let rgb = img.to_dynamic_image().expect("decodes").into_rgb8();
 
         assert_eq!(rgb.as_raw().as_slice(), [10, 10, 10, 200, 200, 200]);
+    }
+}
+
+#[cfg(test)]
+mod into_dynamic_image_tests {
+    use super::*;
+
+    fn raw(width: u32, height: u32, cs: ColorSpace, bpc: u8, pixels: Vec<u8>, format: PixelFormat) -> PdfImage {
+        PdfImage::new(width, height, cs, bpc, ImageData::Raw { pixels, format })
+    }
+
+    fn assert_same(img: PdfImage) {
+        let borrowed = img.to_dynamic_image().expect("borrowed decode");
+        let owned = img.into_dynamic_image().expect("owned decode");
+        assert_eq!(borrowed.color(), owned.color());
+        assert_eq!(borrowed.width(), owned.width());
+        assert_eq!(borrowed.height(), owned.height());
+        assert_eq!(borrowed.as_bytes(), owned.as_bytes());
+    }
+
+    #[test]
+    fn into_dynamic_image_matches_to_dynamic_image_for_every_raw_branch() {
+        assert_same(raw(
+            2,
+            1,
+            ColorSpace::DeviceRGB,
+            8,
+            vec![1, 2, 3, 4, 5, 6],
+            PixelFormat::RGB,
+        ));
+        assert_same(raw(
+            2,
+            1,
+            ColorSpace::DeviceGray,
+            8,
+            vec![9, 200],
+            PixelFormat::Grayscale,
+        ));
+        assert_same(raw(
+            2,
+            1,
+            ColorSpace::DeviceRGB,
+            8,
+            vec![10, 200],
+            PixelFormat::Grayscale,
+        ));
+        assert_same(raw(
+            1,
+            1,
+            ColorSpace::DeviceCMYK,
+            8,
+            vec![0, 128, 255, 10],
+            PixelFormat::CMYK,
+        ));
+        assert_same(raw(
+            2,
+            1,
+            ColorSpace::DeviceGray,
+            8,
+            vec![1, 2, 3, 4, 5, 6],
+            PixelFormat::RGB,
+        ));
+        assert_same(raw(
+            9,
+            2,
+            ColorSpace::DeviceGray,
+            1,
+            vec![0b1010_1010, 0x80, 0x55, 0x00],
+            PixelFormat::Grayscale,
+        ));
+    }
+
+    #[test]
+    fn into_dynamic_image_matches_to_dynamic_image_for_jpeg_data() {
+        let mut jpeg = Vec::new();
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+            .expect("encode jpeg");
+        assert_same(PdfImage::new(4, 4, ColorSpace::DeviceRGB, 8, ImageData::Jpeg(jpeg)));
+    }
+
+    #[test]
+    fn into_dynamic_image_reports_the_same_error_for_a_short_buffer() {
+        let img = raw(4, 4, ColorSpace::DeviceRGB, 8, vec![0; 5], PixelFormat::RGB);
+        let borrowed = img.to_dynamic_image().unwrap_err().to_string();
+        let owned = img.into_dynamic_image().unwrap_err().to_string();
+        assert_eq!(borrowed, owned);
+    }
+
+    #[test]
+    fn into_dynamic_image_moves_the_pixel_buffer() {
+        let pixels = vec![7u8; 12];
+        let ptr = pixels.as_ptr();
+        let img = raw(2, 2, ColorSpace::DeviceRGB, 8, pixels, PixelFormat::RGB);
+        let out = img.into_dynamic_image().expect("decode");
+        assert_eq!(out.as_bytes().as_ptr(), ptr);
     }
 }

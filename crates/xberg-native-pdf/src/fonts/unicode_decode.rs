@@ -842,6 +842,17 @@ mod tests {
     use super::*;
     use crate::fonts::{CIDToGIDMap, Encoding, FontInfo, VerticalMetrics};
 
+    #[test]
+    fn fallback_decode_pins_the_lost_marker_invalid_scalar_and_type3_placeholder() {
+        assert_eq!(fallback_char_to_unicode(0xFFFE), "\u{FFFD}");
+        assert_eq!(fallback_char_to_unicode(0xD800), "?");
+        assert_eq!(fallback_char_to_unicode(0x41), "A");
+        assert_eq!(fallback_extraction_char_to_unicode(true, 0x41), "?");
+        assert_eq!(fallback_extraction_char_to_unicode(false, 0x41), "A");
+        assert_eq!(fallback_extraction_char_to_unicode(false, 0xFFFE), "\u{FFFD}");
+        assert_eq!(fallback_extraction_char_to_unicode(false, 0xD800), "?");
+    }
+
     fn utf8_cmap_font() -> FontInfo {
         FontInfo {
             base_font: "TestUtf8CMap".to_string(),
