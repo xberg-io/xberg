@@ -418,7 +418,7 @@ pub(crate) async fn extract_and_process_embedded_files(
     }
 
     let owned = pdf_bytes.to_vec();
-    let sources = match tokio::task::spawn_blocking(move || {
+    let sources = match run_blocking_work(move || {
         Document::load_mem(&owned)
             .map(|document| collect_attachment_sources(&document))
             .unwrap_or_default()
@@ -452,7 +452,7 @@ pub(crate) async fn extract_and_process_embedded_files(
 
     for source in sources {
         let name = source.name.clone();
-        let decoded = match tokio::task::spawn_blocking(move || decode_attachment(source, &limits)).await {
+        let decoded = match run_blocking_work(move || decode_attachment(source, &limits)).await {
             Ok(decoded) => decoded,
             Err(error) => {
                 warnings.push(ProcessingWarning {
@@ -513,8 +513,23 @@ async fn process_attachment(
     }
 }
 
+/// Run synchronous work on the blocking pool.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn run_blocking_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(work).await
+}
+
+/// wasm32 has no tokio runtime, so `spawn_blocking` panics there and leaves the extract promise
+/// pending forever; the work runs inline on the single thread instead. ~keep
+#[cfg(all(feature = "tokio-runtime", target_arch = "wasm32"))]
+async fn run_blocking_work<T>(work: impl FnOnce() -> T) -> Result<T, std::convert::Infallible> {
+    Ok(work())
+}
+
 #[cfg(feature = "tokio-runtime")]
-fn embedded_scan_failure(error: &tokio::task::JoinError) -> ProcessingWarning {
+fn embedded_scan_failure(error: &impl std::fmt::Display) -> ProcessingWarning {
     ProcessingWarning {
         source: Cow::Borrowed("pdf_embedded_files"),
         message: Cow::Owned(format!("Embedded file scan failed: {error}")),

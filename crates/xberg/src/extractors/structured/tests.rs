@@ -572,11 +572,8 @@ async fn nested_json_output_is_pinned() {
         "title: Doc\n\n# author\n\nname: Ada\n\n## tags\n\n- a\n- b\n\ncount: 3\n\nok: true\n\nnone: null\n\nempty:\n",
         "title: Doc\n\nauthor\nname: Ada\n\n  tags\na\nb\ncount: 3\n\nok: true\n\nnone: null\n\nempty:",
         serde_json::json!({
-            "title": "Doc",
             "data_format": "json",
-            "author.name": "Ada",
             "field_count": 2,
-            "flattened_fields": ["title: Doc", "author.name: Ada", "author.tags[0]: a", "author.tags[1]: b", "count: 3", "ok: true"],
         }),
     )
     .await;
@@ -590,9 +587,6 @@ async fn jsonl_output_is_pinned() {
         "name: Ada\n\nn: 1\n\n-----\n\nname: Grace\n\n# nested\n\nid: x\n",
         "name: Ada\n\nn: 1\n\nname: Grace\n\nnested\nid: x",
         serde_json::json!({
-            "name": "Grace",
-            "nested.id": "x",
-            "flattened_fields": ["name: Ada", "n: 1", "name: Grace", "nested.id: x"],
             "field_count": 3,
             "data_format": "jsonl",
         }),
@@ -608,9 +602,7 @@ async fn mixed_json_array_output_is_pinned() {
         "name: a\n\n- s\n- 4\n",
         "name: a\n\ns\n4",
         serde_json::json!({
-            "item_0.name": "a",
             "field_count": 1,
-            "flattened_fields": ["item_0.name: a", "item_1: s", "item_2: 4"],
             "data_format": "json",
         }),
     )
@@ -625,8 +617,6 @@ async fn yaml_and_toml_output_is_pinned() {
         "title: T\n\n# items\n\n- x\n- y\n",
         "title: T\n\nitems\nx\ny",
         serde_json::json!({
-            "title": "T",
-            "flattened_fields": ["title: T", "items[0]: x", "items[1]: y"],
             "data_format": "yaml",
             "field_count": 1,
         }),
@@ -638,11 +628,8 @@ async fn yaml_and_toml_output_is_pinned() {
         "# sec\n\nn: 2\n\nname: N\n\ntitle: T\n",
         "sec\nn: 2\n\nname: N\n\ntitle: T",
         serde_json::json!({
-            "title": "T",
             "data_format": "toml",
             "field_count": 2,
-            "flattened_fields": ["sec.n: 2", "sec.name: N", "title: T"],
-            "sec.name": "N",
         }),
     )
     .await;

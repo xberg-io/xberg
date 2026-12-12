@@ -10,9 +10,9 @@ use crate::{Result, XbergError};
 use std::borrow::Cow;
 use std::sync::Arc;
 #[cfg(feature = "otel")]
-use std::time::Instant;
-#[cfg(feature = "otel")]
 use tracing::Instrument;
+#[cfg(feature = "otel")]
+use web_time::Instant;
 
 type PostProcessorHandle = Arc<dyn crate::plugins::PostProcessor>;
 type ProcessorStage = (ProcessingStage, Arc<Vec<PostProcessorHandle>>);

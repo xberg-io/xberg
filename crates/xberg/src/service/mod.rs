@@ -186,7 +186,7 @@ impl Service<ExtractionRequest> for TimeoutService {
     fn call(&mut self, req: ExtractionRequest) -> Self::Future {
         let fut = self.inner.call(req);
         let duration = self.duration;
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
 
         Box::pin(async move {
             match tokio::time::timeout(duration, fut).await {

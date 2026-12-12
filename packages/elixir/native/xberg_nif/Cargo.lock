@@ -4016,33 +4016,6 @@ dependencies = [
 
 [[package]]
 name = "lopdf"
-version = "0.45.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfffda0fe1ab0157e1a13c14bebd3f28671f2fccb7922f0722ec53926e6922d3"
-dependencies = [
- "aes",
- "bitflags 2.13.2",
- "brotli-decompressor 5.0.3",
- "cbc",
- "ecb",
- "encoding_rs",
- "flate2",
- "getrandom 0.4.4",
- "indexmap",
- "itoa",
- "log",
- "md-5",
- "nom 8.0.0",
- "rand 0.10.5",
- "rangemap",
- "sha2",
- "stringprep",
- "thiserror 2.0.21",
- "weezl 0.2.1",
-]
-
-[[package]]
-name = "lopdf"
 version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e32d92ba4102ffe82657c3a174078dac23c6ba3190357ff0dd4e8c10585a3328"
@@ -8949,8 +8922,7 @@ dependencies = [
  "liter-llm",
  "lofty",
  "log",
- "lopdf 0.45.0",
- "lopdf 0.48.0",
+ "lopdf",
  "lru 0.19.2",
  "mail-parser",
  "mathemascii",
@@ -9024,6 +8996,7 @@ dependencies = [
  "utoipa",
  "uuid",
  "v_htmlescape",
+ "web-time",
  "whatlang",
  "windows-sys 0.101.0",
  "xberg-candle-ocr",

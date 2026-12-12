@@ -591,11 +591,11 @@ impl<'doc> TextExtractor<'doc> {
     /// Passing `self.document` as `Option` lets the inline-dict fast path work
     /// even on a freshly-constructed extractor with no document attached (used
     /// by unit tests).
-    pub(super) fn resolve_bdc_properties(
+    pub(super) fn resolve_bdc_properties<'a>(
         &self,
-        properties: &Object,
-    ) -> Option<std::collections::HashMap<String, Object>> {
-        crate::optional_content::resolve_bdc_properties(properties, self.resources.as_deref(), self.document)
+        properties: &'a Object,
+    ) -> Option<std::borrow::Cow<'a, std::collections::HashMap<String, Object>>> {
+        crate::optional_content::resolve_bdc_properties_cow(properties, self.resources.as_deref(), self.document)
     }
 
     /// Resolve a named color space from the /Resources /ColorSpace dictionary.

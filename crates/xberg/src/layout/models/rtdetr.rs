@@ -1,4 +1,4 @@
-use std::time::Instant;
+use web_time::Instant;
 
 use image::RgbImage;
 use ndarray::{Array, Array2, Array4};

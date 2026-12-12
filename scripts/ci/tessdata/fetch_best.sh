@@ -50,6 +50,11 @@ sha256sum --strict -c manifest.sha256
 mkdir models license
 mv ./*.traineddata models/
 mv LICENSE license/
+# xberg resolves frk to the deu_latf model but opens frk.traineddata by name, so a Fraktur pack
+# also answers to frk without a second copy of the model.
+if [ -e models/deu_latf.traineddata ] && [ ! -e models/frk.traineddata ]; then
+  ln -s deu_latf.traineddata models/frk.traineddata
+fi
 chown -R root:root models license
 chmod 0755 models license
 chmod 0444 models/* license/LICENSE

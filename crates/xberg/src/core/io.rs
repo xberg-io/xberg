@@ -193,6 +193,30 @@ pub(crate) async fn extract_path_blocking(
     .map_err(|error| crate::XbergError::parsing(format!("Document extraction task failed: {error}")))?
 }
 
+/// Parse in-memory bytes with `parse`, on the blocking pool when the input is large.
+///
+/// Inputs at or above [`crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES`] are copied and parsed off
+/// the async worker; smaller inputs, foreign runtimes, wasm32 and builds without `tokio-runtime`
+/// parse inline, so every path yields the same document.
+// Unused when no feature that routes a bytes extractor through it is enabled. ~keep
+#[allow(dead_code)]
+pub(crate) async fn extract_bytes_offloaded(
+    content: &[u8],
+    mime_type: &str,
+    config: &crate::core::config::ExtractionConfig,
+    parse: fn(&[u8], &str, &crate::core::config::ExtractionConfig) -> Result<crate::types::internal::InternalDocument>,
+) -> Result<crate::types::internal::InternalDocument> {
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let (content, mime_type, config) = (content.to_vec(), mime_type.to_owned(), config.clone());
+            move || parse(&content, &mime_type, &config)
+        },
+        || parse(content, mime_type, config),
+    )
+    .await
+}
+
 /// Read a file synchronously.
 ///
 /// # Arguments
@@ -322,6 +346,46 @@ mod tests {
     use std::fs::File;
     use std::io::Write;
     use tempfile::tempdir;
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn extract_bytes_offloaded_parses_large_input_off_the_calling_thread_and_small_inline() {
+        use crate::core::runtime::{OFFLOAD_MIN_TEXT_BYTES, block_on_shared_runtime};
+        use std::sync::Mutex;
+        static PARSE_THREAD: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+        fn record_thread(
+            bytes: &[u8],
+            mime_type: &str,
+            _config: &crate::core::config::ExtractionConfig,
+        ) -> Result<crate::types::internal::InternalDocument> {
+            *PARSE_THREAD.lock().unwrap() = Some(std::thread::current().id());
+            let mut doc = crate::types::internal::InternalDocument::new(mime_type);
+            doc.push_element(crate::types::internal::InternalElement::text(
+                crate::types::internal::ElementKind::Paragraph,
+                format!("{} bytes", bytes.len()),
+                0,
+            ));
+            Ok(doc)
+        }
+
+        let config = crate::core::config::ExtractionConfig::default();
+        for (len, offloaded) in [(OFFLOAD_MIN_TEXT_BYTES, true), (OFFLOAD_MIN_TEXT_BYTES - 1, false)] {
+            let config = config.clone();
+            let (caller, doc) = block_on_shared_runtime(
+                async move {
+                    let caller = std::thread::current().id();
+                    let doc = extract_bytes_offloaded(&vec![b'x'; len], "text/plain", &config, record_thread).await;
+                    (caller, doc)
+                },
+                None,
+            )
+            .unwrap();
+            let doc = doc.unwrap();
+            let parsed_on = PARSE_THREAD.lock().unwrap().take().unwrap();
+            assert_eq!(parsed_on != caller, offloaded, "input of {len} bytes");
+            assert_eq!(doc.elements[0].text, format!("{len} bytes"));
+        }
+    }
 
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     #[tokio::test]

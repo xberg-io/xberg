@@ -22,7 +22,7 @@ const PROSE_PDF: &[u8] = include_bytes!("fixtures/ocr_photo_noise_2312/prose.pdf
 /// Noise bytes measured before pruning, excluding the title.
 const PNG_NOISE_BEFORE: usize = 840;
 const PDF_NOISE_BEFORE: usize = 1056;
-const PDF_PRUNED_LINES: usize = 204;
+const PDF_PRUNED_LINES_MIN: usize = 150;
 
 /// Plain-text noise bytes remaining after pruning. The PR's Linux read retains 157 bytes.
 /// The band allows the platform variation observed before the trigram rule changed.
@@ -162,20 +162,25 @@ async fn a_photograph_page_after_native_text_is_pruned_like_the_pdf_route() {
 
 #[tokio::test]
 async fn a_pruned_pdf_page_carries_a_warning_naming_the_page_and_the_line_count() {
-    let document = document(PHOTO_PDF, "application/pdf", &config(OutputFormat::Plain)).await;
-    // The OCR read differs by platform by a line or two (Linux 204 pruned lines; before the
-    // trigram rule macOS pruned one more than Linux), so the count is checked against a narrow
-    // band and the rest of the message exactly.
-    let warnings = prune_warnings(&document);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let pruned = (PDF_PRUNED_LINES - 2..=PDF_PRUNED_LINES + 2)
-        .find(|count| {
-            warnings[0]
-                == format!(
-                    "Page 1: removed {count} symbol-noise line(s) from suspected OCR recognition noise; set prune_symbol_noise_lines to false to keep them."
-                )
-        });
-    assert!(pruned.is_some(), "{warnings:?}");
+    let pruned = document(PHOTO_PDF, "application/pdf", &config(OutputFormat::Plain)).await;
+    let mut keep_config = config(OutputFormat::Plain);
+    keep_config.ocr.as_mut().unwrap().quality_thresholds = Some(OcrQualityThresholds {
+        prune_symbol_noise_lines: false,
+        ..OcrQualityThresholds::default()
+    });
+    let kept = document(PHOTO_PDF, "application/pdf", &keep_config).await;
+    // How many lines a photograph reads as depends on the engine build: 204 on macOS and 208-209
+    // on Linux (Tesseract 5.5.5, same models). The warning must name exactly the lines that
+    // pruning took out of the same read, whatever that number is.
+    let removed = non_blank_lines(&kept.content) - non_blank_lines(&pruned.content);
+    assert!(removed >= PDF_PRUNED_LINES_MIN, "{removed} lines pruned");
+    let warnings = prune_warnings(&pruned);
+    assert_eq!(
+        warnings,
+        [format!(
+            "Page 1: removed {removed} symbol-noise line(s) from suspected OCR recognition noise; set prune_symbol_noise_lines to false to keep them."
+        )]
+    );
 }
 
 #[tokio::test]

@@ -72,6 +72,15 @@ where
     ) -> impl Iterator<Item = &'text str> + 'splitter {
         Splitter::<_>::chunks(self, text)
     }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    /// Like [`Self::chunks`], pairing each chunk with the size the sizer measured for it.
+    pub fn chunks_with_sizes<'splitter, 'text: 'splitter>(
+        &'splitter self,
+        text: &'text str,
+    ) -> impl Iterator<Item = (&'text str, usize)> + 'splitter {
+        Splitter::<_>::chunks_with_sizes(self, text)
+    }
 }
 
 impl<Sizer> Splitter<Sizer> for MarkdownSplitter<Sizer>

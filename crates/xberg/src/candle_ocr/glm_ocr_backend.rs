@@ -24,7 +24,7 @@ use crate::candle_ocr::config::{
 };
 use crate::candle_ocr::{engine_error, inherit_ocr_context, ocr_stop_requested};
 use crate::core::config::OcrConfig;
-use crate::engine_cache::{CANDLE_OCR_RESIDENT_ENGINES, EngineCache};
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::extraction::image_decode::{ImageDecodeBudget, PreparedCandleImageDecode};
 use crate::extractors::security::SecurityLimits;
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -79,7 +79,7 @@ type EngineKey = (DevicePreference, DType, PathBuf, String);
 /// task. Two callers requesting the same device+dtype but different tasks will
 /// share one engine and avoid loading weights twice.
 static ENGINE_POOL: LazyLock<EngineCache<EngineKey, GlmOcrEngine>> =
-    LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Key for the layout model cache: `(model_path, device_preference)`.
 #[cfg(feature = "layout-detection")]
@@ -97,7 +97,7 @@ type LayoutKey = (String, DevicePreference);
 #[cfg(feature = "layout-detection")]
 static LAYOUT_POOL: LazyLock<
     EngineCache<LayoutKey, Mutex<crate::layout::models::pp_doclayout_v3::PpDocLayoutV3Model>>,
-> = LazyLock::new(|| EngineCache::bounded(CANDLE_OCR_RESIDENT_ENGINES));
+> = LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Process-wide cache of the resolved, verified PP-DocLayout-V3 model path.
 ///
@@ -114,7 +114,14 @@ static LAYOUT_POOL: LazyLock<
 ///
 /// Only available when `layout-detection` is enabled.
 #[cfg(feature = "layout-detection")]
-static LAYOUT_MODEL_PATH_POOL: LazyLock<EngineCache<PathBuf, PathBuf>> = LazyLock::new(EngineCache::unbounded);
+static LAYOUT_MODEL_PATH_POOL: LazyLock<EngineCache<PathBuf, PathBuf>> =
+    LazyLock::new(|| EngineCache::bounded(MAX_LAYOUT_MODEL_PATHS));
+
+/// Cache directories whose resolved layout model [`LAYOUT_MODEL_PATH_POOL`] remembers. Entries are
+/// paths, not engines, so the bound is wider than the engine pools' but still finite: the key is a
+/// caller-supplied cache directory.
+#[cfg(feature = "layout-detection")]
+const MAX_LAYOUT_MODEL_PATHS: std::num::NonZeroUsize = std::num::NonZeroUsize::new(64).unwrap();
 
 /// Get or build a cached value, delegating to [`EngineCache::get_or_try_init`].
 ///
@@ -847,6 +854,18 @@ async fn process_paired(
         message: format!("GLM-OCR paired task execution failed: {e}"),
         source: Some(Box::new(e)),
     })?
+}
+
+/// Bound the resident engines of this module's pools, or lift the bound with `None`.
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    ENGINE_POOL.set_limit(max_resident);
+    #[cfg(feature = "layout-detection")]
+    LAYOUT_POOL.set_limit(max_resident);
+}
+
+#[cfg(test)]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    ENGINE_POOL.limit()
 }
 
 #[cfg(test)]

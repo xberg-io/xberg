@@ -2942,6 +2942,32 @@ fn unchanged_ocr_image() -> NormalizedOcrImage {
     }
 }
 
+/// Run [`normalize_image_bytes_for_ocr`] on the blocking pool when the image is large, so the
+/// decode, resample and PNG encode do not occupy an async worker.
+#[cfg(feature = "ocr-pipeline")]
+async fn normalize_image_bytes_for_ocr_offloaded(
+    shared_content: &std::sync::Arc<Vec<u8>>,
+    images_config: &crate::core::config::ImageExtractionConfig,
+    security_limits: &crate::extractors::security::SecurityLimits,
+    ocr_config: &crate::core::config::OcrConfig,
+) -> Result<NormalizedOcrImage> {
+    crate::core::runtime::offload_cpu(
+        shared_content.len(),
+        || {
+            let shared_content = std::sync::Arc::clone(shared_content);
+            let (images_config, security_limits, ocr_config) =
+                (images_config.clone(), security_limits.clone(), ocr_config.clone());
+            move || {
+                #[cfg(test)]
+                offload_probe::record(shared_content.len());
+                normalize_image_bytes_for_ocr(&shared_content, &images_config, &security_limits, &ocr_config)
+            }
+        },
+        || normalize_image_bytes_for_ocr(shared_content, images_config, security_limits, ocr_config),
+    )
+    .await
+}
+
 #[cfg(feature = "ocr-pipeline")]
 fn normalize_image_bytes_for_ocr(
     content: &[u8],
@@ -3524,6 +3550,7 @@ impl ImageExtractor {
         use crate::plugins::registry::get_ocr_backend_registry;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let _ = recover_tall;
+        #[allow(unused_variables)]
         let content: &[u8] = shared_content.as_slice();
 
         let default_ocr_config = config.ocr_or_default();
@@ -3639,11 +3666,13 @@ impl ImageExtractor {
         #[cfg(feature = "ocr-pipeline")]
         let security_limits = config.security_limits.as_ref().unwrap_or(&default_security_limits);
         #[cfg(feature = "ocr-pipeline")]
-        let normalized_ocr_bytes = config
-            .images
-            .as_ref()
-            .map(|images_config| normalize_image_bytes_for_ocr(content, images_config, security_limits, ocr_config))
-            .transpose()?;
+        let normalized_ocr_bytes = match config.images.as_ref() {
+            Some(images_config) => Some(
+                normalize_image_bytes_for_ocr_offloaded(shared_content, images_config, security_limits, ocr_config)
+                    .await?,
+            ),
+            None => None,
+        };
         #[cfg(feature = "ocr-pipeline")]
         let (normalized_bytes, preprocessing_metadata) = match normalized_ocr_bytes {
             Some(normalized) => (normalized.bytes, normalized.metadata),
@@ -4845,6 +4874,54 @@ fn attach_geotiff(metadata: &mut Metadata, geotiff: Option<serde_json::Value>) {
     }
 }
 
+/// Decode a HEIF container to PNG, on the blocking pool when the input is large.
+#[cfg(feature = "heic")]
+async fn decode_heic_to_png_offloaded(
+    content: &[u8],
+    security_limits: &crate::extractors::security::SecurityLimits,
+) -> Result<Vec<u8>> {
+    crate::core::runtime::offload_cpu(
+        content.len(),
+        || {
+            let content = content.to_vec();
+            let security_limits = security_limits.clone();
+            move || {
+                #[cfg(test)]
+                offload_probe::record(content.len());
+                crate::extraction::heif::decode_heic_to_png(&content, &security_limits)
+            }
+        },
+        || crate::extraction::heif::decode_heic_to_png(content, security_limits),
+    )
+    .await
+}
+
+/// Records which thread ran offloaded work, keyed by input length, so tests can tell the blocking
+/// pool from the caller.
+#[cfg(test)]
+mod offload_probe {
+    use std::sync::Mutex;
+    use std::thread::ThreadId;
+
+    static RUNS: Mutex<Vec<(usize, ThreadId)>> = Mutex::new(Vec::new());
+
+    pub(super) fn record(input_len: usize) {
+        RUNS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((input_len, std::thread::current().id()));
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    pub(super) fn thread_for(input_len: usize) -> Option<ThreadId> {
+        RUNS.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .rev()
+            .find(|(len, _)| *len == input_len)
+            .map(|(_, thread)| *thread)
+    }
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for ImageExtractor {
@@ -4882,7 +4959,7 @@ impl InternalDocumentExtractor for ImageExtractor {
         let owned_png;
         #[cfg(feature = "heic")]
         let (content, mime_type): (&[u8], &str) = if crate::extraction::heif::is_heif_container(content) {
-            owned_png = crate::extraction::heif::decode_heic_to_png(content, security_limits)?;
+            owned_png = decode_heic_to_png_offloaded(content, security_limits).await?;
             (owned_png.as_slice(), "image/png")
         } else {
             (content, mime_type)
@@ -5252,6 +5329,72 @@ mod tests {
         .expect("an undecodable image falls back to the original bytes");
         assert!(normalized.bytes.is_none());
         assert!(normalized.metadata.is_none());
+    }
+
+    #[cfg(all(feature = "ocr-pipeline", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn ocr_normalization_of_a_large_image_runs_off_the_async_worker_with_identical_output() {
+        let mut state = 0x9e37_79b9_u32;
+        let noise: Vec<u8> = (0..300 * 300 * 3)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (state >> 24) as u8
+            })
+            .collect();
+        let png = std::sync::Arc::new(encode_rgb_as_png(&noise, 300, 300).expect("encode the fixture"));
+        assert!(png.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let images_config = crate::core::config::ImageExtractionConfig {
+            max_image_dimension: 100,
+            auto_adjust_dpi: false,
+            ..Default::default()
+        };
+        let limits = crate::extractors::security::SecurityLimits::default();
+        let ocr_config = crate::core::config::OcrConfig::default();
+
+        let expected = normalize_image_bytes_for_ocr(&png, &images_config, &limits, &ocr_config).expect("inline");
+        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(
+            async {
+                let caller = std::thread::current().id();
+                let result = normalize_image_bytes_for_ocr_offloaded(&png, &images_config, &limits, &ocr_config).await;
+                (caller, result)
+            },
+            None,
+        )
+        .expect("shared runtime");
+        let offloaded = offloaded.expect("offloaded");
+
+        let ran_on = offload_probe::thread_for(png.len()).expect("the large image was offloaded");
+        assert_ne!(ran_on, caller);
+        assert!(expected.bytes.is_some());
+        assert_eq!(offloaded.bytes, expected.bytes);
+        assert_eq!(
+            serde_json::to_value(&offloaded.metadata).unwrap(),
+            serde_json::to_value(&expected.metadata).unwrap()
+        );
+    }
+
+    #[cfg(all(feature = "heic", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[test]
+    fn heic_decode_of_a_large_input_runs_off_the_async_worker_with_identical_png() {
+        let Some(heic) = crate::utils::read_test_fixture("images/test.heic") else {
+            return;
+        };
+        assert!(heic.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
+        let limits = crate::extractors::security::SecurityLimits::default();
+        let expected = crate::extraction::heif::decode_heic_to_png(&heic, &limits).expect("inline decode");
+
+        let (caller, offloaded) = crate::core::runtime::block_on_shared_runtime(
+            async {
+                let caller = std::thread::current().id();
+                (caller, decode_heic_to_png_offloaded(&heic, &limits).await)
+            },
+            None,
+        )
+        .expect("shared runtime");
+
+        let ran_on = offload_probe::thread_for(heic.len()).expect("the large HEIC was offloaded");
+        assert_ne!(ran_on, caller);
+        assert_eq!(offloaded.expect("offloaded decode"), expected);
     }
 
     #[cfg(feature = "ocr-pipeline")]
