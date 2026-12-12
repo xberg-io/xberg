@@ -62,7 +62,7 @@ fn unmapped_type3_text_is_a_placeholder_for_tj_and_tj_arrays() {
 }
 
 #[test]
-fn lost_marker_and_invalid_scalar_codes_show_the_replacement_char() {
+fn a_type0_font_shows_the_replacement_char_for_a_noncharacter_and_a_surrogate_code() {
     assert_eq!(chars_at_line(600.0), "\u{FFFD}A\u{FFFD}");
 }
 
