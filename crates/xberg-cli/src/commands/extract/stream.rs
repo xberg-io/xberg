@@ -1,25 +1,20 @@
-//! `xberg batch --stream`: extract in bounded windows and write each window's output as it
-//! finishes, so peak memory is one window of results rather than the whole batch.
+//! `xberg batch --stream`: write each input's output as soon as it finishes, so peak memory is
+//! the inputs in flight rather than the whole batch. Output arrives in completion order;
+//! `source_index` on each result and `index` on each error name the input.
 
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem};
+use xberg::{ExtractInputWithOptions, ExtractedDocument, ExtractionConfig, ExtractionErrorItem, ExtractionResult};
 
 use crate::{WireFormat, output::write_processing_warnings, style};
 
-use super::batch::{
-    batch_per_file_timings, refuse_binary_text_output, write_batch_documents_tracked, write_batch_errors,
-};
+use super::batch::{refuse_binary_text_output, write_batch_documents_tracked, write_batch_errors};
 use super::images::write_extracted_images;
 use super::manifest::build_batch_inputs;
-use super::runtime::block_on_extract_batch;
-
-/// Inputs extracted per window. Bounds peak result memory while leaving the core's worker pool
-/// enough work per window to stay busy.
-const STREAM_WINDOW: usize = 16;
+use super::runtime::block_on_extract_batch_streaming;
 
 /// One JSONL line of `--stream --format json` output.
 #[derive(Serialize)]
@@ -39,69 +34,59 @@ struct StreamSummary {
     per_file_ms: Vec<Option<f64>>,
 }
 
-struct Window {
-    results: Vec<ExtractedDocument>,
-    errors: Vec<ExtractionErrorItem>,
-    per_file_ms: Vec<Option<f64>>,
+/// Per-input timings gathered as items arrive, in input order once the batch ends.
+struct TimingRecorder {
+    timings: Vec<Option<f64>>,
+    failed: Vec<bool>,
 }
 
-/// Extract one window and rewrite its window-local `source_index` and error indices to the
-/// positions in the whole input list.
-fn extract_window(
-    inputs: Vec<ExtractInputWithOptions>,
-    offset: usize,
-    config: &ExtractionConfig,
-    with_timings: bool,
-) -> Result<Window> {
-    let count = inputs.len();
-    let output = block_on_extract_batch(inputs, config)
-        .with_context(|| format!("Failed to batch extract {count} inputs starting at input {offset}"))?;
-    let per_file_ms = if with_timings {
-        batch_per_file_timings(&output.results, &output.errors, count)?
-    } else {
-        Vec::new()
-    };
-    let mut results = output.results;
-    for result in &mut results {
-        if let Some(index) = result
-            .metadata
-            .additional
-            .get("source_index")
-            .and_then(serde_json::Value::as_u64)
-        {
-            result
-                .metadata
-                .additional
-                .insert("source_index".into(), serde_json::json!(index + offset as u64));
+impl TimingRecorder {
+    fn new(input_count: usize) -> Self {
+        Self {
+            timings: vec![None; input_count],
+            failed: vec![false; input_count],
         }
     }
-    let mut errors = output.errors;
-    for error in &mut errors {
-        error.index += offset;
-    }
-    Ok(Window {
-        results,
-        errors,
-        per_file_ms,
-    })
-}
 
-fn for_each_window(
-    inputs: Vec<ExtractInputWithOptions>,
-    config: &ExtractionConfig,
-    with_timings: bool,
-    mut on_window: impl FnMut(usize, Window) -> Result<()>,
-) -> Result<()> {
-    let mut remaining = inputs.into_iter();
-    let mut offset = 0;
-    loop {
-        let window: Vec<_> = remaining.by_ref().take(STREAM_WINDOW).collect();
-        if window.is_empty() {
-            return Ok(());
+    fn record(&mut self, item: &ExtractionResult) -> Result<()> {
+        for error in &item.errors {
+            *self
+                .failed
+                .get_mut(error.index)
+                .with_context(|| format!("Batch extraction returned invalid error index {}", error.index))? = true;
         }
-        let count = window.len();
-        on_window(offset, extract_window(window, offset, config, with_timings)?)?;
-        offset += count;
+        for result in &item.results {
+            let Some(source_index) = result.metadata.additional.get("source_index") else {
+                continue;
+            };
+            let source_index = source_index
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .context("Batch extraction result has an invalid source_index")?;
+            let slot = self
+                .timings
+                .get_mut(source_index)
+                .with_context(|| format!("Batch extraction returned invalid source index {source_index}"))?;
+            if slot.is_none() {
+                *slot = Some(
+                    result
+                        .metadata
+                        .extraction_duration_ms
+                        .context("Batch extraction result is missing extraction_duration_ms")?
+                        as f64,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<Vec<Option<f64>>> {
+        for (index, (timing, failed)) in self.timings.iter().zip(&self.failed).enumerate() {
+            if timing.is_none() && !failed {
+                anyhow::bail!("Batch extraction omitted timing for input {index}");
+            }
+        }
+        Ok(self.timings)
     }
 }
 
@@ -135,28 +120,29 @@ fn stream_json(
 ) -> Result<()> {
     let total_t0 = Instant::now();
     let input_count = inputs.len();
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-    let mut diagnostics = std::io::stderr().lock();
+    let mut out = std::io::BufWriter::new(std::io::stdout());
+    // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
+    let mut diagnostics = std::io::stderr();
     let mut destinations = std::collections::HashSet::new();
     let (mut result_count, mut error_count) = (0, 0);
-    let mut per_file_ms = Vec::with_capacity(input_count);
+    let mut timings = TimingRecorder::new(input_count);
 
-    for_each_window(inputs, config, true, |_, window| {
+    block_on_extract_batch_streaming(inputs, config, |item| {
+        timings.record(&item)?;
         if let Some(dir) = content_output_dir {
-            write_batch_documents_tracked(uris, &window.results, config, dir, &mut destinations)?;
+            write_batch_documents_tracked(uris, &item.results, config, dir, &mut destinations)?;
         }
-        for result in &window.results {
+        for result in &item.results {
             write_line(&mut out, &StreamLine::Result(result))?;
         }
-        for error in &window.errors {
+        for error in &item.errors {
             write_line(&mut out, &StreamLine::Error(error))?;
         }
         out.flush()
             .context("Failed to write batch extraction results to stdout")?;
-        write_batch_errors(&window.errors, &mut diagnostics).context("Failed to write batch errors")?;
-        result_count += window.results.len();
-        error_count += window.errors.len();
-        per_file_ms.extend(window.per_file_ms);
+        write_batch_errors(&item.errors, &mut diagnostics).context("Failed to write batch errors")?;
+        result_count += item.results.len();
+        error_count += item.errors.len();
         Ok(())
     })?;
 
@@ -165,7 +151,7 @@ fn stream_json(
         results: result_count,
         errors: error_count,
         total_ms: total_t0.elapsed().as_secs_f64() * 1000.0,
-        per_file_ms,
+        per_file_ms: timings.finish()?,
     };
     write_line(&mut out, &StreamLine::Summary(summary))?;
     out.flush()
@@ -190,16 +176,17 @@ fn stream_text(
     content_output_dir: Option<&Path>,
 ) -> Result<()> {
     let dir: PathBuf = output_dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    let mut diagnostics = std::io::stderr().lock();
+    // Not locked for the whole run: extraction workers log to stderr, and a lock held here would block them. ~keep
+    let mut diagnostics = std::io::stderr();
     let mut destinations = std::collections::HashSet::new();
     let mut document_number = 0;
     let mut error_count = 0;
 
-    for_each_window(inputs, config, false, |_, window| {
+    block_on_extract_batch_streaming(inputs, config, |item| {
         if let Some(content_dir) = content_output_dir {
-            write_batch_documents_tracked(uris, &window.results, config, content_dir, &mut destinations)?;
+            write_batch_documents_tracked(uris, &item.results, config, content_dir, &mut destinations)?;
         }
-        for result in &window.results {
+        for result in &item.results {
             document_number += 1;
             if let Some(images) = &result.images {
                 write_extracted_images(images, &dir)?;
@@ -213,8 +200,8 @@ fn stream_text(
             write_processing_warnings(&result.processing_warnings, &mut diagnostics)
                 .context("Failed to write processing warnings")?;
         }
-        write_batch_errors(&window.errors, &mut diagnostics).context("Failed to write batch errors")?;
-        error_count += window.errors.len();
+        write_batch_errors(&item.errors, &mut diagnostics).context("Failed to write batch errors")?;
+        error_count += item.errors.len();
         Ok(())
     })?;
     fail_error_count(error_count)
@@ -244,47 +231,67 @@ mod tests {
         (uris, inputs)
     }
 
+    const BATCH: usize = 40;
+
     #[test]
-    fn windows_keep_global_input_order_and_indices_across_window_boundaries() {
+    fn every_input_is_delivered_once_with_its_global_index() {
         let dir = tempdir().unwrap();
-        let count = STREAM_WINDOW * 2 + 3;
-        let (_, inputs) = text_inputs(dir.path(), count);
-        let mut windows = 0;
+        let (_, inputs) = text_inputs(dir.path(), BATCH);
+        let mut timings = TimingRecorder::new(BATCH);
         let mut seen = Vec::new();
 
-        for_each_window(inputs, &ExtractionConfig::default(), true, |offset, window| {
-            windows += 1;
-            assert_eq!(window.per_file_ms.len(), window.results.len());
-            for result in &window.results {
+        block_on_extract_batch_streaming(inputs, &ExtractionConfig::default(), |item| {
+            timings.record(&item)?;
+            for result in &item.results {
                 let index = result.metadata.additional["source_index"].as_u64().unwrap() as usize;
-                assert!(index >= offset, "source_index {index} must be global, offset {offset}");
                 seen.push((index, result.content.clone()));
             }
             Ok(())
         })
         .unwrap();
 
-        assert_eq!(windows, 3);
-        let expected: Vec<_> = (0..count).map(|index| (index, format!("document {index}"))).collect();
+        seen.sort();
+        let expected: Vec<_> = (0..BATCH).map(|index| (index, format!("document {index}"))).collect();
         assert_eq!(seen, expected);
+        assert_eq!(timings.finish().unwrap().len(), BATCH);
     }
 
     #[test]
-    fn window_errors_carry_the_global_input_index() {
+    fn a_failed_input_arrives_as_an_error_with_its_global_index() {
         let dir = tempdir().unwrap();
-        let (_, mut inputs) = text_inputs(dir.path(), STREAM_WINDOW + 1);
-        inputs[STREAM_WINDOW] = ExtractInputWithOptions::new(xberg::ExtractInput::from_uri(
+        let (_, mut inputs) = text_inputs(dir.path(), BATCH);
+        inputs[BATCH - 1] = ExtractInputWithOptions::new(xberg::ExtractInput::from_uri(
             "/definitely/missing/xberg-stream-input.txt",
         ));
+        let mut timings = TimingRecorder::new(BATCH);
         let mut error_indices = Vec::new();
+        let mut results = 0;
 
-        for_each_window(inputs, &ExtractionConfig::default(), true, |_, window| {
-            error_indices.extend(window.errors.iter().map(|error| error.index));
+        block_on_extract_batch_streaming(inputs, &ExtractionConfig::default(), |item| {
+            timings.record(&item)?;
+            error_indices.extend(item.errors.iter().map(|error| error.index));
+            results += item.results.len();
             Ok(())
         })
         .unwrap();
 
-        assert_eq!(error_indices, vec![STREAM_WINDOW]);
+        assert_eq!(error_indices, vec![BATCH - 1]);
+        assert_eq!(results, BATCH - 1);
+        let per_file = timings.finish().unwrap();
+        assert_eq!(per_file[BATCH - 1], None);
+        assert!(per_file[..BATCH - 1].iter().all(Option::is_some));
+    }
+
+    #[test]
+    fn a_writer_error_stops_the_stream_and_surfaces() {
+        let dir = tempdir().unwrap();
+        let (_, inputs) = text_inputs(dir.path(), BATCH);
+
+        let error =
+            block_on_extract_batch_streaming(inputs, &ExtractionConfig::default(), |_| anyhow::bail!("disk full"))
+                .unwrap_err();
+
+        assert!(error.to_string().contains("disk full"), "{error}");
     }
 
     #[test]
@@ -316,16 +323,16 @@ mod tests {
     }
 
     #[test]
-    fn content_dir_collisions_are_detected_across_windows() {
+    fn content_dir_collisions_are_detected_across_items() {
         let dir = tempdir().unwrap();
         let out = tempdir().unwrap();
-        let (mut uris, mut inputs) = text_inputs(dir.path(), STREAM_WINDOW + 1);
+        let (mut uris, mut inputs) = text_inputs(dir.path(), BATCH);
         let sub = dir.path().join("sub");
         std::fs::create_dir(&sub).unwrap();
         let clash = sub.join("doc00.txt");
         std::fs::write(&clash, "clash").unwrap();
-        uris[STREAM_WINDOW] = clash.display().to_string();
-        inputs[STREAM_WINDOW] = build_batch_inputs(&uris[STREAM_WINDOW..], None).unwrap().remove(0);
+        uris[BATCH - 1] = clash.display().to_string();
+        inputs[BATCH - 1] = build_batch_inputs(&uris[BATCH - 1..], None).unwrap().remove(0);
 
         let error = stream_json(&uris, inputs, &ExtractionConfig::default(), Some(out.path())).unwrap_err();
 

@@ -89,6 +89,18 @@ pub async fn extract_batch_with_input_options(
     DEFAULT_ENGINE.extract_batch_with_input_options(inputs, config).await
 }
 
+/// Extract a batch, handing each input's output to `on_item` as it completes instead of
+/// collecting the whole batch. See [`crate::engine::Engine::extract_batch_streaming`].
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg_attr(alef, alef(skip))]
+pub async fn extract_batch_streaming(
+    inputs: Vec<ExtractInputWithOptions>,
+    config: &ExtractionConfig,
+    on_item: impl FnMut(ExtractionResult) + Send + 'static,
+) -> Result<()> {
+    DEFAULT_ENGINE.extract_batch_streaming(inputs, config, on_item).await
+}
+
 /// Extract a batch from a JSON array of per-input objects.
 ///
 /// Uses the same fields and semantics as [`ExtractInputWithOptions`]. This is

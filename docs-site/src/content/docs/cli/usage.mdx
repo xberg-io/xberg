@@ -331,14 +331,14 @@ xberg batch documents/*.pdf --format text
 
 ### Streaming Batch Output
 
-By default `batch` holds every result until the whole batch finishes, then writes one JSON envelope. `--stream` extracts the inputs in windows of 16 and writes each window as it finishes, so memory stays bounded by one window. The default output is unchanged.
+By default `batch` holds every result until the whole batch finishes, then writes one JSON envelope. `--stream` writes each input's result as soon as it finishes, so memory stays bounded by the inputs in flight. The default output is unchanged.
 
 ```bash title="Terminal"
 xberg batch documents/*.pdf --stream --format json
 xberg batch documents/*.pdf --stream --format text
 ```
 
-With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}` object per line, in input order, then a final `{"summary": {"inputs", "results", "errors", "total_ms", "per_file_ms"}}` line. `source_index` and error `index` refer to the position in the whole input list. With `--output DIR`, files are written as each window finishes. `--format toon` is rejected under `--stream`.
+With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}` object per line, in completion order (not input order), then a final `{"summary": {"inputs", "results", "errors", "total_ms", "per_file_ms"}}` line. `source_index` and error `index` refer to the position in the whole input list. With `--output DIR`, files are written as each input finishes. `--format toon` is rejected under `--stream`.
 
 ### Batch with OCR
 

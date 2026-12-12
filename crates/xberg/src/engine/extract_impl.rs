@@ -430,6 +430,36 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     result
 }
 
+/// Extract a batch, handing each input's output to `on_item` the moment it completes instead of
+/// collecting the whole batch.
+///
+/// Outputs arrive in completion order, so a consumer maps them back to inputs through each
+/// result's `source_index` and each error's `index`. Nothing is read from or written to the
+/// batch cache. A config that follows document URLs recursively needs every result in hand to
+/// find the next URLs, so that case runs buffered and delivers one combined output.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
+    inner: &super::EngineInner,
+    inputs: Vec<I>,
+    config: &ExtractionConfig,
+    mut on_item: Box<BatchItemSink>,
+) -> Result<()> {
+    cacheability::scope(async {
+        config
+            .validate()
+            .and_then(|()| validate_input_options(inputs.iter()))
+            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))?;
+        if follow_document_urls(config) && document_url_depth(config) > 0 {
+            on_item(extract_batch_uncached(inner, inputs, config).await?);
+            return Ok(());
+        }
+        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
+            Box::pin(extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item)));
+        batch.await.map(drop)
+    })
+    .await
+}
+
 async fn extract_batch_uncached<I: BatchInputRef>(
     inner: &super::EngineInner,
     inputs: Vec<I>,
@@ -455,7 +485,7 @@ async fn extract_batch_uncached<I: BatchInputRef>(
     // `#![recursion_limit]` of its own because it is regenerated from scratch. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
-        Box::pin(extract_batch_concurrent(inner, inputs, config));
+        Box::pin(extract_batch_concurrent(inner, inputs, config, None));
 
     // No `+ Send` on wasm32: extractor futures are `!Send` there (async_trait(?Send)). ~keep
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
@@ -532,6 +562,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     inner: &super::EngineInner,
     inputs: Vec<I>,
     config: &ExtractionConfig,
+    mut sink: Option<&mut BatchItemSink>,
 ) -> Result<ExtractionResult> {
     let input_count = inputs.len();
     let mut seen = initial_seen_urls(inputs.iter().map(BatchInputRef::input));
@@ -605,48 +636,54 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     #[cfg(feature = "url-ingestion")]
     url_items.resize_with(input_count, || None);
     let item_budget = Arc::clone(&budget);
-    let per_item_phase = run_bounded_batch_tasks(pending, execution_plan.workers, move |(index, input, source)| {
-        let base_config = Arc::clone(&task_config);
-        let progress = Arc::clone(&progress);
-        let budget = Arc::clone(&item_budget);
-        async move {
-            let _permit = acquire_budget_permit(&budget).await;
-            let resolved_config = match resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget) {
-                Ok(config) => config,
-                Err(error) => {
-                    return BatchItemResult {
-                        index,
-                        source,
-                        result: Err(error),
+    let per_item_phase = run_bounded_batch_tasks_with(
+        pending,
+        execution_plan.workers,
+        move |(index, input, source)| {
+            let base_config = Arc::clone(&task_config);
+            let progress = Arc::clone(&progress);
+            let budget = Arc::clone(&item_budget);
+            async move {
+                let _permit = acquire_budget_permit(&budget).await;
+                let resolved_config =
+                    match resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget) {
+                        Ok(config) => config,
+                        Err(error) => {
+                            return BatchItemResult {
+                                index,
+                                source,
+                                result: Err(error),
+                            };
+                        }
                     };
-                }
-            };
-            let timeout_secs = resolved_config.extraction_timeout_secs;
-            let cancel_token = resolved_config.cancel_token.clone();
-            let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
-                // Type-erased, not merely boxed. `run_bounded_batch_tasks` requires the
-                // enclosing async block to be `Send`, and proving that walks the whole
-                // nested future type -- which reaches h2/hyper/slab through reqwest and
-                // overflows rustc's 128 auto-trait recursion limit (E0275) in the
-                // alef-generated binding crates, which cannot carry `#![recursion_limit]`.
-                // A bare `Box::pin` does not help: it yields `Pin<Box<ConcreteFuture>>`,
-                // so the concrete type stays in the proof. Coercing to `dyn Future` cuts
-                // the chain here. ~keep
-                let extraction: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
-                    Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
-                scope_batch_input_progress(progress, index, extraction).await
-            });
+                let timeout_secs = resolved_config.extraction_timeout_secs;
+                let cancel_token = resolved_config.cancel_token.clone();
+                let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
+                    // Type-erased, not merely boxed. `run_bounded_batch_tasks` requires the
+                    // enclosing async block to be `Send`, and proving that walks the whole
+                    // nested future type -- which reaches h2/hyper/slab through reqwest and
+                    // overflows rustc's 128 auto-trait recursion limit (E0275) in the
+                    // alef-generated binding crates, which cannot carry `#![recursion_limit]`.
+                    // A bare `Box::pin` does not help: it yields `Pin<Box<ConcreteFuture>>`,
+                    // so the concrete type stays in the proof. Coercing to `dyn Future` cuts
+                    // the chain here. ~keep
+                    let extraction: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
+                        Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
+                    scope_batch_input_progress(progress, index, extraction).await
+                });
 
-            #[cfg(feature = "otel")]
-            {
-                item.instrument(crate::telemetry::spans::batch_item_span(index)).await
+                #[cfg(feature = "otel")]
+                {
+                    item.instrument(crate::telemetry::spans::batch_item_span(index)).await
+                }
+                #[cfg(not(feature = "otel"))]
+                {
+                    item.await
+                }
             }
-            #[cfg(not(feature = "otel"))]
-            {
-                item.await
-            }
-        }
-    });
+        },
+        sink.as_deref_mut(),
+    );
 
     #[cfg(feature = "url-ingestion")]
     let completed = {
@@ -666,6 +703,13 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
         if url_item.is_some() {
             *slot = url_item;
         }
+    }
+
+    if let Some(sink) = sink {
+        for item in items.into_iter().flatten() {
+            sink(batch_item_output(item));
+        }
+        return Ok(output);
     }
 
     for item in completed {
@@ -957,11 +1001,45 @@ async fn acquire_budget_permit(budget: &tokio::sync::Semaphore) -> Option<tokio:
     budget.acquire().await.ok()
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn run_bounded_batch_tasks<T, F, Fut>(
+    pending: VecDeque<T>,
+    max_concurrent: usize,
+    task: F,
+) -> Result<Vec<BatchItemResult>>
+where
+    T: Send + 'static,
+    F: FnMut(T) -> Fut,
+    Fut: Future<Output = BatchItemResult> + Send + 'static,
+{
+    run_bounded_batch_tasks_with(pending, max_concurrent, task, None).await
+}
+
+/// Per-item sink of a streamed batch: receives each item's output the moment it completes.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(super) type BatchItemSink = dyn FnMut(ExtractionResult) + Send;
+
+/// The output a finished batch item contributes: its extraction output, or a result carrying
+/// only its error.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn batch_item_output(item: BatchItemResult) -> ExtractionResult {
+    match item.result {
+        Ok(output) => output,
+        Err(error) => ExtractionResult {
+            errors: vec![error_item(item.index, item.source, &error)],
+            ..Default::default()
+        },
+    }
+}
+
+/// Like [`run_bounded_batch_tasks`], but when `sink` is set each item is handed to it as it
+/// completes and is not retained, so the returned vector is empty.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn run_bounded_batch_tasks_with<T, F, Fut>(
     mut pending: VecDeque<T>,
     max_concurrent: usize,
     mut task: F,
+    mut sink: Option<&mut BatchItemSink>,
 ) -> Result<Vec<BatchItemResult>>
 where
     T: Send + 'static,
@@ -985,7 +1063,10 @@ where
     let mut completed = Vec::with_capacity(tasks.len() + pending.len());
     while let Some(task_result) = tasks.join_next().await {
         let item = task_result.map_err(|error| XbergError::Other(format!("batch task failed to join: {error}")))?;
-        completed.push(item);
+        match sink.as_deref_mut() {
+            Some(sink) => sink(batch_item_output(item)),
+            None => completed.push(item),
+        }
         if let Some(next) = pending.pop_front() {
             let future = task(next);
             #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
