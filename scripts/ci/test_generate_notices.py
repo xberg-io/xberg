@@ -331,7 +331,74 @@ class BuildInputTest(unittest.TestCase):
         stages = [index for index, line in enumerate(lines) if line.startswith("FROM ")]
         start, end = notices_sources._shipped_stage(lines, stages)
         assert (start, end) == (2, 4)
-        assert notices_sources._package_tokens(lines[start + 1 : end]) == ["tesseract-ocr", "libdav1d7"]
+        assert notices_sources._installed_packages(lines[start + 1 : end]) == [
+            ("tesseract-ocr", None),
+            ("libdav1d7", None),
+        ]
+
+    def test_a_scratch_stage_ships_the_packages_of_the_builder_it_copies_from(self) -> None:
+        dockerfile = "\n".join(
+            [
+                "FROM alpine:3.24.3@sha256:abc AS builder",
+                "RUN apk add --no-cache curl && \\",
+                "    apk add --no-cache gcc libstdc++ onnxruntime-dev \\",
+                "    --repository=https://dl-cdn.alpinelinux.org/alpine/edge/community",
+                "FROM alpine:3.24.3 AS unrelated",
+                "RUN apk add --no-cache libleptonica",
+                "FROM scratch",
+                "COPY --from=builder /build/*.so* /",
+            ]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Dockerfile.sample"
+            path.write_text(dockerfile, encoding="utf-8")
+            inputs = notices_sources.BuildInputs()
+            notices_sources._docker_base(path, inputs)
+        providers = {
+            component: sorted({(item.provider, item.package) for item in items})
+            for component, items in inputs.distributions.items()
+        }
+        assert providers == {
+            "onnxruntime": [("Alpine edge", "onnxruntime-dev")],
+            "gcc-runtime": [("Alpine edge", "libstdc++")],
+            "abseil": [("Alpine edge", "abseil-cpp")],
+            "protobuf": [("Alpine edge", "libprotobuf-lite")],
+            "re2": [("Alpine edge", "re2")],
+            "icu": [("Alpine edge", "icu-libs")],
+        }
+
+    def test_a_libgcc_package_in_a_shipped_stage_is_a_gcc_runtime_package(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Dockerfile.sample"
+            path.write_text(
+                "FROM alpine:3.24.3 AS builder\nRUN apk add --no-cache libgcc\n"
+                "FROM scratch\nCOPY --from=builder /x /\n",
+                encoding="utf-8",
+            )
+            inputs = notices_sources.BuildInputs()
+            notices_sources._docker_base(path, inputs)
+        packages = {
+            component: sorted({item.package for item in items}) for component, items in inputs.distributions.items()
+        }
+        assert packages == {"gcc-runtime": ["libgcc"]}
+
+    def test_a_scratch_stage_that_copies_nothing_from_a_stage_ships_no_packages(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Dockerfile.sample"
+            path.write_text(
+                "FROM alpine:3.24.3 AS builder\nRUN apk add onnxruntime\nFROM scratch\nCOPY ./local /\n",
+                encoding="utf-8",
+            )
+            inputs = notices_sources.BuildInputs()
+            notices_sources._docker_base(path, inputs)
+        assert inputs.distributions == {}
+
+    def test_every_musl_library_dependency_of_the_onnxruntime_has_a_component_with_file_patterns(self) -> None:
+        components = notices_sources.load_manifest(ROOT)
+        for component, _ in notices_sources.DISTRO_DEPENDENCIES["onnxruntime"]:
+            assert components[component].files, component
+        assert components["onnxruntime"].files
+        assert "GCC-exception-3.1" in components["gcc-runtime"].license
 
     def test_the_debian_images_disclose_their_distribution_packages(self) -> None:
         providers = {dist.provider for dists in self.inputs.distributions.values() for dist in dists}
