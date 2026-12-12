@@ -8,6 +8,16 @@
 use super::*;
 
 impl<'doc> TextExtractor<'doc> {
+    /// The `/Font` entry of the named ExtGState in the resources in force, if it has a usable one.
+    fn ext_g_state_font(&self, dict_name: &str) -> Option<crate::rendering::ext_gstate::ExtGStateFont> {
+        let doc = self.document?;
+        let resources = doc.resolve_object(self.resources.as_deref()?).ok()?;
+        let states = doc.resolve_object(resources.as_dict()?.get("ExtGState")?).ok()?;
+        crate::rendering::ext_gstate::parse_ext_g_state_inner(states.as_dict()?.get(dict_name)?, doc)
+            .ok()?
+            .font
+    }
+
     /// Execute a single operator.
     ///
     /// Updates the graphics state and extracts text as appropriate.
@@ -716,23 +726,30 @@ impl<'doc> TextExtractor<'doc> {
                 self.state_stack.current_mut().flatness = tolerance;
             }
             Operator::SetExtGState { dict_name } => {
-                // ExtGState operator - set graphics state from resource dictionary
-                // PDF Spec: ISO 32000-1:2008, Section 8.4.5
-                //
-                // This operator references an ExtGState dictionary in the page resources
-                // that contains transparency, blend modes, and other graphics state parameters.
-                //
-                // For now, we log the usage. Full implementation would require:
-                // 1. Access to page resources (/ExtGState dictionary)
-                // 2. Loading the named dictionary
-                // 3. Extracting /CA (fill alpha), /ca (stroke alpha), /BM (blend mode), etc.
-                // 4. Updating graphics state accordingly
-                //
-                // Future enhancement: Pass resources to text extractor for full support ~keep
-                tracing::trace!(target: LOG_TARGET,
-                    "ExtGState '{}' referenced (transparency/blend modes not yet fully supported)",
-                    dict_name
-                );
+                // ISO 32000-1 §8.4.5: the only ExtGState entry that changes extracted text
+                // is `/Font`, which selects the font and size as `Tf` does (Table 58). ~keep
+                if let Some(font) = self.ext_g_state_font(&dict_name)
+                    && let Some(key) = font.key()
+                {
+                    let loaded = self
+                        .document
+                        .map(|doc| doc.get_or_load_font_for_rendering(&font.reference));
+                    match loaded {
+                        Some(Ok(info)) => {
+                            self.add_font_shared(key.clone(), info);
+                            self.execute_operator_with_paint_restarts(
+                                Operator::Tf {
+                                    font: key,
+                                    size: font.size,
+                                },
+                                paint_restarts,
+                            )?;
+                        }
+                        _ => {
+                            tracing::debug!(target: LOG_TARGET, "ignoring an ExtGState /Font that cannot be loaded")
+                        }
+                    }
+                }
             }
             Operator::PaintShading { name } => {
                 // Shading operator - paint gradient/shading pattern

@@ -332,6 +332,24 @@ fn font_is_not_type3(doc: &PdfDocument, resources: &Object, font: &str) -> bool 
         .unwrap_or(false)
 }
 
+/// Whether the `/Font` of the ExtGState `name` selects a Type 3 font, or a font that cannot be
+/// resolved; `None` when the state selects no font, as the renderer sees it.
+fn ext_g_state_font_is_type3(doc: &PdfDocument, resources: &Object, name: &str) -> Option<bool> {
+    let states = resources
+        .as_dict()
+        .and_then(|resources| resources.get("ExtGState"))
+        .and_then(|states| doc.resolve_object(states).ok())?;
+    let state = states.as_dict()?.get(name)?;
+    let font = crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
+        .ok()?
+        .font?;
+    let not_type3 = doc.resolve_object(&font.reference).ok().is_some_and(|font| {
+        font.as_dict()
+            .is_some_and(|font| font.get("Subtype").and_then(Object::as_name) != Some("Type3"))
+    });
+    Some(!not_type3)
+}
+
 /// Form nesting past which a knockout group is taken to show Type 3 text.
 const TYPE3_SCAN_DEPTH: u32 = 16;
 /// Forms a single scan may decode before it gives up and takes the group to show Type 3 text.
@@ -417,6 +435,11 @@ fn scan_type3_text(
                     name: Some(name.clone()),
                     type3: !font_is_not_type3(doc, resources, name),
                 };
+            }
+            Operator::SetExtGState { dict_name } => {
+                if let Some(type3) = ext_g_state_font_is_type3(doc, resources, dict_name) {
+                    font = FontInForce { name: None, type3 };
+                }
             }
             Operator::Do { name } => {
                 if scan_form_type3_text(doc, name, resources, &font, depth, scan) {
