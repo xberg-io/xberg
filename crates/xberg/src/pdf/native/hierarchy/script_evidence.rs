@@ -43,7 +43,37 @@ fn key_fields(segment: &SegmentData) -> ([u32; 7], [bool; 3], Option<u8>) {
     )
 }
 
+/// Borrowed counterpart of `SegmentKey`: equal and hashed exactly as the owned key, without copying the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct SegmentKeyRef<'a> {
+    text: &'a str,
+    geometry: [u32; 7],
+    style: [bool; 3],
+    role: Option<u8>,
+}
+
+impl<'a> From<&'a SegmentData> for SegmentKeyRef<'a> {
+    fn from(segment: &'a SegmentData) -> Self {
+        let (geometry, style, role) = key_fields(segment);
+        Self {
+            text: &segment.text,
+            geometry,
+            style,
+            role,
+        }
+    }
+}
+
 impl SegmentKey {
+    fn borrowed(&self) -> SegmentKeyRef<'_> {
+        SegmentKeyRef {
+            text: &self.text,
+            geometry: self.geometry,
+            style: self.style,
+            role: self.role,
+        }
+    }
+
     /// `self == SegmentKey::from(segment)` without copying the segment text.
     pub(crate) fn matches(&self, segment: &SegmentData) -> bool {
         let (geometry, style, role) = key_fields(segment);
@@ -104,11 +134,19 @@ impl ScriptOwner {
                 || self.run.iter().any(|key| key.matches(previous)))
     }
 
-    pub(crate) fn survives(&self, segments: &[SegmentData]) -> bool {
-        self.survives_inventory(&projection_counts(segments))
+    /// The owners that survive `segments`, counting the inventory once for all of them.
+    pub(crate) fn surviving<'a>(owners: &'a [ScriptOwner], segments: &[SegmentData]) -> Vec<&'a ScriptOwner> {
+        if owners.is_empty() {
+            return Vec::new();
+        }
+        let counts = projection_counts(segments);
+        owners
+            .iter()
+            .filter(|owner| owner.survives_inventory(&counts))
+            .collect()
     }
 
-    fn survives_inventory(&self, counts: &HashMap<SegmentKey, usize>) -> bool {
+    fn survives_inventory(&self, counts: &HashMap<SegmentKeyRef<'_>, usize>) -> bool {
         let source_projection_matches = |source: &TextSpan, projected: &SegmentData| {
             source.text == projected.text
                 && source.bbox.x.to_bits() == projected.x.to_bits()
@@ -116,12 +154,12 @@ impl ScriptOwner {
         };
         source_projection_matches(&self.base_source, &self.base)
             && source_projection_matches(&self.script_source, &self.script)
-            && counts.get(&SegmentKey::from(self.base.as_ref())) == Some(&1)
-            && self.run.iter().all(|key| counts.get(key) == Some(&1))
+            && counts.get(&SegmentKeyRef::from(self.base.as_ref())) == Some(&1)
+            && self.run.iter().all(|key| counts.get(&key.borrowed()) == Some(&1))
             && self
                 .literal_prime_right
                 .as_ref()
-                .is_none_or(|key| counts.get(key) == Some(&1))
+                .is_none_or(|key| counts.get(&key.borrowed()) == Some(&1))
     }
 }
 
@@ -200,20 +238,20 @@ impl NativePageSegments {
             .prose_rows
             .iter()
             .flatten()
-            .map(|key| (key.clone(), 1usize))
+            .map(|key| (key.borrowed(), 1usize))
             .collect();
         if expected_inventory.len() != expected || projection_counts(segments) != expected_inventory {
             return None;
         }
         let by_key: HashMap<_, _> = segments
             .iter()
-            .map(|segment| (SegmentKey::from(segment), segment))
+            .map(|segment| (SegmentKeyRef::from(segment), segment))
             .collect();
         self.prose_rows
             .iter()
             .map(|row| {
                 row.iter()
-                    .map(|key| by_key.get(key).map(|segment| (*segment).clone()))
+                    .map(|key| by_key.get(&key.borrowed()).map(|segment| (*segment).clone()))
                     .collect()
             })
             .collect()
@@ -274,10 +312,10 @@ fn script_projection(
     (spans, projected, owners)
 }
 
-fn projection_counts(segments: &[SegmentData]) -> HashMap<SegmentKey, usize> {
+fn projection_counts(segments: &[SegmentData]) -> HashMap<SegmentKeyRef<'_>, usize> {
     let mut counts = HashMap::new();
     for segment in segments {
-        *counts.entry(SegmentKey::from(segment)).or_insert(0_usize) += 1;
+        *counts.entry(SegmentKeyRef::from(segment)).or_insert(0_usize) += 1;
     }
     counts
 }
