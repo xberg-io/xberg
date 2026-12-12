@@ -1,0 +1,11 @@
+{
+  "use_cache": false,
+  "ocr": {
+    "enabled": true,
+    "backend": "tesseract",
+    "language": ["eng"],
+    "tesseract_config": {
+      "language": "eng"
+    }
+  }
+}
