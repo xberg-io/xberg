@@ -1332,6 +1332,8 @@ pub(crate) struct LayerFirst {
     pub(crate) lines: String,
     /// The lost-glyph markers stripped from `lines`: the glyphs the restored rows lack. ~keep
     pub(crate) lost_glyphs: usize,
+    /// The whole native layer text of the page: the rows put first and the rows the OCR text holds. ~keep
+    pub(crate) source_layer: String,
     /// The OCR rows that misread a row of `lines`: each leaves the OCR text and the structured
     /// page of its own page once, so the row is printed once, as the native read it. ~keep
     pub(crate) misread_ocr_rows: Vec<MisreadOcrRow>,
@@ -1760,6 +1762,7 @@ pub(crate) fn layer_lines_to_put_first(
     (!lines.is_empty()).then_some(LayerFirst {
         lines,
         lost_glyphs,
+        source_layer: layer.to_string(),
         misread_ocr_rows,
     })
 }
@@ -1873,6 +1876,14 @@ pub(super) use matched_layer_occurrences::MatchedLayerOccurrences;
 ))]
 #[path = "document/matched_layer_occurrences.rs"]
 mod matched_layer_occurrences;
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[path = "document/restored_row_budget.rs"]
+mod restored_row_budget;
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/restored_row_budget_tests.rs"]
+mod restored_row_budget_tests;
 
 /// The restored native rows, then the OCR text of a page without the rows that misread one of
 /// them. ~keep
@@ -2085,14 +2096,18 @@ fn finish_layer_prepend_on_page(
         return;
     }
     let Some(doc) = structured else {
-        *text = text_with_layer_first(text, first);
+        let removed = misread_lines(text, &first.misread_ocr_rows);
+        let first = restored_row_budget::without_covered_words(first, text, &removed);
+        *text = text_with_layer_first(text, &first);
         return;
     };
     let mut certified = LayerFirst {
         lines: first.lines.clone(),
         lost_glyphs: first.lost_glyphs,
+        source_layer: first.source_layer.clone(),
         misread_ocr_rows: Vec::new(),
     };
+    let mut removed_from_document = ahash::AHashSet::new();
     if !first.misread_ocr_rows.is_empty() {
         let keys: Vec<_> = text.lines().map(line_key).collect();
         let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows);
@@ -2113,10 +2128,16 @@ fn finish_layer_prepend_on_page(
                 positions.insert(structured);
             }
         }
-        remove_misread_rows_from_document(doc, &positions);
+        removed_from_document = positions;
     }
-    insert_layer_into_document(doc, page, &first.lines);
-    *text = text_with_layer_first(text, &certified);
+    let removed = misread_lines(text, &certified.misread_ocr_rows);
+    let written = restored_row_budget::without_covered_words(&certified, text, &removed);
+    if written.lines.trim().is_empty() {
+        return;
+    }
+    remove_misread_rows_from_document(doc, &removed_from_document);
+    insert_layer_into_document(doc, page, &written.lines);
+    *text = text_with_layer_first(text, &written);
 }
 
 /// The page's noise verdict in a whole-document run: `None` when the noise gate discarded the OCR

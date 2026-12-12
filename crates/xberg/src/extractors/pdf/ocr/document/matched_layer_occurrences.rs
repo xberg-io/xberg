@@ -1287,6 +1287,7 @@ mod matched_layer_occurrences_tests {
             let mut first = LayerFirst {
                 lines: layer.clone(),
                 lost_glyphs: 0,
+                source_layer: String::new(),
                 misread_ocr_rows: Vec::new(),
             };
             proof.replace_split_literals(&mut first, &mut flat, &mut doc);
@@ -1442,6 +1443,7 @@ mod matched_layer_occurrences_tests {
         let mut first = LayerFirst {
             lines: text.into(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: Vec::new(),
         };
         let flat = format!("{text}\n{text}");
@@ -1473,6 +1475,7 @@ mod matched_layer_occurrences_tests {
         let mut first = LayerFirst {
             lines: "owned target\nunrelated native".into(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: vec![row("ocr target", "owned target"), row("ocr noise", "unrelated native")],
         };
         super::trim_certified_prefix(&mut first, &mut ahash::AHashMap::from([("owned", 1)]));
@@ -1486,6 +1489,7 @@ mod matched_layer_occurrences_tests {
         let mut first = LayerFirst {
             lines: "owned row\nowned row".into(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: (0..2)
                 .map(|line| MisreadOcrRow {
                     page: Some(1),
@@ -1653,6 +1657,7 @@ mod matched_layer_occurrences_tests {
         let mut first = LayerFirst {
             lines: "PAND   native\nPAND\nchanged Unmatched pand".into(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: Vec::new(),
         };
         let flat = format!(
@@ -1666,6 +1671,7 @@ mod matched_layer_occurrences_tests {
         let mut first = LayerFirst {
             lines: "PAND PAND".into(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: Vec::new(),
         };
         proof.trim_prepend(&mut first, &flat, &doc, 1, None);
@@ -1739,6 +1745,7 @@ mod matched_layer_occurrences_tests {
             let mut first = LayerFirst {
                 lines: "769 native".into(),
                 lost_glyphs: 0,
+                source_layer: String::new(),
                 misread_ocr_rows: Vec::new(),
             };
             let mut doc = flat_ocr_page_document(structured);
@@ -1773,6 +1780,7 @@ mod matched_layer_occurrences_tests {
             let mut first = LayerFirst {
                 lines: "769 native".into(),
                 lost_glyphs: 0,
+                source_layer: String::new(),
                 misread_ocr_rows: Vec::new(),
             };
             let scale = MatchedLayerOccurrences::raster_to_page_scale(media, (10, 10));
@@ -1831,6 +1839,7 @@ mod matched_layer_occurrences_tests {
             let mut first = LayerFirst {
                 lines: prepend.into(),
                 lost_glyphs: 0,
+                source_layer: String::new(),
                 misread_ocr_rows: Vec::new(),
             };
             let mut doc = flat_ocr_page_document(structured);
