@@ -23,11 +23,11 @@ pub(crate) mod table_grid;
 mod text_repair;
 pub(crate) mod types;
 
-#[allow(unused_imports)]
-#[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) use assembly::assemble_internal_document;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use assembly::assemble_single_page_document;
+#[allow(unused_imports)]
+#[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) use assembly::{assemble_internal_document, assemble_internal_document_ref};
 pub(crate) use classify::is_math_operator;
 pub(crate) use list_marker::is_bullet_glyph;
 pub(crate) use pipeline::SegmentStructureConfig;
