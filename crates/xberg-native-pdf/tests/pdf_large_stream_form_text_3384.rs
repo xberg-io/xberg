@@ -1,12 +1,8 @@
-//! Text painted inside a Form XObject is lost when the page content stream is
-//! large enough to take the prescan path.
+//! Text painted inside a Form XObject is kept when the page content stream is
+//! larger than 256 KiB.
 //!
-//! Over 256 KiB, `parse_and_execute_text_only` locates text-bearing regions and
-//! reparses only those. A region for a `Do` starts at the operator, so its
-//! `/Name` operand — which sits before it — is outside the region; the region
-//! then parses as a bare `Do` with no name, the Form XObject is never
-//! executed, and the page extracts empty. Pages like these are vector art with
-//! an invisible OCR text layer in a form (PDF24 Tools, arXiv 2308.04470):
+//! Pages like these are vector art with an invisible OCR text layer in a form
+//! (PDF24 Tools, arXiv 2308.04470):
 //! `q q 1 0 0 1 0 0.12 cm /OL2 Do Q Q` behind megabytes of glyph outlines
 //! (xberg-io/xberg#3384).
 
@@ -89,21 +85,21 @@ fn text_of(pdf: Vec<u8>) -> String {
 }
 
 #[test]
-fn a_large_stream_prescan_keeps_text_painted_by_a_form_xobject() {
+fn a_large_stream_keeps_text_painted_by_a_form_xobject() {
     let pdf = pdf_with_padded_form(285 * 1024);
-    assert!(pdf.len() > 256 * 1024, "the fixture must exceed the prescan threshold");
+    assert!(pdf.len() > 256 * 1024, "the fixture must exceed 256 KiB");
 
     let text = text_of(pdf);
     assert!(
         text.contains(FORM_TEXT),
-        "the form's text is missing from the prescan path, got {text:?}"
+        "the form's text is missing from the large stream, got {text:?}"
     );
 }
 
 #[test]
-fn the_same_page_below_the_prescan_threshold_still_extracts_its_form_text() {
-    // Control: the sequential parser reaches the form through `/X1 Do`.
+fn the_same_page_below_256_kib_still_extracts_its_form_text() {
+    // Control: a small stream reaches the form through `/X1 Do`.
     let text = text_of(pdf_with_padded_form(1024));
 
-    assert!(text.contains(FORM_TEXT), "the sequential path regressed, got {text:?}");
+    assert!(text.contains(FORM_TEXT), "the small stream regressed, got {text:?}");
 }

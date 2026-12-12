@@ -235,8 +235,7 @@ impl<'doc> TextExtractor<'doc> {
     /// `execute_operator` handles the show-text operators, never in which
     /// operators reach it: char and span mode once used different parsers
     /// (`parse_content_stream_text_only` vs `parse_and_execute_text_only`),
-    /// which reconstruct the graphics state around a text region by different
-    /// routes, so they could agree on every text operator and still hand the
+    /// so they could agree on every text operator and still hand the
     /// extractor a different CTM. On one real-world page that cost
     /// a 90°-rotated chart axis: char mode returned 2322 glyphs, all at
     /// rotation 0, where span mode saw 2590 glyphs, 122 at 90°.
@@ -245,9 +244,8 @@ impl<'doc> TextExtractor<'doc> {
             parse_and_execute_text_only(content_stream, |op| self.execute_operator(op))
         } else {
             // Ink filtering needs the color operators (cs, rg, g, k) and layer
-            // filtering needs BDC/EMC. The text-only parser does not guarantee
-            // either — its >256KB prescan route parses only text regions — so
-            // use the full parser. ~keep
+            // filtering needs BDC/EMC. The text-only parser skips path and
+            // colour operators without building them, so use the full parser. ~keep
             let operators = parse_content_stream(content_stream)?;
             for op in operators {
                 self.execute_operator(op)?;

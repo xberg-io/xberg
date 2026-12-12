@@ -20,9 +20,7 @@ impl PdfDocument {
         // SIMD-accelerated pre-check using memchr to find candidate positions
         // for BT (Begin Text) and Do (XObject invocation) operators.
         // ~50x faster than byte-by-byte scanning for large graphics-heavy pages. ~keep
-        fn is_boundary(b: u8) -> bool {
-            b.is_ascii_whitespace() || matches!(b, b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%')
-        }
+        use crate::content::is_whitespace_or_delimiter as is_boundary;
 
         let len = data.len();
         let mut offset = 0;

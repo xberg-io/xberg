@@ -1,21 +1,16 @@
-//! End-to-end: crossing the content-stream size at which span extraction
-//! switches to pre-scanning for text regions must not change the text a page
+//! End-to-end: the size of the linework around a page's text must not change the text a page
 //! yields.
 //!
-//! Above that size the extractor locates text regions and replays each one
-//! with a reconstructed graphics state instead of parsing the stream front to
-//! back. Both fixtures here are shapes taken from real CAD/plan sheets, where
+//! Both fixtures here are shapes taken from real CAD/plan sheets, where
 //! the stream is one long line of `cm`-scaled marked-content blocks:
 //!
-//!   * a marked-content block that scales the CTM between text objects — the
-//!     region is extended back over its `BDC`, so the operators between the
-//!     `BDC` and the `BT` are replayed on top of the injected state and the
-//!     scale applies twice, putting the text far outside the MediaBox where
-//!     the off-page filter deletes it;
+//!   * a marked-content block that scales the CTM between text objects: the
+//!     scale must apply once to the text after it, not twice, or the text
+//!     lands far outside the MediaBox where the off-page filter deletes it;
 //!   * a sheet whose text lives in re-used Form XObjects, where `Do`
 //!     invocations outnumber page-level `BT` blocks.
 //!
-//! Each is asserted against the same page built under the threshold, so the
+//! Each is asserted against the same page built with less linework, so the
 //! fixtures pin "the size of the surrounding linework must not matter" rather
 //! than any particular extraction quality.
 
@@ -229,18 +224,14 @@ fn page_level_text_does_not_mask_lost_form_text() {
 
 /// A sheet that *declares* a Form XObject it never draws.
 ///
-/// CONTRIBUTING §4: this change broadens what the pre-scan retains — it
-/// samples graphics state at the region start rather than the `BT`/`Do`, and
-/// falls back to a full parse when `Do` invocations outnumber `BT` blocks.
-/// Everything wrongly retained by a broadening change shows up as *more
-/// output*, which reads as recovered content, so a fixture is needed in which
-/// the broadened path would pick up something it must not.
+/// Text that a sheet never draws shows up as *more output*, which reads as recovered content, so a fixture is
+/// needed in which the reader would pick up something it must not.
 ///
 /// The out-of-scope match here is a form present in `/XObject` resources with
 /// no `Do` that invokes it. A conformant reader paints only what the content
 /// stream draws (ISO 32000-1 §8.10.1: the form is painted *by* the `Do`
-/// operator), so its text must never appear. A fallback that enumerated
-/// resources instead of following the draw sequence would surface it — and
+/// operator), so its text must never appear. A reader that enumerated
+/// resources instead of following the draw sequence would surface it, and
 /// would look like a text-recovery improvement while doing so.
 fn sheet_with_an_undrawn_form(pad: usize, n_drawn: usize) -> Vec<u8> {
     let mut forms: Vec<(String, String)> = (0..n_drawn)
@@ -269,31 +260,28 @@ fn sheet_with_an_undrawn_form(pad: usize, n_drawn: usize) -> Vec<u8> {
 
 #[test]
 fn test_undrawn_form_is_not_collected_at_either_stream_size() {
-    // 60 drawn forms against 1 page-level BT puts the Do:BT ratio well past
-    // the 10:1 point, so this exercises the fallback this change introduces —
-    // which is the broadened path §4 is asking about.
+    // 60 drawn forms against 1 page-level BT: many forms, few text objects on the page itself.
     let small = text_of(sheet_with_an_undrawn_form(2_000, 60));
     let big = text_of(sheet_with_an_undrawn_form(300_000, 60));
 
     // Control: the drawn content must be present, or the fixture proves nothing.
     assert!(
         small.contains("SHEET TITLE") && small.contains("NOTE 059"),
-        "control fixture is wrong: drawn text missing below the threshold, got {small:?}"
+        "control fixture is wrong: drawn text missing from the small stream, got {small:?}"
     );
     assert!(
         big.contains("SHEET TITLE") && big.contains("NOTE 059"),
-        "drawn text lost above the pre-scan threshold, got {big:?}"
+        "drawn text lost from the large stream, got {big:?}"
     );
 
-    // The §4 assertion, on BOTH sides of the threshold.
+    // The undrawn form stays out of both streams.
     assert!(
         !small.contains("UNDRAWN GHOST"),
-        "text from a never-invoked form leaked below the threshold: {small:?}"
+        "text from a never-invoked form leaked into the small stream: {small:?}"
     );
     assert!(
         !big.contains("UNDRAWN GHOST"),
-        "text from a never-invoked form leaked above the threshold — the pre-scan \
-         fallback enumerated resources instead of following the draw sequence: {big:?}"
+        "text from a never-invoked form leaked into the large stream: {big:?}"
     );
 
     assert_eq!(
@@ -305,12 +293,8 @@ fn test_undrawn_form_is_not_collected_at_either_stream_size() {
 
 /// The low-`Do`:`BT` case: a sheet with a single drawn form.
 ///
-/// The 10:1 fallback only fires above 50 `Do` invocations, so a sheet with
-/// one form still goes through the pre-scan. A `Do` region ends at `tp + 2`,
-/// which covers only the operator — the `/Name` operand has to come from the
-/// region START. When no BDC/BMC precedes it the start is the `Do` itself, so
-/// the region replayed a bare `Do` against an empty operand stack, the form
-/// was never invoked, and every glyph it drew was lost.
+/// A `Do` must keep the `/Name` operand that precedes it. A `Do` read without its name invokes no form,
+/// and every glyph the form draws is lost.
 #[test]
 fn test_single_drawn_form_survives_a_large_stream() {
     let small = text_of(sheet_with_an_undrawn_form(2_000, 1));
@@ -318,12 +302,11 @@ fn test_single_drawn_form_survives_a_large_stream() {
 
     assert!(
         small.contains("SHEET TITLE") && small.contains("NOTE 000"),
-        "control fixture is wrong: text missing below the threshold, got {small:?}"
+        "control fixture is wrong: text missing from the small stream, got {small:?}"
     );
     assert!(
         big.contains("NOTE 000"),
-        "single-form text lost above the pre-scan threshold — the Do region \
-         excluded its /Name operand: {big:?}"
+        "single-form text lost from the large stream: {big:?}"
     );
     assert!(!big.contains("UNDRAWN GHOST"), "undrawn form leaked: {big:?}");
     assert_eq!(
@@ -338,14 +321,9 @@ fn test_single_drawn_form_survives_a_large_stream() {
 /// mid-block: the enclosing save was opened further up the stream, or never,
 /// and the restore lands inside the marked-content run.
 ///
-/// The scale is set at the top level and is NOT re-established after the `Q`,
-/// so the graphics state the text needs exists only in the reconstruction.
-/// Extending the region back over the `BDC` would replay that unmatched `Q`
-/// inside the SaveState/RestoreState wrapper, popping the *injected* save and
-/// discarding the CTM — the text then draws at 1:1 instead of 0.12 and lands
-/// outside the MediaBox, where the off-page filter deletes it. The region must
-/// start at the `BT` instead, giving up the marked-content context rather than
-/// the geometry.
+/// The scale is set at the top level and is NOT re-established after the `Q`.
+/// A `Q` with no save to pop leaves the scale in force, so the text still lands on the page. A reader that let the
+/// `Q` discard the scale would draw the text at 1:1, outside the MediaBox, where the off-page filter deletes it.
 fn unbalanced_restore_sheet(pad: usize) -> Vec<u8> {
     let mut c = linework(pad);
     // Sheet scale, set at the top level with no enclosing save.
@@ -354,7 +332,7 @@ fn unbalanced_restore_sheet(pad: usize) -> Vec<u8> {
     // Clip released inside the block: BDC..BT now holds an unmatched `Q`.
     c.push_str("Q ");
     // Placed so it is on-page under the 0.12 sheet scale and far off-page
-    // without it, which is what makes the two paths distinguishable at all.
+    // without it, so a lost scale loses the text.
     c.push_str(
         "BT /F1 58.66 Tf 1 0 0 1 10000 10000 Tm \
          (RELEASED CLIP NOTES) Tj ET ",
@@ -367,13 +345,12 @@ fn unbalanced_restore_sheet(pad: usize) -> Vec<u8> {
 fn text_after_an_unbalanced_restore_survives_a_large_stream() {
     let small = text_of(unbalanced_restore_sheet(1_000));
     let big = text_of(unbalanced_restore_sheet(300_000));
-    // Control: the shape must extract below the pre-scan threshold, or the
-    // comparison below would pass on two identical failures — which is how the
-    // 60-form fixtures in this file passed while bypassing the pre-scan.
+    // Control: the shape must extract from the small stream, or the
+    // comparison below would pass on two identical failures.
     assert!(
         small.contains("RELEASED CLIP NOTES"),
-        "control failed: the sub-threshold page did not yield the text at all, so \
-         this fixture cannot say anything about the pre-scan path (got {small:?})"
+        "control failed: the small page did not yield the text at all, so \
+         this fixture cannot say anything about the large stream (got {small:?})"
     );
     assert_eq!(
         words(&small),
@@ -400,17 +377,17 @@ fn assert_inherited_restore_survives(restore: &str) {
     let big = text_of(inherited_restore_sheet(300_000, restore));
     assert!(
         small.contains("FIRST") && small.contains("SECOND"),
-        "control failed: the sub-threshold page lost text (got {small:?})"
+        "control failed: the small page lost text (got {small:?})"
     );
     assert_eq!(
         words(&small),
         words(&big),
-        "a restore of an inherited save changed the text above the pre-scan threshold"
+        "a restore of an inherited save changed the text of the large stream"
     );
 }
 
 #[test]
-fn nul_after_a_restore_is_a_token_boundary_for_the_balance_guard() {
+fn nul_after_a_restore_is_a_token_boundary() {
     assert_inherited_restore_survives("Q\0 ");
 }
 
@@ -420,6 +397,6 @@ fn inline_image_payload_is_not_counted_as_a_graphics_state_save() {
 }
 
 #[test]
-fn spaced_restore_of_an_inherited_save_is_unchanged_by_the_guard() {
+fn spaced_restore_of_an_inherited_save_is_kept() {
     assert_inherited_restore_survives("Q ");
 }

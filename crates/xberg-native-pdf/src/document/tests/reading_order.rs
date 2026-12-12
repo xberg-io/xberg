@@ -788,3 +788,11 @@ fn shared_page_spans_return_the_cached_allocation_and_match_extract_spans() {
     let texts = |spans: &[crate::layout::TextSpan]| spans.iter().map(|span| span.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&doc.extract_spans(0).unwrap()), texts(&first.0));
 }
+
+#[test]
+fn test_may_contain_text_sees_a_do_next_to_a_nul() {
+    assert!(PdfDocument::may_contain_text(b"q /Fm0\0Do Q"));
+    assert!(PdfDocument::may_contain_text(b"q /Fm0 \0Do\0 Q"));
+    assert!(PdfDocument::may_contain_text(b"\0BT\0(a) Tj ET"));
+    assert!(!PdfDocument::may_contain_text(b"q 1 0 0 1 0 0 cm Q"));
+}

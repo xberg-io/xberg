@@ -1,28 +1,18 @@
-//! A region's own `q` must not swallow the save the prescan wrapped it in.
-//!
-//! Above 256 KB the text extractor stops parsing sequentially and replays only
-//! the `BT..ET` regions, injecting the graphics state each one starts with.
-//! Each region is bracketed in SaveState/RestoreState precisely so that one
-//! region's state cannot leak into the next.
+//! A `q` that stays open to the end of the page must not scale the text after it.
 //!
 //! A content stream may open a `q` that it closes only at the very end of the
 //! page — CAD exporters routinely do, wrapping the whole drawing in one scope
-//! after a global `cm`. When such a `q` falls inside a replayed region it is
-//! forwarded verbatim, so the region's own RestoreState pops *that* save
-//! rather than the injected one, and the injected CTM stays on the stack. The
-//! next region's absolute CTM then concatenates onto it, and every region
-//! after the first is scaled by the leaked matrix — here 0.12 becomes
-//! 0.12 x 0.12 = 0.0144, so 52 pt type is reported at 0.75 pt.
+//! after a global `cm`. The page here is above 256 KB. Every text run keeps
+//! the one `cm`: 0.12 stays 0.12, and 52 pt type is reported at 52 pt, not at
+//! 0.75 pt (0.12 x 0.12 = 0.0144).
 //!
 //! ISO 32000-1:2008 §8.4.2: `Q` restores the state saved by the matching `q`.
-//! A `Q` whose `q` was never replayed has no match inside the region and must
-//! not consume the caller's.
 //!
 //! Hand-built synthetic PDF; no third-party fixture.
 
 use xberg_native_pdf::document::PdfDocument;
 
-/// Comfortably over the 256 KB prescan threshold.
+/// Comfortably over 256 KB.
 const FILLER_TARGET: usize = 300 * 1024;
 
 fn build_pdf(objects: &[Vec<u8>]) -> Vec<u8> {
@@ -61,7 +51,7 @@ fn stream_obj(dict: &str, data: &[u8]) -> Vec<u8> {
 
 /// A page whose content applies a global 0.12 scale, opens one `q` that is
 /// closed only at the very end, and then draws two text runs far apart, with
-/// enough filler path data between them to force the prescan route.
+/// enough filler path data between them to make the stream large.
 fn scaled_page_with_one_outer_save() -> Vec<u8> {
     let mut c = String::new();
     c.push_str("0.12 0 0 0.12 0 0 cm\nq\n");
@@ -85,9 +75,9 @@ fn scaled_page_with_one_outer_save() -> Vec<u8> {
 /// Both runs are set at 100 pt under a single 0.12 scale, so both must report
 /// an effective size of 12. A leaked CTM makes the SECOND run 0.12x smaller.
 #[test]
-fn test_regions_own_save_does_not_swallow_the_injected_one() {
+fn test_an_open_save_does_not_scale_the_text_twice() {
     let pdf = scaled_page_with_one_outer_save();
-    assert!(pdf.len() > 256 * 1024, "fixture must exceed the prescan threshold");
+    assert!(pdf.len() > 256 * 1024, "fixture must exceed 256 KB");
     let doc = PdfDocument::from_bytes(pdf).expect("synthetic PDF parses");
     let spans = doc.extract_spans(0).expect("page extracts");
 
@@ -109,8 +99,7 @@ fn test_regions_own_save_does_not_swallow_the_injected_one() {
     );
     assert!(
         (second.font_size - 12.0).abs() < 0.5,
-        "the second run must be 12pt too. Getting ~{:.3} means the region's \
-         own `q` swallowed the injected save and the 0.12 CTM was applied \
+        "the second run must be 12pt too. Getting ~{:.3} means the 0.12 CTM was applied \
          twice (0.12 x 0.12 = 0.0144, so 100pt -> 1.44pt); got {}",
         second.font_size,
         second.font_size
