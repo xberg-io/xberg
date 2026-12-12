@@ -243,7 +243,8 @@ pub(crate) mod utf16le {
     }
 
     /// As [get_string_from_pdfium_utf16le_bytes], but decodes straight from the UTF-16 code units
-    /// Pdfium wrote, without first copying them into an owned byte buffer.
+    /// Pdfium wrote, without first copying them into an owned byte buffer. On wasm32 it still copies
+    /// them into the byte buffer the wasm decode path takes.
     #[inline]
     pub(crate) fn get_string_from_pdfium_utf16_units(units: &[u16]) -> Option<String> {
         #[cfg(target_arch = "wasm32")]
