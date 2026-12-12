@@ -59,6 +59,17 @@ mod imp {
         fn xberg_wpd_self_test_features() -> c_int;
     }
 
+    /// Owns a buffer allocated by the shim and frees it exactly once on drop.
+    struct ShimBuffer(*mut c_char);
+
+    impl Drop for ShimBuffer {
+        fn drop(&mut self) {
+            // SAFETY: the pointer is the non-null malloc'd buffer the shim handed
+            // us and this guard is its only owner. ~keep
+            unsafe { xberg_wpd_free_string(self.0) };
+        }
+    }
+
     /// Returns true if `data` looks like a WordPerfect document libwpd can parse.
     pub fn is_supported(data: &[u8]) -> bool {
         if data.is_empty() || data.len() > u32::MAX as usize {
@@ -121,17 +132,15 @@ mod imp {
         }
 
         // SAFETY: `out` is the non-null buffer the shim allocated, exactly
-        // `out_len` bytes long; we copy it out and free it through the matching
-        // deallocator before returning. Using the explicit length (rather than
-        // scanning for a NUL terminator) means the binary blob's embedded
-        // length-prefixed strings can't be silently truncated at an embedded
-        // NUL. ~keep
-        let bytes = unsafe {
-            let bytes = slice::from_raw_parts(out as *const u8, out_len as usize).to_vec();
-            xberg_wpd_free_string(out);
-            bytes
-        };
-        dto::decode(&bytes)
+        // `out_len` bytes long. We decode straight from it (the decoded
+        // document owns all its data and keeps no borrow) and the guard frees
+        // it exactly once through the matching deallocator, also on unwind.
+        // Using the explicit length (rather than scanning for a NUL
+        // terminator) means the binary blob's embedded length-prefixed strings
+        // can't be silently truncated at an embedded NUL. ~keep
+        let _blob = ShimBuffer(out);
+        let bytes = unsafe { slice::from_raw_parts(out as *const u8, out_len as usize) };
+        dto::decode(bytes)
     }
 
     #[cfg(test)]
