@@ -15785,8 +15785,8 @@ public class KeywordConfig: KeywordConfigRefMut {
     }
 }
 extension KeywordConfig {
-    public convenience init<GenericIntoRustString: IntoRustString>(_ algorithm: KeywordAlgorithm, _ max_keywords: UInt, _ min_score: Float, _ ngram_range: NgramRange, _ language: Optional<GenericIntoRustString>, _ yake_params: Optional<YakeParams>, _ rake_params: Optional<RakeParams>) {
-        self.init(ptr: __swift_bridge__$KeywordConfig$new({algorithm.isOwned = false; return algorithm.ptr;}(), max_keywords, min_score, {ngram_range.isOwned = false; return ngram_range.ptr;}(), { if let rustString = optionalStringIntoRustString(language) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = yake_params { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = rake_params { val.isOwned = false; return val.ptr } else { return nil } }()))
+    public convenience init<GenericIntoRustString: IntoRustString>(_ algorithm: KeywordAlgorithm, _ max_keywords: UInt, _ max_input_bytes: UInt, _ min_score: Float, _ ngram_range: NgramRange, _ language: Optional<GenericIntoRustString>, _ yake_params: Optional<YakeParams>, _ rake_params: Optional<RakeParams>) {
+        self.init(ptr: __swift_bridge__$KeywordConfig$new({algorithm.isOwned = false; return algorithm.ptr;}(), max_keywords, max_input_bytes, min_score, {ngram_range.isOwned = false; return ngram_range.ptr;}(), { if let rustString = optionalStringIntoRustString(language) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { if let val = yake_params { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = rake_params { val.isOwned = false; return val.ptr } else { return nil } }()))
     }
 }
 public class KeywordConfigRefMut: KeywordConfigRef {
@@ -15808,6 +15808,10 @@ extension KeywordConfigRef {
 
     public func maxKeywords() -> UInt {
         __swift_bridge__$KeywordConfig$max_keywords(ptr)
+    }
+
+    public func maxInputBytes() -> UInt {
+        __swift_bridge__$KeywordConfig$max_input_bytes(ptr)
     }
 
     public func minScore() -> Float {

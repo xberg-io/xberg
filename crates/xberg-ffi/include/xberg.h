@@ -17020,6 +17020,15 @@ uintptr_t xberg_keyword_config_max_keywords(XBERGAlefHandle handle);
 
 #if (defined(XBERG_FEATURE_KEYWORDS_YAKE) || defined(XBERG_FEATURE_KEYWORDS_RAKE))
 /**
+ * Get the `max_input_bytes` field from a `KeywordConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uintptr_t xberg_keyword_config_max_input_bytes(XBERGAlefHandle handle);
+#endif
+
+#if (defined(XBERG_FEATURE_KEYWORDS_YAKE) || defined(XBERG_FEATURE_KEYWORDS_RAKE))
+/**
  * Get the `min_score` field from a `KeywordConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
