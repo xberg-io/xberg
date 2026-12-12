@@ -4148,7 +4148,7 @@ impl PdfExtractor {
 
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
         if !layout_rasters_read_after_routing(config) {
-            markdown_layout_images = None;
+            markdown_layout_images.take();
         }
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
