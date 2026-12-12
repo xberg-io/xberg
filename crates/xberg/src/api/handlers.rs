@@ -2822,9 +2822,9 @@ mod tests {
             })
         };
 
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = web_time::Instant::now() + std::time::Duration::from_secs(5);
         while store.get(&job_id).is_none_or(|s| s.state != JobState::Failed) {
-            assert!(std::time::Instant::now() < deadline, "the job never failed on timeout");
+            assert!(web_time::Instant::now() < deadline, "the job never failed on timeout");
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
         assert!(!stopped.load(Ordering::SeqCst), "the work must still be running");
@@ -3094,7 +3094,8 @@ mod tests {
     fn test_dropped_task_cancels_token_before_job_fails() {
         use crate::api::types::JobState;
         use std::sync::atomic::{AtomicBool, Ordering};
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use web_time::Instant;
 
         for run in 0..100 {
             let job_store = std::sync::Arc::new(crate::api::jobs::JobStore::new());

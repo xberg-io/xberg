@@ -193,7 +193,8 @@ xberg cache warm --tessdata-only --tessdata-model fast --tessdata-languages deu,
 ```
 
 `--tessdata-only` skips the PaddleOCR and other model downloads that a full `cache warm` runs
-first in builds that include them, so the Tesseract packs are fetched without those models.
+first in builds that include them, so the Tesseract packs are fetched without those models. It cannot be combined with a flag that
+selects another model family, such as `--embedding-model` or `--all-grammars`.
 
 Pass `--tessdata-model best` for the `best` set, and `--cache-dir` to choose the cache. Copy
 `<cache>/tessdata/<set>/` (`fast` or `best`) to the same place on the offline host, or point

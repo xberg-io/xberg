@@ -806,6 +806,30 @@ fn finish_wordperfect_document(
     Ok(internal_doc)
 }
 
+/// Reject an oversized input and honour cancellation before the parser runs.
+fn check_wordperfect_input(len: usize, config: &ExtractionConfig) -> Result<()> {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    if len > limits.max_content_size {
+        return Err(crate::XbergError::validation(format!(
+            "WordPerfect file exceeds size limit ({} > {} bytes)",
+            len, limits.max_content_size
+        )));
+    }
+    if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
+        return Err(crate::XbergError::Cancelled);
+    }
+    Ok(())
+}
+
+/// Parse and build a document on the calling thread, for a file read off a path.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn extract_wordperfect_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) -> Result<InternalDocument> {
+    check_wordperfect_input(content.len(), config)?;
+    let doc = xberg_libwpd::extract_document(content)
+        .map_err(|e| crate::XbergError::parsing(format!("Failed to read WordPerfect document: {e}")))?;
+    finish_wordperfect_document(&doc, mime_type, config)
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl InternalDocumentExtractor for WordPerfectExtractor {
@@ -815,18 +839,7 @@ impl InternalDocumentExtractor for WordPerfectExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
-        let limits = config.security_limits.clone().unwrap_or_default();
-        if content.len() > limits.max_content_size {
-            return Err(crate::XbergError::validation(format!(
-                "WordPerfect file exceeds size limit ({} > {} bytes)",
-                content.len(),
-                limits.max_content_size
-            )));
-        }
-        if config.cancel_token.as_ref().map(|t| t.is_cancelled()).unwrap_or(false) {
-            return Err(crate::XbergError::Cancelled);
-        }
-
+        check_wordperfect_input(content.len(), config)?;
         // libwpd is a synchronous, non-yielding native C++ parser: run it on a
         // blocking thread so the async runtime's `extraction_timeout_secs`
         // timeout and worker-pool concurrency are not defeated by a slow or
@@ -851,6 +864,16 @@ impl InternalDocumentExtractor for WordPerfectExtractor {
         .map_err(|e| crate::XbergError::parsing(format!("Failed to read WordPerfect document: {e}")))?;
 
         finish_wordperfect_document(&doc, mime_type, config)
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        crate::core::io::extract_path_blocking(path, mime_type, config, extract_wordperfect_sync).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {

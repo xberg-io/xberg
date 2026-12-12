@@ -17020,6 +17020,15 @@ uintptr_t xberg_keyword_config_max_keywords(XBERGAlefHandle handle);
 
 #if (defined(XBERG_FEATURE_KEYWORDS_YAKE) || defined(XBERG_FEATURE_KEYWORDS_RAKE))
 /**
+ * Get the `max_input_bytes` field from a `KeywordConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+uintptr_t xberg_keyword_config_max_input_bytes(XBERGAlefHandle handle);
+#endif
+
+#if (defined(XBERG_FEATURE_KEYWORDS_YAKE) || defined(XBERG_FEATURE_KEYWORDS_RAKE))
+/**
  * Get the `min_score` field from a `KeywordConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
@@ -26868,13 +26877,11 @@ char *xberg_structured_data_result_format(XBERGAlefHandle handle);
 char *xberg_structured_data_result_metadata(XBERGAlefHandle handle);
 
 /**
- * Get the `text_fields` field from a `StructuredDataResult`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
+ * Get the `text_field_count` field from a `StructuredDataResult`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
-char *xberg_structured_data_result_text_fields(XBERGAlefHandle handle);
+uintptr_t xberg_structured_data_result_text_field_count(XBERGAlefHandle handle);
 
 /**
  * Get the `value` field from a `StructuredDataResult`.
@@ -26884,15 +26891,6 @@ char *xberg_structured_data_result_text_fields(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 char *xberg_structured_data_result_value(XBERGAlefHandle handle);
-
-/**
- * Get the `flattened` field from a `StructuredDataResult`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_structured_data_result_flattened(XBERGAlefHandle handle);
 
 /**
  * Create a `StructuredExtractionConfig` from a JSON string. Returns null on failure.

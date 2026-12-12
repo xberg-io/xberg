@@ -1047,7 +1047,8 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
         return None;
     }
 
-    let arc_tables: Vec<Arc<Table>> = doc.tables.iter().map(|t| Arc::new(t.clone())).collect();
+    // Cloned on first use: a table on no body page is never copied. ~keep
+    let mut arc_tables: Vec<Option<Arc<Table>>> = vec![None; doc.tables.len()];
 
     let pages: Vec<PageContent> = page_map
         .into_iter()
@@ -1068,8 +1069,9 @@ pub(super) fn build_pages(doc: &InternalDocument, content_is_plain: bool) -> Opt
                 let mut picture_ocr_text = None;
                 match elem.kind {
                     ElementKind::Table { table_index } => {
-                        if let Some(arc_table) = arc_tables.get(table_index as usize) {
-                            tables.push(Arc::clone(arc_table));
+                        let index = table_index as usize;
+                        if let (Some(table), Some(slot)) = (doc.tables.get(index), arc_tables.get_mut(index)) {
+                            tables.push(Arc::clone(slot.get_or_insert_with(|| Arc::new(table.clone()))));
                         }
                     }
                     ElementKind::Image { image_index } if (image_index as usize) < doc.images.len() => {
@@ -1866,6 +1868,38 @@ mod plain_page_rerender_tests {
     }
 
     #[test]
+    fn page_tables_share_one_copy_per_table_and_skip_an_index_past_the_end() {
+        let mut doc = InternalDocument::new("pdf");
+        let table = |cell: &str| Table {
+            cells: vec![vec![cell.to_string()]],
+            markdown: cell.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(doc.push_table(table("first")), 0);
+        assert_eq!(doc.push_table(table("second")), 1);
+        for (page, table_index) in [(1, 0), (1, 0), (1, 5), (2, 0)] {
+            doc.push_element(InternalElement::text(ElementKind::Table { table_index }, "", 0).with_page(page));
+        }
+
+        let pages = build_pages(&doc, false).expect("pages");
+        assert_eq!(pages.iter().map(|page| page.page_number).collect::<Vec<_>>(), [1, 2]);
+        let [first, second] = [&pages[0].tables, &pages[1].tables];
+        assert_eq!(first.len(), 2, "the index past the end adds no table");
+        assert_eq!(second.len(), 1);
+        assert!(
+            Arc::ptr_eq(&first[0], &first[1]),
+            "two references on a page share one copy"
+        );
+        assert!(Arc::ptr_eq(&first[0], &second[0]), "two pages share one copy");
+        assert_eq!(first[0].cells, [["first"]]);
+        assert_eq!(
+            Arc::strong_count(&first[0]),
+            3,
+            "one copy behind the three page entries"
+        );
+    }
+
+    #[test]
     fn every_page_of_a_docx_document_with_ocr_pages_gets_its_part_of_the_plain_content() {
         let mut doc = office_doc_with(
             vec![page(1, "| one |"), page(2, "native | two"), page(3, "| three |")],
@@ -2358,5 +2392,24 @@ mod plain_page_rerender_tests {
             .collect();
         assert_eq!(messages.len(), 1, "one page_boundaries warning: {messages:?}");
         assert!(messages[0].contains("Pages [2, 3] "), "pages in order: {messages:?}");
+    }
+
+    #[test]
+    fn build_pages_gives_each_page_only_the_tables_its_elements_reference() {
+        let table = |cell: &str| Table {
+            cells: vec![vec![cell.to_string()]],
+            ..Default::default()
+        };
+        let mut builder = crate::types::internal_builder::InternalDocumentBuilder::new("test");
+        builder.push_table(table("page one"), Some(1), None);
+        builder.push_table(table("no page"), None, None);
+        builder.push_table(table("page two"), Some(2), None);
+        let doc = builder.build();
+
+        let pages = build_pages(&doc, false).expect("pages");
+        let cells = |page: &PageContent| page.tables.iter().map(|t| t.cells.clone()).collect::<Vec<_>>();
+        assert_eq!(pages.len(), 2);
+        assert_eq!(cells(&pages[0]), vec![vec![vec!["page one".to_string()]]]);
+        assert_eq!(cells(&pages[1]), vec![vec![vec!["page two".to_string()]]]);
     }
 }

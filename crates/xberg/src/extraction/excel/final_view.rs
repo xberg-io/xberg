@@ -1218,7 +1218,7 @@ mod tests {
         }
         xml.push_str("</cols></worksheet>");
 
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let hints = parse_sheet_visibility(&xml).expect("the worksheet parses");
         assert_eq!(hints.hidden_cols.len(), 16_384);
         assert!(hints.hidden_cols.contains(0));
