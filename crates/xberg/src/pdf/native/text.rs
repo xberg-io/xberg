@@ -5505,7 +5505,14 @@ mod tests {
     #[test]
     fn a_short_line_under_the_left_column_reads_after_both_columns() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Published by Example Town", 60.0, 592.0 - 36.0, 120.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Published by Example Town",
+            60.0,
+            592.0 - 36.0,
+            120.0,
+            11.0,
+            11.0,
+        ));
 
         assert_eq!(
             read_in_page_order(spans),
@@ -5517,7 +5524,14 @@ mod tests {
     #[test]
     fn a_short_line_under_the_right_column_is_a_band_of_its_own() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Published by Example Town", 320.0, 592.0 - 36.0, 120.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Published by Example Town",
+            320.0,
+            592.0 - 36.0,
+            120.0,
+            11.0,
+            11.0,
+        ));
         let lines = group_into_lines(&spans, &spans_sorted_top_to_bottom(&spans));
 
         let bands = build_bands(&spans, &lines, NO_WIDTH_FURNITURE, 300.0);
@@ -5536,7 +5550,14 @@ mod tests {
     #[test]
     fn a_longer_left_column_keeps_its_last_line() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Left column runs on by one more line", 60.0, 592.0 - 14.0, 200.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Left column runs on by one more line",
+            60.0,
+            592.0 - 14.0,
+            200.0,
+            11.0,
+            11.0,
+        ));
 
         assert_eq!(
             read_in_page_order(spans),
@@ -5548,7 +5569,14 @@ mod tests {
     #[test]
     fn a_last_paragraph_at_the_columns_paragraph_gap_stays_in_its_column() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Left column ends with a short paragraph", 60.0, 592.0 - 24.0, 200.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Left column ends with a short paragraph",
+            60.0,
+            592.0 - 24.0,
+            200.0,
+            11.0,
+            11.0,
+        ));
 
         assert_eq!(
             read_in_page_order(spans),
@@ -5560,7 +5588,14 @@ mod tests {
     #[test]
     fn a_step_just_over_the_columns_largest_step_stays_in_its_column() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Left column ends with a short paragraph", 60.0, 592.0 - 26.2, 200.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Left column ends with a short paragraph",
+            60.0,
+            592.0 - 26.2,
+            200.0,
+            11.0,
+            11.0,
+        ));
 
         assert_eq!(
             read_in_page_order(spans),
@@ -5572,7 +5607,14 @@ mod tests {
     #[test]
     fn a_step_clearly_over_the_columns_largest_step_leaves_the_column() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Published by Example Town", 60.0, 592.0 - 28.4, 120.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Published by Example Town",
+            60.0,
+            592.0 - 28.4,
+            120.0,
+            11.0,
+            11.0,
+        ));
 
         assert_eq!(
             read_in_page_order(spans),
@@ -5584,8 +5626,22 @@ mod tests {
     #[test]
     fn a_line_with_text_beside_it_stays_in_its_column() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Left caption of the figure", 60.0, 592.0 - 36.0, 150.0, 11.0, 11.0));
-        spans.push(span_with_width("Right column continues beside it", 320.0, 592.0 - 36.0, 190.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Left caption of the figure",
+            60.0,
+            592.0 - 36.0,
+            150.0,
+            11.0,
+            11.0,
+        ));
+        spans.push(span_with_width(
+            "Right column continues beside it",
+            320.0,
+            592.0 - 36.0,
+            190.0,
+            11.0,
+            11.0,
+        ));
 
         let expected: Vec<String> = (0..8)
             .map(|row| column_line("Left", row))
@@ -5600,9 +5656,30 @@ mod tests {
     #[test]
     fn a_line_followed_by_column_text_stays_in_its_column() {
         let mut spans = two_prose_columns();
-        spans.push(span_with_width("Left column text set far below", 60.0, 592.0 - 36.0, 150.0, 11.0, 11.0));
-        spans.push(span_with_width("Right column resumes lower", 320.0, 592.0 - 50.0, 190.0, 11.0, 11.0));
-        spans.push(span_with_width("Right column resumes lower still", 320.0, 592.0 - 64.0, 190.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Left column text set far below",
+            60.0,
+            592.0 - 36.0,
+            150.0,
+            11.0,
+            11.0,
+        ));
+        spans.push(span_with_width(
+            "Right column resumes lower",
+            320.0,
+            592.0 - 50.0,
+            190.0,
+            11.0,
+            11.0,
+        ));
+        spans.push(span_with_width(
+            "Right column resumes lower still",
+            320.0,
+            592.0 - 64.0,
+            190.0,
+            11.0,
+            11.0,
+        ));
 
         let expected: Vec<String> = (0..8)
             .map(|row| column_line("Left", row))
@@ -5622,7 +5699,14 @@ mod tests {
     fn a_title_above_both_columns_does_not_hide_the_tail_under_them() {
         let mut spans = two_prose_columns();
         spans.push(span_with_width("Town Newsletter", 60.0, 738.0, 100.0, 11.0, 11.0));
-        spans.push(span_with_width("Published by Example Town", 60.0, 592.0 - 36.0, 120.0, 11.0, 11.0));
+        spans.push(span_with_width(
+            "Published by Example Town",
+            60.0,
+            592.0 - 36.0,
+            120.0,
+            11.0,
+            11.0,
+        ));
 
         let mut expected = with_tail(both_columns(), 16, &["Published by Example Town"]);
         expected.insert(0, "Town Newsletter".to_string());

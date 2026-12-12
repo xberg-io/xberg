@@ -1427,7 +1427,11 @@ impl XYCutStrategy {
         if let Some((above, tail)) =
             column_gutter.and_then(|gutter_x| Self::split_column_set_tail(all_spans, indices, gutter_x))
         {
-            tracing::trace!(above = above.len(), tail = tail.len(), "line below the column set read last");
+            tracing::trace!(
+                above = above.len(),
+                tail = tail.len(),
+                "line below the column set read last"
+            );
             let mut result = self.partition_indexed_in(all_spans, &above, depth + 1, in_header);
             result.push(self.sort_indices(all_spans, &tail));
             return result;
@@ -1471,7 +1475,8 @@ impl XYCutStrategy {
         // the body across the peel — both halves then lose
         // enough gutter signal that the column cut never reaches
         // them on recursion. ~keep
-        if let Some(gutter_x) = narrow_gutter.unwrap_or_else(|| self.detect_narrow_gutter_prose(all_spans, indices, region_kind))
+        if let Some(gutter_x) =
+            narrow_gutter.unwrap_or_else(|| self.detect_narrow_gutter_prose(all_spans, indices, region_kind))
         {
             let (left, right): (Vec<usize>, Vec<usize>) = indices
                 .iter()
@@ -7525,7 +7530,14 @@ mod tests {
     fn a_line_below_the_column_set_is_read_after_both_columns() {
         let mut spans = prose_block(50.0, "L", 760.0, 20.0);
         spans.extend(prose_block(320.0, "R", 760.0, 20.0));
-        spans.push(make_span_text(50.0, 540.0, 120.0, 12.0, "Published by Example Town", 12.0));
+        spans.push(make_span_text(
+            50.0,
+            540.0,
+            120.0,
+            12.0,
+            "Published by Example Town",
+            12.0,
+        ));
 
         let mut expected: Vec<String> = [block_order("L", 10), block_order("R", 10)].concat();
         expected.push("Published by Example Town".to_string());
@@ -7538,7 +7550,14 @@ mod tests {
     fn a_longer_left_column_keeps_its_last_line_before_the_right_column() {
         let mut spans = prose_block(50.0, "L", 760.0, 20.0);
         spans.extend(prose_block(320.0, "R", 760.0, 20.0));
-        spans.push(make_span_text(50.0, 560.0, 120.0, 12.0, "Left column runs on by one more line", 12.0));
+        spans.push(make_span_text(
+            50.0,
+            560.0,
+            120.0,
+            12.0,
+            "Left column runs on by one more line",
+            12.0,
+        ));
 
         let mut expected: Vec<String> = block_order("L", 10);
         expected.push("Left column runs on by one more line".to_string());
