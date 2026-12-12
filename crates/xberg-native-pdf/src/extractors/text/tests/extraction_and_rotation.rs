@@ -306,16 +306,23 @@ fn test_ctm_applied_to_text_position() {
 /// Regression test: char mode must run the same parser as
 /// span mode.
 ///
-/// The stream is larger than 256KB and the rotating `q`/`cm` sits far
-/// before `BT`, so the CTM must survive the path filler in between.
+/// The stream forces the streaming parser's >256KB prescan route: the
+/// rotating `q`/`cm` sits >4KB before `BT`, so the CTM reaches the text
+/// region only via the forward scan's injected `Cm`. The unbalanced
+/// literal-string opens are invisible to the prescan (they lie outside
+/// every text region) but feed the old char-mode parser,
+/// `parse_content_stream_text_only`, over `MAX_CONSECUTIVE_ERRORS`
+/// consecutive scan failures — it bails before `BT` and extracts nothing.
 #[test]
-fn test_char_mode_rotated_ctm_survives_large_stream() {
+fn test_char_mode_rotated_ctm_survives_large_hostile_stream() {
     let mut extractor = TextExtractor::new();
     let font = create_test_font();
     extractor.add_font("F1".to_string(), font);
 
     let mut cs = Vec::new();
     cs.extend_from_slice(b"q\n0 1 -1 0 612 0 cm\n");
+    cs.extend_from_slice(&[b'('; 1500]);
+    cs.push(b'\n');
     for i in 0..13000u32 {
         let line = format!(
             "{}.0 {}.0 m {}.0 {}.0 l S\n",
@@ -326,7 +333,7 @@ fn test_char_mode_rotated_ctm_survives_large_stream() {
         );
         cs.extend_from_slice(line.as_bytes());
     }
-    assert!(cs.len() > 256 * 1024, "stream must exceed 256KB");
+    assert!(cs.len() > 256 * 1024, "stream must exceed the 256KB prescan threshold");
     cs.extend_from_slice(b"BT /F1 12 Tf 100 200 Td (Hello) Tj ET\nQ\n");
 
     let chars = extractor.extract(&cs).unwrap();

@@ -780,7 +780,12 @@ fn replay_deferred_operators(deferred_start: &[u8], trigger_start: &[u8], operat
 /// A stream of up to 256 KiB counts every operator against the operator cap. In a longer stream the cap applies to
 /// each text object alone: the count restarts at each `BT` and the operators outside text objects do not count. A
 /// stream with more than the cap of `q`, `Q` and `cm` operators before its text keeps that text, and so does a
-/// stream whose text objects are each under the cap and together over it.
+/// stream whose text objects are each under the cap and together over it. A stream with more than 50 `Do` operators
+/// and more than ten times as many `Do` as `BT` operators counts every operator, at any size.
+///
+/// Junk does not end a stream above 256 KiB. After 1024 errors in a row outside a text object the scan restarts at
+/// the next `BT` or `Do`, and after 1024 in a row inside one the text object ends. The text objects after the junk
+/// are read, with the graphics state that came before it.
 ///
 /// Extraction must route every mode through this parser (see
 /// `TextExtractor::run_content_stream`).
@@ -792,7 +797,7 @@ where
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
     let mut op_count: usize = 0;
-    let count_graphics = data.len() <= CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES;
+    let count_graphics = data.len() <= CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES || forms_outnumber_text_objects(data);
 
     while !input.is_empty() {
         // Skip leading whitespace (inline — both fast parser and scan_graphics
@@ -825,12 +830,17 @@ where
                 Err(()) => {
                     consecutive_errors += 1;
                     if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
-                        tracing::warn!(
-                            count = MAX_CONSECUTIVE_ERRORS,
-                            bytes = input.len(),
-                            "content stream had too many consecutive parse errors; bailing out"
-                        );
-                        break;
+                        if count_graphics {
+                            tracing::warn!(
+                                count = MAX_CONSECUTIVE_ERRORS,
+                                bytes = input.len(),
+                                "content stream had too many consecutive parse errors; bailing out"
+                            );
+                            break;
+                        }
+                        // Junk ends the text object it lies in; the later text objects are still read. ~keep
+                        inside_text = false;
+                        consecutive_errors = 0;
                     }
                     if input.len() > 1 {
                         input = &input[1..];
@@ -879,23 +889,96 @@ fn replay_deferred_operators_with(
     trigger_start: &[u8],
     mut emit: impl FnMut(Operator) -> Result<()>,
 ) -> Result<()> {
-    let mut remaining = deferred_start;
-    while remaining.len() > trigger_start.len() {
+    // The operators end where the trigger begins, so no parse reads past it. ~keep
+    let window = &deferred_start[..deferred_start.len() - trigger_start.len()];
+    let mut remaining = window;
+    let mut consecutive_errors: usize = 0;
+    while !remaining.is_empty() {
         match parse_operator_with_operands(remaining) {
             Ok((rest2, op)) => {
                 emit(op)?;
                 remaining = rest2;
+                consecutive_errors = 0;
             }
             Err(_) => {
-                if remaining.len() > 1 {
-                    remaining = &remaining[1..];
-                } else {
+                consecutive_errors += 1;
+                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS || remaining.len() <= 1 {
                     break;
                 }
+                remaining = &remaining[1..];
             }
         }
     }
     Ok(())
+}
+
+/// Whether the `Do` operators of a stream outnumber its `BT` operators by more than ten to one, with more than 50
+/// of them: the pages of drawings that keep their text in forms. Such a stream counts every operator against the
+/// operator cap, at any size, as the sequential parser did before the two routes became one. ~keep
+fn forms_outnumber_text_objects(data: &[u8]) -> bool {
+    let (mut text_objects, mut forms) = (0usize, 0usize);
+    for (_, is_form) in text_triggers(data, 0) {
+        if is_form {
+            forms += 1;
+        } else {
+            text_objects += 1;
+        }
+    }
+    forms > 50 && forms > text_objects * 10
+}
+
+/// The `BT` and `Do` operators of `data` at or after `from`, as `(position, is_form)`. An operator counts when
+/// white space or a delimiter lies on both sides of it. ~keep
+fn text_triggers(data: &[u8], from: usize) -> impl Iterator<Item = (usize, bool)> + '_ {
+    let mut at = from;
+    std::iter::from_fn(move || {
+        while let Some(offset) = memchr::memchr2(b'B', b'D', &data[at..]) {
+            let pos = at + offset;
+            at = pos + 1;
+            let bounded = (pos == 0 || is_token_boundary(data[pos - 1]))
+                && data.get(pos + 2).is_none_or(|&b| is_token_boundary(b));
+            match (data[pos], data.get(pos + 1)) {
+                (b'B', Some(b'T')) if bounded => return Some((pos, false)),
+                (b'D', Some(b'o')) if bounded => return Some((pos, true)),
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
+/// Whether `byte` ends a token: white space or a delimiter of the content stream syntax.
+fn is_token_boundary(byte: u8) -> bool {
+    byte.is_ascii_whitespace()
+        || matches!(
+            byte,
+            b'/' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'%' | 0
+        )
+}
+
+/// The start of the next `BT` or `Do` in `data` at or after `from`, with the name before a `Do`; the end of `data`
+/// when there is none. The scan restarts there after too many errors in a row. ~keep
+fn next_text_trigger(data: &[u8], from: usize) -> usize {
+    let Some((pos, is_form)) = text_triggers(data, from).next() else {
+        return data.len();
+    };
+    if !is_form {
+        return pos;
+    }
+    // The name that `Do` takes lies right before it, after at most one run of white space.
+    let mut start = pos;
+    while start > from && data[start - 1].is_ascii_whitespace() {
+        start -= 1;
+    }
+    let name_end = start;
+    while start > from && !is_token_boundary(data[start - 1]) {
+        start -= 1;
+    }
+    if start > from && data[start - 1] == b'/' && start < name_end {
+        start - 1
+    } else {
+        pos
+    }
 }
 
 /// Handles one iteration of `parse_and_execute_text_only`'s outer loop while
@@ -917,7 +1000,8 @@ fn handle_graphics_region_step<F>(
 where
     F: FnMut(Operator) -> Result<()>,
 {
-    match scan_graphics_region(input, consecutive_errors) {
+    // Above the size limit junk does not end the stream: the scan skips it to the next text object. ~keep
+    match scan_graphics_region_resyncing(input, consecutive_errors, !count_graphics) {
         ScanResult::EndOfData => Ok(false),
         ScanResult::FoundBT { rest } => {
             handler(Operator::BeginText)?;
@@ -3314,6 +3398,12 @@ static BYTE_CLASS: [u8; 256] = {
 };
 
 fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> ScanResult<'a> {
+    scan_graphics_region_resyncing(data, consecutive_errors, false)
+}
+
+/// Scans a graphics region. After `MAX_CONSECUTIVE_ERRORS` errors in a row, a scan with `resync` restarts at the
+/// next `BT` or `Do`, and one without it stops with `TooManyErrors`.
+fn scan_graphics_region_resyncing<'a>(data: &'a [u8], consecutive_errors: &mut usize, resync: bool) -> ScanResult<'a> {
     let mut i: usize = 0;
     let mut operand_start: usize = 0;
     let mut deferred_depth: u32 = 0;
@@ -3524,7 +3614,14 @@ fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> S
         }
 
         if *consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
-            return ScanResult::TooManyErrors { remaining: &data[i..] };
+            if !resync {
+                return ScanResult::TooManyErrors { remaining: &data[i..] };
+            }
+            // Skip the junk to the next `BT` or `Do`. The `q` and `cm` before the junk stay deferred, so the
+            // text after it keeps its graphics state. ~keep
+            i = next_text_trigger(data, i);
+            operand_start = i;
+            *consecutive_errors = 0;
         }
     }
 }
