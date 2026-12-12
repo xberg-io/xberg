@@ -1851,6 +1851,14 @@ required-features = ["structured"]
 name = "sqlite_geopackage_extraction"
 required-features = ["sqlite"]
 
+[[test]]
+name = "spreadsheet_page_output_pins"
+required-features = ["office", "excel", "tokio-runtime"]
+
+[[test]]
+name = "pdf_inline_math_volume_limit_pins"
+required-features = ["pdf", "formula-recognition", "tokio-runtime"]
+
 [[bench]]
 name = "text_quality"
 harness = false
