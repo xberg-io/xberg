@@ -45,6 +45,78 @@ pub(crate) fn joins_without_space(previous: &str, next: &str, gap: Option<(f64, 
         && gap.is_none_or(|(gap, height)| height <= 0.0 || gap < height * CJK_GAP_SPACE_RATIO)
 }
 
+/// Words a read needs, of [`MIN_PITCH_GLYPHS`] glyphs or more, before its glyph pitch is measured.
+const MIN_PITCH_WORDS: usize = 8;
+/// Glyphs a word needs before its width per glyph counts towards the pitch.
+const MIN_PITCH_GLYPHS: usize = 3;
+/// Share of measured words whose width per glyph lies within [`PITCH_TOLERANCE`] of the median.
+const MIN_UNIFORM_PITCH_SHARE: f64 = 0.8;
+const PITCH_TOLERANCE: f64 = 0.2;
+/// Word gaps wider than this many glyphs separate columns or fields, not words.
+const MAX_WORD_GAP_GLYPHS: f64 = 3.0;
+/// Lower quartile of the word gaps, in glyphs, from which a fixed-pitch read is letter-spaced.
+///
+/// The quartile leaves room for the few gaps a split inside a word adds. Tesseract reads of the
+/// letter-spaced EvalMatch memo, receipt and lease at 300 dpi measure 1.48 to 1.57 glyphs. Reads
+/// whose words merely have uniform widths measure less: a justified two-column page 1.1 to 1.2, a
+/// faxed lab report 1.07, a freight bill 1.2. ~keep
+const MIN_LETTER_SPACED_WORD_GAP_GLYPHS: f64 = 1.35;
+
+/// Glyph pitch of a letter-spaced, fixed-pitch read, or `None` for any other read.
+///
+/// `lines` yields each text line's words in reading order as `(left, right, glyphs)`, in pixels.
+/// The read qualifies when the widths per glyph of its words agree and the gaps between its words
+/// are, all but a few, well over one glyph wide. Tesseract splits words of such text inside a word too, where the
+/// letter spacing reads as a word gap; see [`joins_letter_spaced`].
+pub(crate) fn letter_spaced_pitch<L>(lines: impl IntoIterator<Item = L>) -> Option<f64>
+where
+    L: IntoIterator<Item = (f64, f64, usize)>,
+{
+    let mut pitches = Vec::new();
+    let mut gaps = Vec::new();
+    for line in lines {
+        let mut previous_right = None;
+        for (left, right, glyphs) in line {
+            if glyphs >= MIN_PITCH_GLYPHS && right > left {
+                pitches.push((right - left) / glyphs as f64);
+            }
+            if let Some(previous_right) = previous_right {
+                gaps.push(left - previous_right);
+            }
+            previous_right = Some(right);
+        }
+    }
+    if pitches.len() < MIN_PITCH_WORDS {
+        return None;
+    }
+    let pitch = quantile(&mut pitches, 2)?;
+    let uniform = pitches
+        .iter()
+        .filter(|width| (*width - pitch).abs() <= pitch * PITCH_TOLERANCE)
+        .count();
+    if (uniform as f64) < pitches.len() as f64 * MIN_UNIFORM_PITCH_SHARE {
+        return None;
+    }
+    gaps.retain(|gap| *gap <= pitch * MAX_WORD_GAP_GLYPHS);
+    if gaps.len() < MIN_PITCH_WORDS {
+        return None;
+    }
+    (quantile(&mut gaps, 4)? >= pitch * MIN_LETTER_SPACED_WORD_GAP_GLYPHS).then_some(pitch)
+}
+
+/// Whether two words of a letter-spaced, fixed-pitch read sit closer than a whole glyph apart, which
+/// on such a read is the letter spacing inside one word: a space spans at least one glyph cell.
+/// `pitch` is the read's [`letter_spaced_pitch`].
+pub(crate) fn joins_letter_spaced(gap: Option<(f64, f64)>, pitch: Option<f64>) -> bool {
+    matches!((gap, pitch), (Some((gap, _)), Some(pitch)) if (0.0..pitch).contains(&gap))
+}
+
+/// The value a `1 / parts` share of `values` lies below: the median for 2, the lower quartile for 4.
+fn quantile(values: &mut [f64], parts: usize) -> Option<f64> {
+    values.sort_unstable_by(f64::total_cmp);
+    values.get(values.len() / parts).copied()
+}
+
 /// Gap and taller height of two axis-aligned word boxes given as `(left, top, width, height)`.
 pub(crate) fn box_gap(previous: (u32, u32, u32, u32), next: (u32, u32, u32, u32)) -> (f64, f64) {
     let previous_right = f64::from(previous.0) + f64::from(previous.2);
@@ -97,6 +169,79 @@ mod tests {
         assert!(!joins_without_space("基准值", "编制", Some((447.0, 41.0))));
         assert!(joins_without_space("车", "比例", Some((-17.0, 57.0))));
         assert!(joins_without_space("车", "道", Some((5.0, 0.0))));
+    }
+
+    /// Words of `glyphs` glyphs, `pitch` pixels per glyph, laid out with the given gaps after each.
+    fn line(pitch: f64, words: &[(usize, f64)]) -> Vec<(f64, f64, usize)> {
+        let mut left = 100.0;
+        words
+            .iter()
+            .map(|&(glyphs, gap)| {
+                let right = left + pitch * glyphs as f64;
+                let word = (left, right, glyphs);
+                left = right + gap;
+                word
+            })
+            .collect()
+    }
+
+    #[test]
+    fn letter_spaced_fixed_pitch_read_has_a_pitch() {
+        let lines = [
+            line(24.0, &[(7, 38.0), (2, 40.0), (5, 34.0), (9, 22.0), (4, 37.0), (3, 0.0)]),
+            line(24.0, &[(8, 40.0), (5, 39.0), (6, 41.0), (3, 0.0)]),
+        ];
+        assert_eq!(letter_spaced_pitch(lines), Some(24.0));
+    }
+
+    #[test]
+    fn proportional_read_has_no_pitch() {
+        let lines = [
+            line(12.0, &[(7, 6.0), (4, 5.0), (5, 7.0), (9, 6.0), (4, 6.0), (3, 0.0)]),
+            line(12.0, &[(8, 6.0), (5, 5.0), (6, 8.0), (3, 0.0)]),
+        ];
+        assert_eq!(letter_spaced_pitch(lines), None);
+    }
+
+    #[test]
+    fn justified_read_with_many_narrow_spaces_has_no_pitch() {
+        let lines = [
+            line(24.0, &[(7, 22.0), (4, 23.0), (5, 27.0), (9, 29.0), (4, 0.0)]),
+            line(24.0, &[(8, 34.0), (5, 38.0), (6, 40.0), (3, 42.0), (5, 45.0), (4, 0.0)]),
+        ];
+        assert_eq!(letter_spaced_pitch(lines), None);
+    }
+
+    #[test]
+    fn uneven_glyph_widths_have_no_pitch() {
+        let mut lines = vec![
+            line(24.0, &[(7, 38.0), (4, 40.0), (5, 34.0), (9, 40.0), (4, 37.0), (3, 0.0)]),
+            line(10.0, &[(8, 40.0), (5, 39.0), (6, 41.0), (3, 0.0)]),
+        ];
+        assert_eq!(letter_spaced_pitch(lines.clone()), None);
+        lines[1] = line(24.0, &[(8, 40.0), (5, 39.0), (6, 41.0), (3, 0.0)]);
+        assert_eq!(letter_spaced_pitch(lines), Some(24.0));
+    }
+
+    #[test]
+    fn few_words_have_no_pitch() {
+        let lines = [line(24.0, &[(7, 38.0), (4, 40.0), (5, 34.0), (9, 0.0)])];
+        assert_eq!(letter_spaced_pitch(lines), None);
+    }
+
+    #[test]
+    fn column_gaps_do_not_make_a_read_letter_spaced() {
+        let columns = line(12.0, &[(5, 6.0), (5, 300.0), (5, 6.0), (5, 300.0), (5, 0.0)]);
+        assert_eq!(letter_spaced_pitch(vec![columns; 4]), None);
+    }
+
+    #[test]
+    fn letter_spaced_words_closer_than_a_glyph_join() {
+        assert!(joins_letter_spaced(Some((22.0, 30.0)), Some(24.0)));
+        assert!(!joins_letter_spaced(Some((28.0, 30.0)), Some(24.0)));
+        assert!(!joins_letter_spaced(Some((-40.0, 30.0)), Some(24.0)));
+        assert!(!joins_letter_spaced(Some((22.0, 30.0)), None));
+        assert!(!joins_letter_spaced(None, Some(24.0)));
     }
 
     #[test]

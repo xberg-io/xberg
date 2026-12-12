@@ -361,6 +361,58 @@ fn tesseract_line_joins_adjacent_cjk_words_without_spaces() {
 }
 
 #[test]
+fn tesseract_line_joins_letter_spaced_words_split_inside_a_word() {
+    let lines: [&[(&str, u32)]; 3] = [
+        &[("NORTHSTAR", 39), ("INDUSTRIAL", 41), ("SUPPLY", 40), ("LLC", 0)],
+        &[
+            ("TEXAS", 40),
+            ("SALES", 38),
+            ("TAX", 39),
+            ("(8.25%):", 986),
+            ("16.", 22),
+            ("42", 0),
+        ],
+        &[
+            ("Laser", 44),
+            ("Grade", 41),
+            ("Rod", 40),
+            ("Calibration", 41),
+            ("Fee", 0),
+        ],
+    ];
+    let mut words = Vec::new();
+    for (line, line_words) in lines.iter().enumerate() {
+        let mut left = 100;
+        for (text, gap) in *line_words {
+            let width = 24 * text.chars().count() as u32;
+            let geometry = OcrBoundingGeometry::Rectangle {
+                left,
+                top: 100 + 60 * line as u32,
+                width,
+                height: 40,
+            };
+            let confidence = OcrConfidence {
+                detection: None,
+                recognition: 0.9,
+            };
+            words.push((line, OcrElement::new(text.to_string(), geometry, confidence)));
+            left += width + gap;
+        }
+    }
+
+    let elements = tesseract_elements_with_lines(words);
+
+    assert_eq!(
+        elements[..3].iter().map(|line| line.text.as_str()).collect::<Vec<_>>(),
+        [
+            "NORTHSTAR INDUSTRIAL SUPPLY LLC",
+            "TEXAS SALES TAX (8.25%): 16.42",
+            "Laser Grade Rod Calibration Fee"
+        ]
+    );
+}
+
+#[test]
 fn iterator_word_to_element_forwards_underline_font_id_crown_indent_and_language() {
     let word = xberg_tesseract::WordData {
         text: "Word".to_string(),
