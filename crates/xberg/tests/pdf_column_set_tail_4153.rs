@@ -201,7 +201,13 @@ fn blocks_of(page: &Page) -> Vec<String> {
         .content;
     content
         .split("\n\n")
-        .map(|block| block.trim_start_matches('#').split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|block| {
+            block
+                .trim_start_matches('#')
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|block| !block.is_empty())
         .collect()
 }
@@ -312,11 +318,7 @@ fn three_column_page(below: Option<Below>) -> Page {
 }
 
 fn three_column_blocks(below: Option<&str>) -> Vec<String> {
-    let mut blocks = vec![
-        TITLE.to_string(),
-        MUSEUM.to_string(),
-        joined(&ORCHARD),
-    ];
+    let mut blocks = vec![TITLE.to_string(), MUSEUM.to_string(), joined(&ORCHARD)];
     blocks.extend(below.map(str::to_string));
     blocks
 }
@@ -458,7 +460,10 @@ fn a_caption_with_text_beside_it_stays_in_its_column() {
 
     let text = blocks_of(&page).join(" ");
 
-    let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle:?} missing from {text:?}"));
+    let position = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} missing from {text:?}"))
+    };
     assert!(position("Boat guides") < position(CAPTION));
     assert!(position(CAPTION) < position(VOLUNTEERS));
 }
