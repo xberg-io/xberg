@@ -41,7 +41,7 @@
 #![cfg(feature = "office")]
 
 use std::io::Write;
-use xberg::{ExtractionConfig, Result as XbergResult, SecurityLimits};
+use xberg::{ExtractionConfig, ImageExtractionConfig, Result as XbergResult, SecurityLimits};
 use zip::write::{FileOptions, ZipWriter};
 
 mod helpers;
@@ -157,6 +157,10 @@ fn odt_with_picture_size(real_uncompressed_len: usize, lie: bool) -> Vec<u8> {
 fn extract_big_picture_bytes(bytes: &[u8]) -> XbergResult<Option<Vec<u8>>> {
     let config = ExtractionConfig {
         use_cache: false,
+        images: Some(ImageExtractionConfig {
+            extract_images: true,
+            ..Default::default()
+        }),
         security_limits: Some(SecurityLimits {
             max_compression_ratio: 100_000,
             max_archive_size: 1024 * 1024 * 1024,
