@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import shutil
 import subprocess
@@ -246,56 +247,80 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         assert run_ldd("\tlibc.so.6 => /lib/libc.so.6") == 0
         assert run_ldd("\tlibonnxruntime.so => not found") == 1
 
-    def test_corpus_baseline_check_treats_a_missing_or_expired_reference_as_no_reference(self) -> None:
+    def test_corpus_baseline_check_takes_the_newest_live_artifact_of_main_as_the_reference(self) -> None:
         text = self.check_step("Download the reference lists")["run"]
+        # The fake `gh` answers the artifact list from payload.json and applies the step's own `--jq` text with the real
+        # jq, so the expression that picks the reference is on the tested path.
         gh = (
             "#!/bin/sh\n"
-            'echo "$@" >> calls\n'
+            'echo "$1 $2 $3" >> calls\n'
             'case "$1" in\n'
-            '  run) case "$2" in\n'
-            '    list) echo "$FAKE_RUN_ID" ;;\n'
-            '    download) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
-            '      mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo abc > "$7/commit.txt" ;;\n'
-            "  esac ;;\n"
-            '  api) test -z "$FAKE_API_FAILS" || exit 1; echo "$FAKE_LIVE" ;;\n'
+            '  run) test -z "$FAKE_DOWNLOAD_FAILS" || exit 1\n'
+            '    mkdir -p "$7"; echo "d.txt" > "$7/manifest.tsv"; echo "run-$3" > "$7/commit.txt" ;;\n'
+            '  api) test -z "$FAKE_API_FAILS" || exit 1\n'
+            '    while [ $# -gt 0 ]; do test "$1" = --jq && expr="$2"; shift; done\n'
+            '    jq -r "$expr" payload.json ;;\n'
             "esac\n"
         )
 
-        def run_download(**env: str) -> tuple[int, str, bool]:
-            done, root = self.run_script(text, {"bin/gh": gh}, env)
+        def artifact(run: int, created: str, expired: bool = False, branch: str = "main") -> dict:
+            return {
+                "name": "corpus-words",
+                "expired": expired,
+                "created_at": created,
+                "workflow_run": {"id": run, "head_branch": branch},
+            }
+
+        def run_download(artifacts: list[dict], **env: str) -> tuple[int, str, str | None]:
+            files = {"bin/gh": gh, "payload.json": json.dumps({"artifacts": artifacts})}
+            done, root = self.run_script(text, files, env)
             self.addCleanup(shutil.rmtree, root)
             calls = (root / "calls").read_text() if (root / "calls").exists() else ""
-            return done.returncode, calls, (root / "reference" / "manifest.tsv").exists()
+            reference = root / "reference" / "commit.txt"
+            return done.returncode, calls, reference.read_text().strip() if reference.exists() else None
 
-        live = {"FAKE_RUN_ID": "7", "FAKE_LIVE": "1"}
-        code, calls, has_reference = run_download(**live)
-        assert (code, has_reference) == (0, True)
-        steps = [c.split(" ")[:2] for c in calls.splitlines()]
-        lookup = ["api", "repos/o/r/actions/runs/7/artifacts?name=corpus-words"]
-        assert steps == [["run", "list"], lookup, ["run", "download"]]
-        # the last good run names an artifact that expired: no reference, and no download that would fail
-        code, calls, has_reference = run_download(FAKE_RUN_ID="7", FAKE_LIVE="0")
-        assert (code, "run download" in calls, has_reference) == (0, False, False)
-        # no successful run at all
-        code, calls, has_reference = run_download(FAKE_RUN_ID="", FAKE_LIVE="0")
-        assert (code, "api " in calls, has_reference) == (0, False, False)
-        # a rebaseline run asks nothing of GitHub
-        assert run_download(REBASELINE="true", **live) == (0, "", False)
-        assert run_download(REBASELINE="false", **live)[2] is True
+        scheduled = artifact(7, "2026-12-09T03:20:00Z")
+        # a rebaseline run (9) published after the nightly run (7): its artifact is the reference, in either order
+        rebaseline = artifact(9, "2026-12-10T10:00:00Z")
+        for listing in ([rebaseline, scheduled], [scheduled, rebaseline]):
+            assert run_download(listing)[::2] == (0, "run-9")
+        # a manual check run (10) published nothing, so it holds no artifact and the nightly run stays the reference
+        code, calls, reference = run_download([scheduled])
+        assert (code, reference) == (0, "run-7")
+        listing = "repos/o/r/actions/artifacts?name=corpus-words&per_page=100"
+        assert calls.splitlines() == [f"api {listing} --jq", "run download 7"]
+
+        def no_reference(artifacts: list[dict]) -> bool:
+            code, calls, reference = run_download(artifacts)
+            return (code, "run download" in calls, reference) == (0, False, None)
+
+        # the newest artifact expired: the live one is the reference, and an expired one is never downloaded
+        expired = artifact(9, "2026-12-10T10:00:00Z", expired=True)
+        assert run_download([expired, scheduled])[::2] == (0, "run-7")
+        assert no_reference([expired])
+        # only artifacts from main count
+        other = artifact(11, "2026-12-11T10:00:00Z", branch="feature")
+        assert run_download([other, scheduled])[::2] == (0, "run-7")
+        assert no_reference([other])
+        assert no_reference([])
+        # a rebaseline run asks nothing of GitHub, and the input reaches the step
+        assert self.check_step("Download the reference lists")["env"]["REBASELINE"] == "${{ inputs.rebaseline }}"
+        assert run_download([scheduled], REBASELINE="true") == (0, "", None)
+        assert run_download([scheduled], REBASELINE="false")[::2] == (0, "run-7")
         # a failed download of a live artifact, or a failed lookup, is no silent pass
-        assert run_download(FAKE_DOWNLOAD_FAILS="1", **live)[0] != 0
-        assert run_download(FAKE_API_FAILS="1", **live)[0] != 0
+        assert run_download([scheduled], FAKE_DOWNLOAD_FAILS="1")[0] != 0
+        assert run_download([scheduled], FAKE_API_FAILS="1")[0] != 0
 
-    def test_corpus_baseline_nightly_run_reads_once_and_a_manual_run_twice(self) -> None:
+    def test_corpus_baseline_every_run_reads_each_document_twice_by_the_script_default(self) -> None:
         step = self.check_step("Read the documents")
-        assert step["env"]["NOISE_PASSES"] == "${{ github.event_name == 'schedule' && '1' || '2' }}"
+        assert "env" not in step
         text = step["run"].replace("${{ matrix.shard }}", "0/2")
         fake = '#!/bin/sh\necho "$@" > calls\n'
         files = {"bin/python3": fake, "test_documents/d.txt": "x\n"}
-        done, root = self.run_script(text, files, {"NOISE_PASSES": "1"})
+        done, root = self.run_script(text, files, {})
         self.addCleanup(shutil.rmtree, root)
         assert done.returncode == 0, done.stderr
-        assert " --noise-passes 1" in (root / "calls").read_text()
+        assert "--noise-passes" not in (root / "calls").read_text()
 
     def test_corpus_baseline_check_forbids_the_flag_and_every_prefix_in_every_run_text(self) -> None:
         command = "python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root td"
