@@ -231,3 +231,58 @@ async fn batch_mixing_bytes_and_urls_keeps_input_slots() {
     assert!(result_for_index(&output, 1).content.contains("MIXED"));
     assert!(result_for_index(&output, 2).content.contains("plain text third"));
 }
+
+/// A streamed batch hands a window of shared-URL results to the sink before a slower later
+/// window finishes, instead of holding every URL output until the whole group joins.
+#[tokio::test]
+async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes() {
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+    use xberg::ExtractInputWithOptions;
+
+    const FAST: usize = 16;
+    const SLOW_DELAY: Duration = Duration::from_secs(3);
+
+    let server = MockServer::start().await;
+    let mut inputs = Vec::new();
+    for n in 0..FAST {
+        mount_html(&server, &format!("/fast{n}.html"), &format!("FAST{n}")).await;
+        inputs.push(ExtractInputWithOptions::new(ExtractInput::from_uri(format!(
+            "{}/fast{n}.html",
+            server.uri()
+        ))));
+    }
+    Mock::given(method("GET"))
+        .and(path("/slow.html"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<html><body><h1>SLOW</h1></body></html>")
+                .set_delay(SLOW_DELAY)
+                .append_header("content-type", "text/html"),
+        )
+        .mount(&server)
+        .await;
+    inputs.push(ExtractInputWithOptions::new(ExtractInput::from_uri(format!(
+        "{}/slow.html",
+        server.uri()
+    ))));
+
+    let started = Instant::now();
+    let arrivals: Arc<Mutex<Vec<Duration>>> = Arc::default();
+    let sink_arrivals = Arc::clone(&arrivals);
+    Engine::new_default()
+        .extract_batch_streaming(inputs, &url_config(UrlExtractionMode::Document), move |_| {
+            sink_arrivals.lock().unwrap().push(started.elapsed());
+        })
+        .await
+        .expect("streamed shared-URL batch must succeed");
+
+    let arrivals = arrivals.lock().unwrap();
+    assert_eq!(arrivals.len(), FAST + 1);
+    let fast_done = arrivals[FAST - 1];
+    assert!(
+        fast_done + SLOW_DELAY / 2 < arrivals[FAST],
+        "the {FAST} fast URLs arrived at {fast_done:?}, the slow one at {:?}: fast results waited for it",
+        arrivals[FAST]
+    );
+}

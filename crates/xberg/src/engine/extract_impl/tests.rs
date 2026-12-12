@@ -598,6 +598,8 @@ async fn streamed_batch_hands_over_an_item_before_the_slowest_one_finishes() {
         }
     };
 
+    let sink_ref: &mut BatchItemSink = &mut sink;
+    let sink = std::sync::Mutex::new(sink_ref);
     let retained = tokio::time::timeout(
         Duration::from_secs(10),
         run_bounded_batch_tasks_with(
@@ -619,7 +621,7 @@ async fn streamed_batch_hands_over_an_item_before_the_slowest_one_finishes() {
                     }
                 }
             },
-            Some(&mut sink),
+            Some(&sink),
         ),
     )
     .await

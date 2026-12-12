@@ -331,7 +331,7 @@ xberg batch documents/*.pdf --format text
 
 ### Streaming Batch Output
 
-By default `batch` holds every result until the whole batch finishes, then writes one JSON envelope. `--stream` writes each input's result as soon as it finishes, so memory stays bounded by the inputs in flight. The default output is unchanged.
+By default `batch` holds every result until the whole batch finishes, then writes one JSON envelope. `--stream` writes each input's result as soon as it finishes, so memory stays bounded by the inputs in flight. HTTP(S) URL inputs are fetched in windows of 16, and with recursive document-URL following each window of 16 inputs is extracted together, so those deliver per window. The default output is unchanged.
 
 ```bash title="Terminal"
 xberg batch documents/*.pdf --stream --format json

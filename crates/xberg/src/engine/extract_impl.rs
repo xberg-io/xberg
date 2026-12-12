@@ -450,14 +450,59 @@ pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
             .and_then(|()| validate_input_options(inputs.iter()))
             .and_then(|()| check_cancelled(config.cancel_token.as_ref()))?;
         if follow_document_urls(config) && document_url_depth(config) > 0 {
-            on_item(extract_batch_uncached(inner, inputs, config).await?);
-            return Ok(());
+            return extract_batch_streaming_in_windows(inner, inputs, config, on_item).await;
         }
         let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
             Box::pin(extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item)));
         batch.await.map(drop)
     })
     .await
+}
+
+/// Inputs extracted per buffered pass when document URLs are followed recursively, which needs
+/// every result of a pass in hand to find the next URLs. Bounds the results held at once.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+const RECURSIVE_STREAM_WINDOW: usize = 16;
+
+/// Run the buffered path over windows of [`RECURSIVE_STREAM_WINDOW`] inputs and deliver each
+/// window's combined output, with indices rewritten to positions in the whole input list.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
+    inner: &super::EngineInner,
+    inputs: Vec<I>,
+    config: &ExtractionConfig,
+    mut on_item: Box<BatchItemSink>,
+) -> Result<()> {
+    let mut remaining = inputs.into_iter();
+    let mut offset = 0;
+    loop {
+        let window: Vec<I> = remaining.by_ref().take(RECURSIVE_STREAM_WINDOW).collect();
+        if window.is_empty() {
+            return Ok(());
+        }
+        let count = window.len();
+        check_cancelled(config.cancel_token.as_ref())?;
+        let mut output = extract_batch_uncached(inner, window, config).await?;
+        for result in &mut output.results {
+            let shifted = result
+                .metadata
+                .additional
+                .get("source_index")
+                .and_then(serde_json::Value::as_u64)
+                .map(|index| index + offset as u64);
+            if let Some(index) = shifted {
+                result
+                    .metadata
+                    .additional
+                    .insert("source_index".into(), serde_json::json!(index));
+            }
+        }
+        for error in &mut output.errors {
+            error.index += offset;
+        }
+        on_item(output);
+        offset += count;
+    }
 }
 
 async fn extract_batch_uncached<I: BatchInputRef>(
@@ -562,8 +607,11 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     inner: &super::EngineInner,
     inputs: Vec<I>,
     config: &ExtractionConfig,
-    mut sink: Option<&mut BatchItemSink>,
+    sink: Option<&mut BatchItemSink>,
 ) -> Result<ExtractionResult> {
+    let streaming = sink.is_some();
+    let sink = sink.map(std::sync::Mutex::new);
+    let sink = sink.as_ref();
     let input_count = inputs.len();
     let mut seen = initial_seen_urls(inputs.iter().map(BatchInputRef::input));
     let seed_hosts = initial_seed_hosts(inputs.iter().map(BatchInputRef::input));
@@ -682,14 +730,30 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                 }
             }
         },
-        sink.as_deref_mut(),
+        sink,
     );
 
     #[cfg(feature = "url-ingestion")]
     let completed = {
         let url_phase = async {
-            if !shared_items.is_empty() {
-                run_shared_url_group(inner, &base_config, shared_items, &budget, &mut url_items).await;
+            match sink {
+                None if !shared_items.is_empty() => {
+                    run_shared_url_group(inner, &base_config, shared_items, &budget, &mut url_items).await;
+                }
+                None => {}
+                Some(sink) => {
+                    // The crawl engine returns a group's results together, so a streamed batch
+                    // fetches the URLs in windows and hands each window over before the next.
+                    while !shared_items.is_empty() {
+                        let rest = shared_items.split_off(SHARED_URL_STREAM_WINDOW.min(shared_items.len()));
+                        let window = std::mem::replace(&mut shared_items, rest);
+                        let indices: Vec<usize> = window.iter().map(|shared| shared.index).collect();
+                        run_shared_url_group(inner, &base_config, window, &budget, &mut url_items).await;
+                        for item in indices.into_iter().filter_map(|index| url_items[index].take()) {
+                            deliver_to_sink(sink, item);
+                        }
+                    }
+                }
             }
         };
         let (completed, ()) = tokio::join!(per_item_phase, url_phase);
@@ -698,18 +762,15 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     #[cfg(not(feature = "url-ingestion"))]
     let completed = per_item_phase.await?;
 
+    if streaming {
+        return Ok(output);
+    }
+
     #[cfg(feature = "url-ingestion")]
     for (slot, url_item) in items.iter_mut().zip(url_items) {
         if url_item.is_some() {
             *slot = url_item;
         }
-    }
-
-    if let Some(sink) = sink {
-        for item in items.into_iter().flatten() {
-            sink(batch_item_output(item));
-        }
-        return Ok(output);
     }
 
     for item in completed {
@@ -1025,11 +1086,28 @@ pub(super) type BatchItemSink = dyn FnMut(ExtractionResult) + Send;
 fn batch_item_output(item: BatchItemResult) -> ExtractionResult {
     match item.result {
         Ok(output) => output,
-        Err(error) => ExtractionResult {
-            errors: vec![error_item(item.index, item.source, &error)],
-            ..Default::default()
-        },
+        Err(error) => {
+            let mut output = ExtractionResult {
+                errors: vec![error_item(item.index, item.source, &error)],
+                ..Default::default()
+            };
+            output.summary.inputs = 1;
+            output.refresh_counts();
+            output
+        }
     }
+}
+
+/// Shared-URL inputs fetched per crawl-engine call of a streamed batch.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+const SHARED_URL_STREAM_WINDOW: usize = 16;
+
+/// Hand one finished item to the batch sink. The per-item and shared-URL phases share the sink;
+/// the lock is never held across an await.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn deliver_to_sink(sink: &std::sync::Mutex<&mut BatchItemSink>, item: BatchItemResult) {
+    let mut sink = sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (*sink)(batch_item_output(item));
 }
 
 /// Like [`run_bounded_batch_tasks`], but when `sink` is set each item is handed to it as it
@@ -1039,7 +1117,7 @@ async fn run_bounded_batch_tasks_with<T, F, Fut>(
     mut pending: VecDeque<T>,
     max_concurrent: usize,
     mut task: F,
-    mut sink: Option<&mut BatchItemSink>,
+    sink: Option<&std::sync::Mutex<&mut BatchItemSink>>,
 ) -> Result<Vec<BatchItemResult>>
 where
     T: Send + 'static,
@@ -1063,8 +1141,8 @@ where
     let mut completed = Vec::with_capacity(tasks.len() + pending.len());
     while let Some(task_result) = tasks.join_next().await {
         let item = task_result.map_err(|error| XbergError::Other(format!("batch task failed to join: {error}")))?;
-        match sink.as_deref_mut() {
-            Some(sink) => sink(batch_item_output(item)),
+        match sink {
+            Some(sink) => deliver_to_sink(sink, item),
             None => completed.push(item),
         }
         if let Some(next) = pending.pop_front() {
