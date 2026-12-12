@@ -111,6 +111,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **csv:** CSV and TSV parsing keeps every cell in one flat text buffer with offsets and builds the `Table.cells` strings once at the end, so a 50 MB table takes about half the allocations and 2.8 times less time to extract; content, tables and metadata are unchanged (#3869).
 - **native-pdf:** span de-duplication compares against the last kept span's text instead of copying it for every kept span; spans are unchanged. (#3893)
 - **engine:** a scraped or crawled page moves its markdown into the extraction and borrows its HTML instead of copying the page text first; results are unchanged. (#3893)
 - **ocr:** assembling the OCR document structure reads the pages by reference instead of copying every page's paragraphs for the prose-retention check and the layout-ordered assembly; results are unchanged. (#3893)
