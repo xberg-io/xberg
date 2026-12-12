@@ -4253,6 +4253,7 @@ async fn run_forced_ocr_restoration_case(
         insert_page_markers,
         keep_native_content,
         is_markdown,
+        extract_pages,
         &case,
     );
 }
@@ -4264,6 +4265,7 @@ fn assert_forced_ocr_restoration(
     insert_page_markers: bool,
     keep_native_content: bool,
     is_markdown: bool,
+    extract_pages: bool,
     case: &str,
 ) {
     let (expected_format, page_suffix) = if is_markdown { ("markdown", "\n") } else { ("plain", "") };
@@ -4281,6 +4283,13 @@ fn assert_forced_ocr_restoration(
         result.content
     );
 
+    if !extract_pages {
+        assert!(
+            result.pages.is_none(),
+            "pages are returned only when requested ({case})"
+        );
+        return;
+    }
     let pages = result.pages.as_ref().expect("the OCR route supplies page output");
     assert_eq!(pages.len(), 2, "the fixture has two pages ({case}): {pages:?}");
     assert_eq!(

@@ -30,6 +30,10 @@ fn config(images: Option<(bool, bool)>, legacy: bool, embedded_ocr: bool) -> Ext
             extract_images: legacy,
             ..Default::default()
         }),
+        pages: Some(crate::core::config::PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }

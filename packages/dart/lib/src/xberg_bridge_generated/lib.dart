@@ -10096,7 +10096,7 @@ enum FormulaModel {
 /// aggregate summary. Set [`Self::include_full_coordinates`] only when callers need
 /// every coordinate in the extracted text and accept output proportional to the input.
 class GeoJsonExtractionConfig {
-  /// Include every coordinate in rendered content and `flattened_fields` metadata.
+  /// Include every coordinate in rendered content.
   ///
   /// Defaults to `false`. When false, extraction reports feature, property, geometry,
   /// position-count, bounds, truncation, and discarded-category metadata and emits a
@@ -12224,7 +12224,7 @@ class LayoutDetectionConfig {
   /// `latex_ocr` is ignored. Selecting `vlm` requires `formula-recognition`,
   /// `layout-detection`, and `liter-llm`; a build missing any returns a validation error. With `vlm`, a
   /// document's formula crops go to `ocr.vlm_config` as one batch, and an answer cut off at its
-  /// token limit, or one with fewer than 60% of its letters and digits found in the region's
+  /// token limit, or one with fewer than 30% of its letters and digits found in the region's
   /// text layer, is refused: the text layer is kept, as a paragraph. A text layer with no
   /// letters or digits is not checked. To read formulas only, set `vlm_regions.tables` to
   /// `false` and leave `figures` off, or table crops go to the VLM too.
@@ -19556,30 +19556,23 @@ class StructuredDataResult {
   /// The source format identifier (e.g. `"json"`, `"yaml"`, `"toml"`).
   final String format;
 
-  /// Key-value metadata extracted from recognized text fields.
+  /// Parser metadata; holds `json_schema` when schema extraction is enabled.
   final Map<String, String> metadata;
 
-  /// JSON paths of fields that were classified as text-bearing.
-  final List<String> textFields;
+  /// Number of string fields classified as text-bearing.
+  final PlatformInt64 textFieldCount;
 
   /// The parsed document as a canonical `serde_json::Value` tree.
   /// Successful parsing stores `Some`; TOML dates and times are represented
   /// as their canonical TOML text strings.
   final String? value;
 
-  /// Flattened `path: value` renderings for every leaf field, in traversal
-  /// order. Previously computed and discarded (xberg-io/xberg#166); now
-  /// surfaced so callers get a full-text view even when the structured
-  /// renderer only emits headings/lists for a subset of fields.
-  final List<String> flattened;
-
   const StructuredDataResult({
     required this.content,
     required this.format,
     required this.metadata,
-    required this.textFields,
+    required this.textFieldCount,
     this.value,
-    required this.flattened,
   });
 
   @override
@@ -19587,9 +19580,8 @@ class StructuredDataResult {
       content.hashCode ^
       format.hashCode ^
       metadata.hashCode ^
-      textFields.hashCode ^
-      value.hashCode ^
-      flattened.hashCode;
+      textFieldCount.hashCode ^
+      value.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -19599,9 +19591,8 @@ class StructuredDataResult {
           content == other.content &&
           format == other.format &&
           metadata == other.metadata &&
-          textFields == other.textFields &&
-          value == other.value &&
-          flattened == other.flattened;
+          textFieldCount == other.textFieldCount &&
+          value == other.value;
 }
 
 /// Structured data type classification.

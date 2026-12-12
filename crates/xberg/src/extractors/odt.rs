@@ -351,8 +351,13 @@ fn collect_region_text(node: roxmltree::Node) -> String {
 /// aggregate cap fails the whole extraction with a `SecurityError` rather than
 /// silently dropping the remaining images, matching how [`pre_extract_formulas`]
 /// aborts on budget exhaustion instead of truncating.
+///
+/// With `load_data == false` no member is inflated: each non-empty `Pictures/` member is
+/// recorded with empty bytes and its format from the extension, so image counts and
+/// descriptions match the loaded case.
 pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
+    load_data: bool,
 ) -> crate::error::Result<AHashMap<String, (Bytes, String)>> {
     use std::io::Read;
 
@@ -380,6 +385,12 @@ pub(crate) fn pre_extract_images<R: std::io::Read + std::io::Seek>(
             "tiff" | "tif" => "tiff",
             _ => "png",
         };
+        if !load_data {
+            if archive.by_name(&name).is_ok_and(|file| file.size() > 0) {
+                images.insert(name, (Bytes::new(), format.to_string()));
+            }
+            continue;
+        }
         if let Ok(file) = archive.by_name(&name) {
             let mut buf = Vec::new();
             if file.take(MAX_ODT_MEMBER_SIZE).read_to_end(&mut buf).is_ok() && !buf.is_empty() {
@@ -677,7 +688,7 @@ fn handle_odt_frame(
                 description: description.clone(),
                 ocr_result: None,
                 bounding_box: None,
-                source_path: None,
+                source_path: href.map(str::to_owned),
                 image_kind: Some(image_kind),
                 kind_confidence: Some(kind_confidence),
                 cluster_id: None,
@@ -728,9 +739,10 @@ fn handle_odt_frame(
 fn build_internal_document<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
     budget: &mut SecurityBudget,
+    load_image_data: bool,
 ) -> crate::error::Result<InternalDocument> {
     ensure_content_is_not_encrypted(archive)?;
-    let image_data = pre_extract_images(archive)?;
+    let image_data = pre_extract_images(archive, load_image_data)?;
     let formula_data = pre_extract_formulas(archive, budget)?;
 
     let mut xml_content = String::new();
@@ -1862,7 +1874,7 @@ fn extract_odt_sync(content: &[u8], mime_type: &str, config: &ExtractionConfig) 
     ZipBombValidator::new(limits).validate(&mut archive)?;
 
     let mut budget = SecurityBudget::from_config(config);
-    let mut doc = build_internal_document(&mut archive, &mut budget)?;
+    let mut doc = build_internal_document(&mut archive, &mut budget, config.needs_image_data())?;
     doc.mime_type = mime_type.to_string();
 
     let mut metadata_map = AHashMap::new();
@@ -2118,7 +2130,7 @@ mod tests {
 
         let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).unwrap();
         let mut budget = SecurityBudget::with_defaults();
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extracts");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extracts");
 
         let kinds: Vec<&crate::types::internal::ElementKind> = doc.elements.iter().map(|e| &e.kind).collect();
         let formula_at = kinds
@@ -2164,7 +2176,7 @@ mod tests {
             ),
         ]);
         let mut budget = SecurityBudget::with_defaults();
-        build_internal_document(&mut archive, &mut budget)
+        build_internal_document(&mut archive, &mut budget, true)
     }
 
     fn formula_frame(anchor: &str, object: u8) -> String {
@@ -2398,7 +2410,7 @@ mod tests {
             r#"<office:document-content {CONTENT_XML_NAMESPACES}><office:body><office:text>{xml}</office:text></office:body></office:document-content>"#
         );
         let mut archive = build_odt_zip(&[("content.xml", &content)]);
-        let Err(error) = build_internal_document(&mut archive, &mut SecurityBudget::from_limits(&limits)) else {
+        let Err(error) = build_internal_document(&mut archive, &mut SecurityBudget::from_limits(&limits), true) else {
             panic!("nested past the cap");
         };
         assert!(error.to_string().contains("Nesting too deep"), "{error}");
@@ -2526,7 +2538,7 @@ mod tests {
 
         let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         use crate::types::internal::ElementKind;
 
@@ -2727,7 +2739,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         let mut previous = None;
         let mut cited = None;
@@ -2777,7 +2789,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -2824,13 +2836,127 @@ mod tests {
         }
         let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
             "a resolvable image reference must not warn, got {:?}",
             odt_warnings(&doc)
         );
+    }
+
+    /// Builds an ODT with one deflated PNG-named picture of `payload` bytes referenced once.
+    fn odt_with_picture(payload: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+
+        let content_xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content {CONTENT_XML_NAMESPACES}>
+  <office:body>
+    <office:text>
+      <text:p>Before</text:p>
+      <draw:frame><draw:image xlink:href="Pictures/photo.png"/><svg:desc xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">A photo</svg:desc></draw:frame>
+    </office:text>
+  </office:body>
+</office:document-content>"#
+        );
+        let mut buf = Vec::new();
+        {
+            let mut zip = zip::ZipWriter::new(Cursor::new(&mut buf));
+            let stored = zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Stored);
+            zip.start_file("mimetype", stored).unwrap();
+            zip.write_all(b"application/vnd.oasis.opendocument.text").unwrap();
+            let deflated =
+                zip::write::FileOptions::<()>::default().compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file("content.xml", deflated).unwrap();
+            zip.write_all(content_xml.as_bytes()).unwrap();
+            zip.start_file("Pictures/photo.png", deflated).unwrap();
+            zip.write_all(payload).unwrap();
+            zip.finish().unwrap();
+        }
+        buf
+    }
+
+    async fn extract_picture_odt(config: &ExtractionConfig) -> crate::types::ExtractedDocument {
+        let payload = [0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32);
+        crate::core::extractor::extract_bytes(
+            &odt_with_picture(&payload),
+            "application/vnd.oasis.opendocument.text",
+            config,
+        )
+        .await
+        .expect("odt extracts")
+    }
+
+    /// GH#3890: without a request for image data the picture is listed (count, format,
+    /// description) but its bytes are not inflated, and Markdown links the package path.
+    #[tokio::test]
+    async fn should_not_read_picture_bytes_when_image_data_is_not_requested() {
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            use_cache: false,
+            ..Default::default()
+        };
+        let result = extract_picture_odt(&config).await;
+        let doc = OdtExtractor::new()
+            .extract_content(
+                &odt_with_picture(&[0x89, b'P', b'N', b'G', 1, 2, 3, 4]),
+                "application/vnd.oasis.opendocument.text",
+                &config,
+            )
+            .await
+            .unwrap();
+        assert_eq!(doc.images.len(), 1);
+        assert!(doc.images[0].data.is_empty());
+        assert_eq!(doc.images[0].source_path.as_deref(), Some("Pictures/photo.png"));
+        assert!(
+            result.content.contains("![A photo](Pictures/photo.png)"),
+            "{:?}",
+            result.content
+        );
+    }
+
+    #[test]
+    fn should_record_pictures_with_empty_bytes_when_not_loading_data() {
+        let payload = [0x89, b'P', b'N', b'G', 1, 2, 3, 4].repeat(32);
+        let mut archive = zip::ZipArchive::new(Cursor::new(odt_with_picture(&payload))).unwrap();
+        let skipped = pre_extract_images(&mut archive, false).unwrap();
+        let (data, format) = skipped.get("Pictures/photo.png").expect("picture is still listed");
+        assert!(data.is_empty());
+        assert_eq!(format, "png");
+        let loaded = pre_extract_images(&mut archive, true).unwrap();
+        assert_eq!(loaded["Pictures/photo.png"].0.as_ref(), payload.as_slice());
+    }
+
+    #[tokio::test]
+    async fn should_read_picture_bytes_when_images_are_extracted() {
+        let config = ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig::default()),
+            use_cache: false,
+            ..Default::default()
+        };
+        let result = extract_picture_odt(&config).await;
+        let images = result.images.expect("images requested");
+        assert_eq!(images.len(), 1);
+        assert!(!images[0].data.is_empty());
+    }
+
+    /// GH#1662: embedded-image OCR reads the same bytes, so it must not be starved.
+    #[tokio::test]
+    async fn should_read_picture_bytes_when_embedded_image_ocr_is_enabled() {
+        let config = ExtractionConfig {
+            ocr: Some(crate::core::config::OcrConfig::default()),
+            use_cache: false,
+            ..Default::default()
+        };
+        assert!(config.needs_image_data());
+        let doc = {
+            let mut archive = zip::ZipArchive::new(Cursor::new(odt_with_picture(b"\x89PNGxxxxxxxx"))).unwrap();
+            let mut budget = SecurityBudget::from_config(&config);
+            build_internal_document(&mut archive, &mut budget, config.needs_image_data()).unwrap()
+        };
+        assert_eq!(doc.images.len(), 1);
+        assert!(!doc.images[0].data.is_empty());
     }
 
     /// A picture referenced twice is kept once: both elements share the pre-extracted
@@ -2866,7 +2992,7 @@ mod tests {
         }
         let mut archive = zip::ZipArchive::new(Cursor::new(buf)).unwrap();
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         assert_eq!(doc.images.len(), 2);
         assert_eq!(&doc.images[0].data[..], &payload[..]);
@@ -2916,7 +3042,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml), ("styles.xml", "<not valid xml")]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -2938,7 +3064,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -2982,7 +3108,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
         let result =
             crate::extraction::derive::derive_extraction_result(doc, true, crate::core::config::OutputFormat::Plain);
 
@@ -3031,7 +3157,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         let warnings = odt_warnings(&doc);
         assert_eq!(warnings.len(), 1, "expected exactly one odt warning, got {warnings:?}");
@@ -3062,7 +3188,7 @@ mod tests {
         );
         let mut archive = build_odt_zip(&[("content.xml", &content_xml)]);
         let mut budget = SecurityBudget::from_config(&ExtractionConfig::default());
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extraction should succeed");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extraction should succeed");
 
         assert!(
             odt_warnings(&doc).is_empty(),
@@ -3105,7 +3231,7 @@ mod tests {
 
         let mut archive = zip::ZipArchive::new(Cursor::new(buffer)).unwrap();
         let mut budget = SecurityBudget::with_defaults();
-        let doc = build_internal_document(&mut archive, &mut budget).expect("extracts");
+        let doc = build_internal_document(&mut archive, &mut budget, true).expect("extracts");
         let texts: Vec<&str> = doc.elements.iter().map(|e| e.text.as_str()).collect();
         let cells = format!("{:?}", doc.tables);
 
