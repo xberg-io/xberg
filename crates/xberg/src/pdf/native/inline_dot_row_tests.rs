@@ -58,6 +58,7 @@ fn document(mut spans: Vec<TextSpan>) -> InternalDocument {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         })
         .collect();

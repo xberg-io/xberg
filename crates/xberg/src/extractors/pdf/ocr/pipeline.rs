@@ -9875,6 +9875,14 @@ pub(super) fn ocr_config_with_page_rotation_hint(
         prefer_single_block && is_tesseract && config.tesseract_config.as_ref().and_then(|c| c.psm).is_none();
     let apply_whole_image_psm =
         is_tesseract_scan && config.tesseract_config.as_ref().and_then(|config| config.psm).is_none();
+    let segmentation_retry = apply_whole_image_psm
+        && crate::extractors::image::is_implicit_horizontal_tesseract(config)
+        && config.pipeline.is_none()
+        && config.auto_rotate != Some(true)
+        && config
+            .tesseract_config
+            .as_ref()
+            .is_none_or(|tesseract| tesseract.preprocessing.is_none());
     if page_rotation_degrees == 0 && source_dpi.is_none() && !is_tesseract_scan && !apply_single_block_psm {
         return Cow::Borrowed(config);
     }
@@ -9905,6 +9913,12 @@ pub(super) fn ocr_config_with_page_rotation_hint(
         if is_tesseract_scan {
             obj.insert(
                 crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        if segmentation_retry {
+            obj.insert(
+                crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION.to_string(),
                 serde_json::Value::Bool(true),
             );
         }
@@ -10685,6 +10699,7 @@ mod mixed_fallback_furniture_tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         };
         PdfParagraph {

@@ -626,6 +626,11 @@ pub(crate) const PAGE_ROTATION_DEGREES_BACKEND_OPTION: &str = "page_rotation_deg
 #[allow(dead_code)]
 pub(crate) const KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: &str = "known_full_page_scan";
 
+/// The PDF OCR route's note that a scan page reads in the implicit page segmentation mode, so the
+/// Tesseract processor may read a poor page a second time in automatic page segmentation. ~keep
+#[allow(dead_code)]
+pub(crate) const AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION: &str = "automatic_segmentation_retry";
+
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")

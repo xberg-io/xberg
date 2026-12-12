@@ -1470,7 +1470,7 @@ fn should_select_sparse_fallback(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
 ))]
-fn is_implicit_horizontal_tesseract(config: &crate::core::config::OcrConfig) -> bool {
+pub(crate) fn is_implicit_horizontal_tesseract(config: &crate::core::config::OcrConfig) -> bool {
     config.backend == "tesseract"
         && config.tesseract_config.as_ref().and_then(|c| c.psm).is_none()
         && !has_vertical_tesseract_language(config)
