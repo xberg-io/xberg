@@ -141,6 +141,13 @@ impl RgbaSnapshot {
             .map(move |(row, bytes)| (Self::row_start(rect, stride, row), bytes))
     }
 
+    /// Whether raster pixel `pixel` is one of the held pixels.
+    pub(super) fn holds(&self, pixel: usize) -> bool {
+        let (x, y) = (pixel % self.stride, pixel / self.stride);
+        self.rect
+            .is_some_and(|rect| (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y))
+    }
+
     /// Write the held pixels back into `pixmap`, which must be the raster they were taken from.
     pub(super) fn restore(&self, pixmap: &mut Pixmap) {
         let data = pixmap.data_mut();

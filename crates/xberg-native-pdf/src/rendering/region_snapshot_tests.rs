@@ -36,13 +36,23 @@ fn stream(dict: &str, content: &str) -> String {
 /// A page with a coloured backdrop that paints form `/Fm` under ExtGState `/GS`. The form is a
 /// transparency group with `group` entries and `bbox`; `/GS` may name the soft-mask form 6.
 fn group_document(ext_g_state: &str, group: &str, bbox: &str, form_content: &str) -> PdfDocument {
-    let page = format!("0.9 0.5 0.2 rg 0 0 {SIZE} {SIZE} re f /GS gs /Fm Do");
     let mask = format!(
         "0.8 g 0 0 {} {SIZE} re f 0.3 g {} 0 {} {SIZE} re f",
         SIZE / 2,
         SIZE / 2,
         SIZE / 2
     );
+    group_document_with_mask(ext_g_state, group, bbox, form_content, &mask)
+}
+
+/// [`group_document`] with `mask` as the content of soft-mask form 6. The form's resources name
+/// `/T3`, a Type 3 font whose glyph `a` paints a half-transparent 1.4-em square from -0.2 em.
+fn group_document_with_mask(ext_g_state: &str, group: &str, bbox: &str, form_content: &str, mask: &str) -> PdfDocument {
+    let page = format!("0.9 0.5 0.2 rg 0 0 {SIZE} {SIZE} re f /GS gs /Fm Do");
+    let type3 = "/T3 << /Type /Font /Subtype /Type3 /FontBBox [-200 -200 1200 1200] \
+                 /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a 7 0 R >> \
+                 /Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97 /LastChar 97 /Widths [1000] \
+                 /Resources << /ExtGState << /Half << /ca 0.5 >> >> >> >>";
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -54,7 +64,7 @@ fn group_document(ext_g_state: &str, group: &str, bbox: &str, form_content: &str
         stream(
             &format!(
                 "/Type /XObject /Subtype /Form /BBox {bbox} /Group << /S /Transparency {group} >> \
-                 /Resources << /ExtGState << /Half << /ca 0.5 /CA 0.6 >> >> >>"
+                 /Resources << /ExtGState << /Half << /ca 0.5 /CA 0.6 >> >> /Font << {type3} >> >>"
             ),
             form_content,
         ),
@@ -63,8 +73,9 @@ fn group_document(ext_g_state: &str, group: &str, bbox: &str, form_content: &str
                 "/Type /XObject /Subtype /Form /BBox [0 0 {SIZE} {SIZE}] \
                  /Group << /S /Transparency /CS /DeviceGray >>"
             ),
-            &mask,
+            mask,
         ),
+        stream("", "1000 0 d0 /Half gs 0 0 1 rg -200 -200 1400 1400 re f"),
     ];
     document_from_objects(&objects)
 }
@@ -223,4 +234,36 @@ fn region_snapshot_restores_only_its_rectangle() {
         assert_eq!(bytes.as_slice(), expected, "pixel ({x}, {y})");
     }
     assert_eq!(RgbaSnapshot::region(&pixmap, None).rows().count(), 0);
+}
+
+#[test]
+fn knockout_group_showing_type3_glyphs_past_its_clip_matches_the_whole_page_snapshot() {
+    // A Type 3 glyph procedure ignores the group's clip, so these two overlapping translucent
+    // glyphs paint well outside the 10-point /BBox, where they must still knock each other out.
+    let content = "BT /T3 20 Tf 25 25 Td (a) Tj 6 6 Td (a) Tj ET";
+    let doc = group_document("/ca 1", "/I false /K true", "[30 30 40 40]", content);
+    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
+    assert!(
+        narrowed == full,
+        "Type 3 glyphs must knock out as with whole-page snapshots"
+    );
+    assert!(full_bytes > 0, "the control must take a knockout snapshot");
+    assert_eq!(
+        narrowed_bytes, full_bytes,
+        "a group showing Type 3 text keeps the whole page"
+    );
+}
+
+#[test]
+fn soft_mask_transfer_yielding_nan_matches_the_whole_page_snapshot() {
+    // `0.5 + x^-1 * 0` is NaN where the luminosity is 0: the right half of the mask.
+    let transfer = "/TR << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N -1 >>";
+    let doc = group_document_with_mask(
+        &format!("/SMask << /Type /Mask /S /Luminosity /G 6 0 R {transfer} >>"),
+        "/I true",
+        &format!("[0 0 {SIZE} {SIZE}]"),
+        "0 0 1 rg 4 4 20 20 re f",
+        &format!("0.8 g 0 0 {} {SIZE} re f", SIZE / 2),
+    );
+    assert_narrowed_matches_full(&doc, "NaN transfer");
 }

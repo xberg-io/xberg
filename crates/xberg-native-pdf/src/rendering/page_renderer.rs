@@ -3508,7 +3508,18 @@ impl PageRenderer {
         let pixel_count = pixmap.data().len() / 4;
         let dest = pixmap.data_mut();
         // Outside the snapshot the paint left the pixel as it was, and `m * p + (1 - m) * p`
-        // rounds back to `p`, so only the snapshot's pixels can change.
+        // rounds back to `p` for a finite `m`, so only the snapshot's pixels and non-finite mask
+        // values (a NaN blend stores 0) can change it.
+        for (px, &m) in mask_alpha.iter().enumerate().take(pixel_count) {
+            if !m.is_finite() && !snapshot.holds(px) {
+                let off = px * 4;
+                for c in 0..4 {
+                    let painted = dest[off + c] as f32;
+                    let blended = m * painted + (1.0 - m) * painted;
+                    dest[off + c] = blended.clamp(0.0, 255.0).round() as u8;
+                }
+            }
+        }
         for (first, backed_row) in snapshot.rows() {
             for (offset, backed) in backed_row.as_chunks::<4>().0.iter().enumerate() {
                 let px = first + offset;

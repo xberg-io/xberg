@@ -332,6 +332,77 @@ fn font_is_not_type3(doc: &PdfDocument, resources: &Object, font: &str) -> bool 
         .unwrap_or(false)
 }
 
+/// Form nesting past which a knockout group is taken to show Type 3 text.
+const TYPE3_SCAN_DEPTH: u32 = 16;
+
+/// Whether `operators`, or a form XObject they paint, may show text in a Type 3 font. A show
+/// before any `Tf` uses the font in force where the stream starts, Type 3 when `inherited` is
+/// true; a font, form or nesting depth that cannot be resolved counts as Type 3.
+fn may_show_type3_text(
+    doc: &PdfDocument,
+    operators: &[Operator],
+    resources: &Object,
+    inherited: bool,
+    depth: u32,
+) -> bool {
+    if depth > TYPE3_SCAN_DEPTH {
+        return true;
+    }
+    let mut type3 = inherited;
+    let mut saved = Vec::new();
+    for operator in operators {
+        match operator {
+            Operator::SaveState => saved.push(type3),
+            Operator::RestoreState => type3 = saved.pop().unwrap_or(true),
+            Operator::Tf { font, .. } => type3 = !font_is_not_type3(doc, resources, font),
+            Operator::Do { name } => {
+                if form_may_show_type3_text(doc, name, resources, type3, depth) {
+                    return true;
+                }
+            }
+            operator if type3 && super::is_text_show_operator(operator) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// [`may_show_type3_text`] for the XObject `name` paints: false for anything but a form.
+fn form_may_show_type3_text(doc: &PdfDocument, name: &str, resources: &Object, inherited: bool, depth: u32) -> bool {
+    let Ok(found) = PageRenderer::named_xobject(name, resources, doc) else {
+        return true;
+    };
+    let Some((xobject, reference)) = found else {
+        return false;
+    };
+    let Object::Stream { dict, .. } = &*xobject else {
+        return false;
+    };
+    if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
+        return false;
+    }
+    let data = match reference {
+        Some(reference) => doc.decode_stream_with_encryption(&xobject, reference),
+        None => xobject.decode_stream_data(),
+    };
+    let Some(operators) = data
+        .ok()
+        .and_then(|data| crate::content::parser::parse_content_stream(&data).ok())
+    else {
+        return true;
+    };
+    let resolved;
+    let form_resources = match dict.get("Resources").map(|own| doc.resolve_object(own)) {
+        Some(Ok(own)) => {
+            resolved = own;
+            &resolved
+        }
+        Some(Err(_)) => return true,
+        None => resources,
+    };
+    may_show_type3_text(doc, &operators, form_resources, inherited, depth + 1)
+}
+
 fn path_pixels(pixmap: &Pixmap, path: &tiny_skia::Path, transform: Transform, padding: f64) -> usize {
     let Some([left, top, right, bottom]) = crate::rendering::device_bounds(path, transform) else {
         return 0;
@@ -678,7 +749,13 @@ impl PageRenderer {
             return self.execute_without_knockout(pixmap, base_transform, operators, doc, page_num, resources);
         };
         let parent_shape = self.knockout_shape.take();
-        let mut group = KnockoutGroup::new(self, pixmap, entry.as_ref().and_then(|entry| entry.clip.as_ref()));
+        // A Type 3 glyph procedure starts from no clip, so a group that may show one can paint
+        // outside its own clip and keeps the whole page.
+        let clip = entry
+            .as_ref()
+            .and_then(|entry| entry.clip.as_ref())
+            .filter(|_| !may_show_type3_text(doc, operators, resources, true, 0));
+        let mut group = KnockoutGroup::new(self, pixmap, clip);
         self.form_entry = entry.clone();
         let result = self.execute_operators_with_backdrop(
             pixmap,
