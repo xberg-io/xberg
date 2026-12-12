@@ -329,7 +329,8 @@ impl TextSpan {
 
     /// Whether a piece of a turned run is on the page, as the filters after the fold judge it alone:
     /// it overlaps `bounds` ([`Self::overlaps`]), and, when it is turned, the middle of its page-y
-    /// extent lies between the bottom and the top of `bounds`, the test of the page-margin filter. ~keep
+    /// extent lies between the bottom and the top of `bounds`. The page-margin filter after the fold
+    /// tests the same point of a turned span, against the page margins and not against `bounds`. ~keep
     pub(crate) fn piece_is_on_page(&self, bounds: (f32, f32, f32, f32)) -> bool {
         if !self.overlaps(bounds) {
             return false;
