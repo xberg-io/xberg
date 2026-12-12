@@ -1286,3 +1286,92 @@ fn soft_masked_paints_render_the_pinned_pixels_from_one_mask_render() {
         "the soft mask changes the pixels"
     );
 }
+
+fn render_pixels(doc: &PdfDocument) -> Vec<u8> {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.render_page(doc, 0).expect("page renders").data
+}
+
+/// A chain of `depth` plain forms whose innermost one paints under the soft mask, then a
+/// top-level paint under the same mask in a different spot.
+fn nested_soft_mask_page(depth: usize) -> PdfDocument {
+    let names: Vec<String> = (1..=depth).map(|index| format!("F{index}")).collect();
+    let mut forms: Vec<Form<'_>> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let content = match names.get(index + 1) {
+                Some(next) => format!("/{next} Do"),
+                None => "/SM gs 0 1 0 rg 0 0 20 20 re f".to_string(),
+            };
+            form(name, None, content)
+        })
+        .collect();
+    forms.push(form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f"));
+    forms_document("72 72", "/F1 Do /SM gs 0 0 1 rg 36 36 30 30 re f", &forms)
+}
+
+/// Rows 6..36 and columns 36..66 of a 72 x 72 RGBA page: where the top-level paint lands.
+fn top_level_paint_region(data: &[u8]) -> Vec<u8> {
+    (6..36)
+        .flat_map(|row| data[(row * 72 + 36) * 4..(row * 72 + 66) * 4].iter().copied())
+        .collect()
+}
+
+#[test]
+fn a_mask_cut_off_by_the_form_nesting_limit_is_not_reused_at_a_shallower_depth() {
+    let control = top_level_paint_region(&render_pixels(&forms_document(
+        "72 72",
+        "/SM gs 0 0 1 rg 36 36 30 30 re f",
+        &[form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f")],
+    )));
+    let unmasked = top_level_paint_region(&render_pixels(&forms_document(
+        "72 72",
+        "0 0 1 rg 36 36 30 30 re f",
+        &[],
+    )));
+    assert_ne!(control, unmasked, "the mask changes the top-level paint");
+
+    let at_limit = render_pixels(&nested_soft_mask_page(16));
+    assert_eq!(
+        top_level_paint_region(&at_limit),
+        control,
+        "the top-level paint draws its own mask after a mask drawn at the nesting limit"
+    );
+    let below_limit = render_pixels(&nested_soft_mask_page(15));
+    assert_eq!(top_level_paint_region(&below_limit), control);
+}
+
+#[test]
+fn a_cached_mask_plane_counts_in_the_page_working_limit() {
+    const PAGE_BYTES: usize = 72 * 72 * 4;
+    const PLANE_BYTES: usize = 72 * 72 * std::mem::size_of::<f32>();
+    let doc = soft_masked_page(SOFT_MASKED_PAINTS);
+    let render = |limit: usize| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.knockout_resources.reset(Some(limit));
+        let mut dpi = 72;
+        let image = renderer
+            .render_page_at_dpi(0, &doc, None, &mut dpi)
+            .expect("page renders");
+        (
+            image.0.data,
+            renderer.smask_form_renders,
+            renderer.knockout_resources.retained_bytes(),
+        )
+    };
+    let (fits, fits_renders, fits_live) = render(PAGE_BYTES + PLANE_BYTES);
+    let (over, over_renders, over_live) = render(PAGE_BYTES + PLANE_BYTES - 1);
+    assert_eq!(fits_renders, 1, "a plane that fits the limit is cached");
+    assert_eq!(
+        fits_live as usize,
+        PAGE_BYTES + PLANE_BYTES,
+        "the page counts the cached plane"
+    );
+    assert_eq!(
+        over_renders, 3,
+        "a plane past the limit is not kept; each paint redraws the mask"
+    );
+    assert_eq!(over_live as usize, PAGE_BYTES, "a refused plane counts nothing");
+    assert_eq!(fits, over, "the pixels do not depend on the cache");
+}
