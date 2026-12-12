@@ -254,7 +254,7 @@ fn is_unspaced_script_char(c: char) -> bool {
 /// Han and kana text should not have spaces between them; Hangul keeps the
 /// spaces the page draws.
 pub(super) fn needs_space_between(prev: &str, next: &str) -> bool {
-    let prev_ends_unspaced = prev.chars().next().is_some_and(is_unspaced_script_char);
+    let prev_ends_unspaced = prev.chars().last().is_some_and(is_unspaced_script_char);
     let next_starts_unspaced = next.chars().next().is_some_and(is_unspaced_script_char);
     !(prev_ends_unspaced && next_starts_unspaced)
 }
