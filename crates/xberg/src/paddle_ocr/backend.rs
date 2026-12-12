@@ -4397,7 +4397,7 @@ mod tests {
     /// Without the fix, `Table.bounding_box` is unconditionally `None`, so this test's
     /// equality assertion fails: `left` is `None` instead of
     /// `Some(BoundingBox { x0: 0.0, y0: 500.0, x1: 240.0, y1: 535.0 })`. That `None` is exactly
-    /// why nothing downstream (`pdf::structure::pipeline::table_bboxes_by_page` /
+    /// why nothing downstream (`pdf::structure::pipeline::tables::table_bboxes_by_page` /
     /// `filter_segments_by_table_bboxes`) can suppress the prose the table duplicates.
     #[test]
     fn build_ocr_tables_from_words_populates_bounding_box_from_region_extents() {
