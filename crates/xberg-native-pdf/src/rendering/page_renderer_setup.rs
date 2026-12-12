@@ -40,6 +40,8 @@ impl PageRenderer {
             rgba_snapshot_bytes: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             smask_form_renders: 0,
+            #[cfg(test)]
+            full_group_snapshots: false,
         }
     }
 

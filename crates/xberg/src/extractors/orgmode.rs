@@ -223,8 +223,7 @@ impl OrgModeExtractor {
 
             if bytes[i].is_ascii() && Self::is_org_markup_char(bytes[i]) {
                 let marker = bytes[i];
-                let preceded_ok =
-                    i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'(' || bytes[i - 1] == b'"';
+                let preceded_ok = i == 0 || Self::is_org_emphasis_pre(bytes[i - 1]);
                 if preceded_ok
                     && i + 1 < len
                     && !bytes[i + 1].is_ascii_whitespace()
@@ -267,6 +266,22 @@ impl OrgModeExtractor {
         matches!(b, b'*' | b'/' | b'_' | b'=' | b'~' | b'+')
     }
 
+    /// Characters that may come right before an opening emphasis marker
+    /// (the PRE set of Org's `org-emphasis-regexp-components`).
+    fn is_org_emphasis_pre(b: u8) -> bool {
+        b.is_ascii_whitespace() || matches!(b, b'-' | b'(' | b'\'' | b'"' | b'{')
+    }
+
+    /// Characters that may come right after a closing emphasis marker
+    /// (the POST set of Org's `org-emphasis-regexp-components`).
+    fn is_org_emphasis_post(b: u8) -> bool {
+        b.is_ascii_whitespace()
+            || matches!(
+                b,
+                b'-' | b'.' | b',' | b':' | b'!' | b'?' | b';' | b'\'' | b'"' | b')' | b'}' | b'\\' | b'['
+            )
+    }
+
     /// Find the closing position of an Org markup character.
     /// The closing marker must not be preceded by whitespace.
     fn find_org_markup_close(bytes: &[u8], from: usize, marker: u8) -> Option<usize> {
@@ -275,15 +290,7 @@ impl OrgModeExtractor {
             if bytes[j] == marker
                 && j > from
                 && !bytes[j - 1].is_ascii_whitespace()
-                && (j + 1 >= bytes.len()
-                    || bytes[j + 1].is_ascii_whitespace()
-                    || bytes[j + 1] == b'.'
-                    || bytes[j + 1] == b','
-                    || bytes[j + 1] == b';'
-                    || bytes[j + 1] == b':'
-                    || bytes[j + 1] == b')'
-                    || bytes[j + 1] == b']'
-                    || bytes[j + 1] == b'"')
+                && (j + 1 >= bytes.len() || Self::is_org_emphasis_post(bytes[j + 1]) || bytes[j + 1] == b']')
             {
                 return Some(j);
             }
@@ -1535,6 +1542,28 @@ mod tests {
             !content.contains("[["),
             "Raw org link syntax should be stripped by inline markup processing"
         );
+    }
+
+    #[test]
+    fn test_inline_markup_accepts_org_emphasis_border_characters() {
+        for (raw, text, inner) in [
+            ("Is it *bold*?", "Is it bold?", "bold"),
+            ("Run ~ls~!", "Run ls!", "ls"),
+            ("It's /italic/'s", "It's italic's", "italic"),
+            ("a {*b*} c", "a {b} c", "b"),
+            ("x -*y*- z", "x -y- z", "y"),
+        ] {
+            let (out, annotations) = OrgModeExtractor::parse_inline_markup(raw);
+            assert_eq!(out, text, "{raw}");
+            assert_eq!(annotations.len(), 1, "{raw}");
+            assert_eq!(
+                &out[annotations[0].start as usize..annotations[0].end as usize],
+                inner,
+                "{raw}"
+            );
+        }
+        // A marker inside a word is still literal.
+        assert_eq!(OrgModeExtractor::parse_inline_markup("a*b*c").0, "a*b*c");
     }
 
     #[test]
