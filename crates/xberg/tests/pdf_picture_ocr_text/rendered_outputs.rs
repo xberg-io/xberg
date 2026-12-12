@@ -144,3 +144,174 @@ fn json_dot_and_custom_renderer_content_has_no_picture_words_when_pages_are_not_
         "each row: format, setting, picture words in `content`"
     );
 }
+
+/// With pages requested, page 1 follows the rule `content` follows for the same output format
+/// and `append_ocr_text` setting: JSON output, the built-in custom renderer `dot` and a
+/// registered custom renderer carry no picture words in either (#4231).
+#[test]
+fn json_dot_and_custom_renderer_page_content_has_the_picture_words_content_has() {
+    register_renderer(Arc::new(FixedLineRenderer {
+        name: FIXED_LINE_RENDERER,
+        line: FIXED_LINE,
+    }))
+    .expect("the renderer registers");
+    let formats = [
+        ("json", OutputFormat::Json),
+        ("dot", OutputFormat::Custom("dot".to_string())),
+        ("custom renderer", OutputFormat::Custom(FIXED_LINE_RENDERER.to_string())),
+    ];
+    let backends = [
+        "picture-text-pages-json-append-on",
+        "picture-text-pages-json-append-off",
+        "picture-text-pages-dot-append-on",
+        "picture-text-pages-dot-append-off",
+        "picture-text-pages-custom-append-on",
+        "picture-text-pages-custom-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    let mut counts = Vec::new();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract_with_page_content_built_from_elements(backend, format.clone(), append_ocr_text);
+            counts.push((
+                format_name,
+                setting,
+                words_in(&run.document.content),
+                words_in(run.page_content(1)),
+            ));
+        }
+    }
+
+    assert_eq!(
+        counts,
+        vec![
+            ("json", "append_ocr_text on", 0, 0),
+            ("json", "append_ocr_text off", 0, 0),
+            ("dot", "append_ocr_text on", 0, 0),
+            ("dot", "append_ocr_text off", 0, 0),
+            ("custom renderer", "append_ocr_text on", 0, 0),
+            ("custom renderer", "append_ocr_text off", 0, 0),
+        ],
+        "each row: format, setting, picture words in `content`, in page 1"
+    );
+}
+
+/// Markdown with `append_ocr_text` on writes the picture words into `content` and into page 1.
+#[test]
+fn markdown_page_content_and_content_both_have_the_picture_words_with_append_ocr_text_on() {
+    let run = extract_with_page_content_built_from_elements(
+        "picture-text-pages-markdown-append-on",
+        OutputFormat::Markdown,
+        true,
+    );
+
+    assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
+    assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
+}
+
+/// With placeholders off the picture is an OCR text anchor, which folds into a paragraph of the
+/// document. JSON, `dot` and a registered custom renderer then carry the words in `content` and
+/// in page 1 alike, or in neither (#4231).
+#[test]
+fn page_content_has_the_words_of_an_anchored_picture_when_content_has_them() {
+    register_renderer(Arc::new(FixedLineRenderer {
+        name: FIXED_LINE_RENDERER,
+        line: FIXED_LINE,
+    }))
+    .expect("the renderer registers");
+    let formats = [
+        ("json", OutputFormat::Json),
+        ("dot", OutputFormat::Custom("dot".to_string())),
+        ("custom renderer", OutputFormat::Custom(FIXED_LINE_RENDERER.to_string())),
+    ];
+    let backends = [
+        "picture-text-anchored-json-append-on",
+        "picture-text-anchored-json-append-off",
+        "picture-text-anchored-dot-append-on",
+        "picture-text-anchored-dot-append-off",
+        "picture-text-anchored-custom-append-on",
+        "picture-text-anchored-custom-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    let mut counts = Vec::new();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract(backend, &text_page_with_picture(), WORDS_FROM_THE_PICTURE, |config| {
+                config.output_format = format.clone();
+                config.pages = Some(PageConfig {
+                    extract_pages: true,
+                    ..Default::default()
+                });
+                config.images = Some(ImageExtractionConfig {
+                    inject_placeholders: false,
+                    append_ocr_text,
+                    ..Default::default()
+                });
+            });
+            assert_eq!(run.picture_calls, 1, "{format_name}, {setting}: one OCR call");
+            counts.push((
+                format_name,
+                setting,
+                words_in(&run.document.content),
+                words_in(run.page_content(1)),
+            ));
+        }
+    }
+
+    for (format_name, setting, content_words, page_words) in &counts {
+        assert_eq!(content_words, page_words, "{format_name}, {setting}: {counts:?}");
+    }
+    assert!(
+        counts.iter().any(|(_, _, content_words, _)| *content_words > 0),
+        "no cell has the words in content, so the test checks nothing: {counts:?}"
+    );
+}
+
+/// A registered custom renderer that keeps the default `render_result` (its output is the plain
+/// rendering of the document).
+struct DefaultRenderResult;
+
+impl xberg::plugins::Plugin for DefaultRenderResult {
+    fn name(&self) -> &str {
+        "pdf-picture-text-default-render"
+    }
+}
+
+impl xberg::plugins::Renderer for DefaultRenderResult {}
+
+/// Whether a renderer's output keeps the words decides page content, not that a renderer is
+/// registered: a registered renderer that keeps the default `render_result` and the built-in
+/// `djot` renderer write the picture words into `content`, so page 1 has them too (#4231).
+#[test]
+fn page_content_has_the_picture_words_when_a_custom_renderer_output_keeps_them() {
+    register_renderer(Arc::new(DefaultRenderResult)).expect("the renderer registers");
+    let formats = [
+        (
+            "default render_result",
+            OutputFormat::Custom("pdf-picture-text-default-render".to_string()),
+        ),
+        ("djot", OutputFormat::Custom("djot".to_string())),
+    ];
+    let backends = [
+        "picture-text-keeps-default-append-on",
+        "picture-text-keeps-default-append-off",
+        "picture-text-keeps-djot-append-on",
+        "picture-text-keeps-djot-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract_with_page_content_built_from_elements(backend, format.clone(), append_ocr_text);
+            assert_eq!(
+                words_in(run.page_content(1)),
+                words_in(&run.document.content),
+                "{format_name}, {setting}: page 1 {:?}, content {:?}",
+                run.page_content(1),
+                run.document.content
+            );
+        }
+    }
+}

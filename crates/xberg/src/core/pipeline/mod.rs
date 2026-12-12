@@ -791,6 +791,7 @@ async fn run_pipeline_impl(
     #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
     fold_embedded_image_ocr_text_with_gap(
         &mut doc,
+        page_picture_text(&config.output_format),
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1686,6 +1687,67 @@ fn mark_embedded_image_rows(doc: &mut InternalDocument, positions: &[usize], rep
     }
 }
 
+/// Which pictures put their OCR text into the prebuilt page content of an extractor, so that page
+/// content has the words exactly when `content` of the same output format has them (#4231).
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PagePictureText {
+    /// Every picture: the plain rendering writes them, and so does a renderer of markup.
+    Every,
+    /// An OCR text anchor only. It folds into a paragraph, which JSON `content` carries, while
+    /// JSON leaves out the text of a picture that has an image element.
+    AnchoredOnly,
+    /// None: the renderer's output does not keep the text of a paragraph (`dot`, a registered
+    /// renderer that writes something else).
+    None,
+}
+
+/// A word no document has. Rendered inside a paragraph, it tells whether a renderer's output
+/// keeps the text of a paragraph.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+const PARAGRAPH_TEXT_PROBE: &str = "xbergparagraphprobe";
+
+/// Whether the output of the renderer `name` keeps the text of a paragraph, found by rendering a
+/// one-paragraph document: what a renderer writes is not known from its name or from its being
+/// registered, since a registered renderer that keeps the default `render_result` returns the
+/// plain rendering and the built-in `djot` renderer writes paragraphs. A renderer that fails on
+/// the probe is taken to keep the text, as every format did before (#4231).
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn renderer_keeps_paragraph_text(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> bool {
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let mut probe = InternalDocument::new("probe");
+    probe.push_element(InternalElement::text(ElementKind::Paragraph, PARAGRAPH_TEXT_PROBE, 0));
+    registry
+        .render(name, &probe)
+        .map_or(true, |rendered| rendered.contains(PARAGRAPH_TEXT_PROBE))
+}
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PagePictureText {
+    use crate::core::config::OutputFormat;
+
+    match output_format {
+        OutputFormat::Json => PagePictureText::AnchoredOnly,
+        OutputFormat::Custom(name) => {
+            crate::plugins::ensure_renderers_initialized();
+            let registry = crate::plugins::registry::get_renderer_registry();
+            let registry = registry.read();
+            if name == "plain"
+                || registry.renders_markdown(name)
+                || registry.renders_html(name)
+                || !registry.is_registered(name)
+                || renderer_keeps_paragraph_text(&registry, name)
+            {
+                PagePictureText::Every
+            } else {
+                PagePictureText::None
+            }
+        }
+        _ => PagePictureText::Every,
+    }
+}
+
 /// Put the OCR text of each embedded picture where every later step reads it.
 ///
 /// An OCR text anchor (`InternalElement::image_ocr_text_anchor`) becomes a paragraph that
@@ -1698,6 +1760,7 @@ fn mark_embedded_image_rows(doc: &mut InternalDocument, positions: &[usize], rep
 fn fold_embedded_image_ocr_text(doc: &mut InternalDocument) {
     fold_embedded_image_ocr_text_with_gap(
         doc,
+        PagePictureText::Every,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",
@@ -1711,6 +1774,7 @@ fn fold_embedded_image_ocr_text(doc: &mut InternalDocument) {
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn fold_embedded_image_ocr_text_with_gap(
     doc: &mut InternalDocument,
+    page_picture_text: PagePictureText,
     #[cfg(all(
         feature = "pdf",
         feature = "ocr",
@@ -1755,6 +1819,11 @@ fn fold_embedded_image_ocr_text_with_gap(
         };
 
         if let (Some(text), Some(page_number)) = (text, page_number)
+            && match page_picture_text {
+                PagePictureText::Every => true,
+                PagePictureText::AnchoredOnly => anchored_image.is_some(),
+                PagePictureText::None => false,
+            }
             && let Some(page) = doc
                 .prebuilt_pages
                 .as_mut()

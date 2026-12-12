@@ -3602,7 +3602,11 @@ mod embedded_image_ocr_text_fold_tests {
         for (gap_page, expected) in [(1, RECOVERED), (2, PICTURE_WORDS)] {
             let mut document = one_page_document(text_only_anchor(0, 1), Some(PICTURE_WORDS));
 
-            fold_embedded_image_ocr_text_with_gap(&mut document, Some((gap_page, RECOVERED)));
+            fold_embedded_image_ocr_text_with_gap(
+                &mut document,
+                super::PagePictureText::Every,
+                Some((gap_page, RECOVERED)),
+            );
 
             assert_eq!(
                 kinds_and_texts(&document),
