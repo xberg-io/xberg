@@ -2174,8 +2174,6 @@ fn error_type(error: &XbergError) -> &'static str {
     error.extraction_error_type()
 }
 
-/// Encode a result for the engine cache as named-field msgpack, so image bytes stay binary
-/// instead of becoming JSON arrays of numbers (about 3.5x their size).
 /// Look up `key`, treating a backend error as a miss so a faulty cache never fails an extraction.
 async fn cache_lookup(cache: &dyn super::seams::CacheBackend, key: &str) -> Option<bytes::Bytes> {
     match cache.get(key).await {
@@ -2187,6 +2185,8 @@ async fn cache_lookup(cache: &dyn super::seams::CacheBackend, key: &str) -> Opti
     }
 }
 
+/// Encode a result for the engine cache as named-field msgpack, so image bytes stay binary
+/// instead of becoming JSON arrays of numbers (about 3.5x their size).
 pub(super) fn encode_cached_result(
     result: &ExtractionResult,
 ) -> std::result::Result<Vec<u8>, rmp_serde::encode::Error> {
