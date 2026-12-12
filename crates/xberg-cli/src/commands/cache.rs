@@ -826,6 +826,15 @@ fn warm_ner_models(
 ))]
 fn warm_model_families(
     options: &WarmOptions,
+    #[cfg_attr(
+        not(any(
+            feature = "ocr",
+            feature = "paddle-ocr",
+            feature = "formula-recognition",
+            feature = "layout-detection"
+        )),
+        allow(unused_variables)
+    )]
     cache_base: &Path,
     #[cfg(any(
         feature = "embeddings",
