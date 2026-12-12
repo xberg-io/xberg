@@ -71,6 +71,14 @@ fn ledger_amounts_sit_under_their_debit_or_credit_header() {
     };
     let document = extract_uri_document_blocking(get_test_file_path(STATEMENT), Some("application/pdf"), &config)
         .expect("extract the statement");
+    assert!(
+        !document
+            .content
+            .lines()
+            .any(|line| line.starts_with('#') && line.contains("NOT A REAL BANK STATEMENT")),
+        "the diagonal watermark became a heading:\n{}",
+        document.content
+    );
     let tables = &document.tables;
     assert!(
         (PAGES..=2 * PAGES).contains(&tables.len()),
