@@ -1219,6 +1219,61 @@ fn blocks_to_paragraphs_merges_normally_without_a_column_corridor_gh1806() {
     );
 }
 
+/// Paragraphs of a page whose left column ends on `left_end` and whose right column opens on
+/// `right_start`, the same geometry as the GH#1806 reproducer above.
+fn two_columns_meeting(left_end: &str, right_start: &str) -> Vec<String> {
+    let segments = vec![
+        column_seg(
+            "Left column opening line of the short band under the figure",
+            38.0,
+            251.0,
+            140.0,
+        ),
+        column_seg("continuing the left column's own paragraph text here", 38.0, 251.0, 129.0),
+        column_seg(left_end, 38.0, 251.0, 118.0),
+        column_seg(right_start, 307.0, 251.0, 120.5),
+        column_seg(
+            "and continues here with the right column's second line",
+            307.0,
+            251.0,
+            109.0,
+        ),
+        column_seg(
+            "and a third right column line completes the band here",
+            307.0,
+            251.0,
+            98.0,
+        ),
+    ];
+    blocks_to_paragraphs(segments, &[], &[])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect()
+}
+
+/// #4153: the left column stops in the middle of a sentence and the right column carries on in
+/// lowercase, so the two columns hold one paragraph.
+#[test]
+fn blocks_to_paragraphs_joins_a_sentence_that_runs_on_in_the_next_column_4153() {
+    let texts = two_columns_meeting(
+        "and this is the left column's last line, which runs on to",
+        "the right column, where the same sentence goes on",
+    );
+
+    assert_eq!(texts.len(), 1, "one paragraph runs through both columns, got {texts:?}");
+}
+
+/// #4153: a column that ends a sentence ends the paragraph, whatever the next column opens with.
+#[test]
+fn blocks_to_paragraphs_keeps_the_break_after_a_sentence_ends_at_a_column_foot_4153() {
+    let texts = two_columns_meeting(
+        "and this is the left column's last line, which ends here.",
+        "the right column opens in lowercase, as a list of names does",
+    );
+
+    assert_eq!(texts.len(), 2, "the sentence end keeps the columns apart, got {texts:?}");
+}
+
 #[test]
 fn should_honor_header_and_footer_flags_independently_for_geometric_page_numbers() {
     let cases = [(false, false), (true, false), (false, true), (true, true)];

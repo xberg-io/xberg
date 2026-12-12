@@ -31,6 +31,7 @@ use super::{ReadingOrderContext, ReadingOrderStrategy};
 use crate::error::Result;
 use crate::geometry::Rect;
 use crate::layout::TextSpan;
+use crate::layout::column_tail::{ColumnLine, closes_column_set, column_line_of};
 use crate::pipeline::{OrderedTextSpan, ReadingOrderInfo};
 
 /// Maximum density-array length for XY-cut projection profiles.
@@ -1296,6 +1297,24 @@ impl XYCutStrategy {
             .collect()
     }
 
+    /// The lowest line of the region and the indices above it, when that line closes the column
+    /// set split at `gutter_x` (`closes_column_set`, the rule the dense two-column repair applies
+    /// too): the line is read after every column above it.
+    fn split_column_set_tail(
+        all_spans: &[TextSpan],
+        indices: &[usize],
+        gutter_x: f32,
+    ) -> Option<(Vec<usize>, Vec<usize>)> {
+        let lines = group_indices_into_lines(all_spans, indices);
+        let (tail_line, rest) = lines.split_last()?;
+        let tail = column_line_of(all_spans, tail_line, gutter_x)?;
+        let above: Vec<ColumnLine> = rest
+            .iter()
+            .filter_map(|line| column_line_of(all_spans, line, gutter_x))
+            .collect();
+        closes_column_set(&above, &tail).then(|| (rest.concat(), tail_line.clone()))
+    }
+
     /// Index-based recursive partitioning — returns groups of indices into the input span slice.
     ///
     /// Avoids cloning TextSpan at every recursive split level. Spans are only
@@ -1399,7 +1418,25 @@ impl XYCutStrategy {
         // Classify once and pass to both prose detectors below; each gated on
         // `classify_region_kind == Prose` and re-ran the same line clustering. ~keep
         let region_kind = self.classify_region_kind(all_spans, indices);
-        if let Some(gutter_x) = self.detect_two_column_prose(all_spans, indices, region_kind) {
+        let prose_gutter = self.detect_two_column_prose(all_spans, indices, region_kind);
+        let mut narrow_gutter: Option<Option<f32>> = None;
+        let column_gutter = prose_gutter
+            .or_else(|| *narrow_gutter.insert(self.detect_narrow_gutter_prose(all_spans, indices, region_kind)));
+        // A line set below both columns is read after both, as the dense two-column repair reads it:
+        // a column cut would read it with the column it stands under, between the two halves. ~keep
+        if let Some((above, tail)) =
+            column_gutter.and_then(|gutter_x| Self::split_column_set_tail(all_spans, indices, gutter_x))
+        {
+            tracing::trace!(
+                above = above.len(),
+                tail = tail.len(),
+                "line below the column set read last"
+            );
+            let mut result = self.partition_indexed_in(all_spans, &above, depth + 1, in_header);
+            result.push(self.sort_indices(all_spans, &tail));
+            return result;
+        }
+        if let Some(gutter_x) = prose_gutter {
             if let Some((above, below)) = self.find_vertical_split_indexed(all_spans, indices) {
                 tracing::trace!(
                     above = above.len(),
@@ -1438,7 +1475,9 @@ impl XYCutStrategy {
         // the body across the peel — both halves then lose
         // enough gutter signal that the column cut never reaches
         // them on recursion. ~keep
-        if let Some(gutter_x) = self.detect_narrow_gutter_prose(all_spans, indices, region_kind) {
+        if let Some(gutter_x) =
+            narrow_gutter.unwrap_or_else(|| self.detect_narrow_gutter_prose(all_spans, indices, region_kind))
+        {
             let (left, right): (Vec<usize>, Vec<usize>) = indices
                 .iter()
                 .copied()
@@ -7482,6 +7521,47 @@ mod tests {
         let mut expected = block_order("R", 9);
         expected.extend(block_order("L", 10));
         expected.push("R9 line of prose text in the block".to_string());
+        assert_eq!(reading_order(&spans), expected);
+    }
+
+    /// A short line set under the left column is read after both columns, not between the halves.
+    /// The columns have a 20 pt step; the line follows a 40 pt step with nothing beside it.
+    #[test]
+    fn a_line_below_the_column_set_is_read_after_both_columns() {
+        let mut spans = prose_block(50.0, "L", 760.0, 20.0);
+        spans.extend(prose_block(320.0, "R", 760.0, 20.0));
+        spans.push(make_span_text(
+            50.0,
+            540.0,
+            120.0,
+            12.0,
+            "Published by Example Town",
+            12.0,
+        ));
+
+        let mut expected: Vec<String> = [block_order("L", 10), block_order("R", 10)].concat();
+        expected.push("Published by Example Town".to_string());
+        assert_eq!(reading_order(&spans), expected);
+    }
+
+    /// A column that runs on one line past the other keeps that line: it follows at the column's
+    /// own 20 pt step.
+    #[test]
+    fn a_longer_left_column_keeps_its_last_line_before_the_right_column() {
+        let mut spans = prose_block(50.0, "L", 760.0, 20.0);
+        spans.extend(prose_block(320.0, "R", 760.0, 20.0));
+        spans.push(make_span_text(
+            50.0,
+            560.0,
+            120.0,
+            12.0,
+            "Left column runs on by one more line",
+            12.0,
+        ));
+
+        let mut expected: Vec<String> = block_order("L", 10);
+        expected.push("Left column runs on by one more line".to_string());
+        expected.extend(block_order("R", 10));
         assert_eq!(reading_order(&spans), expected);
     }
 
