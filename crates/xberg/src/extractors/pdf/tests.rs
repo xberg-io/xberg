@@ -2864,6 +2864,178 @@ async fn test_scanned_pages_strategy_ocrs_implausible_pages() {
     assert_eq!(derived.extraction_method, Some(ExtractionMethod::Mixed));
 }
 
+/// Two pages: page one holds invented labels, each drawn one letter at a time (a letter, a space glyph, a
+/// letter), six labels to a row, so its native text reads as one-letter words; page two is ordinary prose.
+/// Only page one fails the native-text check, and only on its one-letter words. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+fn letter_by_letter_labels_pdf(labels: &[&str]) -> Vec<u8> {
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let font_id = document.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Courier",
+    });
+    let mut label_ops = vec![
+        Operation::new("BT", vec![]),
+        Operation::new("Tf", vec!["F1".into(), 6.into()]),
+    ];
+    for (row, row_labels) in labels.chunks(6).enumerate() {
+        let y = 760.0 - 8.0 * row as f32;
+        let mut x = 40.0_f32;
+        for label in row_labels {
+            for glyph in label.chars().flat_map(|letter| [letter, ' ']) {
+                label_ops.push(Operation::new(
+                    "Tm",
+                    vec![1.into(), 0.into(), 0.into(), 1.into(), x.into(), y.into()],
+                ));
+                label_ops.push(Operation::new("Tj", vec![Object::string_literal(glyph.to_string())]));
+                x += 3.6;
+            }
+            x += 3.6;
+        }
+    }
+    label_ops.push(Operation::new("ET", vec![]));
+    let mut prose_ops = vec![
+        Operation::new("BT", vec![]),
+        Operation::new("Tf", vec!["F1".into(), 11.into()]),
+    ];
+    for (row, line) in [
+        "The committee reviewed the annual budget and approved the proposal for the new library.",
+        "Members asked for a report on maintenance costs before the next meeting in the spring.",
+        "The chair thanked the volunteers and closed the session after the final vote was counted.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        prose_ops.push(Operation::new(
+            "Td",
+            vec![
+                (if row == 0 { 40 } else { 0 }).into(),
+                (if row == 0 { 700 } else { -16 }).into(),
+            ],
+        ));
+        prose_ops.push(Operation::new("Tj", vec![Object::string_literal(*line)]));
+    }
+    prose_ops.push(Operation::new("ET", vec![]));
+    let mut page_ids = Vec::new();
+    for operations in [label_ops, prose_ops] {
+        let content_id = document.add_object(Stream::new(
+            dictionary! {},
+            Content { operations }.encode().expect("label page content must encode"),
+        ));
+        page_ids.push(document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        }));
+    }
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => page_ids.iter().map(|id| Object::Reference(*id)).collect::<Vec<_>>(),
+            "Count" => 2,
+        }),
+    );
+    let catalog_id = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    document.trailer.set("Root", catalog_id);
+    let mut bytes = Vec::new();
+    document.save_to(&mut bytes).expect("label page PDF must serialize");
+    bytes
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+const LABEL_PAGE_WORDS: [&str; 6] = ["OAKLEAF", "MARLOW", "TERNWICK", "HOLLIS", "BRAMBLE", "SEDGE"];
+
+/// The content that an extraction of the two-page document returns when the OCR backend answers `ocr_text`. ~keep
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+async fn label_page_content_with_ocr(name: &'static str, ocr_text: &'static str) -> String {
+    use crate::core::config::{OcrConfig, OcrPipelineConfig, OcrPipelineStage, PageConfig};
+
+    let _backend = register_mock_ocr_backend(name, ocr_text);
+    let labels: Vec<&str> = (0..300)
+        .map(|n| LABEL_PAGE_WORDS[(n * 5 + n / 3) % LABEL_PAGE_WORDS.len()])
+        .collect();
+    // An explicit one-stage pipeline: the route that judges each OCR page against its native text. ~keep
+    let stage = OcrPipelineStage {
+        backend: name.to_string(),
+        priority: 100,
+        language: None,
+        tesseract_config: None,
+        paddle_ocr_config: None,
+        paddle_ocr_settings: None,
+        vlm_config: None,
+        backend_options: None,
+    };
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: name.to_string(),
+            language: vec!["eng".to_string()],
+            pipeline: Some(OcrPipelineConfig {
+                stages: vec![stage],
+                quality_thresholds: crate::core::config::OcrQualityThresholds::default(),
+            }),
+            ..Default::default()
+        }),
+        pages: Some(PageConfig {
+            extract_pages: true,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+    let internal = PdfExtractor::new()
+        .extract_content(&letter_by_letter_labels_pdf(&labels), "application/pdf", &config)
+        .await
+        .expect("the label document must extract");
+    crate::extraction::derive::derive_extraction_result(internal, false, crate::core::config::OutputFormat::Plain)
+        .content
+}
+
+/// OCR that answers a few words for the label page keeps under half of its letters: the page keeps its
+/// native text (#4015). ~keep
+#[tokio::test]
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[serial]
+async fn test_letter_by_letter_label_page_keeps_native_text_when_ocr_reads_little() {
+    const OCR_TEXT: &str = "OAKLEAF MARLOW TERNWICK";
+    let content = label_page_content_with_ocr("pdf-4015-reads-little", OCR_TEXT).await;
+    assert!(
+        content.split_whitespace().count() > 1500,
+        "the native letters must stay: {} words",
+        content.split_whitespace().count()
+    );
+    assert!(
+        !content.contains(OCR_TEXT),
+        "the three-word OCR answer must not replace the page"
+    );
+    assert!(content.contains("annual budget"), "page two keeps its native text");
+}
+
+/// Control: OCR that reads every label as a whole word keeps all the letters, so its text replaces the
+/// one-letter words of the page, as before (#4015). ~keep
+#[tokio::test]
+#[cfg(all(feature = "pdf", feature = "ocr"))]
+#[serial]
+async fn test_letter_by_letter_label_page_still_goes_to_ocr_when_ocr_reads_it_all() {
+    let labels: Vec<&str> = (0..300)
+        .map(|n| LABEL_PAGE_WORDS[(n * 5 + n / 3) % LABEL_PAGE_WORDS.len()])
+        .collect();
+    let ocr_text: &'static str = Box::leak(labels.join(" ").into_boxed_str());
+    let content = label_page_content_with_ocr("pdf-4015-reads-all", ocr_text).await;
+    assert!(
+        content.contains(ocr_text),
+        "OCR text that keeps every letter replaces the page: {content:?}"
+    );
+    assert!(content.contains("annual budget"), "page two keeps its native text");
+}
+
 /// A single page with a non-origin, negative-origin `MediaBox [10 -100 622 692]` (GH#1653)
 /// and two font sizes -- a 24pt heading line and a 10pt body paragraph, both at known raw
 /// user-space positions -- so hierarchy clustering assigns a heading level to the first and

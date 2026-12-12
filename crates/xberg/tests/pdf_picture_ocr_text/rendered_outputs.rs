@@ -1,4 +1,11 @@
 use super::*;
+use crate::helpers::FixedLineRenderer;
+use xberg::plugins::register_renderer;
+
+/// The name of the registered custom renderer, whose output is one line without the words.
+const FIXED_LINE_RENDERER: &str = "pdf-picture-text-fixed-line";
+/// What that renderer renders for every document.
+const FIXED_LINE: &str = "A rendering of the report.";
 
 /// The `images` settings each test of built page content runs with: `append_ocr_text` on (the
 /// default) and off.
@@ -71,4 +78,69 @@ fn a_custom_format_name_with_no_renderer_gives_plain_page_content_built_from_ele
             run.page_content(1)
         );
     }
+}
+
+/// Pages are not requested, so the result has none and `content` is all there is to check: JSON
+/// output, the built-in custom renderer `dot` and a registered custom renderer do not carry the
+/// picture words, with `append_ocr_text` on and off.
+#[test]
+fn json_dot_and_custom_renderer_content_has_no_picture_words_when_pages_are_not_requested() {
+    register_renderer(Arc::new(FixedLineRenderer {
+        name: FIXED_LINE_RENDERER,
+        line: FIXED_LINE,
+    }))
+    .expect("the renderer registers");
+    let formats = [
+        ("json", OutputFormat::Json),
+        ("dot", OutputFormat::Custom("dot".to_string())),
+        ("custom renderer", OutputFormat::Custom(FIXED_LINE_RENDERER.to_string())),
+    ];
+    let backends = [
+        "picture-text-content-only-json-append-on",
+        "picture-text-content-only-json-append-off",
+        "picture-text-content-only-dot-append-on",
+        "picture-text-content-only-dot-append-off",
+        "picture-text-content-only-custom-append-on",
+        "picture-text-content-only-custom-append-off",
+    ];
+    let mut backends = backends.into_iter();
+    let mut counts = Vec::new();
+    for (format_name, format) in formats {
+        for (setting, append_ocr_text) in APPEND_ON_AND_OFF {
+            let backend = backends.next().expect("one stub for each cell");
+            let run = extract(backend, &text_page_with_picture(), WORDS_FROM_THE_PICTURE, |config| {
+                config.output_format = format.clone();
+                config.pages = None;
+                config.images = Some(ImageExtractionConfig {
+                    append_ocr_text,
+                    ..Default::default()
+                });
+            });
+            assert_eq!(
+                run.picture_calls, 1,
+                "{format_name}, {setting}: one OCR call, on the picture"
+            );
+            assert!(
+                run.document.pages.is_none(),
+                "{format_name}, {setting}: pages were not requested"
+            );
+            if format_name == "custom renderer" {
+                assert_eq!(run.document.content, FIXED_LINE, "{setting}");
+            }
+            counts.push((format_name, setting, words_in(&run.document.content)));
+        }
+    }
+
+    assert_eq!(
+        counts,
+        vec![
+            ("json", "append_ocr_text on", 0),
+            ("json", "append_ocr_text off", 0),
+            ("dot", "append_ocr_text on", 0),
+            ("dot", "append_ocr_text off", 0),
+            ("custom renderer", "append_ocr_text on", 0),
+            ("custom renderer", "append_ocr_text off", 0),
+        ],
+        "each row: format, setting, picture words in `content`"
+    );
 }

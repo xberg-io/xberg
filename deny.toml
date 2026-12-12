@@ -149,6 +149,7 @@ skip = [
   { crate = "strum_macros@0.27.2", reason = "via strum" },
   { crate = "syn@1.0.109", reason = "via swift-bridge-build, swift-bridge-ir, swift-bridge-macro" },
   { crate = "syn@2.0.119", reason = "via aws-smithy-runtime-api-macros, axum-macros, cbindgen, darling_core and others" },
+  { crate = "sysinfo@0.40.5", reason = "benchmark-harness needs the fallible load_average of 0.40; xet-runtime builds against vendored/sysinfo 0.39" },
   { crate = "thiserror@1.0.69", reason = "via cargo_metadata, fast-socks5, oci-spec, ocipkg and others" },
   { crate = "thiserror-impl@1.0.69", reason = "via thiserror" },
   { crate = "tiff@0.9.1", reason = "mel_spec pins the image 0.24 stack (decision on #3873)" },

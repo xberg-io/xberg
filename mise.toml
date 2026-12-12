@@ -16,6 +16,7 @@ includes = [
   "mise-tasks/docs.toml",
   "mise-tasks/benchmark.toml",
   "mise-tasks/integrations.toml",
+  "mise-tasks/corpus.toml",
 ]
 
 [tools]
