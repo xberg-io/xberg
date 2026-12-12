@@ -531,6 +531,13 @@ class ReferenceTests(CheckCase):
         code, lines = self.check(env=dict(env, XBERG_PLANT_LOSS="noisy.txt"))
         assert (code, "LOST noisy.txt words x1" in lines) == (1, True)
 
+    def test_should_read_each_document_twice_when_the_run_names_no_pass_count(self) -> None:
+        env = {"FAKE_COUNTER": str(self.tmp / "counter")}
+        code, out = self.cli(self.tmp / "default", "--jobs", "1", env=env)
+        assert code == 0, out
+        rows = (self.tmp / "default" / "manifest.tsv").read_text().splitlines()
+        assert [ln.split("\t")[4] for ln in rows if ln.startswith("noisy.txt")] == ["1"]
+
     def test_should_check_every_document_once_over_two_shards(self) -> None:
         counts = []
         for i in range(2):

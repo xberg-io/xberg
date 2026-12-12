@@ -1,9 +1,9 @@
 name: CI Corpus Baseline
 
 # Reads every test document whole with the release CLI and writes its words to lists. Each run compares the new
-# lists with the lists of the last successful nightly run on main, so a lost word in any document fails the run.
-# The nightly run on main uploads its lists as the artifact corpus-words, which expires after 90 days. A manual run
-# with `rebaseline` compares nothing and uploads its lists, so a lost or unwanted reference is replaced. ~keep
+# lists with the newest published lists on main, so a lost word in any document fails the run. The nightly run
+# on main and a manual run with `rebaseline` upload their lists as the artifact corpus-words, which expires after
+# 90 days. A rebaseline run compares nothing, so a lost or unwanted reference is replaced. ~keep
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -133,9 +133,10 @@ jobs:
           tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
           echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
 
-      # A rebaseline run, no successful nightly run and a last successful run whose artifact expired or is gone all mean
-      # no reference: the run judges its lists against the floors alone, and a run that publishes replaces the
-      # reference. A download that fails while the artifact is listed fails here, so it never passes in silence. ~keep
+      # The reference is the newest live artifact corpus-words from main. Only a nightly run and a rebaseline run
+      # publish it, so a manual check run that published nothing is never the reference. A rebaseline run, or no live
+      # artifact, means no reference: the run judges its lists against the floors alone. A download that fails while
+      # the artifact is listed fails here, so it never passes in silence. ~keep
       - name: Download the reference lists
         env:
           GH_TOKEN: ${{ github.token }}
@@ -146,16 +147,11 @@ jobs:
             echo "A rebaseline run compares nothing, so there is no reference."
             exit 0
           fi
-          run_id="$(gh run list --workflow ci-corpus-baseline.yaml --branch main --event schedule --status success \
-            --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          run_id="$(gh api "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" --jq \
+            '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")]
+            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
           if [ -z "$run_id" ]; then
-            echo "No successful nightly run exists, so there is no reference."
-            exit 0
-          fi
-          live="$(gh api "repos/$GH_REPO/actions/runs/$run_id/artifacts?name=corpus-words" \
-            --jq '[.artifacts[] | select(.expired | not)] | length')"
-          if [ "$live" -eq 0 ]; then
-            echo "The artifact corpus-words of run $run_id is expired or missing, so there is no reference."
+            echo "No run on main holds a live corpus-words artifact, so there is no reference."
             exit 0
           fi
           gh run download "$run_id" --name corpus-words --dir reference
@@ -163,11 +159,8 @@ jobs:
           test -s reference/commit.txt
           echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
 
-      # The nightly run reads each document once, which halves the runner time; a manual run reads it twice and so
-      # tells a stable word from a noisy one. ~keep
+      # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. ~keep
       - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
-        env:
-          NOISE_PASSES: ${{ github.event_name == 'schedule' && '1' || '2' }}
         run: |
           on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
           echo "documents on disk: $on_disk"
@@ -178,8 +171,7 @@ jobs:
             test $((on_disk * 100)) -ge $((listed * 90))
           fi
           python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
-            --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)" \
-            --noise-passes "$NOISE_PASSES"
+            --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)"
 
       - name: Upload the lists of this shard
         if: ${{ github.event_name == 'schedule' || inputs.rebaseline }}

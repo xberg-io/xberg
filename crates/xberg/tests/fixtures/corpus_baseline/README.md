@@ -2,15 +2,15 @@
 
 The workflow `ci-corpus-baseline.yaml` reads every test document in `test_documents` whole with the release CLI. It reads the tracked files and the objects of `corpus.lock.json`, without the repository tooling listed in `scripts/ci/corpus-baseline/tooling.json`. A lost word in any document fails the run, unless the ledger names that loss.
 
-No word list is stored in the repository. The reference is the artifact `corpus-words` of the last successful nightly run on main.
+No word list is stored in the repository. The reference is the newest live artifact `corpus-words` from main.
 
 ## When CI runs
 
 The workflow runs nightly and on a manual dispatch from main, in two shards. It has no pull request trigger and no push trigger.
-Each run downloads the artifact of the last successful scheduled run on main and compares its new lists with it.
+Each run downloads that artifact and compares its new lists with it. The newest artifact wins, so a rebaseline run becomes the reference. A manual check run uploads nothing, so it is never the reference.
 Only the nightly run and a manual run with the `rebaseline` input upload lists. The artifact holds the commit in `commit.txt`, and it expires after 90 days.
 A `rebaseline` run compares nothing: it judges its lists against the floors alone and publishes them as the new reference.
-If no successful nightly run exists, or its artifact is expired or gone, the run writes its lists, compares nothing and passes. It prints `no reference existed`. The next nightly run publishes the reference.
+If no live artifact exists, because none was published or every one expired, the run compares nothing and judges its lists against the floors alone. It prints `no reference existed`. A nightly run or a rebaseline run then publishes its lists as the reference.
 If the artifact is listed but the download fails, or it holds no `manifest.tsv` or `commit.txt`, the run fails.
 If the reference lists a document as `ok` and holds no word list for it, the run fails with `INCOMPLETE`.
 A manual run waits for a running or a waiting nightly run. It never cancels it, so the nightly run always reaches the step that publishes the lists. Up to 100 runs wait in the queue; when it is full, GitHub cancels the newest run.
@@ -28,7 +28,7 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 | `commit.txt` | the commit of the run that wrote the lists |
 
 A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding.
-A manual run reads each document twice. The nightly run reads it once, so it has no `noise 1` mark. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
+Every run reads each document twice. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
 A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
 A document that fails to read gets one more try.
 
