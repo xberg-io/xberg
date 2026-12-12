@@ -951,7 +951,20 @@ pub(crate) struct MixedOcrRun {
     /// hold a formula region. `None` without a formula model, without layout data, on the early
     /// returns and the `Prepared` path, and when no replaced page holds a formula region.
     #[cfg(feature = "formula-recognition")]
-    pub(crate) formula_layout_inputs: Option<PreparedLayoutInputs>,
+    pub(crate) formula_layout_inputs: Option<MixedFormulaLayout>,
+}
+
+/// The layout inputs of a mixed run's replaced pages, with the provider that this run's own layout pass ended on.
+/// The provider travels with the pages it produced, so the formula stage reads each batch on its own provider. ~keep
+#[cfg(all(
+    any(feature = "ocr", feature = "ocr-pipeline"),
+    feature = "pdf",
+    feature = "formula-recognition"
+))]
+pub(crate) struct MixedFormulaLayout {
+    pub(crate) images: Vec<image::DynamicImage>,
+    pub(crate) detections: Vec<crate::layout::DetectionResult>,
+    pub(crate) acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
@@ -1322,6 +1335,8 @@ struct MixedOcrContext<'a> {
     certified_background: bool,
     #[cfg(feature = "layout-detection")]
     resolved_layout_inputs: Option<PreparedLayoutInputs>,
+    #[cfg(feature = "formula-recognition")]
+    resolved_layout_acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
     #[cfg_attr(
         not(any(feature = "ocr", all(feature = "tokio-runtime", not(target_arch = "wasm32")))),
         allow(dead_code)
@@ -1416,6 +1431,8 @@ struct SelectedMixedOcrPages {
 struct ResolvedMixedLayout {
     raster_dpis: crate::pdf::render::OcrRasterDpis,
     inputs: Option<PreparedLayoutInputs>,
+    #[cfg(feature = "formula-recognition")]
+    acceleration_override: Option<crate::core::config::acceleration::AccelerationConfig>,
     warning: Option<crate::types::ProcessingWarning>,
     glyph_drop_warnings: Vec<crate::types::ProcessingWarning>,
 }
@@ -1710,6 +1727,8 @@ impl<'a> MixedOcrContext<'a> {
             certified_background: super::symbol_noise_background::certified_source(content),
             #[cfg(feature = "layout-detection")]
             resolved_layout_inputs: layout.inputs,
+            #[cfg(feature = "formula-recognition")]
+            resolved_layout_acceleration: layout.acceleration_override,
             mixed_route_layout_active,
             total,
             raster_dpis,
@@ -2017,6 +2036,8 @@ async fn resolve_mixed_ocr_layout(
     config: &ExtractionConfig,
 ) -> ResolvedMixedLayout {
     let mut layout_raster_dpis = crate::pdf::render::OcrRasterDpis::new();
+    #[cfg(feature = "formula-recognition")]
+    let mut layout_acceleration = None;
     let (inputs, warning, glyph_drop_warnings): MixedLayoutOutcome = if let MixedLayoutInputs::Prepared(_) =
         layout_inputs
     {
@@ -2049,12 +2070,18 @@ async fn resolve_mixed_ocr_layout(
                             raster_dpis,
                             ..
                         },
+                    #[cfg(feature = "formula-recognition")]
+                    acceleration_override,
                     warning,
                     ..
                 },
                 glyph_drop_warnings,
             )) => {
                 layout_raster_dpis = raster_dpis;
+                #[cfg(feature = "formula-recognition")]
+                {
+                    layout_acceleration = acceleration_override;
+                }
                 (
                     Some(super::super::prepare_ocr_layout_inputs(images, detections)),
                     warning,
@@ -2092,6 +2119,8 @@ async fn resolve_mixed_ocr_layout(
     ResolvedMixedLayout {
         raster_dpis: layout_raster_dpis,
         inputs,
+        #[cfg(feature = "formula-recognition")]
+        acceleration_override: layout_acceleration,
         warning,
         glyph_drop_warnings,
     }
@@ -5744,7 +5773,12 @@ impl MixedOcrContext<'_> {
             self.resolved_layout_inputs.take(),
             &accepted_replacements,
             self.config,
-        );
+        )
+        .map(|(images, detections)| MixedFormulaLayout {
+            images,
+            detections,
+            acceleration_override: self.resolved_layout_acceleration.take(),
+        });
         MixedOcrRun {
             output: (
                 result,

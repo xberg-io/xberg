@@ -193,15 +193,58 @@ fn run_layout_with_auto_cpu_retry<T>(
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, target_os = "macos", feature = "pdf", feature = "layout-detection"))]
 fn rtdetr_acceleration_override(
     layout_config: &LayoutDetectionConfig,
     execution_provider_overridden: bool,
 ) -> Option<AccelerationConfig> {
+    rtdetr_acceleration_override_on(
+        layout_config,
+        execution_provider_overridden,
+        rtdetr_runs_on_cpu_for_auto(),
+    )
+}
+
+/// Whether RT-DETR runs on CPU for an unset or automatic provider, as it does on macOS. A test sets
+/// `STUB_RTDETR_CPU_FOR_AUTO` to stand in for macOS. ~keep
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn rtdetr_runs_on_cpu_for_auto() -> bool {
+    #[cfg(test)]
+    if let Ok(stubbed) = STUB_RTDETR_CPU_FOR_AUTO.try_with(|stubbed| *stubbed) {
+        return stubbed;
+    }
+    cfg!(target_os = "macos")
+}
+
+/// The provider override of a layout run that its formulas follow. A CPU retry moves them. The CPU choice
+/// of RT-DETR for an automatic provider does not: it is made for the layout model alone, and formulas keep
+/// the provider the configuration names. ~keep
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "formula-recognition"))]
+pub(super) fn formula_acceleration_override(
+    config: &crate::core::config::ExtractionConfig,
+    acceleration_override: Option<AccelerationConfig>,
+) -> Option<AccelerationConfig> {
+    let layout = config.resolved_layout_config()?;
+    let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
+    let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
+    if rtdetr_acceleration_override_on(&layout, execution_provider_overridden, cpu_for_auto).is_some() {
+        None
+    } else {
+        acceleration_override
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn rtdetr_acceleration_override_on(
+    layout_config: &LayoutDetectionConfig,
+    execution_provider_overridden: bool,
+    cpu_for_auto: bool,
+) -> Option<AccelerationConfig> {
     if execution_provider_overridden {
         return None;
     }
-    let effective = crate::layout::models::rtdetr::effective_acceleration(layout_config.acceleration.as_ref());
+    let effective =
+        crate::layout::models::rtdetr::effective_acceleration_on(layout_config.acceleration.as_ref(), cpu_for_auto);
     if effective.as_ref() == layout_config.acceleration.as_ref() {
         None
     } else {
@@ -308,14 +351,22 @@ async fn run_layout_for_pdf_pages_async_with_pages(
         let owned_images_config = budget.images_config.cloned();
         let owned_pages = pages.cloned();
         let owned_cancel = cancel.cloned();
+        #[cfg(test)]
+        let stub_run = STUB_LAYOUT_RUN.try_with(Clone::clone).ok();
+        let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
-            let acceleration_override = rtdetr_acceleration_override(&owned_config, execution_provider_overridden);
+            let acceleration_override =
+                rtdetr_acceleration_override_on(&owned_config, execution_provider_overridden, cpu_for_auto);
             let result = run_layout_with_auto_cpu_retry(
                 &owned_config,
                 execution_provider_overridden,
                 acceleration_override,
                 |attempt_config| {
+                    #[cfg(test)]
+                    if let Some(run) = &stub_run {
+                        return run(attempt_config);
+                    }
                     run_layout_for_pdf_pages_with_security_limits_and_pages(
                         owned_content.clone(),
                         attempt_config,
@@ -360,6 +411,77 @@ pub(crate) fn inherit_test_selected_page_detections<F: std::future::Future>(
             Some(detection) => TEST_SELECTED_PAGE_DETECTIONS.scope(detection, future).await,
             None => future.await,
         }
+    }
+}
+
+// A test double for the layout model run: when a task sets it with `scope`, every attempt of a layout run that
+// the task awaits calls it instead of the model, with the config of that attempt. A double that fails on the
+// first provider and succeeds on CPU forces the layout stage through its real CPU retry. The run reads it
+// before it enters the blocking worker, so no other task sees it. ~keep
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+tokio::task_local! {
+    pub(super) static STUB_LAYOUT_RUN: StubLayoutRun;
+}
+
+// A test double for the platform: `true` makes RT-DETR run on CPU for an automatic provider, as on macOS. ~keep
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+tokio::task_local! {
+    pub(super) static STUB_RTDETR_CPU_FOR_AUTO: bool;
+}
+
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+pub(super) type StubLayoutRun = std::sync::Arc<
+    dyn Fn(&LayoutDetectionConfig) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> + Send + Sync,
+>;
+
+/// The error a failed model run returns, which the layout stage treats as retryable on CPU. ~keep
+#[cfg(all(
+    test,
+    paddle_ocr,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr",
+    feature = "formula-recognition"
+))]
+pub(super) fn stub_inference_run_error() -> XbergError {
+    XbergError::Other(format!("{LAYOUT_INFERENCE_RUN_ERROR_PREFIX} stub model run failed"))
+}
+
+/// The output of a layout run that found one `detection` on each page, in order, with the `image` it shows. ~keep
+#[cfg(all(
+    test,
+    paddle_ocr,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr",
+    feature = "formula-recognition"
+))]
+pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::DetectionResult)>) -> LayoutRunOutput {
+    let (mut images, mut results, mut hints, mut detections) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let rendered_pages = vec![true; pages.len()];
+    for (page_index, (image, detection)) in pages.into_iter().enumerate() {
+        let page = RenderedLayoutPage {
+            page_index,
+            page_width_pts: 612.,
+            page_height_pts: 792.,
+            rotation: 0,
+            image: Some(image),
+            raster_dpi: None,
+            run_inference: true,
+            render_failure: None,
+            inference_crop: None,
+        };
+        let page = assemble_layout_page(page, Some(detection));
+        images.push(std::sync::Arc::new(page.image));
+        results.push(page.result);
+        hints.push(page.hints);
+        detections.push(page.detection);
+    }
+    LayoutRunOutput {
+        data: Some((images, results, hints, detections)),
+        gate_decisions: None,
+        raster_dpis: Default::default(),
+        rendered_pages,
     }
 }
 

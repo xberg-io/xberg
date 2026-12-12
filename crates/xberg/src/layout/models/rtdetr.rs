@@ -4,7 +4,6 @@ use image::RgbImage;
 use ndarray::{Array, Array2, Array4};
 
 use crate::core::config::acceleration::AccelerationConfig;
-#[cfg(target_os = "macos")]
 use crate::core::config::acceleration::ExecutionProviderType;
 use crate::inference::{InferenceSession, InferenceTensor, default_backend};
 use crate::layout::error::LayoutError;
@@ -28,9 +27,13 @@ type BatchTensors = (Array4<f32>, Array2<i64>, Vec<(u32, u32)>);
 type ParsedBatchOutputs = (Vec<f32>, Vec<f32>, Vec<i64>, usize);
 
 pub(crate) fn effective_acceleration(accel: Option<&AccelerationConfig>) -> Option<AccelerationConfig> {
+    effective_acceleration_on(accel, cfg!(target_os = "macos"))
+}
+
+/// [`effective_acceleration`] for a platform that is named, so a test can stand in for macOS. ~keep
+pub(crate) fn effective_acceleration_on(accel: Option<&AccelerationConfig>, macos: bool) -> Option<AccelerationConfig> {
     // The current RT-DETR export fails under CoreML; keep auto reliable while preserving explicit CoreML.
-    #[cfg(target_os = "macos")]
-    if accel.is_none_or(|config| config.provider == ExecutionProviderType::Auto) {
+    if macos && accel.is_none_or(|config| config.provider == ExecutionProviderType::Auto) {
         return Some(AccelerationConfig {
             provider: ExecutionProviderType::Cpu,
             device_id: accel.map_or(0, |config| config.device_id),

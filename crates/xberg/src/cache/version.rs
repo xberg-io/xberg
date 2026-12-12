@@ -179,7 +179,8 @@
 /// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 76;
+/// Invalidate cached results made before formula and image layout reads took the global acceleration setting, and cached PDFs whose failed formula read had no warning (#3725, #3726, #3730). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 77;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -225,6 +226,19 @@ pub(crate) fn versioned_cache_key(cache_key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The generation of main when the provider resolver merged. Another change that bumps the generation
+    /// moves this number up in the same commit. ~keep
+    const MAIN_GENERATION_AT_MERGE: u32 = 76;
+
+    // The provider resolver made results cached before it unreachable (#3725, #3726, #3730). A generation
+    // that does not pass the one of main serves them again. ~keep
+    #[test]
+    fn the_cache_generation_passes_the_one_main_had_when_the_provider_resolver_merged() {
+        // `black_box` keeps the comparison a runtime check: a constant assertion is a lint error. ~keep
+        let generation = std::hint::black_box(CACHE_SCHEMA_VERSION);
+        assert!(generation > MAIN_GENERATION_AT_MERGE, "generation was {generation}");
+    }
 
     #[test]
     fn tag_is_eight_lowercase_hex_characters() {
