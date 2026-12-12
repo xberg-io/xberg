@@ -975,6 +975,41 @@ fn resolve_local_backend(model_type: &crate::core::config::EmbeddingModelType) -
     }
 }
 
+/// Sequence length the ONNX engine is built with; part of the engine cache key.
+#[cfg(feature = "embeddings")]
+fn engine_max_sequence_length(config: &crate::core::config::EmbeddingConfig) -> usize {
+    config
+        .max_sequence_length
+        .unwrap_or(DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH)
+}
+
+/// Fetch or build the cached ONNX engine for `config`; extraction and [`warm_embedding_config`]
+/// share it so both resolve the same cache key.
+#[cfg(feature = "embeddings")]
+fn onnx_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Result<Arc<EmbeddingEngine>> {
+    let (repo, model_file, additional_files, pooling) = resolve_model_info(&config.model)?;
+    get_or_init_engine(
+        &repo,
+        &model_file,
+        &additional_files,
+        pooling,
+        engine_max_sequence_length(config),
+        config.cache_dir.clone(),
+        config.into(),
+        config.acceleration.clone(),
+    )
+}
+
+/// Build the engine an extraction with `config` will request, so its first request is a cache hit.
+///
+/// Unlike [`warm_model`], this honours `max_sequence_length` and `acceleration`, which are part of
+/// the engine cache key. Excluded from the language bindings via alef.toml `[exclude].functions`.
+#[cfg(feature = "embeddings")]
+#[cfg_attr(alef, alef(skip))]
+pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
+    onnx_engine(config).map(|_| ())
+}
+
 /// ONNX-backed local embedding path (the historical `Preset`/`Custom` behavior).
 #[cfg(feature = "embeddings")]
 fn embed_texts_onnx<T: AsRef<str>>(
@@ -982,19 +1017,7 @@ fn embed_texts_onnx<T: AsRef<str>>(
     config: &crate::core::config::EmbeddingConfig,
 ) -> crate::Result<Vec<Vec<f32>>> {
     let chunk_count = texts.len();
-    let (repo, model_file, additional_files, pooling) = resolve_model_info(&config.model)?;
-    let engine = get_or_init_engine(
-        &repo,
-        &model_file,
-        &additional_files,
-        pooling,
-        config
-            .max_sequence_length
-            .unwrap_or(DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH),
-        config.cache_dir.clone(),
-        config.into(),
-        config.acceleration.clone(),
-    )?;
+    let engine = onnx_engine(config)?;
 
     let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
     let mut embeddings = engine.embed(&text_refs, config.batch_size).map_err(|e| {
@@ -1328,6 +1351,18 @@ mod permit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn engine_max_sequence_length_honours_config_and_defaults() {
+        let mut config = crate::core::config::EmbeddingConfig::default();
+        assert_eq!(
+            engine_max_sequence_length(&config),
+            DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH
+        );
+        config.max_sequence_length = Some(256);
+        assert_eq!(engine_max_sequence_length(&config), 256);
+    }
 
     /// Fail-closed guarantee: every hosted preset's weight file (and any external-data
     /// sibling) must be pinned in `presets.sha256sum`, so `download_model_files` can

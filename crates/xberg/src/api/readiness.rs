@@ -158,6 +158,20 @@ fn check_available(family: WarmFamily, config: &ExtractionConfig) -> Result<()> 
     }
 }
 
+/// The layout config extraction builds its engine with: global acceleration folded in, defaults when
+/// `layout` is absent. `LayoutEngine::matches_config` compares the whole config, so warming any other
+/// shape leaves the first request to build a second session.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
+fn layout_warm_config(config: &ExtractionConfig) -> crate::core::config::layout::LayoutDetectionConfig {
+    config
+        .resolved_layout_config()
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_default()
+}
+
 /// Build the session for one family; the result stays in the process-wide cache that
 /// extraction requests draw from.
 fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
@@ -169,7 +183,7 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
                 any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
             ))]
             {
-                let layout_config = config.layout.clone().unwrap_or_default();
+                let layout_config = layout_warm_config(config);
                 let thread_budget =
                     crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
                 let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
@@ -181,7 +195,7 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
         {
             #[cfg(feature = "embeddings")]
             if let Some(embedding) = config.chunking.as_ref().and_then(|c| c.embedding.as_ref()) {
-                crate::embeddings::warm_model(&embedding.model, embedding.cache_dir.clone())?;
+                crate::embeddings::warm_embedding_config(embedding)?;
             }
         }
     }
@@ -240,6 +254,28 @@ mod tests {
             vec![WarmFamily::Layout, WarmFamily::Embeddings]
         );
         assert!(parse_families("").unwrap().is_empty());
+    }
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ))]
+    #[test]
+    fn layout_warm_config_inherits_global_acceleration() {
+        use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
+        let config = ExtractionConfig {
+            layout: Some(Default::default()),
+            acceleration: Some(AccelerationConfig {
+                provider: ExecutionProviderType::Cpu,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            layout_warm_config(&config).acceleration.map(|a| a.provider),
+            Some(ExecutionProviderType::Cpu)
+        );
+        assert!(layout_warm_config(&ExtractionConfig::default()).acceleration.is_none());
     }
 
     #[test]
