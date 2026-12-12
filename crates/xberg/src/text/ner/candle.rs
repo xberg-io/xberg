@@ -13,7 +13,7 @@ use xberg_gliner::candle::Gliner2Candle;
 
 use crate::Result;
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::text::ner::NerBackend;
 use crate::types::entity::{Entity, EntityCategory};
 
@@ -29,7 +29,7 @@ type CandleBackendCacheKey = (PathBuf, Option<PathBuf>);
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
 static CANDLE_BACKEND_CACHE: LazyLock<EngineCache<CandleBackendCacheKey, CandleBackend>> =
-    LazyLock::new(EngineCache::unbounded);
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Wraps [`Gliner2Candle`] behind the [`NerBackend`] trait.
 ///
@@ -191,6 +191,18 @@ fn category_to_label(cat: &EntityCategory) -> &str {
         EntityCategory::Url => "url",
         EntityCategory::Custom(s) => s.as_str(),
     }
+}
+
+/// Bound the resident engines of this module's cache, or lift the bound with `None`.
+#[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    CANDLE_BACKEND_CACHE.set_limit(max_resident);
+}
+
+#[cfg(test)]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ner-candle-backend"))]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    CANDLE_BACKEND_CACHE.limit()
 }
 
 #[cfg(test)]

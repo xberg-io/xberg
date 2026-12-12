@@ -10,7 +10,7 @@
 use std::sync::{Arc, LazyLock};
 
 use crate::core::config::ExtractionConfig;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::transcription::decode::{PcmAudio, decode_audio_to_pcm};
 use crate::transcription::engine::{TranscriptionWindowWarning, WhisperEngine};
@@ -82,7 +82,8 @@ fn push_transcription_warnings(doc: &mut InternalDocument, warnings: &[Transcrip
 /// Process-wide cache of loaded `WhisperEngine` instances, keyed by the
 /// canonical model paths (encoder|tokenizer). Mirrors the pattern in
 /// `crate::reranking::get_or_init_engine`.
-static ENGINES: LazyLock<EngineCache<String, WhisperEngine>> = LazyLock::new(EngineCache::unbounded);
+static ENGINES: LazyLock<EngineCache<String, WhisperEngine>> =
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 /// Semaphore that limits the number of concurrent Whisper inference calls.
 ///
@@ -544,6 +545,16 @@ mod permit_tests {
         assert!(err.to_string().contains("whisper inference failed"), "{err}");
         assert!(err.to_string().contains("decoder rejected the clip"), "{err}");
     }
+}
+
+/// Bound the resident engines of this module's cache, or lift the bound with `None`.
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    ENGINES.set_limit(max_resident);
+}
+
+#[cfg(test)]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    ENGINES.limit()
 }
 
 #[cfg(test)]

@@ -490,3 +490,55 @@ fn should_not_treat_a_script_as_in_place_when_its_base_is_itself_moved() {
     moved.insert(SegmentKey::from(&page.segments[0]));
     assert!(!in_place(&before, 1, &insertions, &moved));
 }
+
+#[test]
+fn should_not_treat_a_script_as_in_place_when_an_earlier_script_differs_only_in_style() {
+    let (page, insertions) = two_scripts_on_one_base();
+    let restyled = SegmentData {
+        is_bold: true,
+        ..page.segments[1].clone()
+    };
+    let moved = moved_scripts(&insertions);
+    let before = [&page.segments[0], &restyled, &page.segments[2]];
+    assert!(!in_place(&before, 2, &insertions, &moved));
+    let exact: Vec<_> = page.segments.iter().collect();
+    assert!(
+        in_place(&exact, 2, &insertions, &moved),
+        "the unchanged order is in place"
+    );
+}
+
+#[test]
+fn should_reject_literal_prime_when_only_a_restyled_base_or_right_record_is_adjacent() {
+    let (page, paragraphs) = literal_prime_paragraphs();
+    let [base, right] = [
+        paragraphs[1].lines[0].segments[0].clone(),
+        paragraphs[1].lines[0].segments[1].clone(),
+    ];
+    let restyled = |segment: &SegmentData| SegmentData {
+        is_bold: true,
+        ..segment.clone()
+    };
+    let filler = SegmentData {
+        text: "z".to_owned(),
+        ..right.clone()
+    };
+
+    let mut split = paragraphs.clone();
+    let mut second_line = split[1].lines[0].clone();
+    split[1].lines[0].segments = vec![base.clone(), filler.clone()];
+    second_line.segments = vec![restyled(&base), right.clone()];
+    split[1].lines.push(second_line);
+    let original = format!("{split:?}");
+    assert!(
+        !associate_surviving_suffixes(&mut split, &page),
+        "(base, filler) and (restyled base, right) each match only one side"
+    );
+    assert_eq!(format!("{split:?}"), original);
+
+    let mut restyled_right = paragraphs.clone();
+    restyled_right[1].lines[0].segments = vec![base, restyled(&right)];
+    let original = format!("{restyled_right:?}");
+    assert!(!associate_surviving_suffixes(&mut restyled_right, &page));
+    assert_eq!(format!("{restyled_right:?}"), original);
+}

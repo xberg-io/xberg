@@ -31,8 +31,8 @@ REVISION_PATH = SCRIPT_DIR / "tessdata_best.revision"
 MANIFEST_PATH = SCRIPT_DIR / "tessdata_best.sha256"
 ALL_MANIFEST_PATH = SCRIPT_DIR / "tessdata_best.all.sha256"
 
-# The thirteen languages the images install from Debian, plus the vertical Japanese and the Korean
-# models, and equ (equation detection). The best directory is read-only and searched for best
+# The thirteen languages the images install from Debian, plus Fraktur (deu_latf), the vertical
+# Japanese and the Korean models, and equ (equation detection). The best directory is read-only and searched for best
 # requests only, so osd and equ must be in it for orientation and equation detection to keep
 # working; chi_sim and jpn_vert also serve the script retries. Shared by core-best and full-best.
 IMAGE_LANGUAGES = (
@@ -40,6 +40,7 @@ IMAGE_LANGUAGES = (
     "chi_sim",
     "chi_tra",
     "deu",
+    "deu_latf",
     "eng",
     "equ",
     "fra",
