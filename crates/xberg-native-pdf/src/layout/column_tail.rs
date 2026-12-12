@@ -1,0 +1,241 @@
+//! A line set below a column set, and the line grouping the column passes share.
+//!
+//! Both column orderings (the dense two-column repair in `xberg` and the column-aware XY-cut)
+//! must agree on one question: is a line the tail of the page, set apart below every column and
+//! read after all of them, or is it the last line of its own column? [`closes_column_set`] is the
+//! one place that answers it.
+
+use super::TextSpan;
+
+/// Two spans on the same visual line never differ in `y` by more than sub-point float noise from
+/// the PDF coordinate transform; two distinct lines are always at least a line-height apart
+/// (about 14pt for 11pt text, and body text is never set with negative leading). 0.5pt sits
+/// comfortably inside the first gap and nowhere near the second.
+pub const LINE_Y_TOLERANCE_PTS: f32 = 0.5;
+
+/// How far, in ems of the tail line's own type size, the step down to the tail line must exceed
+/// the largest step between the lines inside its column. A column's paragraph gaps and its
+/// line-to-line noise stay under it, so only a line set clearly apart from the column text leaves
+/// the column. A real page sets a 28.9pt step below a column whose largest step is 26.3pt, with
+/// the tail in 8pt type under 11pt body text: 0.25 em of 8pt is 2.0pt, and the same em measured in
+/// the larger type would be 2.75pt and keep the line in its column.
+pub const COLUMN_SET_TAIL_EXTRA_STEP_EM: f32 = 0.25;
+
+/// Sort every span index top-to-bottom, then left-to-right.
+pub fn spans_sorted_top_to_bottom(spans: &[TextSpan]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by(|&a, &b| {
+        spans[b]
+            .bbox
+            .y
+            .total_cmp(&spans[a].bbox.y)
+            .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
+    });
+    order
+}
+
+/// Bucket a top-to-bottom-sorted span order into visual lines.
+///
+/// A line is anchored on its topmost span; a new line starts once `y` drifts more than
+/// [`LINE_Y_TOLERANCE_PTS`] from that anchor, so gradual drift across many spans can never chain
+/// unrelated lines together. Each line is then re-sorted left-to-right on its own (a handful of
+/// spans at most) so that two spans on the same line with slightly different `y` cannot leave the
+/// line out of x-order.
+pub fn group_into_lines(spans: &[TextSpan], order: &[usize]) -> Vec<Vec<usize>> {
+    let mut lines: Vec<Vec<usize>> = Vec::new();
+    let mut anchor_y = f32::NAN;
+    for &index in order {
+        let y = spans[index].bbox.y;
+        if lines.is_empty() || (anchor_y - y).abs() > LINE_Y_TOLERANCE_PTS {
+            anchor_y = y;
+            lines.push(Vec::new());
+        }
+        lines.last_mut().expect("just pushed above").push(index);
+    }
+    for line in &mut lines {
+        line.sort_by(|&a, &b| spans[a].bbox.x.total_cmp(&spans[b].bbox.x));
+    }
+    lines
+}
+
+/// The largest type size on `line`, falling back to a span's height where a span has no size.
+pub fn line_type_size(spans: &[TextSpan], line: &[usize]) -> f32 {
+    line.iter()
+        .map(|&index| {
+            let span = &spans[index];
+            if span.font_size.is_finite() && span.font_size > 0.0 {
+                span.font_size
+            } else {
+                span.bbox.height
+            }
+        })
+        .filter(|size| size.is_finite())
+        .fold(0.0_f32, f32::max)
+}
+
+/// What [`closes_column_set`] needs to know about one inked line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ColumnLine {
+    /// Baseline `y` of the line, in points (larger is higher on the page).
+    pub y: f32,
+    /// Type size of the line, in points.
+    pub size: f32,
+    /// The line has inked text left of the gutter.
+    pub left_ink: bool,
+    /// The line has inked text right of the gutter.
+    pub right_ink: bool,
+}
+
+/// The facts of `line` for [`closes_column_set`], or `None` when the line has no inked span.
+/// A span belongs to the left column when its left edge is left of `split_x`.
+pub fn column_line_of(spans: &[TextSpan], line: &[usize], split_x: f32) -> Option<ColumnLine> {
+    let first = *line.first()?;
+    let (mut left_ink, mut right_ink) = (false, false);
+    for &index in line {
+        let span = &spans[index];
+        if span.text.trim().is_empty() {
+            continue;
+        }
+        if span.bbox.x < split_x {
+            left_ink = true;
+        } else {
+            right_ink = true;
+        }
+    }
+    (left_ink || right_ink).then(|| ColumnLine {
+        y: spans[first].bbox.y,
+        size: line_type_size(spans, line),
+        left_ink,
+        right_ink,
+    })
+}
+
+/// Whether `tail`, a line with no column text after it, is set below the whole column set and is
+/// read after every column, not as the last line of its own.
+///
+/// `above` holds the inked lines of the band above `tail`, top to bottom. `tail` closes the set
+/// when all of these hold:
+///
+/// - All its ink lies in one column, and every line above it is higher on the page.
+/// - The other column has text above it.
+/// - The step down from the last line above it in its own column exceeds that column's largest
+///   step by [`COLUMN_SET_TAIL_EXTRA_STEP_EM`] of the tail's type size. A longer column keeps its
+///   last lines, which follow at the column's own steps.
+/// - The column has two lines to measure a step of its own with, counted from where the other
+///   column starts: a title above both columns is not one of its steps.
+pub fn closes_column_set(above: &[ColumnLine], tail: &ColumnLine) -> bool {
+    let left = match (tail.left_ink, tail.right_ink) {
+        (true, false) => true,
+        (false, true) => false,
+        _ => return false,
+    };
+    if above.iter().any(|line| !(line.y > tail.y)) {
+        return false;
+    }
+    let other_ink = |line: &&ColumnLine| if left { line.right_ink } else { line.left_ink };
+    let Some(other_top) = above.iter().filter(other_ink).map(|line| line.y).reduce(f32::max) else {
+        return false;
+    };
+    let column: Vec<&ColumnLine> = above
+        .iter()
+        .filter(|line| if left { line.left_ink } else { line.right_ink })
+        .filter(|line| line.y <= other_top + line.size)
+        .collect();
+    let [.., last] = column.as_slice() else {
+        return false;
+    };
+    if column.len() < 2 {
+        return false;
+    }
+    let largest_step = column
+        .windows(2)
+        .map(|pair| pair[0].y - pair[1].y)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let step = last.y - tail.y;
+    tail.size > 0.0 && step.is_finite() && step > largest_step + COLUMN_SET_TAIL_EXTRA_STEP_EM * tail.size
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(y: f32, size: f32, left: bool, right: bool) -> ColumnLine {
+        ColumnLine {
+            y,
+            size,
+            left_ink: left,
+            right_ink: right,
+        }
+    }
+
+    /// Two columns of 11pt text: rows at a 14pt step with one paragraph gap of 24pt.
+    fn columns() -> Vec<ColumnLine> {
+        [700.0, 686.0, 672.0, 658.0, 634.0, 620.0, 606.0, 592.0]
+            .into_iter()
+            .flat_map(|y| [line(y, 11.0, true, false), line(y, 11.0, false, true)])
+            .collect()
+    }
+
+    #[test]
+    fn a_line_set_well_below_the_columns_closes_the_set() {
+        assert!(closes_column_set(&columns(), &line(592.0 - 36.0, 11.0, true, false)));
+        assert!(closes_column_set(&columns(), &line(592.0 - 36.0, 11.0, false, true)));
+    }
+
+    #[test]
+    fn a_step_inside_the_margin_of_the_columns_largest_step_stays_in_its_column() {
+        // 24pt is the largest step; 0.25 em of 11pt is 2.75pt.
+        assert!(!closes_column_set(&columns(), &line(592.0 - 24.0, 11.0, true, false)));
+        assert!(!closes_column_set(&columns(), &line(592.0 - 26.2, 11.0, true, false)));
+        assert!(closes_column_set(&columns(), &line(592.0 - 28.4, 11.0, true, false)));
+    }
+
+    #[test]
+    fn the_margin_is_measured_in_the_type_of_the_tail_line() {
+        // A column of 11pt text whose largest step is 26.3pt, and a tail line in 8pt type that
+        // steps 28.9pt: 0.25 em of 8pt is 2.0pt, so the line leaves the column. In 11pt type the
+        // same step is inside 2.75pt and stays.
+        let mut page: Vec<ColumnLine> = Vec::new();
+        for y in [700.0_f32, 686.0, 672.0, 645.7, 631.7, 617.7] {
+            page.push(line(y, 11.0, true, false));
+            page.push(line(y, 11.0, false, true));
+        }
+        assert!(closes_column_set(&page, &line(617.7 - 28.9, 8.0, true, false)));
+        assert!(!closes_column_set(&page, &line(617.7 - 28.9, 11.0, true, false)));
+    }
+
+    #[test]
+    fn a_line_with_ink_in_both_columns_is_not_a_tail() {
+        assert!(!closes_column_set(&columns(), &line(556.0, 11.0, true, true)));
+    }
+
+    #[test]
+    fn a_line_beside_other_text_is_not_a_tail() {
+        let mut page = columns();
+        page.push(line(556.0, 11.0, false, true));
+        assert!(!closes_column_set(&page, &line(556.0, 11.0, true, false)));
+        assert!(!closes_column_set(&page, &line(600.0, 11.0, true, false)));
+    }
+
+    #[test]
+    fn a_page_with_one_column_has_no_tail() {
+        let page: Vec<ColumnLine> = columns().into_iter().filter(|line| line.left_ink).collect();
+        assert!(!closes_column_set(&page, &line(556.0, 11.0, true, false)));
+    }
+
+    #[test]
+    fn a_title_above_both_columns_is_not_a_step_of_the_column() {
+        let mut page = vec![line(760.0, 11.0, true, false)];
+        page.extend(columns());
+        assert!(closes_column_set(&page, &line(592.0 - 36.0, 11.0, true, false)));
+        // With the title as the column's only other line the column has one line to measure from.
+        let two = vec![line(760.0, 11.0, true, false), line(700.0, 11.0, false, true), line(686.0, 11.0, false, true)];
+        assert!(!closes_column_set(&two, &line(600.0, 11.0, true, false)));
+    }
+
+    #[test]
+    fn a_step_that_is_not_a_number_never_closes_the_set() {
+        assert!(!closes_column_set(&columns(), &line(f32::NAN, 11.0, true, false)));
+        assert!(!closes_column_set(&columns(), &line(556.0, 0.0, true, false)));
+    }
+}

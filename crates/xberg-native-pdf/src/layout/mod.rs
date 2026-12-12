@@ -8,6 +8,7 @@
 
 pub mod area_filter;
 pub mod clustering;
+pub mod column_tail;
 pub mod document_analyzer;
 pub mod font_name;
 pub mod font_stats;
