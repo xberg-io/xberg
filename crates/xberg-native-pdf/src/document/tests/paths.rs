@@ -754,6 +754,267 @@ fn sibling_forms_with_colliding_names_visit_only_their_own_resources() {
     assert!(error.to_string().contains("exceeded the page work budget"), "{error}");
 }
 
+/// One page that draws a curve and paints each named form, whose objects start at 5.
+fn page_with_forms(paint: &str, forms: &[(&str, String)]) -> PdfDocument {
+    let names: Vec<_> = forms
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| format!("/{name} {} 0 R", 5 + index))
+        .collect();
+    let content = format!("{paint} 100 100 m 150 200 200 200 250 100 c S");
+    let page = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /XObject << {} >> >> >>",
+        names.join(" ")
+    );
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let mut objects: Vec<(u32, &[u8])> = vec![(3, page.as_bytes()), (4, stream.as_bytes())];
+    objects.extend((5..).zip(forms.iter().map(|(_, body)| body.as_bytes())));
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &objects,
+    );
+    PdfDocument::from_bytes(pdf).unwrap()
+}
+
+/// Whether the followed read passes the page under the byte and operator limits.
+fn followed_read(doc: &PdfDocument, byte_limit: usize, operator_limit: usize) -> bool {
+    doc.bounded_page_local_read_passes(0, byte_limit, operator_limit, true)
+        .unwrap()
+}
+
+fn followed(doc: &PdfDocument) -> bool {
+    followed_read(doc, 1 << 20, 10_000)
+}
+
+fn plain(doc: &PdfDocument) -> bool {
+    doc.bounded_page_local_read_passes(0, 1 << 20, 10_000, false).unwrap()
+}
+
+/// A page that paints `count` forms of `body`, named `F0` and up.
+fn page_with_many_forms(count: usize, body: &str) -> PdfDocument {
+    let names: Vec<String> = (0..count).map(|index| format!("F{index}")).collect();
+    let forms: Vec<(&str, String)> = names.iter().map(|name| (name.as_str(), form_with(body))).collect();
+    let paint: String = names.iter().map(|name| format!("/{name} Do ")).collect();
+    page_with_forms(&paint, &forms)
+}
+
+#[test]
+fn a_followed_read_follows_a_form_that_fills_or_strokes_a_path() {
+    for op in ["S", "s", "f", "f*", "b", "B", "B*", "b*"] {
+        let doc = page_with_forms("/X1 Do", &[("X1", form_with(&format!("0 0 m 1 1 l {op}")))]);
+        assert!(followed(&doc), "the followed read passes the `{op}` form");
+        assert_eq!(page_local_path_count(&doc), 0, "the default read stops at `{op}`");
+    }
+}
+
+#[test]
+fn a_followed_read_follows_a_form_that_paints_an_image_form_or_text() {
+    let logo = form_with("q 10 0 0 10 0 0 cm /Lg Do Q");
+    let nested = form_with("/X2 Do");
+    let doc = page_with_forms(
+        "/X1 Do",
+        &[("X1", logo), ("Lg", IMAGE_X1.to_string()), ("X2", FORM_X1.to_string())],
+    );
+    assert!(followed(&doc), "a form that paints an image");
+    assert_eq!(page_local_path_count(&doc), 0);
+    let doc = page_with_forms("/X1 Do", &[("X1", nested), ("X2", FORM_X1.to_string())]);
+    assert!(followed(&doc), "a form that paints a form that fills");
+    assert_eq!(page_local_path_count(&doc), 0);
+    let doc = page_with_forms("/X1 Do", &[("X1", TEXT_FORM_X1.to_string())]);
+    assert!(followed(&doc), "a form that paints text only");
+}
+
+#[test]
+fn a_followed_read_stops_at_a_form_with_an_inline_image() {
+    let doc = page_with_forms("/X1 Do", &[("X1", form_with("q BI /W 1 /H 1 /CS /G /BPC 8 ID a EI Q"))]);
+    assert!(!followed(&doc));
+}
+
+#[test]
+fn a_followed_read_still_stops_at_a_clip_in_a_form_that_paints() {
+    for content in [
+        "0 0 1 1 re W n 0 0 1 1 re f",
+        "q 0 0 1 1 re W* n 0 0 m 1 1 l S Q",
+        "0 0 1 1 re W n /X2 Do",
+    ] {
+        let doc = page_with_forms(
+            "/X1 Do",
+            &[("X1", form_with(content)), ("X2", TEXT_FORM_X1.to_string())],
+        );
+        assert!(!followed(&doc), "a form holding `{content}`");
+    }
+}
+
+#[test]
+fn a_followed_read_passes_a_paint_free_form_that_holds_a_clip() {
+    for content in [
+        "0 0 1 1 re W n",
+        "q 0 -12 468 16 re W n BT /F1 8 Tf (Running header) Tj ET Q",
+    ] {
+        let doc = page_with_forms("/X1 Do", &[("X1", form_with(content))]);
+        assert!(followed(&doc), "a form holding `{content}`");
+    }
+}
+
+#[test]
+fn a_followed_read_passes_a_paint_free_clipped_form_inside_a_form_it_follows() {
+    let outer = form_with("0 0 1 1 re f /X2 Do");
+    let inner = form_with("q 0 0 1 1 re W n BT ET Q");
+    assert!(followed(&page_with_forms("/X1 Do", &[("X1", outer), ("X2", inner)])));
+}
+
+#[test]
+fn a_followed_read_passes_more_than_64_paint_free_forms() {
+    assert!(followed(&page_with_many_forms(66, "q Q")));
+}
+
+#[test]
+fn a_followed_read_passes_more_than_64_forms_that_paint() {
+    assert!(followed(&page_with_many_forms(66, "0 0 1 1 re f")));
+}
+
+#[test]
+fn a_followed_read_passes_every_form_the_plain_read_passes() {
+    let cases = [
+        ("empty", page_with_forms("/X1 Do", &[("X1", form_with(""))]), true),
+        (
+            "text",
+            page_with_forms("/X1 Do", &[("X1", TEXT_FORM_X1.to_string())]),
+            true,
+        ),
+        (
+            "clip",
+            page_with_forms("/X1 Do", &[("X1", form_with("0 0 1 1 re W n"))]),
+            true,
+        ),
+        (
+            "clip with text",
+            page_with_forms("/X1 Do", &[("X1", form_with("q 0 0 1 1 re W n BT ET Q"))]),
+            true,
+        ),
+        (
+            "save and restore",
+            page_with_forms("/X1 Do", &[("X1", form_with("q Q"))]),
+            true,
+        ),
+        ("66 paint-free forms", page_with_many_forms(66, "q Q"), true),
+        ("fill", page_with_forms("/X1 Do", &[("X1", FORM_X1.to_string())]), false),
+        (
+            "nested text",
+            page_with_forms(
+                "/X1 Do",
+                &[("X1", form_with("/X2 Do")), ("X2", TEXT_FORM_X1.to_string())],
+            ),
+            false,
+        ),
+    ];
+    for (kind, doc, plain_passes) in cases {
+        assert_eq!(plain(&doc), plain_passes, "the plain read of a {kind} form");
+        assert!(followed(&doc), "the followed read of a {kind} form");
+    }
+}
+
+#[test]
+fn a_followed_read_stops_at_a_form_that_cannot_be_read() {
+    let postscript = "<< /Type /XObject /Subtype /PS /Length 6 >>\nstream\nBT ET\nendstream".to_string();
+    let doc = page_with_forms("/X1 Do", &[("X1", postscript)]);
+    assert!(!followed(&doc), "a stream that is not a form");
+    let doc = page_with_forms("/X9 Do", &[("X1", FORM_X1.to_string())]);
+    assert!(!followed(&doc), "a name that is not a resource");
+    let doc = page_with_forms("/X1 Do", &[("X1", form_with("/Missing Do"))]);
+    assert!(!followed(&doc), "a nested name that is not a resource");
+}
+
+#[test]
+fn a_followed_read_follows_forms_to_a_fixed_depth() {
+    let chain = |forms: usize| {
+        let names = ["X1", "X2", "X3", "X4", "X5", "X6"];
+        let objects: Vec<_> = (0..forms)
+            .map(|index| {
+                let body = if index + 1 == forms {
+                    "0 0 1 1 re f".to_string()
+                } else {
+                    format!("/{} Do", names[index + 1])
+                };
+                (names[index], form_with(&body))
+            })
+            .collect();
+        page_with_forms("/X1 Do", &objects)
+    };
+    assert!(followed(&chain(5)));
+    assert!(!followed(&chain(6)));
+}
+
+#[test]
+fn a_followed_read_charges_form_streams_to_the_byte_limit() {
+    let padded = form_with(&format!("{}0 0 1 1 re f", " ".repeat(2000)));
+    let doc = page_with_forms("/X1 Do", &[("X1", padded)]);
+    assert!(followed_read(&doc, 1 << 20, 10_000));
+    assert!(!followed_read(&doc, 1000, 10_000));
+}
+
+#[test]
+fn a_followed_read_shares_the_byte_limit_between_nested_forms() {
+    let padded = |text: &str| form_with(&format!("{}{text}", " ".repeat(700)));
+    let doc = page_with_forms("/X1 Do", &[("X1", padded("/X2 Do")), ("X2", padded("0 0 1 1 re f"))]);
+    assert!(followed_read(&doc, 2000, 10_000));
+    assert!(!followed_read(&doc, 1000, 10_000));
+}
+
+#[test]
+fn a_followed_read_charges_form_operators_to_the_operator_limit() {
+    let doc = page_with_forms(
+        "/X1 Do",
+        &[("X1", form_with(&format!("{}0 0 1 1 re f", "q Q ".repeat(50))))],
+    );
+    assert!(followed_read(&doc, 1 << 20, 10_000));
+    assert!(!followed_read(&doc, 1 << 20, 20));
+}
+
+#[test]
+fn a_followed_read_accepts_a_form_that_exactly_fills_the_byte_limit() {
+    let body = format!("{}0 0 1 1 re f", " ".repeat(2000));
+    let doc = page_with_forms("/X1 Do", &[("X1", form_with(&body))]);
+    // The page stream fits the limit on its own; the form stream has the whole limit to itself. ~keep
+    assert!(followed_read(&doc, body.len(), 10_000));
+    assert!(!followed_read(&doc, body.len() - 1, 10_000));
+}
+
+#[test]
+fn a_followed_read_reads_a_form_painted_twice_only_once() {
+    let padded = form_with(&format!("{}0 0 1 1 re f", " ".repeat(700)));
+    let doc = page_with_forms("/X1 Do /X1 Do", &[("X1", padded)]);
+    assert!(followed_read(&doc, 1000, 10_000));
+}
+
+#[test]
+fn a_followed_read_ends_at_a_form_that_paints_itself() {
+    let doc = page_with_forms("/X1 Do", &[("X1", form_with("0 0 1 1 re f /X1 Do"))]);
+    assert!(followed(&doc));
+}
+
+#[test]
+fn a_followed_read_reads_one_form_under_two_names_only_once() {
+    let padded = form_with(&format!("{}0 0 1 1 re f", " ".repeat(700)));
+    let content = "/X1 Do /X2 Do 100 100 m 150 200 200 200 250 100 c S";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                /Resources << /XObject << /X1 5 0 R /X2 5 0 R >> >> >>";
+    let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
+    let pdf = build_catalog_test_pdf(
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        &[(3, page.as_bytes()), (4, stream.as_bytes()), (5, padded.as_bytes())],
+    );
+    let doc = PdfDocument::from_bytes(pdf).unwrap();
+    assert!(
+        followed_read(&doc, 1000, 10_000),
+        "two paints of one form, one read of its 700 bytes"
+    );
+    assert!(!followed_read(&doc, 500, 10_000));
+}
+
 fn filled_bboxes(paths: &[crate::elements::PathContent]) -> Vec<(f32, f32)> {
     paths
         .iter()
@@ -814,18 +1075,18 @@ fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
     for (paint, form, passes) in cases {
         let doc = page_with_xobject(paint, &form);
         assert_eq!(
-            doc.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
+            doc.bounded_page_local_read_passes(0, 1 << 20, 10_000, false).unwrap(),
             passes,
             "`{paint}`"
         );
     }
     let doc = page_with_xobject("", FORM_X1);
     assert!(
-        !doc.bounded_page_local_read_passes(0, 10, 10_000).unwrap(),
+        !doc.bounded_page_local_read_passes(0, 10, 10_000, false).unwrap(),
         "over the byte limit"
     );
     assert!(
-        !doc.bounded_page_local_read_passes(0, 1 << 20, 5).unwrap(),
+        !doc.bounded_page_local_read_passes(0, 1 << 20, 5, false).unwrap(),
         "over the operator limit"
     );
     let content = "0 0 1 1 re f";
@@ -838,7 +1099,97 @@ fn bounded_read_passes_a_page_without_a_painting_form_or_a_page_clip() {
     ))
     .unwrap();
     assert!(
-        !flat.bounded_page_local_read_passes(0, 1 << 20, 10_000).unwrap(),
+        !flat.bounded_page_local_read_passes(0, 1 << 20, 10_000, false).unwrap(),
         "a page that draws no curve"
+    );
+}
+
+#[test]
+fn a_chain_of_six_forms_is_refused_whatever_the_paint_order() {
+    let names = ["X1", "X2", "X3", "X4", "X5"];
+    let mut objects: Vec<(&str, String)> = (0..5)
+        .map(|index| {
+            let body = if index == 4 {
+                "0 0 1 1 re f".to_string()
+            } else {
+                format!("/{} Do", names[index + 1])
+            };
+            (names[index], form_with(&body))
+        })
+        .collect();
+    objects.push(("G", form_with("/X1 Do")));
+    assert!(followed(&page_with_forms("/X1 Do", &objects)), "a chain of five");
+    assert!(
+        !followed(&page_with_forms("/G Do /X1 Do", &objects)),
+        "the six-form chain painted first"
+    );
+    assert!(
+        !followed(&page_with_forms("/X1 Do /G Do", &objects)),
+        "the five-form chain painted first"
+    );
+}
+
+#[test]
+fn a_bounded_read_stops_past_the_form_visit_limit() {
+    let page = |paints: usize| page_with_forms(&"/X1 Do ".repeat(paints), &[("X1", form_with("q Q"))]);
+    let read = |doc: &PdfDocument, through_forms: bool| {
+        doc.bounded_page_local_read_passes(0, 1 << 20, 1_000_000, through_forms)
+            .unwrap()
+    };
+    let doc = page(16_384);
+    assert!(read(&doc, false) && read(&doc, true), "16,384 paints of a form");
+    let doc = page(16_385);
+    assert!(!read(&doc, false), "16,385 paints of a form, plain read");
+    assert!(!read(&doc, true), "16,385 paints of a form, followed read");
+}
+
+#[test]
+fn a_followed_read_reads_a_form_without_resources_in_each_scope_that_paints_it() {
+    // F has no Resources, so its `/A` is the A of whoever paints it: a fill on the page, a clipped fill in P. ~keep
+    let own = "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /F 5 0 R /A 8 0 R >> >> \
+               /Length 5 >>\nstream\n/F Do\nendstream";
+    let objects = [
+        ("F", form_with("/A Do")),
+        ("A", form_with("0 0 1 1 re f")),
+        ("P", own.to_string()),
+        ("B", form_with("0 0 1 1 re W n 0 0 1 1 re f")),
+    ];
+    assert!(followed(&page_with_forms("/F Do", &objects)), "F in the page's scope");
+    assert!(!followed(&page_with_forms("/P Do", &objects)), "F in P's scope");
+    assert!(!followed(&page_with_forms("/P Do /F Do", &objects)), "P painted first");
+    assert!(
+        !followed(&page_with_forms("/F Do /P Do", &objects)),
+        "F painted on the page first"
+    );
+}
+
+#[test]
+fn a_followed_read_keeps_a_resources_dictionary_apart_from_the_same_object_read_as_xobject_names() {
+    // Object 7 is P's Resources, where `/A` is the fill 5, and Q's XObject dictionary, where `/A` is the
+    // clipped fill 6. ~keep
+    let with_resources = |resources: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources {resources} /Length 5 >>\n\
+             stream\n/A Do\nendstream"
+        )
+    };
+    let objects = [
+        ("A", form_with("0 0 1 1 re f")),
+        ("B", form_with("0 0 1 1 re W n 0 0 1 1 re f")),
+        ("R", "<< /XObject << /A 5 0 R >> /A 6 0 R >>".to_string()),
+        ("P", with_resources("7 0 R")),
+        ("Q", with_resources("<< /XObject 7 0 R >>")),
+    ];
+    assert!(
+        followed(&page_with_forms("/P Do", &objects)),
+        "the fill through P's Resources"
+    );
+    assert!(
+        !followed(&page_with_forms("/Q Do", &objects)),
+        "the clipped fill through Q's names"
+    );
+    assert!(
+        !followed(&page_with_forms("/P Do /Q Do", &objects)),
+        "Q painted after P"
     );
 }

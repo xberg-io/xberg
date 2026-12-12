@@ -176,6 +176,7 @@ async fn read_mixed(
             single_block: &[],
             preserve_native: &[],
             native_script: &[],
+            band_kept: &[],
             native_layers: None,
             hidden_layer_backend: None,
             #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]

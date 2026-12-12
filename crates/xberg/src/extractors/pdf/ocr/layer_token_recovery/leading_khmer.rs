@@ -259,6 +259,7 @@ mod tests {
                 document::PageLayers {
                     lines: &layers,
                     boxes: &Default::default(),
+                    band_kept: &[],
                 },
                 &verdicts,
                 0,
@@ -283,6 +284,7 @@ mod tests {
                 document::PageLayers {
                     lines: &layers,
                     boxes: &Default::default(),
+                    band_kept: &[],
                 },
                 &verdicts,
                 0,

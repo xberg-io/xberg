@@ -1285,6 +1285,7 @@ mod matched_layer_occurrences_tests {
             doc.push_element(InternalElement::text(ElementKind::Table { table_index: 0 }, "", 0));
             let mut flat = crate::rendering::common::render_table_markdown(&cells);
             let mut first = LayerFirst {
+                band_rule: false,
                 lines: layer.clone(),
                 lost_glyphs: 0,
                 misread_ocr_rows: Vec::new(),
@@ -1440,6 +1441,7 @@ mod matched_layer_occurrences_tests {
             anchors: Vec::new(),
         };
         let mut first = LayerFirst {
+            band_rule: false,
             lines: text.into(),
             lost_glyphs: 0,
             misread_ocr_rows: Vec::new(),
@@ -1471,6 +1473,7 @@ mod matched_layer_occurrences_tests {
             native_key: native_key.into(),
         };
         let mut first = LayerFirst {
+            band_rule: false,
             lines: "owned target\nunrelated native".into(),
             lost_glyphs: 0,
             misread_ocr_rows: vec![row("ocr target", "owned target"), row("ocr noise", "unrelated native")],
@@ -1484,6 +1487,7 @@ mod matched_layer_occurrences_tests {
     fn partial_trim_of_duplicate_native_keys_releases_both_suppressions() {
         use super::super::MisreadOcrRow;
         let mut first = LayerFirst {
+            band_rule: false,
             lines: "owned row\nowned row".into(),
             lost_glyphs: 0,
             misread_ocr_rows: (0..2)
@@ -1651,6 +1655,7 @@ mod matched_layer_occurrences_tests {
             Vec::new(),
         );
         let mut first = LayerFirst {
+            band_rule: false,
             lines: "PAND   native\nPAND\nchanged Unmatched pand".into(),
             lost_glyphs: 0,
             misread_ocr_rows: Vec::new(),
@@ -1664,6 +1669,7 @@ mod matched_layer_occurrences_tests {
         assert_eq!(doc.tables[0].cells[1], ["PAND", "row2", "OCR-only |"]);
         doc.tables[0].cells.swap(0, 1);
         let mut first = LayerFirst {
+            band_rule: false,
             lines: "PAND PAND".into(),
             lost_glyphs: 0,
             misread_ocr_rows: Vec::new(),
@@ -1737,6 +1743,7 @@ mod matched_layer_occurrences_tests {
             ("header other 769 scope footer", true, true, "769 native"),
         ] {
             let mut first = LayerFirst {
+                band_rule: false,
                 lines: "769 native".into(),
                 lost_glyphs: 0,
                 misread_ocr_rows: Vec::new(),
@@ -1771,6 +1778,7 @@ mod matched_layer_occurrences_tests {
         });
         for (media, expected) in [(None, "769 native"), (Some((0.0, 0.0, 10.0, 10.0)), "native")] {
             let mut first = LayerFirst {
+                band_rule: false,
                 lines: "769 native".into(),
                 lost_glyphs: 0,
                 misread_ocr_rows: Vec::new(),
@@ -1829,6 +1837,7 @@ mod matched_layer_occurrences_tests {
             ("repeat repeat", "repeat a\nrepeat b", "repeat a\nrepeat a"),
         ] {
             let mut first = LayerFirst {
+                band_rule: false,
                 lines: prepend.into(),
                 lost_glyphs: 0,
                 misread_ocr_rows: Vec::new(),
