@@ -23,6 +23,7 @@ SCRIPT = Path(__file__).with_name("corpus-baseline.py").resolve()
 # on its first call only, XBERG_FAKE_FAIL_ALL makes every call exit 127 like a binary that lacks a library, and
 # XBERG_FAKE_SLOW makes such a document sleep past any timeout, and XBERG_FAKE_OK_FIRST makes such a document read ok
 # once (FAKE_OK_MARK names the file that records it) and exit 1 on every later call.
+# XBERG_FAKE_STDERR is the text that a failing document writes to stderr.
 # XBERG_FAKE_EMPTY makes such a document read ok with no words (`|` splits several paths).
 # FAKE_CALLS names a file that receives the path of every call. FAKE_DIR names a folder that holds one file for each
 # fake process that runs: XBERG_FAKE_SLOW_FOR (`suffix:seconds|...`) makes such a document read ok after that many
@@ -61,7 +62,7 @@ if fake_dir:
                     sys.exit(137)
                 except (OSError, ValueError):
                     pass
-fail =os.environ.get("XBERG_FAKE_FAIL")
+fail = os.environ.get("XBERG_FAKE_FAIL")
 once = os.environ.get("XBERG_FAKE_FAIL_ONCE")
 slow = os.environ.get("XBERG_FAKE_SLOW")
 if os.environ.get("XBERG_FAKE_FAIL_ALL"):
@@ -80,6 +81,7 @@ if once and path.endswith(once) and not os.path.exists(os.environ["FAKE_ONCE_MAR
     sys.stderr.write("killed by a busy machine")
     sys.exit(137)
 if (fail and any(path.endswith(s) for s in fail.split("|"))) or (os.path.basename(path).startswith("bad") and not os.path.exists(path + ".fixed")):
+    sys.stderr.write(os.environ.get("XBERG_FAKE_STDERR", ""))
     sys.exit(1)
 text = open(path, encoding="utf-8").read()
 empty = os.environ.get("XBERG_FAKE_EMPTY")
