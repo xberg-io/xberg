@@ -871,3 +871,29 @@ fn follows_requires_the_exact_next_script_after_the_exact_base_or_a_run_member()
     };
     assert!(!owner.follows(&shifted, &two), "base text at another position");
 }
+
+/// The structure pass reads its segments here, not through `project_final_spans`, so the untagged
+/// diagonal watermark must be dropped on this path too.
+#[test]
+fn carrier_segments_drop_a_large_diagonal_watermark() {
+    let mut watermark = span("SYNTHETIC - NOT A REAL BANK STATEMENT", 64.0, 187.0, 600.0, 30.0);
+    watermark.rotation_degrees = 45.0;
+    let spans = vec![
+        span("Narration", 36.0, 766.0, 36.0, 8.0),
+        span("ATM WDL 62144121", 36.0, 748.0, 75.0, 8.0),
+        watermark,
+    ];
+    let texts = |segments: &[SegmentData]| segments.iter().map(|segment| segment.text.clone()).collect::<Vec<_>>();
+
+    assert_eq!(texts(&page(spans.clone()).segments), ["Narration", "ATM WDL 62144121"]);
+
+    let kept = NativePageSegments::from_final_spans(
+        spans,
+        &HashMap::new(),
+        ArtifactRetention::from_content_filter(Some(&crate::core::config::ContentFilterConfig {
+            include_watermarks: true,
+            ..Default::default()
+        })),
+    );
+    assert_eq!(kept.segments.len(), 3);
+}

@@ -191,20 +191,24 @@ impl NativePageSegments {
         decimal_authority: Option<decimal_power::Authority>,
     ) -> Self {
         let (spans, projected, owners) = script_projection(spans, roles, prime_witnesses, decimal_authority);
-        let segments = super::dedupe_redrawn_segments(
-            spans
-                .iter()
-                .zip(&projected)
-                .filter(|(span, _)| {
-                    !span.text.trim().is_empty()
-                        && span
-                            .artifact_type
-                            .as_ref()
-                            .is_none_or(|artifact| artifacts.keeps(artifact))
-                })
-                .map(|(_, segment)| segment.clone())
-                .collect(),
-        );
+        let kept: Vec<SegmentData> = spans
+            .iter()
+            .zip(&projected)
+            .filter(|(span, _)| {
+                !span.text.trim().is_empty()
+                    && span
+                        .artifact_type
+                        .as_ref()
+                        .is_none_or(|artifact| artifacts.keeps(artifact))
+            })
+            .map(|(_, segment)| segment.clone())
+            .collect();
+        let kept = if artifacts.watermarks {
+            kept
+        } else {
+            super::without_oblique_watermarks(kept)
+        };
+        let segments = super::dedupe_redrawn_segments(kept);
         let owners = if owners.is_empty() {
             owners
         } else {
