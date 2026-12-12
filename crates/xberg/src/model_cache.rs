@@ -6,7 +6,8 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 /// How long a caller waits for a pooled model slot before giving up. Slots are held for one
 /// inference or load, so a wait this long means the holders are stuck, not busy.

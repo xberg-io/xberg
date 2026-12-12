@@ -35,8 +35,19 @@ pub(crate) fn assemble_internal_document(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> InternalDocument {
-    let mut document =
-        assemble_internal_document_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
+    assemble_internal_document_ref(&pages, tables, images, image_positions, hyphen_witnesses)
+}
+
+/// [`assemble_internal_document`] over borrowed pages, for callers that keep using them. ~keep
+#[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn assemble_internal_document_ref(
+    pages: &[Vec<PdfParagraph>],
+    tables: &[crate::types::Table],
+    images: Option<&[crate::types::ExtractedImage]>,
+    image_positions: &[(u32, u32)],
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+) -> InternalDocument {
+    let mut document = assemble_pages_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
     for element in &mut document.elements {
         super::pipeline::finalize_element_hyphens(element);
@@ -70,6 +81,17 @@ pub(crate) fn assemble_single_page_document(
 /// accounting.
 pub(crate) fn assemble_internal_document_with_inline_math(
     pages: Vec<Vec<PdfParagraph>>,
+    tables: &[crate::types::Table],
+    images: Option<&[crate::types::ExtractedImage]>,
+    image_positions: &[(u32, u32)],
+    hyphen_witnesses: &super::pipeline::HyphenWitnesses,
+    inline_math: bool,
+) -> InternalDocument {
+    assemble_pages_with_inline_math(&pages, tables, images, image_positions, hyphen_witnesses, inline_math)
+}
+
+fn assemble_pages_with_inline_math(
+    pages: &[Vec<PdfParagraph>],
     tables: &[crate::types::Table],
     images: Option<&[crate::types::ExtractedImage]>,
     image_positions: &[(u32, u32)],
@@ -444,14 +466,14 @@ fn image_element(
 
 /// Minimum fraction of a paragraph's own area a table's bounding box must cover before the
 /// paragraph is even considered for table-duplicate suppression. Mirrors the coverage
-/// threshold `pdf::structure::pipeline::filter_segments_by_table_bboxes` uses for the
+/// threshold `pdf::structure::pipeline::tables::filter_segments_by_table_bboxes` uses for the
 /// equivalent native-span check (GH#1616).
 const MIN_TABLE_COVERAGE_AREA_RATIO: f32 = 0.5;
 
 /// Lowercased alphanumeric tokens, for an order-insensitive table-coverage text match.
 ///
 /// GH#1622: a substring match on normalized glyph concatenation -- the shape
-/// `pdf::structure::pipeline::filter_segments_by_table_bboxes` uses for the #1616 native-span
+/// `pdf::structure::pipeline::tables::filter_segments_by_table_bboxes` uses for the #1616 native-span
 /// fix -- assumes the paragraph's word order matches the table's cell order. That holds for
 /// native text spans (extracted in their own visual order) but not for OCR: TATR's cell grid
 /// is a row/column intersection independent of the flattened paragraph's own line-by-line OCR
@@ -749,7 +771,7 @@ fn trim_continuation(
 /// grid need not span every printed run inside its own bounding box, so suppressing on
 /// coverage alone deletes columns the grid left out. Requiring the table's own normalized
 /// cell/markdown text to actually contain the paragraph's normalized text (mirroring
-/// `pdf::structure::pipeline::filter_segments_by_table_bboxes`, the #1616 fix for the
+/// `pdf::structure::pipeline::tables::filter_segments_by_table_bboxes`, the #1616 fix for the
 /// equivalent native-span path) keeps a paragraph that merely overlaps a table's bbox but
 /// carries text the grid does not.
 ///
@@ -1100,7 +1122,7 @@ fn isolated_painted_orphan(
             return false;
         };
         if !plain_source_paragraph(paragraph)
-            || &SegmentKey::from(glyph) != candidate
+            || !candidate.matches(glyph)
             || paragraph.block_bbox != Some((glyph.x, glyph.y, glyph.x + glyph.width, glyph.y + glyph.height))
         {
             return false;

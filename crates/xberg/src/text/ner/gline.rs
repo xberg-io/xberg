@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use xberg_gliner::{Gliner, Parameters, RuntimeConfig, TextInput};
 
 use crate::Result;
-use crate::engine_cache::EngineCache;
+use crate::engine_cache::{DEFAULT_RESIDENT_ENGINES, EngineCache};
 use crate::types::entity::{Entity, EntityCategory};
 
 use super::backend::NerBackend;
@@ -53,7 +53,8 @@ const DEFAULT_LABELS: &[&str] = &["person", "organization", "location", "date", 
 /// of one enormous padded batch.
 const WINDOW_BATCH_SIZE: usize = 8;
 
-static BACKEND_CACHE: LazyLock<EngineCache<GlineBackendCacheKey, GlineBackend>> = LazyLock::new(EngineCache::unbounded);
+static BACKEND_CACHE: LazyLock<EngineCache<GlineBackendCacheKey, GlineBackend>> =
+    LazyLock::new(|| EngineCache::bounded(DEFAULT_RESIDENT_ENGINES));
 
 #[derive(Debug, Clone, Copy)]
 struct GlinerModelDefinition {
@@ -1074,4 +1075,14 @@ mod tests {
             "expected at least one known entity, got: {texts:?}"
         );
     }
+}
+
+/// Bound the resident engines of this module's cache, or lift the bound with `None`.
+pub(crate) fn set_resident_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    BACKEND_CACHE.set_limit(max_resident);
+}
+
+#[cfg(test)]
+pub(crate) fn resident_limit() -> std::num::NonZeroUsize {
+    BACKEND_CACHE.limit()
 }

@@ -549,7 +549,8 @@ mod tests {
     #[test]
     #[ignore = "requires an isolated local HTTP gate that seeds the verified model during an explicit fetch"]
     fn cached_orientation_does_not_wait_for_an_explicit_model_fetch() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
+        use web_time::Instant;
 
         let gate = PathBuf::from(std::env::var_os("XBERG_TEST_ORIENTATION_RACE").expect("local fetch gate directory"));
         let ready = gate.join("cached-model-ready");

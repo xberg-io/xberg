@@ -228,6 +228,11 @@ impl PageRenderer {
         let mut blit = image_budget::Blit::PreResize;
         let mut canvas = 0;
         let placement = image_budget::Placement::new(transform);
+        if self.source_image_budget.is_some() {
+            // Image admission counts only the canvas and sidecar, and a decode never reserves
+            // workspace, so the kept mask plane is released here rather than coexisting with it. ~keep
+            self.knockout_resources.release_plane();
+        }
         if let Some(budget) = self.source_image_budget.as_mut() {
             let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
             canvas = sidecar
@@ -329,7 +334,7 @@ impl PageRenderer {
                                     sidecar.saturating_add(pixmap.data().len() as u64),
                                 )?;
                             }
-                            if let Ok(mask_dyn) = mask_image.to_dynamic_image() {
+                            if let Ok(mask_dyn) = mask_image.into_dynamic_image() {
                                 let mask_gray = mask_dyn.to_luma8();
                                 let is_image_mask = mask_stream
                                     .as_dict()
@@ -552,7 +557,7 @@ impl PageRenderer {
                             sidecar.saturating_add(pixmap.data().len() as u64),
                         )?;
                     }
-                    if let Ok(smask_dyn) = smask_image.to_dynamic_image() {
+                    if let Ok(smask_dyn) = smask_image.into_dynamic_image() {
                         let smask_gray = smask_dyn.to_luma8();
 
                         if !fold_mask_into_alpha(&mut rgba_image, &smask_gray, false) {
