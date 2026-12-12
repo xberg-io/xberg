@@ -1,0 +1,183 @@
+//! An OCR text layer that shows each word at the bottom-left corner of its box, in a size that fits
+//! the box, is read one baseline and one size per printed line (austin_planning_458517.pdf). ~keep
+
+use super::super::*;
+use super::extraction_and_rotation::create_test_font;
+
+/// `(word, size, drop below the line's baseline)`, the shape of the Austin layer's words.
+type Word = (&'static str, f32, f32);
+
+const TITLE: (f32, &[Word]) = (640.0, &[("Annual", 30.0, 0.0), ("Review", 32.0, 0.8)]);
+
+const BODY: [(f32, &[Word]); 3] = [
+    (
+        600.0,
+        &[
+            ("Pursuant", 10.9, 0.0),
+            ("to", 9.9, 0.4),
+            ("ordinances", 11.9, 0.4),
+            ("adopted", 14.8, 2.5),
+            ("by", 14.8, 2.5),
+            ("the", 11.4, 0.0),
+            ("council,", 13.9, 1.8),
+            ("exercise", 11.6, 0.0),
+            ("control", 11.4, 0.0),
+            ("over", 7.6, 0.0),
+            ("platting", 14.8, 2.5),
+        ],
+    ),
+    (
+        586.3,
+        &[
+            ("subdividing", 15.3, 2.5),
+            ("land", 11.9, 0.0),
+            ("within", 11.9, 0.0),
+            ("the", 11.9, 0.0),
+            ("corporate", 12.4, 2.2),
+            ("limits", 11.9, 0.0),
+            ("of", 11.9, 0.0),
+            ("city", 15.3, 2.5),
+            ("areas", 7.6, 0.0),
+        ],
+    ),
+    (
+        572.6,
+        &[
+            ("process", 11.0, 2.5),
+            ("of", 11.9, 0.0),
+            ("developing", 15.3, 2.5),
+            ("Neighborhood", 15.3, 2.5),
+            ("Plans;", 13.4, 1.4),
+            ("the", 11.4, 0.0),
+            ("former", 11.9, 0.0),
+            ("Robert", 11.4, 0.0),
+        ],
+    ),
+];
+
+/// Times-Roman with a `/Widths` array that copies the Adobe metrics.
+fn widths_font() -> FontInfo {
+    let bare = create_test_font();
+    let mut font = create_test_font();
+    font.widths = Some((32u32..=126).map(|code| bare.get_glyph_width(code as u16)).collect());
+    font.first_char = Some(32);
+    font.last_char = Some(126);
+    font
+}
+
+/// Each word placed by its own `Tm` at its size and dropped baseline, 0.3 em after the previous one.
+fn layer(render_mode: u8, lines: &[(f32, &[Word])]) -> String {
+    let font = widths_font();
+    let mut stream = format!("BT /F1 1 Tf {render_mode} Tr ");
+    for (baseline, words) in lines {
+        let mut x = 90.0;
+        for (word, size, drop) in *words {
+            let y = baseline - drop;
+            stream.push_str(&format!("{size} 0 0 {size} {x} {y} Tm ({word}) Tj "));
+            let advance: f32 = word.bytes().map(|b| font.get_glyph_width(u16::from(b))).sum();
+            x += advance / 1000.0 * size + 0.3 * size;
+        }
+    }
+    stream.push_str("ET");
+    stream
+}
+
+fn spans(stream: &str) -> Vec<TextSpan> {
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), widths_font());
+    extractor
+        .extract_text_spans(stream.as_bytes())
+        .unwrap()
+        .into_iter()
+        .filter(|span| !span.text.trim().is_empty())
+        .collect()
+}
+
+/// The words of `spans` grouped by exact baseline, top line first, each line left to right.
+fn lines_by_baseline(spans: &[TextSpan]) -> Vec<(f32, String)> {
+    let mut baselines: Vec<f32> = spans.iter().map(|span| span.bbox.y).collect();
+    baselines.sort_by(|a, b| b.total_cmp(a));
+    baselines.dedup();
+    baselines
+        .into_iter()
+        .map(|baseline| {
+            let mut line: Vec<&TextSpan> = spans.iter().filter(|span| span.bbox.y == baseline).collect();
+            line.sort_by(|a, b| a.bbox.x.total_cmp(&b.bbox.x));
+            let text = line
+                .iter()
+                .flat_map(|span| span.text.split_whitespace())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (baseline, text)
+        })
+        .collect()
+}
+
+fn body_text(line: &[Word]) -> String {
+    line.iter().map(|(word, _, _)| *word).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn ocr_layer_line_reads_one_baseline_and_one_size() {
+    let mut lines = vec![TITLE];
+    lines.extend(BODY);
+    let spans = spans(&layer(3, &lines));
+    let read = lines_by_baseline(&spans);
+
+    let expected: Vec<(f32, String)> = std::iter::once((TITLE.0, "Annual Review".to_string()))
+        .chain(BODY.iter().map(|(baseline, words)| (*baseline, body_text(words))))
+        .collect();
+    assert_eq!(read.len(), expected.len(), "{read:?}");
+    for ((baseline, text), (expected_baseline, expected_text)) in read.iter().zip(&expected) {
+        assert_eq!(text, expected_text);
+        assert!(
+            (baseline - expected_baseline).abs() < 0.01,
+            "{text:?} on {baseline}, not on the line's top baseline {expected_baseline}"
+        );
+    }
+
+    let title_size = spans
+        .iter()
+        .find(|span| span.text.contains("Annual"))
+        .unwrap()
+        .font_size;
+    let body_sizes: Vec<f32> = spans
+        .iter()
+        .filter(|span| span.bbox.y < TITLE.0)
+        .map(|span| span.font_size)
+        .collect();
+    assert!(
+        body_sizes.windows(2).all(|pair| pair[0] == pair[1]),
+        "one body size: {body_sizes:?}"
+    );
+    assert!(
+        title_size > 2.0 * body_sizes[0],
+        "a title set clearly larger keeps its size: {title_size} over {}",
+        body_sizes[0]
+    );
+}
+
+#[test]
+fn visible_text_with_the_same_jitter_is_left_as_drawn() {
+    let spans = spans(&layer(0, &BODY));
+    let baselines = lines_by_baseline(&spans).len();
+    assert!(baselines > BODY.len(), "{baselines} baselines");
+    let over = spans.iter().find(|span| span.text.contains("over")).unwrap();
+    assert!((over.font_size - 7.6).abs() < 0.01, "{}", over.font_size);
+}
+
+#[test]
+fn ocr_layer_set_one_size_per_line_is_left_as_drawn() {
+    let even = |words: &'static [Word], size: f32| -> Vec<Word> {
+        words.iter().map(|(word, _, _)| (*word, size, 0.0)).collect()
+    };
+    let first = even(BODY[0].1, 12.0);
+    let second = even(BODY[1].1, 13.5);
+    let third = even(BODY[2].1, 12.0);
+    let lines: [(f32, &[Word]); 3] = [(BODY[0].0, &first), (BODY[1].0, &second), (BODY[2].0, &third)];
+    let spans = spans(&layer(3, &lines));
+
+    assert_eq!(lines_by_baseline(&spans).len(), BODY.len());
+    let subdividing = spans.iter().find(|span| span.text.contains("subdividing")).unwrap();
+    assert!((subdividing.font_size - 13.5).abs() < 0.01, "{}", subdividing.font_size);
+}

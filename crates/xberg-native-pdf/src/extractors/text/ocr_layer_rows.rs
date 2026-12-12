@@ -1,0 +1,199 @@
+//! Row leveling for an OCR text layer whose words carry the geometry of their own boxes. ~keep
+//!
+//! Some capture engines (RecoStar on the City of Austin scans) show each recognised word at the
+//! bottom-left corner of its box on the scan, in a font size that fits the box: a word with a
+//! descender sits up to a quarter em below its neighbours, and on one printed line the sizes run
+//! from 7.6 pt (`over`, `areas`) to 15.3 pt (`subdividing`). Every later pass reads that jitter as
+//! layout: the merge keeps the words of a line apart because their baselines differ by more than a
+//! point, the sort splits the line into two rows, the paragraph builder breaks at each size change,
+//! and the larger words become headings or the smaller ones superscripts. Each printed line of
+//! such a layer is given one baseline and one size before any of those passes runs.
+
+use super::*;
+
+/// Largest drop below a row's topmost baseline, in ems of the larger of the two words, at which a
+/// word of the layer still belongs to the row. A descender box sits about 0.25 em low; the next
+/// printed line sits more than one em below. ~keep
+const ROW_BASELINE_SPREAD_EM: f32 = 0.4;
+
+/// Widest gap between two words of one run, in ems of the row's median size. A wider gap is a
+/// gutter or a table column, and the text on either side is leveled on its own. ~keep
+const RUN_MAX_WORD_GAP_EM: f32 = 3.0;
+
+/// Fewest words in a run whose size spread counts as a measurement of the layer's size noise.
+const MIN_MEASURED_RUN_WORDS: usize = 3;
+
+/// Fewest measured runs before a page's layer is judged at all.
+const MIN_MEASURED_RUNS: usize = 3;
+
+/// Smallest median ratio of the largest to the smallest size within a run at which the layer sizes
+/// each word by its box. A layer set at one size per line measures 1.0, a Paper Capture form that
+/// sets its filled-in values larger than its labels 1.2 (pdfa_026.pdf), the Austin scans 1.7 to
+/// 2.0. ~keep
+const MIN_SIZE_NOISE_RATIO: f32 = 1.4;
+
+impl TextExtractor<'_> {
+    /// Give each printed line of a page-level OCR layer (`ocr_layer_spans`) the baseline of its
+    /// topmost word and one font size, when the layer sizes its words by their boxes.
+    ///
+    /// The size is the page's median layer size for a run whose own median lies within the
+    /// layer's per-word noise band around it, and the run's median otherwise: a difference
+    /// smaller than the noise between the words of one line is no evidence of a heading, while a
+    /// title set clearly larger than the body keeps its size. A layer with one size per line
+    /// measures no noise and is left as drawn. ~keep
+    pub(super) fn level_ocr_layer_rows(&mut self) {
+        if self.ocr_layer_spans.is_empty() {
+            return;
+        }
+        let members: Vec<usize> = self
+            .spans
+            .iter()
+            .enumerate()
+            .filter(|(_, span)| is_levelable(span) && self.ocr_layer_spans.contains(&SpanKey::of(span)))
+            .map(|(index, _)| index)
+            .collect();
+        let Some(page_size) = median(word_sizes(&self.spans, &members)) else {
+            return;
+        };
+        let runs = word_runs(&self.spans, members);
+        let Some(noise) = size_noise_ratio(&self.spans, &runs) else {
+            return;
+        };
+        let band = noise.sqrt();
+        for run in runs {
+            let Some(run_size) = median(word_sizes(&self.spans, &run)) else {
+                continue;
+            };
+            let size = if (run_size / page_size).max(page_size / run_size) <= band {
+                page_size
+            } else {
+                run_size
+            };
+            let baseline = run
+                .iter()
+                .map(|&index| self.spans[index].bbox.y)
+                .fold(f32::NEG_INFINITY, f32::max);
+            for index in run {
+                self.level_span(index, baseline, size);
+            }
+        }
+    }
+
+    /// Move one span onto `baseline` at `size`, carrying the marks keyed on its position along.
+    fn level_span(&mut self, index: usize, baseline: f32, size: f32) {
+        let span = &mut self.spans[index];
+        let before = SpanKey::of(span);
+        span.bbox.height *= size / span.font_size;
+        span.font_size = size;
+        span.bbox.y = baseline;
+        let after = SpanKey::of(span);
+        if after == before {
+            return;
+        }
+        if self.ocr_layer_spans.remove(&before) {
+            self.ocr_layer_spans.insert(after);
+        }
+        if self.pen_continuations.remove(&before) {
+            self.pen_continuations.insert(after);
+        }
+    }
+}
+
+/// A horizontal span with finite, positive geometry. Blank spans are levelable so a space shown
+/// between two words moves with them, but they never measure a size.
+fn is_levelable(span: &TextSpan) -> bool {
+    span.rotation_degrees == 0.0
+        && span.wmode == 0
+        && span.font_size.is_finite()
+        && span.font_size > 0.0
+        && span.bbox.x.is_finite()
+        && span.bbox.y.is_finite()
+        && span.bbox.width.is_finite()
+        && span.bbox.height.is_finite()
+}
+
+fn is_word(span: &TextSpan) -> bool {
+    !span.text.trim().is_empty()
+}
+
+fn word_sizes(spans: &[TextSpan], indices: &[usize]) -> Vec<f32> {
+    indices
+        .iter()
+        .map(|&index| &spans[index])
+        .filter(|span| is_word(span))
+        .map(|span| span.font_size)
+        .collect()
+}
+
+fn median(mut values: Vec<f32>) -> Option<f32> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(f32::total_cmp);
+    Some(values[values.len() / 2])
+}
+
+/// Group `members` into rows anchored (not chained) on their topmost baseline, then cut each row,
+/// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM`.
+fn word_runs(spans: &[TextSpan], mut members: Vec<usize>) -> Vec<Vec<usize>> {
+    members.sort_by(|&a, &b| {
+        spans[b]
+            .bbox
+            .y
+            .total_cmp(&spans[a].bbox.y)
+            .then_with(|| spans[a].bbox.x.total_cmp(&spans[b].bbox.x))
+    });
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for index in members {
+        let joins = rows.last().is_some_and(|row| {
+            let anchor = &spans[row[0]];
+            let reach = ROW_BASELINE_SPREAD_EM * anchor.font_size.max(spans[index].font_size);
+            anchor.bbox.y - spans[index].bbox.y <= reach
+        });
+        match rows.last_mut() {
+            Some(row) if joins => row.push(index),
+            _ => rows.push(vec![index]),
+        }
+    }
+    let mut runs = Vec::new();
+    for mut row in rows {
+        row.sort_by(|&a, &b| spans[a].bbox.x.total_cmp(&spans[b].bbox.x));
+        let Some(row_size) = median(word_sizes(spans, &row)) else {
+            continue;
+        };
+        let max_gap = RUN_MAX_WORD_GAP_EM * row_size;
+        let mut run: Vec<usize> = Vec::new();
+        let mut right = f32::NEG_INFINITY;
+        for index in row {
+            let bbox = &spans[index].bbox;
+            if !run.is_empty() && bbox.x - right > max_gap {
+                runs.push(std::mem::take(&mut run));
+                right = f32::NEG_INFINITY;
+            }
+            right = right.max(bbox.x + bbox.width);
+            run.push(index);
+        }
+        runs.push(run);
+    }
+    runs
+}
+
+/// The median ratio of the largest to the smallest word size within the runs that hold at least
+/// `MIN_MEASURED_RUN_WORDS` words, when there are `MIN_MEASURED_RUNS` such runs and the ratio
+/// reaches `MIN_SIZE_NOISE_RATIO`.
+fn size_noise_ratio(spans: &[TextSpan], runs: &[Vec<usize>]) -> Option<f32> {
+    let ratios: Vec<f32> = runs
+        .iter()
+        .map(|run| word_sizes(spans, run))
+        .filter(|sizes| sizes.len() >= MIN_MEASURED_RUN_WORDS)
+        .map(|sizes| {
+            let largest = sizes.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let smallest = sizes.iter().copied().fold(f32::INFINITY, f32::min);
+            largest / smallest
+        })
+        .collect();
+    if ratios.len() < MIN_MEASURED_RUNS {
+        return None;
+    }
+    median(ratios).filter(|&ratio| ratio >= MIN_SIZE_NOISE_RATIO)
+}
