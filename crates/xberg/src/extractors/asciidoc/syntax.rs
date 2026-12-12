@@ -152,9 +152,16 @@ pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
     }
 }
 
-/// Count declared table columns from a `cols` spec such as `">,<,^,"` or `"3*"`.
+/// Count declared table columns from a `cols` spec such as `">,<,^,"`, `"3*"` or `"3"`.
+///
+/// A spec that is a single integer is a column count (`cols=3` is three columns), and
+/// `;` separates column specs like `,` does.
 pub(super) fn count_columns(spec: &str) -> usize {
-    spec.split(',')
+    let spec = spec.trim();
+    if !spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit()) {
+        return spec.parse::<usize>().unwrap_or(1);
+    }
+    spec.split([',', ';'])
         .map(|item| {
             let item = item.trim();
             match item.split_once('*') {

@@ -122,6 +122,21 @@ fn should_count_columns_from_cols_spec() {
     assert_eq!(count_columns(">,<,^,"), 4);
     assert_eq!(count_columns("3*"), 3);
     assert_eq!(count_columns("^20%,<17%,>20%,<43%"), 4);
+    assert_eq!(count_columns("3"), 3);
+    assert_eq!(count_columns("1"), 1);
+    assert_eq!(count_columns("1;2;1"), 3);
+}
+
+#[test]
+fn should_read_a_single_number_cols_spec_as_the_column_count() {
+    for spec in ["[cols=3]", "[cols=\"3\"]", "[cols=\"1;2;1\"]"] {
+        let doc = parse(&format!("{spec}\n|===\n|a\n|b\n|c\n|d\n|e\n|f\n|===\n"));
+        assert_eq!(
+            doc.tables[0].cells,
+            vec![vec!["a", "b", "c"], vec!["d", "e", "f"]],
+            "{spec}"
+        );
+    }
 }
 
 #[test]
