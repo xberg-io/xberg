@@ -680,13 +680,7 @@ impl ChunkedLayout {
 }
 
 /// Render, detect and assemble every page, in chunks of at most [`LAYOUT_BATCH_CHUNK_SIZE`] pages
-/// that [`ChunkFootprint::fits`] admits. A chunk closes before rendering a page predicted (from the
-/// chunk's largest page) not to fit; a page that turns out larger than predicted is dropped,
-/// the chunk runs with only its own rasters live, and the page renders again into the next chunk.
-/// A page that does not fit even alone forms its own chunk, which fails as it always did.
-///
-/// The budget bounds the detect phase only: each page still renders under the full
-/// `max_content_size` while the chunk's earlier rasters are live, as every render did before.
+/// that [`ChunkFootprint::fits`] admits. See [`for_each_layout_chunk`] for how chunks form.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[allow(clippy::too_many_arguments)]
 fn detect_layout_pages(
@@ -697,10 +691,191 @@ fn detect_layout_pages(
     gate_decisions: Option<&[PageGateDecision]>,
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
+    render_ahead: usize,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
-    let security_limits = budget.security_limits;
     let mut output = ChunkedLayout::with_capacity(page_count);
+    for_each_layout_chunk(
+        LayoutPages {
+            doc,
+            page_count,
+            page_rotations,
+            gate_decisions,
+            gated_handling,
+            budget,
+        },
+        render_ahead,
+        cancel,
+        |chunk| {
+            for page in &chunk {
+                output.record_render(page);
+            }
+            output.detect_and_assemble(engine, chunk, budget.security_limits)
+        },
+    )?;
+    Ok(output)
+}
+
+/// The document and per-page render inputs of one layout pass.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[derive(Clone, Copy)]
+struct LayoutPages<'a> {
+    doc: &'a xberg_native_pdf::PdfDocument,
+    page_count: usize,
+    page_rotations: &'a [u32],
+    gate_decisions: Option<&'a [PageGateDecision]>,
+    gated_handling: GatedPageHandling,
+    budget: RenderBudget<'a>,
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+impl LayoutPages<'_> {
+    fn render(&self, page_index: usize) -> RenderedLayoutPage {
+        render_layout_slot(
+            self.doc,
+            self.page_rotations,
+            page_index,
+            self.gate_decisions,
+            self.gated_handling,
+            self.budget,
+        )
+    }
+
+    /// Whether `page_index` renders a raster, and whether that raster enters the model.
+    fn renders(&self, page_index: usize) -> (bool, bool) {
+        let run_inference = gate_selects_page(self.gate_decisions, page_index);
+        (
+            run_inference || self.gated_handling == GatedPageHandling::RenderWithoutInference,
+            run_inference,
+        )
+    }
+
+    /// Render `page_indices` and return them in page order. More than one page renders across the
+    /// Rayon pool, whose size is the extraction thread budget; each page checks `cancel` first, so a
+    /// cancelled pass stops rendering at the pages not yet started.
+    fn render_window(
+        &self,
+        page_indices: std::ops::Range<usize>,
+        cancel: Option<&crate::cancellation::CancellationToken>,
+    ) -> Result<Vec<RenderedLayoutPage>> {
+        let render = |page_index: usize| {
+            crate::cancellation::check_cancelled(cancel)?;
+            Ok(self.render(page_index))
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if page_indices.len() > 1 {
+            return crate::pdf::render::par_render_pages_collecting_warnings(page_indices.collect(), render);
+        }
+        page_indices.map(render).collect()
+    }
+}
+
+/// Pages rendered ahead of the chunk loop in [`for_each_layout_chunk`], in page order.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+struct RenderedAhead {
+    pages: std::collections::VecDeque<RenderedLayoutPage>,
+    /// Most pages one window renders; 1 renders one page at a time on the calling thread.
+    max_window: usize,
+    /// The largest raster and inference crop of any page rendered so far, used to predict how
+    /// many of the next pages the open chunk admits.
+    largest_page: Option<ChunkFootprint>,
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+impl RenderedAhead {
+    /// `page_index`, from the pages already rendered or by rendering a new window that starts at it.
+    /// The window covers the pages predicted to join the open chunk, so it never renders past the
+    /// chunk the serial loop would build.
+    fn take(
+        &mut self,
+        pages: &LayoutPages<'_>,
+        page_index: usize,
+        open_chunk: (usize, ChunkFootprint),
+        cancel: Option<&crate::cancellation::CancellationToken>,
+    ) -> Result<RenderedLayoutPage> {
+        if self.pages.front().is_none_or(|page| page.page_index != page_index) {
+            self.pages.clear();
+            let window = self.window_len(pages, page_index, open_chunk);
+            self.pages = pages.render_window(page_index..page_index + window, cancel)?.into();
+        }
+        let page = self.pages.pop_front().expect("a window holds at least its first page");
+        let footprint = ChunkFootprint::of_page(&page)?;
+        if page.image.is_some() {
+            let largest = self.largest_page.unwrap_or_default();
+            self.largest_page = Some(ChunkFootprint {
+                raster_bytes: largest.raster_bytes.max(footprint.raster_bytes),
+                largest_crop_bytes: largest.largest_crop_bytes.max(footprint.largest_crop_bytes),
+                infers: false,
+            });
+        }
+        Ok(page)
+    }
+
+    /// Release pages rendered for a chunk that closed before them, so they are not live while the
+    /// chunk detects; they render again into the next chunk.
+    fn discard(&mut self) {
+        self.pages.clear();
+    }
+
+    fn window_len(
+        &self,
+        pages: &LayoutPages<'_>,
+        start: usize,
+        (chunk_len, footprint): (usize, ChunkFootprint),
+    ) -> usize {
+        let Some(largest_page) = self.largest_page else {
+            return 1;
+        };
+        let limits = pages.budget.security_limits;
+        let end = pages
+            .page_count
+            .min(start + self.max_window.min(LAYOUT_BATCH_CHUNK_SIZE.saturating_sub(chunk_len)));
+        let mut predicted = footprint;
+        let mut window = 0;
+        for page_index in start..end {
+            let (renders, infers) = pages.renders(page_index);
+            let page = if renders {
+                ChunkFootprint { infers, ..largest_page }
+            } else {
+                ChunkFootprint::default()
+            };
+            match predicted.with(page).filter(|joined| joined.fits(limits)) {
+                Some(joined) => predicted = joined,
+                None => break,
+            }
+            window += 1;
+        }
+        window.max(1)
+    }
+}
+
+/// Render every page and hand `on_chunk` the chunks [`detect_layout_pages`] detects, in page
+/// order: at most [`LAYOUT_BATCH_CHUNK_SIZE`] pages that [`ChunkFootprint::fits`] admits. A chunk
+/// closes before a page predicted (from the chunk's largest page) not to fit; a page that turns
+/// out larger than predicted is dropped, the chunk runs with only its own rasters live, and the
+/// page renders again into the next chunk. A page that does not fit even alone forms its own
+/// chunk, which fails as it always did.
+///
+/// Up to `render_ahead` pages render at once across the Rayon pool (GH#3852). The chunk decisions
+/// above are made one page at a time over the rendered pages exactly as a page-at-a-time render
+/// makes them, so the chunks, and with them the detections, do not depend on `render_ahead`. A
+/// window covers only the pages predicted, from the largest page rendered so far, to fit the open
+/// chunk, and pages left over when a chunk closes early are dropped before it detects, so the
+/// detect phase holds the same rasters as a serial pass. Each render is still bounded by
+/// `max_content_size` on its own, but up to `render_ahead` of them now run at once.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn for_each_layout_chunk(
+    pages: LayoutPages<'_>,
+    render_ahead: usize,
+    cancel: Option<&crate::cancellation::CancellationToken>,
+    mut on_chunk: impl FnMut(Vec<RenderedLayoutPage>) -> Result<()>,
+) -> Result<()> {
+    let security_limits = pages.budget.security_limits;
+    let mut ahead = RenderedAhead {
+        pages: std::collections::VecDeque::new(),
+        max_window: render_ahead.max(1),
+        largest_page: None,
+    };
     let mut chunk: Vec<RenderedLayoutPage> = Vec::with_capacity(LAYOUT_BATCH_CHUNK_SIZE);
     let mut footprint = ChunkFootprint::default();
     let mut largest_page = ChunkFootprint::default();
@@ -708,10 +883,9 @@ fn detect_layout_pages(
         footprint.with(page).is_some_and(|joined| joined.fits(security_limits))
     };
 
-    for page_index in 0..page_count {
+    for page_index in 0..pages.page_count {
         crate::cancellation::check_cancelled(cancel)?;
-        let run_inference = gate_selects_page(gate_decisions, page_index);
-        let renders = run_inference || gated_handling == GatedPageHandling::RenderWithoutInference;
+        let (renders, run_inference) = pages.renders(page_index);
         let predicted = if renders {
             ChunkFootprint {
                 infers: run_inference,
@@ -721,17 +895,19 @@ fn detect_layout_pages(
             ChunkFootprint::default()
         };
         if !chunk.is_empty() && (chunk.len() == LAYOUT_BATCH_CHUNK_SIZE || !admits(footprint, predicted)) {
-            output.detect_and_assemble(engine, std::mem::take(&mut chunk), security_limits)?;
+            ahead.discard();
+            on_chunk(std::mem::take(&mut chunk))?;
             (footprint, largest_page) = Default::default();
         }
 
-        let mut page = render_layout_slot(doc, page_rotations, page_index, gate_decisions, gated_handling, budget);
+        let mut page = ahead.take(&pages, page_index, (chunk.len(), footprint), cancel)?;
         let mut page_footprint = ChunkFootprint::of_page(&page)?;
         if !chunk.is_empty() && !admits(footprint, page_footprint) {
             drop(page);
-            output.detect_and_assemble(engine, std::mem::take(&mut chunk), security_limits)?;
+            ahead.discard();
+            on_chunk(std::mem::take(&mut chunk))?;
             (footprint, largest_page) = Default::default();
-            page = render_layout_slot(doc, page_rotations, page_index, gate_decisions, gated_handling, budget);
+            page = ahead.take(&pages, page_index, (0, footprint), cancel)?;
             page_footprint = ChunkFootprint::of_page(&page)?;
         }
 
@@ -741,14 +917,13 @@ fn detect_layout_pages(
             largest_crop_bytes: largest_page.largest_crop_bytes.max(page_footprint.largest_crop_bytes),
             infers: false,
         };
-        output.record_render(&page);
         chunk.push(page);
     }
     if !chunk.is_empty() {
         crate::cancellation::check_cancelled(cancel)?;
-        output.detect_and_assemble(engine, chunk, security_limits)?;
+        on_chunk(chunk)?;
     }
-    Ok(output)
+    Ok(())
 }
 
 /// The CropBox of an unrotated page in raster pixels, when it trims the rendered MediaBox, so the
@@ -1230,6 +1405,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         gate_decisions.as_deref(),
         gated_handling,
         budget,
+        thread_budget.clamp(1, LAYOUT_BATCH_CHUNK_SIZE),
         cancel,
     );
     crate::layout::return_engine(engine);
@@ -3232,6 +3408,263 @@ mod tests {
                 .fold(gated, |chunk, _| chunk.with(gated).expect("no overflow"))
                 .fits(&limits),
             "a chunk with no inference page charges nothing, as detect_layout_chunk does not"
+        );
+    }
+
+    /// A PDF with one page per entry of `sizes`, each labelled with its page number in Helvetica so
+    /// every raster differs from its neighbours.
+    fn labelled_pages_pdf(sizes: &[(i64, i64)]) -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let font_id = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let mut kids = Vec::with_capacity(sizes.len());
+        for (page_number, &(width_pts, height_pts)) in (1..).zip(sizes) {
+            let text = format!("BT /F1 24 Tf 20 40 Td (Page {page_number}) Tj ET");
+            let content_id = document.add_object(Stream::new(dictionary! {}, text.into_bytes()));
+            let page_id = document.new_object_id();
+            document.objects.insert(
+                page_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Page",
+                    "Parent" => pages_id,
+                    "MediaBox" => vec![0.into(), 0.into(), width_pts.into(), height_pts.into()],
+                    "Resources" => dictionary! { "Font" => dictionary! { "F1" => font_id } },
+                    "Contents" => content_id,
+                }),
+            );
+            kids.push(Object::Reference(page_id));
+        }
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => kids,
+                "Count" => sizes.len() as i64,
+            }),
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).expect("fixture PDF must serialize");
+        bytes
+    }
+
+    /// Letter pages, a landscape page larger than the Letter pages before it, more Letter pages and
+    /// small pages. Under [`chunking_limits`] the chunks close for all three reasons: a page
+    /// predicted not to fit, a page that rendered larger than predicted, and the eight-page cap.
+    fn mixed_size_pages() -> Vec<(i64, i64)> {
+        const LETTER: (i64, i64) = (612, 792);
+        const LANDSCAPE: (i64, i64) = (1_920, 1_080);
+        const SMALL: (i64, i64) = (200, 200);
+        let mut sizes = vec![LETTER; 3];
+        sizes.push(LANDSCAPE);
+        sizes.extend([LETTER; 7]);
+        sizes.extend([SMALL; 10]);
+        sizes
+    }
+
+    fn chunking_limits() -> crate::extractors::security::SecurityLimits {
+        crate::extractors::security::SecurityLimits {
+            max_content_size: 44_000_000,
+            ..Default::default()
+        }
+    }
+
+    /// Each chunk as `(page_index, run_inference, raster dimensions and content hash, failure)`.
+    type ChunkSummary = Vec<Vec<(usize, bool, Option<((u32, u32), u64)>, Option<String>)>>;
+
+    fn summarize_chunks(
+        bytes: &[u8],
+        gate_decisions: Option<&[PageGateDecision]>,
+        gated_handling: GatedPageHandling,
+        render_ahead: usize,
+    ) -> ChunkSummary {
+        use std::hash::{Hash as _, Hasher as _};
+
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes.to_vec()).expect("fixture PDF must open");
+        let page_count = doc.page_count().expect("page count");
+        let page_rotations = crate::pdf::render::get_page_rotations(&doc, page_count);
+        let limits = chunking_limits();
+        let mut chunks = Vec::new();
+        super::for_each_layout_chunk(
+            super::LayoutPages {
+                doc: &doc,
+                page_count,
+                page_rotations: &page_rotations,
+                gate_decisions,
+                gated_handling,
+                budget: RenderBudget {
+                    security_limits: &limits,
+                    images_config: None,
+                },
+            },
+            render_ahead,
+            None,
+            |chunk| {
+                chunks.push(
+                    chunk
+                        .iter()
+                        .map(|page| {
+                            let raster = page.image.as_ref().map(|image| {
+                                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                                image.as_raw().hash(&mut hasher);
+                                (image.dimensions(), hasher.finish())
+                            });
+                            (page.page_index, page.run_inference, raster, page.render_failure.clone())
+                        })
+                        .collect(),
+                );
+                Ok(())
+            },
+        )
+        .expect("every chunk of the fixture fits the budget");
+        chunks
+    }
+
+    fn chunk_lengths(chunks: &ChunkSummary) -> Vec<usize> {
+        chunks.iter().map(Vec::len).collect()
+    }
+
+    /// GH#3852: rendering pages ahead across the Rayon pool must hand detection the same chunks, of
+    /// the same rasters in the same order, as rendering one page at a time, including when a page
+    /// renders larger than predicted and must move to the next chunk.
+    #[test]
+    fn rendering_ahead_forms_the_same_chunks_as_rendering_one_page_at_a_time() {
+        let bytes = labelled_pages_pdf(&mixed_size_pages());
+        let mut decisions: Vec<PageGateDecision> = (0..mixed_size_pages().len()).map(|_| gate_decision(true)).collect();
+        decisions[5] = gate_decision(false);
+        decisions[13] = gate_decision(false);
+
+        let ungated = summarize_chunks(&bytes, None, GatedPageHandling::SkipRender, 1);
+        assert_eq!(
+            chunk_lengths(&ungated),
+            [3, 1, 3, 3, 8, 3],
+            "the landscape page must move to its own chunk after rendering, close it by prediction, and the small \
+             pages must hit the cap"
+        );
+        assert_eq!(
+            summarize_chunks(
+                &bytes,
+                None,
+                GatedPageHandling::SkipRender,
+                super::LAYOUT_BATCH_CHUNK_SIZE
+            ),
+            ungated
+        );
+        assert_eq!(
+            chunk_lengths(&summarize_chunks(
+                &bytes,
+                Some(&decisions),
+                GatedPageHandling::SkipRender,
+                1
+            )),
+            [3, 1, 4, 3, 8, 2],
+            "an unrendered gated page charges nothing to its chunk"
+        );
+        for gated_handling in [GatedPageHandling::SkipRender, GatedPageHandling::RenderWithoutInference] {
+            let serial = summarize_chunks(&bytes, Some(&decisions), gated_handling, 1);
+            for render_ahead in [2, 4, super::LAYOUT_BATCH_CHUNK_SIZE] {
+                assert_eq!(
+                    summarize_chunks(&bytes, Some(&decisions), gated_handling, render_ahead),
+                    serial,
+                    "{gated_handling:?}: rendering {render_ahead} pages ahead changed the chunks"
+                );
+            }
+        }
+    }
+
+    /// Once a page has rendered, a window covers every page predicted to fit the open chunk, so the
+    /// pass renders more than one page at a time; before any page has rendered it renders one.
+    #[test]
+    fn render_window_covers_the_pages_predicted_to_fit_the_open_chunk() {
+        let bytes = labelled_pages_pdf(&[(612, 792); 10]);
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
+        let limits = chunking_limits();
+        let pages = super::LayoutPages {
+            doc: &doc,
+            page_count: 10,
+            page_rotations: &[0; 10],
+            gate_decisions: None,
+            gated_handling: GatedPageHandling::SkipRender,
+            budget: RenderBudget {
+                security_limits: &limits,
+                images_config: None,
+            },
+        };
+        let mut ahead = super::RenderedAhead {
+            pages: std::collections::VecDeque::new(),
+            max_window: super::LAYOUT_BATCH_CHUNK_SIZE,
+            largest_page: None,
+        };
+        let empty_chunk = (0, super::ChunkFootprint::default());
+        assert_eq!(
+            ahead.window_len(&pages, 0, empty_chunk),
+            1,
+            "nothing predicts the first page"
+        );
+
+        let first = ahead
+            .take(&pages, 0, empty_chunk, None)
+            .expect("the first page renders");
+        let first_footprint = super::ChunkFootprint::of_page(&first).expect("footprint");
+        // Three 6,311,250 B Letter rasters and the model workspace fit 44,000,000 B; four do not.
+        assert_eq!(ahead.window_len(&pages, 1, (1, first_footprint)), 2);
+        assert_eq!(ahead.window_len(&pages, 1, empty_chunk), 3);
+
+        let serial = super::RenderedAhead { max_window: 1, ..ahead };
+        assert_eq!(serial.window_len(&pages, 1, empty_chunk), 1);
+    }
+
+    /// Cancelling the pass stops it at the next page: no window renders and no later chunk reaches
+    /// detection, whether the token trips before the pass or between chunks.
+    #[test]
+    fn cancelling_the_layout_pass_stops_rendering_ahead() {
+        let bytes = labelled_pages_pdf(&mixed_size_pages());
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).expect("fixture PDF must open");
+        let page_count = doc.page_count().expect("page count");
+        let page_rotations = vec![0; page_count];
+        let limits = chunking_limits();
+        let pages = super::LayoutPages {
+            doc: &doc,
+            page_count,
+            page_rotations: &page_rotations,
+            gate_decisions: None,
+            gated_handling: GatedPageHandling::SkipRender,
+            budget: RenderBudget {
+                security_limits: &limits,
+                images_config: None,
+            },
+        };
+
+        let token = crate::cancellation::CancellationToken::new();
+        token.cancel();
+        assert!(matches!(
+            pages.render_window(0..super::LAYOUT_BATCH_CHUNK_SIZE, Some(&token)),
+            Err(XbergError::Cancelled)
+        ));
+
+        let token = crate::cancellation::CancellationToken::new();
+        let mut detected = Vec::new();
+        let result = super::for_each_layout_chunk(pages, super::LAYOUT_BATCH_CHUNK_SIZE, Some(&token), |chunk| {
+            detected.push(chunk.len());
+            token.cancel();
+            Ok(())
+        });
+        assert!(matches!(result, Err(XbergError::Cancelled)), "{:?}", result.err());
+        assert_eq!(
+            detected,
+            [3],
+            "only the chunk detected before cancellation may reach detection"
         );
     }
 }
