@@ -266,6 +266,8 @@ impl RenderedImage {
 pub struct PageRenderer {
     options: RenderOptions,
     source_image_budget: Option<image_budget::ImageBudget>,
+    masked_widened_bytes: u64,
+    pub(super) masked_fallback_draws: u32,
     pub(super) reported_source_budget_exceeded: bool,
     pub(super) text_contrast_probe: Option<super::text_contrast_probe::TextContrastProbe>,
     path_rasterizer: PathRasterizer,
@@ -689,6 +691,8 @@ impl PageRenderer {
     ) -> Result<(RenderedImage, u32)> {
         self.knockout_shape = None;
         self.reported_source_budget_exceeded = false;
+        self.masked_widened_bytes = 0;
+        self.masked_fallback_draws = 0;
         self.source_image_budget = png_budget.map(|budget| image_budget::ImageBudget::new(budget.max_working_bytes));
         self.fonts.clear();
         self.color_spaces.clear();
@@ -822,6 +826,15 @@ impl PageRenderer {
             annotations?;
         }
         self.check_source_image_budget()?;
+
+        if self.masked_fallback_draws > 0 {
+            tracing::warn!(
+                "{} masked image draws on page {} kept a coarser mask: the widened rasters of the page reached \
+                 {MAX_MASKED_IMAGE_BYTES} bytes",
+                self.masked_fallback_draws,
+                page_num + 1
+            );
+        }
 
         let data = match self.options.format {
             ImageFormat::Png => encode_png(&pixmap)?,
@@ -5503,32 +5516,253 @@ fn degenerate_clip_path(builder: &PathBuilder) -> Option<tiny_skia::Path> {
     pb.finish()
 }
 
-/// Fold a /Mask or /SMask sample plane into the alpha channel, stretching the mask
-/// over the image. A zero-dimension mask carries no sample to test (the image-to-user
-/// matrix of ISO 32000-1 8.9.5.1 is undefined at 0), so it is refused and the base image
-/// is left untouched; indexing it would underflow `mw - 1`. `stencil` flips the polarity
-/// for an ImageMask. Returns whether the mask was applied. ~keep
+/// The most memory the widened RGBA rasters of one page's masked images may take together.
+const MAX_MASKED_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What one widening to a mask may take: the device size the image spans, the bytes its raster
+/// may hold, and whether the page's own cap is the tighter limit. ~keep
+#[derive(Clone, Copy, Debug)]
+struct MaskRoom {
+    footprint: (u32, u32),
+    max_bytes: u64,
+    page_bound: bool,
+}
+
+/// The device pixels an image spans on each axis, given the extents it paints over. An axis is at
+/// least 1 and at most the canvas's longer side; a length that is not finite takes that clamp. ~keep
+fn painted_footprint(painted: (f32, f32), canvas: (u32, u32)) -> (u32, u32) {
+    let longest = u64::from(canvas.0.max(canvas.1).max(1));
+    let axis = |length: f32| {
+        if length.is_finite() {
+            (length.ceil() as u64).clamp(1, longest) as u32
+        } else {
+            longest as u32
+        }
+    };
+    (axis(painted.0), axis(painted.1))
+}
+
+/// The mask samples `[start, end)` that each of `cells` output cells covers along an axis of
+/// `samples`. A cell covers at least one sample. Both counts are above zero, so `start` is below
+/// `samples` and `end` is at most `samples` without a clamp: `cell < cells`. ~keep
+fn axis_ranges(cells: u32, samples: u32) -> Vec<(u32, u32)> {
+    (0..cells)
+        .map(|cell| {
+            let start = (u64::from(cell) * u64::from(samples) / u64::from(cells)) as u32;
+            let end = ((u64::from(cell) + 1) * u64::from(samples) / u64::from(cells)) as u32;
+            (start, end.max(start + 1))
+        })
+        .collect()
+}
+
+/// Scale the alpha of each pixel by the mean mask sample its cell covers (0 to 255). `sum_rows`
+/// fills one total per column for the mask rows `[start, end)`; a run of pixel rows over the same
+/// mask rows shares one call. ~keep
+fn fold_cell_means(
+    rgba_image: &mut image::RgbaImage,
+    (mw, mh): (u32, u32),
+    mut sum_rows: impl FnMut((u32, u32), &[(u32, u32)], &mut [u128]),
+) {
+    let (iw, ih) = rgba_image.dimensions();
+    let columns = axis_ranges(iw, mw);
+    let mut sums = vec![0u128; iw as usize];
+    let mut summed = None;
+    for (y, rows) in axis_ranges(ih, mh).into_iter().enumerate() {
+        if summed != Some(rows) {
+            sums.fill(0);
+            sum_rows(rows, &columns, &mut sums);
+            summed = Some(rows);
+        }
+        let row_count = u128::from(rows.1 - rows.0);
+        for (x, (&(first, end), &sum)) in columns.iter().zip(&sums).enumerate() {
+            let count = row_count * u128::from(end - first);
+            let alpha = if count <= 1 << 48 {
+                (sum as u64 + count as u64 / 2) / count as u64
+            } else {
+                ((sum + count / 2) / count) as u64
+            };
+            let pixel = rgba_image.get_pixel_mut(x as u32, y as u32);
+            pixel[3] = ((u64::from(pixel[3]) * alpha) / 255) as u8;
+        }
+    }
+}
+
+/// Fold a /Mask or /SMask sample plane into the alpha channel. A mask maps onto the unit square
+/// on its own, independent of the image samples (ISO 32000-1 8.9.6.3, 11.6.5.2): an image that
+/// spans more device pixels than it has samples is first widened toward the mask's size (see
+/// [`widen_to_mask`]), then each cell takes the mean of the mask samples it covers. A mask with
+/// fewer samples stretches over the image. A zero-dimension mask carries no sample to test, so it
+/// is refused and the image is left untouched. `stencil` flips the polarity for an ImageMask.
+/// Returns whether the mask was applied. ~keep
 #[must_use]
-fn fold_mask_into_alpha(rgba_image: &mut image::RgbaImage, mask_gray: &image::GrayImage, stencil: bool) -> bool {
+fn fold_mask_into_alpha(
+    rgba_image: &mut image::RgbaImage,
+    mask_gray: &image::GrayImage,
+    stencil: bool,
+    room: MaskRoom,
+) -> bool {
     let (mw, mh) = (mask_gray.width(), mask_gray.height());
-    let (iw, ih) = (rgba_image.width(), rgba_image.height());
     if mw == 0 || mh == 0 {
         return false;
     }
-    if iw == 0 || ih == 0 {
+    if rgba_image.width() == 0 || rgba_image.height() == 0 {
         return true;
     }
-    for y in 0..ih {
-        let my = ((y as u64 * mh as u64 / ih as u64) as u32).min(mh - 1);
-        for x in 0..iw {
-            let mx = ((x as u64 * mw as u64 / iw as u64) as u32).min(mw - 1);
-            let sample = mask_gray.get_pixel(mx, my)[0];
-            let alpha = if stencil { 255 - sample } else { sample };
-            let pixel = rgba_image.get_pixel_mut(x, y);
-            pixel[3] = ((pixel[3] as u32 * alpha as u32) / 255) as u8;
+    widen_to_mask(rgba_image, (mw, mh), room);
+    let samples = mask_gray.as_raw();
+    fold_cell_means(rgba_image, (mw, mh), |(first, end), columns, sums| {
+        for row in first..end {
+            let row_samples = &samples[row as usize * mw as usize..][..mw as usize];
+            for (sum, &(left, right)) in sums.iter_mut().zip(columns) {
+                let cell: u64 = row_samples[left as usize..right as usize]
+                    .iter()
+                    .map(|&sample| u64::from(sample))
+                    .sum();
+                *sum += u128::from(if stencil {
+                    255 * u64::from(right - left) - cell
+                } else {
+                    cell
+                });
+            }
         }
+    });
+    true
+}
+
+/// Fold the packed 1-bit samples of a stencil /Mask (MSB first, rows padded to a byte) into the
+/// alpha channel like [`fold_mask_into_alpha`]. Default /Decode maps sample 0 to paint;
+/// `inverted_decode` ([1 0]) reverses that. A sample that `bits` does not hold paints. ~keep
+fn fold_bilevel_stencil_into_alpha(
+    rgba_image: &mut image::RgbaImage,
+    bits: &[u8],
+    (mw, mh): (u32, u32),
+    inverted_decode: bool,
+    room: MaskRoom,
+) {
+    if mw == 0 || mh == 0 || rgba_image.width() == 0 || rgba_image.height() == 0 {
+        return;
+    }
+    widen_to_mask(rgba_image, (mw, mh), room);
+    let row_bytes = u64::from(mw).div_ceil(8);
+    let len = bits.len() as u64;
+    let backed_rows = len.div_ceil(row_bytes);
+    fold_cell_means(rgba_image, (mw, mh), |(first, end), columns, sums| {
+        let unbacked_rows = u64::from(end) - u64::from(first).max(backed_rows).min(u64::from(end));
+        for (sum, &(left, right)) in sums.iter_mut().zip(columns) {
+            *sum = u128::from(unbacked_rows) * u128::from(right - left) * 255;
+        }
+        for row in u64::from(first)..u64::from(end).min(backed_rows) {
+            let start = row * row_bytes;
+            let backed_columns = ((len - start) * 8).min(u64::from(mw));
+            for (sum, &(left, right)) in sums.iter_mut().zip(columns) {
+                let backed_end = u64::from(right).min(backed_columns).max(u64::from(left));
+                let mut painted = u64::from(right) - backed_end;
+                for column in u64::from(left)..backed_end {
+                    let byte = bits[(start + column / 8) as usize];
+                    painted += u64::from(((byte >> (7 - column % 8)) & 1 == 1) == inverted_decode);
+                }
+                *sum += u128::from(painted) * 255;
+            }
+        }
+    });
+}
+
+/// Fold the opacity plane of a `/SMaskInData` image into the alpha channel. `plane` is the
+/// plane's size, which is the image's own; `rgba_image` can be larger once a mask widened it, and
+/// each of its pixels then reads the plane at the same relative position. A premultiplied plane
+/// also scales the colour by the alpha the pixel already held. A plane with a zero side, or with
+/// a length other than its size, carries no sample for a pixel: it is refused and the image is
+/// left untouched. Returns whether the plane was applied. ~keep
+#[must_use]
+fn fold_opacity_into_alpha(
+    rgba_image: &mut image::RgbaImage,
+    opacity: &[u8],
+    (pw, ph): (u32, u32),
+    premultiplied: bool,
+) -> bool {
+    let (iw, ih) = rgba_image.dimensions();
+    if pw == 0 || ph == 0 || opacity.len() as u64 != u64::from(pw) * u64::from(ph) {
+        return false;
+    }
+    for (x, y, pixel) in rgba_image.enumerate_pixels_mut() {
+        let px = (u64::from(x) * u64::from(pw) / u64::from(iw)) as usize;
+        let py = (u64::from(y) * u64::from(ph) / u64::from(ih)) as usize;
+        let alpha = u32::from(opacity[py * pw as usize + px]);
+        if premultiplied {
+            let prior_alpha = u32::from(pixel[3]);
+            for component in &mut pixel.0[..3] {
+                *component = ((u32::from(*component) * prior_alpha) / 255) as u8;
+            }
+        }
+        pixel[3] = ((u32::from(pixel[3]) * alpha) / 255) as u8;
     }
     true
+}
+
+/// The size an image of `image` pixels takes under a mask of `mask` samples: the mask's size on
+/// an axis, held to the `footprint` the image spans, and never below the image's own size. ~keep
+fn widen_target(image: (u32, u32), mask: (u32, u32), footprint: (u32, u32)) -> (u32, u32) {
+    (
+        image.0.max(mask.0.min(footprint.0)),
+        image.1.max(mask.1.min(footprint.1)),
+    )
+}
+
+/// Replace `image` by its nearest-neighbour enlargement to [`widen_target`], or to the largest
+/// size that fits `room.max_bytes` when that is too big. An axis on which the mask has fewer
+/// samples keeps the image's size. The size scales down in the shape of the mask; an axis never
+/// shrinks below the image's own size, and the other axis then takes the room that frees. A size
+/// other than the image's own is at most `room.max_bytes`. ~keep
+fn widen_to_mask(image: &mut image::RgbaImage, mask: (u32, u32), room: MaskRoom) {
+    let max_bytes = room.max_bytes;
+    let (iw, ih) = image.dimensions();
+    let target = widen_target((iw, ih), mask, room.footprint);
+    if target == (iw, ih) {
+        return;
+    }
+    // Two `u32` sides and four channels reach 2^66 bytes, so the count is held in `u128`.
+    let bytes = |(w, h): (u32, u32)| u128::from(w) * u128::from(h) * 4;
+    let max = u128::from(max_bytes);
+    let (mut tw, mut th) = target;
+    if bytes((tw, th)) > max {
+        let shrink = (max as f64 / bytes((tw, th)) as f64).sqrt();
+        tw = (f64::from(tw) * shrink) as u32;
+        th = (f64::from(th) * shrink) as u32;
+        let cells = max / 4;
+        if th < ih {
+            th = ih;
+            tw = (cells / u128::from(th.max(1))).min(u128::from(target.0)) as u32;
+        } else if tw < iw {
+            tw = iw;
+            th = (cells / u128::from(tw.max(1))).min(u128::from(target.1)) as u32;
+        }
+        tw = tw.max(iw);
+        th = th.max(ih);
+        let outcome = if (tw, th) == (iw, ih) {
+            "keeps its size"
+        } else {
+            "grows only"
+        };
+        tracing::warn!(
+            "Masked image {outcome} to {tw}x{th} instead of its mask's {}x{}: the raster would exceed {max_bytes} bytes",
+            mask.0,
+            mask.1,
+        );
+    }
+    if (tw, th) == (iw, ih) {
+        return;
+    }
+    let columns: Vec<u32> = (0..tw)
+        .map(|x| (u64::from(x) * u64::from(iw) / u64::from(tw)) as u32)
+        .collect();
+    let mut widened = image::RgbaImage::new(tw, th);
+    for y in 0..th {
+        let source_row = (u64::from(y) * u64::from(ih) / u64::from(th)) as u32;
+        for (x, &source_column) in columns.iter().enumerate() {
+            widened.put_pixel(x as u32, y, *image.get_pixel(source_column, source_row));
+        }
+    }
+    *image = widened;
 }
 
 /// Build the `PixmapPaint` used to blit an already-flipped image into
@@ -6843,3 +7077,7 @@ mod own_colour_mirror_tests;
 #[cfg(test)]
 #[path = "zero_dimension_image_tests.rs"]
 mod zero_dimension_image_tests;
+
+#[cfg(test)]
+#[path = "soft_masked_image_tests.rs"]
+mod soft_masked_image_tests;

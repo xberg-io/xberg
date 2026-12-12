@@ -8,6 +8,8 @@ impl PageRenderer {
         Self {
             options,
             source_image_budget: None,
+            masked_widened_bytes: 0,
+            masked_fallback_draws: 0,
             reported_source_budget_exceeded: false,
             text_contrast_probe: None,
             path_rasterizer: PathRasterizer::new(),
