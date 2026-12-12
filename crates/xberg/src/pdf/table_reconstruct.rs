@@ -1432,6 +1432,12 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
         return 1;
     }
+    if first_numeric_row == MAX_MERGED_HEADER_ROWS
+        && starts_with_complete_label_row(table)
+        && second_row_is_body_shaped(table)
+    {
+        return 1;
+    }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
     if !layout_guided
         && first_numeric_row > 0
@@ -1504,6 +1510,32 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
 /// between are body rows (section labels, wrapped descriptions), not more header rows: a
 /// complete label row above them is the whole header (the `Security | Shares | Value` row of
 /// pb_fqr-retail-blackrock-global-allocation-fund-inc_page8). ~keep
+/// Fewest later rows that must share the second row's filled cells for it to read as a body row.
+const BODY_SHAPE_MIN_REPEATS: usize = 3;
+
+/// Whether the row under a complete label header is a body row the digit count misses: it holds a
+/// digit, is no parenthesized unit line, and at least [`BODY_SHAPE_MIN_REPEATS`] later rows fill
+/// exactly its cells. A ledger opens a page with a date group row (`02 Jan 2026` alone in the first
+/// column) or with a transaction whose description has no digit (`CARD PAYMENT | 59,887.81 | |
+/// 7,135,500.74`); both fall short of [`DEFAULT_MIN_DATA_ROW_DIGIT_CELLS`] and were merged into the
+/// header, though the same shapes recur down the table. ~keep
+fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
+    let filled = |row: &[String]| row.iter().map(|cell| !cell.trim().is_empty()).collect::<Vec<bool>>();
+    let Some(second) = table.get(1) else {
+        return false;
+    };
+    let shape = filled(second);
+    digit_cell_count(second) > 0
+        && !looks_like_multiline_numeric_header(&table[0], &table[1..2])
+        && table
+            .iter()
+            .skip(2)
+            .filter(|row| filled(row) == shape)
+            .take(BODY_SHAPE_MIN_REPEATS)
+            .count()
+            == BODY_SHAPE_MIN_REPEATS
+}
+
 fn starts_with_complete_label_row(table: &[Vec<String>]) -> bool {
     table.first().is_some_and(|row| {
         !row.is_empty() && row.iter().all(|cell| !cell.trim().is_empty()) && digit_cell_count(row) == 0
@@ -4239,6 +4271,52 @@ mod tests {
 
         assert_eq!(find_data_start(&table, true), 2);
         assert_eq!(find_data_start(&table, false), 2);
+    }
+
+    fn string_rows(rows: &[[&str; 4]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn ledger_group_row_under_the_header_is_body() {
+        let table = string_rows(&[
+            ["Narration", "Debit", "Credit", "Balance"],
+            ["02 Jan 2026", "", "", ""],
+            ["NIP CR/KEMI AJALA/PAYMENT/1082988018", "", "191,199.00", "574,232.00"],
+            ["03 Jan 2026", "", "", ""],
+            ["NIP CR/KEMI MBA/PAYMENT/2040572773", "", "61,008.00", "635,240.00"],
+            ["04 Jan 2026", "", "", ""],
+            ["ATM WDL 62144121", "35,789.00", "", "599,451.00"],
+            ["05 Jan 2026", "", "", ""],
+        ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    #[test]
+    fn ledger_transaction_without_digits_in_its_description_is_body() {
+        let table = string_rows(&[
+            ["Narration", "Debit", "Credit", "Balance"],
+            ["CARD PAYMENT PALM MART LAGOS NG", "59,887.81", "", "7,135,500.74"],
+            ["WEB PURCHASE BAOBAB FUELS 0260702369", "14,465.71", "", "7,121,035.03"],
+            ["CARD PAYMENT SUNRISE PHARMACY", "52,753.00", "", "7,068,282.03"],
+            ["INWARD TRANSFER", "", "65,797.91", "7,134,079.94"],
+            ["POS PURCHASE GINGER KITCHEN", "20,000.00", "", "7,114,079.94"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    #[test]
+    fn unique_second_header_line_still_joins_the_header() {
+        let table = string_rows(&[
+            ["Account", "Opening", "Movement", "Closing"],
+            ["name", "2025", "", "2026"],
+            ["Cash at bank 1001", "1,200", "300", "1,500"],
+            ["Receivables 1100", "4,000", "-250", "3,750"],
+            ["Inventory 1200", "2,100", "100", "2,200"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 2);
     }
 
     #[test]
