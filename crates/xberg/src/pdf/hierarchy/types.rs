@@ -14,6 +14,9 @@ pub struct TextBlock {
     pub font_size: f32,
 }
 
+/// Least angle, in degrees, between an oblique segment and the nearest quarter turn.
+pub(crate) const OBLIQUE_MIN_DEGREES: f32 = 10.0;
+
 /// Text segment data extracted from PDF.
 ///
 /// Backend-agnostic: populated by either the xberg_native_pdf or another extractor.
@@ -98,6 +101,14 @@ impl SegmentData {
     /// Whether the segment is painted on the page's upright text axis.
     pub(crate) fn is_unrotated(&self) -> bool {
         self.rotation_degrees.abs() <= f32::EPSILON
+    }
+
+    /// Whether the segment runs at an angle no text axis takes: at least
+    /// [`OBLIQUE_MIN_DEGREES`] from every quarter turn. A skewed text layer stays within a few
+    /// degrees of its axis; a diagonal watermark sits near 45 degrees.
+    pub(crate) fn is_oblique(&self) -> bool {
+        let offset = self.rotation_degrees.rem_euclid(90.0);
+        offset >= OBLIQUE_MIN_DEGREES && offset <= 90.0 - OBLIQUE_MIN_DEGREES
     }
 
     /// Whether two segments share a reading frame.

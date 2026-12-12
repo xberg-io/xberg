@@ -1183,15 +1183,6 @@ pub(crate) fn extract_tables_heuristic(
     })
 }
 
-/// Degrees within which a segment's rotation counts as a quarter turn rather than oblique.
-const QUARTER_TURN_TOLERANCE_DEGREES: f32 = 1.0;
-
-/// Whether a segment's text runs at an angle no table axis takes: not a multiple of 90 degrees.
-fn is_oblique(segment: &crate::pdf::hierarchy::SegmentData) -> bool {
-    let offset = segment.rotation_degrees.rem_euclid(90.0);
-    offset > QUARTER_TURN_TOLERANCE_DEGREES && offset < 90.0 - QUARTER_TURN_TOLERANCE_DEGREES
-}
-
 /// The page's segments without its oblique ones, when it also holds upright text.
 ///
 /// An oblique run (a diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` watermark) projects into its
@@ -1202,13 +1193,13 @@ fn without_oblique_segments(
     segments: &[crate::pdf::hierarchy::SegmentData],
 ) -> std::borrow::Cow<'_, [crate::pdf::hierarchy::SegmentData]> {
     let has_upright = segments.iter().any(crate::pdf::hierarchy::SegmentData::is_unrotated);
-    if !has_upright || !segments.iter().any(is_oblique) {
+    if !has_upright || !segments.iter().any(crate::pdf::hierarchy::SegmentData::is_oblique) {
         return std::borrow::Cow::Borrowed(segments);
     }
     std::borrow::Cow::Owned(
         segments
             .iter()
-            .filter(|segment| !is_oblique(segment))
+            .filter(|segment| !segment.is_oblique())
             .cloned()
             .collect(),
     )
