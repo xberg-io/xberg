@@ -71,20 +71,30 @@ pub(crate) struct ExtGStateFont {
 }
 
 impl ExtGStateFont {
-    /// The key under which readers register the font. A resource name cannot be used: the
-    /// entry names an object, and `~` and a space cannot begin a name a content stream
-    /// writes without escapes, so the key cannot collide with one.
+    /// The preferred key under which readers register the font in a map keyed by resource name.
+    /// A resource can be named the same (`/~gs#205#200` decodes to `~gs 5 0`), so a reader
+    /// registers the font under the first key from [`Self::free_key`] that is not another
+    /// font's.
     pub(crate) fn key(&self) -> Option<String> {
         let reference = self.reference.as_reference()?;
         Some(format!("~gs {} {}", reference.id, reference.generation))
     }
 
-    /// The font reference a [`Self::key`] names; `None` for a resource name.
-    pub(crate) fn object_for_key(key: &str) -> Option<Object> {
-        let mut parts = key.strip_prefix("~gs ")?.split(' ');
-        let id = parts.next()?.parse().ok()?;
-        let generation = parts.next()?.parse().ok()?;
-        Some(Object::Reference(crate::object::ObjectRef { id, generation }))
+    /// The key to register this font under: [`Self::key`], extended until it names nothing in
+    /// `fonts` but this font. `Some((key, true))` means the key is free and must be inserted.
+    pub(crate) fn free_key<T>(
+        &self,
+        registered: impl Fn(&str) -> Option<std::sync::Arc<T>>,
+        font: &std::sync::Arc<T>,
+    ) -> Option<(String, bool)> {
+        let mut key = self.key()?;
+        loop {
+            match registered(&key) {
+                Some(existing) if std::sync::Arc::ptr_eq(&existing, font) => return Some((key, false)),
+                Some(_) => key.push('\''),
+                None => return Some((key, true)),
+            }
+        }
     }
 }
 

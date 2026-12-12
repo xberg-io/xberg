@@ -80,7 +80,10 @@ impl PageRenderer {
         // shared with the outline text path for a consistent cursor. ~keep
         let string_advance = self.text_rasterizer.measure_text(text, gs, &self.fonts);
 
-        let font_dict_obj = ExtGStateFont::object_for_key(font_name)
+        let font_dict_obj = self
+            .ext_g_state_fonts
+            .get(font_name)
+            .cloned()
             .or_else(|| {
                 resources
                     .as_dict()

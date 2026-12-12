@@ -1,7 +1,7 @@
-use super::region_snapshot::{PixelRect, RgbaSnapshot, mask_coverage_bounds};
-use super::{PageRenderer, is_paint_operator};
-use crate::content::GraphicsState;
+use super::region_snapshot::{mask_coverage_bounds, PixelRect, RgbaSnapshot};
+use super::{is_paint_operator, PageRenderer};
 use crate::content::operators::Operator;
+use crate::content::GraphicsState;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
@@ -332,8 +332,8 @@ fn font_is_not_type3(doc: &PdfDocument, resources: &Object, font: &str) -> bool 
         .unwrap_or(false)
 }
 
-/// Whether the `/Font` of the ExtGState `name` selects a Type 3 font, or a font that cannot be
-/// resolved; `None` when the state selects no font, as the renderer sees it.
+/// Whether the `/Font` of the ExtGState `name` selects a Type 3 font; `None` when the state
+/// selects no font the renderer can load, which leaves the font in force as it is.
 fn ext_g_state_font_is_type3(doc: &PdfDocument, resources: &Object, name: &str) -> Option<bool> {
     let states = resources
         .as_dict()
@@ -343,11 +343,13 @@ fn ext_g_state_font_is_type3(doc: &PdfDocument, resources: &Object, name: &str) 
     let font = crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
         .ok()?
         .font?;
-    let not_type3 = doc.resolve_object(&font.reference).ok().is_some_and(|font| {
-        font.as_dict()
-            .is_some_and(|font| font.get("Subtype").and_then(Object::as_name) != Some("Type3"))
-    });
-    Some(!not_type3)
+    font_selection_is_type3(doc.get_or_load_font_for_rendering(&font.reference))
+}
+
+/// [`ext_g_state_font_is_type3`] for a font that did or did not load: a font that does not load
+/// leaves the one in force, as the renderer keeps it, so it classifies nothing.
+fn font_selection_is_type3(loaded: crate::error::Result<std::sync::Arc<crate::fonts::FontInfo>>) -> Option<bool> {
+    loaded.ok().map(|info| info.subtype == "Type3")
 }
 
 /// Form nesting past which a knockout group is taken to show Type 3 text.
@@ -929,7 +931,16 @@ impl PageRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rendering::{RenderOptions, sidecar::CmykSidecar};
+    use crate::rendering::{sidecar::CmykSidecar, RenderOptions};
+
+    #[test]
+    fn a_font_that_does_not_load_classifies_nothing() {
+        let unreadable = crate::error::Error::ParseError {
+            offset: 0,
+            reason: "unreadable font".to_string(),
+        };
+        assert_eq!(font_selection_is_type3(Err(unreadable)), None);
+    }
 
     fn document_with_failing_child(knockout: bool) -> PdfDocument {
         let invalid = "not-deflated";
