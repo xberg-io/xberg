@@ -174,6 +174,38 @@ fn the_buffer_decoder_of_a_simple_font_marks_one_code_and_not_two() {
     assert_eq!((buffer.unicode.as_str(), buffer.is_lone_ligature()), ("ff", false));
 }
 
+/// The buffer's simple-font decoder shows one placeholder per code of a Type 3 font whose glyph names
+/// resolve to no Unicode, and the code itself when the font is not such a Type 3 font.
+#[test]
+fn the_buffer_decoder_of_a_simple_font_shows_a_placeholder_for_an_unmapped_type3_glyph() {
+    let state = crate::content::graphics_state::GraphicsStateStack::new();
+    let mut type3 = create_test_font();
+    type3.subtype = "Type3".to_string();
+    type3.to_unicode = None;
+    type3.encoding = Encoding::Custom(HashMap::new());
+    type3.diff_glyph_names = HashMap::from([(0x41, "g02".to_string()), (0x42, "g03".to_string())]);
+    assert_eq!(
+        type3.best_mapping_provenance(),
+        crate::fonts::MappingProvenance::Fallback
+    );
+    let mut buffer = TjBuffer::new(state.current(), None, Some(Arc::new(type3)));
+    buffer.append(b"AB").unwrap();
+    assert_eq!(buffer.unicode.as_str(), "??");
+
+    let mut resolved = create_test_font();
+    resolved.subtype = "Type3".to_string();
+    resolved.to_unicode = None;
+    resolved.encoding = Encoding::Custom(HashMap::new());
+    resolved.diff_glyph_names = HashMap::from([(0x41, "A".to_string())]);
+    assert_ne!(
+        resolved.best_mapping_provenance(),
+        crate::fonts::MappingProvenance::Fallback
+    );
+    let mut buffer = TjBuffer::new(state.current(), None, Some(Arc::new(resolved)));
+    buffer.append(b"AB").unwrap();
+    assert_eq!(buffer.unicode.as_str(), "AB");
+}
+
 /// The buffer's own simple-font decoder reads a UTF-8 literal like the inline decoder, and a U+FFFE
 /// in it is dropped: the symbol-loss marker is the extractor's alone.
 #[test]
