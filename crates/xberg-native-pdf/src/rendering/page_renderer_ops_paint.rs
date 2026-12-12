@@ -54,11 +54,12 @@ impl PageRenderer {
                 let render_gs: &GraphicsState = spliced.as_ref().unwrap_or(&gs_clone);
                 let transform = combine_transforms(base_transform, &gs_clone.ctm);
                 self.charge_path_work(pixmap, &path, transform, &gs_clone, op)?;
-                let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-                let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false);
-                let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false);
-                let cmyk_sidecar_snap = self.cmyk_sidecar_snapshot(pixmap, &gs_clone, false);
-                let rgb_sidecar_snap = self.cmyk_sidecar_snapshot_for_rgb_paint(pixmap, &gs_clone, false);
+                let bounds = path_paint_bounds(pixmap, &path, transform, Some(&gs_clone));
+                let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
+                let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false, bounds);
+                let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false, bounds);
+                let cmyk_sidecar_snap = self.cmyk_sidecar_snapshot(pixmap, &gs_clone, false, bounds);
+                let rgb_sidecar_snap = self.cmyk_sidecar_snapshot_for_rgb_paint(pixmap, &gs_clone, false, bounds);
                 let cmyk_coverage = self.rasterise_stroke_coverage(&path, transform, &gs_clone, clip);
                 self.path_rasterizer
                     .stroke_path_clipped(pixmap, &path, transform, render_gs, clip);
@@ -367,11 +368,12 @@ impl PageRenderer {
         // paint so the post-paint modulators can
         // blend the backdrop (snapshot) with the
         // painted result. ~keep
-        let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-        let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true);
-        let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true);
-        let cmyk_sidecar_snap = self.cmyk_sidecar_snapshot(pixmap, &gs_clone, true);
-        let rgb_sidecar_snap = self.cmyk_sidecar_snapshot_for_rgb_paint(pixmap, &gs_clone, true);
+        let bounds = path_paint_bounds(pixmap, &path, transform, None);
+        let smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
+        let overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true, bounds);
+        let cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true, bounds);
+        let cmyk_sidecar_snap = self.cmyk_sidecar_snapshot(pixmap, &gs_clone, true, bounds);
+        let rgb_sidecar_snap = self.cmyk_sidecar_snapshot_for_rgb_paint(pixmap, &gs_clone, true, bounds);
         let cmyk_coverage = self.rasterise_fill_coverage(&path, transform, fill_rule, clip);
         self.path_rasterizer
             .fill_path_clipped(pixmap, &path, transform, render_gs, fill_rule, clip);
@@ -414,11 +416,12 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
-        let fill_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-        let fill_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true);
-        let fill_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true);
+        let bounds = path_paint_bounds(pixmap, path, transform, None);
+        let fill_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
+        let fill_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, true, bounds);
+        let fill_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, true, bounds);
         let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, true)?;
-        let fill_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
+        let fill_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true, bounds);
         // §11.7.3 + §11.3.3 require per-pixel
         // coverage on every lane. The path-Fill
         // helper uses `rasterise_fill_coverage`;
@@ -469,11 +472,12 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
-        let stroke_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-        let stroke_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false);
-        let stroke_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false);
+        let bounds = path_paint_bounds(pixmap, path, transform, Some(&gs_clone));
+        let stroke_smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
+        let stroke_overprint_snap = self.overprint_snapshot(pixmap, &gs_clone, doc, false, bounds);
+        let stroke_cmyk_compose_snap = self.cmyk_compose_snapshot(pixmap, &gs_clone, doc, false, bounds);
         let process_path = self.group_path_snapshot(pixmap, &gs_clone, doc, false)?;
-        let stroke_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, false);
+        let stroke_spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, false, bounds);
         let stroke_cmyk_coverage = self.rasterise_stroke_coverage(&path, transform, &gs_clone, clip);
         self.path_rasterizer
             .stroke_path_clipped(pixmap, &path, transform, render_gs, clip);

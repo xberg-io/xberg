@@ -18,6 +18,11 @@ pub(super) struct PixelRect {
 }
 
 impl PixelRect {
+    /// Every pixel of `pixmap`, as the bounds of a paint that may reach all of them.
+    pub(super) fn of(pixmap: &Pixmap) -> Option<Self> {
+        Some(Self::full(pixmap.width() as usize, pixmap.height() as usize))
+    }
+
     pub(super) fn full(width: usize, height: usize) -> Self {
         Self {
             left: 0,
@@ -29,6 +34,24 @@ impl PixelRect {
 
     fn width(self) -> usize {
         self.right - self.left
+    }
+
+    /// The whole-pixel rectangle holding `bounds` grown by `margin` on every side, clipped to a
+    /// `width` by `height` raster; `None` when it holds no pixel.
+    pub(super) fn around(bounds: tiny_skia::Rect, margin: f32, width: usize, height: usize) -> Option<Self> {
+        let clamp = |value: f32, limit: usize| value.clamp(0.0, limit as f32) as usize;
+        let rect = Self {
+            left: clamp((bounds.left() - margin).floor(), width),
+            top: clamp((bounds.top() - margin).floor(), height),
+            right: clamp((bounds.right() + margin).ceil(), width),
+            bottom: clamp((bounds.bottom() + margin).ceil(), height),
+        };
+        (rect.left < rect.right && rect.top < rect.bottom).then_some(rect)
+    }
+
+    /// The raster index of each pixel in the rectangle, row after row, in a `stride`-wide raster.
+    fn pixels(self, stride: usize) -> impl Iterator<Item = usize> {
+        (self.top..self.bottom).flat_map(move |y| (y * stride + self.left)..(y * stride + self.right))
     }
 
     /// The smallest rectangle holding every pixel of a `width`-wide raster for which `touched`
@@ -77,6 +100,95 @@ pub(super) fn mask_coverage_bounds(mask: &Mask) -> Option<PixelRect> {
     PixelRect::bounding(mask.width() as usize, mask.height() as usize, |pixel| data[pixel] != 0)
 }
 
+/// A whole-raster copy of an RGBA pixmap in which only the pixels inside one rectangle are filled.
+///
+/// A paint changes nothing outside the rectangle it can reach, and every consumer of a paint
+/// snapshot either skips pixels the paint left alone or reads only coverage-selected pixels, so
+/// the pixels outside it are never read. The copy keeps the raster's size and indexing but the
+/// allocator hands back zeroed pages for the unfilled rows, which are never written.
+pub(super) struct PaintSnapshot {
+    rect: Option<PixelRect>,
+    stride: usize,
+    data: Vec<u8>,
+}
+
+impl PaintSnapshot {
+    /// The pixels of `pixmap` inside `rect`; `None` holds no pixels.
+    pub(super) fn take(pixmap: &Pixmap, rect: Option<PixelRect>) -> Self {
+        let stride = pixmap.width() as usize;
+        let source = pixmap.data();
+        let data = match rect {
+            Some(held) if held == PixelRect::full(stride, pixmap.height() as usize) => source.to_vec(),
+            _ => {
+                let mut data = vec![0u8; source.len()];
+                if let Some(held) = rect {
+                    for y in held.top..held.bottom {
+                        let start = (y * stride + held.left) * 4;
+                        let end = start + held.width() * 4;
+                        data[start..end].copy_from_slice(&source[start..end]);
+                    }
+                }
+                data
+            }
+        };
+        Self { rect, stride, data }
+    }
+
+    /// The raster index of every pixel the snapshot holds.
+    pub(super) fn pixels(&self) -> impl Iterator<Item = usize> {
+        let stride = self.stride;
+        self.rect.into_iter().flat_map(move |rect| rect.pixels(stride))
+    }
+
+    #[cfg(test)]
+    pub(super) fn held_bytes(&self) -> usize {
+        self.rect.map_or(0, |rect| rect.width() * (rect.bottom - rect.top) * 4)
+    }
+}
+
+impl std::ops::Deref for PaintSnapshot {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+/// Device pixels beyond a path's geometry that anti-aliasing and hairline strokes can reach.
+const PATH_PIXEL_MARGIN: f32 = 2.0;
+
+/// The pixels a fill or stroke of `path` under `transform` can change in `pixmap`: the path's
+/// device bounds, grown for anti-aliasing and, for a stroke, by the farthest a join or cap reaches
+/// from the outline. The whole raster when the bounds are not finite.
+pub(super) fn path_paint_bounds(
+    pixmap: &Pixmap,
+    path: &tiny_skia::Path,
+    transform: tiny_skia::Transform,
+    stroke: Option<&crate::content::graphics_state::GraphicsState>,
+) -> Option<PixelRect> {
+    let whole = PixelRect::of(pixmap);
+    let Some(device) = path.bounds().transform(transform) else {
+        return whole;
+    };
+    let reach = stroke.map_or(0.0, |gs| {
+        // f64: squaring tiny f32 coefficients underflows to zero while a huge width still reaches.
+        let (sx, kx, ky, sy) = (
+            f64::from(transform.sx),
+            f64::from(transform.kx),
+            f64::from(transform.ky),
+            f64::from(transform.sy),
+        );
+        let scale = (sx * sx + kx * kx + ky * ky + sy * sy).sqrt();
+        let miter = f64::from(gs.miter_limit.max(std::f32::consts::SQRT_2));
+        (f64::from(gs.line_width.abs()) / 2.0 * scale * miter) as f32
+    });
+    let margin = PATH_PIXEL_MARGIN + reach;
+    if !margin.is_finite() {
+        return whole;
+    }
+    PixelRect::around(device, margin, pixmap.width() as usize, pixmap.height() as usize)
+}
+
 /// The bytes of one rectangle of an RGBA pixmap, row after row.
 pub(super) struct RgbaSnapshot {
     rect: Option<PixelRect>,
@@ -86,6 +198,7 @@ pub(super) struct RgbaSnapshot {
 
 impl RgbaSnapshot {
     /// Every pixel of `pixmap`.
+    #[cfg(test)]
     pub(super) fn full(pixmap: &Pixmap) -> Self {
         let rect = PixelRect::full(pixmap.width() as usize, pixmap.height() as usize);
         Self {
@@ -158,6 +271,22 @@ impl RgbaSnapshot {
 }
 
 impl super::PageRenderer {
+    /// Snapshot the pixels of `pixmap` inside `bounds`, or all of them when a test asks for the
+    /// whole-page control.
+    pub(super) fn paint_snapshot(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> PaintSnapshot {
+        #[cfg(test)]
+        let bounds = if self.full_group_snapshots {
+            Some(PixelRect::full(pixmap.width() as usize, pixmap.height() as usize))
+        } else {
+            bounds
+        };
+        let snapshot = PaintSnapshot::take(pixmap, bounds);
+        #[cfg(test)]
+        self.rgba_snapshot_bytes
+            .fetch_add(snapshot.held_bytes(), std::sync::atomic::Ordering::Relaxed);
+        snapshot
+    }
+
     /// Snapshot `bounds` of `pixmap`, or all of it when a test asks for the whole-page control.
     pub(super) fn group_snapshot(&self, pixmap: &Pixmap, bounds: Option<PixelRect>) -> RgbaSnapshot {
         #[cfg(test)]

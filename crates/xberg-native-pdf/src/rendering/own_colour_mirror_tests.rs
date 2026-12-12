@@ -10,7 +10,7 @@ const COLOURS: u32 = 512;
 
 /// A CMYK-to-Lab LUT profile whose every colour maps to one lightness: a parseable CMYK
 /// OutputIntent, whatever it renders.
-fn constant_cmyk_icc() -> Vec<u8> {
+pub(super) fn constant_cmyk_icc() -> Vec<u8> {
     let (in_chan, out_chan, grid) = (4u8, 3u8, 2u8);
     let mut lut = Vec::new();
     lut.extend_from_slice(&0x6d66_7431u32.to_be_bytes());

@@ -95,7 +95,7 @@ pub(super) use raster_budget::straight_rgb8_in_place;
 #[cfg(test)]
 pub(super) use raster_budget::{PNG_FIXED_OVERHEAD, RGBA_AND_PNG_BYTES_PER_PIXEL};
 use raster_budget::{declares_spot_soft_mask, encode_png, fit_png_dpi, raster_dimensions, resize_rgba};
-use region_snapshot::RgbaSnapshot;
+use region_snapshot::{PaintSnapshot, PixelRect, RgbaSnapshot, path_paint_bounds};
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
 /// should resolve for the current operator.
@@ -498,9 +498,9 @@ struct GroupPathSnapshot {
 
 struct PaintModulatorSnapshots {
     process_path: Option<GroupPathSnapshot>,
-    cmyk_compose: Option<Vec<u8>>,
-    overprint: Option<Vec<u8>>,
-    spot: Option<Vec<u8>>,
+    cmyk_compose: Option<PaintSnapshot>,
+    overprint: Option<PaintSnapshot>,
+    spot: Option<PaintSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
@@ -511,10 +511,10 @@ struct PaintModulatorSnapshots {
 /// sidecar planes and always runs the (possibly-empty-snapshot) spot
 /// mirror. ~keep
 struct SidecarPaintModulatorSnapshots {
-    cmyk_compose: Option<Vec<u8>>,
-    overprint: Option<Vec<u8>>,
-    cmyk_sidecar: Option<Vec<u8>>,
-    rgb_sidecar: Option<Vec<u8>>,
+    cmyk_compose: Option<PaintSnapshot>,
+    overprint: Option<PaintSnapshot>,
+    cmyk_sidecar: Option<PaintSnapshot>,
+    rgb_sidecar: Option<PaintSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
@@ -1125,7 +1125,7 @@ impl PageRenderer {
             self.apply_overprint_after_paint(pixmap, &snap, ctx.gs, ctx.doc, ctx.fill_side);
         }
         if let Some(snap) = snapshots.spot {
-            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.fill_side);
+            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, Some(&snap), coverage, ctx.gs, ctx.fill_side);
         }
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
@@ -1157,7 +1157,7 @@ impl PageRenderer {
         if let Some(snap) = snapshots.rgb_sidecar {
             self.mirror_rgb_paint_into_sidecar_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.doc, ctx.fill_side);
         }
-        self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, &[], coverage, ctx.gs, ctx.fill_side);
+        self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, None, coverage, ctx.gs, ctx.fill_side);
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
         }
