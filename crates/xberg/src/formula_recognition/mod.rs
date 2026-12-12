@@ -289,7 +289,7 @@ enum FailureScope {
 
 /// One cooldown entry per failure scope. In particular, keep the automatic provider failure
 /// after CPU recovery so the next crop can reuse the CPU sessions in the one-slot pool.
-static INIT_FAILURES: std::sync::Mutex<Vec<(std::time::Instant, FailureScope)>> = std::sync::Mutex::new(Vec::new());
+static INIT_FAILURES: std::sync::Mutex<Vec<(web_time::Instant, FailureScope)>> = std::sync::Mutex::new(Vec::new());
 
 use pool::acquire_recognizer;
 
@@ -473,7 +473,7 @@ fn record_session_outcome(accel: Option<&AccelerationConfig>, loaded: bool) {
 fn record_init_failure(scope: FailureScope) {
     let mut failures = INIT_FAILURES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     failures.retain(|(at, recorded)| at.elapsed() < INIT_RETRY_COOLDOWN && *recorded != scope);
-    failures.push((std::time::Instant::now(), scope));
+    failures.push((web_time::Instant::now(), scope));
 }
 
 /// Recognize a crop off the async executor. Wait for the shared formula worker
@@ -1310,7 +1310,7 @@ mod cooldown_tests {
 
         // The window ends: the next call tries the download again.
         for (at, _) in INIT_FAILURES.lock().unwrap().iter_mut() {
-            *at = std::time::Instant::now() - super::INIT_RETRY_COOLDOWN - std::time::Duration::from_secs(1);
+            *at = web_time::Instant::now() - super::INIT_RETRY_COOLDOWN - std::time::Duration::from_secs(1);
         }
         assert!(recognize_crop_pooled(&crop(), None, None).is_err());
         assert_eq!(DOWNLOADS.load(Ordering::SeqCst), 2, "the cooldown ends");

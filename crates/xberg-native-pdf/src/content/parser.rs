@@ -2850,7 +2850,7 @@ fn build_text_showing_operator(name: &str, operands: &mut [Object]) -> Option<Op
 /// Builds `Tc`/`Tw`/`Tz`/`TL`/`Tf`/`Tr`/`Ts` operators. `None` if `name`
 /// isn't one of these. Pure code motion out of `build_operator`'s dispatch
 /// match. ~keep
-fn build_text_state_operator(name: &str, operands: &[Object]) -> Option<Operator> {
+fn build_text_state_operator(name: &str, operands: &mut [Object]) -> Option<Operator> {
     Some(match name {
         "Tc" => {
             let char_space = get_number(operands, 0).unwrap_or(0.0);
@@ -2869,7 +2869,7 @@ fn build_text_state_operator(name: &str, operands: &[Object]) -> Option<Operator
             Operator::TL { leading }
         }
         "Tf" => {
-            let font = get_name(operands, 0).unwrap_or("").to_string();
+            let font = take_name(operands, 0).unwrap_or_default();
             let size = get_number(operands, 1).unwrap_or(12.0);
             Operator::Tf { font, size }
         }
@@ -3196,17 +3196,21 @@ fn build_ext_state_operator(name: &str, operands: &[Object]) -> Option<Operator>
 /// Builds `BMC`/`BDC`/`EMC` marked content operators (for tagged PDF
 /// structure), ISO 32000-1:2008 §14.6. `None` if `name` isn't one of these.
 /// Pure code motion out of `build_operator`'s dispatch match. ~keep
-fn build_marked_content_operator(name: &str, operands: &[Object]) -> Option<Operator> {
+fn build_marked_content_operator(name: &str, operands: &mut [Object]) -> Option<Operator> {
     Some(match name {
         "BMC" => {
-            let tag = get_name(operands, 0).unwrap_or("").to_string();
+            let tag = take_name(operands, 0).unwrap_or_default();
             Operator::BeginMarkedContent { tag }
         }
         "BDC" => {
             // Begin marked content with properties: tag properties BDC
             // properties can be a dictionary or a name (reference to /Properties resource) ~keep
-            let tag = get_name(operands, 0).unwrap_or("").to_string();
-            let properties = Box::new(operands.get(1).cloned().unwrap_or(Object::Null));
+            let tag = take_name(operands, 0).unwrap_or_default();
+            let properties = Box::new(
+                operands
+                    .get_mut(1)
+                    .map_or(Object::Null, |object| std::mem::replace(object, Object::Null)),
+            );
             Operator::BeginMarkedContentDict { tag, properties }
         }
         "EMC" => Operator::EndMarkedContent,
@@ -3243,13 +3247,13 @@ fn build_operator(name: &str, mut operands: SmallVec<[Object; 6]>) -> Operator {
     if let Some(op) = build_text_showing_operator(name, &mut operands[first_seen..]) {
         return op;
     }
+    if let Some(op) = build_text_positioning_operator(name, &operands[first_seen..]) {
+        return op;
+    }
+    if let Some(op) = build_text_state_operator(name, &mut operands[first_seen..]) {
+        return op;
+    }
     let seen = &operands[first_seen..];
-    if let Some(op) = build_text_positioning_operator(name, seen) {
-        return op;
-    }
-    if let Some(op) = build_text_state_operator(name, seen) {
-        return op;
-    }
     if let Some(op) = build_state_stack_operator(name, seen) {
         return op;
     }
@@ -3271,7 +3275,7 @@ fn build_operator(name: &str, mut operands: SmallVec<[Object; 6]>) -> Operator {
     if let Some(op) = build_ext_state_operator(name, seen) {
         return op;
     }
-    if let Some(op) = build_marked_content_operator(name, seen) {
+    if let Some(op) = build_marked_content_operator(name, &mut operands[first_seen..]) {
         return op;
     }
 
@@ -3300,6 +3304,13 @@ fn get_integer(operands: &[Object], index: usize) -> Option<i64> {
 fn take_string(operands: &mut [Object], index: usize) -> Option<Vec<u8>> {
     match operands.get_mut(index) {
         Some(Object::String(s)) => Some(std::mem::take(s)),
+        _ => None,
+    }
+}
+
+fn take_name(operands: &mut [Object], index: usize) -> Option<String> {
+    match operands.get_mut(index) {
+        Some(Object::Name(name)) => Some(std::mem::take(name)),
         _ => None,
     }
 }
@@ -4732,8 +4743,8 @@ fn parse_text_operator_fast(input: &[u8]) -> Option<(&[u8], Operator)> {
                     b"ET" => Operator::EndText,
                     b"BT" => Operator::BeginText,
                     b"Tf" => {
-                        let font = match &operands[0] {
-                            Some(FastOperand::Name(n)) => n.clone(),
+                        let font = match operands[0].take() {
+                            Some(FastOperand::Name(n)) => n,
                             _ => String::new(),
                         };
                         let size = match &operands[1] {
