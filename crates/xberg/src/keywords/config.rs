@@ -7,6 +7,19 @@ fn default_max_keywords() -> usize {
     10
 }
 
+/// Default cap on the text scored by keyword extraction: 4 MiB.
+pub const DEFAULT_MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
+
+/// Largest accepted `ngram_range.max`.
+pub const MAX_NGRAM: usize = 5;
+
+/// Largest accepted `max_keywords`.
+pub const MAX_KEYWORDS_LIMIT: usize = 1000;
+
+fn default_max_input_bytes() -> usize {
+    DEFAULT_MAX_INPUT_BYTES
+}
+
 /// Inclusive word-count range used to form keyword candidates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct NgramRange {
@@ -141,9 +154,16 @@ pub struct KeywordConfig {
     #[serde(default)]
     pub algorithm: KeywordAlgorithm,
 
-    /// Maximum number of keywords to extract (default: 10).
+    /// Maximum number of keywords to extract (default: 10, at most 1000).
     #[serde(default = "default_max_keywords")]
     pub max_keywords: usize,
+
+    /// Maximum bytes of text scored (default: 4 MiB, must be at least 1).
+    ///
+    /// Longer text is scored on 32 evenly spaced, line-snapped windows of the
+    /// document and a processing warning reports the sampled fraction.
+    #[serde(default = "default_max_input_bytes")]
+    pub max_input_bytes: usize,
 
     /// Minimum score threshold (0.0-1.0, default: 0.0).
     ///
@@ -157,6 +177,8 @@ pub struct KeywordConfig {
     /// (1, 1) = unigrams only
     /// (1, 2) = unigrams and bigrams
     /// (1, 3) = unigrams, bigrams, and trigrams (default)
+    ///
+    /// The maximum is limited to 5.
     #[serde(default)]
     pub ngram_range: NgramRange,
 
@@ -183,6 +205,9 @@ impl Default for KeywordConfig {
         Self {
             algorithm: KeywordAlgorithm::default(),
             max_keywords: 10,
+            // A literal: alef reads `Default` field values into binding defaults and cannot
+            // evaluate a constant. Pinned to `DEFAULT_MAX_INPUT_BYTES` by a test. ~keep
+            max_input_bytes: 4_194_304,
             min_score: 0.0,
             ngram_range: NgramRange::default(),
             language: Some("en".to_string()),
@@ -203,10 +228,29 @@ impl KeywordConfig {
             )));
         }
 
-        self.ngram_range
+        if self.max_input_bytes == 0 {
+            return Err(crate::XbergError::validation(
+                "keywords.max_input_bytes must be at least 1, got 0",
+            ));
+        }
+        if self.max_keywords > MAX_KEYWORDS_LIMIT {
+            return Err(crate::XbergError::validation(format!(
+                "keywords.max_keywords must be at most {MAX_KEYWORDS_LIMIT}, got {}",
+                self.max_keywords
+            )));
+        }
+
+        let range = self
+            .ngram_range
             .validate()
-            .map(|_| ())
-            .map_err(|message| crate::XbergError::Validation { message, source: None })
+            .map_err(|message| crate::XbergError::Validation { message, source: None })?;
+        if range.max > MAX_NGRAM {
+            return Err(crate::XbergError::validation(format!(
+                "keywords.ngram_range.max must be at most {MAX_NGRAM}, got {}",
+                range.max
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -273,8 +317,15 @@ impl KeywordConfig {
 
 #[cfg(test)]
 mod binding_value_serde_tests {
-    use super::{KeywordConfig, NgramRange};
+    use super::{DEFAULT_MAX_INPUT_BYTES, KeywordConfig, NgramRange};
     use serde_json::json;
+
+    #[test]
+    fn default_input_budget_matches_the_serde_default() {
+        assert_eq!(KeywordConfig::default().max_input_bytes, DEFAULT_MAX_INPUT_BYTES);
+        let parsed: KeywordConfig = serde_json::from_value(json!({})).expect("empty config must deserialize");
+        assert_eq!(parsed.max_input_bytes, DEFAULT_MAX_INPUT_BYTES);
+    }
 
     #[cfg(feature = "api")]
     fn assert_named_object_schema<T: utoipa::PartialSchema>(expected: serde_json::Value) {
