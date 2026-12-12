@@ -58,8 +58,8 @@ impl<'doc> TextExtractor<'doc> {
     /// runs after the fold would give the whole run the verdict of its first piece: a run that starts
     /// below the page would lose the pieces on it, and a run that ends beyond the far edge would keep
     /// the piece off it. Each piece is judged before the fold, by the tests that judge it alone after
-    /// the fold would have joined it: the off-page test of the document, and the page-margin test
-    /// on the middle of a turned piece's page-y extent. The fold then never changes which drawn
+    /// the fold would have joined it: the off-page test of the document, and the middle
+    /// of a turned piece's page-y extent, the point the page-margin filter tests. The fold then never changes which drawn
     /// pieces reach the page. Spans outside every run keep the later tests alone. ~keep
     fn without_offpage_run_pieces(
         &self,
