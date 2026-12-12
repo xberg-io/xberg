@@ -1753,6 +1753,7 @@ mod heading_promotion;
 mod headings_and_sections;
 mod hyphenation_and_furniture;
 mod layout_hints_and_table_stitching;
+mod loose_entry_rule;
 mod markers_and_scripts;
 mod paragraph_gaps;
 mod script_stacks;

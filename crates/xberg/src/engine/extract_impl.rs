@@ -19,7 +19,7 @@ use std::future::Future;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
-use std::time::Instant;
+use web_time::Instant;
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 type PendingBatchItem<I = ExtractInput> = (usize, I, String);
@@ -441,7 +441,7 @@ async fn extract_batch_uncached<I: BatchInputRef>(
     // `extract_file_uncached`'s timeout handling), so the batch counter/histogram pair is
     // skipped on that target rather than risking a panic for a metrics-only side effect. ~keep
     #[cfg(all(feature = "otel", not(target_arch = "wasm32")))]
-    let batch_started = std::time::Instant::now();
+    let batch_started = web_time::Instant::now();
 
     // `extract_batch_concurrent` spawns tasks on `tokio::task::JoinSet`, which requires `Send`
     // futures; extractor futures are `!Send` on wasm32 (async_trait(?Send), see
@@ -1809,7 +1809,7 @@ async fn extract_downloaded_document(
 
 #[cfg(feature = "url-ingestion")]
 async fn result_from_scrape_page(
-    scrape: ScrapeResult,
+    mut scrape: ScrapeResult,
     config: &ExtractionConfig,
     index: usize,
 ) -> Result<ExtractedDocument> {
@@ -1817,12 +1817,15 @@ async fn result_from_scrape_page(
     let status_code = scrape.status_code;
     let browser_used = scrape.browser_used;
     let content_type = scrape.content_type.clone();
-    let content = scrape
+    let markdown_content = scrape
         .markdown
-        .as_ref()
-        .map(|markdown| markdown.content.clone())
-        .filter(|content| !content.is_empty())
-        .unwrap_or_else(|| scrape.html.clone());
+        .as_mut()
+        .map(|markdown| std::mem::take(&mut markdown.content))
+        .filter(|content| !content.is_empty());
+    let content = match markdown_content {
+        Some(markdown) => Cow::Owned(markdown),
+        None => Cow::Borrowed(scrape.html.as_str()),
+    };
     let mut result = run_url_page_pipeline(
         content,
         scrape.markdown.is_some(),
@@ -1846,7 +1849,7 @@ async fn result_from_scrape_page(
 
 #[cfg(feature = "url-ingestion")]
 async fn result_from_crawl_page(
-    page: CrawlPageResult,
+    mut page: CrawlPageResult,
     config: &ExtractionConfig,
     index: usize,
 ) -> Result<ExtractedDocument> {
@@ -1856,12 +1859,15 @@ async fn result_from_crawl_page(
     let depth = page.depth;
     let browser_used = page.browser_used;
     let content_type = page.content_type.clone();
-    let content = page
+    let markdown_content = page
         .markdown
-        .as_ref()
-        .map(|markdown| markdown.content.clone())
-        .filter(|content| !content.is_empty())
-        .unwrap_or_else(|| page.html.clone());
+        .as_mut()
+        .map(|markdown| std::mem::take(&mut markdown.content))
+        .filter(|content| !content.is_empty());
+    let content = match markdown_content {
+        Some(markdown) => Cow::Owned(markdown),
+        None => Cow::Borrowed(page.html.as_str()),
+    };
     let mut result = run_url_page_pipeline(
         content,
         page.markdown.is_some(),
@@ -1888,8 +1894,8 @@ async fn result_from_crawl_page(
 }
 
 #[cfg(feature = "url-ingestion")]
-async fn run_url_page_pipeline(
-    content: String,
+async fn run_url_page_pipeline<'a>(
+    content: impl Into<Cow<'a, str>>,
     is_markdown: bool,
     content_type: &str,
     source_html: &str,
@@ -1898,6 +1904,7 @@ async fn run_url_page_pipeline(
 ) -> Result<ExtractedDocument> {
     #[cfg(not(feature = "html"))]
     let _ = source_html;
+    let content = content.into();
     let source_mime_type = normalized_content_type(content_type);
     let extraction_mime_type = if is_markdown {
         "text/markdown".to_string()

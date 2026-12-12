@@ -2420,6 +2420,7 @@ dependencies = [
  "toml",
  "tracing",
  "url",
+ "web-time",
  "whatlang",
  "windows-sys 0.101.0",
  "yaml_serde",

@@ -50,7 +50,7 @@ class ManifestTest(unittest.TestCase):
         names = [line.split("  ", 1)[1] for line in manifest.MANIFEST_PATH.read_text().splitlines()]
         expected = [f"{language}.traineddata" for language in manifest.IMAGE_LANGUAGES] + ["LICENSE"]
         assert names == expected
-        assert len(names) == 17
+        assert len(names) == 18
         assert {"osd.traineddata", "equ.traineddata", "chi_sim.traineddata", "jpn_vert.traineddata"} <= set(names)
 
     def test_revision_is_the_pinned_best_revision(self) -> None:
@@ -85,6 +85,24 @@ class ManifestTest(unittest.TestCase):
             languages = {package.replace("-", "_") for package in packages}
             assert len(languages) == 13, (dockerfile.name, sorted(languages))
             assert languages <= set(manifest.IMAGE_LANGUAGES), (dockerfile.name, sorted(languages))
+
+
+class FastFrakturPinTest(unittest.TestCase):
+    """The full image's tessdata_fast Fraktur download must use the revision and digest in pins.rs."""
+
+    def test_dockerfile_pins_equal_pins_rs(self) -> None:
+        pins = manifest.PINS_PATH.read_text(encoding="utf-8")
+        revision = re.search(r'TESSDATA_FAST_REVISION: &str = "([0-9a-f]{40})";', pins)
+        row = re.search(r'TESSDATA_FAST_PACKS.*?\("deu_latf", "([0-9a-f]{64})", [0-9_]+\)', pins, re.DOTALL)
+        assert revision is not None
+        assert row is not None
+        dockerfile = (ROOT / "docker/Dockerfile.full").read_text(encoding="utf-8")
+        assert f"ARG TESSDATA_FAST_REVISION={revision.group(1)}\n" in dockerfile
+        assert f"ARG DEU_LATF_FAST_SHA256={row.group(1)}\n" in dockerfile
+
+    def test_full_never_installs_debians_frk_package(self) -> None:
+        full = (ROOT / "docker/Dockerfile.full").read_text(encoding="utf-8")
+        assert re.search(r"^\s+tesseract-ocr-frk\b", full, re.MULTILINE) is None
 
 
 if __name__ == "__main__":
