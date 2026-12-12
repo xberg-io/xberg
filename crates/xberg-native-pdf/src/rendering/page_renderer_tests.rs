@@ -1019,6 +1019,12 @@ fn build_type3_rect_pdf() -> Vec<u8> {
 
 /// [`build_type3_rect_pdf`] with the page content stream `content`.
 fn build_type3_rect_pdf_showing(content: &[u8]) -> Vec<u8> {
+    build_type3_rect_pdf_with_form(content, None)
+}
+
+/// [`build_type3_rect_pdf_showing`] with, when `form` is given, a Form XObject `/Fm` (object 9,
+/// `/BBox [0 0 100 100]`) holding that content stream and the Type 3 font as its own resource.
+fn build_type3_rect_pdf_with_form(content: &[u8], form: Option<(&str, &[u8])>) -> Vec<u8> {
     let mut pdf = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.4\n");
@@ -1034,7 +1040,7 @@ fn build_type3_rect_pdf_showing(content: &[u8]) -> Vec<u8> {
         b"3 0 obj\n\
               << /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100]\n\
                  /Contents 4 0 R\n\
-                 /Resources << /Font << /T3 5 0 R >> >>\n\
+                 /Resources << /Font << /T3 5 0 R >> /XObject << /Fm 9 0 R >> >>\n\
               >>\nendobj\n\n",
     );
 
@@ -1065,6 +1071,17 @@ fn build_type3_rect_pdf_showing(content: &[u8]) -> Vec<u8> {
     pdf.extend_from_slice(ghdr.as_bytes());
     pdf.extend_from_slice(glyph);
     pdf.extend_from_slice(b"\nendstream\nendobj\n\n");
+
+    if let Some((bbox, stream)) = form {
+        offsets.push(pdf.len());
+        let fhdr = format!(
+            "9 0 obj\n<< /Type /XObject /Subtype /Form /BBox {bbox} /Resources << /Font << /T3 5 0 R >> >> /Length {} >>\nstream\n",
+            stream.len()
+        );
+        pdf.extend_from_slice(fhdr.as_bytes());
+        pdf.extend_from_slice(stream);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n\n");
+    }
 
     let xref_offset = pdf.len();
     let n_obj = offsets.len() + 1;
@@ -1165,9 +1182,13 @@ fn type3_red_footprint(content: &str) -> (Vec<usize>, Vec<usize>) {
 
 /// [`type3_red_footprint`] with the optional-content groups named `excluded_layers` hidden.
 fn type3_red_footprint_without_layers(content: &str, excluded_layers: &[&str]) -> (Vec<usize>, Vec<usize>) {
+    type3_red_footprint_of(build_type3_rect_pdf_showing(content.as_bytes()), excluded_layers)
+}
+
+fn type3_red_footprint_of(pdf: Vec<u8>, excluded_layers: &[&str]) -> (Vec<usize>, Vec<usize>) {
     use crate::document::PdfDocument;
 
-    let doc = PdfDocument::from_bytes(build_type3_rect_pdf_showing(content.as_bytes())).expect("parse");
+    let doc = PdfDocument::from_bytes(pdf).expect("parse");
     let opts = RenderOptions {
         format: ImageFormat::RawRgba8,
         excluded_layers: excluded_layers.iter().map(|name| name.to_string()).collect(),
@@ -1402,4 +1423,54 @@ fn iccbased_projection_through_a_reference_matches_the_device_fallback_on_repeat
     let first = project_bc_altspace_to_rgb(&doc, &space, &values);
     assert_eq!(first, Some(cmyk_to_rgb(0.2, 0.4, 0.6, 0.1)));
     assert_eq!(project_bc_altspace_to_rgb(&doc, &space, &values), first);
+}
+
+/// A `W n` clip bounds the paints of a Type 3 glyph procedure shown under it: the 70 px glyph
+/// at (10, 10) is cut to the 20 px square at (20, 60) in device space.
+#[test]
+fn type3_glyph_is_bounded_by_the_clip_in_force_at_the_show() {
+    let (columns, rows) = type3_red_footprint("q 20 20 20 20 re W n BT /T3 100 Tf 1 0 0 rg 10 10 Td (A) Tj ET Q");
+    assert_eq!(columns, (20..40).collect::<Vec<_>>());
+    assert_eq!(rows, (60..80).collect::<Vec<_>>());
+}
+
+/// A glyph wholly inside the clip is painted unchanged.
+#[test]
+fn type3_glyph_inside_the_clip_is_unchanged() {
+    let (columns, rows) = type3_red_footprint("q 0 0 100 100 re W n BT /T3 20 Tf 1 0 0 rg 10 10 Td (A) Tj ET Q");
+    assert_eq!(columns, (10..24).collect::<Vec<_>>());
+    assert_eq!(rows, (76..90).collect::<Vec<_>>());
+}
+
+/// A `TJ` array shows through the same clip.
+#[test]
+fn type3_tj_array_glyphs_are_bounded_by_the_clip() {
+    let (columns, _) =
+        type3_red_footprint("q 20 0 20 100 re W n BT /T3 20 Tf 1 0 0 rg 10 10 Td [(A) -500 (A)] TJ ET Q");
+    assert_eq!(columns, span(&[20..24, 34..40]));
+}
+
+/// A form's `/BBox` bounds a Type 3 glyph shown inside it.
+#[test]
+fn type3_glyph_in_a_form_is_bounded_by_the_form_bbox() {
+    let pdf = build_type3_rect_pdf_with_form(
+        b"/Fm Do",
+        Some(("[20 20 40 40]", b"BT /T3 100 Tf 1 0 0 rg 10 10 Td (A) Tj ET")),
+    );
+    let (columns, rows) = type3_red_footprint_of(pdf, &[]);
+    assert_eq!(columns, (20..40).collect::<Vec<_>>());
+    assert_eq!(rows, (60..80).collect::<Vec<_>>());
+}
+
+/// The caller's clip at `Do` bounds a Type 3 glyph inside the form, and the glyph's own `W n`
+/// narrows it further.
+#[test]
+fn type3_glyph_in_a_form_is_bounded_by_the_caller_clip_and_its_own_clip() {
+    let pdf = build_type3_rect_pdf_with_form(
+        b"q 20 20 40 40 re W n /Fm Do Q",
+        Some(("[0 0 100 100]", b"BT /T3 100 Tf 1 0 0 rg 10 10 Td (A) Tj ET")),
+    );
+    let (columns, rows) = type3_red_footprint_of(pdf, &[]);
+    assert_eq!(columns, (20..60).collect::<Vec<_>>());
+    assert_eq!(rows, (40..80).collect::<Vec<_>>());
 }

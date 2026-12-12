@@ -369,7 +369,8 @@ impl PageRenderer {
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
-                self.render_type3_text(pixmap, text, base_transform, &gs_snap, doc, page_num, resources)?
+                let clip = st.clip_stack.last().and_then(|c| c.as_deref());
+                self.render_type3_text(pixmap, text, base_transform, &gs_snap, doc, page_num, resources, clip)?
             } else {
                 self.text_rasterizer
                     .measure_text(text, st.gs_stack.current(), &self.fonts)
@@ -398,7 +399,8 @@ impl PageRenderer {
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
-                self.render_type3_tj_array(pixmap, array, base_transform, &gs_snap, doc, page_num, resources)?
+                let clip = st.clip_stack.last().and_then(|c| c.as_deref());
+                self.render_type3_tj_array(pixmap, array, base_transform, &gs_snap, doc, page_num, resources, clip)?
             } else {
                 self.text_rasterizer
                     .measure_tj_array(array, st.gs_stack.current(), &self.fonts)
