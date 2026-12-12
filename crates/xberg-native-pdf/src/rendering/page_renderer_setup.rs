@@ -30,6 +30,8 @@ impl PageRenderer {
             type3_depth: 0,
             form_depth: 0,
             form_entry: None,
+            #[cfg(test)]
+            type3_clip_shares: 0,
             pattern_depth: 0,
             type3_fill_lock: None,
             knockout_shape: None,
