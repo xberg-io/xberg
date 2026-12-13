@@ -19,8 +19,18 @@ tokio::task_local! {
 
 enum Capture {
     Empty,
-    One(Placement),
+    One(Published),
     Disabled,
+}
+
+/// What the extraction of a PDF hands to the embedded-picture OCR read that follows it.
+#[derive(Default)]
+pub(crate) struct Published {
+    /// The one picture of the document whose read recovers the text around it.
+    pub(crate) placement: Option<Placement>,
+    /// The resolution that the placement of each picture gives it, by `image_index`. A picture with
+    /// no entry has no known placement.
+    pub(crate) dpis: std::collections::HashMap<u32, f64>,
 }
 
 const MAX_NATIVE_TEXT_BYTES: usize = 64 * 1024;
@@ -126,24 +136,24 @@ impl Placement {
     }
 }
 
-pub(crate) async fn capture<F: Future>(enabled: bool, future: F) -> (F::Output, Option<Placement>) {
+pub(crate) async fn capture<F: Future>(enabled: bool, future: F) -> (F::Output, Published) {
     if !enabled && PLACEMENT.try_with(|_| ()).is_err() {
-        return (future.await, None);
+        return (future.await, Published::default());
     }
     let initial = if enabled { Capture::Empty } else { Capture::Disabled };
     Box::pin(PLACEMENT.scope(RefCell::new(initial), async {
         let result = future.await;
         let captured = PLACEMENT.with(|slot| slot.replace(Capture::Disabled));
         let placement = match captured {
-            Capture::One(placement) => Some(placement),
-            _ => None,
+            Capture::One(published) => published,
+            _ => Published::default(),
         };
         (result, placement)
     }))
     .await
 }
 
-pub(crate) fn publish(placement: Placement) {
+pub(crate) fn publish(placement: Published) {
     let _ = PLACEMENT.try_with(|slot| {
         let previous = slot.replace(Capture::Disabled);
         if matches!(previous, Capture::Empty) {
@@ -234,7 +244,7 @@ pub(crate) async fn process(
         indices: index,
         data: bytes,
         config: mut primary_config,
-    }) = super::build_pending_ocr_tasks(&images, ocr, config).pop_front()
+    }) = super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config).pop_front()
     else {
         let [image] = images;
         return Ok((image, None));
@@ -338,13 +348,16 @@ pub(crate) fn native_anchor_text(
 mod tests {
     use super::*;
 
-    fn evidence(bytes: &'static [u8]) -> Placement {
-        Placement {
-            page: 1,
-            bytes: bytes::Bytes::from_static(bytes),
-            dimensions: (1, 1),
-            scaled: (2, 2),
-            dpi: 72.0,
+    fn evidence(bytes: &'static [u8]) -> Published {
+        Published {
+            placement: Some(Placement {
+                page: 1,
+                bytes: bytes::Bytes::from_static(bytes),
+                dimensions: (1, 1),
+                scaled: (2, 2),
+                dpi: 72.0,
+            }),
+            dpis: std::collections::HashMap::new(),
         }
     }
 
@@ -374,7 +387,7 @@ mod tests {
                 publish(evidence(b"nested"));
             })
             .await;
-            assert!(disabled.is_none());
+            assert!(disabled.placement.is_none());
             tokio::task::yield_now().await;
         });
         let second = capture(true, async {
@@ -383,13 +396,13 @@ mod tests {
             publish(evidence(b"duplicate"));
         });
         let (((), first), ((), second)) = tokio::join!(first, second);
-        assert_eq!(&first.expect("first scoped proof").bytes[..], b"first");
-        assert!(second.is_none());
+        assert_eq!(&first.placement.expect("first scoped proof").bytes[..], b"first");
+        assert!(second.placement.is_none());
         let (_, absent) = capture(false, async {
             publish(evidence(b"outside"));
         })
         .await;
-        assert!(absent.is_none());
+        assert!(absent.placement.is_none());
     }
 
     #[test]
