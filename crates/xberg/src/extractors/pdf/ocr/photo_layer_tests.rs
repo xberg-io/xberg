@@ -645,9 +645,8 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
         "the structured document holds the layer"
     );
     assert_eq!(
-        with_ocr_words.0,
-        format!("a b c\n\n{NOISY}"),
-        "a wider OCR row cannot certify the native row without geometry"
+        with_ocr_words.0, NOISY,
+        "a layer whose words the OCR text already holds stays as the OCR text"
     );
 }
 
