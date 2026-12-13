@@ -2382,6 +2382,15 @@ pub(crate) fn is_well_formed_borderless_table(
         );
         return false;
     }
+    if !has_multi_cell_data_row(grid) {
+        tracing::debug!(
+            target: "xberg::table_reconstruct",
+            reason = "no_multi_cell_data_row",
+            rows = grid.len(),
+            "is_well_formed_table: rejected table"
+        );
+        return false;
+    }
     if ruled {
         return true;
     }
@@ -2397,6 +2406,15 @@ pub(crate) fn is_well_formed_borderless_table(
         );
     }
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
+}
+
+/// Whether a data row fills two or more cells. A grid whose data rows each fill one cell relates
+/// nothing across its columns: a page number and running header over a centred title, a
+/// `Continued` line and a units line read as a two-column table once the title stayed whole. ~keep
+fn has_multi_cell_data_row(grid: &[Vec<String>]) -> bool {
+    grid.iter()
+        .skip(1)
+        .any(|row| row.iter().filter(|cell| !cell.trim().is_empty()).count() >= 2)
 }
 
 /// Fewest rows a candidate must open with a bullet before it reads as a list.
@@ -7915,6 +7933,27 @@ mod tests {
                 "rows opening `[n] Author` entries are a bibliography, not a table (rules={rules})"
             );
         }
+    }
+
+    /// A budget page's top band: page number and running header, then a title, `Continued` and a
+    /// units line, each alone on its row. No data row fills two cells, so it is not a table.
+    #[test]
+    fn page_furniture_whose_data_rows_fill_one_cell_each_is_not_a_table() {
+        let band = grid_of(&[
+            &["212", "THE BUDGET FOR FISCAL YEAR 1997, HISTORICAL TABLES"],
+            &[
+                "Table 12.3\u{2014} TOTAL OUTLAYS FOR GRANTS TO STATE AND LOCAL GOVERNMENTS",
+                "",
+            ],
+            &["", "Continued"],
+            &["", "(in millions of dollars)"],
+        ]);
+        let region = gh1760_clean_two_column_region(band.len());
+        assert!(!is_well_formed_borderless_table(&band, &region, &[0, 200], 1));
+        assert!(!has_multi_cell_data_row(&band));
+
+        let ledger = grid_of(&[&["Item", "Amount"], &["Rent", "1,200"], &["Power", ""], &["Water", ""]]);
+        assert!(has_multi_cell_data_row(&ledger));
     }
 
     /// 3562713: a nested list of association types with its qualifiers aligned in a
