@@ -95,7 +95,7 @@ pub(super) use raster_budget::straight_rgb8_in_place;
 #[cfg(test)]
 pub(super) use raster_budget::{PNG_FIXED_OVERHEAD, RGBA_AND_PNG_BYTES_PER_PIXEL};
 use raster_budget::{declares_spot_soft_mask, encode_png, fit_png_dpi, raster_dimensions, resize_rgba};
-use region_snapshot::RgbaSnapshot;
+use region_snapshot::{PaintSnapshot, PixelRect, RgbaSnapshot, path_paint_bounds};
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
 /// should resolve for the current operator.
@@ -364,6 +364,9 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
+    /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
+    #[cfg(test)]
+    type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
     form_depth: u32,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
@@ -471,7 +474,7 @@ enum ScnColorSpaceResolution {
 #[derive(Clone)]
 pub(super) struct FormEntry {
     pub(super) gs: Option<GraphicsState>,
-    pub(super) clip: Option<tiny_skia::Mask>,
+    pub(super) clip: Option<Arc<tiny_skia::Mask>>,
 }
 
 /// Read-only paint context threaded through the post-paint colour-lane
@@ -500,9 +503,9 @@ struct GroupPathSnapshot {
 
 struct PaintModulatorSnapshots {
     process_path: Option<GroupPathSnapshot>,
-    cmyk_compose: Option<Vec<u8>>,
-    overprint: Option<Vec<u8>>,
-    spot: Option<Vec<u8>>,
+    cmyk_compose: Option<PaintSnapshot>,
+    overprint: Option<PaintSnapshot>,
+    spot: Option<PaintSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
@@ -513,10 +516,10 @@ struct PaintModulatorSnapshots {
 /// sidecar planes and always runs the (possibly-empty-snapshot) spot
 /// mirror. ~keep
 struct SidecarPaintModulatorSnapshots {
-    cmyk_compose: Option<Vec<u8>>,
-    overprint: Option<Vec<u8>>,
-    cmyk_sidecar: Option<Vec<u8>>,
-    rgb_sidecar: Option<Vec<u8>>,
+    cmyk_compose: Option<PaintSnapshot>,
+    overprint: Option<PaintSnapshot>,
+    cmyk_sidecar: Option<PaintSnapshot>,
+    rgb_sidecar: Option<PaintSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
@@ -1128,7 +1131,7 @@ impl PageRenderer {
             self.apply_overprint_after_paint(pixmap, &snap, ctx.gs, ctx.doc, ctx.fill_side);
         }
         if let Some(snap) = snapshots.spot {
-            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.fill_side);
+            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, Some(&snap), coverage, ctx.gs, ctx.fill_side);
         }
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
@@ -1160,7 +1163,7 @@ impl PageRenderer {
         if let Some(snap) = snapshots.rgb_sidecar {
             self.mirror_rgb_paint_into_sidecar_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.doc, ctx.fill_side);
         }
-        self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, &[], coverage, ctx.gs, ctx.fill_side);
+        self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, None, coverage, ctx.gs, ctx.fill_side);
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
         }
@@ -1245,7 +1248,7 @@ impl PageRenderer {
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
         // Depth 0 carries the caller's clip; `Q` never pops below it.
         if let Some(clip) = entry.and_then(|e| e.clip) {
-            st.clip_stack[0] = Some(Arc::new(clip));
+            st.clip_stack[0] = Some(clip);
         }
         for op in operators {
             if self.image_selection.is_some_and(|(_, include)| include) {
@@ -2514,7 +2517,7 @@ impl PageRenderer {
                     seed.blend_mode = "Normal".to_string();
                     seed
                 }),
-                clip: bbox_clip,
+                clip: bbox_clip.map(Arc::new),
             };
             let mut work_fallback = None;
             self.form_entry = Some(group_entry.clone());
@@ -2631,7 +2634,8 @@ impl PageRenderer {
                         .then(|| form_bbox_clip(dict, doc, pixmap, combined_transform))
                         .flatten(),
                     invocation.and_then(|context| context.clip),
-                ),
+                )
+                .map(Arc::new),
             });
             self.execute_operators(pixmap, combined_transform, &operators, doc, page_num, form_resources)?;
         }

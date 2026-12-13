@@ -196,7 +196,7 @@ impl PageRenderer {
         // A shading pattern paints the glyphs through their own coverage; the advance still comes
         // from the rasteriser so the text matrix keeps moving.
         let through_pattern = if self.text_takes_a_fill_pattern(gs) {
-            let soft_mask = self.paint_mask_snapshots(pixmap, gs)?;
+            let soft_mask = self.paint_mask_snapshots(pixmap, gs, PixelRect::of(pixmap))?;
             let coverage_gs = Self::coverage_only_gs(gs);
             let mut scratch = Pixmap::new(pixmap.width(), pixmap.height());
             let advance = match scratch.as_mut() {
@@ -369,7 +369,8 @@ impl PageRenderer {
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
-                self.render_type3_text(pixmap, text, base_transform, &gs_snap, doc, page_num, resources)?
+                let clip = st.clip_stack.last().and_then(|c| c.as_ref());
+                self.render_type3_text(pixmap, text, base_transform, &gs_snap, doc, page_num, resources, clip)?
             } else {
                 self.text_rasterizer
                     .measure_text(text, st.gs_stack.current(), &self.fonts)
@@ -398,7 +399,8 @@ impl PageRenderer {
         if self.current_font_is_type3(st.gs_stack.current()) {
             let advance = if st.excluded_layer_depth == 0 {
                 let gs_snap = st.gs_stack.current().clone();
-                self.render_type3_tj_array(pixmap, array, base_transform, &gs_snap, doc, page_num, resources)?
+                let clip = st.clip_stack.last().and_then(|c| c.as_ref());
+                self.render_type3_tj_array(pixmap, array, base_transform, &gs_snap, doc, page_num, resources, clip)?
             } else {
                 self.text_rasterizer
                     .measure_tj_array(array, st.gs_stack.current(), &self.fonts)

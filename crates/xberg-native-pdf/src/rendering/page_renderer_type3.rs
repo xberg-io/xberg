@@ -27,6 +27,7 @@ impl PageRenderer {
         doc: &PdfDocument,
         page_num: usize,
         resources: &Object,
+        clip: Option<&Arc<tiny_skia::Mask>>,
     ) -> Result<f32> {
         use crate::content::operators::TextElement;
         // A local graphics-state copy tracks the cursor across elements; the
@@ -36,8 +37,16 @@ impl PageRenderer {
         for element in array {
             match element {
                 TextElement::String(text) => {
-                    let adv =
-                        self.render_type3_text(pixmap, text, base_transform, &gs_local, doc, page_num, resources)?;
+                    let adv = self.render_type3_text(
+                        pixmap,
+                        text,
+                        base_transform,
+                        &gs_local,
+                        doc,
+                        page_num,
+                        resources,
+                        clip,
+                    )?;
                     gs_local.advance_text_matrix(adv);
                     total += adv;
                 }
@@ -65,6 +74,7 @@ impl PageRenderer {
         doc: &PdfDocument,
         page_num: usize,
         resources: &Object,
+        clip: Option<&Arc<tiny_skia::Mask>>,
     ) -> Result<f32> {
         let font_name = match gs.font_name.as_deref() {
             Some(n) => n,
@@ -163,6 +173,7 @@ impl PageRenderer {
                                 page_num,
                                 &font_resources,
                                 gs.fill_color_rgb,
+                                clip,
                             );
                         }
                     }
@@ -195,6 +206,7 @@ impl PageRenderer {
         page_num: usize,
         resources: &Object,
         fill_rgb: (f32, f32, f32),
+        clip: Option<&Arc<tiny_skia::Mask>>,
     ) -> Result<()> {
         if self.type3_depth >= MAX_TYPE3_DEPTH {
             return Ok(());
@@ -219,6 +231,16 @@ impl PageRenderer {
         let prev_lock = self.type3_fill_lock.take();
         if is_d1 {
             self.type3_fill_lock = Some(fill_rgb);
+        }
+        // The glyph procedure runs under the clip in force at the text show (§9.6.5, §8.5.4); its
+        // own `W` narrows that clip and `Q` never pops below it. ~keep
+        self.form_entry = Some(FormEntry {
+            gs: None,
+            clip: clip.map(Arc::clone),
+        });
+        #[cfg(test)]
+        if let (Some(caller), Some(entry)) = (clip, self.form_entry.as_ref().and_then(|e| e.clip.as_ref())) {
+            self.type3_clip_shares.push((Arc::clone(caller), Arc::clone(entry)));
         }
         let result = self.execute_operators(pixmap, glyph_transform, &operators, doc, page_num, resources);
         self.type3_fill_lock = prev_lock;
