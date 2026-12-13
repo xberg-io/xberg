@@ -42,26 +42,26 @@ impl TjBuffer {
         });
     }
 
-    /// Where each glyph lies, and the draw that shows it (`None` for the run's first draw).
-    fn glyph_places(&self) -> Vec<(Place, Option<usize>)> {
+    /// Where each glyph lies. The line of a draw is the run's own line moved by the draw's `across`, whose
+    /// direction in user space is the sign of the matrix term that carries it.
+    fn glyph_places(&self) -> Vec<Place> {
         let vertical = (self.rotation_degrees.rem_euclid(180.0) - 90.0).abs() < 0.01;
         let (origin, sign) = if vertical {
             (self.user_pos_x, -self.start_matrix.b.signum())
         } else {
-            (self.user_pos_y, 1.0)
+            (self.user_pos_y, self.start_matrix.a.signum())
         };
         let mut places = Vec::with_capacity(self.char_widths.len());
-        let (mut pen, mut line, mut draw) = (0.0f32, origin.round() as i32, None);
+        let (mut pen, mut line) = (0.0f32, origin.round() as i32);
         let mut next = 0;
         for (i, width) in self.char_widths.iter().enumerate() {
             while next < self.draws.len() && self.draws[next].glyph <= i {
                 let mark = self.draws[next];
                 pen = mark.pen;
                 line = (origin + sign * mark.across).round() as i32;
-                draw = Some(next);
                 next += 1;
             }
-            places.push((Place { pen, line }, draw));
+            places.push(Place { pen, line });
             pen += width;
         }
         places
@@ -85,18 +85,18 @@ impl TjBuffer {
         let places = self.glyph_places();
         let scale = self.user_h_scale.abs();
         let lies_on_earlier = |i: usize, first: usize| {
-            let (place, advance) = (places[i].0, self.char_widths[i] * scale);
+            let (place, advance) = (places[i], self.char_widths[i] * scale);
             (i.saturating_sub(MAX_TWIN_DISTANCE)..first).any(|q| {
                 chars[q] == chars[i]
-                    && places[q].0.line == place.line
-                    && TextExtractor::overlaps_as_one_glyph(advance, (places[q].0.pen - place.pen) * scale)
+                    && places[q].line == place.line
+                    && TextExtractor::overlaps_as_one_glyph(advance, (places[q].pen - place.pen) * scale)
             })
         };
         let mut gone = vec![false; chars.len()];
         for k in 0..self.draws.len() {
             let end = self.draws.get(k + 1).map_or(chars.len(), |next| next.glyph);
             let first = self.draws[k].glyph;
-            if first < end && (first..end).all(|i| lies_on_earlier(i, first)) {
+            if (first..end).all(|i| lies_on_earlier(i, first)) {
                 gone[first..end].fill(true);
             }
         }
