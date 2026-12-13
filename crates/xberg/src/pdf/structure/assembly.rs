@@ -4530,6 +4530,47 @@ mod tests {
         assert_eq!(page_element_labels(&document), ["<table>"]);
     }
 
+    /// The second segment of a line decides each edge of the line's rectangle. It lies far out on one side, so that
+    /// the rectangle without it is inside the table and the rectangle with it is not. ~keep
+    #[test]
+    fn a_segment_outside_a_closed_box_table_on_any_side_keeps_the_paragraph_beside_it() {
+        let second_segment = |x: f32, y: f32| {
+            let mut paragraph = paragraph_straddling_a_table_edge();
+            paragraph.lines[1].segments[0].y = 740.0;
+            let mut outside = paragraph.lines[1].segments[0].clone();
+            outside.text = String::new();
+            outside.x = x;
+            outside.y = y;
+            outside.width = 100.0;
+            paragraph.lines[1].segments.push(outside);
+            paragraph
+        };
+        let dropped = |paragraph| {
+            let document = assemble_internal_document_with_inline_math(
+                vec![vec![paragraph]],
+                &[straddled_table()],
+                &[true],
+                None,
+                &[],
+                &Default::default(),
+                false,
+            );
+            page_element_labels(&document) == ["<table>"]
+        };
+        assert!(
+            dropped(second_segment(300.0, 740.0)),
+            "control: a second segment inside the table"
+        );
+        for (side, x, y) in [
+            ("left", -500.0, 740.0),
+            ("right", 2000.0, 740.0),
+            ("bottom", 300.0, -500.0),
+            ("top", 300.0, 2000.0),
+        ] {
+            assert!(!dropped(second_segment(x, y)), "second segment {side} of the table");
+        }
+    }
+
     #[test]
     fn a_line_without_a_position_does_not_keep_a_paragraph_out_of_a_closed_box_table() {
         for name in ["zero width", "zero height", "x not finite"] {
