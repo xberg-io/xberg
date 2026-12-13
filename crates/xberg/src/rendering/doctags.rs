@@ -219,15 +219,15 @@ fn render_code(context: &RenderContext<'_>, index: u32, elem: &InternalElement, 
 }
 
 fn render_admonition(elem: &InternalElement, loc: Option<&str>, out: &mut String) {
-    // `InternalDocumentBuilder::push_admonition` stores exactly one string —
-    // `elem.text` is set to `title.unwrap_or(kind)` at construction, and
-    // `get_admonition_title`/`get_admonition_kind` read the same "title"/"kind"
-    // attributes back out. There is no separate body to distinguish from the
-    // label, and DocTags itself has no admonition/callout tag (the vendored
-    // Docling corpus has none), so this renders as an ordinary text element,
-    // exactly once. ~keep
+    // DocTags has no admonition/callout tag (the vendored Docling corpus has none), so the
+    // label and the body each render as an ordinary text element. `push_admonition` sets
+    // `elem.text` to the label, so it is only a body once an extractor replaced it, and
+    // a bodiless admonition still renders its label exactly once. ~keep
     let label = get_admonition_title(elem).unwrap_or_else(|| get_admonition_kind(elem));
     push_text_element(out, elem.layer, loc, &normalize_inline_text(label));
+    if elem.text != label {
+        push_text_element(out, elem.layer, loc, &normalize_inline_text(&elem.text));
+    }
 }
 
 fn render_metadata(elem: &InternalElement, loc: Option<&str>, out: &mut String) {

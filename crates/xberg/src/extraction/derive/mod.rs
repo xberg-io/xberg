@@ -282,6 +282,29 @@ fn process_document_element(
         elem_idx as u32,
     );
     elem_to_node[elem_idx] = Some(node_idx);
+    if matches!(doc.elements[elem_idx].kind, ElementKind::Admonition) {
+        push_admonition_body(ds, node_idx, &mut doc.elements[elem_idx], elem_idx as u32);
+    }
+}
+
+/// Give an admonition node its body as a `Paragraph` child. `push_admonition` stores
+/// the label (title or kind) as the element text, so only text that replaced it is a body.
+fn push_admonition_body(ds: &mut DocumentStructure, admonition_idx: NodeIndex, elem: &mut InternalElement, index: u32) {
+    let attrs = elem.attributes.as_ref();
+    let label = attrs.and_then(|a| a.get("title").or_else(|| a.get("kind")));
+    if elem.text.is_empty() || label.is_some_and(|label| *label == elem.text) {
+        return;
+    }
+    let text = std::mem::take(&mut elem.text);
+    let annotations = std::mem::take(&mut ds.nodes[admonition_idx.0 as usize].annotations);
+    push_node_with_annotations(
+        ds,
+        &[(elem.depth, admonition_idx)],
+        NodeContent::Paragraph { text },
+        elem,
+        annotations,
+        index,
+    );
 }
 
 /// Handle a `Heading` element: wraps it in a derived `Group` node (so later siblings
