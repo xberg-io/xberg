@@ -756,6 +756,11 @@ fn sibling_forms_with_colliding_names_visit_only_their_own_resources() {
 
 /// One page that draws a curve and paints each named form, whose objects start at 5.
 fn page_with_forms(paint: &str, forms: &[(&str, String)]) -> PdfDocument {
+    PdfDocument::from_bytes(page_with_forms_bytes(paint, forms)).unwrap()
+}
+
+/// The file of [`page_with_forms`].
+fn page_with_forms_bytes(paint: &str, forms: &[(&str, String)]) -> Vec<u8> {
     let names: Vec<_> = forms
         .iter()
         .enumerate()
@@ -770,12 +775,11 @@ fn page_with_forms(paint: &str, forms: &[(&str, String)]) -> PdfDocument {
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
     let mut objects: Vec<(u32, &[u8])> = vec![(3, page.as_bytes()), (4, stream.as_bytes())];
     objects.extend((5..).zip(forms.iter().map(|(_, body)| body.as_bytes())));
-    let pdf = build_catalog_test_pdf(
+    build_catalog_test_pdf(
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         &objects,
-    );
-    PdfDocument::from_bytes(pdf).unwrap()
+    )
 }
 
 /// Whether the followed read passes the page under the byte and operator limits.
@@ -1191,5 +1195,53 @@ fn a_followed_read_keeps_a_resources_dictionary_apart_from_the_same_object_read_
     assert!(
         !followed(&page_with_forms("/P Do /Q Do", &objects)),
         "Q painted after P"
+    );
+}
+
+/// A page whose `/Logo` is an image, and a form `X1` that paints `/Logo` and holds `resources` as its
+/// `/Resources` entry, or none. Object 7 is the entry the form can point at.
+fn page_with_logo_form(resources: Option<&str>, object_7: &str, break_object_7: bool) -> PdfDocument {
+    let content = "0 0 1 1 re f /Logo Do";
+    let entry = resources.map_or(String::new(), |entry| format!("/Resources {entry} "));
+    let form = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] {entry}/Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let mut pdf = page_with_forms_bytes(
+        "/X1 Do",
+        &[
+            ("Logo", IMAGE_X1.to_string()),
+            ("X1", form),
+            ("R", object_7.to_string()),
+        ],
+    );
+    if break_object_7 {
+        const HEADER: &[u8] = b"7 0 obj";
+        let at = pdf.windows(HEADER.len()).position(|window| window == HEADER).unwrap();
+        pdf[at..at + HEADER.len()].copy_from_slice(b"X 0 bad");
+    }
+    PdfDocument::from_bytes(pdf).unwrap()
+}
+
+#[test]
+fn a_followed_read_refuses_a_form_whose_indirect_resources_do_not_load() {
+    // Object 7 has a damaged header, so it does not load. The form names a Resources entry, so the
+    // page's `/Logo` is not the form's `/Logo`. ~keep
+    let own = "<< /XObject << /Logo 5 0 R >> >>";
+    let doc = page_with_logo_form(Some("7 0 R"), own, true);
+    assert!(
+        doc.load_object_shared(ObjectRef::new(7, 0)).is_err(),
+        "the fixture's Resources object must not load"
+    );
+    assert!(!followed(&doc), "the form's own Resources never loaded");
+    // Controls: the same form with a Resources object that loads names the image itself; with no entry
+    // it resolves `/Logo` in the page's scope; with a loaded entry that lacks `/Logo` the name is unbound.
+    let doc = page_with_logo_form(Some("7 0 R"), own, false);
+    assert!(doc.load_object_shared(ObjectRef::new(7, 0)).is_ok());
+    assert!(followed(&doc), "a Resources object that loads and binds /Logo");
+    assert!(followed(&page_with_logo_form(None, own, false)), "no /Resources entry");
+    assert!(
+        !followed(&page_with_logo_form(Some("7 0 R"), "<< /XObject << >> >>", false)),
+        "a Resources object that loads and does not bind /Logo"
     );
 }

@@ -310,19 +310,30 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
         cells.contains('|')
     };
     let holds_pipe = |row: usize, at: usize| band.is_none() || !rows[row].contains('|') || cell_text_holds_pipe(at);
+    // On a band page a row and an OCR row with the same key and the same pipe in the cell text are one
+    // reading: such pairs are made first, so a row without a pipe does not take the OCR row of a row
+    // with one. ~keep
+    let same_pipe = |row: usize, at: usize| band.is_none() || rows[row].contains('|') == cell_text_holds_pipe(at);
     let mut used = vec![false; ocr.len()];
     let mut pairs = vec![None; rows.len()];
-    for (row, key) in keys.iter().enumerate() {
-        let Some(queue) = unused.get_mut(key.as_str()) else {
-            continue;
-        };
-        if let Some(at) = queue
-            .iter()
-            .position(|at| !(structured && table_shaped(*at)) && holds_pipe(row, *at))
-            .and_then(|place| queue.remove(place))
-        {
-            used[at] = true;
-            pairs[row] = Some((at, RowPairing::Equal));
+    for literal in [true, false] {
+        for (row, key) in keys.iter().enumerate() {
+            let Some(queue) = unused.get_mut(key.as_str()) else {
+                continue;
+            };
+            if pairs[row].is_some() {
+                continue;
+            }
+            if let Some(at) = queue
+                .iter()
+                .position(|at| {
+                    !(structured && table_shaped(*at)) && holds_pipe(row, *at) && (!literal || same_pipe(row, *at))
+                })
+                .and_then(|place| queue.remove(place))
+            {
+                used[at] = true;
+                pairs[row] = Some((at, RowPairing::Equal));
+            }
         }
     }
     let patterns: Vec<Option<regex::Regex>> = keys
@@ -1942,13 +1953,17 @@ fn without_paired_emphasis(native: &str) -> String {
 fn is_sign(c: char) -> bool {
     matches!(c, '-' | '+' | '\u{2212}' | '\u{2013}')
 }
-/// Whether the rest of a row opens with a number, after any currency prefix. ~keep
+/// Whether the rest of a row opens with a number, after any currency prefix. A decimal separator that
+/// a digit follows opens a number too, as in `.5`. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn number_follows(rest: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     const CURRENCY: &[char] = &['$', '€', '£', '¥', '₹', '₩', '₽', '₺', '₪', '₫', '₦', '₱', '฿'];
-    rest.clone()
-        .find(|c| !CURRENCY.contains(c))
-        .is_some_and(|c| c.is_numeric())
+    let mut after = rest.clone().skip_while(|c| CURRENCY.contains(c));
+    match after.next() {
+        Some('.' | ',') => after.next().is_some_and(|c| c.is_numeric()),
+        Some(c) => c.is_numeric(),
+        None => false,
+    }
 }
 /// Whether `read` is `native` with only characters that are no letter or digit left out, and none
 /// of them before a digit once paired emphasis is formatting: a mark inside or before a number is
