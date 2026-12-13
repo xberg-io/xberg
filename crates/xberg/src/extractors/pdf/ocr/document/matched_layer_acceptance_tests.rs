@@ -150,6 +150,7 @@ fn mixed_prepend_keeps_769_once_and_preserves_a_standalone_ocr_cell() {
 #[test]
 fn unmatched_prepend_preserves_legacy_flat_and_structured_bytes() {
     let first = crate::extractors::pdf::ocr::document::LayerFirst {
+        band_rule: false,
         lines: "  Native  row\n  indented\n\n  Second paragraph  ".into(),
         lost_glyphs: 0,
         misread_ocr_rows: Vec::new(),
