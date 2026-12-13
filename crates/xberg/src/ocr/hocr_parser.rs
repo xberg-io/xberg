@@ -1277,6 +1277,13 @@ fn serialize_selected_hocr_lines(
         if line_index != 0 {
             text.push('\n');
         }
+        let letter_spaced_pitch = crate::table_core::word_spacing::line_letter_spaced_pitch(
+            line.words.iter().map(|word| {
+                let glyphs = word.text.chars().filter(|character| !character.is_whitespace()).count();
+                (f64::from(word.x0), f64::from(word.x1), glyphs)
+            }),
+            letter_spaced_pitch,
+        );
         for (word_index, word) in line.words.iter().enumerate() {
             if let Some(previous) = word_index.checked_sub(1).map(|index| &line.words[index]) {
                 let gap = hocr_word_gap(previous, word);

@@ -552,6 +552,14 @@ fn tesseract_line_element<K>(words: &[(K, OcrElement)], letter_spaced_pitch: Opt
         weighted_recognition += word.confidence.recognition * count as f64;
         word_count += count;
     }
+    let letter_spaced_pitch = crate::table_core::word_spacing::line_letter_spaced_pitch(
+        words.iter().map(|(_, word)| {
+            let (left, _, width, _) = word.geometry.to_aabb();
+            let glyphs = word.text.chars().filter(|character| !character.is_whitespace()).count();
+            (f64::from(left), f64::from(left) + f64::from(width), glyphs)
+        }),
+        letter_spaced_pitch,
+    );
     let mut text = String::new();
     let mut previous: Option<&OcrElement> = None;
     for (_, word) in words {

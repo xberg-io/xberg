@@ -121,6 +121,30 @@ pub(crate) fn joins_letter_spaced(gap: Option<(f64, f64)>, pitch: Option<f64>) -
     matches!((gap, pitch), (Some((gap, _)), Some(pitch)) if (0.0..pitch).contains(&gap))
 }
 
+/// `pitch` for one line of a letter-spaced read, or `None` when the line's own words of
+/// [`MIN_PITCH_GLYPHS`] glyphs or more are set at another pitch.
+///
+/// `line` yields the line's words as `(left, right, glyphs)`. A page set mostly letter-spaced can
+/// hold a line of ordinary text (`Total due`), whose word gaps fall under the page's pitch; such a
+/// line keeps its spaces. A line with no word long enough to measure takes the page's pitch: its
+/// short pieces are what a split inside a letter-spaced word leaves (`16.` and `42`). ~keep
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
+pub(crate) fn line_letter_spaced_pitch(
+    line: impl IntoIterator<Item = (f64, f64, usize)>,
+    pitch: Option<f64>,
+) -> Option<f64> {
+    let pitch = pitch?;
+    let mut widths: Vec<f64> = line
+        .into_iter()
+        .filter(|(left, right, glyphs)| *glyphs >= MIN_PITCH_GLYPHS && right > left)
+        .map(|(left, right, glyphs)| (right - left) / glyphs as f64)
+        .collect();
+    let Some(line_pitch) = quantile(&mut widths, 2) else {
+        return Some(pitch);
+    };
+    ((line_pitch - pitch).abs() <= pitch * PITCH_TOLERANCE).then_some(pitch)
+}
+
 /// The value a `1 / parts` share of `values` lies below: the median for 2, the lower quartile for 4.
 #[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 fn quantile(values: &mut [f64], parts: usize) -> Option<f64> {
