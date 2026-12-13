@@ -181,3 +181,45 @@ fn ocr_layer_set_one_size_per_line_is_left_as_drawn() {
     let subdividing = spans.iter().find(|span| span.text.contains("subdividing")).unwrap();
     assert!((subdividing.font_size - 13.5).abs() < 0.01, "{}", subdividing.font_size);
 }
+
+/// A layer set in type (a NASA scan's): 10.5 pt body words, a 6.825 pt subscript dropped 1.5 pt on
+/// every line, and one 13 pt heading. The subscripts alone measure past the noise ratio, but three
+/// sizes are type, not boxes: the subscripts and the heading keep their sizes.
+#[test]
+fn ocr_layer_set_in_a_few_type_sizes_is_left_as_drawn() {
+    let lines: [(f32, &[Word]); 4] = [
+        (640.0, &[("Results", 13.0, 0.0)]),
+        (
+            600.0,
+            &[
+                ("drag", 10.5, 0.0),
+                ("Cd", 10.5, 0.0),
+                ("0", 6.825, 1.5),
+                ("rises", 10.5, 0.0),
+            ],
+        ),
+        (
+            586.3,
+            &[
+                ("lift", 10.5, 0.0),
+                ("Cl", 10.5, 0.0),
+                ("max", 6.825, 1.5),
+                ("falls", 10.5, 0.0),
+            ],
+        ),
+        (
+            572.6,
+            &[
+                ("ratio", 10.5, 0.0),
+                ("C/", 10.5, 0.0),
+                ("Q", 6.825, 1.5),
+                ("holds", 10.5, 0.0),
+            ],
+        ),
+    ];
+    let spans = spans(&layer(3, &lines));
+
+    let size_of = |text: &str| spans.iter().find(|span| span.text.trim() == text).unwrap().font_size;
+    assert!((size_of("Results") - 13.0).abs() < 0.01, "{}", size_of("Results"));
+    assert!((size_of("0") - 6.825).abs() < 0.01, "{}", size_of("0"));
+}

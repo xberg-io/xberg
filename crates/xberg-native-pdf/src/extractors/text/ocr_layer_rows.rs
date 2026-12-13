@@ -32,6 +32,12 @@ const MIN_MEASURED_RUNS: usize = 3;
 /// 2.0. ~keep
 const MIN_SIZE_NOISE_RATIO: f32 = 1.4;
 
+/// Fewest distinct word sizes, to a hundredth of a point, of a layer that sizes each word by its
+/// box. Such a layer takes a size per word: an Austin page shows 21 to 23. A layer set in type has
+/// a handful (a NASA scan's 10.5 pt body, 6.825 pt subscripts and one 13 pt heading), and its
+/// subscripts alone measure past [`MIN_SIZE_NOISE_RATIO`] on every line that holds one. ~keep
+const MIN_DISTINCT_WORD_SIZES: usize = 8;
+
 impl TextExtractor<'_> {
     /// Give each printed line of a page-level OCR layer (`ocr_layer_spans`) the baseline of its
     /// topmost word and one font size, when the layer sizes its words by their boxes.
@@ -52,7 +58,11 @@ impl TextExtractor<'_> {
             .filter(|(_, span)| is_levelable(span) && self.ocr_layer_spans.contains(&SpanKey::of(span)))
             .map(|(index, _)| index)
             .collect();
-        let Some(page_size) = median(word_sizes(&self.spans, &members)) else {
+        let sizes = word_sizes(&self.spans, &members);
+        if distinct_sizes(&sizes) < MIN_DISTINCT_WORD_SIZES {
+            return;
+        }
+        let Some(page_size) = median(sizes) else {
             return;
         };
         let runs = word_runs(&self.spans, members);
@@ -123,6 +133,14 @@ fn word_sizes(spans: &[TextSpan], indices: &[usize]) -> Vec<f32> {
         .filter(|span| is_word(span))
         .map(|span| span.font_size)
         .collect()
+}
+
+/// How many sizes `sizes` holds, to a hundredth of a point.
+fn distinct_sizes(sizes: &[f32]) -> usize {
+    let mut hundredths: Vec<i64> = sizes.iter().map(|size| (size * 100.0).round() as i64).collect();
+    hundredths.sort_unstable();
+    hundredths.dedup();
+    hundredths.len()
 }
 
 fn median(mut values: Vec<f32>) -> Option<f32> {
