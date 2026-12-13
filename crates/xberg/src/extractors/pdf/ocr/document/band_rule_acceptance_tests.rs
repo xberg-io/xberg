@@ -3,7 +3,10 @@
 //! heading marker, cell delimiters and backslash escapes are formatting. Each case declares how its OCR
 //! row was made from its native row, and the expected output follows from that declaration alone.
 
-use super::{PlainOcrRows, band_lines_to_put_first, lacks_only_marks, markdown_text_key, text_with_layer_first};
+use super::{
+    PlainOcrRows, RowPairing, band_lines_to_put_first, lacks_only_marks, markdown_text_key, pair_layer_rows,
+    text_with_layer_first,
+};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
@@ -629,6 +632,60 @@ fn bandacc_a_sign_before_a_decimal_without_a_leading_zero_is_content_of_the_numb
             "a mark after the decimal is lacking"
         );
     }
+}
+
+/// A separator opens a number only when a digit follows it. Inside a row, a sign before a separator and
+/// a space is a mark that the OCR row may lack.
+#[test]
+fn bandacc_a_sign_before_a_separator_and_a_space_is_a_mark_of_the_row() {
+    for sign in ['-', '+'] {
+        for separator in ['.', ','] {
+            assert!(
+                lacks_only_marks(&format!("A {separator} B"), &format!("A {sign}{separator} B")),
+                "the sign {sign:?} before {separator:?} and a space is lacking"
+            );
+        }
+    }
+}
+
+/// With no band rule (`band` is `None`), a native row takes the first OCR row of its key, whatever the
+/// pipe state of the two: the pairs are the same as before the pipe pass.
+#[test]
+fn bandpipe_off_the_band_rule_a_row_takes_the_first_ocr_row_of_its_key() {
+    let paired = pair_layer_rows("Region Status\nRegion | Status", "Region | Status\nRegion Status", None);
+    assert_eq!(
+        paired.pairs,
+        vec![Some((0, RowPairing::Equal)), Some((1, RowPairing::Equal))],
+        "each row takes the OCR row in OCR order"
+    );
+}
+
+/// A row that the literal pass paired is not paired again by the second pass: the OCR row that no row
+/// took stays unused.
+#[test]
+fn bandpipe_a_paired_row_takes_no_second_ocr_row() {
+    let paired = pair_layer_rows("Region Status", "Region Status\nRegion Status", Some(false));
+    assert_eq!(
+        paired.pairs,
+        vec![Some((0, RowPairing::Equal))],
+        "the row keeps its first OCR row"
+    );
+}
+
+/// On a band page, a native row with a pipe takes the OCR row with a pipe, and a native row without a
+/// pipe takes the OCR row without one.
+#[test]
+fn bandpipe_on_a_band_page_each_row_takes_the_ocr_row_with_its_own_pipe_state() {
+    let paired = pair_layer_rows(
+        "Region Status\nRegion | Status",
+        "Region | Status\nRegion Status",
+        Some(false),
+    );
+    assert_eq!(
+        paired.pairs,
+        vec![Some((1, RowPairing::Equal)), Some((0, RowPairing::Equal))],
+        "the row without a pipe takes the OCR row without one"
+    );
 }
 
 /// On the page, a native row with a signed decimal and the OCR row without the sign both print.
