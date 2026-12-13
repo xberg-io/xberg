@@ -154,6 +154,28 @@ fn test_placed_pdf_kept_when_it_is_the_whole_page_body() {
 }
 
 #[test]
+fn test_placed_region_in_a_large_stream_is_kept() {
+    // Above 256 KiB the stream is read as one sequence, so every placed scope reaches the verdict. A placed
+    // region of fewer than 800 characters beside other text is suppressed in a smaller stream. In a large
+    // stream it keeps its text, as the region reader of the previous release kept it. ~keep
+    let outside = "(Real published paragraph of the article that lives outside the placed region) Tj\n".repeat(20);
+    let page = format!("BT\n{outside}ET\n/PlacedPDF BMC\nBT (draft galley) Tj ET\nEMC\n");
+    assert!(page.len() < 256 * 1024);
+    assert_eq!(
+        TextExtractor::placed_pdf_text_dominates(page.as_bytes()),
+        Some(false),
+        "the control: a small stream suppresses the minority overlay"
+    );
+    let large = format!("{}{page}", "q Q\n".repeat(70_000));
+    assert!(large.len() > 256 * 1024, "the stream must exceed 256 KiB");
+    assert_eq!(
+        TextExtractor::placed_pdf_text_dominates(large.as_bytes()),
+        Some(true),
+        "a placed region in a stream above 256 KiB must keep its text"
+    );
+}
+
+#[test]
 fn test_placed_pdf_suppressed_when_minority_overlay() {
     // The decorative-figure case (PMC8100493): a small /PlacedPDF galley
     // duplicate sits amid a full page of real text OUTSIDE it. The placed

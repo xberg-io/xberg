@@ -46,7 +46,7 @@ const MAX_OPERANDS: usize = 64;
 /// Up to this size `parse_and_execute_text_only` counts every operator against the operator cap. Above it, only
 /// the operators of the current text object count, and the count restarts at each `BT`. A run of `q`, `Q` and `cm`
 /// before the text cannot use up the cap, and a page of many text objects is not cut short. ~keep
-const CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES: usize = 256 * 1024;
+pub(crate) const CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES: usize = 256 * 1024;
 
 // The deepest operand stack this thread has held, so a test can prove the cap without timing it. ~keep
 #[cfg(test)]

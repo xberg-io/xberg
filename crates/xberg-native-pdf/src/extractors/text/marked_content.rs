@@ -365,6 +365,12 @@ impl<'doc> TextExtractor<'doc> {
     /// ASCII word: they are character codes (one-byte codes above 127, or
     /// Identity-H two-byte codes), and only their decoded text can show a copy.
     pub(super) fn placed_pdf_text_dominates(content_stream: &[u8]) -> Option<bool> {
+        // The page stream above this size is read as one sequence, so every scope reaches this verdict. The
+        // region reader of the previous release gave a placed scope to the extractor only when its tag stood
+        // within 256 bytes of a text object, so a placed region of such a page kept its text. ~keep
+        if content_stream.len() > crate::content::parser::CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES {
+            return Some(true);
+        }
         // Escaped names must reach the parser, which decides whether the tag is PlacedPDF. ~keep
         if !content_stream.windows(b"PlacedPDF".len()).any(|w| w == b"PlacedPDF") && !content_stream.contains(&b'#') {
             return Some(false);

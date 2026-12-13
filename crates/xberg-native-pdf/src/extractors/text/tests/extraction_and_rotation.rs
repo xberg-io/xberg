@@ -727,8 +727,8 @@ fn test_marked_content_scope_closes_after_a_large_gap() {
     let all_text: String = spans.iter().map(|s| s.text.as_str()).collect::<Vec<_>>().join(" ");
 
     assert!(
-        !all_text.contains("Figure Label"),
-        "text inside the /PlacedPDF scope must still be suppressed, got: {all_text:?}"
+        all_text.contains("Figure Label"),
+        "a /PlacedPDF region in a stream above 256 KiB keeps its text, got: {all_text:?}"
     );
     assert!(
         all_text.contains("Body Text After Figure"),

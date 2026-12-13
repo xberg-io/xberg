@@ -126,6 +126,46 @@ fn structure_page_content_ignores_suspects_and_untagged_returns_none() {
 /// position in structure order — not appended after the page. This is the
 /// primitive the Auto extractor uses to drop OCR'd image text into the
 /// figure's reading-order slot instead of after the whole page.
+/// One marked-content block holds a ruled table and more text around it, as a map or a figure layer does.
+/// The page has no structure tree, so the marked-content id says nothing about which spans a cell owns.
+#[test]
+fn a_table_does_not_take_the_text_that_shares_its_marked_content_id() {
+    let mut content = String::from("/P << /MCID 0 >> BDC\n");
+    let words = [
+        "Alphaword",
+        "bravoword",
+        "charlieword",
+        "deltaword",
+        "echoword",
+        "Foxtrotword",
+    ];
+    for (line, word) in words.iter().cycle().take(14).enumerate() {
+        content.push_str(&format!(
+            "BT /F1 12 Tf 72 {} Td ({word} filler{line}) Tj ET\n",
+            780 - 20 * line
+        ));
+    }
+    for y in [500, 480, 460, 440] {
+        content.push_str(&format!("72 {y} m 272 {y} l S\n"));
+    }
+    for x in [72, 138, 205, 272] {
+        content.push_str(&format!("{x} 440 m {x} 500 l S\n"));
+    }
+    for (row, y) in [485, 465, 445].into_iter().enumerate() {
+        for (col, x) in [76, 142, 209].into_iter().enumerate() {
+            content.push_str(&format!("BT /F1 10 Tf {x} {y} Td (Cell{row}x{col}) Tj ET\n"));
+        }
+    }
+    content.push_str("EMC\n");
+    let doc = PdfDocument::from_bytes(build_minimal_pdf_with_font(content.as_bytes())).expect("fixture PDF parses");
+
+    let text = doc.extract_text(0).unwrap();
+
+    for word in ["Alphaword", "echoword", "Foxtrotword", "filler13", "Cell0x0", "Cell2x2"] {
+        assert!(text.contains(word), "{word} is missing from {text:?}");
+    }
+}
+
 #[test]
 fn extra_span_with_borrowed_mcid_lands_in_structure_order() {
     let doc = PdfDocument::from_bytes(build_mcid_structure_tree_pdf()).unwrap();

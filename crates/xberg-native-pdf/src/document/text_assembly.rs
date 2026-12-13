@@ -674,16 +674,41 @@ impl PdfDocument {
                 // see multiplicity. Spans no cell can absorb stay in the
                 // flow: better to duplicate than to silently drop. ~keep
                 let mut kept: Vec<crate::layout::TextSpan> = Vec::with_capacity(spans.len());
+                // A marked-content id of a table cell owns the spans that carry it only when most of them lie
+                // inside a table. A spatial table takes the ids of its cells from their spans, and one id can
+                // cover a whole map or figure layer; such an id names no cell, and the spans around the table
+                // that carry it stay in the flow. ~keep
+                let owned_mcids: HashSet<u32> = {
+                    let table_boxes: Vec<crate::geometry::Rect> = tables.iter().filter_map(|t| t.bbox).collect();
+                    let mut coverage: std::collections::HashMap<u32, (usize, usize)> = std::collections::HashMap::new();
+                    for s in &spans {
+                        let Some(mcid) = s.mcid.filter(|m| table_cell_mcids.contains(m)) else {
+                            continue;
+                        };
+                        let in_table = table_boxes.iter().any(|b| b.intersects(&s.bbox));
+                        let entry = coverage.entry(mcid).or_default();
+                        if in_table {
+                            entry.0 += 1;
+                        } else {
+                            entry.1 += 1;
+                        }
+                    }
+                    coverage
+                        .into_iter()
+                        .filter(|&(_, (inside, outside))| outside <= inside)
+                        .map(|(mcid, _)| mcid)
+                        .collect()
+                };
                 for (i, s) in spans.drain(..).enumerate() {
                     if preserved_label_indices.contains(&i) {
                         kept.push(s);
                         continue;
                     }
-                    if !table_cell_mcids.is_empty() {
+                    if !owned_mcids.is_empty() {
                         // Tagged PDF: MCID decides ownership precisely. A span
                         // with no MCID (widget/annotation) stays in flow —
                         // better to duplicate than to silently drop. ~keep
-                        if s.mcid.is_some_and(|m| table_cell_mcids.contains(&m)) {
+                        if s.mcid.is_some_and(|m| owned_mcids.contains(&m)) {
                             continue;
                         }
                         kept.push(s);
