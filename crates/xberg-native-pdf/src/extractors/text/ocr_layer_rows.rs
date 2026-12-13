@@ -81,7 +81,9 @@ impl TextExtractor<'_> {
             };
             let baseline = run
                 .iter()
-                .map(|&index| self.spans[index].bbox.y)
+                .map(|&index| &self.spans[index])
+                .filter(|span| is_word(span))
+                .map(|span| span.bbox.y)
                 .fold(f32::NEG_INFINITY, f32::max);
             for index in run {
                 self.level_span(index, baseline, size);
