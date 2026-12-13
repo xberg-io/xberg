@@ -147,7 +147,7 @@ fn ranges_from_page_ranges(ranges: &[RangeInclusive<u32>], total_pages: u32) -> 
 fn auto_ranges(doc: &ExtractedDocument, total_pages: u32) -> Result<Vec<RangeInclusive<u32>>> {
     use crate::heuristics::multidoc::{MultidocThresholds, boundaries_from_extraction_result};
 
-    let boundaries = boundaries_from_extraction_result(doc, &MultidocThresholds::default());
+    let boundaries = boundaries_from_extraction_result(doc, &MultidocThresholds::default())?;
     Ok(fold_boundaries_into_ranges(&boundaries, total_pages))
 }
 

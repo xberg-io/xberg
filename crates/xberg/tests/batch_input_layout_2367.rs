@@ -284,9 +284,9 @@ struct MemoryCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for MemoryCache {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
+    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
         self.gets.fetch_add(1, Ordering::SeqCst);
-        self.values.lock().unwrap().get(key).cloned()
+        Ok(self.values.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
     }
 
     async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<Duration>) {
