@@ -853,6 +853,48 @@ mod tests {
         assert_eq!(fallback_extraction_char_to_unicode(false, 0xD800), "?");
     }
 
+    /// A simple font with no ToUnicode and only glyph names that name no character, so every
+    /// code it shows is unmapped. `subtype` decides whether those codes are Type 3 placeholders.
+    fn simple_font_with_unnamed_glyphs(subtype: &str) -> FontInfo {
+        FontInfo {
+            base_font: "TestSimple".to_string(),
+            subtype: subtype.to_string(),
+            encoding: Encoding::Custom(HashMap::new()),
+            diff_glyph_names: HashMap::from([(2, "g02".to_string()), (3, "g03".to_string())]),
+            cid_to_gid_map: None,
+            cid_system_info: None,
+            cid_font_type: None,
+            ..utf8_cmap_font()
+        }
+    }
+
+    #[test]
+    fn the_inline_decode_of_an_unmapped_type3_font_is_a_placeholder_per_code() {
+        let extraction = DecodePolicy {
+            question_mark_for_invalid: true,
+            ..DecodePolicy::default()
+        };
+        let font = simple_font_with_unnamed_glyphs("Type3");
+        assert_eq!(font.best_mapping_provenance(), MappingProvenance::Fallback);
+
+        assert_eq!(decode_text_to_unicode(&[2, 3, 2], Some(&font), extraction, None), "???");
+        assert_eq!(
+            decode_text_to_unicode(&[2, 3, 2], Some(&font), DecodePolicy::default(), None),
+            ""
+        );
+    }
+
+    #[test]
+    fn the_inline_decode_of_an_unmapped_font_that_is_not_type3_has_no_placeholder() {
+        let extraction = DecodePolicy {
+            question_mark_for_invalid: true,
+            ..DecodePolicy::default()
+        };
+        let font = simple_font_with_unnamed_glyphs("Type1");
+
+        assert_eq!(decode_text_to_unicode(&[2, 3, 2], Some(&font), extraction, None), "");
+    }
+
     fn utf8_cmap_font() -> FontInfo {
         FontInfo {
             base_font: "TestUtf8CMap".to_string(),

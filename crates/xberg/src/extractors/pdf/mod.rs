@@ -3646,6 +3646,22 @@ fn native_layout_readers_configured(config: &ExtractionConfig) -> bool {
     formula_reads || vlm_reads
 }
 
+/// Whether the layout rasters outlive routing: only a formula model or a VLM region reader looks
+/// at them afterwards. Otherwise they would stay resident until the extraction returns (~6 MB
+/// per Letter page at 150 DPI).
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+fn layout_rasters_read_after_routing(config: &ExtractionConfig) -> bool {
+    #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+    {
+        native_layout_readers_configured(config)
+    }
+    #[cfg(not(any(feature = "formula-recognition", feature = "liter-llm")))]
+    {
+        let _ = config;
+        false
+    }
+}
+
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 use unreadable_script::{dropped_script_warnings, every_page_dropped_script, pages_that_dropped_script};
 
@@ -4146,6 +4162,11 @@ impl PdfExtractor {
             }
             #[cfg(not(feature = "formula-recognition"))]
             let _ = acceleration;
+        }
+
+        #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
+        if !layout_rasters_read_after_routing(config) {
+            markdown_layout_images.take();
         }
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
