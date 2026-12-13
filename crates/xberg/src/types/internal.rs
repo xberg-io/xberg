@@ -52,10 +52,12 @@ pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:ren
 /// The text the heading map counts for an OCR element of a merged page, one line for each line of the
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) const OCR_HEADING_TEXT_ATTRIBUTE: &str = "xberg:internal:ocr-heading-text";
 /// The box of the block as the first read alone has it, `x0 y0 x1 y1`, on each OCR element of a merged
 /// page that holds first-read lines. The second read moves the words of a line, so the block of the
 /// merged element is not the block of the first read. An element only the second read holds has none.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) const OCR_FIRST_READ_BLOCK_ATTRIBUTE: &str = "xberg:internal:ocr-first-read-block";
 
 /// Maps the first-read block box an element records with `map`, the map its own box takes, so the

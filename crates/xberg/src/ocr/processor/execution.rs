@@ -4088,6 +4088,10 @@ fn read_primary_output(
 ) -> Result<primary_output::Output, OcrError> {
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     let second_read = recognition.merged_read().is_none() && segmentation_retry::applies(request.config);
+    #[cfg_attr(
+        not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))),
+        allow(unused_mut)
+    )]
     let mut output = primary_output::read(read)?;
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     if second_read {

@@ -272,6 +272,10 @@ pub(crate) struct WordReading {
 
 /// One physical line of a hOCR read: the box of its words, its text and the mean confidence of
 /// its words.
+#[cfg_attr(
+    not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
 pub(crate) struct HocrLineSummary {
     pub(crate) bbox: [u32; 4],
     pub(crate) text: String,
@@ -329,6 +333,10 @@ fn line_summary(line: &HocrLineInfo) -> Option<HocrLineSummary> {
 }
 
 /// The lines of a hOCR read, in document order, after the dictionary filter.
+#[cfg_attr(
+    not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
 pub(crate) fn hocr_line_summaries(
     hocr_html: &str,
     dictionary_filter: Option<&DictionaryLineFilter<'_>>,
@@ -354,6 +362,10 @@ pub(crate) fn hocr_line_summaries(
 
 /// Parses a hOCR read of a merged page: only the lines whose box is in `kept` stay, the words of
 /// the lines in `replacements` are replaced, and the rows of `table` are claimed out of the lines.
+#[cfg_attr(
+    not(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32"))),
+    allow(dead_code)
+)]
 pub(crate) fn parse_hocr_merge_lines(
     hocr_html: &str,
     dictionary_filter: Option<&DictionaryLineFilter<'_>>,

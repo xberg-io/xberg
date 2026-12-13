@@ -254,3 +254,135 @@ fn a_gap_of_the_merged_page_does_not_cut_a_heading_block_of_the_first_read() {
     assert_eq!(texts(&paragraphs)[0], "Chapter One continued");
     assert_eq!(paragraphs[0].heading_level, Some(1));
 }
+
+/// The elements the document build makes of one merged page, each as its kind and its text.
+fn build_page(page: Vec<SegmentData>) -> Vec<String> {
+    let document = build_document_structure(
+        vec![page],
+        SegmentStructureConfig {
+            k_clusters: 3,
+            tables: &[],
+            outline_entries: &[],
+            strip_repeating_text: false,
+            include_headers: true,
+            include_footers: true,
+            include_footnotes: true,
+            include_watermarks: true,
+            used_structure_tree: false,
+            ocr_text: true,
+            image_positions: &[],
+            images: None,
+            inject_placeholders: false,
+            layout_hints: None,
+            allow_single_column: true,
+            cancel_token: None,
+            #[cfg(feature = "layout-detection")]
+            layout_images: None,
+            #[cfg(feature = "layout-detection")]
+            layout_results: None,
+            #[cfg(feature = "layout-detection")]
+            table_model: crate::core::config::layout::TableModel::Disabled,
+            #[cfg(feature = "layout-detection")]
+            table_overlap_preference: crate::core::config::layout::TableOverlapPreference::Content,
+            #[cfg(feature = "layout-detection")]
+            acceleration: None,
+            #[cfg(feature = "layout-detection")]
+            session_thread_budget: 1,
+            #[cfg(feature = "layout-detection")]
+            split_at_formula_regions: false,
+        },
+        #[cfg(feature = "layout-detection")]
+        TableModelLoaders {
+            available: |_, _, _| false,
+            tatr: |_, _| None,
+            slanet: |_, _, _| None,
+        },
+    )
+    .expect("the document structure builds");
+    document
+        .elements
+        .iter()
+        .map(|element| format!("{:?}: {}", element.kind, element.text))
+        .collect()
+}
+
+/// A page of the first read with a two-line heading above six body lines. The merged lines hold the
+/// heading's words as `heading` and `continued`; with `merged` false the page has no merge record.
+fn page_with_a_heading_of_two_lines(heading: &'static str, continued: &'static str, merged: bool) -> Vec<SegmentData> {
+    let mut lines = vec![
+        ("Chapter One", heading, 720.0, 12.0),
+        ("continued here", continued, 706.0, 12.0),
+    ];
+    lines.extend((0..6).map(|i| {
+        (
+            "Body words end here.",
+            "Body words end here.",
+            680.0 - 10.0 * i as f32,
+            8.0,
+        )
+    }));
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, (first, text, y, font_size))| {
+            let placed = Placed {
+                text: first,
+                y,
+                font_size,
+            };
+            line(text, y, font_size, merged.then(|| first_read(index as u32, &placed)))
+        })
+        .collect()
+}
+
+/// The second read reworded a heading of the first read so that it starts in lower case. A later
+/// stage takes the level of such a paragraph; the paragraph holds only the lines of the heading block,
+/// so it keeps the block's level.
+#[test]
+fn a_heading_the_second_read_rewords_in_lower_case_keeps_its_level_through_the_document_build() {
+    let control = build_page(page_with_a_heading_of_two_lines("chapter one", "continued here", false));
+    assert_eq!(
+        control[0], "Paragraph: chapter one continued here",
+        "control: without the merge record a later stage takes the level"
+    );
+    let elements = build_page(page_with_a_heading_of_two_lines("chapter one", "continued here", true));
+    assert_eq!(elements[0], "Heading { level: 1 }: chapter one continued here");
+}
+
+/// Two paragraphs of the first read, four body lines each, apart by more than their line pitch, and
+/// ten tall lines far below that only the second read holds.
+fn page_with_tall_lines_only_the_second_read_holds() -> Vec<SegmentData> {
+    let mut page: Vec<SegmentData> = (0..8u32)
+        .map(|index| {
+            let y = if index < 4 {
+                700.0 - 10.0 * index as f32
+            } else {
+                640.0 - 10.0 * (index - 4) as f32
+            };
+            let placed = Placed {
+                text: "group words",
+                y,
+                font_size: 8.0,
+            };
+            line("group words", y, 8.0, Some(first_read(index, &placed)))
+        })
+        .collect();
+    page.extend((0..10).map(|i| {
+        line(
+            "second read",
+            400.0 - 45.0 * i as f32,
+            40.0,
+            Some(MergeRead::SecondOnly),
+        )
+    }));
+    page
+}
+
+/// The tall lines are not lines of the first read, so they do not set the paragraph gap of the page,
+/// and the two paragraphs of the first read stay apart.
+#[test]
+fn tall_lines_only_the_second_read_holds_do_not_join_two_paragraphs_of_the_first_read() {
+    let elements = build_page(page_with_tall_lines_only_the_second_read_holds());
+    let paragraph = "Paragraph: group words group words group words group words";
+    assert_eq!(elements[..2], [paragraph, paragraph]);
+}

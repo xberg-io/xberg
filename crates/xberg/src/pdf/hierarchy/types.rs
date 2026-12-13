@@ -58,6 +58,7 @@ pub struct SegmentData {
 
 /// Which read of a merged scan page a segment comes from.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
 pub(crate) enum MergeRead {
     /// A line only the second read holds.
     SecondOnly,
@@ -72,6 +73,7 @@ pub(crate) enum MergeRead {
 impl MergeRead {
     /// Takes a line of the first read out of the first read: [`MergeRead::First`] becomes
     /// [`MergeRead::PrunedFirst`]. Any other state stays.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) fn leave_first_read(&mut self) {
         *self = match std::mem::replace(self, Self::SecondOnly) {
             Self::First(first) => Self::PrunedFirst(first),
