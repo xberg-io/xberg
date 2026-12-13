@@ -183,7 +183,8 @@
 /// Invalidate cached results made before formula and image layout reads took the global acceleration setting, and cached PDFs whose failed formula read had no warning (#3725, #3726, #3730). ~keep
 /// Invalidate cached PDFs whose scanned page, drawn as a small image under a finer soft mask or stencil mask, was rendered blank for OCR (#3986). ~keep
 /// Invalidate cached PDFs whose words, each placed with its own text matrix a word space apart, ran together into one word (#3992). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 80;
+/// Invalidate cached PDFs whose table heading rows over a closed-box table were merged into the paragraph beside it (#3784). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 81;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -405,6 +406,8 @@ mod tests {
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
+        (77, "66bdffceb90e0860144e5b26954c6e1f518b97853421f1e8f3e0dadde17dea6b"),
+        (81, "133b6c8afcf7225f88b56f91ad54d7e71d05a3db2a4df94de773242a004e827b"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

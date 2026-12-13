@@ -79,6 +79,8 @@ struct NativeTableMetadata {
     scripts: Option<crate::pdf::native::table::scripts::TableScripts>,
     complete_leading_header: bool,
     source_members: Option<crate::pdf::native::table::source_members::TableSources>,
+    /// A closed box formed a cell of the table. ~keep
+    closed_box: bool,
 }
 
 impl NativeTableMetadata {
@@ -876,6 +878,7 @@ pub(crate) fn extract_all_from_native_document(
                                 scripts: entry.scripts,
                                 complete_leading_header: entry.complete_leading_header,
                                 source_members: entry.source_members,
+                                closed_box: entry.closed_box,
                             },
                         )
                     })
@@ -892,6 +895,7 @@ pub(crate) fn extract_all_from_native_document(
                         scripts: entry.scripts,
                         complete_leading_header: entry.complete_leading_header,
                         source_members: entry.source_members,
+                        closed_box: entry.closed_box,
                     });
                 }
                 let hierarchy_segments = match hierarchy_segments {
@@ -1083,6 +1087,7 @@ pub(crate) fn extract_all_from_native_document(
         .iter()
         .map(|metadata| metadata.complete_table)
         .collect();
+    let closed_box_mask: Vec<bool> = native_table_grids.iter().map(|metadata| metadata.closed_box).collect();
     let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
     let mut pre_rendered_doc = if needs_structured && !config.force_ocr {
         let k = hierarchy_cluster_count(config);
@@ -1197,6 +1202,7 @@ pub(crate) fn extract_all_from_native_document(
             crate::pdf::structure::pipeline::NativeTablePlan {
                 ruled_count,
                 complete: &complete_table_mask,
+                closed_box: &closed_box_mask,
             },
             &verified_schemas,
             crate::pdf::structure::SegmentStructureConfig {

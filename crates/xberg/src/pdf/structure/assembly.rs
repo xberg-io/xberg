@@ -11,7 +11,7 @@ use super::lines::{
     crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, segments_need_space,
 };
 use super::pipeline::{WrapHyphen, classify_wrap};
-use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfParagraph};
+use super::types::{LayoutHintClass, LayoutRegionPath, LayoutRegionTag, PdfLine, PdfParagraph};
 use crate::types::document_structure::{AnnotationKind, ContentLayer, TextAnnotation};
 use crate::types::extraction::BoundingBox;
 use crate::types::internal::{ElementKind, InternalDocument, RelationshipKind, RelationshipTarget};
@@ -47,7 +47,8 @@ pub(crate) fn assemble_internal_document_ref(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> InternalDocument {
-    let mut document = assemble_pages_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
+    let mut document =
+        assemble_pages_with_inline_math(pages, tables, &[], images, image_positions, hyphen_witnesses, false);
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
     for element in &mut document.elements {
         super::pipeline::finalize_element_hyphens(element);
@@ -82,17 +83,27 @@ pub(crate) fn assemble_single_page_document(
 pub(crate) fn assemble_internal_document_with_inline_math(
     pages: Vec<Vec<PdfParagraph>>,
     tables: &[crate::types::Table],
+    closed_box: &[bool],
     images: Option<&[crate::types::ExtractedImage]>,
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
 ) -> InternalDocument {
-    assemble_pages_with_inline_math(&pages, tables, images, image_positions, hyphen_witnesses, inline_math)
+    assemble_pages_with_inline_math(
+        &pages,
+        tables,
+        closed_box,
+        images,
+        image_positions,
+        hyphen_witnesses,
+        inline_math,
+    )
 }
 
 fn assemble_pages_with_inline_math(
     pages: &[Vec<PdfParagraph>],
     tables: &[crate::types::Table],
+    closed_box: &[bool],
     images: Option<&[crate::types::ExtractedImage]>,
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
@@ -108,10 +119,14 @@ fn assemble_pages_with_inline_math(
     let mut builder = InternalDocumentBuilder::new("pdf");
     builder.set_inline_math(inline_math);
 
-    let mut tables_by_page: std::collections::BTreeMap<u32, Vec<&crate::types::Table>> =
+    let mut tables_by_page: std::collections::BTreeMap<u32, Vec<(&crate::types::Table, bool)>> =
         std::collections::BTreeMap::new();
-    for table in tables {
-        tables_by_page.entry(table.page_number).or_default().push(table);
+    for (index, table) in tables.iter().enumerate() {
+        let boxed = closed_box.get(index).copied().unwrap_or(false);
+        tables_by_page
+            .entry(table.page_number)
+            .or_default()
+            .push((table, boxed));
     }
 
     let mut images_by_page: std::collections::BTreeMap<u32, Vec<u32>> = std::collections::BTreeMap::new();
@@ -127,7 +142,7 @@ fn assemble_pages_with_inline_math(
         let page_has_content = !paragraphs.is_empty()
             || page_tables
                 .as_ref()
-                .is_some_and(|t| t.iter().any(|tb| !tb.markdown.trim().is_empty()))
+                .is_some_and(|t| t.iter().any(|(tb, _)| !tb.markdown.trim().is_empty()))
             || images_by_page.contains_key(&((page_idx + 1) as u32));
 
         if page_has_content && has_emitted_content {
@@ -154,10 +169,12 @@ fn assemble_pages_with_inline_math(
             })
             .collect();
         let (paragraph_elem_map, page_end_transition_index) = if let Some(page_tables) = page_tables {
+            let (page_tables, page_closed_box): (Vec<_>, Vec<_>) = page_tables.into_iter().unzip();
             assemble_page_elements_with_tables(
                 &mut builder,
                 paragraphs,
                 &page_tables,
+                &page_closed_box,
                 page_num,
                 hyphen_witnesses,
                 &page_image_boxes,
@@ -185,7 +202,7 @@ fn assemble_pages_with_inline_math(
 
     for (&page_idx, page_tables) in &tables_by_page {
         let page_num = Some(page_idx);
-        for &table in page_tables {
+        for &(table, _) in page_tables {
             if !table.markdown.trim().is_empty() {
                 let bbox = table.bounding_box.map(|bb| BoundingBox {
                     x0: bb.x0,
@@ -789,9 +806,10 @@ fn paragraph_is_covered_and_carried_by_table(
 ) -> bool {
     let text = paragraph_text.trim();
     !text.is_empty()
-        && table
-            .bounding_box
-            .is_some_and(|bbox| paragraph_is_covered_by_box(paragraph, bbox))
+        && table.bounding_box.is_some_and(|bbox| {
+            paragraph_is_covered_by_box(paragraph, bbox)
+                && (!coverage.closed_box || paragraph_lines_are_covered_by_box(paragraph, bbox))
+        })
         && table_carries_every_token(text, &coverage.table)
         && paragraph_line_texts(paragraph, text, hyphen_witnesses)
             .iter()
@@ -804,13 +822,16 @@ type TokenCounts = std::collections::HashMap<String, usize>;
 struct TableTokenCoverage {
     table: TokenCounts,
     rows: Vec<TokenCounts>,
+    /// A closed box formed a cell of the table. ~keep
+    closed_box: bool,
 }
 
 impl TableTokenCoverage {
-    fn new(table: &crate::types::Table) -> Self {
+    fn new(table: &crate::types::Table, closed_box: bool) -> Self {
         Self {
             table: table_coverage_token_counts(table),
             rows: table_row_tokens(table),
+            closed_box,
         }
     }
 }
@@ -895,9 +916,33 @@ fn line_is_carried_by_rows(line: &str, rows: &[TokenCounts]) -> bool {
 }
 
 fn paragraph_is_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
-    let Some((left, bottom, right, top)) = paragraph.block_bbox else {
-        return false;
-    };
+    paragraph
+        .block_bbox
+        .is_some_and(|rect| rect_is_covered_by_box(rect, bbox))
+}
+
+/// Whether every line of `paragraph` that has a position lies in `bbox`. The block box of a paragraph
+/// can straddle the edge of a table: a label left of the grid joined with a word below a row. Such a
+/// paragraph stays unless all its lines are inside. Only a table with a closed box applies this rule. ~keep
+fn paragraph_lines_are_covered_by_box(paragraph: &PdfParagraph, bbox: BoundingBox) -> bool {
+    paragraph
+        .lines
+        .iter()
+        .filter_map(positioned_line_rect)
+        .all(|rect| rect_is_covered_by_box(rect, bbox))
+}
+
+/// The `(left, bottom, right, top)` box of the segments of `line` that have a positive extent.
+fn positioned_line_rect(line: &PdfLine) -> Option<(f32, f32, f32, f32)> {
+    line.segments
+        .iter()
+        .filter(|seg| seg.width > 0.0 && seg.height > 0.0 && seg.x.is_finite() && seg.y.is_finite())
+        .map(|seg| (seg.x, seg.y, seg.x + seg.width, seg.y + seg.height))
+        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+}
+
+fn rect_is_covered_by_box(rect: (f32, f32, f32, f32), bbox: BoundingBox) -> bool {
+    let (left, bottom, right, top) = rect;
     let para_area = (right - left) * (top - bottom);
     if !(para_area.is_finite() && para_area > 0.0) {
         return false;
@@ -1230,6 +1275,7 @@ fn assemble_page_elements_with_tables(
     builder: &mut InternalDocumentBuilder,
     paragraphs: &[PdfParagraph],
     tables: &[&crate::types::Table],
+    closed_box: &[bool],
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     image_boxes: &[crate::types::BoundingBox],
@@ -1262,8 +1308,9 @@ fn assemble_page_elements_with_tables(
 
     let table_token_counts: Vec<(&crate::types::Table, TableTokenCoverage)> = tables
         .iter()
-        .filter(|table| !table.markdown.trim().is_empty())
-        .map(|&table| (table, TableTokenCoverage::new(table)))
+        .zip(closed_box)
+        .filter(|(table, _)| !table.markdown.trim().is_empty())
+        .map(|(&table, &boxed)| (table, TableTokenCoverage::new(table, boxed)))
         .collect();
 
     let ordered_paragraphs: Vec<(usize, &PdfParagraph)> = paragraphs
@@ -4408,6 +4455,106 @@ mod tests {
                 .all(|element| !matches!(element.kind, ElementKind::GroupStart | ElementKind::GroupEnd))
         );
         assert_eq!(page_element_labels(&document), ["legacy"]);
+    }
+
+    fn paragraph_straddling_a_table_edge() -> PdfParagraph {
+        let mut paragraph = make_paragraph_in_box("Site Samples", 760.0, 40.0, 560.0);
+        let place = |line: &mut PdfLine, text: &str, y: f32| {
+            let segment = &mut line.segments[0];
+            segment.text = text.to_string();
+            segment.x = 50.0;
+            segment.y = y;
+            segment.width = 100.0;
+            segment.height = 12.0;
+        };
+        place(&mut paragraph.lines[0], "Site Samples", 760.0);
+        let mut second = paragraph.lines[0].clone();
+        place(&mut second, "01", 705.0);
+        paragraph.lines.push(second);
+        paragraph.block_bbox = Some((40.0, 700.0, 560.0, 790.0));
+        paragraph
+    }
+
+    fn straddled_table() -> crate::types::Table {
+        make_table_in_box("| Site | Samples |\n| --- | --- |\n| 01 | 6 |", 40.0, 560.0, 800.0)
+    }
+
+    #[test]
+    fn a_paragraph_with_a_line_outside_a_closed_box_table_stays() {
+        let document = assemble_internal_document_with_inline_math(
+            vec![vec![paragraph_straddling_a_table_edge()]],
+            &[straddled_table()],
+            &[true],
+            None,
+            &[],
+            &Default::default(),
+            false,
+        );
+        assert_eq!(
+            page_element_labels(&document).len(),
+            2,
+            "the paragraph stays beside the table"
+        );
+    }
+
+    #[test]
+    fn a_table_without_a_closed_box_drops_a_paragraph_by_its_block_box() {
+        let flags: [&[bool]; 2] = [&[false], &[]];
+        for closed_box in flags {
+            let document = assemble_internal_document_with_inline_math(
+                vec![vec![paragraph_straddling_a_table_edge()]],
+                &[straddled_table()],
+                closed_box,
+                None,
+                &[],
+                &Default::default(),
+                false,
+            );
+            assert_eq!(page_element_labels(&document), ["<table>"], "flags {closed_box:?}");
+        }
+    }
+
+    #[test]
+    fn a_paragraph_whose_lines_all_lie_in_a_closed_box_table_is_dropped() {
+        let mut paragraph = paragraph_straddling_a_table_edge();
+        paragraph.lines[1].segments[0].y = 740.0;
+        let document = assemble_internal_document_with_inline_math(
+            vec![vec![paragraph]],
+            &[straddled_table()],
+            &[true],
+            None,
+            &[],
+            &Default::default(),
+            false,
+        );
+        assert_eq!(page_element_labels(&document), ["<table>"]);
+    }
+
+    #[test]
+    fn a_line_without_a_position_does_not_keep_a_paragraph_out_of_a_closed_box_table() {
+        for name in ["zero width", "zero height", "x not finite"] {
+            let mut paragraph = paragraph_straddling_a_table_edge();
+            paragraph.lines[1].segments[0].y = 740.0;
+            let mut third = paragraph.lines[1].clone();
+            third.segments[0].text = String::new();
+            third.segments[0].y = 100.0;
+            match name {
+                "zero width" => third.segments[0].width = 0.0,
+                "zero height" => third.segments[0].height = 0.0,
+                _ => third.segments[0].x = f32::NAN,
+            }
+            paragraph.lines.push(third);
+            let document = assemble_internal_document_with_inline_math(
+                vec![vec![paragraph]],
+                &[straddled_table()],
+                &[true],
+                None,
+                &[],
+                &Default::default(),
+                false,
+            );
+            assert_eq!(page_element_labels(&document), ["<table>"], "{name}");
+        }
     }
 
     #[test]
