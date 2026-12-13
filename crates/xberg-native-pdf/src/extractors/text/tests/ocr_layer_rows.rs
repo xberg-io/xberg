@@ -296,3 +296,16 @@ fn large_title_does_not_take_the_first_body_line_into_its_row() {
     let pursuant = spans.iter().find(|span| span.text.contains("Pursuant")).unwrap();
     assert!(pursuant.font_size < 20.0, "{}", pursuant.font_size);
 }
+
+/// The cap on a row's reach holds between a title and the body only: two words of one large title,
+/// the second dropped 12 points, still read as one line.
+#[test]
+fn words_of_one_large_title_still_share_a_row() {
+    let mut lines: Vec<(f32, &[Word])> = vec![(680.0, &[("Annual", 60.0, 0.0), ("report", 60.0, 12.0)])];
+    lines.extend(BODY);
+    let spans = spans(&layer(3, &lines));
+    let read = lines_by_baseline(&spans);
+
+    assert_eq!(read.len(), BODY.len() + 1, "{read:?}");
+    assert_eq!(read[0].1, "Annual report");
+}

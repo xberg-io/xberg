@@ -172,7 +172,8 @@ fn median(mut values: Vec<f32>) -> Option<f32> {
 
 /// Group `members` into rows anchored (not chained) on their topmost baseline, then cut each row,
 /// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM`. No size above
-/// [`ROW_REACH_MAX_SIZE_RATIO`] times `page_size` widens a row's reach.
+/// [`ROW_REACH_MAX_SIZE_RATIO`] times `page_size` widens the reach between a word and a smaller
+/// one; two title-sized words keep their own reach.
 fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec<Vec<usize>> {
     let reach_size_cap = page_size * ROW_REACH_MAX_SIZE_RATIO;
     members.sort_by(|&a, &b| {
@@ -186,7 +187,8 @@ fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec
     for index in members {
         let joins = rows.last().is_some_and(|row| {
             let anchor = &spans[row[0]];
-            let reach = ROW_BASELINE_SPREAD_EM * anchor.font_size.max(spans[index].font_size).min(reach_size_cap);
+            let (size, other) = (anchor.font_size, spans[index].font_size);
+            let reach = ROW_BASELINE_SPREAD_EM * size.max(other).min(reach_size_cap.max(size.min(other)));
             anchor.bbox.y - spans[index].bbox.y <= reach
         });
         match rows.last_mut() {
