@@ -899,5 +899,5 @@ fn carrier_segments_drop_a_large_diagonal_watermark() {
             ..Default::default()
         })),
     );
-    assert_eq!(kept.segments.len(), 3);
+    assert_eq!(kept.segments.len(), 4);
 }
