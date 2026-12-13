@@ -216,9 +216,12 @@ fn rtdetr_runs_on_cpu_for_auto() -> bool {
     cfg!(target_os = "macos")
 }
 
-/// The provider override of a layout run that its formulas follow. A CPU retry moves them. The CPU choice
-/// of RT-DETR for an automatic provider does not: it is made for the layout model alone, and formulas keep
-/// the provider the configuration names. ~keep
+/// The provider override of a layout run that its formulas follow, for the native route and for the OCR
+/// pages of a mixed PDF. A CPU retry moves them. The CPU choice of RT-DETR for an automatic provider does
+/// not: it is made for the layout model alone, and these formulas keep the provider the configuration names.
+/// The whole-document OCR routes (default pipeline, explicit pipeline, single backend) do not call this.
+/// They read their formulas on the override of their own layout run as it stands, so on macOS with an
+/// automatic provider their formulas read on CPU. ~keep
 #[cfg(all(feature = "pdf", feature = "layout-detection", feature = "formula-recognition"))]
 pub(super) fn formula_acceleration_override(
     config: &crate::core::config::ExtractionConfig,
