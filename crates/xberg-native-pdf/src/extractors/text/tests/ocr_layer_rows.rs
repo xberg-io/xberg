@@ -223,3 +223,76 @@ fn ocr_layer_set_in_a_few_type_sizes_is_left_as_drawn() {
     assert!((size_of("Results") - 13.0).abs() < 0.01, "{}", size_of("Results"));
     assert!((size_of("0") - 6.825).abs() < 0.01, "{}", size_of("0"));
 }
+
+/// A typeset layer whose equations show many sizes (ntrs-19940027557 p10: 9 pt body, 5.85 pt
+/// subscripts, a dozen sizes in all) sets each subscript on the body's baseline. Box-sized words
+/// drop to their boxes' bottoms, so runs that share one baseline mark the layer as type.
+#[test]
+fn ocr_layer_with_subscripts_on_the_body_baseline_is_left_as_drawn() {
+    let lines: [(f32, &[Word]); 4] = [
+        (
+            640.0,
+            &[
+                ("fit", 9.0, 0.0),
+                ("C/", 9.0, 0.0),
+                ("Q", 5.85, 0.0),
+                ("data", 9.0, 0.0),
+                ("(7)", 10.5, 0.0),
+            ],
+        ),
+        (
+            626.0,
+            &[
+                ("Cd", 9.0, 0.0),
+                ("0", 5.85, 0.0),
+                ("is", 9.0, 0.0),
+                ("M", 11.0, 0.0),
+                ("DD", 4.55, 0.0),
+            ],
+        ),
+        (
+            612.0,
+            &[
+                ("L", 7.0, 0.0),
+                ("/", 9.0, 0.0),
+                ("Cs", 5.85, 0.0),
+                ("K", 8.0, 0.0),
+                ("2", 7.15, 0.0),
+            ],
+        ),
+        (
+            598.0,
+            &[
+                ("max", 12.7, 0.0),
+                ("and", 9.0, 0.0),
+                ("m", 5.85, 0.0),
+                ("at", 9.5, 0.0),
+                ("F", 8.45, 0.0),
+            ],
+        ),
+    ];
+    let spans = spans(&layer(3, &lines));
+
+    let size_of = |text: &str| spans.iter().find(|span| span.text.trim() == text).unwrap().font_size;
+    assert!((size_of("Q") - 5.85).abs() < 0.01, "{}", size_of("Q"));
+    assert!((size_of("DD") - 4.55).abs() < 0.01, "{}", size_of("DD"));
+    assert!((size_of("max") - 12.7).abs() < 0.01, "{}", size_of("max"));
+}
+
+/// A title set six times the body size does not reach down to the first body line under it: the
+/// body line keeps its own baseline and size.
+#[test]
+fn large_title_does_not_take_the_first_body_line_into_its_row() {
+    let lift = |(baseline, words): (f32, &'static [Word])| (baseline + 16.0, words);
+    let mut lines: Vec<(f32, &[Word])> = vec![(640.0, &[("Review", 72.0, 0.0)])];
+    lines.extend(BODY.map(lift));
+    let spans = spans(&layer(3, &lines));
+    let read = lines_by_baseline(&spans);
+
+    assert_eq!(read.len(), BODY.len() + 1, "{read:?}");
+    assert_eq!(read[0].1, "Review");
+    assert_eq!(read[1].1, body_text(BODY[0].1));
+    assert!((read[1].0 - (BODY[0].0 + 16.0)).abs() < 0.01, "{read:?}");
+    let pursuant = spans.iter().find(|span| span.text.contains("Pursuant")).unwrap();
+    assert!(pursuant.font_size < 20.0, "{}", pursuant.font_size);
+}

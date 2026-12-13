@@ -16,6 +16,10 @@ use super::*;
 /// printed line sits more than one em below. ~keep
 const ROW_BASELINE_SPREAD_EM: f32 = 0.4;
 
+/// Largest size, in multiples of the page's median layer size, from which a row takes its reach: a
+/// title set six times the body size would otherwise reach the first body line under it. ~keep
+const ROW_REACH_MAX_SIZE_RATIO: f32 = 1.5;
+
 /// Widest gap between two words of one run, in ems of the row's median size. A wider gap is a
 /// gutter or a table column, and the text on either side is leveled on its own. ~keep
 const RUN_MAX_WORD_GAP_EM: f32 = 3.0;
@@ -37,6 +41,16 @@ const MIN_SIZE_NOISE_RATIO: f32 = 1.4;
 /// a handful (a NASA scan's 10.5 pt body, 6.825 pt subscripts and one 13 pt heading), and its
 /// subscripts alone measure past [`MIN_SIZE_NOISE_RATIO`] on every line that holds one. ~keep
 const MIN_DISTINCT_WORD_SIZES: usize = 8;
+
+/// Share of a page's multi-word runs whose words all sit on one baseline, from which the layer is
+/// set in type rather than sized by its boxes. A box-sized layer drops each word with a descender
+/// to its box's bottom: 3 to 7% of an Austin page's runs share one baseline. A typeset layer sets
+/// subscripts on the body's baseline in a smaller size: 81 to 86% of a NASA scan's runs
+/// (ntrs-19940027557), whose equations show a dozen sizes. ~keep
+const MAX_ONE_BASELINE_RUN_SHARE: f32 = 0.5;
+
+/// Baselines within this many points are one.
+const SAME_BASELINE_PT: f32 = 0.05;
 
 impl TextExtractor<'_> {
     /// Give each printed line of a page-level OCR layer (`ocr_layer_spans`) the baseline of its
@@ -65,7 +79,10 @@ impl TextExtractor<'_> {
         let Some(page_size) = median(sizes) else {
             return;
         };
-        let runs = word_runs(&self.spans, members);
+        let runs = word_runs(&self.spans, members, page_size);
+        if one_baseline_run_share(&self.spans, &runs) >= MAX_ONE_BASELINE_RUN_SHARE {
+            return;
+        }
         let Some(noise) = size_noise_ratio(&self.spans, &runs) else {
             return;
         };
@@ -154,8 +171,10 @@ fn median(mut values: Vec<f32>) -> Option<f32> {
 }
 
 /// Group `members` into rows anchored (not chained) on their topmost baseline, then cut each row,
-/// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM`.
-fn word_runs(spans: &[TextSpan], mut members: Vec<usize>) -> Vec<Vec<usize>> {
+/// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM`. No size above
+/// [`ROW_REACH_MAX_SIZE_RATIO`] times `page_size` widens a row's reach.
+fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec<Vec<usize>> {
+    let reach_size_cap = page_size * ROW_REACH_MAX_SIZE_RATIO;
     members.sort_by(|&a, &b| {
         spans[b]
             .bbox
@@ -167,7 +186,7 @@ fn word_runs(spans: &[TextSpan], mut members: Vec<usize>) -> Vec<Vec<usize>> {
     for index in members {
         let joins = rows.last().is_some_and(|row| {
             let anchor = &spans[row[0]];
-            let reach = ROW_BASELINE_SPREAD_EM * anchor.font_size.max(spans[index].font_size);
+            let reach = ROW_BASELINE_SPREAD_EM * anchor.font_size.max(spans[index].font_size).min(reach_size_cap);
             anchor.bbox.y - spans[index].bbox.y <= reach
         });
         match rows.last_mut() {
@@ -216,4 +235,32 @@ fn size_noise_ratio(spans: &[TextSpan], runs: &[Vec<usize>]) -> Option<f32> {
         return None;
     }
     median(ratios).filter(|&ratio| ratio >= MIN_SIZE_NOISE_RATIO)
+}
+
+/// Share of `runs` holding two or more words whose words all sit on one baseline; 0 with no such
+/// run.
+fn one_baseline_run_share(spans: &[TextSpan], runs: &[Vec<usize>]) -> f32 {
+    let mut multi_word = 0_usize;
+    let mut one_baseline = 0_usize;
+    for run in runs {
+        let baselines: Vec<f32> = run
+            .iter()
+            .map(|&index| &spans[index])
+            .filter(|span| is_word(span))
+            .map(|span| span.bbox.y)
+            .collect();
+        if baselines.len() < 2 {
+            continue;
+        }
+        multi_word += 1;
+        let low = baselines.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = baselines.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        if high - low <= SAME_BASELINE_PT {
+            one_baseline += 1;
+        }
+    }
+    if multi_word == 0 {
+        return 0.0;
+    }
+    one_baseline as f32 / multi_word as f32
 }
