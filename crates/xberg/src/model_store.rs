@@ -192,25 +192,29 @@ pub fn seal_model_store(root: &Path) -> Result<usize> {
 
     let staging = canonical.join(format!("{MANIFEST_NAME}.{}.tmp", std::process::id()));
     std::fs::write(&staging, manifest).map_err(XbergError::from)?;
+    // The creation mode is masked by the umask; a 0600 manifest sealed by root is unreadable to the runtime user. ~keep
+    std::fs::set_permissions(&staging, std::os::unix::fs::PermissionsExt::from_mode(0o644))
+        .map_err(XbergError::from)?;
     std::fs::rename(&staging, canonical.join(MANIFEST_NAME)).map_err(XbergError::from)?;
     Ok(recorded)
 }
 
 fn parse_entry(line: &str) -> Option<(Identity, &str, &str)> {
     let mut fields = line.splitn(9, ' ');
-    let mut number = || fields.next()?.parse::<i64>().ok();
-    let dev = number()?;
-    let ino = number()?;
-    let size = number()?;
-    let mtime = (number()?, number()?);
-    let ctime = (number()?, number()?);
+    let mut unsigned = || fields.next()?.parse::<u64>().ok();
+    let dev = unsigned()?;
+    let ino = unsigned()?;
+    let size = unsigned()?;
+    let mut seconds = || fields.next()?.parse::<i64>().ok();
+    let mtime = (seconds()?, seconds()?);
+    let ctime = (seconds()?, seconds()?);
     let sha256 = fields.next()?;
     let relative = fields.next()?;
     Some((
         Identity {
-            dev: u64::try_from(dev).ok()?,
-            ino: u64::try_from(ino).ok()?,
-            size: u64::try_from(size).ok()?,
+            dev,
+            ino,
+            size,
             mtime,
             ctime,
         },
@@ -405,6 +409,45 @@ mod tests {
         let link_itself = std::fs::symlink_metadata(&link).unwrap();
         assert_ne!(metadata.ino(), link_itself.ino());
     }
+
+    #[test]
+    fn an_inode_above_i64_max_round_trips_through_the_manifest_line() {
+        let line = format!("1 {} 7 10 20 30 40 {} a/b.onnx", u64::MAX - 1, sha(b"weights"));
+
+        let (identity, digest, relative) = parse_entry(&line).unwrap();
+
+        assert_eq!((identity.dev, identity.ino, identity.size), (1, u64::MAX - 1, 7));
+        assert_eq!((identity.mtime, identity.ctime), ((10, 20), (30, 40)));
+        assert_eq!((digest, relative), (sha(b"weights").as_str(), "a/b.onnx"));
+    }
+
+    #[test]
+    fn a_manifest_sealed_under_a_restrictive_umask_stays_readable() {
+        let (root, _file) = store(b"weights");
+        crate::utils::test_support::run_child_test(
+            "model_store::tests::seal_under_umask_child",
+            UMASK_ROOT,
+            root.path(),
+            |_| {},
+        );
+
+        let mode = std::fs::metadata(root.path().join(MANIFEST_NAME)).unwrap().mode() & 0o777;
+        assert_eq!(mode, 0o644);
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    #[ignore = "run in an isolated subprocess by a_manifest_sealed_under_a_restrictive_umask_stays_readable"]
+    fn seal_under_umask_child() {
+        let Some(root) = crate::utils::test_support::child_test_root(UMASK_ROOT) else {
+            return;
+        };
+        // SAFETY: umask only changes the process file-creation mask; the child runs one test thread.
+        unsafe { libc::umask(0o077) };
+        seal_model_store(&root).unwrap();
+    }
+
+    const UMASK_ROOT: &str = "XBERG_MODEL_STORE_UMASK_ROOT";
 
     fn set_mode(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
