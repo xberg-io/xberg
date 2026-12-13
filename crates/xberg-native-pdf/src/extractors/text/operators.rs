@@ -90,6 +90,8 @@ impl<'doc> TextExtractor<'doc> {
                 // run's own writing axis (ISO 32000-1 §9.4.4). ~keep
                 let cur_font_size = self.state_stack.current().font_size;
                 let severe_overlap_pt = self.merging_config.severe_overlap_threshold_pt;
+                let ctm = self.state_stack.current().ctm;
+                let mut parted_letter = None;
                 let is_continuation = self.merging_config.merge_tm_tj_runs
                     && match self.tj_span_buffer {
                         Some(ref mut buffer)
@@ -141,6 +143,7 @@ impl<'doc> TextExtractor<'doc> {
                             // separate, differently-shaped gap problem) are
                             // untouched. ~keep
                             // The pen's move in text space, the unit of the run's width. ~keep
+                            parted_letter = Self::note_tm_word_gap(buffer, e, cur_font_size, &ctm);
                             let advance = Self::text_space_advance(buffer.start_matrix, buffer.wmode, e);
                             let raw_gap = advance - buffer.accumulated_width;
                             let text_len = buffer.unicode.len();
@@ -188,6 +191,13 @@ impl<'doc> TextExtractor<'doc> {
                         _ => false,
                     };
 
+                // A one-letter word that this `Tm` parted from the glyphs after it is a span of its own,
+                // before the rest of the run (`note_tm_word_gap`). ~keep
+                if let Some(letter) = parted_letter {
+                    let rest = self.tj_span_buffer.replace(letter);
+                    self.flush_tj_span_buffer()?;
+                    self.tj_span_buffer = rest;
+                }
                 if !is_continuation {
                     self.flush_tj_span_buffer()?;
                 }
@@ -239,6 +249,7 @@ impl<'doc> TextExtractor<'doc> {
                 // (emit replacement) and subsequent-Tj (suppress entirely,
                 // advance only) cases. ~keep
                 let (current_at, already_emitted) = self.peek_current_actual_text();
+                self.settle_lone_letter_gap(Some(&text[..]))?;
                 if let Some(actual_text) = current_at {
                     let measure_replacement = !actual_text.trim().is_empty();
                     if already_emitted {
@@ -303,6 +314,7 @@ impl<'doc> TextExtractor<'doc> {
                 self.note_tj_end(&text);
             }
             Operator::TJ { array } => {
+                self.settle_lone_letter_gap(None)?;
                 // Note: We do NOT skip /Artifact content here.
                 // Many PDFs incorrectly mark page content as artifacts.
                 // For tagged PDFs, the structure tree already excludes artifacts

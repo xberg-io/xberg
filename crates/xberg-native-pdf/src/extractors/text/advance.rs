@@ -24,9 +24,16 @@ const TM_LEAST_WORD_GAP_OF_SPACE: f32 = 0.8;
 /// can declare far narrower. ~keep
 const TM_WORD_SPACE_FLOOR: f32 = 278.0;
 
-/// A run of one letter is not ended by a gap under this many word spaces. A word placed glyph by
-/// glyph shows its first letter alone, and a lone letter has no placement gap to take off yet. ~keep
+/// A `Tm` that moves a run of one letter this many word spaces on or more, and under
+/// `TM_LONE_LETTER_MOST_GAP_OF_SPACE`, does not end the run there:
+/// the next show and the next jump decide (`note_tm_word_gap`). A word placed glyph by glyph shows its
+/// first letter alone, and a lone letter has no placement gap to take off yet. ~keep
 const TM_LONE_LETTER_GAP_OF_SPACE: f32 = 1.5;
+
+/// The gap, in word spaces, from which a `Tm` ends a run of one letter at once. Measured on synthetic
+/// pages: words tracked at 0.50 to 0.80 em leave 1.8 to 2.9 of Helvetica's space after their first
+/// letter, and a row of one-letter table cells in a public test PDF leaves about 3 em, over 10 of them. ~keep
+const TM_LONE_LETTER_MOST_GAP_OF_SPACE: f32 = 4.0;
 
 impl<'doc> TextExtractor<'doc> {
     /// Advance text position for a string (used in TJ array processing).
@@ -882,37 +889,15 @@ impl<'doc> TextExtractor<'doc> {
     /// under `TM_WORD_SPACE_FLOOR`. The run ends when the gap reaches `TM_LEAST_WORD_GAP_OF_SPACE` of
     /// it and, less the run's placement gap, `TM_WORD_GAP_OF_SPACE` of it; the span merge then decides
     /// the word break. The placement gap is the mean gap of the run's `Tm` jumps when at least half of
-    /// its letter boundaries are jumps, else 0. A run of one letter ends only at
-    /// `TM_LONE_LETTER_GAP_OF_SPACE` word spaces. Fixed-pitch, vertical, rotated and mirrored
-    /// (`a <= 0`) runs, runs that end in white space or hold a letter of a script written without word
-    /// spaces, and runs with no cached font keep the old path. ~keep
+    /// its letter boundaries are jumps, else 0. A run of one letter ends here only at
+    /// `TM_LONE_LETTER_MOST_GAP_OF_SPACE` word spaces or more; under that `note_tm_word_gap` decides. ~keep
     pub(super) fn tm_parts_words(buffer: &TjBuffer, e: f32, font_size: f32) -> bool {
-        use crate::text::complex_script_detector::has_spaceless_script;
-        let start = buffer.start_matrix;
-        if buffer.wmode != 0
-            || buffer.is_monospace
-            || start.b != 0.0
-            || start.a <= 0.0
-            || buffer.unicode.ends_with(char::is_whitespace)
-            || has_spaceless_script(&buffer.unicode)
-        {
-            return false;
-        }
-        let Some(font) = buffer.cached_font.as_ref() else {
+        let Some((gap, space)) = Self::tm_word_gap(buffer, e, font_size) else {
             return false;
         };
-        let gap = Self::text_space_advance(start, 0, e) - buffer.accumulated_width;
-        // A Type3 face gives its widths in glyph space, which its font matrix maps to text space. ~keep
-        let declared = if font.subtype == "Type3" {
-            font.get_glyph_width(0x20) * font.font_matrix_a / 0.001
-        } else {
-            font.get_space_glyph_width()
-        };
-        let declared = declared.max(TM_WORD_SPACE_FLOOR);
-        let space = declared / 1000.0 * font_size * buffer.horizontal_scaling / 100.0;
         let letters = buffer.char_widths.len();
-        if letters < 2 && gap < TM_LONE_LETTER_GAP_OF_SPACE * space {
-            return false;
+        if letters < 2 {
+            return gap >= TM_LONE_LETTER_MOST_GAP_OF_SPACE * space;
         }
         let jumps = buffer.tm_jumps as usize;
         let placement = if jumps > 0 && 2 * jumps + 1 >= letters {
@@ -921,6 +906,89 @@ impl<'doc> TextExtractor<'doc> {
             0.0
         };
         gap >= TM_LEAST_WORD_GAP_OF_SPACE * space && gap - placement >= TM_WORD_GAP_OF_SPACE * space
+    }
+
+    /// At a continuing `Tm`, settles the gap a `Tm` left after the run's one letter and marks the gap
+    /// this `Tm` leaves when the run holds one letter and the gap is `TM_LONE_LETTER_GAP_OF_SPACE` word
+    /// spaces or more (`TjBuffer::lone_letter_gap`), under the same conditions as `tm_parts_words`.
+    /// After the glyphs that followed the letter, a jump within `TM_WORD_GAP_OF_SPACE` word spaces of
+    /// that gap is the tracking of a word placed letter by letter and keeps the letter in it; any other
+    /// jump splits the letter off as a run of its own (`TjBuffer::split_off_lone_letter`), which the
+    /// caller flushes before the rest of the run. ~keep
+    pub(super) fn note_tm_word_gap(buffer: &mut TjBuffer, e: f32, font_size: f32, ctm: &Matrix) -> Option<TjBuffer> {
+        let mut word_gap = Self::tm_word_gap(buffer, e, font_size);
+        let mut letter = None;
+        if let Some(lone) = buffer.lone_letter_gap.take()
+            && lone.text_len < buffer.unicode.len()
+            && word_gap.is_some_and(|(gap, space)| (lone.gap - gap).abs() >= TM_WORD_GAP_OF_SPACE * space)
+        {
+            letter = Some(buffer.split_off_lone_letter(lone, ctm));
+            word_gap = Self::tm_word_gap(buffer, e, font_size);
+        }
+        if buffer.char_widths.len() < 2
+            && let Some((gap, space)) = word_gap
+            && gap >= TM_LONE_LETTER_GAP_OF_SPACE * space
+        {
+            buffer.lone_letter_gap = Some(LoneLetterGap {
+                text_len: buffer.unicode.len(),
+                widths_len: buffer.char_widths.len(),
+                width: buffer.ends_at_continuing_tm().unwrap_or(buffer.accumulated_width),
+                pen: buffer.accumulated_width + gap,
+                gap,
+                ink: buffer.ink,
+                ligature_len: buffer.ligature_len,
+            });
+        }
+        letter
+    }
+
+    /// The gap a continuing `Tm` leaves past the run's last glyph and the run's word space, both in the
+    /// unit of the run's width; `None` for a run that keeps the old path. Fixed-pitch, vertical, rotated
+    /// and mirrored (`a <= 0`) runs, runs that end in white space or hold a letter of a script written
+    /// without word spaces, and runs with no cached font keep it. ~keep
+    fn tm_word_gap(buffer: &TjBuffer, e: f32, font_size: f32) -> Option<(f32, f32)> {
+        let start = buffer.start_matrix;
+        if buffer.wmode != 0
+            || buffer.is_monospace
+            || start.b != 0.0
+            || start.a <= 0.0
+            || buffer.unicode.ends_with(char::is_whitespace)
+            || buffer.holds_spaceless_letter()
+        {
+            return None;
+        }
+        let font = buffer.cached_font.as_ref()?;
+        let gap = Self::text_space_advance(start, 0, e) - buffer.accumulated_width;
+        // A Type3 face gives its widths in glyph space, which its font matrix maps to text space. ~keep
+        let declared = if font.subtype == "Type3" {
+            font.get_glyph_width(0x20) * font.font_matrix_a / 0.001
+        } else {
+            font.get_space_glyph_width()
+        };
+        let declared = declared.max(TM_WORD_SPACE_FLOOR);
+        Some((gap, declared / 1000.0 * font_size * buffer.horizontal_scaling / 100.0))
+    }
+
+    /// Settles, before a show, a run that a `Tm` moved a word gap past its one letter with no glyph since
+    /// (`TjBuffer::lone_letter_gap`). A show of one glyph can be the next letter of a word placed letter
+    /// by letter and goes on in the run, for the next jump to decide (`note_tm_word_gap`); any other show
+    /// ends the run at its letter first. `text` is the shown string of a `Tj`, or `None` for a `TJ`
+    /// array. ~keep
+    pub(super) fn settle_lone_letter_gap(&mut self, text: Option<&[u8]>) -> Result<()> {
+        let Some(buffer) = self.tj_span_buffer.as_ref() else {
+            return Ok(());
+        };
+        if !buffer
+            .lone_letter_gap
+            .is_some_and(|lone| lone.text_len == buffer.unicode.len())
+        {
+            return Ok(());
+        }
+        let one_glyph = text.is_some_and(|text| match self.cached_current_font.as_deref() {
+            Some(font) => crate::fonts::unicode_decode::char_codes_with_len(text, font).len() == 1,
+            None => text.len() == 1,
+        });
+        if one_glyph { Ok(()) } else { self.flush_tj_span_buffer() }
     }
 
     /// Restate the run in the unit of the new horizontal scale `a`, so that the glyphs it holds keep
@@ -964,6 +1032,17 @@ impl<'doc> TextExtractor<'doc> {
     /// This is similar to flush_tj_buffer but works with the tj_span_buffer field
     /// which accumulates consecutive Tj operators.
     pub(super) fn flush_tj_span_buffer(&mut self) -> Result<()> {
+        // A letter a word gap parted from the glyphs after it, with no jump since to show that the gap is
+        // the tracking of its word, is a span of its own before the rest of the run (`note_tm_word_gap`). ~keep
+        if let Some(run) = self.tj_span_buffer.as_mut()
+            && let Some(lone) = run.lone_letter_gap.take()
+            && lone.text_len < run.unicode.len()
+        {
+            let letter = run.split_off_lone_letter(lone, &self.state_stack.current().ctm);
+            let rest = self.tj_span_buffer.replace(letter);
+            self.flush_tj_span_buffer()?;
+            self.tj_span_buffer = rest;
+        }
         if let Some(mut buffer) = self.tj_span_buffer.take()
             && !buffer.is_empty()
         {

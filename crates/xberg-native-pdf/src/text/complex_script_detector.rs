@@ -576,8 +576,9 @@ mod tests {
 
     /// Every script written without word spaces counts: halfwidth katakana, Han Extensions G, H and J,
     /// compatibility ideographs, the kana extension, the CJK marks, Bopomofo,
-    /// Tibetan, Yi, Tangut, Javanese, Khmer Symbols and Myanmar Extended-A. Latin, digits, Hangul, Devanagari and the
-    /// ideographic space do not. ~keep
+    /// Tibetan, Yi, Tangut, Javanese, Khmer Symbols and Myanmar Extended-A, Nushu, Khitan Small Script, New Tai Lue,
+    /// Tai Tham, Tai Viet, Ahom, Balinese and Buginese. Latin, digits, Hangul, Devanagari and the ideographic space
+    /// do not. ~keep
     #[test]
     fn test_spaceless_script_reads_the_script_property() {
         for c in [
@@ -604,6 +605,14 @@ mod tests {
             '\u{19E0}',
             '\u{1000}',
             '\u{AA60}',
+            '\u{1B170}',
+            '\u{18B00}',
+            '\u{1980}',
+            '\u{1A20}',
+            '\u{AA80}',
+            '\u{11700}',
+            '\u{1B05}',
+            '\u{1A00}',
         ] {
             assert!(has_spaceless_script(&c.to_string()), "U+{:04X}", c as u32);
         }
@@ -627,11 +636,13 @@ mod tests {
     }
 
     /// A letter of a script with no word spaces counts wherever it stands in the run: before Latin letters, a digit,
-    /// a fullwidth mark or a zero width space, and after Latin letters. A run with no such letter does not. ~keep
+    /// a fullwidth mark or a zero width space, after Latin letters, and between them. A run with no such letter does
+    /// not. ~keep
     #[test]
     fn test_spaceless_script_is_found_anywhere_in_the_run() {
         for text in [
             "ab\u{4E00}",
+            "a\u{4E00}b",
             "\u{4E00}ab",
             "\u{4E00}\u{4E8C}3",
             "\u{4E00}\u{FF01}",

@@ -116,14 +116,15 @@ fn content_at(size: f32, pieces: Pieces, amount_em: f32, layout: Layout, font: F
 }
 
 /// On each of three lines, a one-letter word and then a word of the vocabulary, each its own `Tm` +
-/// `Tj`, the gap between them the amount, in em.
-fn lone_letter_content(amount_em: f32, font: Font) -> Vec<u8> {
+/// `Tj`, the gap between them the amount, in em. `show` is the show operation, with `{word}` for the
+/// word.
+fn lone_letter_content(amount_em: f32, font: Font, show: &str) -> Vec<u8> {
     let mut ops = vec!["BT".to_string(), format!("/F1 {SIZE} Tf")];
     for (line, word) in VOCABULARY.iter().take(3).enumerate() {
         let y = 720.0 - line as f32 * 24.0;
         ops.push(format!("1 0 0 1 72.000 {y:.3} Tm (a) Tj"));
         let x = 72.0 + font.advance("a", SIZE) + amount_em * SIZE;
-        ops.push(format!("1 0 0 1 {x:.3} {y:.3} Tm ({word}) Tj"));
+        ops.push(format!("1 0 0 1 {x:.3} {y:.3} Tm {}", show.replace("{word}", word)));
     }
     ops.push("ET".to_string());
     ops.join("\n").into_bytes()
@@ -487,13 +488,124 @@ fn a_word_in_pieces_stays_whole_in_a_face_that_declares_a_narrow_space() {
     }
 }
 
+/// A one-letter word before a word whose first letter is its own show: the jump after that letter is
+/// not the gap after the one-letter word, so the two words come apart. The word's span starts at its
+/// first letter and is as wide as its letters.
+#[test]
+fn a_one_letter_word_before_a_word_shown_in_pieces_parts() {
+    let want: Vec<String> = VOCABULARY
+        .iter()
+        .take(3)
+        .flat_map(|word| ["a".to_string(), word.to_string()])
+        .collect();
+    for gap in [0.5f32, 0.6, 1.0, 1.67] {
+        let mut ops = vec!["BT".to_string(), format!("/F1 {SIZE} Tf")];
+        for (line, word) in VOCABULARY.iter().take(3).enumerate() {
+            let y = 720.0 - line as f32 * 24.0;
+            ops.push(format!("1 0 0 1 72.000 {y:.3} Tm (a) Tj"));
+            let x = 72.0 + Font::Helvetica.advance("a", SIZE) + gap * SIZE;
+            let (head, tail) = word.split_at(1);
+            ops.push(format!("1 0 0 1 {x:.3} {y:.3} Tm ({head}) Tj"));
+            let x = x + Font::Helvetica.advance(head, SIZE);
+            ops.push(format!("1 0 0 1 {x:.3} {y:.3} Tm ({tail}) Tj"));
+        }
+        ops.push("ET".to_string());
+        let content = ops.join("\n").into_bytes();
+        assert_eq!(tokens_of(&content, Font::Helvetica), want, "gap {gap} em");
+        let spans = PdfDocument::from_bytes(pdf(&content, Font::Helvetica))
+            .expect("open")
+            .extract_spans(0)
+            .expect("extract_spans");
+        let x = 72.0 + Font::Helvetica.advance("a", SIZE) + gap * SIZE;
+        for word in VOCABULARY.iter().take(3) {
+            let span = spans
+                .iter()
+                .find(|span| span.text.trim() == *word)
+                .unwrap_or_else(|| panic!("gap {gap} em: no span {word}"));
+            let (at, width) = (span.bbox.x, span.bbox.width);
+            assert!(
+                (at - x).abs() < 0.05 && (width - Font::Helvetica.advance(word, SIZE)).abs() < 0.05,
+                "gap {gap} em, {word}: x {at}, width {width}"
+            );
+        }
+    }
+}
+
+/// A one-letter word before a word placed letter by letter: the jump after the word's first letter
+/// parts the two words, and the gap after the one-letter word leaves the word's placement gap, so the
+/// word still comes apart from the word after it.
+#[test]
+fn a_one_letter_word_before_a_word_placed_letter_by_letter_parts_from_both_neighbours() {
+    let lines: Vec<Vec<Vec<String>>> = VOCABULARY
+        .chunks(2)
+        .take(3)
+        .map(|pair| vec![vec!["a".to_string()], letters(pair[0]), letters(pair[1])])
+        .collect();
+    for over in [1.0f32, 1.67] {
+        let content = pieces_content(
+            10.0,
+            &lines,
+            |_, piece| if piece == 0 { over - 0.278 } else { 0.25 },
+            Font::Helvetica,
+        );
+        assert_eq!(tokens_of(&content, Font::Helvetica), drawn(&lines), "gap {over} em");
+    }
+}
+
+/// A letter and then pieces of two letters, all at one even gap: a show of more than one glyph after
+/// the letter's gap, as a string or as a `TJ` array, ends the letter's run, so the letter does not
+/// join the pieces as a word placed letter by letter, and the pieces part at that gap.
+#[test]
+fn a_letter_before_pieces_of_two_letters_at_the_same_gap_ends_at_its_letter() {
+    let lines: Vec<Vec<Vec<String>>> = VOCABULARY
+        .iter()
+        .take(3)
+        .map(|word| {
+            let pieces = word
+                .as_bytes()
+                .chunks(2)
+                .map(|piece| String::from_utf8_lossy(piece).into_owned());
+            vec![std::iter::once("a".to_string()).chain(pieces).collect()]
+        })
+        .collect();
+    let want: Vec<String> = lines.iter().flatten().flatten().cloned().collect();
+    for gap in [0.5f32, 1.0] {
+        let strings = String::from_utf8(pieces_content(10.0, &lines, |_, _| gap, Font::Helvetica)).expect("utf-8");
+        let arrays = strings.replace("Tm (", "Tm [(").replace(") Tj", ")] TJ");
+        for (show, content) in [("Tj", strings), ("TJ", arrays)] {
+            assert_eq!(
+                tokens_of(content.as_bytes(), Font::Helvetica),
+                want,
+                "gap {gap} em, {show}"
+            );
+        }
+    }
+}
+
+/// A row of one-letter words at an even gap of four word spaces or more, as one-letter table cells
+/// leave, comes apart letter by letter: so wide a gap is not the tracking of a word.
+#[test]
+fn one_letter_words_at_an_even_wide_gap_come_apart() {
+    let lines: Vec<Vec<Vec<String>>> = ["abcdefgh", "ijklmnop"]
+        .iter()
+        .map(|row| letters(row).into_iter().map(|letter| vec![letter]).collect())
+        .collect();
+    for gap in [1.2f32, 3.0] {
+        let content = pieces_content(10.0, &lines, |_, _| gap - 0.278, Font::Helvetica);
+        assert_eq!(tokens_of(&content, Font::Helvetica), drawn(&lines), "gap {gap} em");
+    }
+}
+
 /// A word placed glyph by glyph, each letter with its own `Tm`, stays whole at an even gap of 0.25 em
-/// or more, and the words of the line still come apart at the word space on top of that gap.
+/// to 0.60 em, and the words of the line still come apart at the word space on top of that gap. From
+/// 0.50 em the gap after the first letter is one and a half word spaces or more: the one-glyph show
+/// after it and the even jump after that keep the letter in the word.
 #[test]
 fn a_word_placed_glyph_by_glyph_stays_whole_and_the_words_part() {
     let faces = [("Helvetica", Font::Helvetica), EMBEDDED_FACES[0], EMBEDDED_FACES[2]];
     for (name, font) in faces {
-        for tracking in [0.25f32, 0.30, 0.40] {
+        // At 0.80 em the line of eight words runs past the right edge of the page. ~keep
+        for tracking in [0.25f32, 0.30, 0.40, 0.50, 0.60] {
             assert_eq!(
                 tokens_at(10.0, Pieces::Letters, tracking, Layout::OneTextObject, font, 100.0),
                 expected(),
@@ -529,7 +641,9 @@ fn a_gap_just_under_the_bound_keeps_the_run_and_just_over_it_parts_the_words() {
 }
 
 /// A one-letter word ends its run only at a gap of one and a half word spaces (0.417 em): a word
-/// placed glyph by glyph shows its first letter alone. From 0.5 em the two words come apart.
+/// placed glyph by glyph shows its first letter alone. From 0.5 em the two words come apart, whether
+/// the word after the gap is a string, a `TJ` array or an array that starts with a word-gap offset, and
+/// the one-letter word is its own span, as wide as its letter.
 #[test]
 fn a_one_letter_word_before_a_word_parts_at_over_one_and_a_half_word_spaces() {
     let want: Vec<String> = VOCABULARY
@@ -537,12 +651,26 @@ fn a_one_letter_word_before_a_word_parts_at_over_one_and_a_half_word_spaces() {
         .take(3)
         .flat_map(|word| ["a".to_string(), word.to_string()])
         .collect();
-    for gap in [0.5f32, 0.6, 1.0, 1.67] {
-        assert_eq!(
-            tokens_of(&lone_letter_content(gap, Font::Helvetica), Font::Helvetica),
-            want,
-            "gap {gap} em"
-        );
+    let letter = Font::Helvetica.advance("a", SIZE);
+    for show in ["({word}) Tj", "[({word})] TJ", "[-300 ({word})] TJ"] {
+        for gap in [0.5f32, 0.6, 1.0, 1.67] {
+            let content = lone_letter_content(gap, Font::Helvetica, show);
+            assert_eq!(tokens_of(&content, Font::Helvetica), want, "gap {gap} em, {show}");
+            let spans = PdfDocument::from_bytes(pdf(&content, Font::Helvetica))
+                .expect("open")
+                .extract_spans(0)
+                .expect("extract_spans");
+            let letters: Vec<f32> = spans
+                .iter()
+                .filter(|span| span.text.trim() == "a")
+                .map(|span| span.bbox.width)
+                .collect();
+            assert_eq!(letters.len(), 3, "gap {gap} em, {show}: {letters:?}");
+            assert!(
+                letters.iter().all(|width| (width - letter).abs() < 0.05),
+                "gap {gap} em, {show}: {letters:?}"
+            );
+        }
     }
 }
 
@@ -1212,6 +1340,27 @@ fn a_run_that_starts_latin_and_ends_in_a_spaceless_script_takes_the_next_word() 
         let texts: Vec<&String> = spans.iter().map(|s| &s.text).collect();
         assert_eq!(spans.len(), lines.len(), "gap {gap} em: {texts:?}");
     }
+}
+
+/// A letter of a script with no word spaces in the middle of a run decides too. Each line shows two Latin letters,
+/// a Thai letter and a Latin letter, each piece its own `Tm` at the pen, then a Latin word 0.90 em on: the run
+/// takes the word, although it held no Thai letter when the first `Tm` continued it.
+#[test]
+fn a_run_with_a_spaceless_letter_in_the_middle_takes_the_next_word() {
+    let font = script_face("thai");
+    let lines: Vec<Vec<Vec<String>>> = [("AB", "c", "D", "EF"), ("GH", "i", "J", "KL"), ("MN", "o", "P", "QR")]
+        .iter()
+        .map(|(head, middle, tail, next)| {
+            vec![
+                vec![head.to_string(), middle.to_string(), tail.to_string()],
+                vec![next.to_string()],
+            ]
+        })
+        .collect();
+    // The 0.278 em that `pieces_content` puts between two words comes on top of the 0.62 em. ~keep
+    let content = pieces_content(10.0, &lines, |_, piece| if piece == 2 { 0.62 } else { 0.0 }, font);
+    let want: Vec<String> = lines.iter().map(|line| shown(font, &line.concat().concat())).collect();
+    assert_eq!(tokens_of(&content, font), want);
 }
 
 /// A Type3 face measures the `Tm` word gap against its own space, as other faces do. Under a font matrix of

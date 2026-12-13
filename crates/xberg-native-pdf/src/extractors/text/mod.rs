@@ -28,6 +28,7 @@ use crate::object::{Object, ObjectRef};
 use crate::pipeline::config::WordBoundaryMode;
 use crate::text::{BoundaryContext, CharacterInfo, DocumentScript, WordBoundaryDetector};
 use ahash::{AHashMap, AHashSet};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1826,7 +1827,7 @@ fn is_citation_context(
 ///
 /// This buffer accumulates consecutive string elements from TJ arrays into
 /// a single logical text span, only breaking on explicit word boundaries.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct TjBuffer {
     cmsy_v_slot: bool,
     /// Accumulated Unicode text
@@ -1921,6 +1922,33 @@ struct TjBuffer {
     /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
     tm_jumps: u32,
     tm_gap_sum: f32,
+    /// The gap a `Tm` left after the run's one letter, of `TM_LONE_LETTER_GAP_OF_SPACE` word spaces or
+    /// more, until the next show, the next jump or the run's end settles it (`note_tm_word_gap`). ~keep
+    lone_letter_gap: Option<LoneLetterGap>,
+    /// How much of `unicode` `holds_spaceless_letter` has read, and what it found there. ~keep
+    spaceless_scan: Cell<SpacelessScan>,
+}
+
+/// The part of a run's text already read for a letter of a script written without word spaces, and
+/// whether that part holds one (see `TjBuffer::holds_spaceless_letter`). ~keep
+#[derive(Clone, Copy, Debug, Default)]
+struct SpacelessScan {
+    read: usize,
+    found: bool,
+}
+
+/// Where a run's one letter ends in `unicode` and in `char_widths`; its width, the pen of the glyph
+/// after it and the gap between them, in the unit of the run's width; and its ink and ligature length
+/// (see `TjBuffer::lone_letter_gap`). ~keep
+#[derive(Clone, Copy, Debug)]
+struct LoneLetterGap {
+    text_len: usize,
+    widths_len: usize,
+    width: f32,
+    pen: f32,
+    gap: f32,
+    ink: PenInk,
+    ligature_len: usize,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2138,6 +2166,8 @@ impl TjBuffer {
             ink: PenInk::Blank,
             tm_jumps: 0,
             tm_gap_sum: 0.0,
+            lone_letter_gap: None,
+            spaceless_scan: Cell::new(SpacelessScan::default()),
         }
     }
 
@@ -2292,6 +2322,68 @@ impl TjBuffer {
         self.tm_extension
             .filter(|mark| mark.text_len == self.unicode.len())
             .map(|mark| mark.width_before)
+    }
+
+    /// Whether the run's text holds a letter of a script written without word spaces
+    /// (`has_spaceless_script`). Each call reads only the text added since the last one, so a line of
+    /// letters that each continue the run costs one read of each letter. The text only grows while the
+    /// run lives, so the part already read stays as it was; a shorter text, or a length that cuts a
+    /// character, is read again from its start. ~keep
+    fn holds_spaceless_letter(&self) -> bool {
+        let mut scan = self.spaceless_scan.get();
+        let rest = match self.unicode.get(scan.read..) {
+            Some(rest) => rest,
+            None => {
+                scan = SpacelessScan::default();
+                self.unicode.as_str()
+            }
+        };
+        scan.found = scan.found || crate::text::complex_script_detector::has_spaceless_script(rest);
+        scan.read = self.unicode.len();
+        self.spaceless_scan.set(scan);
+        scan.found
+    }
+
+    /// Splits off the run's one letter, which a word gap parts from the glyphs after it
+    /// (`lone_letter_gap`). Returns the letter as a run of its own, as wide as its glyph, and leaves this
+    /// run to start at the glyph after the gap, as a run started there would: the start moves along
+    /// the line to that pen, `ctm` puts the user-space origin there, and the jump over the gap leaves the
+    /// placement gap. The run's text only grows while it lives, so the letter's end is still a
+    /// character boundary. ~keep
+    fn split_off_lone_letter(&mut self, lone: LoneLetterGap, ctm: &Matrix) -> TjBuffer {
+        let mut letter = self.clone();
+        letter.unicode.truncate(lone.text_len);
+        letter.char_widths.truncate(lone.widths_len);
+        letter.accumulated_width = lone.width;
+        letter.ink = lone.ink;
+        letter.ligature_len = lone.ligature_len;
+        letter.ligature_tail = false;
+        letter.tm_extension = None;
+        letter.tm_jumps = 0;
+        letter.tm_gap_sum = 0.0;
+        self.unicode.drain(..lone.text_len);
+        self.char_widths.drain(..lone.widths_len.min(self.char_widths.len()));
+        self.accumulated_width -= lone.pen;
+        self.start_matrix.e += lone.pen * self.start_matrix.a;
+        let origin = ctm.transform_point(self.start_matrix.e, self.start_matrix.f);
+        self.user_pos_x = origin.x;
+        self.user_pos_y = origin.y;
+        self.pen_continuation = false;
+        if let PenInk::Spans(_, end) = self.ink {
+            self.ink = if end > lone.pen {
+                PenInk::Spans(0.0, end - lone.pen)
+            } else {
+                PenInk::Blank
+            };
+        }
+        self.tm_extension = self.tm_extension.map(|mark| TmExtension {
+            text_len: mark.text_len.saturating_sub(lone.text_len),
+            width_before: mark.width_before - lone.pen,
+        });
+        self.tm_jumps = self.tm_jumps.saturating_sub(1);
+        self.tm_gap_sum -= lone.gap;
+        self.spaceless_scan = Cell::default();
+        letter
     }
 
     /// Check if the buffer is empty.
