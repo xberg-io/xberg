@@ -182,7 +182,7 @@ fn mac_roman_high_byte_to_name_high(byte: u8) -> Option<&'static str> {
 /// at 0xAE/0xAF, etc.) which differs sharply from WinAnsi.
 ///
 /// Bytes left unassigned by StandardEncoding return `None`.
-pub(super) fn standard_encoding_byte_to_name(byte: u8) -> Option<&'static str> {
+pub(crate) fn standard_encoding_byte_to_name(byte: u8) -> Option<&'static str> {
     use crate::fonts::font_dict::FontInfo;
     if (0x20..=0x7E).contains(&byte) {
         return FontInfo::gid_to_standard_glyph_name(byte as u16);
@@ -229,6 +229,7 @@ pub(super) fn standard_encoding_byte_to_name(byte: u8) -> Option<&'static str> {
         0xCD => Some("hungarumlaut"),
         0xCE => Some("ogonek"),
         0xCF => Some("caron"),
+        0xD0 => Some("emdash"),
         0xE1 => Some("AE"),
         0xE3 => Some("ordfeminine"),
         0xE8 => Some("Lslash"),
