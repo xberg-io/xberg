@@ -2618,9 +2618,10 @@ const EXCLUSIVE_VALUE_PAIR_MIN_VALUES: usize = 2;
 /// A ledger sets each amount under `Debit` or under `Credit`, never both, so every transaction row
 /// leaves one of the two blank; with its date group rows that share alone can pass the empty-cell
 /// limit. Two adjacent columns after the first whose cells are all values, each holding at least
-/// [`EXCLUSIVE_VALUE_PAIR_MIN_VALUES`], and never both filled in one row, are one amount split by
-/// its sign: the blank beside each amount is not a missing cell. ~keep
-fn exclusive_value_pair_fills(data_rows: &[Vec<String>], columns: usize) -> usize {
+/// [`EXCLUSIVE_VALUE_PAIR_MIN_VALUES`], never both filled in one row, and headed by two different
+/// labels, are one amount split by its sign: the blank beside each amount is not a missing cell.
+/// One amount column split by its values' widths leaves a header cell blank. ~keep
+fn exclusive_value_pair_fills(header: &[String], data_rows: &[Vec<String>], columns: usize) -> usize {
     let mut fills = 0;
     let mut column = 1;
     while column + 1 < columns {
@@ -2636,8 +2637,12 @@ fn exclusive_value_pair_fills(data_rows: &[Vec<String>], columns: usize) -> usiz
         let all_values = [column, column + 1]
             .iter()
             .all(|&index| cells(index).all(|cell| cell.is_empty() || crate::table_core::text_is_value(cell)));
+        let label = |index: usize| header.get(index).map_or("", |cell| cell.trim());
+        let labelled_apart =
+            !label(column).is_empty() && !label(column + 1).is_empty() && label(column) != label(column + 1);
         if exclusive
             && all_values
+            && labelled_apart
             && values(column) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
             && values(column + 1) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
         {
@@ -2687,7 +2692,7 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
     let max_cols = grid.iter().map(|r| r.len()).max().unwrap_or(0);
     let total_cells = grid.len() * max_cols;
     if total_cells > 0 {
-        let paired_fills = exclusive_value_pair_fills(data_rows, max_cols);
+        let paired_fills = exclusive_value_pair_fills(&grid[0], data_rows, max_cols);
         let empty_cells = (grid.len() * max_cols
             - grid
                 .iter()
@@ -5645,7 +5650,22 @@ mod tests {
             ["03 Jan 2026", "", "", ""],
             ["TRANSFER FROM BOLA LAWAL", "", "105,329.82", "601,838.17"],
         ]);
-        assert_eq!(exclusive_value_pair_fills(&data, 4), 4);
+        let header = ledger_rows(&[["Narration", "Debit", "Credit", "Balance"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 4);
+    }
+
+    /// One amount column split in two by the widths of its values leaves the second half without a
+    /// header, so its blanks still count against the grid.
+    #[test]
+    fn amount_column_split_under_one_label_is_not_a_value_pair() {
+        let data = ledger_rows(&[
+            ["Postage", "", "35.00", ""],
+            ["Rent", "191,199.00", "", ""],
+            ["Stationery", "", "12.40", ""],
+            ["Equipment", "41,934.65", "", ""],
+        ]);
+        let header = ledger_rows(&[["Item", "Amount", "", "Note"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 0);
     }
 
     #[test]
@@ -5656,14 +5676,15 @@ mod tests {
             ["Sprocket", "2", "", "8.00"],
             ["Bolt", "6", "", "1.20"],
         ]);
-        assert_eq!(exclusive_value_pair_fills(&both, 4), 0);
+        let header = ledger_rows(&[["Item", "Qty", "Price", "Total"]]).remove(0);
+        assert_eq!(exclusive_value_pair_fills(&header, &both, 4), 0);
         let words = ledger_rows(&[
             ["Alpha", "12", "", "x"],
             ["Beta", "", "see note", "y"],
             ["Gamma", "7", "", "z"],
             ["Delta", "", "14", "w"],
         ]);
-        assert_eq!(exclusive_value_pair_fills(&words, 4), 0);
+        assert_eq!(exclusive_value_pair_fills(&header, &words, 4), 0);
     }
 
     #[test]
