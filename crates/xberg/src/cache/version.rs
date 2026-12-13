@@ -181,7 +181,8 @@
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
 /// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
 /// Invalidate cached results made before formula and image layout reads took the global acceleration setting, and cached PDFs whose failed formula read had no warning (#3725, #3726, #3730). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 78;
+/// Invalidate cached PDFs whose scanned page, drawn as a small image under a finer soft mask or stencil mask, was rendered blank for OCR (#3986). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 79;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
