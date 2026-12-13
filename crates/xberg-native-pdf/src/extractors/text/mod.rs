@@ -1917,6 +1917,10 @@ struct TjBuffer {
     /// Where the run's visible glyphs lie along its pen, in the text-space units of
     /// `accumulated_width`. Read by `user_ink_range`.
     ink: PenInk,
+    /// How many `Tm` jumps continued the run, and the sum of their gaps past the pen, in the text-space
+    /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
+    tm_jumps: u32,
+    tm_gap_sum: f32,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2132,6 +2136,8 @@ impl TjBuffer {
             ligature_len: 0,
             tm_extension: None,
             ink: PenInk::Blank,
+            tm_jumps: 0,
+            tm_gap_sum: 0.0,
         }
     }
 

@@ -11,6 +11,8 @@
 //!
 //! The implementation follows Unicode standards and common complex script processing rules.
 
+use unicode_script::{Script, UnicodeScript};
+
 use crate::text::CharacterInfo;
 
 /// Detected complex script types
@@ -77,6 +79,63 @@ pub fn detect_complex_script(code: u32) -> Option<ComplexScript> {
         0x1800..=0x18AF => Some(ComplexScript::Mongolian),
         _ => None,
     }
+}
+
+/// Whether a character is Han or kana, by its Unicode Script property: an ideograph of any block, a kana letter,
+/// or a mark that only kana writes, as the prolonged sound mark. The katakana middle dot counts too, although
+/// Unicode gives it to six scripts. A mark that Han and kana share with other scripts, as the ideographic full
+/// stop, does not count. Han and kana write no space between words. ~keep
+#[inline]
+pub fn is_han_or_kana(c: char) -> bool {
+    if matches!(c.script(), Script::Han | Script::Hiragana | Script::Katakana) || c == '\u{30FB}' {
+        return true;
+    }
+    let scripts = c.script_extension();
+    !scripts.is_common()
+        && !scripts.is_inherited()
+        && !scripts.is_empty()
+        && scripts
+            .iter()
+            .all(|script| matches!(script, Script::Hiragana | Script::Katakana))
+}
+
+/// The scripts written without a space between words: Han, Hiragana, Katakana and Bopomofo, Yi, Tangut, Nushu and
+/// Khitan; Thai, Lao, Khmer, Myanmar, the Tai scripts and Ahom; Tibetan; Javanese, Balinese and Buginese. ~keep
+const SPACELESS_SCRIPTS: [Script; 21] = [
+    Script::Han,
+    Script::Hiragana,
+    Script::Katakana,
+    Script::Bopomofo,
+    Script::Yi,
+    Script::Tangut,
+    Script::Nushu,
+    Script::Khitan_Small_Script,
+    Script::Thai,
+    Script::Lao,
+    Script::Khmer,
+    Script::Myanmar,
+    Script::Tai_Le,
+    Script::New_Tai_Lue,
+    Script::Tai_Tham,
+    Script::Tai_Viet,
+    Script::Ahom,
+    Script::Tibetan,
+    Script::Javanese,
+    Script::Balinese,
+    Script::Buginese,
+];
+
+/// Whether `text` holds a letter of a script written without a space between words, by its Unicode Script
+/// Extensions property: a mark that such scripts share, as the ideographic full stop or the prolonged sound mark,
+/// counts with them. A character of every script, as a digit or Latin punctuation, does not. A combining mark
+/// (Script Inherited) is no letter, so the acute of a decomposed Latin `é` does not count although Tai Le also
+/// writes it. ~keep
+pub fn has_spaceless_script(text: &str) -> bool {
+    let spaceless = |c: char| {
+        let scripts = c.script_extension();
+        !scripts.is_common() && SPACELESS_SCRIPTS.iter().any(|&script| scripts.contains_script(script))
+    };
+    text.chars().any(|c| c.script() != Script::Inherited && spaceless(c))
 }
 
 /// Check if a character code is any complex script
@@ -513,5 +572,100 @@ mod tests {
         assert!(is_indic_diacritic(0x0CCD));
         // Malayalam ~keep
         assert!(is_indic_diacritic(0x0D4D));
+    }
+
+    /// Every script written without word spaces counts: halfwidth katakana, Han Extensions G, H and J,
+    /// compatibility ideographs, the kana extension, the CJK marks, Bopomofo,
+    /// Tibetan, Yi, Tangut, Javanese, Khmer Symbols and Myanmar Extended-A. Latin, digits, Hangul, Devanagari and the
+    /// ideographic space do not. ~keep
+    #[test]
+    fn test_spaceless_script_reads_the_script_property() {
+        for c in [
+            '\u{4E00}',
+            '\u{3042}',
+            '\u{30A2}',
+            '\u{FF76}',
+            '\u{30FC}',
+            '\u{30000}',
+            '\u{31350}',
+            '\u{323B0}',
+            '\u{F900}',
+            '\u{31F0}',
+            '\u{3001}',
+            '\u{3002}',
+            '\u{3105}',
+            '\u{0F40}',
+            '\u{A000}',
+            '\u{17000}',
+            '\u{A984}',
+            '\u{0E01}',
+            '\u{0E81}',
+            '\u{1780}',
+            '\u{19E0}',
+            '\u{1000}',
+            '\u{AA60}',
+        ] {
+            assert!(has_spaceless_script(&c.to_string()), "U+{:04X}", c as u32);
+        }
+        for c in [
+            'a', 'Z', '7', '.', ' ', '\u{3000}', '\u{AC00}', '\u{0915}', '\u{0301}', '\u{FF21}',
+        ] {
+            assert!(!has_spaceless_script(&c.to_string()), "U+{:04X}", c as u32);
+        }
+    }
+
+    /// A combining mark is no letter: the acute of a decomposed `é` does not count although Tai Le also writes it,
+    /// a decomposed `が` counts by its kana letter, and a mark alone counts as no script. ~keep
+    #[test]
+    fn test_spaceless_script_skips_a_combining_mark() {
+        assert!(!has_spaceless_script("cafe\u{0301}"));
+        assert!(!has_spaceless_script("e\u{0301}\u{0308}"));
+        assert!(has_spaceless_script("\u{304B}\u{3099}"));
+        assert!(has_spaceless_script("\u{1950}\u{0301}"));
+        assert!(!has_spaceless_script("\u{0301}"));
+        assert!(!has_spaceless_script(""));
+    }
+
+    /// A letter of a script with no word spaces counts wherever it stands in the run: before Latin letters, a digit,
+    /// a fullwidth mark or a zero width space, and after Latin letters. A run with no such letter does not. ~keep
+    #[test]
+    fn test_spaceless_script_is_found_anywhere_in_the_run() {
+        for text in [
+            "ab\u{4E00}",
+            "\u{4E00}ab",
+            "\u{4E00}\u{4E8C}3",
+            "\u{4E00}\u{FF01}",
+            "\u{4E00}\u{200B}",
+            "\u{0E01}a",
+        ] {
+            assert!(has_spaceless_script(text), "{text:?}");
+        }
+        for text in ["ab", "ab3", "a\u{FF01}", "a\u{200B}", "\u{AC00}a"] {
+            assert!(!has_spaceless_script(text), "{text:?}");
+        }
+    }
+
+    /// Han and kana by the Script property: every ideograph block, Extensions G, H and J and the compatibility
+    /// ideographs included, the kana letters and the marks only kana writes. The marks of the CJK symbols block that
+    /// other scripts share, Bopomofo, Hangul, Thai, Latin and a code no character holds do not count. ~keep
+    #[test]
+    fn test_han_or_kana_reads_the_script_property() {
+        for code in [
+            0x3041, 0x309F, 0x30A1, 0x30FF, 0x30FC, 0x30FB, 0x3099, 0x3400, 0x4DBF, 0x4E00, 0x9FFF, 0x20000, 0x2A6DF,
+            0x2A700, 0x2EBF0, 0x30000, 0x31350, 0x323B0, 0xF900, 0x3005, 0x3007, 0x31F0, 0xFF71,
+        ] {
+            assert!(
+                is_han_or_kana(char::from_u32(code).expect("a scalar value")),
+                "U+{code:04X}"
+            );
+        }
+        for code in [
+            0x3000, 0x3001, 0x3002, 0x3040, 0x3105, 0xAC00, 0x0E01, 0xFF21, 0x61, 0x37,
+        ] {
+            assert!(
+                !is_han_or_kana(char::from_u32(code).expect("a scalar value")),
+                "U+{code:04X}"
+            );
+        }
     }
 }

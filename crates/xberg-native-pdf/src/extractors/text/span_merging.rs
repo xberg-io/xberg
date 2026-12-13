@@ -9,6 +9,7 @@ use super::turned_runs::{
     FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
 };
 use super::*;
+use crate::text::complex_script_detector::is_han_or_kana;
 
 impl<'doc> TextExtractor<'doc> {
     /// This matches the behavior of industry-standard PDF tools.
@@ -306,16 +307,12 @@ impl<'doc> TextExtractor<'doc> {
             // (e.g. "60000≤Q＜80000"). Treating them as a CJK
             // boundary would split the compound token. ~keep
             let is_cjk_char = |c: char| {
-                matches!(
-                    c as u32,
-                    0x3040..=0x309F      // Hiragana ~keep
-                    | 0x30A0..=0x30FF    // Katakana ~keep
-                    | 0x3400..=0x4DBF    // CJK Unified Ideographs Extension A ~keep
-                    | 0x4E00..=0x9FFF    // CJK Unified Ideographs ~keep
-                    | 0xAC00..=0xD7AF    // Hangul Syllables ~keep
-                    | 0x20000..=0x2A6DF  // CJK Unified Ideographs Extension B ~keep
-                    | 0xFF66..=0xFF9F    // Halfwidth Katakana ~keep
-                )
+                is_han_or_kana(c)
+                    || matches!(
+                        c as u32,
+                        0xAC00..=0xD7AF    // Hangul Syllables ~keep
+                        | 0xFF66..=0xFF9F  // Halfwidth Katakana ~keep
+                    )
             };
             let prev_tail_char = current.text.chars().last();
             let curr_head_char = span.text.chars().next();

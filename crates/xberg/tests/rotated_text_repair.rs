@@ -72,22 +72,13 @@ const SCRAMBLED_PHRASE: &str = "LEVEL OIL ENGINE";
 /// What a correct assembly produces. Confirmed independently by poppler and MuPDF.
 const REPAIRED_PHRASE: &str = "ENGINE OIL LEVEL";
 
-/// The same three words as `xberg_native_pdf` actually emits them on an **upright** run: glued.
+/// The same three words as `xberg_native_pdf` emits them on an **upright** run: apart.
 ///
-/// `xberg_native_pdf` drops inter-word spaces on the upright path — it merges adjacent upright
-/// spans and concatenates their text verbatim, inserting nothing between them. Still
-/// present at 0.3.77 (upstream #847; it affects 44 of the 157 corpus documents). Probed
-/// against this exact fixture: `1 0 0 1` yields a single span `"LEVELOILENGINE"`.
-///
-/// The *rotated* path is the one that inserts gap-derived spaces, which is why a repaired
-/// rotated run below reads better-separated than ordinary upright body text — an artefact
-/// of the upstream asymmetry, not of this repair.
-///
-/// Pinned here as the pre-change baseline. These tests exist to prove the rotation repair
-/// does not disturb upright text, so the honest reference is what upright extraction
-/// really produces, not an idealised string it has never produced. When upstream #847
-/// lands, this constant goes red — which is the signal we want.
-const UPRIGHT_PHRASE_AS_ENGINE_EMITS_IT: &str = "ENGINEOILLEVEL";
+/// The fixture places each word with its own `Tm`, with a gap after the previous word. The
+/// upright path ends a run at a word gap (#3992), so the words come out as poppler and MuPDF
+/// read them. These tests exist to prove the rotation repair does not disturb upright
+/// text, so the reference is what upright extraction really produces. ~keep
+const UPRIGHT_PHRASE_AS_ENGINE_EMITS_IT: &str = "ENGINE OIL LEVEL";
 
 /// One `Tm` + `Tj` pair: place `word` at (`x`, `y`) under the given text matrix.
 fn show_text(matrix: &str, x: u32, y: u32, word: &str) -> String {
@@ -416,9 +407,9 @@ async fn upright_run_beside_a_rotated_run_keeps_its_own_order() {
         "the rotated run on a mixed page must still read {REPAIRED_PHRASE:?}; text was {text:?}"
     );
     // Contiguous, in order, and untouched by the rotated frame beside it. Glued rather
-    // than space-separated because that is what the upright path emits (see
-    // `UPRIGHT_PHRASE_AS_ENGINE_EMITS_IT`); what this pins is that the repair neither
-    // reordered it nor dragged any of its words into the rotated run.
+    // than space-separated because that is what the upright path emits for this run;
+    // what this pins is that the repair neither reordered it nor dragged any of its
+    // words into the rotated run.
     assert!(
         text.contains("ALPHABETAGAMMA"),
         "the upright run on a mixed page must stay contiguous and in its own order; text was {text:?}"
@@ -465,11 +456,9 @@ async fn unrotated_page_text_is_exactly_the_expected_words() {
     assert_eq!(
         text, UPRIGHT_PHRASE_AS_ENGINE_EMITS_IT,
         "an upright page whose words are already in reading order must extract exactly as \
-         it did before the rotation repair — {UPRIGHT_PHRASE_AS_ENGINE_EMITS_IT:?}, glued \
-         by upstream #847 — and nothing else. Any drift here invalidates the ~173 calibrated \
-         thresholds in pdf_markdown_regression.rs. Reading {REPAIRED_PHRASE:?} instead is not \
-         a failure of this crate: it means upstream fixed the inter-word spacing and this \
-         baseline needs re-pinning."
+         it did before the rotation repair — {UPRIGHT_PHRASE_AS_ENGINE_EMITS_IT:?} — and \
+         nothing else. Any drift here invalidates the ~173 calibrated thresholds in \
+         pdf_markdown_regression.rs."
     );
 }
 
