@@ -1749,9 +1749,10 @@ async fn run_ocr_with_layout_pages(
         .as_ref()
         .map(|(_, detections)| detections.as_slice());
 
-    // The whole-document OCR routes read their formulas on the override of their own layout run as it stands.
-    // That includes the CPU choice of RT-DETR for an automatic provider (macOS), which the native route and the
-    // OCR pages of a mixed PDF filter out with `formula_acceleration_override`. ~keep
+    // The whole-document OCR routes read their formulas on the override of the layout run they use, their own
+    // or one the native route hands in, as it stands. That includes the CPU choice of RT-DETR for an automatic
+    // provider (macOS), which the native route and the OCR pages of a mixed PDF filter out with
+    // `formula_acceleration_override`. ~keep
     #[cfg(feature = "layout-detection")]
     let effective_config = config_with_layout_acceleration_override(config, layout_acceleration_override);
     #[cfg(feature = "layout-detection")]
