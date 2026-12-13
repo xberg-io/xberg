@@ -159,7 +159,9 @@ jobs:
           test -s reference/commit.txt
           echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
 
-      # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. ~keep
+      # Every run reads each document twice (the script default), so a run tells a stable word from a noisy one. The
+      # second reads of failed documents share --time-limit with the main reads: 5400 s leaves 30 minutes of the
+      # 120-minute job limit for the checkout, the corpus fetch, the downloads and the upload. ~keep
       - name: Read the documents of shard ${{ matrix.shard }} and compare them with the reference
         run: |
           on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
@@ -171,7 +173,8 @@ jobs:
             test $((on_disk * 100)) -ge $((listed * 90))
           fi
           python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --root test_documents \
-            --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)"
+            --out "$RUNNER_TEMP/words" --reference reference --shard "${{ matrix.shard }}" --jobs "$(nproc)" \
+            --time-limit 5400
 
       - name: Upload the lists of this shard
         if: ${{ github.event_name == 'schedule' || inputs.rebaseline }}
