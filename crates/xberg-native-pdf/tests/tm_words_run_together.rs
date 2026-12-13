@@ -35,9 +35,9 @@ enum Font {
     /// A face that is not a standard one, with no font file: `/Widths` for `a` to `z` as in Helvetica
     /// and the given advance for the space, in 1/1000 em.
     Embedded { space: u32 },
-    /// A Type3 face with the font matrix `[matrix 0 0 matrix 0 0]`: Helvetica's advances and a 278 space in
-    /// glyph space, so that a glyph advances as in Helvetica. Each glyph is a filled box.
-    Type3 { matrix: f32 },
+    /// A Type3 face with the font matrix `[matrix 0 0 matrix 0 0]`: Helvetica's advances and the given space,
+    /// in 1/1000 em, in glyph space, so that a glyph advances as in Helvetica. Each glyph is a filled box.
+    Type3 { matrix: f32, space: u32 },
     /// Helvetica with a `/ToUnicode` map that shows the codes `a` to `z` as the given letters of a script and
     /// the codes `A` to `Z` as themselves. Advances and the word space are Helvetica's.
     Script { codes: [u32; 26] },
@@ -163,12 +163,12 @@ fn pdf(content: &[u8], font: Font) -> Vec<u8> {
             )
         }
         Font::Script { .. } => "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>".to_string(),
-        Font::Type3 { matrix } => {
+        Font::Type3 { matrix, space } => {
             let scale = 0.001 / matrix;
             let widths: Vec<String> = (32u32..123)
                 .map(|c| match c {
                     97..=122 => (WIDTHS[(c - 97) as usize] as f32 * scale).to_string(),
-                    _ => (278.0 * scale).to_string(),
+                    _ => (space as f32 * scale).to_string(),
                 })
                 .collect();
             let procs: String = (0..26u8)
@@ -227,14 +227,14 @@ fn pdf(content: &[u8], font: Font) -> Vec<u8> {
         );
         objects.push(format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len()));
     }
-    if let Font::Type3 { matrix } = font {
+    if let Font::Type3 { matrix, .. } = font {
         let scale = 0.001 / matrix;
         for width in WIDTHS {
             let w = width as f32 * scale;
             let body = format!(
                 "{w} 0 d0\n{} 0 {} {} re f",
                 40.0 * scale,
-                (w - 80.0 * scale).max(10.0),
+                (w - 80.0 * scale).max(10.0f32.min(w / 2.0)),
                 600.0 * scale
             );
             objects.push(format!("<< /Length {} >>\nstream\n{body}\nendstream", body.len()));
@@ -340,11 +340,11 @@ fn a_word_in_two_pieces_with_a_kerning_seam_stays_whole() {
     }
 }
 
-/// The word space follows the horizontal scaling (`Tz`). Under `Tz 50` words 0.6 em apart are two
-/// word spaces apart and still split. Under `Tz 150` a seam of 0.2 em is 3.6 pt, wider than
-/// the 2.8 pt that an unscaled word space would allow, and still stays in the word.
+/// Under `Tz 50` words 0.6 em apart are 2.16 scaled word spaces apart and still split. Under `Tz 150` a seam
+/// of 0.2 em is 3.6 pt, wider than the 2.8 pt that an unscaled word space would allow, and still stays in the
+/// word.
 #[test]
-fn the_word_gap_follows_the_horizontal_scaling() {
+fn words_2_16_word_spaces_apart_part_under_tz_50_and_a_seam_stays_whole_under_tz_150() {
     assert_eq!(
         tokens(Pieces::Words, 0.6, Layout::OneTextObject, Font::Helvetica, 50.0),
         expected()
@@ -788,7 +788,7 @@ fn a_word_gap_near_zero_keeps_glyph_placed_words_in_one_run() {
 #[test]
 fn a_type3_face_parts_words_at_a_word_space_whatever_its_font_matrix() {
     for matrix in [0.001f32, 0.01, 0.002, 0.0005, 0.00025] {
-        let font = Font::Type3 { matrix };
+        let font = Font::Type3 { matrix, space: 278 };
         for gap in [0.30f32, 0.45] {
             assert_eq!(
                 tokens_at(10.0, Pieces::Words, gap, Layout::OneTextObject, font, 100.0),
@@ -1061,5 +1061,173 @@ fn a_latin_word_before_a_script_word_parts_at_the_word_gap() {
                 "Latin then {script}, gap {gap} em"
             );
         }
+    }
+}
+/// The limit of the rule under a condensed scaling. Under `Tz 50` two words 1.2 scaled word spaces apart
+/// stay in one run, as before the `Tm` word-gap rule: the run ends, and the unscaled word space of the span
+/// merge joins the two again. Words two scaled word spaces apart part.
+#[test]
+fn condensed_words_stay_whole_at_1_2_scaled_word_spaces_and_part_at_two() {
+    let count = |spaces: f32| {
+        let mut ops = vec!["BT".to_string(), format!("/F1 {SIZE} Tf 50 Tz")];
+        for (line, pair) in VOCABULARY.chunks(2).take(3).enumerate() {
+            let y = 720.0 - line as f32 * 24.0;
+            let second = 72.0 + 0.5 * (Font::Helvetica.advance(pair[0], SIZE) + spaces * 0.278 * SIZE);
+            ops.push(format!("1 0 0 1 72.000 {y:.3} Tm ({}) Tj", pair[0]));
+            ops.push(format!("1 0 0 1 {second:.3} {y:.3} Tm ({}) Tj", pair[1]));
+        }
+        ops.push("ET".to_string());
+        tokens_of(ops.join("\n").as_bytes(), Font::Helvetica).len()
+    };
+    let sweep: Vec<(u32, usize)> = (8..=22).map(|k| (k * 10, count(k as f32 / 10.0))).collect();
+    assert_eq!(count(1.2), 3, "1.2 scaled word spaces: {sweep:?}");
+    assert_eq!(count(2.0), 6, "two scaled word spaces: {sweep:?}");
+}
+
+/// The word space is measured at the font size of the text state. Under a text matrix that doubles the
+/// glyphs, words 0.30 and 0.45 em apart part as they do under the unit matrix.
+#[test]
+fn words_under_a_doubling_text_matrix_part_at_a_word_space_of_the_font_size() {
+    for gap in [0.30f32, 0.45] {
+        let mut ops = vec!["BT".to_string(), "/F1 5 Tf".to_string()];
+        for line in 0..3 {
+            let y = 720.0 - line as f32 * 24.0;
+            let mut x = 72.0f32;
+            for word in VOCABULARY {
+                ops.push(format!("2 0 0 2 {x:.3} {y:.3} Tm ({word}) Tj"));
+                x += 2.0 * (Font::Helvetica.advance(word, 5.0) + gap * 5.0);
+            }
+        }
+        ops.push("ET".to_string());
+        assert_eq!(
+            tokens_of(ops.join("\n").as_bytes(), Font::Helvetica),
+            expected(),
+            "gap {gap} em"
+        );
+    }
+}
+
+/// Words of a Type3 face placed with `Td`, a fifth of an em apart, part under a font matrix of 0.01 and of 1,
+/// as before the `Tm` word-gap rule: the rule reads the font matrix for its own word space only.
+#[test]
+fn type3_words_placed_with_td_part_at_a_fifth_of_an_em() {
+    for matrix in [0.01f32, 1.0] {
+        let font = Font::Type3 { matrix, space: 278 };
+        let mut ops = vec!["BT".to_string(), "/F1 10 Tf".to_string()];
+        for line in 0..3 {
+            let y = 720.0 - line as f32 * 24.0;
+            ops.push(format!("1 0 0 1 72 {y:.3} Tm"));
+            let mut step = 0.0f32;
+            for word in VOCABULARY {
+                ops.push(format!("{step:.3} 0 Td ({word}) Tj"));
+                step = font.advance(word, 10.0) + 0.20 * 10.0;
+            }
+        }
+        ops.push("ET".to_string());
+        assert_eq!(
+            tokens_of(ops.join("\n").as_bytes(), font),
+            expected(),
+            "font matrix {matrix}"
+        );
+    }
+}
+
+/// A Han face whose codes `x`, `y` and `z` show a digit, a fullwidth exclamation mark and a zero width space.
+fn han_face_with_other_marks() -> Font {
+    let mut codes: [u32; 26] = std::array::from_fn(|i| 0x4E00 + i as u32);
+    codes[23] = 0x33;
+    codes[24] = 0xFF01;
+    codes[25] = 0x200B;
+    Font::Script { codes }
+}
+
+/// Three lines of two pieces, each piece its own `Tm`, `gap` em apart.
+fn two_piece_lines(first_tail: &str, first_head: &str) -> Vec<Vec<Vec<String>>> {
+    [("ab", "cde"), ("fg", "hij"), ("kl", "mno")]
+        .iter()
+        .map(|(first, second)| {
+            vec![
+                vec![format!("{first_head}{first}{first_tail}")],
+                vec![second.to_string()],
+            ]
+        })
+        .collect()
+}
+
+/// A run of a script with no word spaces that ends in `tail` stays one run with the word after it at a gap of
+/// 0.30 and 0.90 em, as before the `Tm` word-gap rule.
+fn assert_a_spaceless_run_with_this_tail_takes_the_next_word(tail: &str, whole_tokens: bool) {
+    let font = han_face_with_other_marks();
+    let lines = two_piece_lines(tail, "");
+    for gap in [0.30f32, 0.90] {
+        let content = pieces_content(10.0, &lines, |_, _| gap - 0.278, font);
+        let spans = PdfDocument::from_bytes(pdf(&content, font))
+            .expect("open")
+            .extract_spans(0)
+            .expect("spans");
+        let texts: Vec<&String> = spans.iter().map(|s| &s.text).collect();
+        assert_eq!(spans.len(), lines.len(), "tail {tail:?}, gap {gap} em: {texts:?}");
+        if whole_tokens {
+            let want: Vec<String> = lines
+                .iter()
+                .map(|line| shown(font, &line.iter().map(|word| word.concat()).collect::<String>()))
+                .collect();
+            assert_eq!(tokens_of(&content, font), want, "tail {tail:?}, gap {gap} em");
+        }
+    }
+}
+
+#[test]
+fn a_spaceless_script_run_that_ends_in_a_digit_takes_the_next_word() {
+    assert_a_spaceless_run_with_this_tail_takes_the_next_word("x", true);
+}
+
+#[test]
+fn a_spaceless_script_run_that_ends_in_a_latin_letter_takes_the_next_word() {
+    assert_a_spaceless_run_with_this_tail_takes_the_next_word("A", true);
+}
+
+#[test]
+fn a_spaceless_script_run_that_ends_in_a_fullwidth_mark_takes_the_next_word() {
+    assert_a_spaceless_run_with_this_tail_takes_the_next_word("y", true);
+}
+
+#[test]
+fn a_spaceless_script_run_that_ends_in_a_zero_width_space_takes_the_next_word() {
+    assert_a_spaceless_run_with_this_tail_takes_the_next_word("z", false);
+}
+
+/// A run that starts with Latin letters and ends in a script with no word spaces takes the next word too: a
+/// letter of such a script anywhere in the run decides, not only the first letter.
+#[test]
+fn a_run_that_starts_latin_and_ends_in_a_spaceless_script_takes_the_next_word() {
+    let font = han_face_with_other_marks();
+    let lines = two_piece_lines("", "PEOPLE");
+    for gap in [0.30f32, 0.90] {
+        let content = pieces_content(10.0, &lines, |_, _| gap - 0.278, font);
+        let spans = PdfDocument::from_bytes(pdf(&content, font))
+            .expect("open")
+            .extract_spans(0)
+            .expect("spans");
+        let texts: Vec<&String> = spans.iter().map(|s| &s.text).collect();
+        assert_eq!(spans.len(), lines.len(), "gap {gap} em: {texts:?}");
+    }
+}
+
+/// A Type3 face measures the `Tm` word gap against its own space, as other faces do. Under a font matrix of
+/// 0.01 and a space of half an em, words 0.30 em apart stay in one run per line, as in an embedded face with
+/// the same space, and words 0.60 em apart part in both.
+#[test]
+fn a_type3_face_with_a_wide_space_measures_the_word_gap_against_it() {
+    let type3 = Font::Type3 {
+        matrix: 0.01,
+        space: 500,
+    };
+    let embedded = Font::Embedded { space: 500 };
+    for (gap, tokens_per_line) in [(0.30f32, 1), (0.60, VOCABULARY.len())] {
+        let got = tokens_at(10.0, Pieces::Words, gap, Layout::OneTextObject, type3, 100.0);
+        let like = tokens_at(10.0, Pieces::Words, gap, Layout::OneTextObject, embedded, 100.0);
+        assert_eq!(got, like, "gap {gap} em: the Type3 face against the embedded face");
+        assert_eq!(got.len(), 3 * tokens_per_line, "gap {gap} em: {got:?}");
     }
 }
