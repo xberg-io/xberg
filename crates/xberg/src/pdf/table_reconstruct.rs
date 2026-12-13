@@ -127,9 +127,23 @@ pub(crate) fn split_segment_to_words(seg: &SegmentData, page_height: f32) -> Vec
 /// cell-merge gap (`CELL_MERGE_GAP_HEIGHT_RATIO` of the 8pt height, 4.8pt), so every word of a
 /// bank statement's `INWARD TRANSFER FUNMI DANJUMA` description became its own cell token and the
 /// description split across columns. Only the right edge moves: word lefts, which column
-/// detection reads, keep their byte-proportional positions. ~keep
+/// detection reads, keep their byte-proportional positions.
+///
+/// Only a capitalised word takes it ([`takes_space_share`]), the case where a byte's advance
+/// exceeds the gap. Every right edge also feeds column detection and the column-straddle test, so
+/// widening mixed-case words regrouped the columns of budget, tax and rate tables, and an amount or
+/// a dotted leader ending near the next column reached into it. ~keep
 #[cfg(feature = "pdf")]
 const INTER_WORD_SPACE_SHARE: f32 = 0.5;
+
+/// Whether `word` takes [`INTER_WORD_SPACE_SHARE`]: it holds a capital letter and no lowercase
+/// letter, no digit, and no leader run of two or more dots.
+#[cfg(feature = "pdf")]
+fn takes_space_share(word: &str) -> bool {
+    word.chars().any(char::is_uppercase)
+        && !word.chars().any(|c| c.is_lowercase() || c.is_ascii_digit())
+        && !word.contains("..")
+}
 
 /// Like [`split_segment_to_words`], with the same `advance_offset`/
 /// `top_offset` lift documented on [`segment_to_hocr_word_lifted`].
@@ -179,7 +193,11 @@ fn split_segment_to_words_lifted(
         search_start = offset + word.len();
 
         let followed_by_space = text[search_start..].starts_with(char::is_whitespace);
-        let space_share = if followed_by_space { INTER_WORD_SPACE_SHARE } else { 0.0 };
+        let space_share = if followed_by_space && takes_space_share(word) {
+            INTER_WORD_SPACE_SHARE
+        } else {
+            0.0
+        };
         let frac_start = offset as f32 / total_bytes;
         let frac_width = (word.len() as f32 + space_share) / total_bytes;
 
@@ -3775,6 +3793,27 @@ mod tests {
         assert_eq!(words[0].text, "Col");
         assert_eq!(words[1].text, "A");
         assert_eq!(words[1].left, 180);
+    }
+
+    /// Ten points per byte: a word of letters takes half the space after it, while an amount and a
+    /// dotted leader keep their byte-proportional width and stop short of the next column.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn only_a_word_of_letters_takes_a_share_of_the_following_space() {
+        let seg = make_seg("AB 12 .. CD", 0.0, 500.0, 110.0, 12.0);
+        let words = split_segment_to_words(&seg, 800.0);
+        let widths: Vec<(&str, u32, u32)> = words.iter().map(|w| (w.text.as_str(), w.left, w.width)).collect();
+        assert_eq!(widths, [("AB", 0, 25), ("12", 30, 20), ("..", 60, 20), ("CD", 90, 20)]);
+    }
+
+    /// A mixed-case or lowercase word keeps its byte-proportional box.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_lowercase_word_takes_no_space_share() {
+        let seg = make_seg("ab Cd", 0.0, 500.0, 25.0, 12.0);
+        let words = split_segment_to_words(&seg, 800.0);
+        let widths: Vec<(&str, u32, u32)> = words.iter().map(|w| (w.text.as_str(), w.left, w.width)).collect();
+        assert_eq!(widths, [("ab", 0, 10), ("Cd", 15, 10)]);
     }
 
     #[cfg(feature = "pdf")]
