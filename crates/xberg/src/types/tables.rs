@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Represents a table detected and extracted from a document (PDF, image, etc.).
 /// Tables are converted to both structured cell data and Markdown format.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct Table {
     /// Table cells as a 2D vector (rows × columns)
@@ -84,6 +84,46 @@ pub struct Table {
     /// could be determined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub columns: Option<Vec<String>>,
+
+    /// Whether the first row of `cells` is a header row.
+    ///
+    /// `false` for tables with no proven header (native-PDF tables without a header row, CSV
+    /// without a detected header); [`crate::table_to_markdown`] then renders an empty header row.
+    /// Absent in JSON from earlier releases, which reads as `true`.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub has_header: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self {
+            cells: Vec::new(),
+            markdown: String::new(),
+            page_number: 0,
+            bounding_box: None,
+            table_id: None,
+            cell_styles: Vec::new(),
+            columns: None,
+            has_header: true,
+        }
+    }
+}
+
+/// Render a table as a GitHub-flavoured Markdown pipe table.
+///
+/// A pure function of the serialized [`Table`] fields (`cells` and `has_header`), so it returns
+/// the same text before and after a JSON round trip. Every row is padded to the widest row, and
+/// `|` and line breaks inside a cell are escaped. An empty grid renders as the empty string.
+pub fn table_to_markdown(table: &Table) -> String {
+    crate::rendering::common::render_cells_markdown(&table.cells, table.has_header)
 }
 
 impl Table {
@@ -146,6 +186,75 @@ fn default_span() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_owned()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn table_to_markdown_matches_the_stored_markdown_for_a_headed_table() {
+        let cells = grid(&[&["Name", "Note"], &["a|b", "line\nbreak"], &["short"]]);
+        let table = Table {
+            markdown: crate::rendering::common::render_table_markdown(&cells),
+            cells,
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "| Name | Note |\n| --- | --- |\n| a\\|b | line<br>break |\n| short |  |\n"
+        );
+        assert_eq!(table_to_markdown(&table), table.markdown);
+    }
+
+    #[test]
+    fn headerless_table_renders_an_empty_header_row() {
+        let table = Table {
+            cells: grid(&[&["1", "2"], &["3", "4"]]),
+            has_header: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            table_to_markdown(&table),
+            "|  |  |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n"
+        );
+        assert_eq!(
+            table_to_markdown(&Table {
+                has_header: false,
+                ..Default::default()
+            }),
+            ""
+        );
+    }
+
+    #[test]
+    fn table_without_has_header_key_reads_as_headed() {
+        let table: Table = serde_json::from_str(r#"{"cells":[["A"],["B"]],"markdown":"","page_number":1}"#).unwrap();
+        assert!(table.has_header);
+        assert_eq!(table_to_markdown(&table), "| A |\n| --- |\n| B |\n");
+        let headed = serde_json::to_value(&table).unwrap();
+        assert!(headed.get("has_header").is_none(), "{headed}");
+        let headerless = serde_json::to_value(Table {
+            has_header: false,
+            ..table
+        })
+        .unwrap();
+        assert_eq!(headerless["has_header"], false);
+    }
+
+    #[test]
+    fn table_to_markdown_is_stable_across_a_json_round_trip() {
+        for has_header in [true, false] {
+            let table = Table {
+                cells: grid(&[&["A", "B|C"], &["d\ne", ""]]),
+                has_header,
+                ..Default::default()
+            };
+            let restored: Table = serde_json::from_str(&serde_json::to_string(&table).unwrap()).unwrap();
+            assert_eq!(table_to_markdown(&restored), table_to_markdown(&table));
+        }
+    }
 
     #[test]
     fn physical_header_requires_matching_nonblank_declared_cells() {

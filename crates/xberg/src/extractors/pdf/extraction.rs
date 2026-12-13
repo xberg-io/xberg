@@ -193,6 +193,7 @@ fn retain_headerless_financial_tables(
                 .is_none_or(|grid| grid.cells.iter().all(|cell| !cell.is_header))
         {
             table.markdown = render_headerless_table_markdown(&table.cells);
+            table.has_header = false;
             proven.insert(table.page_number, table);
         }
     }
@@ -212,6 +213,7 @@ fn retain_headerless_financial_tables(
             && table.columns.is_none()
         {
             table.markdown.clone_from(&source.markdown);
+            table.has_header = false;
             element
                 .attributes
                 .get_or_insert_with(Default::default)

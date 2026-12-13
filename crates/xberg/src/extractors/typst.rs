@@ -598,10 +598,12 @@ impl TypstExtractor {
         if columns.is_none() {
             markdown_rows.insert(0, vec![String::new(); effective_cols]);
         }
+        let has_header = columns.is_some();
         let table = Table {
             cells: rows,
             markdown: crate::extraction::cells_to_markdown(&markdown_rows),
             columns,
+            has_header,
             ..Default::default()
         };
         builder.push_table(table, None, None);

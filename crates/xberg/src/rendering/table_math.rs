@@ -105,6 +105,80 @@ pub(crate) fn follow_markdown_escaping(doc: &mut crate::types::internal::Interna
     }
 }
 
+/// Replace the cells of each table that carries cell equations or scripts with the inline
+/// Markdown each cell renders to, so [`crate::table_to_markdown`] reproduces the stored
+/// `markdown` from `cells` alone. A table whose stored Markdown is not the annotated rendering of
+/// its cells, or whose rendering does not split back into the same grid, keeps its cells. ~keep
+pub(crate) fn publish_rendered_cells(doc: &mut crate::types::internal::InternalDocument) {
+    let escape_markdown = doc.escape_markdown;
+    for element in &doc.elements {
+        let crate::types::internal::ElementKind::Table { table_index } = element.kind else {
+            continue;
+        };
+        let Some(attributes) = element.attributes.as_ref() else {
+            continue;
+        };
+        let annotations = EncodedCellAnnotations {
+            math: attributes.get(TABLE_CELL_MATH_ATTRIBUTE).cloned(),
+            scripts: attributes
+                .get(super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
+                .cloned(),
+        };
+        if annotations.math.is_none() && annotations.scripts.is_none() {
+            continue;
+        }
+        let Some(table) = doc.tables.get_mut(table_index as usize) else {
+            continue;
+        };
+        let rendered = annotations.render_markdown_escaped(&table.cells, escape_markdown);
+        if table.markdown != rendered {
+            continue;
+        }
+        if let Some(cells) = split_rendered_table(&rendered, table.cells.len())
+            && super::common::render_cells_markdown(&cells, true) == rendered
+        {
+            table.cells = cells;
+        }
+    }
+}
+
+fn split_rendered_table(markdown: &str, rows: usize) -> Option<Vec<Vec<String>>> {
+    let lines: Vec<&str> = markdown.lines().collect();
+    if rows == 0 || lines.len() != rows + 1 {
+        return None;
+    }
+    let grid = std::iter::once(lines[0])
+        .chain(lines[2..].iter().copied())
+        .map(split_rendered_row)
+        .collect::<Option<Vec<_>>>()?;
+    Some(grid)
+}
+
+fn split_rendered_row(line: &str) -> Option<Vec<String>> {
+    let inner = line.strip_prefix("| ")?.strip_suffix(" |")?;
+    let mut cells = Vec::new();
+    let mut current = String::new();
+    let mut chars = inner.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                current.push('|');
+            }
+            ' ' if chars.peek() == Some(&'|') => {
+                chars.next();
+                if chars.next_if_eq(&' ').is_none() && chars.peek().is_some() {
+                    return None;
+                }
+                cells.push(std::mem::take(&mut current));
+            }
+            _ => current.push(ch),
+        }
+    }
+    cells.push(current);
+    Some(cells)
+}
+
 /// Split a cell grid into its texts and their encoded equation provenance and script annotations.
 #[cfg(any(feature = "office", test))]
 pub(crate) fn split_cell_grid(grid: Vec<Vec<MathCell>>) -> (Vec<Vec<String>>, EncodedCellAnnotations) {
@@ -186,6 +260,32 @@ mod tests {
         let (cells, encoded) = split_cell_grid(vec![vec![(text.to_string(), vec![(range, false)], Vec::new())]]);
         assert_eq!(encoded.scripts, None);
         (cells, encoded.math.unwrap())
+    }
+
+    #[test]
+    fn docx_cell_with_an_equation_renders_the_same_from_cells_as_from_the_stored_markdown() {
+        let text = "É $cash$ $\\alpha$";
+        let start = "É $cash$ ".len();
+        let (cells, encoded) = encoded_inline_cell(text, start..text.len());
+        let mut builder = InternalDocumentBuilder::new("docx");
+        builder.push_annotated_table(
+            &[
+                vec![cells[0][0].clone(), "G|H".to_string()],
+                vec!["x".to_string(), "y".to_string()],
+            ],
+            math_only(encoded),
+            &[],
+            None,
+            None,
+            None,
+        );
+        let mut document = builder.build();
+        let stored = document.tables[0].markdown.clone();
+        let raw_cells = document.tables[0].cells.clone();
+        publish_rendered_cells(&mut document);
+        let table = &document.tables[0];
+        assert_ne!(table.cells, raw_cells, "the cell keeps its raw text: {stored}");
+        assert_eq!(crate::table_to_markdown(table), stored);
     }
 
     #[test]

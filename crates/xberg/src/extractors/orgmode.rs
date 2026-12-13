@@ -832,6 +832,7 @@ impl OrgModeExtractor {
             cells,
             markdown: Self::cells_to_markdown(&markdown_cells),
             columns,
+            has_header,
             ..Default::default()
         };
         b.push_table(table, None, None)

@@ -1089,6 +1089,8 @@ fn derive(
     #[cfg(feature = "tree-sitter")]
     let code_intelligence = derive_code_intelligence(&mut doc);
 
+    crate::rendering::table_math::publish_rendered_cells(&mut doc);
+
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
 
     let metadata = doc.metadata;
