@@ -822,11 +822,6 @@ pub(crate) fn hf_force_download_revision(
     expected_sha256: &str,
     label: &str,
 ) -> Result<PathBuf, String> {
-    if hf_offline_mode() {
-        return Err(format!(
-            "Hugging Face offline mode is enabled; cannot refresh '{remote_filename}' from {repo_id}@{revision}"
-        ));
-    }
     let artifact_key = format!("{repo_id}/{remote_filename}@{revision}");
     let file_lock = download_lock(&artifact_key);
     let artifact_file_lock = hf_artifact_lock_path(repo_id, None, expected_sha256)?;
@@ -859,6 +854,11 @@ pub(crate) fn hf_force_download_revision(
             )
         {
             return Ok(repaired);
+        }
+        if hf_offline_mode() {
+            return Err(format!(
+                "Hugging Face offline mode is enabled; cannot refresh '{filename}' from {repo_id}@{revision}"
+            ));
         }
 
         #[cfg(windows)]
@@ -3180,6 +3180,42 @@ mod model_store_tests {
         assert_ne!(resolved, store_file(&store));
         assert_eq!(std::fs::read(&resolved).unwrap(), GOOD);
         assert_eq!(std::fs::read(store_file(&store)).unwrap(), b"bit-rotted bytes");
+    }
+
+    #[cfg(layout_detection)]
+    #[test]
+    fn an_offline_refresh_returns_the_repaired_writable_copy_of_a_corrupt_store_file() {
+        let store = read_only_store(b"bit-rotted bytes");
+        let writable = tempfile::TempDir::new().unwrap();
+        let repaired = store_file(writable.path());
+        std::fs::create_dir_all(repaired.parent().unwrap()).unwrap();
+        std::fs::write(&repaired, GOOD).unwrap();
+
+        run_child(
+            "model_download::model_store_tests::offline_refresh_child",
+            store.path(),
+            writable.path(),
+        );
+
+        set_modes(store.path(), 0o755, 0o644);
+    }
+
+    #[cfg(layout_detection)]
+    #[test]
+    #[ignore = "run in an isolated subprocess by an_offline_refresh_returns_the_repaired_writable_copy_of_a_corrupt_store_file"]
+    fn offline_refresh_child() {
+        let Some(store) = crate::utils::test_support::child_test_root(STORE_ROOT) else {
+            return;
+        };
+        let size = GOOD.len() as u64;
+        let refreshed =
+            hf_force_download_revision("owner/repo", "model.onnx", REVISION, size, &sha256(GOOD), "model").unwrap();
+        assert_ne!(refreshed, store_file(&store));
+        assert_eq!(std::fs::read(&refreshed).unwrap(), GOOD);
+
+        let error = hf_force_download_revision("owner/repo", "absent.onnx", REVISION, size, &sha256(GOOD), "model")
+            .unwrap_err();
+        assert!(error.contains("cannot refresh"), "{error}");
     }
 
     #[test]
