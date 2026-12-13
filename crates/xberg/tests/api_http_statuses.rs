@@ -107,9 +107,14 @@ async fn failed_async_job_still_returns_200_with_the_error_recorded() {
                 tokio::task::yield_now().await;
                 continue;
             }
-            let errors = status["result"]["errors"].as_array().expect("errors recorded in the job record");
+            let errors = status["result"]["errors"]
+                .as_array()
+                .expect("errors recorded in the job record");
             assert_eq!(errors.len(), 1, "exactly the one failed input: {status}");
-            assert_eq!(errors[0]["error_type"], "timeout", "the FailingExtractor timeout is recorded: {status}");
+            assert_eq!(
+                errors[0]["error_type"], "timeout",
+                "the FailingExtractor timeout is recorded: {status}"
+            );
             break;
         }
     })
