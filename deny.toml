@@ -162,9 +162,18 @@ skip = [
   { crate = "wasi@0.11.1+wasi-snapshot-preview1", reason = "via getrandom, mio" },
   { crate = "weezl@0.1.12", reason = "via gif, tiff" },
   { crate = "windows-link@0.2.1", reason = "via backtrace, chrono, jiff, jni and others" },
+  { crate = "windows-sys@0.48.0", reason = "via colored (xet-runtime)" },
   { crate = "windows-sys@0.52.0", reason = "via ring, socket2" },
   { crate = "windows-sys@0.59.0", reason = "via fd-lock" },
   { crate = "windows-sys@0.61.2", reason = "via colored, crawlberg-chromiumoxide, errno, mio and others" },
+  { crate = "windows-targets@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_aarch64_gnullvm@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_aarch64_msvc@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_i686_gnu@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_i686_msvc@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_x86_64_gnu@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_x86_64_gnullvm@0.48.5", reason = "via windows-sys 0.48, colored" },
+  { crate = "windows_x86_64_msvc@0.48.5", reason = "via windows-sys 0.48, colored" },
   { crate = "winnow@0.7.15", reason = "via toml, toml_edit" },
 ]
 skip-tree = []
