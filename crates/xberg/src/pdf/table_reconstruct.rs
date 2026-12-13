@@ -925,6 +925,7 @@ fn post_process_table_inner(
         return None;
     }
 
+    fold_detached_punctuation_columns_left(&mut processed, column_positions.as_deref_mut());
     prune_spurious_interior_column(&mut processed, layout_guided, column_positions.as_deref_mut());
 
     if layout_guided {
@@ -1916,6 +1917,45 @@ fn fold_column_into_left_neighbor(table: &mut [Vec<String>], column: usize) {
         } else {
             format!("{left} {trimmed}")
         };
+    }
+}
+
+/// Whether `cell` is clause punctuation set off from the text before it: French typography puts a
+/// space before `:`, `;`, `!` and `?`.
+fn is_detached_clause_punctuation(cell: &str) -> bool {
+    matches!(cell.trim(), ":" | ";" | "!" | "?")
+}
+
+/// Fold each column whose filled cells, header included, are all detached clause punctuation
+/// into its left neighbour.
+///
+/// A `:` set off by a space wider than the cell-merge gap is its own cell token, and its left
+/// edge can mint a column. When the same mark sits closer in another row it joins its words
+/// there, so the column is left holding one or two bare marks; its blank rows then push the grid
+/// past the empty-cell limit and the whole table is refused. A column of nothing but such marks
+/// is never data: the mark ends the cell to its left. A lone `-` is not one of them, since it is
+/// a nil amount in a value column. ~keep
+fn fold_detached_punctuation_columns_left(table: &mut [Vec<String>], mut column_positions: Option<&mut Vec<u32>>) {
+    let mut column = 1;
+    while table
+        .first()
+        .is_some_and(|header| column < header.len() && header.len() > 2)
+    {
+        let cells: Vec<&str> = table
+            .iter()
+            .filter_map(|row| row.get(column))
+            .map(|cell| cell.trim())
+            .collect();
+        let punctuation_only = cells.iter().any(|cell| !cell.is_empty())
+            && cells
+                .iter()
+                .all(|cell| cell.is_empty() || is_detached_clause_punctuation(cell));
+        if punctuation_only {
+            fold_column_into_left_neighbor(table, column);
+            drop_column_position(column_positions.as_deref_mut(), column);
+        } else {
+            column += 1;
+        }
     }
 }
 
@@ -7026,6 +7066,49 @@ mod tests {
                 "$13,000.00"
             ]
         );
+    }
+
+    fn string_grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
+        rows.iter()
+            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+            .collect()
+    }
+
+    /// Side-by-side French bullet lists: the `:` after `Déficit gradient` sits past the merge gap
+    /// and mints a column of its own, empty in every other row. It ends the cell to its left.
+    #[test]
+    fn a_column_of_detached_colons_folds_into_its_left_neighbour() {
+        let mut table = string_grid(&[
+            &["• Myélome", "• Défaut sécrétion :", "", "• Uropathie obstructive"],
+            &["• Cystinose", "– – Sjögren, Lupus", "", "• Hyporéninisme et"],
+            &["", "Déficit gradient", ":", "• Anticalcineurines"],
+            &["", "– – Amphotéricine B", "", "• Triméthoprime"],
+        ]);
+        let mut positions = vec![10, 300, 371, 400];
+
+        fold_detached_punctuation_columns_left(&mut table, Some(&mut positions));
+
+        assert_eq!(
+            table,
+            string_grid(&[
+                &["• Myélome", "• Défaut sécrétion :", "• Uropathie obstructive"],
+                &["• Cystinose", "– – Sjögren, Lupus", "• Hyporéninisme et"],
+                &["", "Déficit gradient :", "• Anticalcineurines"],
+                &["", "– – Amphotéricine B", "• Triméthoprime"],
+            ])
+        );
+        assert_eq!(positions, vec![10, 300, 400]);
+    }
+
+    /// A `-` is a nil amount, so a column of dashes and amounts is data and stays.
+    #[test]
+    fn a_column_of_dashes_is_not_folded_as_punctuation() {
+        let original = string_grid(&[&["Item", "", "Q2"], &["Rent", "-", "1,200.00"], &["Power", "-", "-"]]);
+        let mut table = original.clone();
+
+        fold_detached_punctuation_columns_left(&mut table, None);
+
+        assert_eq!(table, original);
     }
 
     /// xberg-io/xberg#1649 read an unnamed, mostly-empty column as the noise the
