@@ -336,3 +336,36 @@ fn ext_g_state_font_of_one_annotation_does_not_leak_into_the_next() {
     assert_ne!(plain, raster(pdf("", "", "")), "the glyphs paint");
     assert_eq!(colliding, plain);
 }
+
+/// The page selects font 5 through `/GS0`, then draws a form with empty resources that shows `a`
+/// in the inherited font. The page's own `/Font` resource, named `font5_name`, is font 5, so a
+/// resource named like the synthetic key already holds the selected font.
+fn form_inheriting_font(font5_name: &str) -> Vec<u8> {
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R /Resources << /Font \
+                 << /{font5_name} 5 0 R >> /XObject << /Fm 9 0 R >> /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >> >>"
+            ),
+        ),
+        stream(4, "", "/GS0 gs /Fm Do"),
+        stream(
+            9,
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 150] /Resources << >>",
+            "BT 20 20 Td (a) Tj ET",
+        ),
+    ];
+    objects.extend(type3_font_objects(5, 6, 1000));
+    build_pdf_from_objects(&objects)
+}
+
+#[test]
+fn ext_g_state_font_already_held_by_a_resource_is_inherited_by_a_form() {
+    let colliding = raster(form_inheriting_font("~gs#205#200"));
+    let plain = raster(form_inheriting_font("F5"));
+    assert_ne!(plain, raster(pdf("", "", "")), "the glyph paints");
+    assert_eq!(colliding, plain);
+}

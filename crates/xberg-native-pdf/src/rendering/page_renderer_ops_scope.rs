@@ -40,9 +40,9 @@ impl PageRenderer {
         let Some((key, vacant)) = font.free_key(|key| self.fonts.get(key).cloned(), &info) else {
             return;
         };
+        self.ext_g_state_fonts
+            .insert(key.clone(), (Arc::clone(&info), font.reference.clone()));
         if vacant {
-            self.ext_g_state_fonts
-                .insert(key.clone(), (Arc::clone(&info), font.reference.clone()));
             self.fonts.insert(key.clone(), info);
         }
         self.op_tf(st, &key, font.size);
