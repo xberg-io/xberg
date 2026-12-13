@@ -320,10 +320,13 @@ impl PdfDocument {
         if !paints {
             return FormVerdict::Form(1);
         }
-        let scope = dict
-            .get("Resources")
-            .and_then(|resources| self.form_scope(FormScope::Form(reference), resources, forms))
-            .unwrap_or(inherited);
+        // Only a form with no Resources entry takes the names of the scope that paints it; an entry that
+        // does not load leaves the form's names unknown. ~keep
+        let Some(scope) = dict.get("Resources").map_or(Some(inherited), |resources| {
+            self.form_scope(FormScope::Form(reference), resources, forms)
+        }) else {
+            return FormVerdict::Refused;
+        };
         let mut chain = 0;
         for name in nested {
             let Some(child) = self.paint_passes(scope, &name, forms, depth + 1) else {
