@@ -1529,7 +1529,8 @@ const BODY_SHAPE_MIN_REPEATS: usize = 3;
 /// column) or with a transaction whose description has no digit (`CARD PAYMENT | 59,887.81 | |
 /// 7,135,500.74`); both fall short of [`DEFAULT_MIN_DATA_ROW_DIGIT_CELLS`] and were merged into the
 /// header, though the same shapes recur down the table. A second header line fills every labelled
-/// column (`Account | Note | 2025 | 2024` under `| | Group | Group`). ~keep
+/// column (`Account | Note | 2025 | 2024` under `| | Group | Group`), or labels its columns with
+/// years alone (`name | 2025 | | 2026` under `Account | Opening | Movement | Closing`). ~keep
 fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
     let filled = |row: &[String]| row.iter().map(|cell| !cell.trim().is_empty()).collect::<Vec<bool>>();
     let Some(second) = table.get(1) else {
@@ -1542,6 +1543,7 @@ fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
         .any(|(label, cell)| !label.trim().is_empty() && cell.trim().is_empty());
     digit_cell_count(second) > 0
         && leaves_a_labelled_cell_blank
+        && !digit_cells_are_bare_years(second)
         && !looks_like_multiline_numeric_header(&table[0], &table[1..2])
         && table
             .iter()
@@ -1550,6 +1552,19 @@ fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
             .take(BODY_SHAPE_MIN_REPEATS)
             .count()
             == BODY_SHAPE_MIN_REPEATS
+}
+
+/// Whether every cell of `row` with a digit is a bare four-digit year, as in a header line that
+/// labels its columns `2025 | 2026`.
+fn digit_cells_are_bare_years(row: &[String]) -> bool {
+    row.iter()
+        .map(|cell| cell.trim())
+        .filter(|cell| cell_has_digit(cell))
+        .all(|cell| {
+            cell.len() == 4
+                && cell.bytes().all(|byte| byte.is_ascii_digit())
+                && (cell.starts_with("19") || cell.starts_with("20"))
+        })
 }
 
 /// Whether the first row labels every column and holds no digit, as a column header row does.
@@ -4463,6 +4478,20 @@ mod tests {
         ]);
         assert_eq!(find_data_start(&table, true), 2);
         assert_eq!(find_data_start(&table, false), 2);
+    }
+
+    /// A second header line whose digits are years alone stays in the header though it leaves the
+    /// `Movement` column blank and the body repeats its shape.
+    #[test]
+    fn second_header_line_of_bare_years_joins_the_header() {
+        let table = string_grid(&[
+            &["Account", "Opening", "Movement", "Closing"],
+            &["name", "2025", "", "2026"],
+            &["Cash 1001", "1200", "", "1500"],
+            &["Receivables 1100", "4000", "", "3750"],
+            &["Inventory 1200", "2100", "", "2200"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 2);
     }
 
     /// The same ledger with its descriptions split across three columns: the header has nothing
