@@ -228,6 +228,11 @@ impl PageRenderer {
         let mut blit = image_budget::Blit::PreResize;
         let mut canvas = 0;
         let placement = image_budget::Placement::new(transform);
+        if self.source_image_budget.is_some() {
+            // Image admission counts only the canvas and sidecar, and a decode never reserves
+            // workspace, so the kept mask plane is released here rather than coexisting with it. ~keep
+            self.knockout_resources.release_plane();
+        }
         if let Some(budget) = self.source_image_budget.as_mut() {
             let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
             canvas = sidecar
