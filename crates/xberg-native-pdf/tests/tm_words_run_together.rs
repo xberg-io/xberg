@@ -582,17 +582,82 @@ fn a_letter_before_pieces_of_two_letters_at_the_same_gap_ends_at_its_letter() {
     }
 }
 
-/// A row of one-letter words at an even gap of four word spaces or more, as one-letter table cells
-/// leave, comes apart letter by letter: so wide a gap is not the tracking of a word.
+/// A row of one-letter words at an even gap, as one-letter table cells leave, is drawn by the same
+/// operators as a word placed letter by letter at that tracking, so it stays in one run, as before.
+/// Past the column gap of three em the cells come apart, as before.
 #[test]
-fn one_letter_words_at_an_even_wide_gap_come_apart() {
-    let lines: Vec<Vec<Vec<String>>> = ["abcdefgh", "ijklmnop"]
+fn one_letter_cells_at_an_even_gap_stay_in_one_run_up_to_the_column_gap() {
+    let rows = ["abcdefgh", "ijklmnop"];
+    let lines: Vec<Vec<Vec<String>>> = rows
         .iter()
         .map(|row| letters(row).into_iter().map(|letter| vec![letter]).collect())
         .collect();
-    for gap in [1.2f32, 3.0] {
+    for gap in [1.2f32, 2.0] {
         let content = pieces_content(10.0, &lines, |_, _| gap - 0.278, Font::Helvetica);
-        assert_eq!(tokens_of(&content, Font::Helvetica), drawn(&lines), "gap {gap} em");
+        assert_eq!(tokens_of(&content, Font::Helvetica), rows, "gap {gap} em");
+    }
+    let content = pieces_content(10.0, &lines, |_, _| 3.2 - 0.278, Font::Helvetica);
+    assert_eq!(tokens_of(&content, Font::Helvetica), drawn(&lines), "gap 3.2 em");
+}
+
+/// A word placed letter by letter stays whole at every even gap up to the column gap, and the words
+/// of its line part at the word space on top of that gap: the gap after the first letter is the
+/// tracking of the word, however wide. Under `Tz 50` a gap of 1.20 em of the scaled glyphs is 4.3
+/// scaled word spaces.
+#[test]
+fn a_word_placed_letter_by_letter_stays_whole_at_every_gap_up_to_the_column_gap() {
+    let lines = pairs(|_, word| letters(word));
+    for tracking in [0.80f32, 1.15, 1.50, 2.00] {
+        let content = pieces_content(10.0, &lines, |_, _| tracking, Font::Helvetica);
+        assert_eq!(
+            tokens_of(&content, Font::Helvetica),
+            drawn(&lines),
+            "tracking {tracking} em"
+        );
+    }
+    // One word a line: two words 2.9 em apart are read as two columns. ~keep
+    let lines: Vec<Vec<Vec<String>>> = VOCABULARY.iter().take(3).map(|word| vec![letters(word)]).collect();
+    let content = pieces_content(10.0, &lines, |_, _| 2.60, Font::Helvetica);
+    assert_eq!(tokens_of(&content, Font::Helvetica), drawn(&lines), "tracking 2.6 em");
+    assert_eq!(
+        tokens_at(
+            10.0,
+            Pieces::Letters,
+            1.20,
+            Layout::OneTextObject,
+            Font::Helvetica,
+            50.0
+        ),
+        expected(),
+        "Tz 50, tracking 1.20 em"
+    );
+}
+
+/// A two-letter word placed letter by letter stays whole: with no jump after its second letter, nothing
+/// shows that the gap after the first is wider than the tracking of the word.
+#[test]
+fn a_two_letter_word_placed_letter_by_letter_stays_whole() {
+    let words = ["of", "to", "in"];
+    let lines: Vec<Vec<Vec<String>>> = words.iter().map(|word| vec![letters(word)]).collect();
+    for tracking in [0.30f32, 0.50, 0.60, 0.80, 1.00, 2.00] {
+        let content = pieces_content(10.0, &lines, |_, _| tracking, Font::Helvetica);
+        assert_eq!(tokens_of(&content, Font::Helvetica), words, "tracking {tracking} em");
+    }
+}
+
+/// A tracked line of two-letter words: the wider jump after the second letter of a word is the word
+/// gap, so the words part there and each stays whole.
+#[test]
+fn a_tracked_line_of_two_letter_words_parts_at_its_word_gaps() {
+    let words = ["to", "be", "or", "not", "people"];
+    let lines: Vec<Vec<Vec<String>>> = vec![words.iter().map(|word| letters(word)).collect(); 3];
+    for tracking in [0.30f32, 0.50, 0.80] {
+        let content = pieces_content(10.0, &lines, |_, _| tracking, Font::Helvetica);
+        assert_eq!(
+            tokens_of(&content, Font::Helvetica),
+            drawn(&lines),
+            "tracking {tracking} em"
+        );
     }
 }
 
@@ -1378,5 +1443,30 @@ fn a_type3_face_with_a_wide_space_measures_the_word_gap_against_it() {
         let like = tokens_at(10.0, Pieces::Words, gap, Layout::OneTextObject, embedded, 100.0);
         assert_eq!(got, like, "gap {gap} em: the Type3 face against the embedded face");
         assert_eq!(got.len(), 3 * tokens_per_line, "gap {gap} em: {got:?}");
+    }
+}
+
+/// A run under a vertically flipped matrix or a sheared one takes the same rule for a run of one
+/// letter: a word placed letter by letter stays whole at a wide tracking, and so does a two-letter word.
+#[test]
+fn flipped_and_sheared_words_placed_letter_by_letter_stay_whole() {
+    let long: Vec<Vec<Vec<String>>> = VOCABULARY.iter().take(3).map(|word| vec![letters(word)]).collect();
+    let short = ["of", "to", "in"];
+    let short_lines: Vec<Vec<Vec<String>>> = short.iter().map(|word| vec![letters(word)]).collect();
+    for (name, matrix) in [("flipped", "1 0 0 -1 "), ("sheared", "1 0 0.3 1 ")] {
+        for tracking in [1.15f32, 1.50] {
+            let content = under_matrix(pieces_content(10.0, &long, |_, _| tracking, Font::Helvetica), matrix);
+            assert_eq!(
+                tokens_of(content.as_bytes(), Font::Helvetica),
+                drawn(&long),
+                "{name}, tracking {tracking} em"
+            );
+        }
+        let content = under_matrix(pieces_content(10.0, &short_lines, |_, _| 0.50, Font::Helvetica), matrix);
+        assert_eq!(
+            tokens_of(content.as_bytes(), Font::Helvetica),
+            short,
+            "{name}, two letters, tracking 0.5 em"
+        );
     }
 }

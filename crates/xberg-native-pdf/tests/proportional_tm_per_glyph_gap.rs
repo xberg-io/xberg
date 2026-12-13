@@ -13,15 +13,21 @@ use xberg_native_pdf::document::PdfDocument;
 /// separated by `gap` points measured from the end of `A`'s declared advance
 /// to the start of `B`.
 fn two_glyphs_pdf(gap: f32) -> Vec<u8> {
+    two_runs_pdf("A", "B", gap)
+}
+
+/// `first` and `second`, runs of `A` and `B`, each shown by its own `Tm` + `Tj` on one baseline,
+/// `gap` points apart.
+fn two_runs_pdf(first: &str, second: &str, gap: f32) -> Vec<u8> {
     const FONT_SIZE: f32 = 12.0;
     const GLYPH_WIDTH_PT: f32 = 7.2;
     let x_a = 100.0f32;
-    let x_b = x_a + GLYPH_WIDTH_PT + gap;
+    let x_b = x_a + GLYPH_WIDTH_PT * first.len() as f32 + gap;
 
     let mut content = Vec::new();
     content.extend_from_slice(format!("BT /F1 {FONT_SIZE} Tf\n").as_bytes());
-    content.extend_from_slice(format!("1 0 0 1 {x_a} 500 Tm (A) Tj\n").as_bytes());
-    content.extend_from_slice(format!("1 0 0 1 {x_b} 500 Tm (B) Tj\n").as_bytes());
+    content.extend_from_slice(format!("1 0 0 1 {x_a} 500 Tm ({first}) Tj\n").as_bytes());
+    content.extend_from_slice(format!("1 0 0 1 {x_b} 500 Tm ({second}) Tj\n").as_bytes());
     content.extend_from_slice(b"ET");
 
     build_minimal_pdf(&content)
@@ -74,15 +80,26 @@ fn build_minimal_pdf(content: &[u8]) -> Vec<u8> {
     pdf
 }
 
-/// A gap of a word space or more between two runs reads as two tokens, under the column gap too
-/// (`max(3 x font size, 30 pt)` = 36 pt here). The gaps are 0.6 em and 1.67 em in Helvetica, whose
-/// word space is 0.278 em.
+/// A gap of a word space or more between two runs of two glyphs reads as two tokens, under the
+/// column gap too (`max(3 x font size, 30 pt)` = 36 pt here). The gaps are 0.6 em and 1.67 em in
+/// Helvetica, whose word space is 0.278 em.
 #[test]
-fn proportional_tm_per_glyph_gap_of_a_word_space_or_more_does_not_glue() {
+fn proportional_tm_gap_of_a_word_space_or_more_between_two_runs_does_not_glue() {
+    for gap in [7.2f32, 20.0] {
+        let doc = PdfDocument::from_bytes(two_runs_pdf("AB", "BA", gap)).expect("open fixture");
+        let text = doc.extract_text(0).expect("extract_text");
+        assert_eq!(text.trim(), "AB BA", "gap={gap}pt must not glue, got {text:?}");
+    }
+}
+
+/// Two single glyphs at the same gaps are the operators of a two-letter word placed letter by
+/// letter, so they stay one token, as before.
+#[test]
+fn proportional_tm_per_glyph_gap_under_the_column_gap_stays_one_token() {
     for gap in [7.2f32, 20.0] {
         let doc = PdfDocument::from_bytes(two_glyphs_pdf(gap)).expect("open fixture");
         let text = doc.extract_text(0).expect("extract_text");
-        assert_eq!(text.trim(), "A B", "gap={gap}pt must not glue, got {text:?}");
+        assert_eq!(text.trim(), "AB", "gap={gap}pt must stay one token, got {text:?}");
     }
 }
 

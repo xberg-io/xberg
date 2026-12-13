@@ -1923,7 +1923,8 @@ struct TjBuffer {
     tm_jumps: u32,
     tm_gap_sum: f32,
     /// The gap a `Tm` left after the run's one letter, of `TM_LONE_LETTER_GAP_OF_SPACE` word spaces or
-    /// more, until the next show, the next jump or the run's end settles it (`note_tm_word_gap`). ~keep
+    /// more, until the next show or the next jump settles it (`note_tm_word_gap`). A run that ends
+    /// first keeps the letter. ~keep
     lone_letter_gap: Option<LoneLetterGap>,
     /// How much of `unicode` `holds_spaceless_letter` has read, and what it found there. ~keep
     spaceless_scan: Cell<SpacelessScan>,
