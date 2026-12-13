@@ -6764,8 +6764,8 @@ mod tests {
             region.push(make_word(&format!("{}", row * 2 + 2), 120, 120 + row * 20, 12));
         }
         let rules = vec![synthetic_band_rule(30.0, 160.0, 110.0, 300.0)];
-        let (table, _) = reconstruct_ruled_band_table(&region, 300.0, 1, false, &rules)
-            .expect("a ruled band of data rows only");
+        let (table, _) =
+            reconstruct_ruled_band_table(&region, 300.0, 1, false, &rules).expect("a ruled band of data rows only");
 
         assert_eq!(table.columns, None);
         assert!(!table.has_header, "a first row of data is not a header");
