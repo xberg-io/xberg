@@ -165,3 +165,67 @@ fn a_structured_page_keeps_a_misread_row_when_the_budget_leaves_nothing_to_write
     assert_eq!(flat, ocr);
     assert_eq!(elements.join("\n"), ocr);
 }
+
+fn sorted_words<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut words: Vec<&str> = texts.into_iter().flat_map(str::split_whitespace).collect();
+    words.sort_unstable();
+    words
+}
+
+/// The flat text is `expected_flat`, and the structured document writes the same words as it. ~keep
+fn assert_routes_agree(ocr: &str, first: &LayerFirst, expected_flat: &str) {
+    let (flat, elements) = restore(ocr, first);
+    assert_eq!(flat, expected_flat);
+    assert_eq!(
+        sorted_words(elements.iter().map(String::as_str)),
+        sorted_words([flat.as_str()]),
+        "document {elements:?} against flat text {flat:?}"
+    );
+    assert_eq!(restore_flat(ocr, first), flat);
+}
+
+#[test]
+fn a_page_writes_the_same_rows_in_its_document_and_its_flat_text() {
+    let first = layer("Widget 12\nSprocket 5");
+    assert_routes_agree(TABLE, &first, "Sprocket 5\n\nWidget 12\nGadget 40");
+}
+
+#[test]
+fn a_misread_ocr_row_leaves_both_routes_when_its_words_cover_the_native_row() {
+    let mut first = layer("Total (12)");
+    first.misread_ocr_rows.push(misread("total 12", "total (12)"));
+    assert_routes_agree("Total 12\nOther line", &first, "Total (12)\n\nOther line");
+}
+
+#[test]
+fn one_ocr_copy_of_a_row_covers_one_restored_row_only() {
+    let first = layer("Widget 12\nWidget 12");
+    assert_routes_agree(TABLE, &first, "Widget 12\n\nWidget 12\nGadget 40");
+    assert_routes_agree("Widget 12\nWidget 12", &first, "Widget 12\nWidget 12");
+}
+
+#[test]
+fn a_one_character_value_the_ocr_read_differently_is_written() {
+    let first = layer("Total 5 3");
+    assert_routes_agree("Total 6 3", &first, "Total 5 3\n\nTotal 6 3");
+    let (flat, _) = restore("Total 6 3", &first);
+    assert_eq!((count(&flat, "5"), count(&flat, "6")), (1, 1));
+}
+
+#[test]
+fn one_character_tokens_the_ocr_text_holds_cover_the_row() {
+    assert_routes_agree("A 1\nB 2", &layer("A 1 B 2"), "A 1\nB 2");
+}
+
+#[test]
+fn a_token_with_no_letter_or_digit_is_not_a_word() {
+    assert_routes_agree("Total", &layer("Total --"), "Total");
+}
+
+#[test]
+fn blank_rows_left_by_a_dropped_row_do_not_stay() {
+    let leading = layer("Widget 12\n\nGadget 40\n\nSprocket 5");
+    assert_eq!(restore_flat(TABLE, &leading), "Sprocket 5\n\nWidget 12\nGadget 40");
+    let trailing = layer("Sprocket 5\n\nWidget 12");
+    assert_eq!(restore_flat(TABLE, &trailing), "Sprocket 5\n\nWidget 12\nGadget 40");
+}
