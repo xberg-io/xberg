@@ -3872,25 +3872,25 @@ mod tests {
         assert_eq!(words[1].left, 180);
     }
 
-    /// Ten points per byte: a word of letters takes half the space after it, while an amount and a
-    /// dotted leader keep their byte-proportional width and stop short of the next column.
+    /// Ten points per byte: a capitalised word takes half the space after it, while a code with a
+    /// digit, a capital before a dotted leader and a mixed-case word keep their byte-proportional
+    /// width and stop short of the next column. The last word has no space after it.
     #[cfg(feature = "pdf")]
     #[test]
-    fn only_a_word_of_letters_takes_a_share_of_the_following_space() {
-        let seg = make_seg("AB 12 .. CD", 0.0, 500.0, 110.0, 12.0);
+    fn only_a_capitalised_word_takes_a_share_of_the_following_space() {
+        let seg = make_seg("ABC A12 C.. Cde XYZ", 0.0, 500.0, 190.0, 12.0);
         let words = split_segment_to_words(&seg, 800.0);
         let widths: Vec<(&str, u32, u32)> = words.iter().map(|w| (w.text.as_str(), w.left, w.width)).collect();
-        assert_eq!(widths, [("AB", 0, 25), ("12", 30, 20), ("..", 60, 20), ("CD", 90, 20)]);
-    }
-
-    /// A mixed-case or lowercase word keeps its byte-proportional box.
-    #[cfg(feature = "pdf")]
-    #[test]
-    fn a_lowercase_word_takes_no_space_share() {
-        let seg = make_seg("ab Cd", 0.0, 500.0, 25.0, 12.0);
-        let words = split_segment_to_words(&seg, 800.0);
-        let widths: Vec<(&str, u32, u32)> = words.iter().map(|w| (w.text.as_str(), w.left, w.width)).collect();
-        assert_eq!(widths, [("ab", 0, 10), ("Cd", 15, 10)]);
+        assert_eq!(
+            widths,
+            [
+                ("ABC", 0, 35),
+                ("A12", 40, 30),
+                ("C..", 80, 30),
+                ("Cde", 120, 30),
+                ("XYZ", 160, 30)
+            ]
+        );
     }
 
     #[cfg(feature = "pdf")]
