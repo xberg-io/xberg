@@ -3290,14 +3290,21 @@ fn blocks_to_paragraphs(
             // lowercase at the top of the next is one paragraph, so across the corridor neither
             // this term nor `crossed_gap` breaks it: the next column starts above the foot of the
             // first, so every paragraph gap of the page lies between the two baselines (#4153). ~keep
-            let across_corridor = starts_new_line
-                && column_corridor.is_some_and(|(corridor_left, corridor_right)| {
+            let corridor_sides = column_corridor
+                .filter(|_| starts_new_line)
+                .map(|(corridor_left, corridor_right)| {
                     let (prev_left, prev_right) = prev.upright_advance_extent();
                     let (line_left, line_right) = line.upright_advance_extent();
-                    (prev_right <= corridor_left && line_left >= corridor_right)
-                        || (line_right <= corridor_left && prev_left >= corridor_right)
+                    (
+                        prev_right <= corridor_left && line_left >= corridor_right,
+                        line_right <= corridor_left && prev_left >= corridor_right,
+                    )
                 });
-            let runs_on_across_corridor = across_corridor && runs_on_in_next_column(prev, line);
+            let across_corridor = corridor_sides.is_some_and(|(onto_right, onto_left)| onto_right || onto_left);
+            // Only the column to the right can carry on the sentence: a line read back into a column
+            // on the left follows from the order of the blocks, not from the text. ~keep
+            let runs_on_across_corridor =
+                corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
             // An italic outline heading (`B. Motor Vehicle Emissions Budgets and Transportation
             // Conformity`) ends where the upright body beneath it begins. The heading and its

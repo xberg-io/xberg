@@ -1283,6 +1283,51 @@ fn blocks_to_paragraphs_keeps_the_break_after_a_sentence_ends_at_a_column_foot_4
     );
 }
 
+/// #4153: the column read first stands on the right and the next one on the left, so a lowercase
+/// line at the top of the left column does not carry on the sentence that stops at the foot of the
+/// right one. Joining them welds `state-` and `given` into one word.
+#[test]
+fn blocks_to_paragraphs_keeps_the_break_when_the_next_column_stands_on_the_left_4153() {
+    let segments = vec![
+        column_seg(
+            "Right column opening line of the short band under the figure",
+            307.0,
+            251.0,
+            140.0,
+        ),
+        column_seg(
+            "continuing the right column's own paragraph text here",
+            307.0,
+            251.0,
+            129.0,
+        ),
+        column_seg("for which a state-", 307.0, 251.0, 118.0),
+        column_seg("given the left column opens in lowercase", 38.0, 251.0, 120.5),
+        column_seg(
+            "and continues here with the left column's second line",
+            38.0,
+            251.0,
+            109.0,
+        ),
+        column_seg(
+            "and a third left column line completes the band here",
+            38.0,
+            251.0,
+            98.0,
+        ),
+    ];
+    let texts: Vec<String> = blocks_to_paragraphs(segments, &[], &[])
+        .iter()
+        .map(paragraph_segment_text)
+        .collect();
+
+    assert_eq!(texts.len(), 2, "the break between the columns stays, got {texts:?}");
+    assert!(
+        texts.iter().all(|text| !text.contains("stategiven")),
+        "no word is welded across the columns, got {texts:?}"
+    );
+}
+
 #[test]
 fn should_honor_header_and_footer_flags_independently_for_geometric_page_numbers() {
     let cases = [(false, false), (true, false), (false, true), (true, true)];
