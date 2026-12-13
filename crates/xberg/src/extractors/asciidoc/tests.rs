@@ -125,6 +125,8 @@ fn should_count_columns_from_cols_spec() {
     assert_eq!(count_columns("3"), 3);
     assert_eq!(count_columns("1"), 1);
     assert_eq!(count_columns("1;2;1"), 3);
+    assert_eq!(count_columns(&format!("{}*;1", usize::MAX)), usize::MAX);
+    assert_eq!(count_columns(&format!("{}*,{}*", usize::MAX, usize::MAX)), usize::MAX);
 }
 
 #[test]

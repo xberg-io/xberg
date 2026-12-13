@@ -169,7 +169,7 @@ pub(super) fn count_columns(spec: &str) -> usize {
                 None => 1,
             }
         })
-        .sum()
+        .fold(0usize, |total, count| total.saturating_add(count))
 }
 
 /// Split a `|a |b |c` table row into cells, discarding cell specifiers such as `2+`.
