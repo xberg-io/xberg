@@ -492,7 +492,7 @@ impl PageOcrContext<'_> {
              page_heights: &[f32],
              tables: &[crate::types::Table],
              config: &ExtractionConfig| {
-                half_turn::restructured_upright(pages, &half_turned_pages, tables, |pages| {
+                half_turn::restructured_upright(pages, &half_turned_pages, tables, page_heights, |pages| {
                     heuristically_restructured_ocr_pages(pages, page_heights, tables, config)
                 })
             };

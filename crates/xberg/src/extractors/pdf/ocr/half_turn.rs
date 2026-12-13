@@ -111,9 +111,10 @@ pub(super) fn restructured_upright(
     pages: &[Vec<PdfParagraph>],
     turned: &[bool],
     tables: &[crate::types::Table],
+    page_heights: &[f32],
     restructure: impl FnOnce(&[Vec<PdfParagraph>]) -> Option<InternalDocument>,
 ) -> Option<InternalDocument> {
-    let Some((upright, sums)) = upright_pages(pages, turned, tables) else {
+    let Some((upright, sums)) = upright_pages(pages, turned, tables, page_heights) else {
         return restructure(pages);
     };
     let mut doc = restructure(&upright)?;
@@ -121,15 +122,19 @@ pub(super) fn restructured_upright(
     Some(doc)
 }
 
-/// Pages in which every turned page is turned upright within its own content extent, for the
-/// document-wide structure pass, with the sums [`restore_document`] turns its output back by.
-/// `None` when no page is turned. A run with tables keeps every frame: a table's box is not
-/// necessarily in its paragraphs' frame, and its page number counts from the document's first
-/// page rather than the run's. ~keep
+/// Pages in which every turned page is turned upright, for the document-wide structure pass, with
+/// the sums [`restore_document`] turns its output back by. `None` when no page is turned. A page
+/// turns about its height from `page_heights`, the frame the structure pass places its header and
+/// footer bands in: turned about its content's own extent, text near the content's top would land
+/// in the bottom band and read as a footer. Across, and with no height, it turns within its
+/// content's extent. A run with tables keeps every frame: a table's box is not necessarily in its
+/// paragraphs' frame, and its page number counts from the document's first page rather than the
+/// run's. ~keep
 fn upright_pages(
     pages: &[Vec<PdfParagraph>],
     turned: &[bool],
     tables: &[crate::types::Table],
+    page_heights: &[f32],
 ) -> Option<(Vec<Vec<PdfParagraph>>, PageSums)> {
     if !tables.is_empty() {
         return None;
@@ -144,6 +149,10 @@ fn upright_pages(
                 .unwrap_or(false)
                 .then(|| content_sums(paragraphs))
                 .flatten()
+                .map(|(sum_x, sum_y)| {
+                    let height = page_heights.get(index).copied().filter(|h| h.is_finite() && *h > 0.0);
+                    (sum_x, height.unwrap_or(sum_y))
+                })
         })
         .collect();
     if sums.iter().all(Option::is_none) {
@@ -300,7 +309,7 @@ mod tests {
         );
         let pages = vec![vec![first, second]];
 
-        let (upright, sums) = upright_pages(&pages, &[true], &[]).expect("a turned page");
+        let (upright, sums) = upright_pages(&pages, &[true], &[], &[]).expect("a turned page");
         assert_eq!(sums, vec![Some((560.0, 110.0))]);
         let lefts: Vec<f32> = upright[0]
             .iter()
@@ -330,20 +339,39 @@ mod tests {
         );
     }
 
+    /// With its height known, a page turns about it: a body line near the content's top stays as
+    /// far from the page's bottom edge as it sat from the top, out of the footer band.
+    #[test]
+    fn a_turned_page_with_a_height_turns_about_the_page_not_its_content() {
+        let line = paragraph(
+            vec![segment("repeated", 100.0, 580.0, 200.0, 20.0)],
+            Some((100.0, 580.0, 300.0, 600.0)),
+        );
+        let prose = paragraph(
+            vec![segment("prose", 100.0, 50.0, 300.0, 350.0)],
+            Some((100.0, 50.0, 400.0, 400.0)),
+        );
+        let pages = vec![vec![line, prose]];
+
+        let (upright, sums) = upright_pages(&pages, &[true], &[], &[1000.0]).expect("a turned page");
+        assert_eq!(sums, vec![Some((500.0, 1000.0))]);
+        assert_eq!(upright[0][0].block_bbox, Some((200.0, 400.0, 400.0, 420.0)));
+    }
+
     #[test]
     fn upright_pages_leave_unturned_pages_and_runs_with_tables_alone() {
         let page = vec![paragraph(
             vec![segment("text", 0.0, 0.0, 10.0, 10.0)],
             Some((0.0, 0.0, 10.0, 10.0)),
         )];
-        assert!(upright_pages(std::slice::from_ref(&page), &[false], &[]).is_none());
+        assert!(upright_pages(std::slice::from_ref(&page), &[false], &[], &[]).is_none());
         let table = crate::types::Table {
             page_number: 1,
             ..Default::default()
         };
-        assert!(upright_pages(std::slice::from_ref(&page), &[true], &[table]).is_none());
+        assert!(upright_pages(std::slice::from_ref(&page), &[true], &[table], &[]).is_none());
         let boxless = vec![paragraph(vec![segment("text", 0.0, 0.0, 10.0, 10.0)], None)];
-        assert!(upright_pages(&[boxless], &[true], &[]).is_none());
+        assert!(upright_pages(&[boxless], &[true], &[], &[]).is_none());
     }
 
     #[test]
