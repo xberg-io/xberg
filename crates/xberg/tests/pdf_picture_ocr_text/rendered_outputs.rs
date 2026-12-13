@@ -315,3 +315,58 @@ fn page_content_has_the_picture_words_when_a_custom_renderer_output_keeps_them()
         }
     }
 }
+
+/// A registered custom renderer whose output is the text of the paragraphs of the document and
+/// nothing else, so it keeps no text of a picture that has an image element.
+struct ParagraphsOnlyRenderer;
+
+impl xberg::plugins::Plugin for ParagraphsOnlyRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-paragraphs-only"
+    }
+}
+
+impl xberg::plugins::Renderer for ParagraphsOnlyRenderer {
+    fn render_result(&self, result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        let nodes = result.document.as_ref().map(|document| document.nodes.as_slice());
+        Ok(nodes
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|node| match &node.content {
+                xberg::types::document_structure::NodeContent::Paragraph { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+}
+
+/// A renderer that keeps the text of a paragraph but not the text of a picture with an image
+/// element writes no picture words into `content`, so page 1 has none either (#4231).
+#[test]
+fn page_content_has_no_picture_words_when_a_custom_renderer_keeps_paragraphs_only() {
+    register_renderer(Arc::new(ParagraphsOnlyRenderer)).expect("the renderer registers");
+    let backends = [
+        "picture-text-paragraphs-only-append-on",
+        "picture-text-paragraphs-only-append-off",
+    ];
+    for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
+        let run = extract_with_page_content_built_from_elements(
+            backend,
+            OutputFormat::Custom("pdf-picture-text-paragraphs-only".to_string()),
+            append_ocr_text,
+        );
+        assert!(
+            run.document.content.contains(NATIVE_HEADING),
+            "{setting}: the renderer wrote its paragraphs: {:?}",
+            run.document.content
+        );
+        assert_eq!(
+            words_in(run.page_content(1)),
+            words_in(&run.document.content),
+            "{setting}: page 1 {:?}, content {:?}",
+            run.page_content(1),
+            run.document.content
+        );
+    }
+}

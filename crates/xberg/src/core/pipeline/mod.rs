@@ -1707,20 +1707,48 @@ enum PagePictureText {
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 const PARAGRAPH_TEXT_PROBE: &str = "xbergparagraphprobe";
 
-/// Whether the output of the renderer `name` keeps the text of a paragraph, found by rendering a
-/// one-paragraph document: what a renderer writes is not known from its name or from its being
-/// registered, since a registered renderer that keeps the default `render_result` returns the
-/// plain rendering and the built-in `djot` renderer writes paragraphs. A renderer that fails on
-/// the probe is taken to keep the text, as every format did before (#4231).
+/// A word no document has. As the OCR text of a picture with an image element, it tells whether
+/// a renderer's output keeps the text of such a picture.
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn renderer_keeps_paragraph_text(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> bool {
+const PICTURE_TEXT_PROBE: &str = "xbergpictureprobe";
+
+/// What the output of a renderer keeps of a document, found by rendering a probe document.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+struct RendererKeeps {
+    paragraph_text: bool,
+    picture_text: bool,
+}
+
+/// What the output of the renderer `name` keeps, found by rendering a document of one paragraph
+/// and one picture with OCR text: what a renderer writes is not known from its name or from its
+/// being registered, since a registered renderer that keeps the default `render_result` returns
+/// the plain rendering, the built-in `djot` renderer writes paragraphs and a renderer may write
+/// paragraphs and leave out the text of a picture. A renderer that fails on the probe is taken to
+/// keep both, as every format did before (#4231).
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn renderer_keeps(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> RendererKeeps {
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
     let mut probe = InternalDocument::new("probe");
     probe.push_element(InternalElement::text(ElementKind::Paragraph, PARAGRAPH_TEXT_PROBE, 0));
-    registry
-        .render(name, &probe)
-        .map_or(true, |rendered| rendered.contains(PARAGRAPH_TEXT_PROBE))
+    probe.push_element(InternalElement::text(ElementKind::Image { image_index: 0 }, "", 0));
+    probe.images = vec![crate::types::ExtractedImage {
+        ocr_result: Some(Box::new(crate::types::ExtractedDocument {
+            content: PICTURE_TEXT_PROBE.to_string(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }];
+    match registry.render(name, &probe) {
+        Ok(rendered) => RendererKeeps {
+            paragraph_text: rendered.contains(PARAGRAPH_TEXT_PROBE),
+            picture_text: rendered.contains(PICTURE_TEXT_PROBE),
+        },
+        Err(_) => RendererKeeps {
+            paragraph_text: true,
+            picture_text: true,
+        },
+    }
 }
 
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
@@ -1737,11 +1765,14 @@ fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PageP
                 || registry.renders_markdown(name)
                 || registry.renders_html(name)
                 || !registry.is_registered(name)
-                || renderer_keeps_paragraph_text(&registry, name)
             {
-                PagePictureText::Every
-            } else {
-                PagePictureText::None
+                return PagePictureText::Every;
+            }
+            let keeps = renderer_keeps(&registry, name);
+            match (keeps.paragraph_text, keeps.picture_text) {
+                (true, true) => PagePictureText::Every,
+                (true, false) => PagePictureText::AnchoredOnly,
+                (false, _) => PagePictureText::None,
             }
         }
         _ => PagePictureText::Every,
