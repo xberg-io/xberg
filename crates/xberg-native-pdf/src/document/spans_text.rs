@@ -645,9 +645,8 @@ impl PdfDocument {
         // inserting a space would produce incorrect tokenisation. ~keep
         let prev_tail = prev.text.chars().next_back();
         let curr_head = current.text.chars().next();
-        let is_cjk = |c: char| {
-            is_han_or_kana(c as u32) || matches!(c as u32, 0xAC00..=0xD7AF | 0xFF00..=0xFFEF | 0x3000..=0x303F)
-        };
+        let is_cjk =
+            |c: char| is_han_or_kana(c) || matches!(c as u32, 0xAC00..=0xD7AF | 0xFF00..=0xFFEF | 0x3000..=0x303F);
         if prev_tail.is_some_and(is_cjk) && curr_head.is_some_and(is_cjk) {
             return false;
         }
@@ -709,7 +708,7 @@ impl PdfDocument {
         // technical documents — pdftotext keeps "60000≤Q＜80000"
         // "20＜μ≤30" as compound tokens (issue 484, issue-336). Forcing a
         // boundary space there destroys the compound and regresses Jaccard. ~keep
-        let is_cjk_script = |c: char| is_han_or_kana(c as u32) || matches!(c as u32, 0xAC00..=0xD7AF | 0xFF66..=0xFF9F);
+        let is_cjk_script = |c: char| is_han_or_kana(c) || matches!(c as u32, 0xAC00..=0xD7AF | 0xFF66..=0xFF9F);
         let crosses_cjk_boundary = match (prev_tail, curr_head) {
             (Some(p), Some(c)) => is_cjk_script(p) != is_cjk_script(c),
             _ => false,

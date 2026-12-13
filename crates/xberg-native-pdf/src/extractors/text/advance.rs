@@ -884,17 +884,17 @@ impl<'doc> TextExtractor<'doc> {
     /// the word break. The placement gap is the mean gap of the run's `Tm` jumps when at least half of
     /// its letter boundaries are jumps, else 0. A run of one letter ends only at
     /// `TM_LONE_LETTER_GAP_OF_SPACE` word spaces. Fixed-pitch, vertical, rotated and mirrored
-    /// (`a <= 0`) runs, runs that end in white space or in a letter of a script written without word
+    /// (`a <= 0`) runs, runs that end in white space or hold a letter of a script written without word
     /// spaces, and runs with no cached font keep the old path. ~keep
     pub(super) fn tm_parts_words(buffer: &TjBuffer, e: f32, font_size: f32) -> bool {
-        use crate::text::complex_script_detector::ends_in_spaceless_script;
+        use crate::text::complex_script_detector::has_spaceless_script;
         let start = buffer.start_matrix;
         if buffer.wmode != 0
             || buffer.is_monospace
             || start.b != 0.0
             || start.a <= 0.0
             || buffer.unicode.ends_with(char::is_whitespace)
-            || ends_in_spaceless_script(&buffer.unicode)
+            || has_spaceless_script(&buffer.unicode)
         {
             return false;
         }
@@ -902,7 +902,13 @@ impl<'doc> TextExtractor<'doc> {
             return false;
         };
         let gap = Self::text_space_advance(start, 0, e) - buffer.accumulated_width;
-        let declared = font.get_space_glyph_width().max(TM_WORD_SPACE_FLOOR);
+        // A Type3 face gives its widths in glyph space, which its font matrix maps to text space. ~keep
+        let declared = if font.subtype == "Type3" {
+            font.get_glyph_width(0x20) * font.font_matrix_a / 0.001
+        } else {
+            font.get_space_glyph_width()
+        };
+        let declared = declared.max(TM_WORD_SPACE_FLOOR);
         let space = declared / 1000.0 * font_size * buffer.horizontal_scaling / 100.0;
         let letters = buffer.char_widths.len();
         if letters < 2 && gap < TM_LONE_LETTER_GAP_OF_SPACE * space {

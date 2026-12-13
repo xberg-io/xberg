@@ -198,7 +198,7 @@ impl<'doc> TextExtractor<'doc> {
             // (e.g. "60000≤Q＜80000"). Treating them as a CJK
             // boundary would split the compound token. ~keep
             let is_cjk_char = |c: char| {
-                is_han_or_kana(c as u32)
+                is_han_or_kana(c)
                     || matches!(
                         c as u32,
                         0xAC00..=0xD7AF    // Hangul Syllables ~keep
