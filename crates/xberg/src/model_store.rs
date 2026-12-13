@@ -33,6 +33,7 @@ pub(crate) struct Trust {
 }
 
 impl Trust {
+    #[cfg(model_download)]
     pub(crate) fn current() -> Self {
         Self {
             owner: 0,
@@ -43,7 +44,7 @@ impl Trust {
 
     /// The current user as the trusted owner and a different effective user, without the kernel
     /// access probe the real user would fail, so a test can seal and verify a store it owns.
-    #[cfg(test)]
+    #[cfg(all(test, model_download))]
     pub(crate) fn standing_in_for_root() -> Self {
         let me = effective_uid();
         Self {
