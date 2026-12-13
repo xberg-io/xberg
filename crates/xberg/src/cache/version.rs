@@ -188,7 +188,8 @@
 /// Invalidate cached PDFs whose pictures were read at an assumed 72 ppi instead of the resolution their placement gives (#4116). ~keep
 /// Invalidate cached PDFs that held a word twice when the page drew it a second time on itself a fraction of a point away, as faux bold does (#4007). ~keep
 /// Invalidate cached PDFs whose restored native row of one-character values, such as a count of 5 and 3, was written beside the OCR copy of it (#4025). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 85;
+/// Invalidate cached PDFs whose short line set below two columns was read between the two halves of the columns, and whose paragraph that ran on in the next column was split at the column break (#4153). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 86;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -413,6 +414,7 @@ mod tests {
         (77, "66bdffceb90e0860144e5b26954c6e1f518b97853421f1e8f3e0dadde17dea6b"),
         (81, "133b6c8afcf7225f88b56f91ad54d7e71d05a3db2a4df94de773242a004e827b"),
         (82, "c0eae279652bcc98f413380f34f3e3a30dfcbc3eb26477f17e329c85be9f6952"),
+        (86, "4f16378c14d43385765ad67eae25fdcf3fdb7b6205c87d4cf41a3c81b1ccac8b"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

@@ -10,8 +10,6 @@ Prepared primarily on a "*cash basis*"
 - Receipts ("cash in"), taxes and other collections recorded when received.
 - Outlays ("cash out"), largely recorded when payment is made.
 
-## Budget Deficit vs. Net Operating Cost
-
 **Financial Report of the U.S. Government**
 
 Prepared on an "*accrual basis*" and "*modified cash basis*"
@@ -19,6 +17,8 @@ Prepared on an "*accrual basis*" and "*modified cash basis*"
 - Entity-based and retrospective – prior and present resources used to implement initiatives.
 - Revenue: Tax revenue (more than 90.0 percent of total revenue) recognized on modified cash basis (see Financial Statement Note 1.B). Remainder recognized when earned, but not necessarily received.
 - Costs: recognized when incurred, but not necessarily paid.
+
+## Budget Deficit vs. Net Operating Cost
 
 Three key components of the *Budget* process are: 1) appropriations; 2) obligations; and 3) outlays. An appropriation is a provision of law authorizing the expenditure of funds for a given purpose. Rescissions and cancellations are reductions in law of budgetary resources. They are considered permanent reductions unless legislation clearly indicates that the reduction is temporary. Once funds are appropriated by Congress, Treasury issues warrants that officially establish the amounts available to be obligated and spent (i.e., expended or outlaid) by each agency. An agency's obligation of funds is a binding agreement to outlay funds for a particular purpose immediately or in the future. The budget deficit is measured as the excess of outlays, or payments made by the government, over receipts, or cash received by the government. Net operating cost, calculated on an accrual basis, is the excess of costs (what the government has incurred but has not necessarily paid) over revenues (what the government has collected and expects to collect but has not necessarily received). As shown in Chart 1, net operating cost typically exceeds the budget deficit due largely to the inclusion of cost accruals associated with increases in estimated liabilities for the government's postemployment benefit programs for its military and civilian employees and veterans as well as environmental liabilities.
 
