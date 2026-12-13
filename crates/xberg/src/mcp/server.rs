@@ -356,8 +356,8 @@ impl XbergMcp {
         self.reject_remote_input_llm_stage(&input, &config)?;
         self.reject_local_input(&input)?;
 
-        let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
-        let output = crate::extract(input, &config).await;
+        let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+        let output = crate::extract_with_options(input, &config, &cancel_on_drop.options()).await;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
@@ -398,8 +398,13 @@ impl XbergMcp {
             self.reject_local_input(&options.input)?;
         }
 
-        let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
-        let output = crate::extract_batch_with_input_options(inputs, &config).await;
+        let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+        let output = crate::core::extract::extract_batch_with_input_options_and_options(
+            inputs,
+            &config,
+            &cancel_on_drop.options(),
+        )
+        .await;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);

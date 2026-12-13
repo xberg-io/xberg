@@ -115,7 +115,8 @@ pub(crate) async fn openweb_external_handler(
     }
 
     let (data, mime_type) = resolve_openweb_bytes(body.to_vec(), mime_type, filename_hint, &config).await?;
-    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+    config.cancel_token = cancel_on_drop.options().cancel;
     let request = ExtractionRequest::bytes(data, mime_type, config);
     let mut svc = state
         .extraction_service
@@ -179,7 +180,8 @@ pub(crate) async fn openweb_docling_handler(
     }
 
     let (data, mime_type) = resolve_openweb_bytes(data, mime_type, filename, &config).await?;
-    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut config);
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+    config.cancel_token = cancel_on_drop.options().cancel;
     let request = ExtractionRequest::bytes(data, mime_type, config);
     let mut svc = state
         .extraction_service

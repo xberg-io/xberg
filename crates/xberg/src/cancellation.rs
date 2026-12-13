@@ -17,17 +17,19 @@
 //!
 //! # Rust callers
 //!
-//! Rust callers may place one clone in `ExtractionConfig::cancel_token` and
+//! Rust callers pass one clone through [`ExtractOptions::with_cancel`] to
+//! `Engine::extract_with_options` or `Engine::extract_batch_with_options` and
 //! retain another clone in the application layer. Calling [`CancellationToken::cancel`]
 //! requests that extraction stop when the active pipeline reaches its next
-//! cancellation checkpoint. Cancellation is cooperative rather than immediate,
+//! cancellation checkpoint. One token passed to a batch call cancels every input
+//! of that batch. Cancellation is cooperative rather than immediate,
 //! so latency depends on the extractor and operation currently in progress.
 //!
 //! # FFI and bindings
 //!
 //! No binding exposes cancellation today. `crates/xberg-ffi` emits no
 //! cancellation handle and no `xberg_cancel*` symbol, and neither do the
-//! Python, Node, JNI, PHP or WASM crates. Both this type and the
+//! Python, Node, JNI, PHP or WASM crates. This type, [`ExtractOptions`] and the
 //! `ExtractionConfig::cancel_token` field carry `#[cfg_attr(alef, alef(skip))]`,
 //! so codegen can never emit one — any binding surface would have to be
 //! hand-written and hand-maintained.
@@ -44,7 +46,7 @@ use web_time::Instant;
 /// A lightweight, cloneable, one-shot cancellation token.
 ///
 /// Create one with [`CancellationToken::new`], pass one clone to extraction
-/// through `ExtractionConfig::cancel_token`, and retain another clone in the
+/// through [`ExtractOptions::with_cancel`], and retain another clone in the
 /// caller. Calling [`cancel`](Self::cancel) requests cooperative cancellation;
 /// extraction stops when it reaches an existing cancellation checkpoint.
 ///
@@ -57,16 +59,13 @@ use web_time::Instant;
 /// # Example
 ///
 /// ```
-/// use xberg::{ExtractionConfig, cancellation::CancellationToken};
+/// use xberg::cancellation::{CancellationToken, ExtractOptions};
 ///
 /// let caller_token = CancellationToken::new();
-/// let config = ExtractionConfig {
-///     cancel_token: Some(caller_token.clone()),
-///     ..Default::default()
-/// };
+/// let options = ExtractOptions::new().with_cancel(caller_token.clone());
 ///
 /// caller_token.cancel();
-/// assert!(config.cancel_token.is_some_and(|token| token.is_cancelled()));
+/// assert!(options.cancel.is_some_and(|token| token.is_cancelled()));
 /// ```
 #[cfg_attr(alef, alef(skip))]
 #[derive(Debug, Clone, Default)]
@@ -75,6 +74,59 @@ pub struct CancellationToken {
     stop: Arc<StopState>,
     /// Per-input page budget, copied by value when scoping a request.
     pub(crate) pdf_page_limit: Option<usize>,
+}
+
+/// Per-call options for `Engine::extract_with_options` and `Engine::extract_batch_with_options`.
+///
+/// Runtime state that belongs to one call rather than to the configuration. The engine installs
+/// [`cancel`](Self::cancel) into its per-call copy of the configuration, so the caller's
+/// `ExtractionConfig` is never modified. A token set here wins over one set on the configuration.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+#[cfg_attr(alef, alef(skip))]
+pub struct ExtractOptions {
+    /// Cancels the call, or every input of a batch call, when requested.
+    pub cancel: Option<CancellationToken>,
+}
+
+impl ExtractOptions {
+    /// Create options with no cancellation token.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Cancel the call through `token`.
+    #[must_use]
+    pub fn with_cancel(mut self, token: CancellationToken) -> Self {
+        self.cancel = Some(token);
+        self
+    }
+
+    /// The configuration one call runs with: `config` with this call's token installed.
+    ///
+    /// A token on the configuration and none here still cancels, with a warning, so 1.x callers keep
+    /// working; when both are set this call's token wins.
+    pub(crate) fn apply<'a>(
+        &self,
+        config: &'a crate::core::config::ExtractionConfig,
+    ) -> std::borrow::Cow<'a, crate::core::config::ExtractionConfig> {
+        match (&self.cancel, &config.cancel_token) {
+            (Some(token), existing) => {
+                let mut resolved = config.clone();
+                let mut installed = token.clone();
+                installed.pdf_page_limit = existing.as_ref().and_then(|e| e.pdf_page_limit);
+                resolved.cancel_token = Some(installed);
+                std::borrow::Cow::Owned(resolved)
+            }
+            (None, Some(_)) => {
+                tracing::warn!(
+                    "ExtractionConfig::cancel_token is engine-owned runtime state; pass the token through ExtractOptions"
+                );
+                std::borrow::Cow::Borrowed(config)
+            }
+            (None, None) => std::borrow::Cow::Borrowed(config),
+        }
+    }
 }
 
 /// Soft-stop state of one timed extraction.
@@ -300,11 +352,14 @@ pub(crate) struct CancelOnDrop(Option<CancellationToken>);
 
 #[cfg(any(feature = "api", feature = "mcp"))]
 impl CancelOnDrop {
-    /// Give `config` a fresh token and return the guard that cancels it on drop.
-    pub(crate) fn install(config: &mut crate::core::config::ExtractionConfig) -> Self {
-        let token = CancellationToken::new();
-        config.cancel_token = Some(token.clone());
-        Self(Some(token))
+    /// Create a fresh token and the guard that cancels it on drop.
+    pub(crate) fn new() -> Self {
+        Self(Some(CancellationToken::new()))
+    }
+
+    /// Per-call options carrying the guarded token.
+    pub(crate) fn options(&self) -> ExtractOptions {
+        ExtractOptions { cancel: self.0.clone() }
     }
 
     pub(crate) fn disarm(mut self) {
@@ -365,16 +420,14 @@ mod tests {
     #[cfg(any(feature = "api", feature = "mcp"))]
     #[test]
     fn cancel_on_drop_cancels_the_installed_token_only_while_armed() {
-        let mut config = crate::core::config::ExtractionConfig::default();
-        let guard = CancelOnDrop::install(&mut config);
-        let token = config.cancel_token.clone().expect("install sets a token");
+        let guard = CancelOnDrop::new();
+        let token = guard.options().cancel.expect("the guard holds a token");
         assert!(!token.is_cancelled());
         drop(guard);
         assert!(token.is_cancelled(), "dropping the guard must cancel the extraction");
 
-        let mut config = crate::core::config::ExtractionConfig::default();
-        let guard = CancelOnDrop::install(&mut config);
-        let token = config.cancel_token.clone().expect("install sets a token");
+        let guard = CancelOnDrop::new();
+        let token = guard.options().cancel.expect("the guard holds a token");
         guard.disarm();
         assert!(!token.is_cancelled(), "a disarmed guard must leave the token alone");
     }

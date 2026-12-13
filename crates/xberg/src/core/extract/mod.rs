@@ -9,6 +9,7 @@
 use std::sync::LazyLock;
 
 use crate::Result;
+use crate::cancellation::ExtractOptions;
 #[cfg(feature = "url-ingestion")]
 use crate::core::config::UrlExtractionConfig;
 use crate::core::config::{ExtractInput, ExtractInputWithOptions, ExtractionConfig, ExtractionResult};
@@ -22,6 +23,16 @@ static DEFAULT_ENGINE: LazyLock<crate::engine::Engine> = LazyLock::new(crate::en
 /// Extract content from a single bytes or URI input.
 pub async fn extract(input: ExtractInput, config: &ExtractionConfig) -> Result<ExtractionResult> {
     DEFAULT_ENGINE.extract(input, config).await
+}
+
+/// Extract content from a single bytes or URI input with per-call [`ExtractOptions`].
+#[cfg_attr(alef, alef(skip))]
+pub async fn extract_with_options(
+    input: ExtractInput,
+    config: &ExtractionConfig,
+    options: &ExtractOptions,
+) -> Result<ExtractionResult> {
+    DEFAULT_ENGINE.extract_with_options(input, config, options).await
 }
 
 /// Extract one input with per-input options, preserving single-document diagnostics and timeouts.
@@ -79,6 +90,29 @@ pub async fn extract_with_external_redaction(
 /// Extract content from multiple bytes or URI inputs.
 pub async fn extract_batch(inputs: Vec<ExtractInput>, config: &ExtractionConfig) -> Result<ExtractionResult> {
     DEFAULT_ENGINE.extract_batch(inputs, config).await
+}
+
+/// Extract content from multiple bytes or URI inputs with per-call [`ExtractOptions`].
+///
+/// One `options.cancel` token cancels every input of the batch.
+#[cfg_attr(alef, alef(skip))]
+pub async fn extract_batch_with_options(
+    inputs: Vec<ExtractInput>,
+    config: &ExtractionConfig,
+    options: &ExtractOptions,
+) -> Result<ExtractionResult> {
+    DEFAULT_ENGINE.extract_batch_with_options(inputs, config, options).await
+}
+
+#[cfg(any(feature = "api", feature = "mcp"))]
+pub(crate) async fn extract_batch_with_input_options_and_options(
+    inputs: Vec<ExtractInputWithOptions>,
+    config: &ExtractionConfig,
+    options: &ExtractOptions,
+) -> Result<ExtractionResult> {
+    DEFAULT_ENGINE
+        .extract_batch_with_input_options_and_options(inputs, config, options)
+        .await
 }
 
 /// Extract a batch whose inputs carry additional per-input options.

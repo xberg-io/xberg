@@ -848,11 +848,11 @@ pub(crate) async fn extract_handler(
     enforce_and_apply_api_uri_policy(&request.inputs, &mut final_config, api_allows_local_uri_inputs())?;
     apply_multipart_config_fields(&mut final_config, request.output_format, request.pdf_passwords);
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &final_config)?;
-    let cancel_on_drop = crate::cancellation::CancelOnDrop::install(&mut final_config);
-    let results = super::admission::run_holding_admission(
-        permit.map(|axum::Extension(permit)| permit),
-        extract_unified_inputs(inputs, final_config),
-    )
+    let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
+    let options = cancel_on_drop.options();
+    let results = super::admission::run_holding_admission(permit.map(|axum::Extension(permit)| permit), async move {
+        extract_unified_inputs(inputs, final_config, &options).await
+    })
     .await??;
     cancel_on_drop.disarm();
 
@@ -878,6 +878,7 @@ pub(crate) async fn extract_handler(
 async fn extract_unified_inputs(
     inputs: Vec<ResolvedApiExtractInput>,
     config: crate::core::config::ExtractionConfig,
+    options: &crate::cancellation::ExtractOptions,
 ) -> Result<ExtractionResult, ApiError> {
     if inputs.is_empty() {
         return Err(ApiError::validation(crate::error::XbergError::validation(
@@ -889,7 +890,7 @@ async fn extract_unified_inputs(
         .into_iter()
         .map(ResolvedApiExtractInput::into_core_input)
         .collect();
-    let mut result = crate::extract_batch_with_input_options(inputs, &config)
+    let mut result = crate::core::extract::extract_batch_with_input_options_and_options(inputs, &config, options)
         .await
         .map_err(ApiError::from)?;
     crate::core::config::remote_errors::redact_error_items(&mut result.errors);
@@ -1477,7 +1478,7 @@ pub(crate) async fn extract_async_handler(
     let Some(job_id) = state.job_store.create_job() else {
         return Err(too_many_jobs_error());
     };
-    effective_config.cancel_token = state.job_store.cancellation_token(&job_id);
+    let cancel_token = state.job_store.cancellation_token(&job_id);
 
     // Built before spawning so a task dropped before its first poll (runtime shutdown)
     // still releases the job's slot. ~keep
@@ -1489,6 +1490,7 @@ pub(crate) async fn extract_async_handler(
         guard,
         inputs,
         effective_config,
+        cancel_token,
         request.include_image_data,
         state.job_timeout_secs,
     ));
@@ -1535,6 +1537,7 @@ async fn run_extraction_job(
     guard: JobAbortGuard,
     inputs: Vec<ResolvedApiExtractInput>,
     effective_config: crate::core::config::ExtractionConfig,
+    cancel_token: Option<crate::cancellation::CancellationToken>,
     include_image_data: bool,
     job_timeout_secs: u64,
 ) {
@@ -1550,10 +1553,12 @@ async fn run_extraction_job(
 
     let timeout_secs = resolve_job_timeout_secs(effective_config.extraction_timeout_secs, job_timeout_secs);
     let timeout_dur = std::time::Duration::from_secs(timeout_secs);
-    let cancel_token = effective_config.cancel_token.clone();
+    let options = crate::cancellation::ExtractOptions {
+        cancel: cancel_token.clone(),
+    };
 
     let extraction_fut = async {
-        let results = extract_unified_inputs(inputs, effective_config)
+        let results = extract_unified_inputs(inputs, effective_config, &options)
             .await
             .map_err(|e| e.body.message)?;
         super::response::serialize_results(results, include_image_data)
@@ -1847,7 +1852,7 @@ mod tests {
             .resolve_config(&crate::ExtractionConfig::default())
             .expect("multipart config must resolve");
         let inputs = UnifiedExtractRequest::resolve_input_configs(parsed.inputs, &config).unwrap();
-        let result = extract_unified_inputs(inputs, config)
+        let result = extract_unified_inputs(inputs, config, &crate::cancellation::ExtractOptions::new())
             .await
             .expect("multipart input must extract");
         assert_eq!(result.results.len(), 1);
