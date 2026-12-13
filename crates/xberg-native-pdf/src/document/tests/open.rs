@@ -261,11 +261,10 @@ fn test_get_page_out_of_bounds() {
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_page_count_u32_returns_correct_value() {
+fn test_page_count_returns_correct_value() {
     let pdf = build_multi_page_pdf(3);
     let doc = PdfDocument::from_bytes(pdf).unwrap();
-    assert_eq!(doc.page_count_u32(), 3);
+    assert_eq!(doc.page_count().unwrap(), 3);
 }
 
 #[test]

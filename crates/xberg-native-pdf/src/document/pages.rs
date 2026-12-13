@@ -509,16 +509,6 @@ impl PdfDocument {
         }
     }
 
-    /// Get page count as u32 (legacy API).
-    ///
-    /// This is a convenience method that returns the page count as a u32.
-    /// It calls `page_count()` internally but converts the result
-    /// returns 0 if an error occurs (for backward compatibility).
-    #[deprecated(since = "0.1.0", note = "Use page_count() instead, which returns Result")]
-    pub fn page_count_u32(&self) -> u32 {
-        self.page_count().unwrap_or(0) as u32
-    }
-
     /// Returns the page index range `0..page_count`, or an empty range
     /// when `page_count()` fails.
     ///
