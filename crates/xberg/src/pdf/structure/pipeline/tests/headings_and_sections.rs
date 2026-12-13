@@ -1539,7 +1539,7 @@ fn merged_scan_page(second_read_counts: bool) -> Vec<SegmentData> {
     for _ in 0..20 {
         let mut line = role_seg(&"a long line only the second read holds ".repeat(3), 20.0, false, None);
         if !second_read_counts {
-            line.heading_text = Some(Box::from(""));
+            line.merge_read = Some(Box::new(crate::pdf::hierarchy::MergeRead::SecondOnly));
         }
         page.push(line);
     }

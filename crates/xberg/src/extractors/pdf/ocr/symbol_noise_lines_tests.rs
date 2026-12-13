@@ -471,3 +471,141 @@ fn the_page_level_pruners_drop_a_lone_capitalized_trigram_and_keep_a_marked_one(
     let texts: Vec<&str> = document.elements.iter().map(|element| element.text.as_str()).collect();
     assert_eq!(texts, vec!["SECTION TITLE"]);
 }
+
+mod merged_lines {
+    use super::*;
+    use crate::pdf::hierarchy::{FirstLineId, FirstRead, MergeRead, SegmentData};
+    use crate::pdf::structure::types::{PdfLine, PdfParagraph};
+
+    fn line(text: &str, merge_read: Option<MergeRead>, y: f32) -> PdfLine {
+        PdfLine {
+            native_scripts: Vec::new(),
+            segments: vec![SegmentData {
+                text: text.to_owned(),
+                x: 0.0,
+                y,
+                width: 100.0,
+                height: 10.0,
+                font_size: 10.0,
+                is_bold: false,
+                is_italic: false,
+                is_monospace: false,
+                baseline_y: y,
+                rotation_degrees: 0.0,
+                assigned_role: None,
+                ocr_heading_spans: None,
+                merge_read: merge_read.map(Box::new),
+                ink_extent: None,
+            }],
+            baseline_y: Some(y),
+            dominant_font_size: 10.0,
+            is_bold: false,
+            is_monospace: false,
+        }
+    }
+
+    fn first(text: &str, y: f32) -> Option<MergeRead> {
+        Some(MergeRead::First(FirstRead {
+            id: FirstLineId {
+                block: [0, 0, 100, 100],
+                index: y as u32,
+            },
+            text: text.into(),
+            x: 0.0,
+            y,
+            width: 100.0,
+            height: 10.0,
+            font_size: 10.0,
+            heading: None,
+        }))
+    }
+
+    fn paragraph(lines: Vec<PdfLine>) -> PdfParagraph {
+        let word_count = PdfParagraph::compute_word_count("", &lines);
+        PdfParagraph {
+            text: String::new(),
+            lines,
+            dominant_font_size: 10.0,
+            heading_level: None,
+            is_bold: false,
+            is_list_item: false,
+            is_code_block: false,
+            is_formula: false,
+            is_page_furniture: false,
+            layout_class: None,
+            layout_region_path: None,
+            ocr_source_spans: Vec::new(),
+            caption_for: None,
+            block_bbox: None,
+            word_count,
+        }
+    }
+
+    fn texts(paragraphs: &[PdfParagraph]) -> Vec<String> {
+        paragraphs
+            .iter()
+            .flat_map(|p| p.lines.iter().map(segment_line_text))
+            .collect()
+    }
+
+    fn state(paragraphs: &[PdfParagraph], slot: usize, line: usize) -> &'static str {
+        match paragraphs[slot].lines[line].segments[0].merge_read.as_deref() {
+            Some(MergeRead::First(_)) => "first",
+            Some(MergeRead::PrunedFirst(first)) if &*first.text == "~ ^ | ` ~" => "pruned first",
+            Some(MergeRead::PrunedFirst(_)) => "pruned first, text changed",
+            Some(MergeRead::SecondOnly) => "second only",
+            None => "none",
+        }
+    }
+
+    #[test]
+    fn a_merged_line_whose_first_read_text_is_symbol_noise_keeps_its_words_and_leaves_the_first_read() {
+        // The second read reworded a first-read noise line into a word; the prune removes the first read's text.
+        let mut paragraphs = vec![
+            paragraph(vec![line("word", first("~ ^ | ` ~", 10.0), 10.0)]),
+            paragraph(vec![line("alpha bravo", first("alpha bravo", 30.0), 30.0)]),
+        ];
+        prune_paragraphs(&mut paragraphs);
+        assert_eq!(
+            texts(&paragraphs),
+            ["word", "alpha bravo"],
+            "the second read's words stay"
+        );
+        assert_eq!(
+            state(&paragraphs, 0, 0),
+            "pruned first",
+            "the line leaves the first read"
+        );
+        assert_eq!(state(&paragraphs, 1, 0), "first");
+    }
+
+    #[test]
+    fn a_merged_line_whose_first_read_text_is_a_word_or_absent_stays_with_the_prune() {
+        let mut held = paragraph(vec![
+            line("alpha bravo", first("alpha bravo", 50.0), 50.0),
+            line("~ ^ | ` ~", first("~ ^ | ` ~", 60.0), 60.0),
+        ]);
+        held.text = "alpha bravo\n~ ^ | ` ~".to_owned();
+        let mut paragraphs = vec![
+            paragraph(vec![
+                line("word", first("ward", 10.0), 10.0),
+                line("delta", None, 20.0),
+                line("echo", Some(MergeRead::SecondOnly), 30.0),
+                line("~ ^ | ` ~", first("~ ^ | ` ~", 40.0), 40.0),
+            ]),
+            held,
+        ];
+        prune_paragraphs(&mut paragraphs);
+        assert_eq!(
+            (0..3).map(|line| state(&paragraphs, 0, line)).collect::<Vec<_>>(),
+            ["first", "none", "second only"]
+        );
+        assert_eq!(paragraphs[0].lines.len(), 3, "a line noisy in both reads is pruned");
+        assert_eq!(paragraphs[1].text, "alpha bravo");
+        assert_eq!(
+            state(&paragraphs, 1, 1),
+            "first",
+            "a line noisy in both reads stays a first-read line"
+        );
+    }
+}

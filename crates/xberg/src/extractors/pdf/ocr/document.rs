@@ -2680,16 +2680,19 @@ pub(super) fn undo_auto_rotate_document_bboxes(
         None if matches!(correction_degrees, 90 | 270) => (f64::from(render_height), f64::from(render_width)),
         None => (f64::from(render_width), f64::from(render_height)),
     };
-    for element in &mut doc.elements {
-        let Some(bbox) = element.bbox.as_mut() else {
-            continue;
-        };
+    let undo_bbox = |bbox: &mut crate::types::extraction::BoundingBox| {
         let (x0, y0) = undo_auto_rotate_point(bbox.x0, bbox.y0, correction_degrees, processed_width, processed_height);
         let (x1, y1) = undo_auto_rotate_point(bbox.x1, bbox.y1, correction_degrees, processed_width, processed_height);
         bbox.x0 = x0.min(x1);
         bbox.x1 = x0.max(x1);
         bbox.y0 = y0.min(y1);
         bbox.y1 = y0.max(y1);
+    };
+    for element in &mut doc.elements {
+        crate::types::internal::map_first_read_block(element, undo_bbox);
+        if let Some(bbox) = element.bbox.as_mut() {
+            undo_bbox(bbox);
+        }
     }
 }
 
@@ -5518,7 +5521,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
-            heading_text: None,
+            merge_read: None,
             ink_extent: None,
         };
         let line = crate::pdf::structure::types::PdfLine {

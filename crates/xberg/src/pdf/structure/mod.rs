@@ -8,6 +8,7 @@ mod assembly;
 mod classify;
 pub(crate) mod constants;
 mod display_math;
+mod first_read;
 pub(crate) mod geometry;
 pub(crate) mod layout_classify;
 pub(crate) mod layout_debug;

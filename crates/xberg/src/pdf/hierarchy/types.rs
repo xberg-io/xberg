@@ -50,11 +50,65 @@ pub struct SegmentData {
     /// when the heading level is unknown and must be inferred via font-size clustering.
     pub assigned_role: Option<u8>,
     pub(crate) ocr_heading_spans: Option<Box<[crate::types::internal::OcrSourceSpan]>>,
-    /// The text the heading map counts for this segment in place of `text`: the first read's text of
-    /// a line the second read reworded, and empty for a line only the second read holds. `None` counts `text`.
-    pub(crate) heading_text: Option<Box<str>>,
+    /// Which read of a merged scan page the segment comes from. `None` on every other page.
+    pub(crate) merge_read: Option<Box<MergeRead>>,
     /// Where the segment's visible glyphs lie along x, read through [`Self::upright_ink_extent`].
     pub(crate) ink_extent: Option<InkExtent>,
+}
+
+/// Which read of a merged scan page a segment comes from.
+#[derive(Debug, Clone)]
+pub(crate) enum MergeRead {
+    /// A line only the second read holds.
+    SecondOnly,
+    /// A line of the first read, which the second read may have reworded.
+    First(FirstRead),
+    /// A line of the first read whose first-read text the symbol-noise prune removes, while the merged
+    /// line holds words the prune keeps. The line keeps those words, its identity and its heading block,
+    /// but no decision made from the first read's text counts it.
+    PrunedFirst(FirstRead),
+}
+
+impl MergeRead {
+    /// Takes a line of the first read out of the first read: [`MergeRead::First`] becomes
+    /// [`MergeRead::PrunedFirst`]. Any other state stays.
+    pub(crate) fn leave_first_read(&mut self) {
+        *self = match std::mem::replace(self, Self::SecondOnly) {
+            Self::First(first) => Self::PrunedFirst(first),
+            other => other,
+        };
+    }
+}
+
+/// A line of the first read of a merged scan page: who it is, and the line as the first read alone
+/// placed and sized it. The segment holds the merged line, which the second read may have reworded or
+/// moved; the first read's own assembly of the page must run on what this holds.
+#[derive(Debug, Clone)]
+pub(crate) struct FirstRead {
+    pub(crate) id: FirstLineId,
+    pub(crate) text: Box<str>,
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+    pub(crate) font_size: f32,
+    /// The heading paragraph the first read's assembly makes of the line, once that assembly has run.
+    pub(crate) heading: Option<HeadingBlock>,
+}
+
+/// The identity of a first-read line on its page: the box of the block that holds it, and its index in
+/// the block. The merge never changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct FirstLineId {
+    pub(crate) block: [u32; 4],
+    pub(crate) index: u32,
+}
+
+/// A heading paragraph of the first read of a page: its index among the page's paragraphs, and its level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeadingBlock {
+    pub(crate) index: u32,
+    pub(crate) level: u8,
 }
 
 /// The x range of a segment's visible glyphs, without the character and word spacing and the padding
@@ -161,7 +215,7 @@ mod tests {
             rotation_degrees,
             assigned_role: None,
             ocr_heading_spans: None,
-            heading_text: None,
+            merge_read: None,
             ink_extent: None,
         }
     }

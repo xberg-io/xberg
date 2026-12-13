@@ -797,7 +797,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
-        heading_text: None,
+        merge_read: None,
         ink_extent: None,
     };
     let segment = |text: &str, row: usize, x: f32, width: f32| tall_segment(text, row, x, width, 1);

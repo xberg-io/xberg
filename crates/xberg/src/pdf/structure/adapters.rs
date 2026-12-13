@@ -5,6 +5,8 @@
 // WASM `ocr-wasm` feature set.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 use super::types;
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+use crate::pdf::hierarchy::{FirstLineId, FirstRead, MergeRead};
 
 /// Separate points-per-pixel scale factors for [`resolve_ocr_font_size_pt`]'s two
 /// geometric fallback branches.
@@ -1043,10 +1045,15 @@ fn make_ocr_line_paragraphs(
         .map(|(line_index, text)| {
             let mut paragraph =
                 make_ocr_line_paragraph(text, line_index, line_count, block_bbox, font_size, is_bold, is_italic);
-            if let Some(heading_text) = heading_text_of_line(element, line_index, line_count)
-                && let Some(segment) = paragraph.lines.first_mut().and_then(|line| line.segments.first_mut())
-            {
-                segment.heading_text = Some(heading_text);
+            if let Some(segment) = paragraph.lines.first_mut().and_then(|line| line.segments.first_mut()) {
+                let first_read = FirstReadPlacement {
+                    page_height,
+                    font_size_scale,
+                    block_median_pt,
+                    is_bold,
+                    is_italic,
+                };
+                segment.merge_read = merge_read_of_line(element, line_index, line_count, text, &first_read);
             }
             let line_end = offset + text.len();
             for span in &element.ocr_source_spans {
@@ -1060,6 +1067,85 @@ fn make_ocr_line_paragraphs(
             paragraph
         })
         .collect()
+}
+
+/// What the font and the frame of an element give to the line the first read alone would place.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct FirstReadPlacement {
+    page_height: f32,
+    font_size_scale: OcrFontSizeScale,
+    block_median_pt: Option<f32>,
+    is_bold: bool,
+    is_italic: bool,
+}
+
+/// Where one line of an element of a merged page comes from: only the second read, or the first read,
+/// with the line as the first read alone places and sizes it from the box it had of its block. `None`
+/// for an element that is not from a merge. The text of the line is what the heading map counts.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn merge_read_of_line(
+    element: &crate::types::internal::InternalElement,
+    line_index: usize,
+    line_count: usize,
+    text: &str,
+    placement: &FirstReadPlacement,
+) -> Option<Box<MergeRead>> {
+    let counted = heading_text_of_line(element, line_index, line_count);
+    if counted.as_deref() == Some("") {
+        return Some(Box::new(MergeRead::SecondOnly));
+    }
+    let block = first_read_block(element)?;
+    let first_text = counted.as_deref().unwrap_or(text);
+    let bbox = (
+        block[0] as f32,
+        placement.page_height - block[3] as f32,
+        block[2] as f32,
+        placement.page_height - block[1] as f32,
+    );
+    let font_size = resolve_ocr_font_size_pt(
+        element,
+        Some(bbox),
+        line_count,
+        placement.font_size_scale,
+        placement.block_median_pt,
+    );
+    let placed = make_ocr_line_paragraph(
+        first_text,
+        line_index,
+        line_count,
+        Some(bbox),
+        font_size,
+        placement.is_bold,
+        placement.is_italic,
+    );
+    let segment = placed.lines.first()?.segments.first()?;
+    Some(Box::new(MergeRead::First(FirstRead {
+        id: FirstLineId {
+            block,
+            index: u32::try_from(line_index).ok()?,
+        },
+        text: Box::from(first_text),
+        x: segment.x,
+        y: segment.y,
+        width: segment.width,
+        height: segment.height,
+        font_size: segment.font_size,
+        heading: None,
+    })))
+}
+
+/// The box of the block of an element as the first read alone had it, or `None` when the element is
+/// not a first-read element of a merged page.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn first_read_block(element: &crate::types::internal::InternalElement) -> Option<[u32; 4]> {
+    let recorded = element
+        .attributes
+        .as_ref()?
+        .get(crate::types::internal::OCR_FIRST_READ_BLOCK_ATTRIBUTE)?;
+    let mut edges = recorded
+        .split(' ')
+        .map(|edge| edge.parse::<f64>().ok().map(|edge| edge as u32));
+    Some([edges.next()??, edges.next()??, edges.next()??, edges.next()??])
 }
 
 /// The text the heading map counts for one line of an element of a merged page, or `None` when the
@@ -2000,7 +2086,7 @@ fn make_ocr_pdf_line(
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
-        heading_text: None,
+        merge_read: None,
         ink_extent: None,
     };
     types::PdfLine {
@@ -2118,21 +2204,31 @@ mod tests {
             x1: 200.0,
             y1: 50.0,
         });
-        elem.attributes.get_or_insert_with(Default::default).insert(
+        let attributes = elem.attributes.get_or_insert_with(Default::default);
+        attributes.insert(
             crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
             recorded.to_owned(),
+        );
+        attributes.insert(
+            crate::types::internal::OCR_FIRST_READ_BLOCK_ATTRIBUTE.to_owned(),
+            "10 10 200 50".to_owned(),
         );
         doc.push_element(elem);
         doc
     }
 
+    /// The text the heading map counts for each line: nothing for a line only the second read holds.
     fn counted_texts(doc: &InternalDocument) -> Vec<Option<String>> {
         let paragraphs = ocr_doc_to_paragraphs(doc, 1000, OcrFontSizeScale::uniform(1.0));
         let pages = [paragraphs];
         segments_from_ocr_pages(&pages)
             .remove(0)
             .into_iter()
-            .map(|segment| segment.heading_text.map(String::from))
+            .map(|segment| match segment.merge_read.as_deref() {
+                Some(MergeRead::SecondOnly | MergeRead::PrunedFirst(_)) => Some(String::new()),
+                Some(MergeRead::First(first)) => Some(first.text.to_string()),
+                None => None,
+            })
             .collect()
     }
 
@@ -2154,7 +2250,61 @@ mod tests {
     #[test]
     fn an_element_recording_another_line_count_counts_its_own_text() {
         let doc = element_recording_heading_text("alpha bravo\ndelta echo", "alpha");
-        assert_eq!(counted_texts(&doc), [None, None]);
+        assert_eq!(
+            counted_texts(&doc),
+            [Some("alpha bravo".to_owned()), Some("delta echo".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_first_read_line_keeps_the_place_and_the_identity_the_first_read_gave_it() {
+        // The merged element is the second read's box (10 to 300); the first read had the block 10 to 200
+        // and two lines, so the first line sits on the upper half of the block.
+        let mut doc = element_recording_heading_text("alpha bravo charlie\ndelta echo", "alpha bravo\ndelta");
+        let element = &mut doc.elements[0];
+        element.bbox = Some(BoundingBox {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 300.0,
+            y1: 90.0,
+        });
+        let paragraphs = ocr_doc_to_paragraphs(&doc, 1000, OcrFontSizeScale::uniform(1.0));
+        let segments = segments_from_ocr_pages(&[paragraphs]).remove(0);
+        let merged_height = segments[0].height;
+        let Some(MergeRead::First(first)) = segments[0].merge_read.as_deref() else {
+            panic!("the first line comes from the first read");
+        };
+        assert_eq!(
+            first.id,
+            FirstLineId {
+                block: [10, 10, 200, 50],
+                index: 0
+            }
+        );
+        assert_eq!(first.text.as_ref(), "alpha bravo");
+        assert_eq!((first.x, first.width, first.height), (10.0, 190.0, 20.0));
+        assert_eq!(
+            first.y,
+            1000.0 - 30.0,
+            "the bottom of the first line of the first read's block"
+        );
+        assert_ne!(
+            first.height, merged_height,
+            "the merged line is taller than the first read's line"
+        );
+        let Some(MergeRead::First(second)) = segments[1].merge_read.as_deref() else {
+            panic!("the second line comes from the first read");
+        };
+        assert_eq!(second.id.index, 1);
+    }
+
+    #[test]
+    fn an_element_without_a_first_read_box_is_not_from_the_merge() {
+        let mut doc = element_recording_heading_text("alpha bravo", "alpha bravo");
+        if let Some(attributes) = doc.elements[0].attributes.as_mut() {
+            attributes.remove(crate::types::internal::OCR_FIRST_READ_BLOCK_ATTRIBUTE);
+        }
+        assert_eq!(counted_texts(&doc), [None]);
     }
 
     fn sparse_line_document(lines: &[(&str, f64, f64)]) -> InternalDocument {

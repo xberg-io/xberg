@@ -773,7 +773,7 @@ fn segment_key_borrowed_comparisons_agree_with_owned_key_equality() {
         is_monospace: false,
         assigned_role: None,
         ocr_heading_spans: None,
-        heading_text: None,
+        merge_read: None,
         ink_extent: None,
     };
     let variants: Vec<SegmentData> = vec![

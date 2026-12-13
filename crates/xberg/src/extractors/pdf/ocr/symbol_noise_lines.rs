@@ -344,6 +344,7 @@ pub(super) fn prune_paragraphs(paragraphs: &mut Vec<PdfParagraph>) {
 }
 
 pub(super) fn prune_paragraphs_with_retention(paragraphs: &mut Vec<PdfParagraph>, retained: Option<&str>) {
+    leave_first_read_where_pruned(paragraphs, retained);
     paragraphs.retain_mut(|paragraph| {
         if !paragraph.text.is_empty() {
             let (text, removed) = prune_text_with_retention(&paragraph.text, retained);
@@ -360,6 +361,28 @@ pub(super) fn prune_paragraphs_with_retention(paragraphs: &mut Vec<PdfParagraph>
             .retain(|line| !prunable_line(&segment_line_text(line), retained));
         before == paragraph.lines.len() || !paragraph.lines.is_empty()
     });
+}
+
+/// A line of a merged page whose first-read text the prune removes, while the prune keeps the line's own
+/// words, keeps those words and leaves the first read (#3984). The first read alone never shows the line,
+/// so no decision made from the first read may count it.
+fn leave_first_read_where_pruned(paragraphs: &mut [PdfParagraph], retained: Option<&str>) {
+    use crate::pdf::hierarchy::MergeRead;
+    for line in paragraphs.iter_mut().flat_map(|paragraph| paragraph.lines.iter_mut()) {
+        let first_read_pruned = line.segments.first().is_some_and(|segment| {
+            matches!(segment.merge_read.as_deref(), Some(MergeRead::First(first)) if prunable_line(&first.text, retained))
+        });
+        if !first_read_pruned || prunable_line(&segment_line_text(line), retained) {
+            continue;
+        }
+        for read in line
+            .segments
+            .iter_mut()
+            .filter_map(|segment| segment.merge_read.as_deref_mut())
+        {
+            read.leave_first_read();
+        }
+    }
 }
 
 /// Rebuilds an element's text without its noise lines and moves each annotation that sits

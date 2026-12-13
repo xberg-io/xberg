@@ -1535,3 +1535,52 @@ fn test_structured_mixed_merge_reindexes_pages_with_assets() {
     );
     assert!(!native.elements.iter().any(|element| element.text == "stale page"));
 }
+
+/// #3984: the turn back of a backend result maps the first-read block box a merged element records with the
+/// element box, so the first read's view of the page sits in the page frame.
+#[cfg(all(feature = "ocr", feature = "pdf"))]
+#[test]
+fn the_first_read_block_box_turns_with_the_element_box_when_the_backend_result_is_turned_back() {
+    use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_FIRST_READ_BLOCK_ATTRIBUTE};
+    use crate::types::ocr_elements::OcrElementLevel;
+
+    let mut doc = InternalDocument::new("pdf");
+    let mut element = InternalElement::text(
+        ElementKind::OcrText {
+            level: OcrElementLevel::Block,
+        },
+        "word",
+        0,
+    );
+    element.bbox = Some(BoundingBox {
+        x0: 10.0,
+        y0: 20.0,
+        x1: 30.0,
+        y1: 60.0,
+    });
+    element
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(OCR_FIRST_READ_BLOCK_ATTRIBUTE.to_owned(), "10 20 30 60".to_owned());
+    doc.push_element(element);
+    let mut result = crate::types::ExtractedDocument {
+        ocr_internal_document: Some(doc),
+        ..Default::default()
+    };
+
+    undo_upright_raster_correction(&mut result, 90, 200, 100);
+
+    let element = &result.ocr_internal_document.expect("the document stays").elements[0];
+    let bbox = element.bbox.expect("the element keeps its box");
+    assert_ne!(
+        (bbox.x0, bbox.y0, bbox.x1, bbox.y1),
+        (10.0, 20.0, 30.0, 60.0),
+        "the element box turns"
+    );
+    assert_eq!(
+        element.attributes.as_ref().expect("attributes")[OCR_FIRST_READ_BLOCK_ATTRIBUTE],
+        format!("{} {} {} {}", bbox.x0, bbox.y0, bbox.x1, bbox.y1),
+        "the recorded first-read block takes the turn of the element box"
+    );
+}

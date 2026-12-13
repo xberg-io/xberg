@@ -18,7 +18,9 @@ use crate::ocr::hocr_parser::{
     HocrLineSummary, PositionedWord, WordReading, hocr_line_summaries, parse_hocr_merge_lines,
 };
 use crate::types::extraction::BoundingBox;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_HEADING_TEXT_ATTRIBUTE};
+use crate::types::internal::{
+    ElementKind, InternalDocument, InternalElement, OCR_FIRST_READ_BLOCK_ATTRIBUTE, OCR_HEADING_TEXT_ATTRIBUTE,
+};
 use std::collections::{HashMap, HashSet};
 use xberg_tesseract::TessPageSegMode;
 
@@ -411,6 +413,7 @@ fn reflow_place(
     for (slot, &id) in place.first.iter().enumerate() {
         let mut words = std::mem::take(&mut assigned[slot]);
         if words.is_empty() {
+            replacements.insert(first[id].key, first[id].words.clone());
             continue;
         }
         words.sort_by_key(|word| word.bbox[0]);
@@ -446,19 +449,28 @@ fn merge_reads(
     (!tips_page).then_some(merged)
 }
 
-/// Records on each element of the merged first read that the second read reworded the text of the
-/// first read, so the heading map counts the font mass of the first read and the second read adds
-/// body text only. The elements pair by place: they are the same lines with their first-read words.
-fn record_first_read_text(merged: &mut [InternalElement], unworded: &[InternalElement]) {
-    if merged.len() != unworded.len() {
+/// Records on each element of the merged first read what the first read alone made of it. The
+/// elements pair by place: they are the same lines with their first-read words. The box of the block
+/// stays the box of the first read, which the second read's words move. Where the second read
+/// reworded the text, the first read's text goes with it, so the heading map counts the font mass of
+/// the first read and the second read adds body text only.
+fn record_first_read(merged: &mut [InternalElement], first_read: &[InternalElement]) {
+    if merged.len() != first_read.len() {
         return;
     }
-    for (element, first) in merged.iter_mut().zip(unworded) {
+    for (element, first) in merged.iter_mut().zip(first_read) {
+        if element.text.split('\n').count() != first.text.split('\n').count() {
+            continue;
+        }
+        let attributes = element.attributes.get_or_insert_with(Default::default);
+        if let Some(bbox) = &first.bbox {
+            attributes.insert(
+                OCR_FIRST_READ_BLOCK_ATTRIBUTE.to_owned(),
+                format!("{} {} {} {}", bbox.x0, bbox.y0, bbox.x1, bbox.y1),
+            );
+        }
         if element.text != first.text {
-            element
-                .attributes
-                .get_or_insert_with(Default::default)
-                .insert(OCR_HEADING_TEXT_ATTRIBUTE.to_owned(), first.text.clone());
+            attributes.insert(OCR_HEADING_TEXT_ATTRIBUTE.to_owned(), first.text.clone());
         }
     }
 }
@@ -518,11 +530,9 @@ fn merge_reads_claiming(
     .document;
     let second_document =
         parse_hocr_merge_lines(second_hocr, filter, page_offset, &keep_second, None, table, protected).document;
-    if !replacements.is_empty() {
-        let unworded =
-            parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, table, protected).document;
-        record_first_read_text(&mut first_document.elements, &unworded.elements);
-    }
+    let unworded =
+        parse_hocr_merge_lines(first_hocr, filter, page_offset, &keep_first, None, table, protected).document;
+    record_first_read(&mut first_document.elements, &unworded.elements);
 
     // The paragraphs of the first read keep their order. A paragraph of the second read goes before
     // the first paragraph of the first read that lies below it. ~keep
@@ -968,5 +978,36 @@ mod tests {
             .map(|w| w.text.as_str())
             .collect();
         assert_eq!(words, ["alpha", "bravo"]);
+    }
+
+    #[test]
+    fn a_first_read_line_that_gets_no_second_read_word_keeps_its_own_words() {
+        // A one-character line between two lines of a heading; the second read holds the two lines only.
+        let first = vec![
+            line_of(
+                [10, 100, 210, 130],
+                &[("Alpha", [10, 100, 100, 130]), ("Bravo", [110, 100, 210, 130])],
+            ),
+            line_of([300, 140, 310, 150], &[("9", [300, 140, 310, 150])]),
+            line_of([10, 160, 210, 190], &[("Charlie", [10, 160, 120, 190])]),
+        ];
+        let second = vec![line_of(
+            [10, 100, 210, 190],
+            &[
+                ("Alpha", [10, 100, 100, 130]),
+                ("Bravo", [110, 100, 210, 130]),
+                ("Charlie", [10, 160, 120, 190]),
+            ],
+        )];
+        let place = Place {
+            first: vec![0, 1, 2],
+            second: vec![0],
+        };
+        let mut replacements = HashMap::new();
+        reflow_place(&place, &first, &second, &mut replacements);
+        let words: Option<Vec<&str>> = replacements
+            .get(&first[1].key)
+            .map(|words| words.iter().map(|w| w.text.as_str()).collect());
+        assert_eq!(words, Some(vec!["9"]), "the line stays with the first read's words");
     }
 }

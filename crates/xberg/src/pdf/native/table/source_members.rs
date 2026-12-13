@@ -396,7 +396,7 @@ fn redistributed_key(span: &TextSpan) -> SegmentKey {
         rotation_degrees: span.rotation_degrees,
         assigned_role: None,
         ocr_heading_spans: None,
-        heading_text: None,
+        merge_read: None,
         ink_extent: None,
     })
 }

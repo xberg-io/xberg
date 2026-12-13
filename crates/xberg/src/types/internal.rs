@@ -53,6 +53,30 @@ pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:ren
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
 pub(crate) const OCR_HEADING_TEXT_ATTRIBUTE: &str = "xberg:internal:ocr-heading-text";
+/// The box of the block as the first read alone has it, `x0 y0 x1 y1`, on each OCR element of a merged
+/// page that holds first-read lines. The second read moves the words of a line, so the block of the
+/// merged element is not the block of the first read. An element only the second read holds has none.
+pub(crate) const OCR_FIRST_READ_BLOCK_ATTRIBUTE: &str = "xberg:internal:ocr-first-read-block";
+
+/// Maps the first-read block box an element records with `map`, the map its own box takes, so the
+/// record stays in the frame of the element box.
+#[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
+pub(crate) fn map_first_read_block(element: &mut InternalElement, map: impl Fn(&mut BoundingBox)) {
+    let Some(recorded) = element
+        .attributes
+        .as_mut()
+        .and_then(|attributes| attributes.get_mut(OCR_FIRST_READ_BLOCK_ATTRIBUTE))
+    else {
+        return;
+    };
+    let edges: Vec<f64> = recorded.split(' ').filter_map(|edge| edge.parse().ok()).collect();
+    let [x0, y0, x1, y1] = edges[..] else {
+        return;
+    };
+    let mut bbox = BoundingBox { x0, y0, x1, y1 };
+    map(&mut bbox);
+    *recorded = format!("{} {} {} {}", bbox.x0, bbox.y0, bbox.x1, bbox.y1);
+}
 
 const SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE: &str = "xberg:internal:suppress-image-ocr-render";
 

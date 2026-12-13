@@ -766,7 +766,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
-        heading_text: None,
+        merge_read: None,
         ink_extent: None,
     }];
 
@@ -824,7 +824,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
-            heading_text: None,
+            merge_read: None,
             ink_extent: None,
         }];
 
@@ -1390,7 +1390,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
-            heading_text: None,
+            merge_read: None,
             ink_extent: None,
         }];
         let lines = vec![super::super::types::PdfLine {

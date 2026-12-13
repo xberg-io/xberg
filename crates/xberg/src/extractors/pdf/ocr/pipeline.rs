@@ -10087,6 +10087,7 @@ fn undo_result_rotation(result: &mut crate::types::ExtractedDocument, correction
     if let Some(doc) = result.ocr_internal_document.as_mut() {
         let raw_resize = result.raw_ocr_source_frame.is_some();
         for element in &mut doc.elements {
+            crate::types::internal::map_first_read_block(element, undo_bbox);
             if let Some(bbox) = element.bbox.as_mut() {
                 undo_bbox(bbox);
             }
@@ -10708,7 +10709,7 @@ mod mixed_fallback_furniture_tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
-            heading_text: None,
+            merge_read: None,
             ink_extent: None,
         };
         PdfParagraph {

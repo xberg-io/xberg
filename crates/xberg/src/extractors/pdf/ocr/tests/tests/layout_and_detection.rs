@@ -1523,3 +1523,65 @@ fn build_mixed_ocr_page_document_rescales_element_bbox_into_page_points() {
         bbox.y1
     );
 }
+
+/// #3984: the box a merged element records of its first-read block takes the same turn back as the element
+/// box, so the first read's view of a turned page sits in the page frame.
+#[cfg(feature = "pdf")]
+#[test]
+fn the_first_read_block_box_turns_with_the_element_box_when_the_page_was_rotated() {
+    use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_FIRST_READ_BLOCK_ATTRIBUTE};
+    use crate::types::ocr_elements::OcrElementLevel;
+
+    let mut doc = InternalDocument::new("pdf");
+    let mut element = InternalElement::text(
+        ElementKind::OcrText {
+            level: OcrElementLevel::Block,
+        },
+        "word",
+        0,
+    );
+    element.bbox = Some(BoundingBox {
+        x0: 10.0,
+        y0: 20.0,
+        x1: 30.0,
+        y1: 60.0,
+    });
+    element
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(OCR_FIRST_READ_BLOCK_ATTRIBUTE.to_owned(), "10 20 30 60".to_owned());
+    doc.push_element(element);
+    let mut metadata = crate::types::Metadata::default();
+    for (key, value) in [
+        (
+            crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY,
+            serde_json::Value::Bool(true),
+        ),
+        (
+            crate::ocr_metadata_keys::OCR_ORIENTATION_DEGREES_METADATA_KEY,
+            serde_json::json!(90),
+        ),
+        (
+            crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY,
+            serde_json::json!(100),
+        ),
+        (
+            crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY,
+            serde_json::json!(200),
+        ),
+    ] {
+        metadata.additional.insert(std::borrow::Cow::Borrowed(key), value);
+    }
+
+    undo_auto_rotate_document_bboxes(&mut doc, &metadata, 200, 100);
+
+    let element = &doc.elements[0];
+    let bbox = element.bbox.expect("the element keeps its box");
+    assert_eq!((bbox.x0, bbox.y0, bbox.x1, bbox.y1), (140.0, 10.0, 180.0, 30.0));
+    assert_eq!(
+        element.attributes.as_ref().expect("attributes")[OCR_FIRST_READ_BLOCK_ATTRIBUTE],
+        "140 10 180 30",
+        "the recorded first-read block is in the page frame"
+    );
+}
