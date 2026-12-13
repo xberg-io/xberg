@@ -134,7 +134,13 @@ impl<'doc> TextExtractor<'doc> {
     ///   (or below it by the same — covers subscript too), and
     /// - its X falls between the base's right edge and one base
     ///   font_size beyond (the position a superscript would
-    ///   appear when typeset directly after the base).
+    ///   appear when typeset directly after the base), and
+    /// - the span is upright. The test reads y as the line and x as
+    ///   the advance, which is false for a turned span: a mark on the
+    ///   baseline of a label turned 45 degrees sits half its size above
+    ///   and right of the glyph before it, so it would move onto that
+    ///   glyph's page y. A turned span is read in its own frame
+    ///   (`turned_runs`), not here. ~keep
     pub(super) fn snap_superscript_baselines(&mut self) {
         let snapshot: Vec<(f32, f32, f32, f32)> = self
             .spans
@@ -150,7 +156,7 @@ impl<'doc> TextExtractor<'doc> {
             .iter_mut()
             .zip(snapped_script_baselines(&snapshot, SnapReach::EXTRACTOR))
         {
-            if let Some(base_y) = base_y {
+            if let Some(base_y) = base_y.filter(|_| span.rotation_degrees == 0.0) {
                 if moves_marks {
                     self.raw_script_baselines
                         .push((span.bbox.x, span.font_size, base_y, span.bbox.y));

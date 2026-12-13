@@ -5,17 +5,137 @@
 //! A child module's `impl` is the same inherent impl and sees the parent's private
 //! items unchanged. ~keep
 
+use super::turned_runs::{
+    FoldMarks, PEN_TOLERANCE_EM, RunAnchor, SAME_LINE_TOLERANCE_PT, move_span_origin, turned_runs,
+};
 use super::*;
 
 impl<'doc> TextExtractor<'doc> {
     /// This matches the behavior of industry-standard PDF tools.
+    ///
+    /// A turned run (see [`turned_runs`]) leaves the page fold and is folded in its own frame by the
+    /// same fold, so the word-gap judgement of upright text measures it along its own baseline. ~keep
     pub(super) fn merge_adjacent_spans(&mut self) {
         if self.spans.is_empty() {
             return;
         }
 
-        let old_len = self.spans.len();
         let spans = std::mem::take(&mut self.spans);
+        // The marks are keyed by the page position of a span, so they are read before a turned
+        // run moves its spans into its own frame. ~keep
+        let marks: Vec<FoldMarks> = spans
+            .iter()
+            .map(|span| {
+                let key = SpanKey::of(span);
+                FoldMarks {
+                    continues_pen: self.pen_continuations.contains(&key),
+                    ocr_layer: self.ocr_layer_spans.contains(&key),
+                }
+            })
+            .collect();
+        let (spans, marks, runs) = self.without_offpage_run_pieces(spans, marks);
+        if runs.is_empty() {
+            self.spans = self.fold_line_spans(spans, &marks);
+            return;
+        }
+
+        let mut slots: Vec<Option<(TextSpan, FoldMarks)>> = spans.into_iter().zip(marks).map(Some).collect();
+        let run_spans: Vec<Vec<(TextSpan, FoldMarks)>> = runs
+            .iter()
+            .map(|run| run.iter().filter_map(|&index| slots[index].take()).collect())
+            .collect();
+        let (page_spans, page_marks): (Vec<TextSpan>, Vec<FoldMarks>) = slots.into_iter().flatten().unzip();
+        let mut merged = self.fold_line_spans(page_spans, &page_marks);
+        for run in run_spans {
+            merged.extend(self.fold_turned_run(run));
+        }
+        self.spans = merged;
+    }
+
+    /// The turned runs of `spans` after the pieces that lie off the page are dropped from them.
+    ///
+    /// The fold joins the pieces of a run at the origin of the first one, so the off-page test that
+    /// runs after the fold would give the whole run the verdict of its first piece: a run that starts
+    /// below the page would lose the pieces on it, and a run that ends beyond the far edge would keep
+    /// the piece off it. Each piece is judged before the fold, by the tests that judge it alone after
+    /// the fold would have joined it: the off-page test of the document, and the middle
+    /// of a turned piece's page-y extent, the point the page-margin filter tests. The fold then never changes which drawn
+    /// pieces reach the page. Spans outside every run keep the later tests alone. ~keep
+    fn without_offpage_run_pieces(
+        &self,
+        spans: Vec<TextSpan>,
+        marks: Vec<FoldMarks>,
+    ) -> (Vec<TextSpan>, Vec<FoldMarks>, Vec<Vec<usize>>) {
+        let runs = turned_runs(&spans, &marks);
+        let Some(bounds) = self.offpage_bounds else {
+            return (spans, marks, runs);
+        };
+        let mut offpage = vec![false; spans.len()];
+        for &index in runs.iter().flatten() {
+            offpage[index] = !spans[index].piece_is_on_page(bounds);
+        }
+        if !offpage.contains(&true) {
+            return (spans, marks, runs);
+        }
+        let (spans, marks): (Vec<TextSpan>, Vec<FoldMarks>) = spans
+            .into_iter()
+            .zip(marks)
+            .zip(offpage)
+            .filter_map(|(pair, dropped)| (!dropped).then_some(pair))
+            .unzip();
+        // A run that lost a piece is a run of the pieces left: a chain the first piece began is
+        // found again from the second. ~keep
+        let runs = turned_runs(&spans, &marks);
+        (spans, marks, runs)
+    }
+
+    /// Folds one turned run in its own frame: each span moves to its distance along the run's
+    /// baseline, upright, the fold joins them as it joins upright text, and each joined span moves
+    /// back to the page origin and rotation of its first span. ~keep
+    fn fold_turned_run(&self, run: Vec<(TextSpan, FoldMarks)>) -> Vec<TextSpan> {
+        let mut anchors: Vec<RunAnchor> = Vec::with_capacity(run.len());
+        let mut along = 0.0f32;
+        let mut local: Vec<TextSpan> = Vec::with_capacity(run.len());
+        let mut marks = Vec::with_capacity(run.len());
+        for (mut span, mut mark) in run {
+            if let (Some(previous), Some(previous_span)) = (anchors.last(), local.last()) {
+                let pen = previous.along + previous_span.bbox.width;
+                along = previous.along + previous.offset_to(&span).0;
+                // A span at the pen continues it, as one a `TJ` array left there does: the fold
+                // reads its gap as drawn, not as the rounding of the turned matrix. ~keep
+                if (along - pen).abs() <= PEN_TOLERANCE_EM * span.font_size {
+                    along = pen;
+                    mark.continues_pen = true;
+                }
+            }
+            anchors.push(RunAnchor::of(&span, along));
+            move_span_origin(&mut span, along, 0.0);
+            span.rotation_degrees = 0.0;
+            local.push(span);
+            marks.push(mark);
+        }
+        let mut folded = self.fold_line_spans(local, &marks);
+        for span in &mut folded {
+            // The fold never moves the start of the span it extends, so each joined span starts at
+            // the frame position of its first run span: the anchor nearest to it. ~keep
+            let anchor = anchors
+                .iter()
+                .min_by(|left, right| {
+                    (left.along - span.bbox.x)
+                        .abs()
+                        .total_cmp(&(right.along - span.bbox.x).abs())
+                })
+                .expect("a run holds at least two spans");
+            move_span_origin(span, anchor.x, anchor.y);
+            span.rotation_degrees = anchor.rotation_degrees;
+        }
+        folded
+    }
+
+    /// Joins adjacent spans of one frame, in the order given, by the word-gap judgement. `marks`
+    /// holds the pen-continuation and OCR-layer marks of `spans`, index for index. ~keep
+    fn fold_line_spans(&self, spans: Vec<TextSpan>, marks: &[FoldMarks]) -> Vec<TextSpan> {
+        let old_len = spans.len();
         // Geometry of every drawn (non-whitespace) glyph run, captured
         // before the fold consumes the list. The decimal-merge branch below
         // needs it: a separator glyph between two digit runs — the comma of
@@ -44,7 +164,7 @@ impl<'doc> TextExtractor<'doc> {
         for (span_idx, span) in spans.into_iter().enumerate() {
             let preceding_is_expanded_ligature =
                 std::mem::replace(&mut tail_is_expanded_ligature, span.is_expanded_ligature());
-            let span_is_ocr_layer = self.ocr_layer_spans.contains(&SpanKey::of(&span));
+            let span_is_ocr_layer = marks[span_idx].ocr_layer;
             let preceding_is_ocr_layer = std::mem::replace(&mut tail_is_ocr_layer, span_is_ocr_layer);
             if current_span.is_none() {
                 current_span = Some(span);
@@ -76,25 +196,14 @@ impl<'doc> TextExtractor<'doc> {
             // the two glyphs into a single horizontal span and clobbers
             // the wmode metadata for the vertical glyph. ~keep
             let wmode_compatible = current.wmode == span.wmode;
-            // ±90°-rotated runs (text matrix rotation, not wmode) advance
-            // along Y with their line axis on X, so the portrait same-line
-            // test below reads PERPENDICULAR geometry for them: two runs
-            // from adjacent rotated lines share a baseline-Y and sit a
-            // word-gap apart in X, which glued words from different lines
-            // of a rotated table into one span ("row" + "row" → "row row",
-            //). Runs in a rotated frame never merge here; each
-            // stays per-literal and the rotated-frame reading order and
-            // word assembly handle them downstream.
-            // "Never merge here" per the comment above means exactly that —
-            // any non-zero rotation on either side stays per-literal, not
-            // just the ±90° (vertical-quadrant) case. A 180°-rotated run
-            // previously slipped through this gate (only ±90° was checked),
-            // letting two upside-down lines' runs glue together under the
-            // portrait same-line test below even though 180° text advances
-            // in the opposite X direction. ~keep
+            // The page-frame test below reads x as the advance and y as the line, which is false for
+            // a turned span: two words from adjacent lines of a rotated table share a page y and
+            // sit a word gap apart in x ("row" + "row" → "row row"). A turned span that continues
+            // a pen reaches this fold in its own frame, upright (`fold_turned_run`); a turned span
+            // seen here is on its own and stays per-literal, at any angle other than 0. ~keep
             let rotation_compatible = current.rotation_degrees == 0.0 && span.rotation_degrees == 0.0;
             let y_diff = (span.bbox.y - current.bbox.y).abs();
-            let same_line = y_diff < 1.0 && wmode_compatible && rotation_compatible;
+            let same_line = y_diff < SAME_LINE_TOLERANCE_PT && wmode_compatible && rotation_compatible;
 
             let current_end_x = current.bbox.x + current.bbox.width;
             let gap = span.bbox.x - current_end_x;
@@ -125,7 +234,7 @@ impl<'doc> TextExtractor<'doc> {
             // A span that starts where the previous `TJ` array left the pen (`pen_continuations`,
             // GH#2664) sits at the producer's own pen: its gap is the real one and needs no
             // correction. ~keep
-            let continues_pen = self.pen_continuations.contains(&SpanKey::of(&span));
+            let continues_pen = marks[span_idx].continues_pen;
             let reliable_widths = continues_pen
                 || self
                     .fonts
@@ -697,7 +806,7 @@ impl<'doc> TextExtractor<'doc> {
 
         tracing::debug!(target: LOG_TARGET, "Merged adjacent spans: {} -> {} spans", old_len, merged.len());
 
-        self.spans = merged;
+        merged
     }
 
     /// Sort extracted characters by reading order (top-to-bottom, left-to-right).
