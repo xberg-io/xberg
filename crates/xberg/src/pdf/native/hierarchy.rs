@@ -3627,9 +3627,38 @@ mod tests {
         }
     }
 
+    /// Runs in a child process. While the scoped subscriber is the only live dispatcher,
+    /// tracing-core resolves a callsite's interest from the registering thread's default alone, so
+    /// a sibling test that first reaches `xberg::pdf::page_read` on a subscriber-less thread
+    /// caches it as `never` for the whole process and the capture records no page spans.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn read_pages_opens_each_page_span_under_the_callers_span() {
+        const CHILD_VARIABLE: &str = "XBERG_READ_PAGES_SPAN_PARENT_CHILD";
+        let module = module_path!().strip_prefix("xberg::").expect("crate module prefix");
+        let test_name = format!("{module}::read_pages_opens_each_page_span_under_the_callers_span");
+        if std::env::var(CHILD_VARIABLE).as_deref() == Ok(test_name.as_str()) {
+            read_pages_page_spans_under_a_scoped_subscriber();
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args(["--exact", &test_name, "--nocapture"])
+            .env(CHILD_VARIABLE, &test_name)
+            .output()
+            .expect("isolated page span test");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success()
+                && stdout.contains("running 1 test")
+                && stdout.lines().any(|line| line == format!("test {test_name} ... ok"))
+                && stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"),
+            "the child must run exactly this test and pass:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn read_pages_page_spans_under_a_scoped_subscriber() {
         use std::sync::{Arc, Mutex};
         use tracing_subscriber::layer::SubscriberExt;
 
