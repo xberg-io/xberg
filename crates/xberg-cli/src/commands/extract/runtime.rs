@@ -119,6 +119,30 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_streaming_batch_returns_its_error() {
+        let token = xberg::cancellation::CancellationToken::new();
+        token.cancel();
+        let config = ExtractionConfig {
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+        let inputs = vec![ExtractInputWithOptions::new(ExtractInput::from_bytes(
+            b"hello".to_vec(),
+            "text/plain",
+            None,
+        ))];
+
+        let mut delivered = 0;
+        let outcome = block_on_extract_batch_streaming(inputs, &config, |_| {
+            delivered += 1;
+            Ok(())
+        });
+
+        assert!(outcome.is_err(), "a cancelled batch must not report success");
+        assert_eq!(delivered, 0);
+    }
+
+    #[test]
     fn the_driver_allows_block_in_place() {
         let value = block_on_shared(
             async { tokio::task::block_in_place(|| 7) },

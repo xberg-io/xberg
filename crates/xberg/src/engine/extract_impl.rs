@@ -9,7 +9,7 @@ use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
 use crate::core::extractor::cacheability;
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 #[cfg(feature = "otel")]
 use tracing::Instrument;
@@ -1222,8 +1222,6 @@ async fn run_shared_url_group(
     budget: &tokio::sync::Semaphore,
     items: &mut [Option<BatchItemResult>],
 ) {
-    use std::collections::HashMap;
-
     let engine = match inner.crawl_engine_for(&base_config.url.crawl) {
         Ok(engine) => engine,
         Err(error) => {
@@ -2163,7 +2161,11 @@ async fn follow_recursive_document_urls(
     let mut queue = VecDeque::new();
     enqueue_discovered_urls(output, config, &pattern, state, &mut queue, 1);
 
-    while let Some((uri, depth)) = queue.pop_front() {
+    while let Some((uri, queued_depth)) = queue.pop_front() {
+        let depth = state
+            .depths
+            .get(&uri)
+            .map_or(queued_depth, |known| queued_depth.min(*known));
         let index = state.next_index.as_mut().map_or(output.summary.inputs, |next| {
             let index = *next;
             *next += 1;
@@ -2173,6 +2175,7 @@ async fn follow_recursive_document_urls(
 
         match Box::pin(extract_one(ExtractInput::from_uri(uri.clone()), config, index)).await {
             Ok(mut item_output) => {
+                record_fetched_links(state, &uri, &item_output, config);
                 if depth < max_depth {
                     enqueue_discovered_urls(&item_output, config, &pattern, state, &mut queue, depth + 1);
                 }
@@ -2190,6 +2193,9 @@ async fn follow_recursive_document_urls(
     Ok(())
 }
 
+/// Queue the URLs `output` links to. A URL already followed is not fetched again, but when this
+/// discovery is shallower than the one that followed it, its saved links are expanded at the new
+/// depth, so a later window can still reach what a deeper discovery left unexpanded.
 fn enqueue_discovered_urls(
     output: &ExtractionResult,
     config: &ExtractionConfig,
@@ -2199,22 +2205,55 @@ fn enqueue_discovered_urls(
     depth: u32,
 ) {
     let max_total = config.url.max_total_urls.unwrap_or(1_000) as usize;
-    if state.seen.len() >= max_total {
-        return;
-    }
+    let max_depth = document_url_depth(config);
+    let mut pending: VecDeque<(String, u32)> = discovered_links(output, config)
+        .into_iter()
+        .map(|url| (url, depth))
+        .collect();
 
-    for result in &output.results {
-        let max_per_result = config.url.max_document_urls_per_result.unwrap_or(100) as usize;
-        for url in urls_from_result(result).into_iter().take(max_per_result) {
-            if state.seen.len() >= max_total {
-                return;
-            }
-            if should_follow_discovered_url(&url, config, pattern, &state.seed_hosts) && state.seen.insert(url.clone())
-            {
+    while let Some((url, depth)) = pending.pop_front() {
+        if !should_follow_discovered_url(&url, config, pattern, &state.seed_hosts) {
+            continue;
+        }
+        match state.depths.get(&url).copied() {
+            None if state.seen.contains(&url) => {}
+            None => {
+                if state.seen.len() >= max_total {
+                    continue;
+                }
+                state.seen.insert(url.clone());
+                state.depths.insert(url.clone(), depth);
                 queue.push_back((url, depth));
             }
+            Some(known) if depth < known => {
+                state.depths.insert(url.clone(), depth);
+                if depth < max_depth
+                    && let Some(links) = state.links.get(&url)
+                {
+                    pending.extend(links.iter().map(|link| (link.clone(), depth + 1)));
+                }
+            }
+            Some(_) => {}
         }
     }
+}
+
+fn record_fetched_links(
+    state: &mut RecursiveUrlState,
+    url: &str,
+    output: &ExtractionResult,
+    config: &ExtractionConfig,
+) {
+    state.links.insert(url.to_string(), discovered_links(output, config));
+}
+
+fn discovered_links(output: &ExtractionResult, config: &ExtractionConfig) -> Vec<String> {
+    let max_per_result = config.url.max_document_urls_per_result.unwrap_or(100) as usize;
+    output
+        .results
+        .iter()
+        .flat_map(|result| urls_from_result(result).into_iter().take(max_per_result))
+        .collect()
 }
 
 fn urls_from_result(result: &ExtractedDocument) -> Vec<String> {
@@ -2320,6 +2359,10 @@ fn allow_subdomains(config: &ExtractionConfig) -> bool {
 struct RecursiveUrlState {
     seen: HashSet<String>,
     seed_hosts: HashSet<String>,
+    /// Shallowest depth each followed URL was discovered at.
+    depths: HashMap<String, u32>,
+    /// Links found in each fetched URL, kept so a shallower rediscovery can expand them.
+    links: HashMap<String, Vec<String>>,
     /// Index of the next discovered URL; `None` numbers them after the current output's inputs.
     next_index: Option<usize>,
 }
@@ -2329,6 +2372,8 @@ impl RecursiveUrlState {
         Self {
             seen: initial_seen_urls(inputs.clone()),
             seed_hosts: initial_seed_hosts(inputs),
+            depths: HashMap::new(),
+            links: HashMap::new(),
             next_index: None,
         }
     }
