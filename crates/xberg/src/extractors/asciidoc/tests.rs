@@ -115,10 +115,12 @@ fn should_detect_list_markers_with_depth() {
     assert_eq!(list_marker(". first"), Some((1, true)));
     assert_eq!(list_marker(".. second"), Some((2, true)));
     assert_eq!(list_marker(".Block title"), None);
-    assert_eq!(list_marker("1. first"), Some((1, true)));
-    assert_eq!(list_marker("10. tenth"), Some((1, true)));
-    assert_eq!(list_marker("1.5 GHz"), None);
-    assert_eq!(list_marker("2024."), None);
+    assert_eq!(list_marker("1. first"), None);
+    assert_eq!(block_list_marker("* one"), Some((1, false)));
+    assert_eq!(block_list_marker("1. first"), Some((1, true)));
+    assert_eq!(block_list_marker("10. tenth"), Some((1, true)));
+    assert_eq!(block_list_marker("1.5 GHz"), None);
+    assert_eq!(block_list_marker("2024."), None);
 }
 
 #[test]
@@ -131,6 +133,16 @@ fn should_read_explicitly_numbered_items_as_an_ordered_list() {
         .map(|e| e.text.as_str())
         .collect();
     assert_eq!(items, ["first", "second"]);
+}
+
+#[test]
+fn should_not_interrupt_a_paragraph_at_a_numbered_line() {
+    for input in ["foo\n2024. bar\n", "Founded in\n2024. Then more text.\n"] {
+        let doc = parse(input);
+        assert_eq!(doc.elements.len(), 1, "{input:?}");
+        assert_eq!(doc.elements[0].kind, ElementKind::Paragraph, "{input:?}");
+    }
+    assert_eq!(parse("foo\n2024. bar\n").elements[0].text, "foo 2024. bar");
 }
 
 #[test]

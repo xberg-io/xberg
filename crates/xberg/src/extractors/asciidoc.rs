@@ -39,9 +39,10 @@ use std::borrow::Cow;
 
 mod syntax;
 use syntax::{
-    MathNotation, can_close_macro, count_columns, is_delimiter, list_marker, macro_delimiters, parse_attribute_entry,
-    parse_block_attributes, parse_block_title, parse_constrained_span, parse_inline_macro, parse_link_macro,
-    parse_math_macro, parse_passthrough, section_level, single_attribute, split_inline_admonition, split_table_row,
+    MathNotation, block_list_marker, can_close_macro, count_columns, is_delimiter, list_marker, macro_delimiters,
+    parse_attribute_entry, parse_block_attributes, parse_block_title, parse_constrained_span, parse_inline_macro,
+    parse_link_macro, parse_math_macro, parse_passthrough, section_level, single_attribute, split_inline_admonition,
+    split_table_row,
 };
 
 /// Inline admonition labels recognised in the `LABEL: text` form.
@@ -275,7 +276,7 @@ impl<'a> AsciiDocParser<'a> {
             self.index += 1;
             return;
         }
-        if let Some((depth, ordered)) = list_marker(trimmed) {
+        if let Some((depth, ordered)) = block_list_marker(trimmed) {
             self.parse_list_item(depth, ordered, trimmed);
             return;
         }
@@ -508,7 +509,10 @@ impl<'a> AsciiDocParser<'a> {
         self.index += 1;
         while let Some(next) = self.lines.get(self.index).copied() {
             let next_trimmed = next.trim();
-            if next_trimmed.is_empty() || list_marker(next_trimmed).is_some() || section_level(next_trimmed).is_some() {
+            if next_trimmed.is_empty()
+                || block_list_marker(next_trimmed).is_some()
+                || section_level(next_trimmed).is_some()
+            {
                 break;
             }
             text.push(' ');

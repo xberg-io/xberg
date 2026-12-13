@@ -132,16 +132,30 @@ pub(super) fn split_inline_admonition(line: &str) -> Option<(&'static str, &str)
     })
 }
 
-/// List marker depth (1-based) and orderedness for `* `, `** `, `- `, `. `, `.. `, `1. `.
-pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
-    // An ordered list can also number its items explicitly: `1. first`, `2. second`.
+/// List marker depth and orderedness of a line that starts a block, where an ordered
+/// item may also be numbered explicitly (`1. first`, `2. second`).
+///
+/// Use this only where a block can start. Inside a running paragraph, a line such as
+/// `2024. Then more text.` continues the paragraph, so the paragraph checks use
+/// [`list_marker`], which does not read numbers.
+pub(super) fn block_list_marker(line: &str) -> Option<(usize, bool)> {
+    numbered_list_marker(line).or_else(|| list_marker(line))
+}
+
+/// `(1, true)` for an explicitly numbered ordered item such as `1. first`.
+fn numbered_list_marker(line: &str) -> Option<(usize, bool)> {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    if digits > 0 {
-        return line[digits..]
-            .strip_prefix(". ")
-            .filter(|rest| !rest.trim().is_empty())
-            .map(|_| (1, true));
+    if digits == 0 {
+        return None;
     }
+    line[digits..]
+        .strip_prefix(". ")
+        .filter(|rest| !rest.trim().is_empty())
+        .map(|_| (1, true))
+}
+
+/// List marker depth (1-based) and orderedness for `* `, `** `, `- `, `. `, `.. `.
+pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
     let first = line.chars().next()?;
     let ordered = match first {
         '*' => false,
