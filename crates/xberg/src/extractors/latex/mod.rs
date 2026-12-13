@@ -113,7 +113,7 @@ impl LatexExtractor {
             if bytes[pos] == b'\\' {
                 if let Some((kind, content, new_pos)) = Self::try_parse_inline_command(&input[pos..]) {
                     let start = output.len() as u32;
-                    // `\verb` contents are literal; the other commands hold more markup. ~keep
+                    // `\verb` contents are literal; the other commands hold more markup.
                     let (inner_text, inner_anns) = if input[pos..].starts_with("\\verb") {
                         (content, Vec::new())
                     } else {
@@ -394,6 +394,45 @@ impl LatexExtractor {
         None
     }
 
+    /// The text of a `\title`, `\author` or `\date` argument, read like a heading.
+    ///
+    /// Inline commands keep their text, a `\thanks` note is dropped, `\and` separates
+    /// the authors and a `\\` line break becomes a space.
+    pub(crate) fn metadata_text(raw: &str) -> String {
+        let mut source = String::with_capacity(raw.len());
+        let mut rest = raw;
+        while let Some(pos) = rest.find('\\') {
+            source.push_str(&rest[..pos]);
+            rest = &rest[pos..];
+            let name_len = rest[1..]
+                .find(|c: char| !c.is_ascii_alphabetic())
+                .unwrap_or(rest.len() - 1);
+            let after = &rest[1 + name_len..];
+            match &rest[1..1 + name_len] {
+                "and" => {
+                    source.truncate(source.trim_end().len());
+                    source.push_str(", ");
+                    rest = after.trim_start();
+                }
+                "thanks" => {
+                    rest = after
+                        .strip_prefix('{')
+                        .and_then(Self::read_braced_content)
+                        .map_or(after, |(_, consumed)| &after[1 + consumed..]);
+                }
+                _ => {
+                    // Keep the command, or both characters of an escape such as `\\` or `\&`.
+                    let keep = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+                    source.push_str(&rest[..keep]);
+                    rest = &rest[keep..];
+                }
+            }
+        }
+        source.push_str(rest);
+        let (text, _) = Self::strip_inline_commands(&source);
+        text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     /// Extract the path from `\includegraphics[opts]{path}` or `\includegraphics{path}`.
     fn extract_includegraphics_path(line: &str) -> Option<String> {
         let prefix = "\\includegraphics";
@@ -444,7 +483,8 @@ impl LatexExtractor {
 
         let mut metadata_entries: Vec<(String, String)> = Vec::new();
         for &cmd in &["title", "author", "date"] {
-            if let Some(value) = utilities::extract_braced(source, cmd)
+            if let Some(raw) = utilities::extract_braced_raw(source, cmd)
+                && let value = Self::metadata_text(&raw)
                 && !value.is_empty()
             {
                 metadata_entries.push((cmd.to_string(), value));
@@ -742,7 +782,7 @@ impl LatexExtractor {
         }
     }
 
-    /// Unescaped comments suppress their line break; source wrapping alone is not a paragraph boundary. ~keep
+    /// Unescaped comments suppress their line break; source wrapping alone is not a paragraph boundary.
     fn join_paragraph_lines(
         first: &str,
         lines: &[&str],
@@ -758,7 +798,7 @@ impl LatexExtractor {
                 *i += 1;
                 continue;
             }
-            // Match the outer document parser's terminators before adding continuation text. ~keep
+            // Match the outer document parser's terminators before adding continuation text.
             if next.is_empty()
                 || next.contains("\\bye")
                 || next.contains("\\end{document}")
@@ -1068,7 +1108,7 @@ impl LatexExtractor {
         }
 
         // A reference inside a footnote belongs to the footnote, also on a line that holds
-        // nothing but the footnote and so pushes no paragraph. ~keep
+        // nothing but the footnote and so pushes no paragraph.
         for (note, key, source) in &notes {
             b.push_footnote_ref(note, key, None);
             let idx = b.push_footnote_definition(note, key, None);
@@ -1085,7 +1125,7 @@ impl LatexExtractor {
     }
 
     /// Emit a relationship from the element at `source_idx` for every `\ref{key}` and
-    /// `\cite{key}` in its source text, as the RST and Org extractors attach theirs. ~keep
+    /// `\cite{key}` in its source text, as the RST and Org extractors attach theirs.
     fn extract_refs(text: &str, source_idx: u32, b: &mut InternalDocumentBuilder) {
         for (prefix, kind) in [
             ("\\ref{", RelationshipKind::CrossReference),
@@ -1785,7 +1825,7 @@ Schr{\"o}dinger and {\o}ster, \~n\^o\=a\.z\u{g}\k{a}\r{u}, Mr.\ Smith.
     #[test]
     fn should_read_repeated_unclosed_accent_groups_in_linear_time() {
         // Looking for a closing brace through the rest of the text per occurrence would take
-        // millions of steps ~keep
+        // millions of steps
         for unit in ["{\\'{", "\\\"{", "{\\o", "\\c "] {
             let text = unit.repeat(20_000);
             assert!(!utilities::resolve_text_symbols(&text).is_empty());

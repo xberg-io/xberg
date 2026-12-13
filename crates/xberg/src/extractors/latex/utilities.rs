@@ -7,6 +7,11 @@
 ///
 /// Example: `\title{Hello World}` with command "title" returns "Hello World"
 pub(crate) fn extract_braced(text: &str, command: &str) -> Option<String> {
+    extract_braced_raw(text, command).map(|content| clean_text(&content))
+}
+
+/// Like [`extract_braced`], but returns the content as written, with its commands.
+pub(crate) fn extract_braced_raw(text: &str, command: &str) -> Option<String> {
     let pattern = format!("\\{}{{", command);
     if let Some(start) = text.find(&pattern) {
         let after = &text[start + pattern.len()..];
@@ -22,7 +27,7 @@ pub(crate) fn extract_braced(text: &str, command: &str) -> Option<String> {
                 '}' => {
                     depth -= 1;
                     if depth == 0 {
-                        return Some(clean_text(&content));
+                        return Some(content);
                     }
                     content.push(ch);
                 }

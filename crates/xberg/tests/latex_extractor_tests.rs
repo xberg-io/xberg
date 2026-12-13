@@ -582,3 +582,40 @@ async fn test_latex_empty_document_handling() {
         result.content
     );
 }
+
+#[tokio::test]
+async fn test_latex_title_and_author_markup_is_read_like_a_heading() {
+    let latex = br"\documentclass{article}
+\title{Growth of \textit{E. coli}\\ at Low Oxygen}
+\author{Ann Lee\thanks{MIT} \and Bo Chen}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(
+        result.metadata.title.as_deref(),
+        Some("Growth of E. coli at Low Oxygen")
+    );
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee, Bo Chen"));
+    assert!(
+        result.content.contains("Growth of E. coli at Low Oxygen"),
+        "the whole title stays in the content: {}",
+        result.content
+    );
+    assert!(
+        result.content.contains("Ann Lee, Bo Chen"),
+        "authors without their markup: {}",
+        result.content
+    );
+    assert!(!result.content.contains("textit") && !result.content.contains("thanks"));
+}
