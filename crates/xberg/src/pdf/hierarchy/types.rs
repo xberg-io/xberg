@@ -50,6 +50,9 @@ pub struct SegmentData {
     /// when the heading level is unknown and must be inferred via font-size clustering.
     pub assigned_role: Option<u8>,
     pub(crate) ocr_heading_spans: Option<Box<[crate::types::internal::OcrSourceSpan]>>,
+    /// The text the heading map counts for this segment in place of `text`: the first read's text of
+    /// a line the second read reworded, and empty for a line only the second read holds. `None` counts `text`.
+    pub(crate) heading_text: Option<Box<str>>,
     /// Where the segment's visible glyphs lie along x, read through [`Self::upright_ink_extent`].
     pub(crate) ink_extent: Option<InkExtent>,
 }
@@ -158,6 +161,7 @@ mod tests {
             rotation_degrees,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         }
     }
