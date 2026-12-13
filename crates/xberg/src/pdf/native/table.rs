@@ -1824,6 +1824,7 @@ fn reconstruct_ruled_band_table(
             page_number,
             bounding_box: region_bounding_box(region, page_height),
             columns: columns_header,
+            has_header,
             ..Default::default()
         },
         grid,
@@ -6752,6 +6753,27 @@ mod tests {
                 .filter(|cell| cell.row == 0)
                 .all(|cell| cell.is_header),
             "a single text row before numeric data is the header"
+        );
+    }
+
+    #[test]
+    fn ruled_band_without_a_header_row_reports_no_header() {
+        let mut region = Vec::new();
+        for row in 0..5 {
+            region.push(make_word(&format!("{}", row * 2 + 1), 40, 120 + row * 20, 12));
+            region.push(make_word(&format!("{}", row * 2 + 2), 120, 120 + row * 20, 12));
+        }
+        let rules = vec![synthetic_band_rule(30.0, 160.0, 110.0, 300.0)];
+        let (table, _) = reconstruct_ruled_band_table(&region, 300.0, 1, false, &rules)
+            .expect("a ruled band of data rows only");
+
+        assert_eq!(table.columns, None);
+        assert!(!table.has_header, "a first row of data is not a header");
+        let markdown = crate::table_to_markdown(&table);
+        let first_line = markdown.lines().next().expect("rendered table");
+        assert!(
+            !first_line.contains('1'),
+            "the first data row must not render as the header: {markdown}"
         );
     }
 
