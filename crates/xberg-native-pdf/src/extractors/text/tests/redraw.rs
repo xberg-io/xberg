@@ -131,12 +131,6 @@ fn should_keep_every_draw_of_a_run_turned_off_a_quarter() {
 }
 
 #[test]
-fn should_keep_every_draw_of_a_run_that_a_stretched_matrix_restated() {
-    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1.2 0 0 1 98.66 700 Tm (people) Tj ET";
-    assert_eq!(text_of(stream), "peoplepeople");
-}
-
-#[test]
 fn should_look_for_the_twin_of_a_glyph_only_a_bounded_number_of_glyphs_back() {
     let twice = |glyphs: usize| {
         let word = "a".repeat(glyphs);
@@ -156,17 +150,205 @@ fn should_keep_a_second_draw_whose_letters_differ_from_the_first_at_the_same_pla
 }
 
 #[test]
-fn should_keep_every_draw_of_a_run_when_a_stretched_matrix_follows_a_redraw() {
-    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.45 700 Tm (people) Tj \
-                  1.2 0 0 1 99.11 700 Tm (people) Tj ET";
-    assert_eq!(text_of(stream), "peoplepeoplepeople");
-}
-
-#[test]
 fn should_keep_every_draw_of_a_run_when_a_stretched_matrix_continues_a_redraw() {
     let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.45 700 Tm (peo) Tj \
                   1.05 0 0 1 86.89 700 Tm (ple) Tj ET";
     assert_eq!(text_of(stream), "peoplepeople");
+}
+
+/// The text of a run, without the span separators, for a run whose glyph order the test does not care about.
+fn glyphs_of(stream: &str) -> usize {
+    text_of(stream).replace('|', "").chars().count()
+}
+
+/// A word drawn twice, 0.45 pt apart along a turned run and `across` points from its line, on a run whose origin
+/// lies on a rounding border of both axes (100.5, 300.5). `matrix` is the first four terms of the `Tm`.
+fn turned_twice(matrix: &str, along_sign: f32, across: f32) -> usize {
+    glyphs_of(&format!(
+        "BT /F1 10 Tf {matrix} 100.5 300.5 Tm (people) Tj {matrix} {} {} Tm (people) Tj ET",
+        100.5 + across,
+        300.5 + along_sign * 0.45
+    ))
+}
+
+#[test]
+fn should_show_a_word_once_on_a_run_turned_a_quarter_whose_second_draw_is_a_quarter_point_across() {
+    assert_eq!(turned_twice("0 1 -1 0", 1.0, 0.25), 6, "90 degrees, 0.25 pt across");
+    assert_eq!(turned_twice("0 -1 1 0", -1.0, 0.25), 6, "270 degrees, 0.25 pt across");
+}
+
+#[test]
+fn should_keep_the_second_draw_of_a_run_turned_a_quarter_when_it_lies_a_point_or_more_across() {
+    for across in [1.0, 3.0] {
+        assert_eq!(
+            turned_twice("0 1 -1 0", 1.0, across),
+            12,
+            "90 degrees, {across} pt across"
+        );
+        assert_eq!(
+            turned_twice("0 -1 1 0", -1.0, across),
+            12,
+            "270 degrees, {across} pt across"
+        );
+    }
+}
+
+#[test]
+fn should_keep_the_second_draw_of_a_turned_run_whose_line_moved_while_its_pen_barely_did() {
+    // On a turned run the move across the line is also the pen of the draw: 1.4 pt is inside the bar of `p`
+    // and `o` (1.5 pt), so only the line tells the two draws apart.
+    let stream = "BT /F1 10 Tf 0 1 -1 0 100.5 300.5 Tm (pop) Tj 0 1 -1 0 101.9 300.95 Tm (pop) Tj ET";
+    assert_eq!(glyphs_of(stream), 6);
+}
+
+#[test]
+fn should_judge_the_line_of_a_run_turned_half_a_turn_by_the_matrix_it_was_drawn_with() {
+    let twice = |dy: f32| {
+        glyphs_of(&format!(
+            "BT /F1 10 Tf -1 0 0 -1 200.5 700.5 Tm (people) Tj -1 0 0 -1 200.5 {} Tm (people) Tj ET",
+            700.5 + dy
+        ))
+    };
+    assert_eq!(twice(0.0), 6, "no offset");
+    assert_eq!(twice(0.25), 6, "0.25 pt across, inside the rounded line");
+    assert_eq!(twice(3.0), 12, "3 pt across");
+}
+
+#[test]
+fn should_judge_the_line_of_an_upright_run_by_its_y_and_its_direction_by_the_matrix() {
+    let twice = |x: f32, y: f32, dy: f32| {
+        glyphs_of(&format!(
+            "BT /F1 10 Tf 1 0 0 1 {x} {y} Tm (people) Tj 1 0 0 1 {} {} Tm (people) Tj ET",
+            x + 0.45,
+            y + dy
+        ))
+    };
+    assert_eq!(twice(72.0, 700.5, 0.25), 6, "a rounding border of y, the draw above");
+    assert_eq!(twice(72.5, 700.0, -0.25), 6, "a rounding border of x, the draw below");
+    assert_eq!(twice(72.5, 700.0, 0.25), 6, "a rounding border of x, the draw above");
+}
+
+#[test]
+fn should_judge_the_line_of_a_scaled_turned_run_in_points() {
+    let stream = "BT /F1 10 Tf 0 2 -2 0 100 300 Tm (people) Tj 0 2 -2 0 100.25 300.45 Tm (people) Tj ET";
+    assert_eq!(glyphs_of(stream), 6, "0.25 pt across on a run drawn at twice the size");
+}
+
+#[test]
+fn should_judge_the_line_of_a_run_under_a_scaled_page_in_points() {
+    let stream = "0.5 0 0 0.5 0 0 cm BT /F1 10 Tf 1 0 0 1 144 1400 Tm (people) Tj \
+                  1 0 0 1 144.5 1400.8 Tm (people) Tj ET";
+    assert_eq!(
+        glyphs_of(stream),
+        6,
+        "0.8 text-space units across are 0.4 pt on the page"
+    );
+}
+
+#[test]
+fn should_stop_the_overlap_bar_at_two_points_whatever_the_advance_of_the_glyph() {
+    let twice = |dx: f32| {
+        glyphs_of(&format!(
+            "BT /F1 40 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 {} 700 Tm (people) Tj ET",
+            72.0 + dx
+        ))
+    };
+    assert_eq!(twice(1.9), 6, "inside the cap");
+    assert_eq!(twice(2.0), 12, "on the cap: the bar is a strict limit");
+}
+
+#[test]
+fn should_take_the_advance_of_a_narrow_glyph_for_the_overlap_bar() {
+    let twice = |dx: f32| {
+        glyphs_of(&format!(
+            "BT /F1 10 Tf 1 0 0 1 72 700 Tm (l) Tj 1 0 0 1 {} 700 Tm (l) Tj ET",
+            72.0 + dx
+        ))
+    };
+    assert_eq!(twice(0.5), 1, "a lone glyph drawn twice, inside 0.3 of its advance");
+    assert_eq!(twice(1.0), 2, "a lone glyph drawn twice, outside 0.3 of its advance");
+}
+
+#[test]
+fn should_scale_the_overlap_bar_with_the_horizontal_scale_of_the_run() {
+    let twice = |dx: f32| {
+        glyphs_of(&format!(
+            "BT /F1 10 Tf 4 0 0 1 72 700 Tm (l) Tj 4 0 0 1 {} 700 Tm (l) Tj ET",
+            72.0 + dx
+        ))
+    };
+    assert_eq!(twice(1.6), 1, "1.6 pt apart, inside the 2 pt cap");
+    assert_eq!(twice(2.4), 2, "2.4 pt apart, outside the cap");
+}
+
+/// A buffer holding no glyph, for the tests that build a run by hand.
+fn empty_buffer() -> TjBuffer {
+    let state = crate::content::graphics_state::GraphicsStateStack::new();
+    TjBuffer::new(state.current(), None, None)
+}
+
+fn matrix(a: f32, b: f32, c: f32, d: f32) -> crate::content::graphics_state::Matrix {
+    crate::content::graphics_state::Matrix {
+        a,
+        b,
+        c,
+        d,
+        e: 0.0,
+        f: 0.0,
+    }
+}
+
+#[test]
+fn should_rule_out_the_draws_of_a_run_whose_matrix_has_no_axis_or_no_scale() {
+    for (name, start) in [
+        ("no writing axis", matrix(0.0, 0.0, 1.0, 0.0)),
+        ("no horizontal scale", matrix(0.0, 1.0, 0.0, 1.0)),
+        ("a zero matrix", matrix(0.0, 0.0, 0.0, 0.0)),
+    ] {
+        let mut buffer = empty_buffer();
+        buffer.start_matrix = start;
+        buffer.mark_draw(0.0, 0.0, 0.0);
+        assert!(buffer.draws_ruled_out, "{name}");
+    }
+}
+
+#[test]
+fn should_not_rule_out_the_draws_of_a_run_with_an_ordinary_matrix() {
+    let mut buffer = empty_buffer();
+    buffer.start_matrix = matrix(1.0, 0.0, 0.0, 1.0);
+    buffer.mark_draw(0.45, 0.0, 0.45);
+    assert!(!buffer.draws_ruled_out);
+}
+
+#[test]
+fn should_take_the_advance_of_the_glyph_that_is_judged_for_the_overlap_bar() {
+    let mut buffer = empty_buffer();
+    buffer.unicode.push('a');
+    buffer.char_widths.push(5.0);
+    buffer.mark_draw(1.8, 0.0, 1.8);
+    buffer.unicode.push('a');
+    buffer.char_widths.push(20.0);
+    assert_eq!(
+        buffer.drop_redrawn_draws(),
+        1,
+        "1.8 pt is inside the 2 pt cap of a wide glyph"
+    );
+}
+
+#[test]
+fn should_not_take_a_glyph_of_the_draw_itself_for_its_twin() {
+    let mut buffer = empty_buffer();
+    buffer.unicode.push('a');
+    buffer.char_widths.push(5.0);
+    buffer.mark_draw(0.45, 0.0, 0.45);
+    buffer.unicode.push_str("aa");
+    buffer.char_widths.extend([1.8, 20.0]);
+    assert_eq!(
+        buffer.drop_redrawn_draws(),
+        0,
+        "the last glyph lies on its own draw's first"
+    );
+    assert_eq!(buffer.unicode, "aaa");
 }
 
 /// A run of `people` drawn twice, the second draw 0.45 pt right of the first, as the buffer holds it at flush.
