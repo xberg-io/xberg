@@ -3,8 +3,8 @@ use crate::object::Object;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use tracing::Level;
-use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::Layer;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 #[derive(Clone, Debug)]
 struct CapturedEvent {
@@ -619,9 +619,9 @@ fn pipeline_resolve_text_colors_strokes_magenta_under_tr1() {
     gs.render_mode = 1; // Stroke-only text. ~keep
     gs.stroke_color_space = "SpotMagenta".to_string();
     gs.stroke_color_components = smallvec![1.0]; // full tint ~keep
-                                                 // Leave fill side at the GraphicsState default (DeviceGray, no
-                                                 // components) so a stray fill-side resolve attempt would fail
-                                                 // out — keeping the assertion focused on the stroke channel. ~keep
+    // Leave fill side at the GraphicsState default (DeviceGray, no
+    // components) so a stray fill-side resolve attempt would fail
+    // out — keeping the assertion focused on the stroke channel. ~keep
 
     let doc = fixture_doc();
     let colors = renderer
