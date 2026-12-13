@@ -72,8 +72,7 @@ impl<'doc> TextExtractor<'doc> {
 
         // RTL text correction. See `correct_tj_buffer_rtl_order` for the full
         // rationale (unchanged, just split out for file size). ~keep
-        let ligature_glyph = buffer.is_lone_ligature();
-        let text = std::mem::take(&mut buffer.unicode);
+        let (text, ligature_glyph) = buffer.take_text();
         let (text, reordered) = Self::correct_tj_buffer_rtl_order(text, &buffer);
         // The widths are in stream order; once the text is reversed they no
         // longer describe its characters, and an empty list is the shape every

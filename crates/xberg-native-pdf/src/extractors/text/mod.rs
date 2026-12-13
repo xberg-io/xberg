@@ -1870,6 +1870,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (CTM × text_matrix).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// The page matrix the run was drawn under, which `mark_draw` applies to the origin of a continuing `Tm`.
+    ctm: Matrix,
     /// Display rotation of this run in degrees, snapped to a quadrant when near
     /// one; `0.0` for ordinary horizontal text (see `snap_run_rotation`).
     rotation_degrees: f32,
@@ -2120,6 +2122,7 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            ctm: state.ctm,
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
             wmode: state.text_wmode,
@@ -2232,6 +2235,14 @@ impl TjBuffer {
         let len_before = self.unicode.len();
         self.unicode.push_str(&without_symbol_marker(actual_text));
         self.record_decode(len_before, || true);
+    }
+
+    /// Takes the run's text out of the buffer for its span, and whether it is one ligature glyph. Every flush
+    /// takes it here, so each one drops the draws that repeat an earlier draw of the run (`drop_redrawn_draws`).
+    fn take_text(&mut self) -> (String, bool) {
+        self.drop_redrawn_draws();
+        let lone_ligature = self.is_lone_ligature();
+        (std::mem::take(&mut self.unicode), lone_ligature)
     }
 
     /// Whether the whole buffer is still the one ligature glyph that `record_decode` noted.

@@ -3,6 +3,7 @@
 
 use super::super::*;
 use super::extraction_and_rotation::create_test_font;
+use super::ligature_decode::ligature_font;
 
 fn text_of(stream: &str) -> String {
     let mut extractor = TextExtractor::new();
@@ -325,9 +326,11 @@ fn should_take_the_advance_of_the_glyph_that_is_judged_for_the_overlap_bar() {
     let mut buffer = empty_buffer();
     buffer.unicode.push('a');
     buffer.char_widths.push(5.0);
+    buffer.accumulated_width = 5.0;
     buffer.mark_draw(1.8, 0.0, 1.8);
     buffer.unicode.push('a');
     buffer.char_widths.push(20.0);
+    buffer.accumulated_width = 21.8;
     assert_eq!(
         buffer.drop_redrawn_draws(),
         1,
@@ -340,9 +343,11 @@ fn should_not_take_a_glyph_of_the_draw_itself_for_its_twin() {
     let mut buffer = empty_buffer();
     buffer.unicode.push('a');
     buffer.char_widths.push(5.0);
+    buffer.accumulated_width = 5.0;
     buffer.mark_draw(0.45, 0.0, 0.45);
     buffer.unicode.push_str("aa");
     buffer.char_widths.extend([1.8, 20.0]);
+    buffer.accumulated_width = 22.25;
     assert_eq!(
         buffer.drop_redrawn_draws(),
         0,
@@ -399,9 +404,159 @@ fn should_keep_the_second_draw_of_a_run_whose_marks_cannot_be_read() {
 }
 
 #[test]
+fn should_keep_the_second_draw_of_a_run_whose_first_draw_moved_the_pen_past_its_glyphs() {
+    let mut buffer = empty_buffer();
+    let word = [5.0f32, 4.44, 5.0, 5.0, 2.78, 4.44];
+    buffer.unicode.push_str("people");
+    buffer.char_widths.extend(word);
+    buffer.accumulated_width = 36.66;
+    buffer.mark_draw(0.45, 0.0, 0.45);
+    buffer.unicode.push_str("people");
+    buffer.char_widths.extend(word);
+    buffer.accumulated_width = 27.11;
+    assert_eq!(buffer.drop_redrawn_draws(), 0, "10 pt of the first draw have no glyph");
+    assert_eq!(buffer.unicode, "peoplepeople");
+}
+
+#[test]
+fn should_keep_the_second_draw_of_a_run_whose_last_draw_moved_the_pen_past_its_glyphs() {
+    let mut buffer = redrawn_buffer();
+    buffer.accumulated_width += 10.0;
+    assert_eq!(buffer.drop_redrawn_draws(), 0, "10 pt of the last draw have no glyph");
+    assert_eq!(buffer.unicode, "peoplepeople");
+}
+
+#[test]
 fn should_keep_the_second_draw_of_a_run_with_a_glyph_whose_width_is_missing() {
     let mut buffer = redrawn_buffer();
     buffer.char_widths.pop();
     assert_eq!(buffer.drop_redrawn_draws(), 0);
     assert_eq!(buffer.unicode, "peoplepeople");
+}
+
+/// The text of every span of `stream` under a font whose code `\200` stands for `target`, in one string.
+fn ligature_text_of(target: &str, stream: &[u8]) -> String {
+    let mut extractor = TextExtractor::new();
+    extractor.add_font("F1".to_string(), ligature_font(target, None));
+    let spans = extractor.extract_text_spans(stream).unwrap();
+    spans.iter().map(|span| span.text.as_str()).collect::<Vec<_>>().join("")
+}
+
+#[test]
+fn should_show_a_ligature_once_when_a_tj_array_ends_the_run_that_drew_it_twice() {
+    let draws = b"BT /F1 10 Tf 1 0 0 1 72 700 Tm (\\200) Tj 1 0 0 1 72.45 700 Tm (\\200) Tj";
+    let ended_by_et = [draws.as_slice(), b" ET"].concat();
+    let ended_by_array = [draws.as_slice(), b" [] TJ ET"].concat();
+    assert_eq!(ligature_text_of("00660069", &ended_by_et), "fi", "the run ends at ET");
+    assert_eq!(
+        ligature_text_of("00660069", &ended_by_array),
+        "fi",
+        "the run ends at an array"
+    );
+}
+
+#[test]
+fn should_mark_the_ligature_that_a_redrawn_run_is_once_it_has_dropped_its_second_draw() {
+    let draws = b"BT /F1 10 Tf 1 0 0 1 72 700 Tm (\\200) Tj 1 0 0 1 72.45 700 Tm (\\200) Tj";
+    for (name, end) in [("ET", b" ET".as_slice()), ("an array", b" [] TJ ET".as_slice())] {
+        let mut extractor = TextExtractor::new();
+        extractor.add_font("F1".to_string(), ligature_font("00660069", None));
+        let spans = extractor.extract_text_spans(&[draws.as_slice(), end].concat()).unwrap();
+        assert_eq!(spans.len(), 1, "run ended by {name}");
+        assert!(spans[0].ligature_glyph, "run ended by {name}");
+    }
+}
+
+#[test]
+fn should_show_a_word_once_when_a_continuing_tm_with_no_show_comes_between_its_draws() {
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.2 700 Tm 1 0 0 1 72.45 700 Tm (people) Tj ET";
+    assert_eq!(text_of(stream), "people");
+}
+
+#[test]
+fn should_keep_a_second_ligature_draw_a_glyph_off_when_a_tj_array_ends_the_run() {
+    let stream = b"BT /F1 10 Tf 1 0 0 1 72 700 Tm (\\200) Tj 1 0 0 1 82 700 Tm (\\200) Tj [] TJ ET";
+    assert_eq!(ligature_text_of("00660069", stream), "fifi");
+}
+
+#[test]
+fn should_keep_two_glyphs_a_glyph_apart_along_a_run_turned_a_quarter() {
+    // At 1.5 pt an `l` is 0.417 pt wide: the second one starts where the first ends, along the page's y axis,
+    // inside the half point that a continuing `Tm` may move across a turned run.
+    let up = "BT /F1 1.5 Tf 0 1 -1 0 100 300 Tm (l) Tj 0 1 -1 0 100 300.417 Tm (l) Tj ET";
+    let down = "BT /F1 1.5 Tf 0 -1 1 0 100 300 Tm (l) Tj 0 -1 1 0 100 299.583 Tm (l) Tj ET";
+    assert_eq!(glyphs_of(up), 2, "90 degrees");
+    assert_eq!(glyphs_of(down), 2, "270 degrees");
+}
+
+#[test]
+fn should_keep_the_second_draw_whose_vertical_page_scale_puts_it_on_another_line() {
+    // 0.2 text-space units up are 2 pt up under a page that scales y by 10.
+    let stream = "1 0 0 10 0 0 cm BT /F1 10 Tf 1 0 0 1 72 70 Tm (people) Tj 1 0 0 1 72.45 70.2 Tm (people) Tj ET";
+    assert_eq!(glyphs_of(stream), 12);
+}
+
+#[test]
+fn should_show_a_word_once_when_a_page_that_scales_x_leaves_its_second_draw_on_the_line() {
+    // 0.2 units up are 0.2 pt under a page that scales x by 10 and y by 1; the 0.045 units along are 0.45 pt.
+    let stream = "10 0 0 1 0 0 cm BT /F1 10 Tf 1 0 0 1 7.2 700 Tm (people) Tj 1 0 0 1 7.245 700.2 Tm (people) Tj ET";
+    assert_eq!(glyphs_of(stream), 6);
+}
+
+#[test]
+fn should_keep_a_second_draw_that_a_glyph_without_text_pushed_off_the_first() {
+    // Code `\200` has no text (U+FFFD is dropped) and a 10 pt advance: the first `a` stands at 82, the second at
+    // 72.45. A pen rebuilt from the glyphs that have text puts both at 72.
+    let stream = b"BT /F1 10 Tf 1 0 0 1 72 700 Tm (\\200a) Tj 1 0 0 1 72.45 700 Tm (a) Tj ET";
+    assert_eq!(ligature_text_of("FFFD", stream), "aa");
+}
+
+#[test]
+fn should_show_a_word_once_when_the_second_draw_lies_a_fraction_of_a_point_before_the_first() {
+    for dx in [-0.15, -0.45] {
+        assert_eq!(text_of(&drawn_twice("people", dx, 0.0)), "people", "dx {dx}");
+    }
+}
+
+#[test]
+fn should_not_let_a_glyph_without_text_in_an_empty_draw_keep_the_redraw_after_it() {
+    // The middle draw shows only a code that has no text and a 10 pt advance. It has no glyph to add up, and the
+    // draws on both sides of it are still judged: the last `a` lies on the first.
+    let state = crate::content::graphics_state::GraphicsStateStack::new();
+    let mut buffer = TjBuffer::new(state.current(), None, None);
+    buffer.unicode.push('a');
+    buffer.char_widths.push(5.0);
+    buffer.accumulated_width = 5.0;
+    buffer.mark_draw(0.2, 0.0, 0.2);
+    buffer.accumulated_width = 10.2;
+    buffer.mark_draw(0.45, 0.0, 0.45);
+    buffer.unicode.push('a');
+    buffer.char_widths.push(5.0);
+    buffer.accumulated_width = 5.45;
+    assert_eq!(buffer.drop_redrawn_draws(), 1);
+    assert_eq!(buffer.unicode, "a");
+}
+
+#[test]
+fn should_drop_the_second_draw_of_a_long_run_whose_summed_widths_differ_in_the_last_places() {
+    // 400 glyphs of 4.44 add up to about 1776, where an `f32` sum is only exact to about 1e-4. The run adds its
+    // width eight glyphs at a time, so it and the sum of the glyph widths differ in the last places by more than
+    // that. They are still one run's widths, so the second draw is dropped.
+    let state = crate::content::graphics_state::GraphicsStateStack::new();
+    let mut buffer = TjBuffer::new(state.current(), None, None);
+    let glyphs = 400;
+    for draw in 0..2 {
+        if draw == 1 {
+            buffer.mark_draw(0.45, 0.0, 0.45);
+            buffer.accumulated_width = 0.45;
+        }
+        for glyph in 0..glyphs {
+            buffer.unicode.push('a');
+            buffer.char_widths.push(4.44);
+            if glyph % 8 == 7 {
+                buffer.accumulated_width += 8.0 * 4.44;
+            }
+        }
+    }
+    assert_eq!(buffer.drop_redrawn_draws(), glyphs);
 }
