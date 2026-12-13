@@ -49,11 +49,12 @@ impl TimingRecorder {
     }
 
     fn record(&mut self, item: &ExtractionResult) -> Result<()> {
+        // Indices at or past `input_count` belong to URLs discovered while following links; they
+        // have no original input to time or mark failed.
         for error in &item.errors {
-            *self
-                .failed
-                .get_mut(error.index)
-                .with_context(|| format!("Batch extraction returned invalid error index {}", error.index))? = true;
+            if let Some(failed) = self.failed.get_mut(error.index) {
+                *failed = true;
+            }
         }
         for result in &item.results {
             let Some(source_index) = result.metadata.additional.get("source_index") else {
@@ -63,10 +64,9 @@ impl TimingRecorder {
                 .as_u64()
                 .and_then(|index| usize::try_from(index).ok())
                 .context("Batch extraction result has an invalid source_index")?;
-            let slot = self
-                .timings
-                .get_mut(source_index)
-                .with_context(|| format!("Batch extraction returned invalid source index {source_index}"))?;
+            let Some(slot) = self.timings.get_mut(source_index) else {
+                continue;
+            };
             if slot.is_none() {
                 *slot = Some(
                     result

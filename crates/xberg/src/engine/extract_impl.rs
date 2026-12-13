@@ -251,11 +251,10 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
 /// The extraction path proper, unwrapped from cache/progress bookkeeping so
 /// [`extract`] can wrap it uniformly for both the cache-hit and cache-miss cases.
 async fn extract_uncached(input: ExtractInputWithOptions, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let mut seen = initial_seen_urls(std::iter::once(input.input()));
-    let seed_hosts = initial_seed_hosts(std::iter::once(input.input()));
+    let mut state = RecursiveUrlState::from_inputs(std::iter::once(input.input()));
     let mut output = crate::core::runtime::pin_boxed(|| extract_one(input, config, 0)).await?;
 
-    follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
+    follow_recursive_document_urls(&mut output, config, &mut state).await?;
 
     Ok(output)
 }
@@ -435,8 +434,11 @@ async fn extract_batch_scoped<I: BatchInputRef>(
 ///
 /// Outputs arrive in completion order, so a consumer maps them back to inputs through each
 /// result's `source_index` and each error's `index`. Nothing is read from or written to the
-/// batch cache. A config that follows document URLs recursively needs every result in hand to
-/// find the next URLs, so that case runs buffered and delivers one combined output.
+/// batch cache. Shared-URL inputs are fetched in windows and a window is delivered together, so
+/// a URL can wait for the others in its window. A config that follows document URLs recursively
+/// needs every result of a pass in hand to find the next URLs, so inputs run in windows of
+/// [`RECURSIVE_STREAM_WINDOW`] and each window is delivered as one combined output; URLs found
+/// by a window are numbered after the original inputs.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
     inner: &super::EngineInner,
@@ -452,8 +454,9 @@ pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
         if follow_document_urls(config) && document_url_depth(config) > 0 {
             return extract_batch_streaming_in_windows(inner, inputs, config, on_item).await;
         }
-        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
-            Box::pin(extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item)));
+        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> = Box::pin(
+            extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item), None),
+        );
         batch.await.map(drop)
     })
     .await
@@ -473,6 +476,14 @@ async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
     config: &ExtractionConfig,
     mut on_item: Box<BatchItemSink>,
 ) -> Result<()> {
+    let total = inputs.len();
+    // One state for the whole call so the URL budget, de-duplication and domain filter see every
+    // original input, as the buffered path does; discovered URLs number from `total` onward so
+    // they never share an index with an original input.
+    let mut state = RecursiveUrlState {
+        next_index: Some(total),
+        ..RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input))
+    };
     let mut remaining = inputs.into_iter();
     let mut offset = 0;
     loop {
@@ -482,13 +493,16 @@ async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
         }
         let count = window.len();
         check_cancelled(config.cancel_token.as_ref())?;
-        let mut output = extract_batch_uncached(inner, window, config).await?;
+        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
+            Box::pin(extract_batch_concurrent(inner, window, config, None, Some(&mut state)));
+        let mut output = batch.await?;
         for result in &mut output.results {
             let shifted = result
                 .metadata
                 .additional
                 .get("source_index")
                 .and_then(serde_json::Value::as_u64)
+                .filter(|index| *index < count as u64)
                 .map(|index| index + offset as u64);
             if let Some(index) = shifted {
                 result
@@ -497,7 +511,7 @@ async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
                     .insert("source_index".into(), serde_json::json!(index));
             }
         }
-        for error in &mut output.errors {
+        for error in output.errors.iter_mut().filter(|error| error.index < count) {
             error.index += offset;
         }
         on_item(output);
@@ -530,7 +544,7 @@ async fn extract_batch_uncached<I: BatchInputRef>(
     // `#![recursion_limit]` of its own because it is regenerated from scratch. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
-        Box::pin(extract_batch_concurrent(inner, inputs, config, None));
+        Box::pin(extract_batch_concurrent(inner, inputs, config, None, None));
 
     // No `+ Send` on wasm32: extractor futures are `!Send` there (async_trait(?Send)). ~keep
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
@@ -571,8 +585,7 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     inputs: Vec<I>,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
-    let mut seen = initial_seen_urls(inputs.iter().map(BatchInputRef::input));
-    let seed_hosts = initial_seed_hosts(inputs.iter().map(BatchInputRef::input));
+    let mut state = RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input));
     let mut output = ExtractionResult {
         summary: ExtractionSummary {
             inputs: inputs.len(),
@@ -598,7 +611,7 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     }
 
     output.refresh_counts();
-    follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
+    follow_recursive_document_urls(&mut output, config, &mut state).await?;
     Ok(output)
 }
 
@@ -608,13 +621,20 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     inputs: Vec<I>,
     config: &ExtractionConfig,
     sink: Option<&mut BatchItemSink>,
+    shared_state: Option<&mut RecursiveUrlState>,
 ) -> Result<ExtractionResult> {
     let streaming = sink.is_some();
     let sink = sink.map(std::sync::Mutex::new);
     let sink = sink.as_ref();
     let input_count = inputs.len();
-    let mut seen = initial_seen_urls(inputs.iter().map(BatchInputRef::input));
-    let seed_hosts = initial_seed_hosts(inputs.iter().map(BatchInputRef::input));
+    let mut own_state;
+    let state = match shared_state {
+        Some(state) => state,
+        None => {
+            own_state = RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input));
+            &mut own_state
+        }
+    };
     let mut output = ExtractionResult {
         summary: ExtractionSummary {
             inputs: input_count,
@@ -793,7 +813,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     }
 
     output.refresh_counts();
-    follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
+    follow_recursive_document_urls(&mut output, config, state).await?;
     Ok(output)
 }
 
@@ -2121,8 +2141,7 @@ pub(crate) fn map_crawl_error(error: crawlberg::CrawlError) -> XbergError {
 async fn follow_recursive_document_urls(
     output: &mut ExtractionResult,
     config: &ExtractionConfig,
-    seen: &mut HashSet<String>,
-    seed_hosts: &HashSet<String>,
+    state: &mut RecursiveUrlState,
 ) -> Result<()> {
     if !follow_document_urls(config) {
         return Ok(());
@@ -2142,16 +2161,20 @@ async fn follow_recursive_document_urls(
         .map_err(|error| XbergError::validation(format!("invalid document_url_pattern regex: {error}")))?;
 
     let mut queue = VecDeque::new();
-    enqueue_discovered_urls(output, config, &pattern, seed_hosts, seen, &mut queue, 1);
+    enqueue_discovered_urls(output, config, &pattern, state, &mut queue, 1);
 
     while let Some((uri, depth)) = queue.pop_front() {
-        let index = output.summary.inputs;
+        let index = state.next_index.as_mut().map_or(output.summary.inputs, |next| {
+            let index = *next;
+            *next += 1;
+            index
+        });
         output.summary.inputs += 1;
 
         match Box::pin(extract_one(ExtractInput::from_uri(uri.clone()), config, index)).await {
             Ok(mut item_output) => {
                 if depth < max_depth {
-                    enqueue_discovered_urls(&item_output, config, &pattern, seed_hosts, seen, &mut queue, depth + 1);
+                    enqueue_discovered_urls(&item_output, config, &pattern, state, &mut queue, depth + 1);
                 }
                 output.summary.remote_urls += item_output.summary.remote_urls;
                 output.summary.pages_crawled += item_output.summary.pages_crawled;
@@ -2171,23 +2194,23 @@ fn enqueue_discovered_urls(
     output: &ExtractionResult,
     config: &ExtractionConfig,
     pattern: &Option<regex::Regex>,
-    seed_hosts: &HashSet<String>,
-    seen: &mut HashSet<String>,
+    state: &mut RecursiveUrlState,
     queue: &mut VecDeque<(String, u32)>,
     depth: u32,
 ) {
     let max_total = config.url.max_total_urls.unwrap_or(1_000) as usize;
-    if seen.len() >= max_total {
+    if state.seen.len() >= max_total {
         return;
     }
 
     for result in &output.results {
         let max_per_result = config.url.max_document_urls_per_result.unwrap_or(100) as usize;
         for url in urls_from_result(result).into_iter().take(max_per_result) {
-            if seen.len() >= max_total {
+            if state.seen.len() >= max_total {
                 return;
             }
-            if should_follow_discovered_url(&url, config, pattern, seed_hosts) && seen.insert(url.clone()) {
+            if should_follow_discovered_url(&url, config, pattern, &state.seed_hosts) && state.seen.insert(url.clone())
+            {
                 queue.push_back((url, depth));
             }
         }
@@ -2289,6 +2312,25 @@ fn allow_subdomains(config: &ExtractionConfig) -> bool {
     {
         let _ = config;
         false
+    }
+}
+
+/// URLs already requested and hosts that count as the seed for domain filtering, shared by every
+/// pass that belongs to one batch call.
+struct RecursiveUrlState {
+    seen: HashSet<String>,
+    seed_hosts: HashSet<String>,
+    /// Index of the next discovered URL; `None` numbers them after the current output's inputs.
+    next_index: Option<usize>,
+}
+
+impl RecursiveUrlState {
+    fn from_inputs<'a>(inputs: impl IntoIterator<Item = &'a ExtractInput> + Clone) -> Self {
+        Self {
+            seen: initial_seen_urls(inputs.clone()),
+            seed_hosts: initial_seed_hosts(inputs),
+            next_index: None,
+        }
     }
 }
 

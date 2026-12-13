@@ -346,8 +346,11 @@ impl Engine {
     ///
     /// Peak memory is bounded by the items in flight rather than the whole batch. Outputs
     /// arrive in completion order; `source_index` on each result and `index` on each error
-    /// identify the input. The batch cache is not consulted, and a config that follows
-    /// document URLs recursively delivers a single combined output at the end.
+    /// identify the input. The batch cache is not consulted. Shared-URL inputs are fetched in
+    /// windows and delivered a window at a time, so a URL can wait for the others in its window.
+    /// A config that follows document URLs recursively extracts in windows of 16 inputs and
+    /// delivers each window as one combined output; URLs a window discovers are indexed after
+    /// the original inputs.
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     pub async fn extract_batch_streaming(
         &self,

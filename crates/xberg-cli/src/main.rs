@@ -295,7 +295,8 @@ enum Commands {
         /// Write each input's result as soon as it finishes instead of after the whole batch.
         ///
         /// With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}`
-        /// object per line in completion order, then a final `{"summary": ...}` line. With `--format text`
+        /// object per line in completion order (URL inputs and recursive document-URL following deliver in
+        /// windows), then a final `{"summary": ...}` line. With `--format text`
         /// documents print as they finish. Peak memory is bounded by the inputs in flight; TOON is not supported.
         #[arg(long)]
         stream: bool,

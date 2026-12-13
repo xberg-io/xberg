@@ -671,3 +671,109 @@ async fn streamed_recursive_url_config_delivers_bounded_windows_with_global_indi
     indices.sort_unstable();
     assert_eq!(indices, (0..total as u64).collect::<Vec<_>>());
 }
+
+/// Streams `RECURSIVE_STREAM_WINDOW + 4` inputs through windows and returns every error delivered.
+/// `bodies[n]` is the text of the local file at position `n`; positions in `http_inputs` are
+/// replaced by that remote URI instead.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn stream_recursive_errors(
+    bodies: &[(usize, String)],
+    http_inputs: &[(usize, &str)],
+    config: &ExtractionConfig,
+) -> Vec<ExtractionErrorItem> {
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempdir().unwrap();
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let inputs: Vec<ExtractInputWithOptions> = (0..total)
+        .map(|n| {
+            if let Some((_, uri)) = http_inputs.iter().find(|(at, _)| *at == n) {
+                return ExtractInputWithOptions::new(ExtractInput::from_uri(*uri));
+            }
+            let body = bodies
+                .iter()
+                .find(|(at, _)| *at == n)
+                .map_or_else(|| format!("body {n}"), |(_, body)| body.clone());
+            let path = dir.path().join(format!("doc{n}.txt"));
+            File::create(&path).unwrap().write_all(body.as_bytes()).unwrap();
+            ExtractInputWithOptions::new(ExtractInput::from_uri(path.to_string_lossy()))
+        })
+        .collect();
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(inputs, config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .await
+        .unwrap();
+    let deliveries = deliveries.lock().unwrap();
+    deliveries.iter().flat_map(|output| output.errors.clone()).collect()
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+fn recursive_config() -> ExtractionConfig {
+    let mut config = ExtractionConfig::default();
+    config.url.crawl.follow_document_urls = true;
+    config.url.crawl.document_url_depth = Some(1);
+    config
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_url_budget_spans_windows() {
+    let mut config = recursive_config();
+    config.url.max_total_urls = Some(1);
+    let bodies = [
+        (0, "see http://127.0.0.1:1/first".to_string()),
+        (RECURSIVE_STREAM_WINDOW, "see http://127.0.0.1:1/second".to_string()),
+    ];
+
+    let errors = stream_recursive_errors(&bodies, &[], &config).await;
+
+    let followed: Vec<_> = errors.iter().map(|error| error.source.as_str()).collect();
+    assert_eq!(followed.len(), 1, "one URL budget for the whole call: {followed:?}");
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_url_is_fetched_once_across_windows() {
+    let config = recursive_config();
+    let link = "see http://127.0.0.1:1/shared".to_string();
+    let bodies = [(0, link.clone()), (RECURSIVE_STREAM_WINDOW, link)];
+
+    let errors = stream_recursive_errors(&bodies, &[], &config).await;
+
+    assert_eq!(errors.len(), 1, "same URL in two windows is one fetch: {errors:?}");
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_domain_filter_uses_seed_hosts_of_every_window() {
+    let mut config = recursive_config();
+    config.url.crawl.stay_on_domain = true;
+    let bodies = [(0, "see http://localhost:1/off-domain".to_string())];
+    let http_inputs = [(RECURSIVE_STREAM_WINDOW, "http://127.0.0.1:1/seed")];
+
+    let errors = stream_recursive_errors(&bodies, &http_inputs, &config).await;
+
+    assert!(
+        errors.iter().all(|error| !error.source.contains("localhost")),
+        "link off the seed host must be rejected even though window 0 had no seed: {errors:?}"
+    );
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_discovered_url_index_does_not_collide_with_later_inputs() {
+    let config = recursive_config();
+    let bodies = [(0, "see http://127.0.0.1:1/found".to_string())];
+
+    let errors = stream_recursive_errors(&bodies, &[], &config).await;
+
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].index, total,
+        "discovered URL is numbered after every original input"
+    );
+}

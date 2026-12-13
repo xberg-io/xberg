@@ -90,7 +90,9 @@ pub async fn extract_batch_with_input_options(
 }
 
 /// Extract a batch, handing each input's output to `on_item` as it completes instead of
-/// collecting the whole batch. See [`crate::engine::Engine::extract_batch_streaming`].
+/// collecting the whole batch. Shared-URL inputs and recursive document-URL extraction deliver a
+/// window of results at a time rather than one callback per input. See
+/// [`crate::engine::Engine::extract_batch_streaming`].
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[cfg_attr(alef, alef(skip))]
 pub async fn extract_batch_streaming(
