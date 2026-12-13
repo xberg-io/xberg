@@ -927,7 +927,8 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
                 < rows_seen.distinct();
         // Slide to the next distinct edge rather than jumping past a failed window: a stray edge
         // just left of a column would otherwise take the window start and split the column below
-        // the row floor. Each candidate enters and leaves the counts once, so the scan is O(n).
+        // the row floor. Each candidate enters and leaves the counts once; only a window that
+        // passes the counting tests walks its rows for crossings.
         let next_start = if is_column_edge {
             blocked.extend(candidates[start..end].iter().map(|c| std::ptr::from_ref(c.3)));
             end
