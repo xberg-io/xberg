@@ -407,12 +407,15 @@ impl PageRenderer {
                                                     .and_then(|o| o.as_integer())
                                                     .unwrap_or(0);
                                                 if k == -1 {
-                                                    #[allow(deprecated)]
                                                     let ccitt_result =
-                                                        crate::extractors::ccitt_bilevel::decompress_ccitt_group4(
+                                                        crate::extractors::ccitt_bilevel::decompress_ccitt(
                                                             &raw_mask_data,
-                                                            mw,
-                                                            mh,
+                                                            &crate::decoders::CcittParams {
+                                                                columns: mw,
+                                                                rows: Some(mh),
+                                                                k: -1,
+                                                                ..Default::default()
+                                                            },
                                                         );
                                                     match ccitt_result {
                                                         Ok(mut decompressed) => {

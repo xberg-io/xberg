@@ -24,9 +24,8 @@ fn state(mode: &str, tint: f32, alpha: f32) -> GraphicsState {
 /// Paint `tint` in `mode` over the pixels whose coverage is non-zero.
 fn paint(renderer: &mut PageRenderer, mode: &str, tint: f32, alpha: f32, coverage: [u8; 3]) {
     let pixmap = Pixmap::new(WIDTH, 1).expect("pixmap");
-    let snapshot = pixmap.data().to_vec();
     let gs = state(mode, tint, alpha);
-    renderer.mirror_spot_paint_into_sidecar_with_coverage(&pixmap, &snapshot, Some(&coverage), &gs, true);
+    renderer.mirror_spot_paint_into_sidecar_with_coverage(&pixmap, None, Some(&coverage), &gs, true);
 }
 
 fn lane(renderer: &PageRenderer) -> Vec<u8> {

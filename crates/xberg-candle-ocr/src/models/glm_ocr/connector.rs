@@ -255,29 +255,6 @@ mod imp {
 
             Ok(x)
         }
-
-        /// Back-compat shim for the engine wiring pass. Assumes a square patch
-        /// grid (`N = sqrt(N) * sqrt(N)`) and delegates to [`Self::forward`].
-        /// Will be removed once `mod.rs` is updated to pass the real
-        /// `(h_patches, w_patches)`.
-        #[deprecated(
-            note = "Use `forward(vision_embeds, h_patches, w_patches)`; the engine-wiring pass will remove this shim."
-        )]
-        pub fn forward_compat(&self, vision_embeds: &Tensor) -> Result<Tensor> {
-            let (_batch, num_tokens, _hidden) = vision_embeds
-                .dims3()
-                .map_err(|e| CandleOcrError::InferenceFailed(format!("Invalid input shape: {}", e)))?;
-
-            let side = (num_tokens as f64).sqrt() as usize;
-            if side * side != num_tokens {
-                return Err(CandleOcrError::InferenceFailed(format!(
-                    "forward_compat requires a square patch grid; got N = {}",
-                    num_tokens
-                )));
-            }
-
-            self.forward(vision_embeds, side, side)
-        }
     }
 }
 

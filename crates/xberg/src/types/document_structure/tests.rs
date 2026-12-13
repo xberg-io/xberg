@@ -568,18 +568,6 @@ fn test_skip_serializing_empty_fields() {
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_node_rendered_offset_is_unimplemented_stub() {
-    let mut doc = DocumentStructure::new();
-    doc.push_node(make_paragraph("Hello", Some(1), 0));
-    assert_eq!(
-        doc.node_rendered_offset(NodeIndex(0)),
-        None,
-        "node_rendered_offset is a documented stub (#1294/#1295) and must always return None"
-    );
-}
-
-#[test]
 fn test_node_id_serializes_as_plain_string() {
     let id = NodeId::generate("paragraph", "Hello", Some(1), 0);
     let json = serde_json::to_value(&id).expect("serialize");
