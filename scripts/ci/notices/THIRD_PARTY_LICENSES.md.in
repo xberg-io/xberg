@@ -61,8 +61,10 @@ artifact links or ships a native HEIF, HEVC or AV1 codec library.
   (official Microsoft binaries) otherwise.
 - **Redistribution:** Microsoft's official NuGet packages at {{versions.onnxruntime}}, and the
   official PyPI wheels the build falls back to, are pinned by
-  SHA-256 in `scripts/ci/actions/setup-onnx-runtime/checksums.sha256`; the {{providers.onnxruntime}}
-  CLI image installs its distribution package instead. The upstream MIT text is reproduced below.
+  SHA-256 in `scripts/ci/actions/setup-onnx-runtime/checksums.sha256`; the CLI image and the musl
+  builds install the distribution package from {{providers.onnxruntime}} instead, and the musl
+  jars ship the libraries that package needs beside it (Abseil, Protocol Buffers lite, RE2, ICU,
+  libstdc++ and libgcc_s, each in the table above). The upstream MIT text is reproduced below.
 
 ## PDFium (PDF rendering) — BSD-3-Clause
 
