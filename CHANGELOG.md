@@ -216,6 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (structured):** Structured formats (JSON, JSONL, YAML, TOML) no longer copy the document into `metadata.additional`: `flattened_fields` and the per-path text keys are removed. Every field value is in `content`. `field_count`, `data_format` and the GeoJSON keys are unchanged. In Rust, `StructuredDataResult.text_fields` is now the count `text_field_count` and `flattened` is removed (#3866).
 - **Breaking (Rust):** `PdfError` no longer converts from lopdf 0.45 errors (`From<lopdf::Error>` of that release); the conversion from the lopdf version xberg depends on remains. The `lopdf` 0.45 dependency is dropped from the lock. (#3873)
 - **deps:** `deny.toml` sets `multiple-versions = "deny"` with a reasoned skip list of the duplicate crate versions that ship today, so a new duplicate fails the license/bans gate (`mise run rust:check:licenses`) instead of arriving unnoticed. (#3873)
+- **Breaking (engine):** `CacheBackend::get` returns `Result<Option<Bytes>>` instead of `Option<Vec<u8>>`, so a backend can report a failed read. The engine logs the error at `warn` and treats it as a cache miss; an extraction never fails because the cache did.
 
 ### Fixed
 
@@ -398,6 +399,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **ocr:** a scanned page after the first of a mixed PDF keeps its own page number on its tables and elements. The #4012 rebuild numbered them 1, so the page's table was attached to page 1 in place of the native table there and the page's Plain text kept the table as a Markdown block.
 - **pdf:** text set in an embedded Type 1 font (`/FontFile`, as pdfTeX writes every Computer Modern font) is now rendered from the font's own outlines, so page images and the layout-region crops sent to a VLM show the document's glyphs. A math italic font was drawn with a substitute face instead: with a Symbol face installed, `arctan V_y` rendered as Greek letters, and on a host with no system fonts all such text fell back to one sans face.
 - **pdf:** a formula answer read by `ocr.vlm_config` needs 30% of its letters and digits in the region's text layer to replace it, not 60%. On 634 formula regions of eight arXiv papers, no answer under a 0.9 share was worse than the text layer it would replace, and the higher bar refused correct answers where the PDF's math font writes Greek letters as unrelated symbols or drops them.
+
+### Removed
+
+- **Breaking (engine):** the `ModelProvider`, `DefaultModelProvider`, `ModelId`, `StructuredPolicy` and `DefaultStructuredPolicy` Rust traits and types in `xberg::engine::seams` are removed; nothing in xberg consulted them, and `Engine` offers no way to inject them. Use `LayoutModelManager` and `heuristics::choose_call_mode` directly.
 
 ## [1.5.5] - 2026-11-30
 
