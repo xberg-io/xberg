@@ -165,6 +165,7 @@ impl<'doc> TextExtractor<'doc> {
                             // update width to reflect actual visual extent ~keep
                             buffer.tm_jumps += 1;
                             buffer.tm_gap_sum += raw_gap;
+                            buffer.mark_draw(e, f, advance);
                             buffer.extend_to_continuing_tm(advance, text_len);
                             // A new matrix sets the pen again: the pull-back after a ligature
                             // no longer refers to the glyph that ends the run. ~keep
@@ -183,6 +184,7 @@ impl<'doc> TextExtractor<'doc> {
                                 && Self::stretched_tm_starts_at_the_pen(buffer, a, e, severe_overlap_pt) =>
                         {
                             Self::restate_run_under_stretched_tm(buffer, a, e);
+                            buffer.draws_ruled_out = true;
                             true
                         }
                         _ => false,

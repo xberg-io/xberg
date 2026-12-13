@@ -1921,6 +1921,10 @@ struct TjBuffer {
     /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
     tm_jumps: u32,
     tm_gap_sum: f32,
+    /// One mark for each continuing `Tm`, read at flush by `drop_redrawn_draws`.
+    draws: Vec<redraw::DrawMark>,
+    /// A matrix that restates the run's unit (GH#2664) makes the marks unreadable.
+    draws_ruled_out: bool,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2138,6 +2142,8 @@ impl TjBuffer {
             ink: PenInk::Blank,
             tm_jumps: 0,
             tm_gap_sum: 0.0,
+            draws: Vec::new(),
+            draws_ruled_out: false,
         }
     }
 
@@ -2847,6 +2853,13 @@ impl<'doc> TextExtractor<'doc> {
     /// 30 % of the advance would swallow legitimate neighbours.
     const DEDUP_OVERLAP_CAP_PT: f32 = 2.0;
 
+    /// Whether two glyphs of one character on one line, `dx` points apart along it, are one glyph drawn
+    /// twice: closer than the overlap bar of the glyph's advance `advance`. The character-level dedup and
+    /// the second-draw drop of a run both ask this. ~keep
+    pub(super) fn overlaps_as_one_glyph(advance: f32, dx: f32) -> bool {
+        dx.abs() < (advance * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT)
+    }
+
     // ========================================================================
     // Debug/profiling helpers — exposed for examples/debug_katalog.rs
     // ======================================================================== ~keep
@@ -2911,6 +2924,7 @@ mod font_provenance;
 mod marked_content;
 mod operators;
 mod ordering_snap;
+mod redraw;
 mod run;
 mod script_stack;
 mod setup;
