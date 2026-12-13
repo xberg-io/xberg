@@ -182,19 +182,11 @@ We next present the result for $\mathcal{H}&#95;{2}$ optimal closed-loop
 
 **is characterized by** $\gamma_{x_{F}}$ **, and the maximum actuator noise is**
 
-√ performance. **characaterized by the scaling** diag 1/ **κ , where the square-**
+performance. √ **characaterized by the scaling** diag 1/ **κ , where the square-**
 
 Theorem 2. For the system in (3) with $D_{d}=0$, the state- root and the inverse are defined to be element-wise.
 
-Therefore, the optimal $\omega_{c},\gamma_{x_{F}}$ , and κ quantities maximum feedback gain that guarantees
-
-$\frac{d}{w_{a}}\rightarrow z{}&#95;{2}\leq\gamma$ **for a**
-
-**actuator degradation (as defined above) for which a state-**
-
-**given** $γ ≥ 0$ **, with maximum actuator noise, and minimum**
-
-**feedback controller is able to achieve the user specifiedcontrol magnitude and rate, is given by the following convex optimization problem,**
+Therefore, the optimal $\omega_{c},\gamma_{x_{F}}$ , and κ quantities maximum feedback gain that guarantees $\frac{d}{w_{a}}\rightarrow z{}&#95;{2}\leq\gamma$ **for a actuator degradation (as defined above) for which a stategiven** γ ≥ 0 **, with maximum actuator noise, and minimum feedback controller is able to achieve the user specifiedcontrol magnitude and rate, is given by the following convex optimization problem,**
 
 $$
 {}_{\kappa_{a},\omega_{c},\gamma_{x}}\min_{Y,Q_{1},Q_{2}}\lambda_{a}k\kappa_{a}k_{2}+\lambda_{\omega_{c}}k\omega_{c}k_{p}+\lambda_{x_{F}}\gamma_{x_{F}},
