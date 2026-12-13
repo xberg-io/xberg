@@ -4,7 +4,7 @@
 
 | code |  | detections detections |  | Minimum | Median | Mean | Maximum |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [Abbreviations of analytes are shown in parenthesis after analyte name. USGS, | U.S. Geological | Survey; wu, | water unfiltered; E, |  | estimated; V, | value affected by |  |
+| [Abbreviations of analytes are shown in parenthesis after analyte name. USGS, U.S. Geological Survey; wu, |  |  | water unfiltered; E, estimated; V, value affected by |  |  |  |  |
 | systematic contamination, which is attributed in this study to laboratory contamination for PFHxA;-, |  | no | data] |  |  |  |  |
 | USGS |  | Percent of |  |  | Concentration |  |  |
 |  |  | Number of |  |  | (nanograms per liter) |  |  |
