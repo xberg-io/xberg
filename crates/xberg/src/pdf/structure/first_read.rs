@@ -13,7 +13,8 @@
 //! 3. The assembly of the merged page breaks where the line source changes (a line only the second read
 //!    holds against a line of the first read) and where a heading block begins or ends. A line only the
 //!    second read holds inside a heading block follows the block.
-//! 4. A paragraph made of the lines of one heading block keeps the level of the block.
+//! 4. A paragraph made of the lines of one heading block keeps the level of the block. A line of a
+//!    heading block is the first read's line: its text, its place and its size.
 //!
 //! Every function here does nothing on a page that has no merged segment.
 
@@ -49,6 +50,33 @@ pub(super) fn counted_text(segment: &SegmentData) -> &str {
     }
 }
 
+/// The segment as the first read alone placed and sized it, with the text the heading map counts.
+fn as_first_read_line(segment: &mut SegmentData) {
+    let Some(MergeRead::First(first) | MergeRead::PrunedFirst(first)) = segment.merge_read.as_deref() else {
+        return;
+    };
+    let text = counted_text(segment).to_owned();
+    let (x, y, width, height, font_size) = (first.x, first.y, first.width, first.height, first.font_size);
+    segment.text = text;
+    segment.x = x;
+    segment.y = y;
+    segment.baseline_y = y;
+    segment.width = width;
+    segment.height = height;
+    segment.font_size = font_size;
+    segment.ink_extent = None;
+}
+
+/// Whether the second read made the line or reworded it: a line only the second read holds, a line whose
+/// first-read text the noise prune removes, or a first-read line that holds words the first read lacks.
+fn made_or_reworded_by_second_read(segment: &SegmentData) -> bool {
+    match segment.merge_read.as_deref() {
+        Some(MergeRead::SecondOnly | MergeRead::PrunedFirst(_)) => true,
+        Some(MergeRead::First(first)) => *first.text != *segment.text,
+        None => false,
+    }
+}
+
 /// The lines of the first read, each as the first read alone placed it. The lines of a page that is not
 /// merged are its own.
 pub(super) fn first_read_view(segments: &[SegmentData]) -> Cow<'_, [SegmentData]> {
@@ -58,21 +86,11 @@ pub(super) fn first_read_view(segments: &[SegmentData]) -> Cow<'_, [SegmentData]
     Cow::Owned(
         segments
             .iter()
-            .filter_map(|segment| match segment.merge_read.as_deref() {
-                Some(MergeRead::SecondOnly) => None,
-                Some(MergeRead::First(first) | MergeRead::PrunedFirst(first)) => {
-                    let mut line = segment.clone();
-                    line.text = counted_text(segment).to_owned();
-                    line.x = first.x;
-                    line.y = first.y;
-                    line.baseline_y = first.y;
-                    line.width = first.width;
-                    line.height = first.height;
-                    line.font_size = first.font_size;
-                    line.ink_extent = None;
-                    Some(line)
-                }
-                None => Some(segment.clone()),
+            .filter(|segment| !is_second_only(segment))
+            .cloned()
+            .map(|mut line| {
+                as_first_read_line(&mut line);
+                line
             })
             .collect(),
     )
@@ -101,7 +119,8 @@ pub(super) fn in_one_heading_block(above: &SegmentData, below: &SegmentData) -> 
 
 /// Ties each line of the first read on the page to the heading paragraph the first read's own assembly
 /// makes of it. `assemble` is the page's paragraph assembly. The tie is the identity of the line, so a
-/// line the second read reworded or moved stays in its block.
+/// line the second read reworded or moved stays in its block. A line of a heading block becomes the first
+/// read's line again: the second read changes no heading.
 pub(super) fn tie_heading_blocks(
     mut segments: Vec<SegmentData>,
     assemble: impl FnOnce(Vec<SegmentData>) -> Vec<PdfParagraph>,
@@ -122,8 +141,19 @@ pub(super) fn tie_heading_blocks(
         }
     }
     for segment in &mut segments {
-        if let Some(MergeRead::First(first) | MergeRead::PrunedFirst(first)) = segment.merge_read.as_deref_mut() {
-            first.heading = blocks.get(&first.id).copied();
+        let in_heading_block = match segment.merge_read.as_deref_mut() {
+            Some(MergeRead::First(first)) => {
+                first.heading = blocks.get(&first.id).copied();
+                first.heading.is_some()
+            }
+            Some(MergeRead::PrunedFirst(first)) => {
+                first.heading = blocks.get(&first.id).copied();
+                false
+            }
+            _ => false,
+        };
+        if in_heading_block {
+            as_first_read_line(segment);
         }
     }
     segments
@@ -183,12 +213,10 @@ pub(super) fn paragraphs_break(current: &PdfParagraph, next: &PdfParagraph) -> b
         .is_some_and(|(above, below)| breaks_between(above, below))
 }
 
-/// Whether a paragraph holds lines and each is a line of the first read whose first-read text the noise
-/// prune removes.
-pub(super) fn holds_only_pruned_first_lines(paragraph: &PdfParagraph) -> bool {
+/// Whether a paragraph holds lines and the second read made or reworded each of them.
+pub(super) fn holds_only_second_read_lines(paragraph: &PdfParagraph) -> bool {
     let mut segments = paragraph.lines.iter().flat_map(|line| &line.segments).peekable();
-    segments.peek().is_some()
-        && segments.all(|segment| matches!(segment.merge_read.as_deref(), Some(MergeRead::PrunedFirst(_))))
+    segments.peek().is_some() && segments.all(made_or_reworded_by_second_read)
 }
 
 /// A paragraph made only of the lines of one heading block keeps the level of the block when a later
@@ -399,5 +427,47 @@ mod tests {
         keep_heading_levels(&mut pages);
         let levels: Vec<Option<u8>> = pages[0].iter().map(|p| p.heading_level).collect();
         assert_eq!(levels, [Some(2), None, Some(5)]);
+    }
+
+    #[test]
+    fn a_line_of_a_heading_block_takes_the_first_reads_text_place_and_size() {
+        let page = vec![
+            segment("a heading reworded", 123.0, Some(first(0, None))),
+            segment("a body line reworded", 90.0, Some(first(1, None))),
+        ];
+        let tied = tie_heading_blocks(page, |lines| {
+            vec![
+                paragraph(vec![lines[0].clone()], Some(6)),
+                paragraph(vec![lines[1].clone()], None),
+            ]
+        });
+        assert_eq!(
+            (tied[0].text.as_str(), tied[0].x, tied[0].y, tied[0].font_size),
+            ("first text", 20.0, 500.0, 12.0),
+            "the heading line is the first read's line"
+        );
+        assert_eq!(
+            tied[1].text, "a body line reworded",
+            "a body line keeps the merged words"
+        );
+    }
+
+    #[test]
+    fn a_paragraph_holds_only_second_read_lines_when_the_second_read_made_or_reworded_each() {
+        let reworded = segment("merged words", 700.0, Some(first(0, None)));
+        let kept = segment("first text", 680.0, Some(first(1, None)));
+        let mut pruned = first(2, None);
+        pruned.leave_first_read();
+        let only = |segments: Vec<SegmentData>| holds_only_second_read_lines(&paragraph(segments, None));
+        assert!(only(vec![reworded.clone()]), "a reworded line");
+        assert!(only(vec![segment("w", 660.0, Some(pruned))]), "a pruned line");
+        assert!(
+            only(vec![segment("s", 640.0, Some(MergeRead::SecondOnly))]),
+            "a second-only line"
+        );
+        assert!(!only(vec![kept.clone()]), "a line the first read holds as is");
+        assert!(!only(vec![reworded, kept]), "a paragraph with one first-read line");
+        assert!(!only(vec![segment("plain", 620.0, None)]), "a page that is not merged");
+        assert!(!only(Vec::new()), "an empty paragraph");
     }
 }

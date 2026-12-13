@@ -37,6 +37,9 @@ const MIN_ALIGNED_SHARE: f64 = 0.5;
 /// A first-read line taller than this multiple of the median first-read line is a display line: a
 /// heading or a title, whose words the second read does not change. ~keep
 const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
+/// A line of at least this many characters that is more than twice as tall as it is wide runs down
+/// the page: a line of text that runs across the page is wider than three of its characters are tall. ~keep
+const DOWN_THE_PAGE_MIN_CHARACTERS: usize = 3;
 
 /// What a second read needs from the page being read.
 pub(super) struct Source<'a> {
@@ -248,6 +251,14 @@ impl Line {
         self.bottom - self.top > DISPLAY_LINE_HEIGHT_RATIO * median
     }
 
+    /// Whether the line runs down the page: Tesseract turned its text a quarter on its own. The first read
+    /// of a page in the horizontal mode reads no such line, and the orientation recovery of the PDF route
+    /// reads such a page only while the page keeps its first read. ~keep
+    fn runs_down_the_page(&self) -> bool {
+        self.text.chars().filter(|c| !c.is_whitespace()).count() >= DOWN_THE_PAGE_MIN_CHARACTERS
+            && self.bottom - self.top > 2.0 * (self.right - self.left)
+    }
+
     /// What the line is worth as a reading: its words that are letters, weighted by confidence.
     fn worth(&self) -> f64 {
         alphabetic_words(&self.text) as f64 * self.confidence
@@ -363,10 +374,17 @@ fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
     a.text.eq_ignore_ascii_case(&b.text) && width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
 }
 
+/// Whether the boxes of two readings share any part of the page.
+fn boxes_overlap(a: &WordReading, b: &WordReading) -> bool {
+    a.bbox[0] < b.bbox[2] && b.bbox[0] < a.bbox[2] && a.bbox[1] < b.bbox[3] && b.bbox[1] < a.bbox[3]
+}
+
 /// The words of the second read of a place go into the first-read lines of the place. A word goes
-/// to the line that holds its middle, else to the line with the nearest middle height. A first-read
-/// line that gets no word has no entry and is dropped. A line whose new words read as symbol noise
-/// where the first read's words did not keeps the first read's words.
+/// to the line that holds its middle, else to the line with the nearest middle height. A line keeps
+/// every word of the first read and gains the second read's words whose box overlaps no first-read word
+/// of the place: where the two reads differ on a word, the first read's word stays. A display line, and a
+/// line whose words then read as symbol noise where the first read's words did not, keep the first
+/// read's words alone.
 fn reflow_place(
     place: &Place,
     first: &[Line],
@@ -410,12 +428,18 @@ fn reflow_place(
             }
         }
     }
+    let first_words: Vec<&WordReading> = place.first.iter().flat_map(|&id| &first[id].words).collect();
     for (slot, &id) in place.first.iter().enumerate() {
-        let mut words = std::mem::take(&mut assigned[slot]);
-        if words.is_empty() {
+        let added: Vec<WordReading> = std::mem::take(&mut assigned[slot])
+            .into_iter()
+            .filter(|word| !first_words.iter().any(|known| boxes_overlap(known, word)))
+            .collect();
+        if added.is_empty() {
             replacements.insert(first[id].key, first[id].words.clone());
             continue;
         }
+        let mut words = first[id].words.clone();
+        words.extend(added);
         words.sort_by_key(|word| word.bbox[0]);
         let rendered = words
             .iter()
@@ -450,7 +474,8 @@ fn merge_reads(
 }
 
 /// Records on each element of the merged first read what the first read alone made of it. The
-/// elements pair by place: they are the same lines with their first-read words. The box of the block
+/// elements pair by place: both parses keep the same lines, because the words of a reflowed line are
+/// replaced after every policy that keeps or drops a line. The box of the block
 /// stays the box of the first read, which the second read's words move. Where the second read
 /// reworded the text, the first read's text goes with it, so the heading map counts the font mass of
 /// the first read and the second read adds body text only.
@@ -459,9 +484,6 @@ fn record_first_read(merged: &mut [InternalElement], first_read: &[InternalEleme
         return;
     }
     for (element, first) in merged.iter_mut().zip(first_read) {
-        if element.text.split('\n').count() != first.text.split('\n').count() {
-            continue;
-        }
         let attributes = element.attributes.get_or_insert_with(Default::default);
         if let Some(bbox) = &first.bbox {
             attributes.insert(
@@ -491,6 +513,7 @@ fn merge_reads_claiming(
     let second: Vec<Line> = hocr_line_summaries(second_hocr, filter, protected)
         .iter()
         .map(Line::from)
+        .filter(|line| !line.runs_down_the_page())
         .collect();
     let (mut keep_first, mut keep_second) = (HashSet::new(), HashSet::new());
     let mut replacements: HashMap<[u32; 4], Vec<WordReading>> = HashMap::new();
@@ -816,7 +839,7 @@ mod tests {
         ]);
         let second = hocr(&[
             ([12, 12, 212, 72], 90, "alpha bravo"),
-            ([12, 102, 212, 132], 90, "charlie delta golf"),
+            ([12, 102, 312, 132], 90, "charlie delta golf"),
             ([12, 142, 212, 172], 90, "echo foxtrot"),
         ]);
         let first_lines: Vec<Line> = hocr_line_summaries(&first, None, None).iter().map(Line::from).collect();
@@ -842,7 +865,7 @@ mod tests {
         assert_eq!(
             words(1),
             ["charlie", "delta", "golf"],
-            "a body line takes the second read"
+            "a body line gains the second read's new word"
         );
     }
 
@@ -956,6 +979,114 @@ mod tests {
             ["capital", "program"],
             "a word outside the line does not join it"
         );
+    }
+
+    #[test]
+    fn a_second_read_line_that_runs_down_the_page_takes_no_place() {
+        // Two reads of test_documents/pdf/ocr_test_rotated_90.pdf on a build host, one markup character
+        // left out: the sparse read holds two stray lines, and the automatic read turns the sideways text
+        // a quarter on its own and reads three lines that run down the page.
+        let first_lines = [([437, 1974, 610, 2025], 0, "Zz!"), ([436, 2036, 610, 2093], 88, "O O")];
+        let first = hocr(&first_lines);
+        let second = hocr(&[
+            ([549, 1853, 626, 2172], 33, "ese oed"),
+            (
+                [436, 384, 514, 2178],
+                33,
+                "peule}Uuoo jjes Asee ue Ul UMOpyJe|,) PUB NOS",
+            ),
+            (
+                [325, 383, 402, 2172],
+                25,
+                "0] UOISJOAUOD JUBSLUNDOP 4qqd s98]pung sulj90q",
+            ),
+        ]);
+        assert!(
+            merge_reads(&first, &second, None, 0, &text_of(&first_lines)).is_none(),
+            "the first read stays whole for the orientation recovery"
+        );
+    }
+
+    #[test]
+    fn a_short_second_read_line_taller_than_wide_still_takes_its_place() {
+        let first = hocr(&[([400, 800, 460, 820], 70, "O")]);
+        let second = hocr(&[([200, 100, 220, 160], 90, "Il")]);
+        let merged = merge_reads(&first, &second, None, 0, "O").expect("two characters run across the page");
+        assert!(merged.text.contains("Il"), "{}", merged.text);
+    }
+
+    #[test]
+    fn a_second_read_word_that_overlaps_a_first_read_word_does_not_join_the_line() {
+        // The second read splits the line elsewhere: its middle word lies across the gap between two
+        // first-read words and overlaps each by less than half.
+        let first = vec![line_of(
+            [10, 100, 210, 130],
+            &[("charlie", [10, 100, 100, 130]), ("delta", [120, 100, 208, 130])],
+        )];
+        let second = vec![line_of(
+            [10, 100, 210, 130],
+            &[
+                ("charl", [12, 100, 76, 130]),
+                ("ie de", [80, 100, 140, 130]),
+                ("lta", [144, 100, 208, 130]),
+            ],
+        )];
+        let place = Place {
+            first: vec![0],
+            second: vec![0],
+        };
+        let mut replacements = HashMap::new();
+        reflow_place(&place, &first, &second, &mut replacements);
+        let words: Vec<&str> = replacements[&first[0].key].iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(words, ["charlie", "delta"]);
+    }
+
+    #[test]
+    fn a_new_word_joins_its_line_beside_a_first_read_word_of_the_line_above() {
+        // "golf" lies below "bravo" and overlaps it across, not in height: it is a new word of the lower line.
+        let first = vec![
+            line_of(
+                [10, 100, 210, 130],
+                &[("alpha", [10, 100, 100, 130]), ("bravo", [120, 100, 208, 130])],
+            ),
+            line_of([10, 140, 100, 170], &[("charlie", [10, 140, 100, 170])]),
+        ];
+        let second = vec![line_of(
+            [10, 140, 200, 170],
+            &[("charlie", [10, 140, 100, 170]), ("golf", [120, 140, 200, 170])],
+        )];
+        let place = Place {
+            first: vec![0, 1],
+            second: vec![0],
+        };
+        let mut replacements = HashMap::new();
+        reflow_place(&place, &first, &second, &mut replacements);
+        let words: Vec<&str> = replacements[&first[1].key].iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(words, ["charlie", "golf"]);
+    }
+
+    #[test]
+    fn a_first_read_word_the_second_read_rewords_stays_and_a_new_word_joins_the_line() {
+        let first = vec![line_of(
+            [10, 100, 210, 130],
+            &[("(8)", [10, 100, 40, 130]), ("total", [50, 100, 120, 130])],
+        )];
+        let second = vec![line_of(
+            [10, 100, 210, 130],
+            &[
+                ("(a1", [10, 100, 42, 130]),
+                ("total", [50, 100, 120, 130]),
+                ("due", [130, 100, 200, 130]),
+            ],
+        )];
+        let place = Place {
+            first: vec![0],
+            second: vec![0],
+        };
+        let mut replacements = HashMap::new();
+        reflow_place(&place, &first, &second, &mut replacements);
+        let words: Vec<&str> = replacements[&first[0].key].iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(words, ["(8)", "total", "due"]);
     }
 
     #[test]

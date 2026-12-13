@@ -336,17 +336,17 @@ fn page_with_a_heading_of_two_lines(heading: &'static str, continued: &'static s
 }
 
 /// The second read reworded a heading of the first read so that it starts in lower case. A later
-/// stage takes the level of such a paragraph; the paragraph holds only the lines of the heading block,
-/// so it keeps the block's level.
+/// stage takes the level of such a paragraph. The lines of the heading block are the first read's
+/// lines, so the heading keeps the first read's text and the block's level.
 #[test]
-fn a_heading_the_second_read_rewords_in_lower_case_keeps_its_level_through_the_document_build() {
+fn a_heading_the_second_read_rewords_keeps_the_first_reads_text_and_level_through_the_document_build() {
     let control = build_page(page_with_a_heading_of_two_lines("chapter one", "continued here", false));
     assert_eq!(
         control[0], "Paragraph: chapter one continued here",
         "control: without the merge record a later stage takes the level"
     );
     let elements = build_page(page_with_a_heading_of_two_lines("chapter one", "continued here", true));
-    assert_eq!(elements[0], "Heading { level: 1 }: chapter one continued here");
+    assert_eq!(elements[0], "Heading { level: 1 }: Chapter One continued here");
 }
 
 /// Two paragraphs of the first read, four body lines each, apart by more than their line pitch, and

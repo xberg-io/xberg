@@ -883,11 +883,11 @@ fn refine_heading_hierarchy_inner(all_pages: &mut [Vec<PdfParagraph>]) {
             let total_paragraphs: usize = all_pages.iter().map(|page| page.len()).sum();
             let page0 = &all_pages[0];
             let max_font_on_page = page0.iter().map(|p| p.dominant_font_size).fold(0.0f32, f32::max);
-            // A paragraph the noise prune took out of the first read is no title: on the first read alone
-            // the prune removes it, and the next paragraph leads the page. ~keep
+            // A paragraph the second read made or reworded is no title: the title is a paragraph of the
+            // first read as the first read reads it. ~keep
             let lead = page0
                 .iter()
-                .position(|paragraph| !super::first_read::holds_only_pruned_first_lines(paragraph))
+                .position(|paragraph| !super::first_read::holds_only_second_read_lines(paragraph))
                 .unwrap_or(0);
             let first = &page0[lead];
             let first_text = paragraph_plain_text(first);
@@ -5151,6 +5151,38 @@ mod tests {
             Some(1),
             "at the sparsity floor a clearly larger title line must still be promoted"
         );
+    }
+
+    #[test]
+    fn the_title_inference_skips_a_leading_paragraph_the_second_read_reworded() {
+        use crate::pdf::hierarchy::{FirstLineId, FirstRead, MergeRead};
+        let mut reworded = make_text_paragraph(18.0, "ee Annual", false);
+        for segment in &mut reworded.lines[0].segments {
+            segment.merge_read = Some(Box::new(MergeRead::First(FirstRead {
+                id: FirstLineId {
+                    block: [0, 0, 10, 10],
+                    index: 0,
+                },
+                text: "Annual".into(),
+                x: 0.0,
+                y: 700.0,
+                width: 200.0,
+                height: 18.0,
+                font_size: 18.0,
+                heading: None,
+            })));
+        }
+        let mut pages = vec![vec![
+            reworded,
+            make_text_paragraph(18.0, "Annual Report", false),
+            make_text_paragraph(12.0, "Some body text here for the document", false),
+            make_text_paragraph(12.0, "More body text in a second paragraph", false),
+            make_text_paragraph(12.0, "Yet another paragraph of body text", false),
+            make_text_paragraph(12.0, "A final paragraph rounding out the document", false),
+        ]];
+        refine_heading_hierarchy(&mut pages);
+        assert_ne!(pages[0][0].heading_level, Some(1), "a reworded line is no title");
+        assert_eq!(pages[0][1].heading_level, Some(1), "the title is the next paragraph");
     }
 
     #[test]
