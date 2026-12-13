@@ -1581,7 +1581,7 @@ const WATERMARK_MIN_FONT_RATIO: f32 = 1.5;
 /// whose watermark-sized oblique text outweighs its upright text, counted in characters, keeps
 /// everything: its oblique text is the page, and the upright text beside it is furniture such as a
 /// folio. ~keep
-fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
+pub(crate) fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
     let mut upright_sizes: Vec<f32> = segments
         .iter()
         .filter(|segment| !segment.is_oblique() && segment.font_size > 0.0)
