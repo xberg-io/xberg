@@ -1089,7 +1089,7 @@ fn soft_mask_runtime_tracks_spot_snapshots_on_budgeted_pages() {
         let inks = if spots { vec!["InkA".into()] } else { vec![] };
         renderer.cmyk_sidecar = Some(CmykSidecar::new(2, 2, inks));
         let snapshots = renderer
-            .paint_mask_snapshots(&pixmap, &gs)
+            .paint_mask_snapshots(&pixmap, &gs, super::super::PixelRect::of(&pixmap))
             .expect("snapshot reservation");
         assert!(snapshots.is_some());
         assert_eq!(

@@ -4223,7 +4223,12 @@ fn parse_name_fast(data: &[u8], start: usize) -> (String, usize) {
     while i < data.len() && !is_whitespace_or_delimiter(data[i]) {
         i += 1;
     }
-    let name = String::from_utf8_lossy(&data[name_start..i]).to_string();
+    let raw = &data[name_start..i];
+    let name = if raw.contains(&b'#') {
+        crate::lexer::decode_name_escapes(raw)
+    } else {
+        String::from_utf8_lossy(raw).to_string()
+    };
     (name, i)
 }
 

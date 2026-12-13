@@ -1,6 +1,7 @@
 //! Text-show geometry and per-side compositing for the page renderer.
 
 use super::knockout_resources::Reservation;
+use super::region_snapshot::PixelRect;
 use super::{
     PageRenderer, PaintModulatorContext, ResolvedColors, SidecarPaintModulatorSnapshots, source_for_overprint,
 };
@@ -43,7 +44,7 @@ impl PageRenderer {
             return self.draw_text(dest, text, ctx, colors.as_ref());
         }
 
-        let mask = self.paint_mask_snapshots(dest, ctx.gs)?;
+        let mask = self.paint_mask_snapshots(dest, ctx.gs, PixelRect::of(dest))?;
         let staged = sides.into_iter().any(|(fill, paints)| {
             paints && (self.cmyk_compose_active(ctx.gs, ctx.doc, fill) || source_for_overprint(ctx.gs, fill).is_some())
         });
@@ -195,10 +196,10 @@ impl PageRenderer {
         fill: bool,
     ) -> SidecarPaintModulatorSnapshots {
         SidecarPaintModulatorSnapshots {
-            cmyk_compose: self.cmyk_compose_snapshot(dest, ctx.gs, ctx.doc, fill),
-            overprint: self.overprint_snapshot(dest, ctx.gs, ctx.doc, fill),
-            cmyk_sidecar: self.cmyk_sidecar_snapshot(dest, ctx.gs, fill),
-            rgb_sidecar: self.cmyk_sidecar_snapshot_for_rgb_paint(dest, ctx.gs, fill),
+            cmyk_compose: self.cmyk_compose_snapshot(dest, ctx.gs, ctx.doc, fill, PixelRect::of(dest)),
+            overprint: self.overprint_snapshot(dest, ctx.gs, ctx.doc, fill, PixelRect::of(dest)),
+            cmyk_sidecar: self.cmyk_sidecar_snapshot(dest, ctx.gs, fill, PixelRect::of(dest)),
+            rgb_sidecar: self.cmyk_sidecar_snapshot_for_rgb_paint(dest, ctx.gs, fill, PixelRect::of(dest)),
             smask: None,
         }
     }
@@ -246,7 +247,7 @@ impl PageRenderer {
 
     fn record_text_side(&mut self, dest: &Pixmap, gs: &GraphicsState, fill: bool, coverage: &[u8]) {
         self.record_knockout_shape(Some(coverage), gs, fill);
-        self.mirror_spot_paint_into_sidecar_with_coverage(dest, &[], Some(coverage), gs, fill);
+        self.mirror_spot_paint_into_sidecar_with_coverage(dest, None, Some(coverage), gs, fill);
     }
 
     fn text_side_coverage(

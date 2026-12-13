@@ -904,6 +904,28 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     }
 }
 
+/// The layout rasters are held past routing only for a reader that will look at them.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "formula-recognition",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn layout_rasters_are_kept_past_routing_only_for_a_configured_reader() {
+    let mut config = ExtractionConfig::default();
+    assert!(!layout_rasters_read_after_routing(&config));
+
+    config.layout = Some(crate::core::config::LayoutDetectionConfig::default());
+    assert!(!layout_rasters_read_after_routing(&config));
+
+    config.layout = Some(crate::core::config::LayoutDetectionConfig {
+        formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+        ..Default::default()
+    });
+    assert!(layout_rasters_read_after_routing(&config));
+}
+
 /// One rotated page must not withhold the other pages' layout from the native readers, and must
 /// itself read as a skipped page: placeholder raster, no detections and no hints.
 #[cfg(all(
@@ -11565,7 +11587,11 @@ mod formula_provider_and_warnings {
     #[tokio::test]
     #[serial]
     async fn native_route_reads_the_provider_the_layout_stage_ended_on() {
-        assert_layout_stage_provider_is_read(Route::Native).await;
+        // The run handed in ended on CPU after a retry: a platform without RT-DETR's CPU choice for auto, which
+        // the next test pins. ~keep
+        layout_runner::STUB_RTDETR_CPU_FOR_AUTO
+            .scope(false, assert_layout_stage_provider_is_read(Route::Native))
+            .await;
     }
 
     /// One entry per layout attempt: the run it belongs to (0 for the first run that finished) and the provider
@@ -11629,14 +11655,19 @@ mod formula_provider_and_warnings {
         let content = build_two_page_text_pdf();
 
         let (model, attempts) = layout_model(vec![true]);
-        let result = layout_runner::STUB_LAYOUT_RUN
+        // A platform where the layout model starts on the configured provider, so that it can retry on CPU. On
+        // macOS it starts on CPU for an automatic provider and has no retry. ~keep
+        let result = layout_runner::STUB_RTDETR_CPU_FOR_AUTO
             .scope(
-                model,
-                PdfExtractor::new().extract_core_native(
-                    PdfSource::Borrowed(&content),
-                    "application/pdf",
-                    &config,
-                    None,
+                false,
+                layout_runner::STUB_LAYOUT_RUN.scope(
+                    model,
+                    PdfExtractor::new().extract_core_native(
+                        PdfSource::Borrowed(&content),
+                        "application/pdf",
+                        &config,
+                        None,
+                    ),
                 ),
             )
             .await;
@@ -11734,7 +11765,8 @@ mod formula_provider_and_warnings {
     /// input ended on: the Markdown run for page 1, the OCR run for page 2.
     async fn assert_each_page_reads_the_provider_of_its_own_layout_run(
         fail_off_cpu: [bool; 2],
-        expected_attempts: [(usize, Provider); 3],
+        rtdetr_cpu_for_auto: bool,
+        expected_attempts: &[(usize, Provider)],
         native_page: Provider,
         ocr_page: Provider,
     ) {
@@ -11753,14 +11785,17 @@ mod formula_provider_and_warnings {
         let content = pdf_with_a_turned_second_page();
 
         let (model, attempts) = layout_model(fail_off_cpu.to_vec());
-        let result = layout_runner::STUB_LAYOUT_RUN
+        let result = layout_runner::STUB_RTDETR_CPU_FOR_AUTO
             .scope(
-                model,
-                PdfExtractor::new().extract_core_native(
-                    PdfSource::Borrowed(&content),
-                    "application/pdf",
-                    &config,
-                    None,
+                rtdetr_cpu_for_auto,
+                layout_runner::STUB_LAYOUT_RUN.scope(
+                    model,
+                    PdfExtractor::new().extract_core_native(
+                        PdfSource::Borrowed(&content),
+                        "application/pdf",
+                        &config,
+                        None,
+                    ),
                 ),
             )
             .await;
@@ -11790,7 +11825,8 @@ mod formula_provider_and_warnings {
     async fn a_mixed_pdf_reads_native_pages_on_the_markdown_run_cpu_retry_and_ocr_pages_on_their_own_run() {
         assert_each_page_reads_the_provider_of_its_own_layout_run(
             [true, false],
-            [(0, Provider::Auto), (0, Provider::Cpu), (1, Provider::Auto)],
+            false,
+            &[(0, Provider::Auto), (0, Provider::Cpu), (1, Provider::Auto)],
             Provider::Cpu,
             Provider::Auto,
         )
@@ -11803,11 +11839,64 @@ mod formula_provider_and_warnings {
     async fn a_mixed_pdf_reads_ocr_pages_on_the_ocr_run_cpu_retry_and_native_pages_on_the_markdown_run() {
         assert_each_page_reads_the_provider_of_its_own_layout_run(
             [false, true],
-            [(0, Provider::Auto), (1, Provider::Auto), (1, Provider::Cpu)],
+            false,
+            &[(0, Provider::Auto), (1, Provider::Auto), (1, Provider::Cpu)],
             Provider::Auto,
             Provider::Cpu,
         )
         .await;
+    }
+
+    /// On macOS the RT-DETR model runs on CPU for an automatic provider, in the Markdown run and in the run
+    /// of the OCR pages alike. That choice is for the layout model alone: the formulas of both pages keep the
+    /// provider the configuration names. The test stands in for macOS with `STUB_RTDETR_CPU_FOR_AUTO`.
+    #[tokio::test]
+    #[serial]
+    async fn a_mixed_pdf_keeps_ocr_page_formulas_on_the_configured_provider_when_rtdetr_runs_on_cpu_for_auto() {
+        assert_each_page_reads_the_provider_of_its_own_layout_run(
+            [false, false],
+            true,
+            &[(0, Provider::Cpu), (1, Provider::Cpu)],
+            Provider::Auto,
+            Provider::Auto,
+        )
+        .await;
+    }
+
+    /// The whole-document OCR route runs its own layout run. When that run ends on CPU after its own retry,
+    /// the formulas of every page read on CPU, and a read that works adds no warning. The call that hands
+    /// the provider on sits in the route's body, so the test enters at the route with no layout inputs.
+    #[tokio::test]
+    #[serial]
+    async fn a_whole_document_route_reads_the_provider_its_own_layout_cpu_retry_ended_on() {
+        begin();
+        let _ = crate::plugins::register_ocr_backend(Arc::new(Backend));
+        crate::plugins::ensure_ocr_backends_initialized();
+        let mut config = config(None, None);
+        config.ocr.as_mut().expect("the route needs OCR").backend = BACKEND.to_string();
+
+        let (model, attempts) = layout_model(vec![true]);
+        // A platform where the layout model starts on the configured provider, so that it can retry on CPU. ~keep
+        let out = layout_runner::STUB_RTDETR_CPU_FOR_AUTO
+            .scope(
+                false,
+                layout_runner::STUB_LAYOUT_RUN.scope(
+                    model,
+                    run_ocr_with_layout(&fixture(), &config, None, None, None, None, None),
+                ),
+            )
+            .await
+            .expect("the whole-document route reads the page");
+
+        assert_eq!(
+            attempts_of(&attempts),
+            [(0, Provider::Auto), (0, Provider::Cpu)],
+            "the route's own layout run retried on CPU"
+        );
+        let mut warnings = out.3.map(|doc| doc.processing_warnings).unwrap_or_default();
+        warnings.extend(out.12);
+        assert_eq!(calls(), vec![Provider::Cpu; 4], "{warnings:?}");
+        assert!(formula_warnings(&warnings).is_empty(), "{warnings:?}");
     }
 }
 

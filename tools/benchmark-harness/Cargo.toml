@@ -69,7 +69,7 @@ pprof = { version = "0.15", optional = true }
 pulldown-cmark = "0.13"
 rayon = { workspace = true }
 regex = "1"
-roxmltree = "0.21.2"
+roxmltree = "0.21.3"
 serde = { workspace = true }
 serde_ignored = "0.1"
 serde_json = { workspace = true }
