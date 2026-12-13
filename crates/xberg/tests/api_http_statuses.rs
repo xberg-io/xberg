@@ -14,7 +14,7 @@ use xberg::{
     plugins::{DocumentExtractor, Plugin, register_document_extractor, unregister_document_extractor},
 };
 
-const MIME: &str = "text/x-http-status-test";
+const MIME: &str = "text/plain";
 const PLUGIN_NAME: &str = "http-status-test";
 const DEADLINE: Duration = Duration::from_secs(10);
 
@@ -107,11 +107,9 @@ async fn failed_async_job_still_returns_200_with_the_error_recorded() {
                 tokio::task::yield_now().await;
                 continue;
             }
-            let recorded = status["error"].is_string()
-                || status["result"]["errors"]
-                    .as_array()
-                    .is_some_and(|errors| !errors.is_empty());
-            assert!(recorded, "the failure must be recorded in the job record: {status}");
+            let errors = status["result"]["errors"].as_array().expect("errors recorded in the job record");
+            assert_eq!(errors.len(), 1, "exactly the one failed input: {status}");
+            assert_eq!(errors[0]["error_type"], "timeout", "the FailingExtractor timeout is recorded: {status}");
             break;
         }
     })
