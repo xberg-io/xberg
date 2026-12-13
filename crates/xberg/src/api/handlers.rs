@@ -822,7 +822,11 @@ fn toon_response(results: &impl serde::Serialize) -> Result<axum::response::Resp
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
         (status = 413, description = "Payload too large", body = crate::api::types::ErrorResponse),
         (status = 415, description = "Unsupported Content-Type", body = crate::api::types::ErrorResponse),
+        (status = 422, description = "Unprocessable entity - the document could not be parsed or was refused by a security limit", body = crate::api::types::ErrorResponse),
+        (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+        (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
