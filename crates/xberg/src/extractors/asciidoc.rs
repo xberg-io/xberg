@@ -233,11 +233,15 @@ impl<'a> AsciiDocParser<'a> {
             self.close_lists();
             self.builder.push_page_break();
             self.index += 1;
+            self.pending_attrs.clear();
+            self.pending_title = None;
             return;
         }
         if trimmed == "'''" {
             self.close_lists();
             self.index += 1;
+            self.pending_attrs.clear();
+            self.pending_title = None;
             return;
         }
         if let Some(entry) = parse_attribute_entry(trimmed) {

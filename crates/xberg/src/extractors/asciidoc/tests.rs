@@ -332,3 +332,19 @@ fn should_not_emit_page_and_thematic_breaks_as_text() {
         1
     );
 }
+
+#[test]
+fn should_not_carry_block_attributes_or_titles_across_a_break() {
+    for brk in ["<<<", "'''"] {
+        let doc = parse(&format!("[cols=2]\n{brk}\n\n|===\n|A |B |C |D\n|===\n"));
+        assert_eq!(doc.tables[0].cells, vec![vec!["A", "B", "C", "D"]], "{brk}");
+
+        let doc = parse(&format!(".Totals\n{brk}\n\n|===\n|A |B\n|===\n"));
+        let table = doc
+            .elements
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Table { .. }))
+            .expect("table");
+        assert_eq!(table.attributes.as_ref().and_then(|a| a.get("title")), None, "{brk}");
+    }
+}
