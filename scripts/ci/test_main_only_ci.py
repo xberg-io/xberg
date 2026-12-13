@@ -180,6 +180,15 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         assert corpus_baseline_violations(workflow) == []
 
+    def test_corpus_baseline_reading_stops_with_a_margin_before_the_job_limit(self) -> None:
+        job = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]
+        step = next(s for s in job["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+        given = re.search(r"--time-limit\s+(\d+)\b", step["run"])
+        assert given is not None, "the corpus command passes --time-limit, so the retries cannot pass the job limit"
+        # the checkout, the corpus fetch, the artifact downloads and the upload run outside the reading ~keep
+        margin = 30 * 60
+        assert int(given[1]) + margin <= job["timeout-minutes"] * 60
+
     def test_corpus_baseline_check_stops_before_the_run_when_the_documents_on_disk_are_gone_or_few(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
