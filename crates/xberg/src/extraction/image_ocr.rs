@@ -91,6 +91,7 @@ fn image_bytes_key(data: &[u8]) -> (usize, u64) {
 pub(crate) async fn process_images_with_ocr(
     mut images: Vec<ExtractedImage>,
     config: &crate::core::config::ExtractionConfig,
+    placed_dpis: &std::collections::HashMap<u32, f64>,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
     mut repaired_rows: Option<&mut Vec<usize>>,
 ) -> crate::Result<Vec<ExtractedImage>> {
@@ -113,7 +114,7 @@ pub(crate) async fn process_images_with_ocr(
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let max_tasks = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
-    let mut pending = build_pending_ocr_tasks(&images, ocr_config, config);
+    let mut pending = build_pending_ocr_tasks(&images, placed_dpis, ocr_config, config);
 
     let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
     while join_set.len() < max_tasks {
@@ -193,6 +194,7 @@ fn extract_metafile_text(
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn build_pending_ocr_tasks(
     images: &[ExtractedImage],
+    placed_dpis: &std::collections::HashMap<u32, f64>,
     ocr_config: &crate::core::config::OcrConfig,
     config: &crate::core::config::ExtractionConfig,
 ) -> std::collections::VecDeque<PendingOcrTask> {
@@ -201,12 +203,16 @@ fn build_pending_ocr_tasks(
 
     let mut pending: std::collections::VecDeque<PendingOcrTask> =
         std::collections::VecDeque::with_capacity(images.len());
-    let mut groups: ahash::AHashMap<(usize, u64), Vec<usize>> = ahash::AHashMap::new();
+    let mut groups: ahash::AHashMap<(usize, u64, Option<u64>), Vec<usize>> = ahash::AHashMap::new();
     for (idx, image) in images.iter().enumerate() {
         if crate::extraction::metafile::kind(&image.data, &image.format).is_some() {
             continue;
         }
-        let key = image_bytes_key(&image.data);
+        let (length, hash) = image_bytes_key(&image.data);
+        let placed_dpi = placed_dpis.get(&image.image_index).copied();
+        // One raster painted at two sizes is two pictures with two resolutions: it shares a read
+        // only with a picture of the same placed resolution. ~keep
+        let key = (length, hash, placed_dpi.map(f64::to_bits));
         let existing = groups.get(&key).and_then(|candidates| {
             candidates
                 .iter()
@@ -217,7 +223,9 @@ fn build_pending_ocr_tasks(
             pending[group].indices.push(idx);
             continue;
         }
-        let mut ocr_config_clone = ocr_config.clone();
+        // The PDF states the placed size of a picture on a page: the read takes that resolution
+        // whatever the config sets, and a resolution the caller states still wins. ~keep
+        let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, placed_dpi).into_owned();
         ocr_config_clone.inherit_output_format(&config.output_format);
         ocr_config_clone.acceleration = acceleration.clone();
         // Conditional for the same reason as the standalone-image route (GH#1651): do not
@@ -461,7 +469,7 @@ mod tests {
         }];
         let mut warnings = Vec::new();
 
-        process_images_with_ocr(images, &config, &mut warnings, None)
+        process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
             .await
             .expect("embedded-image OCR must succeed");
 
@@ -610,7 +618,7 @@ mod tests {
         // timed-out future aborts them via `JoinSet`'s `Drop` impl.
         let _ = tokio::time::timeout(
             Duration::from_millis(200),
-            process_images_with_ocr(images, &config, &mut warnings, None),
+            process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None),
         )
         .await;
 
@@ -699,7 +707,7 @@ mod tests {
         .collect();
         let mut warnings = Vec::new();
 
-        let images = process_images_with_ocr(images, &config, &mut warnings, None)
+        let images = process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
             .await
             .expect("embedded-image OCR must succeed");
 
@@ -740,7 +748,7 @@ mod tests {
         }];
         let mut warnings = Vec::new();
 
-        let images = process_images_with_ocr(images, &config, &mut warnings, None)
+        let images = process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
             .await
             .expect("embedded-image OCR must succeed");
         let nested = images[0].ocr_result.as_ref().expect("OCR result must be preserved");
@@ -825,7 +833,7 @@ mod tests {
                         ..Default::default()
                     }];
                     let mut warnings = Vec::new();
-                    let images = process_images_with_ocr(images, &config, &mut warnings, None)
+                    let images = process_images_with_ocr(images, &config, &Default::default(), &mut warnings, None)
                         .await
                         .expect("embedded OCR succeeds");
                     assert!(warnings.is_empty());
@@ -881,7 +889,7 @@ mod tests {
                 output_format,
                 ..Default::default()
             };
-            build_pending_ocr_tasks(&images, &ocr, &config)[0]
+            build_pending_ocr_tasks(&images, &Default::default(), &ocr, &config)[0]
                 .config
                 .output_format
                 .clone()
@@ -892,6 +900,88 @@ mod tests {
         assert_eq!(
             task_format("tesseract", Some(OutputFormat::Plain)),
             Some(OutputFormat::Markdown)
+        );
+    }
+
+    /// Three copies of one raster, with the `image_index` the placed resolutions are keyed by.
+    fn copies_of_one_raster() -> Vec<ExtractedImage> {
+        (0..3)
+            .map(|image_index| ExtractedImage {
+                data: Bytes::from_static(b"one raster"),
+                image_index,
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    /// The indices each task reads and the `source_dpi` its config carries, in task order.
+    fn task_dpis(images: &[ExtractedImage], placed: &[(u32, f64)], ocr: &OcrConfig) -> Vec<(Vec<usize>, Option<f64>)> {
+        let placed: std::collections::HashMap<u32, f64> = placed.iter().copied().collect();
+        build_pending_ocr_tasks(images, &placed, ocr, &crate::core::config::ExtractionConfig::default())
+            .iter()
+            .map(|task| {
+                let dpi = task
+                    .config
+                    .backend_options
+                    .as_ref()
+                    .and_then(|options| options.get("source_dpi"))
+                    .and_then(serde_json::Value::as_f64);
+                (task.indices.clone(), dpi)
+            })
+            .collect()
+    }
+
+    /// One raster painted at two sizes is two pictures with two resolutions, so it is two reads.
+    #[test]
+    fn one_raster_placed_at_two_resolutions_makes_two_tasks() {
+        let tasks = task_dpis(
+            &copies_of_one_raster(),
+            &[(0, 144.0), (1, 216.0)],
+            &OcrConfig::default(),
+        );
+        assert_eq!(tasks, [(vec![0], Some(144.0)), (vec![1], Some(216.0)), (vec![2], None)]);
+    }
+
+    /// Two pictures with the same raster and the same placed resolution share one read.
+    #[test]
+    fn one_raster_placed_at_one_resolution_makes_one_task() {
+        let tasks = task_dpis(
+            &copies_of_one_raster(),
+            &[(0, 144.0), (1, 144.0), (2, 144.0)],
+            &OcrConfig::default(),
+        );
+        assert_eq!(tasks, [(vec![0, 1, 2], Some(144.0))]);
+    }
+
+    /// A picture with no placement keeps today's read: the config gets no `source_dpi`.
+    #[test]
+    fn a_picture_without_a_placement_gets_no_source_dpi() {
+        let tasks = task_dpis(&copies_of_one_raster(), &[], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0, 1, 2], None)]);
+    }
+
+    /// The placement fills a resolution the config does not state, and never replaces one it does.
+    #[test]
+    fn a_resolution_the_caller_states_wins_over_the_placement() {
+        let stated = OcrConfig {
+            backend_options: Some(serde_json::json!({ "source_dpi": 96.0, "use_cache": false })),
+            ..Default::default()
+        };
+        let images = &copies_of_one_raster()[..1];
+        assert_eq!(task_dpis(images, &[(0, 144.0)], &stated), [(vec![0], Some(96.0))]);
+        let other = OcrConfig {
+            backend_options: Some(serde_json::json!({ "use_cache": false })),
+            ..Default::default()
+        };
+        let tasks = build_pending_ocr_tasks(
+            images,
+            &[(0, 144.0)].into_iter().collect(),
+            &other,
+            &crate::core::config::ExtractionConfig::default(),
+        );
+        assert_eq!(
+            tasks[0].config.backend_options,
+            Some(serde_json::json!({ "use_cache": false, "source_dpi": 144.0 }))
         );
     }
 }
