@@ -196,7 +196,7 @@ impl PageRenderer {
         // A shading pattern paints the glyphs through their own coverage; the advance still comes
         // from the rasteriser so the text matrix keeps moving.
         let through_pattern = if self.text_takes_a_fill_pattern(gs) {
-            let soft_mask = self.paint_mask_snapshots(pixmap, gs)?;
+            let soft_mask = self.paint_mask_snapshots(pixmap, gs, PixelRect::of(pixmap))?;
             let coverage_gs = Self::coverage_only_gs(gs);
             let mut scratch = Pixmap::new(pixmap.width(), pixmap.height());
             let advance = match scratch.as_mut() {
