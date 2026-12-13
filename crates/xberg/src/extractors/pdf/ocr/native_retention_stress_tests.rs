@@ -1483,6 +1483,7 @@ fn should_print_a_row_once_when_its_ocr_misread_is_a_paragraph_on_a_page_with_a_
         PageLayers {
             lines: &layers,
             boxes: &ahash::AHashMap::default(),
+            band_kept: &[],
         },
         &[],
         0,
@@ -1529,6 +1530,7 @@ fn a_misread_ocr_row_leaves_the_structured_page_once_and_an_emptied_element_leav
         kind: RelationshipKind::InternalLink,
     });
     let first = LayerFirst {
+        band_rule: false,
         lines: "total 12 cm3".to_string(),
         lost_glyphs: 0,
         misread_ocr_rows: vec![MisreadOcrRow {
@@ -1580,6 +1582,7 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
             doc.push_element(element);
         }
         let first = LayerFirst {
+            band_rule: false,
             lines: "total 12 cm3".to_string(),
             lost_glyphs: 0,
             misread_ocr_rows: vec![MisreadOcrRow {
@@ -1595,6 +1598,89 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
         finish_mixed_layer_prepend(&mut flat, Some(&mut doc), &first);
         assert_eq!(flat, format!("total 12 cm3\n\n{misread}\n{misread}"));
         assert_eq!(doc.elements[1..], original);
+    }
+}
+
+/// Off the band rule, a misread OCR row whose text no element or table cell holds stays in the text,
+/// boxed or not: the structured page shows the row in another form (here a list item that lost its
+/// leading dash), so nothing was taken out of it, and the text keeps what the structured page keeps.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_misread_row_off_the_band_rule_stays_in_the_text_when_no_structured_line_holds_it() {
+    use super::super::document::{MisreadOcrRow, finish_mixed_layer_prepend};
+    let misread = "\u{2014} Database + \u{2014}";
+    for bbox in [None, Some(super::row_box(0))] {
+        let mut doc = InternalDocument::new("pdf");
+        for row in ["Database + \u{2014}", "alpha beta gamma"] {
+            doc.push_element(InternalElement::text(ElementKind::ListItem { ordered: false }, row, 0));
+        }
+        let original = doc.elements.clone();
+        let first = LayerFirst {
+            band_rule: false,
+            lines: "Database".to_string(),
+            lost_glyphs: 0,
+            misread_ocr_rows: vec![MisreadOcrRow {
+                page: None,
+                line: Some(0),
+                bbox,
+                key: misread.to_lowercase(),
+                native_key: "database".into(),
+            }],
+        };
+        let mut text = format!("{misread}\nalpha beta gamma");
+        finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        assert_eq!(
+            text,
+            format!("Database\n\n{misread}\nalpha beta gamma"),
+            "boxed {}: the OCR row stays",
+            bbox.is_some()
+        );
+        assert_eq!(doc.elements[1..], original, "boxed {}", bbox.is_some());
+    }
+}
+
+/// On a page outside the band rule, two equal native rows that the OCR text misreads the same way
+/// keep every equal unboxed OCR row: no structured line can be told to stand for one of them, so
+/// each stays in the text and in the structured page, as before the band rule.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn two_equal_unboxed_misread_rows_off_the_band_rule_keep_every_ocr_row() {
+    use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
+    let misread = "total 12 cm\u{2019}";
+    for (copies, left) in [(2, 2), (3, 3)] {
+        let mut doc = InternalDocument::new("pdf");
+        for row in std::iter::repeat_n(misread, copies).chain(["alpha beta gamma"]) {
+            let mut element = InternalElement::text(ElementKind::Paragraph, row, 0);
+            element.page = Some(1);
+            doc.push_element(element);
+        }
+        let mut text = format!("{}\nalpha beta gamma", vec![misread; copies].join("\n"));
+        let first = layer_lines_to_put_first(
+            "total 12 cm3\ntotal 12 cm3",
+            &text,
+            true,
+            &crate::core::config::OcrQualityThresholds::default(),
+            None,
+            PlainOcrRows::of_page(Some(&doc), Some(1)),
+        )
+        .expect("the native rows go first");
+        assert_eq!(first.misread_ocr_rows.len(), 2, "each native row takes one misread row");
+        assert!(first.misread_ocr_rows.iter().all(|row| row.bbox.is_none()));
+        finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        let rows = |of: &str| of.lines().filter(|line| *line == misread).count();
+        assert_eq!(
+            text.lines().filter(|line| *line == "total 12 cm3").count(),
+            2,
+            "both native rows print: {text:?}"
+        );
+        assert_eq!(rows(&text), left, "{copies} OCR rows: {text:?}");
+        let in_doc: usize = doc.elements.iter().map(|element| rows(&element.text)).sum();
+        assert_eq!(
+            in_doc, left,
+            "{copies} OCR rows in the structured page: {:?}",
+            doc.elements
+        );
+        assert!(text.contains("alpha beta gamma"));
     }
 }
 
@@ -1637,6 +1723,7 @@ fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {
             PageLayers {
                 lines: &layers,
                 boxes: &ahash::AHashMap::default(),
+                band_kept: &[],
             },
             std::slice::from_ref(&verdict),
             0,
@@ -2594,6 +2681,49 @@ fn boxed_duplicate_misread_leaves_only_its_own_flat_and_structured_row() {
         );
         assert_eq!(doc.elements[1..], expected, "{scenario}");
     }
+}
+
+/// The OCR text holds a boxed misread row twice and the structured page once, at the row's box: the
+/// box still finds the row's own line, so the row leaves the text and the structured page there.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_boxed_misread_row_the_ocr_text_holds_more_often_leaves_at_its_box() {
+    use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
+    use crate::core::config::OcrQualityThresholds;
+
+    let (native, mut read) = measure_rows();
+    read.insert(0, read[3].clone());
+    let positions: Vec<_> = std::iter::once(native.len() + 1).chain(0..native.len()).collect();
+    let read = read.join("\n");
+    let rows = super::lines_at_rows(&read, &positions);
+    let native_refs: Vec<_> = native.iter().map(String::as_str).collect();
+    let boxes = super::page_boxes(&native_refs, &rows);
+
+    let mut doc = InternalDocument::new("pdf");
+    for (text, row) in read.lines().zip(&rows).skip(1) {
+        let mut element = InternalElement::text(ElementKind::Paragraph, text, 0);
+        element.bbox = Some(test_row_bbox(row.bbox));
+        doc.push_element(element);
+    }
+    let first = layer_lines_to_put_first(
+        &stored_layer(&native.join("\n")),
+        &read,
+        false,
+        &OcrQualityThresholds::default(),
+        Some(&boxes),
+        PlainOcrRows::of_page(Some(&doc), None),
+    )
+    .expect("the native measure row is restored");
+    assert_eq!(first.lines, native[3]);
+    assert!(first.misread_ocr_rows.iter().all(|row| row.bbox.is_some()));
+    let mut expected = doc.elements.clone();
+    expected.remove(3);
+    let mut expected_flat: Vec<_> = read.lines().collect();
+    expected_flat.remove(4);
+    let mut flat = read.clone();
+    finish_mixed_layer_prepend(&mut flat, Some(&mut doc), &first);
+    assert_eq!(flat, format!("{}\n\n{}", native[3], expected_flat.join("\n")));
+    assert_eq!(doc.elements[1..], expected);
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]

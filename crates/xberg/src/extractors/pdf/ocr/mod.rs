@@ -128,7 +128,9 @@ pub(super) use pipeline::MixedOcrRun;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use plausibility::scan_text_plausibility;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) use scoring::{OcrGateOutcome, apply_flagged_pages, evaluate_ocr_skip_gate, evaluate_per_page_ocr};
+pub(crate) use scoring::{
+    OcrGateOutcome, apply_flagged_pages, evaluate_ocr_skip_gate, evaluate_per_page_ocr, native_layer_is_clean,
+};
 
 // ~keep The standalone-image extractor builds the same `PageContent.ocr_confidence` summary
 // from its own single OCR run (#1568), so these three leave `ocr` rather than staying
@@ -167,7 +169,7 @@ pub(crate) use rendering::render_selected_pages_for_ocr;
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) use document::{
-    boundaries_after_replacements, clean_native_page_layers, merge_ocr_pages_into_internal_document,
+    band_layers, boundaries_after_replacements, clean_native_page_layers, merge_ocr_pages_into_internal_document,
     merge_page_segmentation_modes, merge_source_strip_frames, merge_structured_ocr_pages_into_internal_document,
     valid_page_boundary,
 };
@@ -182,7 +184,8 @@ pub(crate) use pipeline::extract_full_document_ocr_pipeline_per_page;
 pub(crate) use pipeline::extract_mixed_ocr_native_with_single_block_pages;
 #[cfg(all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf"))]
 pub(crate) use pipeline::{
-    extract_mixed_ocr_native_with_layout_pages, failed_run_page_failures, route_level_ocr_page_failures,
+    NativeKeptPages, extract_mixed_ocr_native_with_band_pages, extract_mixed_ocr_native_with_layout_pages,
+    failed_run_page_failures, route_level_ocr_page_failures,
 };
 // ~keep Must match the definition's own gate in `pipeline.rs`; `#[cfg(test)]` alone left
 // this import unresolved on every leg without an OCR feature (GH#1951). The definition is

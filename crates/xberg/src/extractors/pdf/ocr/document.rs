@@ -233,10 +233,63 @@ mod marker_native_ink_layers_tests;
 /// length, so that row is not printed (`MisreadCandidates::take_best`). ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) -> Option<RowsToRestore<'a>> {
-    // Each OCR row key with the index of its line in `ocr_text`. ~keep
-    let (lines, ocr): (Vec<usize>, Vec<String>) = ocr_text
-        .lines()
-        .map(line_key)
+    let paired = pair_layer_rows(layer, ocr_text, None);
+    let mut restore = RowsToRestore::default();
+    for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
+        match pair {
+            Some((_, RowPairing::Equal)) => {}
+            Some((at, _)) => {
+                restore.misread.push(paired.misread_row(*at, row));
+                restore.rows.push(*row);
+            }
+            None => restore.rows.push(*row),
+        }
+    }
+    (!restore.rows.is_empty()).then_some(restore)
+}
+/// How a native row took its OCR row. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum RowPairing {
+    /// Equal keys, or the pattern of a marked row. ~keep
+    Equal,
+    /// Equal once the OCR row reads as Markdown text (`markdown_text_key`). ~keep
+    Formatted,
+    /// Equal once a table row of the OCR text reads as Markdown text: it covers the native row and stays. ~keep
+    Table,
+    /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
+    Lacking,
+    /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
+    Misread,
+}
+/// The source rows of a layer and, for each, the OCR row it took and how. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct PairedRows<'a> {
+    rows: Vec<&'a str>,
+    pairs: Vec<Option<(usize, RowPairing)>>,
+    lines: Vec<usize>,
+    ocr: Vec<String>,
+}
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl PairedRows<'_> {
+    fn misread_row(&self, at: usize, row: &str) -> MisreadOcrRow {
+        MisreadOcrRow::at_line(self.lines[at], &self.ocr[at], line_key(row))
+    }
+}
+/// Pairs each source row of `layer` with one OCR occurrence at most, and each OCR occurrence with one
+/// row at most: equal rows first, then marked rows, then (on a band page) the Markdown and lacking
+/// passes, then misreads. `band` is `None` off the band rule. On a band page it is `Some(structured)`:
+/// a native row with a literal pipe pairs by key only with an OCR row that holds a pipe in its cell
+/// text (the outer pipes of a table row are delimiters), since a pipe the OCR row lacks is native
+/// content; and when `structured` is true, a table row of the OCR text (a
+/// row that opens and ends with a pipe) is no plain row: no pass that lets an OCR row leave takes it,
+/// and only the table pass lets it cover a native row. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> PairedRows<'a> {
+    let raw: Vec<&str> = ocr_text.lines().collect();
+    let (lines, ocr): (Vec<usize>, Vec<String>) = raw
+        .iter()
+        .map(|line| line_key(line))
         .enumerate()
         .filter(|(_, key)| !key.is_empty())
         .unzip();
@@ -245,49 +298,114 @@ pub(crate) fn layer_lines_absent_from_ocr<'a>(layer: &'a str, ocr_text: &str) ->
         unused.entry(line.as_str()).or_default().push_back(at);
     }
     let rows: Vec<&str> = layer_source_rows(layer).collect();
+    let keys: Vec<String> = rows.iter().map(|row| line_key(row)).collect();
+    let structured = band == Some(true);
+    let table_shaped = |at: usize| {
+        let row = raw[lines[at]].trim();
+        row.len() > 1 && row.starts_with('|') && row.ends_with('|')
+    };
+    let cell_text_holds_pipe = |at: usize| {
+        let row = raw[lines[at]].trim();
+        let cells = if table_shaped(at) { &row[1..row.len() - 1] } else { row };
+        cells.contains('|')
+    };
+    let holds_pipe = |row: usize, at: usize| band.is_none() || !rows[row].contains('|') || cell_text_holds_pipe(at);
     let mut used = vec![false; ocr.len()];
-    let mut covered = vec![false; rows.len()];
-    // Equal rows take their OCR occurrences first, so a marked row never takes the read of an
-    // equal one. ~keep
-    for (row, line) in rows.iter().enumerate() {
-        if let Some(at) = unused
-            .get_mut(line_key(line).as_str())
-            .and_then(std::collections::VecDeque::pop_front)
-        {
-            used[at] = true;
-            covered[row] = true;
-        }
-    }
-    for (row, line) in rows.iter().enumerate() {
-        if covered[row] {
-            continue;
-        }
-        let Some(pattern) = marked_row_pattern(&line_key(line), true) else {
+    let mut pairs = vec![None; rows.len()];
+    for (row, key) in keys.iter().enumerate() {
+        let Some(queue) = unused.get_mut(key.as_str()) else {
             continue;
         };
-        if let Some(at) = (0..ocr.len()).find(|at| !used[*at] && pattern.is_match(&ocr[*at])) {
+        if let Some(at) = queue
+            .iter()
+            .position(|at| !(structured && table_shaped(*at)) && holds_pipe(row, *at))
+            .and_then(|place| queue.remove(place))
+        {
             used[at] = true;
-            covered[row] = true;
+            pairs[row] = Some((at, RowPairing::Equal));
+        }
+    }
+    let patterns: Vec<Option<regex::Regex>> = keys
+        .iter()
+        .zip(&pairs)
+        .map(|(key, pair)| pair.is_none().then(|| marked_row_pattern(key, true)).flatten())
+        .collect();
+    pair_free_rows(
+        &mut pairs,
+        &mut used,
+        RowPairing::Equal,
+        |row| patterns[row].is_some(),
+        |row, at| patterns[row].as_ref().is_some_and(|pattern| pattern.is_match(&ocr[at])),
+    );
+    if let Some(structured) = band {
+        let text: Vec<String> = ocr.iter().map(|key| markdown_text_key(key)).collect();
+        let table_row = |at: usize| structured && table_shaped(at);
+        let leaves = |at: usize| !table_row(at);
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Formatted,
+            |_| true,
+            |row, at| leaves(at) && text[at] == keys[row] && holds_pipe(row, at),
+        );
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Lacking,
+            |_| true,
+            |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
+        );
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Table,
+            |_| structured,
+            |row, at| table_row(at) && text[at] == keys[row] && holds_pipe(row, at),
+        );
+        for (at, taken) in used.iter_mut().enumerate() {
+            *taken |= !leaves(at);
         }
     }
     let candidates = MisreadCandidates::new(ocr.iter().map(String::as_str));
     let mut pool = candidates.pool(&used);
-    let mut misread = Vec::new();
-    for (row, line) in rows.iter().enumerate() {
-        if covered[row] {
-            continue;
-        }
-        if let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(&line_key(line), true), row) {
-            misread.push(MisreadOcrRow::at_line(lines[at], &ocr[at], line_key(line)));
+    for (row, key) in keys.iter().enumerate() {
+        if pairs[row].is_none()
+            && let Some(at) = candidates.take_best(&mut pool, &NativeRow::new(key, true), row)
+        {
+            pairs[row] = Some((at, RowPairing::Misread));
         }
     }
-    let rows: Vec<&str> = rows
-        .iter()
-        .zip(&covered)
-        .filter(|(_, covered)| !**covered)
-        .map(|(row, _)| *row)
-        .collect();
-    (!rows.is_empty()).then_some(RowsToRestore { rows, misread })
+    PairedRows {
+        rows,
+        pairs,
+        lines,
+        ocr,
+    }
+}
+/// Gives each row with no pair that `wants` a read the first free OCR occurrence that `matches` it. A
+/// row that wants none compares with no OCR row. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn pair_free_rows(
+    pairs: &mut [Option<(usize, RowPairing)>],
+    used: &mut [bool],
+    pairing: RowPairing,
+    wants: impl Fn(usize) -> bool,
+    matches: impl Fn(usize, usize) -> bool,
+) {
+    for (row, pair) in pairs.iter_mut().enumerate() {
+        if pair.is_some() || !wants(row) {
+            continue;
+        }
+        let compared = |at: usize| {
+            #[cfg(test)]
+            FREE_ROW_COMPARISONS.with(|calls| calls.set(calls.get() + 1));
+            matches(row, at)
+        };
+        if let Some(at) = (0..used.len()).find(|at| !used[*at] && compared(*at)) {
+            used[at] = true;
+            *pair = Some((at, pairing));
+        }
+    }
 }
 /// The native rows to put first on a page, and the OCR rows that misread one of them, which are
 /// not printed beside it. ~keep
@@ -332,6 +450,10 @@ thread_local! {
     /// How many OCR rows the native rows of this thread read as misread candidates: only rows whose
     /// length can reach the similarity count. ~keep
     pub(crate) static MISREAD_CANDIDATES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many (native row, OCR row) pairs the passes for rows without a pair of this thread compared. ~keep
+    pub(crate) static FREE_ROW_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many lines of the structured page this thread keyed to count the lines of one row. ~keep
+    pub(crate) static STRUCTURED_LINES_KEYED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 /// The parts of a row that the misread test compares: its letters and digits with case,
 /// punctuation and whitespace folded away, their count, its letter runs (`letter_runs`) and its
@@ -1335,6 +1457,9 @@ pub(crate) struct LayerFirst {
     /// The OCR rows that misread a row of `lines`: each leaves the OCR text and the structured
     /// page of its own page once, so the row is printed once, as the native read it. ~keep
     pub(crate) misread_ocr_rows: Vec<MisreadOcrRow>,
+    /// Whether the band rule of a margin-only page paired `misread_ocr_rows`: only such a row can
+    /// leave the OCR text where the structured page holds no line of it. ~keep
+    pub(crate) band_rule: bool,
 }
 /// Literal source identity normalizes case, whitespace and the Markdown cell delimiter (`|`, and
 /// `\|` for a cell that holds one), so that a table row of the OCR text keys like the plain native
@@ -1501,12 +1626,14 @@ pub(crate) fn page_line_boxes(
     (!layer.is_empty() && !ocr.is_empty()).then_some(PageLineBoxes { layer, ocr })
 }
 /// The readable text layers of a run by one-indexed page, and the line boxes of the pages that
-/// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. ~keep
+/// have them. A page in `lines` and not in `boxes` gets its layer first and loses no OCR line. A page in
+/// `band_kept` is a margin-only page whose native band lines stay: it takes the band rule. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PageLayers<'a> {
     pub(crate) lines: &'a ahash::AHashMap<u32, String>,
     pub(crate) boxes: &'a ahash::AHashMap<u32, PageLineBoxes>,
+    pub(crate) band_kept: &'a [u32],
 }
 // OCR lines this thread's `OcrRowIndex::band` windows held, so a test can bound the matching work without
 // timing it. ~keep
@@ -1733,7 +1860,7 @@ pub(crate) fn layer_lines_to_put_first(
     noise_verdict: bool,
     thresholds: &OcrQualityThresholds,
     boxes: Option<&PageLineBoxes>,
-    mut plain_rows: PlainOcrRows,
+    plain_rows: PlainOcrRows,
 ) -> Option<LayerFirst> {
     if !noise_verdict && !ocr_confirms_layer(layer, ocr_text, thresholds) {
         return None;
@@ -1745,6 +1872,149 @@ pub(crate) fn layer_lines_to_put_first(
         }
         _ => layer_lines_absent_from_ocr(layer, ocr_text)?,
     };
+    layer_first_of(restore, plain_rows)
+}
+/// The text of each page in `pages`, trimmed: the native band lines of a margin-only page that goes to
+/// OCR. A page with no text is absent. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn band_layers(
+    native_text: &str,
+    boundaries: &[crate::types::PageBoundary],
+    pages: &[u32],
+) -> ahash::AHashMap<u32, String> {
+    boundaries
+        .iter()
+        .filter(|boundary| pages.contains(&boundary.page_number))
+        .filter_map(|boundary| {
+            let text = native_text.get(boundary.byte_start..boundary.byte_end)?.trim();
+            (!text.is_empty()).then(|| (boundary.page_number, text.to_string()))
+        })
+        .collect()
+}
+/// The text an OCR row reads as Markdown, keyed as `line_key` keys it: paired emphasis, a heading marker
+/// and backslash escapes leave it, and an entity reads as its character (`&amp;` as `&`). A row with
+/// any other Markdown construct keeps every character. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn markdown_text_key(key: &str) -> String {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut text = String::new();
+    for event in Parser::new(key) {
+        match event {
+            Event::Start(Tag::Paragraph | Tag::Heading { .. } | Tag::Emphasis | Tag::Strong)
+            | Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Emphasis | TagEnd::Strong) => {}
+            Event::Text(part) => text.push_str(&part),
+            _ => return key.to_string(),
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// `native` without the delimiters of its paired Markdown emphasis whose span no letter or digit
+/// touches from outside, so `**2025**` reads as `2025` and the `*` of `5*3*2` stays. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn without_paired_emphasis(native: &str) -> String {
+    use pulldown_cmark::{Event, Parser, Tag};
+    let mut dropped = vec![false; native.len()];
+    let alphanumeric_at = |at: Option<char>| at.is_some_and(char::is_alphanumeric);
+    for (event, span) in Parser::new(native).into_offset_iter() {
+        let width = match event {
+            Event::Start(Tag::Strong) => 2,
+            Event::Start(Tag::Emphasis) => 1,
+            _ => continue,
+        };
+        let delimiter = |at: usize| native.as_bytes().get(at).is_some_and(|b| matches!(b, b'*' | b'_'));
+        let touched = alphanumeric_at(native[..span.start].chars().next_back())
+            || alphanumeric_at(native[span.end..].chars().next());
+        let ends = (span.start..span.start + width).chain(span.end.saturating_sub(width)..span.end);
+        if !touched && span.end >= span.start + 2 * width && ends.clone().all(delimiter) {
+            ends.for_each(|at| dropped[at] = true);
+        }
+    }
+    native
+        .char_indices()
+        .filter(|&(at, _)| !dropped[at])
+        .map(|(_, c)| c)
+        .collect()
+}
+/// Whether `c` is a sign that opens a number. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn is_sign(c: char) -> bool {
+    matches!(c, '-' | '+' | '\u{2212}' | '\u{2013}')
+}
+/// Whether the rest of a row opens with a number, after any currency prefix. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn number_follows(rest: &std::iter::Peekable<std::str::Chars<'_>>) -> bool {
+    const CURRENCY: &[char] = &['$', '€', '£', '¥', '₹', '₩', '₽', '₺', '₪', '₫', '₦', '₱', '฿'];
+    rest.clone()
+        .find(|c| !CURRENCY.contains(c))
+        .is_some_and(|c| c.is_numeric())
+}
+/// Whether `read` is `native` with only characters that are no letter or digit left out, and none
+/// of them before a digit once paired emphasis is formatting: a mark inside or before a number is
+/// content, so `Rev 12` is no read of `Rev 1.2` and `500` is no read of `-500`, while `2025` reads
+/// `__2025__`. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn lacks_only_marks(read: &str, native: &str) -> bool {
+    let letters = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let read_letters = letters(read);
+    if read_letters.is_empty() || read_letters != letters(native) {
+        return false;
+    }
+    let native = without_paired_emphasis(native);
+    let mut rest = native.chars().peekable();
+    read.chars().all(|c| {
+        while let Some(n) = rest.next() {
+            if n == c {
+                return true;
+            }
+            if rest.peek().is_some_and(|next| next.is_numeric()) || (is_sign(n) && number_follows(&rest)) {
+                return false;
+            }
+        }
+        false
+    })
+}
+/// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
+/// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and
+/// the native row prints. A block of its own keeps its row; it holds the native row only when it reads
+/// every character of it as Markdown text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+pub(crate) fn band_lines_to_put_first(layer: &str, ocr_text: &str, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
+    let paired = pair_layer_rows(layer, ocr_text, Some(plain_rows.rows.is_some()));
+    let mut restore = RowsToRestore::default();
+    for (row, pair) in paired.rows.iter().zip(&paired.pairs) {
+        let Some((at, pairing)) = *pair else {
+            restore.rows.push(*row);
+            continue;
+        };
+        if matches!(pairing, RowPairing::Equal | RowPairing::Table) {
+            continue;
+        }
+        if plain_rows.take(&paired.ocr[at]) {
+            restore.misread.push(paired.misread_row(at, row));
+        } else if pairing == RowPairing::Formatted {
+            continue;
+        }
+        restore.rows.push(*row);
+    }
+    if restore.rows.is_empty() {
+        return None;
+    }
+    // Each misread row took its plain row above: every row that remains is plain. ~keep
+    layer_first_of(
+        restore,
+        PlainOcrRows {
+            page: plain_rows.page,
+            rows: None,
+        },
+    )
+    .map(|first| LayerFirst {
+        band_rule: true,
+        ..first
+    })
+}
+/// The rows to put first as `LayerFirst`, with the misread OCR rows that plain OCR text holds. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn layer_first_of(restore: RowsToRestore<'_>, mut plain_rows: PlainOcrRows) -> Option<LayerFirst> {
     let mut lines = restore.rows.join("\n");
     // The rows put first are the only layer text that reaches the output: strip them once. ~keep
     let lost_glyphs = super::super::unmapped_glyphs::strip_native_fragment(&mut lines);
@@ -1758,6 +2028,7 @@ pub(crate) fn layer_lines_to_put_first(
         .map(|row| MisreadOcrRow { page, ..row })
         .collect();
     (!lines.is_empty()).then_some(LayerFirst {
+        band_rule: false,
         lines,
         lost_glyphs,
         misread_ocr_rows,
@@ -1845,6 +2116,10 @@ impl KeyCounts {
         }
         Self(counts)
     }
+    /// How many occurrences `key` has. ~keep
+    fn count(&self, key: &str) -> usize {
+        self.0.get(key).copied().unwrap_or(0)
+    }
     /// Whether `key` had an occurrence left, which is spent. ~keep
     fn take(&mut self, key: &str) -> bool {
         match self.0.get_mut(key) {
@@ -1920,13 +2195,84 @@ fn misread_lines(ocr_text: &str, rows: &[MisreadOcrRow]) -> ahash::AHashSet<usiz
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 type StructuredMisreadLine = (usize, usize);
 
+/// The OCR text of a band page and the structured page, keyed once: how often each key occurs in the
+/// lines of the OCR text, and in the lines of the elements and table cells (all of them, and by page).
+/// Off the band rule the OCR text is not read, so the inventory is empty. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+struct PageInventory<'a> {
+    flat_keys: &'a [String],
+    flat: KeyCounts,
+    structured: StructuredRowCounts,
+}
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl<'a> PageInventory<'a> {
+    fn none() -> Self {
+        Self {
+            flat_keys: &[],
+            flat: KeyCounts::new([]),
+            structured: StructuredRowCounts::default(),
+        }
+    }
+    fn of(flat_keys: &'a [String], doc: &crate::types::internal::InternalDocument) -> Self {
+        Self {
+            flat_keys,
+            flat: KeyCounts::new(flat_keys.iter().cloned()),
+            structured: StructuredRowCounts::new(doc),
+        }
+    }
+}
+
+/// How many lines with each key the elements and table cells of a structured page hold. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[derive(Default)]
+struct StructuredRowCounts {
+    all: ahash::AHashMap<String, usize>,
+    by_page: ahash::AHashMap<(u32, String), usize>,
+}
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+impl StructuredRowCounts {
+    fn new(doc: &crate::types::internal::InternalDocument) -> Self {
+        let mut counts = Self::default();
+        let elements = doc.elements.iter().map(|element| (element.page, element.text.as_str()));
+        let cells = doc.tables.iter().flat_map(|table| {
+            table
+                .cells
+                .iter()
+                .flatten()
+                .map(|cell| (Some(table.page_number), cell.as_str()))
+        });
+        for (page, text) in elements.chain(cells) {
+            for line in text.lines() {
+                #[cfg(test)]
+                STRUCTURED_LINES_KEYED.with(|keyed| keyed.set(keyed.get() + 1));
+                let key = line_key(line);
+                if let Some(page) = page {
+                    *counts.by_page.entry((page, key.clone())).or_default() += 1;
+                }
+                *counts.all.entry(key).or_default() += 1;
+            }
+        }
+        counts
+    }
+    /// The lines with the row's key on `page` (on the row's page, when it names one; on every page
+    /// when neither does). ~keep
+    fn count(&self, page: Option<u32>, row: &MisreadOcrRow) -> usize {
+        match page.or(row.page) {
+            Some(page) => self.by_page.get(&(page, row.key.clone())).copied().unwrap_or(0),
+            None => self.all.get(&row.key).copied().unwrap_or(0),
+        }
+    }
+}
+
 /// Index every candidate, including protected elements, so a duplicate cannot stand in for the
-/// selected line unless its geometry gives it a unique owner. ~keep
+/// selected line unless its geometry gives it a unique owner, or its line in the keys of the page's OCR
+/// text gives it its occurrence. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn structured_misread_lines(
     doc: &crate::types::internal::InternalDocument,
     page: Option<u32>,
     rows: &[MisreadOcrRow],
+    inventory: &PageInventory,
 ) -> Vec<Option<StructuredMisreadLine>> {
     let mut candidates: ahash::AHashMap<String, Vec<StructuredMisreadLine>> = ahash::AHashMap::new();
     for (index, element) in doc.elements.iter().enumerate() {
@@ -1937,8 +2283,57 @@ fn structured_misread_lines(
         }
     }
     rows.iter()
-        .map(|row| unique_structured_misread(doc, row, candidates.get(&row.key)?))
+        .map(|row| {
+            let found = candidates.get(&row.key)?;
+            // When the OCR text holds the key more often than the page's elements and table cells, a
+            // pass took lines of it out of the structure, and no line left can be told to stand for the
+            // row. Only the band rule passes `flat_keys`, and its rows carry no box. ~keep
+            if inventory.flat.count(&row.key) > inventory.structured.count(page, row) {
+                return None;
+            }
+            unique_structured_misread(doc, row, found)
+                .or_else(|| occurrence_structured_misread(doc, row, found, inventory))
+        })
         .collect()
+}
+
+/// The lines of `candidates` on the row's page, when it names one. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn rows_on_page(
+    doc: &crate::types::internal::InternalDocument,
+    row: &MisreadOcrRow,
+    candidates: &[StructuredMisreadLine],
+) -> Vec<StructuredMisreadLine> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|&(index, _)| row.page.is_none_or(|page| doc.elements[index].page == Some(page)))
+        .collect()
+}
+
+/// The structured line of a band-rule misread row whose key has more than one line on the page: the
+/// n-th line with the key in element order stands for the n-th line with the key in the OCR text, so
+/// each paired OCR row leaves one for one and an unpaired one stays. Only when both hold the key
+/// equally often and every line with it is plain OCR text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn occurrence_structured_misread(
+    doc: &crate::types::internal::InternalDocument,
+    row: &MisreadOcrRow,
+    candidates: &[StructuredMisreadLine],
+    inventory: &PageInventory,
+) -> Option<StructuredMisreadLine> {
+    let flat_keys = inventory.flat_keys;
+    let line = row.line.filter(|&line| flat_keys.get(line) == Some(&row.key))?;
+    let on_page = rows_on_page(doc, row, candidates);
+    if on_page.len() != inventory.flat.count(&row.key)
+        || !on_page
+            .iter()
+            .all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index]))
+    {
+        return None;
+    }
+    let rank = flat_keys[..line].iter().filter(|key| **key == row.key).count();
+    on_page.get(rank).copied()
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -2010,7 +2405,7 @@ pub(super) fn put_layer_first_in_document(
     first: &LayerFirst,
 ) {
     if !first.misread_ocr_rows.is_empty() {
-        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows);
+        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows, &PageInventory::none());
         remove_misread_rows_from_document(doc, &positions.into_iter().flatten().collect());
     }
     insert_layer_into_document(doc, page, &first.lines);
@@ -2089,28 +2484,57 @@ fn finish_layer_prepend_on_page(
         return;
     };
     let mut certified = LayerFirst {
+        band_rule: false,
         lines: first.lines.clone(),
         lost_glyphs: first.lost_glyphs,
         misread_ocr_rows: Vec::new(),
     };
     if !first.misread_ocr_rows.is_empty() {
         let keys: Vec<_> = text.lines().map(line_key).collect();
-        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows);
+        // Only rows the band rule paired read the OCR text to give up or pick a structured line;
+        // any other row leaves only with the structured line found for it. ~keep
+        let inventory = if first.band_rule {
+            PageInventory::of(&keys, doc)
+        } else {
+            PageInventory::none()
+        };
+        let positions = structured_misread_lines(doc, page, &first.misread_ocr_rows, &inventory);
         let mut pairs = Vec::new();
         let mut flat_counts = ahash::AHashMap::new();
         let mut structured_counts = ahash::AHashMap::new();
+        // On a band page, the lines of each key that the OCR text holds and the elements and table
+        // cells no longer do were taken out of the structure after the decision read them as plain
+        // OCR text (the running-header pass of a run does this): nothing is left to protect, so as
+        // many rows of the key leave on their text line alone. ~keep
+        let mut taken_out = KeyCounts(
+            first
+                .misread_ocr_rows
+                .iter()
+                .filter(|_| first.band_rule)
+                .map(|row| {
+                    let left = inventory.structured.count(page, row);
+                    (row.key.clone(), inventory.flat.count(&row.key).saturating_sub(left))
+                })
+                .collect(),
+        );
         for (row, position) in first.misread_ocr_rows.iter().zip(positions) {
-            if let Some((flat, structured)) = flat_misread_line(&keys, row).zip(position) {
-                *flat_counts.entry(flat).or_insert(0) += 1;
-                *structured_counts.entry(structured).or_insert(0) += 1;
-                pairs.push((row, flat, structured));
+            let Some(flat) = flat_misread_line(&keys, row) else {
+                continue;
+            };
+            if position.is_none() && !taken_out.take(&row.key) {
+                continue;
             }
+            *flat_counts.entry(flat).or_insert(0) += 1;
+            if let Some(structured) = position {
+                *structured_counts.entry(structured).or_insert(0) += 1;
+            }
+            pairs.push((row, flat, position));
         }
         let mut positions = ahash::AHashSet::new();
         for (row, flat, structured) in pairs {
-            if flat_counts[&flat] == 1 && structured_counts[&structured] == 1 {
+            if flat_counts[&flat] == 1 && structured.is_none_or(|at| structured_counts[&at] == 1) {
                 certified.misread_ocr_rows.push(row.clone());
-                positions.insert(structured);
+                positions.extend(structured);
             }
         }
         remove_misread_rows_from_document(doc, &positions);
@@ -2241,17 +2665,22 @@ pub(super) fn put_layers_first_in_run_with_recovered_rows(
             continue;
         };
         let plain_rows = PlainOcrRows::of_page(doc.as_deref(), Some(page));
-        let Some(first) = layer_lines_to_put_first(
-            source,
-            read,
-            noise_verdict,
-            &thresholds,
-            layers
-                .boxes
-                .get(&page)
-                .filter(|_| matches!(recovered, NativePrepend::Original)),
-            plain_rows,
-        ) else {
+        let first = if layers.band_kept.contains(&page) {
+            band_lines_to_put_first(source, read, plain_rows)
+        } else {
+            layer_lines_to_put_first(
+                source,
+                read,
+                noise_verdict,
+                &thresholds,
+                layers
+                    .boxes
+                    .get(&page)
+                    .filter(|_| matches!(recovered, NativePrepend::Original)),
+                plain_rows,
+            )
+        };
+        let Some(first) = first else {
             continue;
         };
         lost_glyphs = lost_glyphs.saturating_add(first.lost_glyphs);
@@ -5855,6 +6284,10 @@ mod table_grid_geometry_tests;
 #[path = "document/source_strip_frame_tests.rs"]
 mod source_strip_frame_tests;
 
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/band_lines_tests.rs"]
+mod band_lines_tests;
+
 #[cfg(all(test, feature = "pdf", feature = "liter-llm"))]
 mod vlm_markdown_page_tests {
     use super::*;
@@ -5912,3 +6345,7 @@ mod vlm_markdown_page_tests {
         );
     }
 }
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline")))]
+#[path = "document/band_rule_acceptance_tests.rs"]
+mod band_rule_acceptance_tests;
