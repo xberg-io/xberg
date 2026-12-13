@@ -3,7 +3,10 @@
 //! heading marker, cell delimiters and backslash escapes are formatting. Each case declares how its OCR
 //! row was made from its native row, and the expected output follows from that declaration alone.
 
-use super::{PlainOcrRows, band_lines_to_put_first, lacks_only_marks, markdown_text_key, text_with_layer_first};
+use super::{
+    PlainOcrRows, RowPairing, band_lines_to_put_first, lacks_only_marks, markdown_text_key, pair_layer_rows,
+    text_with_layer_first,
+};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 const BODY: &str = "The committee met on Tuesday to discuss the budget for the coming year.\n\
@@ -601,6 +604,132 @@ fn bandacc_a_sign_before_a_currency_prefix_is_content_of_the_number() {
         lacks_only_marks("$5", "*$5"),
         "a mark that is no sign stays a lacking mark"
     );
+}
+
+/// A sign before a decimal separator and a digit belongs to the number, as before a digit: a read
+/// without it is no lacking read. A separator with no digit after it is a mark.
+#[test]
+fn bandacc_a_sign_before_a_decimal_without_a_leading_zero_is_content_of_the_number() {
+    for sign in ['-', '+', '\u{2212}', '\u{2013}'] {
+        for separator in ['.', ','] {
+            assert!(
+                !lacks_only_marks(&format!("Total {separator}5"), &format!("Total {sign}{separator}5")),
+                "the sign {sign:?} before {separator:?}5 belongs to the number"
+            );
+        }
+    }
+    assert!(
+        !lacks_only_marks("$.5", "-$.5"),
+        "the sign before a currency sign and a decimal"
+    );
+    for separator in ['.', ','] {
+        assert!(
+            lacks_only_marks(&format!("Total {separator}"), &format!("Total -{separator}")),
+            "a separator with no digit after it is no number"
+        );
+        assert!(
+            lacks_only_marks(&format!("Total {separator}5"), &format!("Total {separator}5*")),
+            "a mark after the decimal is lacking"
+        );
+    }
+}
+
+/// A separator opens a number only when a digit follows it. Inside a row, a sign before a separator and
+/// a space is a mark that the OCR row may lack.
+#[test]
+fn bandacc_a_sign_before_a_separator_and_a_space_is_a_mark_of_the_row() {
+    for sign in ['-', '+'] {
+        for separator in ['.', ','] {
+            assert!(
+                lacks_only_marks(&format!("A {separator} B"), &format!("A {sign}{separator} B")),
+                "the sign {sign:?} before {separator:?} and a space is lacking"
+            );
+        }
+    }
+}
+
+/// With no band rule (`band` is `None`), a native row takes the first OCR row of its key, whatever the
+/// pipe state of the two: the pairs are the same as before the pipe pass.
+#[test]
+fn bandpipe_off_the_band_rule_a_row_takes_the_first_ocr_row_of_its_key() {
+    let paired = pair_layer_rows("Region Status\nRegion | Status", "Region | Status\nRegion Status", None);
+    assert_eq!(
+        paired.pairs,
+        vec![Some((0, RowPairing::Equal)), Some((1, RowPairing::Equal))],
+        "each row takes the OCR row in OCR order"
+    );
+}
+
+/// A row that the literal pass paired is not paired again by the second pass: the OCR row that no row
+/// took stays unused.
+#[test]
+fn bandpipe_a_paired_row_takes_no_second_ocr_row() {
+    let paired = pair_layer_rows("Region Status", "Region Status\nRegion Status", Some(false));
+    assert_eq!(
+        paired.pairs,
+        vec![Some((0, RowPairing::Equal))],
+        "the row keeps its first OCR row"
+    );
+}
+
+/// On a band page, a native row with a pipe takes the OCR row with a pipe, and a native row without a
+/// pipe takes the OCR row without one.
+#[test]
+fn bandpipe_on_a_band_page_each_row_takes_the_ocr_row_with_its_own_pipe_state() {
+    let paired = pair_layer_rows(
+        "Region Status\nRegion | Status",
+        "Region | Status\nRegion Status",
+        Some(false),
+    );
+    assert_eq!(
+        paired.pairs,
+        vec![Some((1, RowPairing::Equal)), Some((0, RowPairing::Equal))],
+        "the row without a pipe takes the OCR row without one"
+    );
+}
+
+/// On the page, a native row with a signed decimal and the OCR row without the sign both print.
+#[test]
+fn bandacc_a_signed_decimal_row_and_its_unsigned_ocr_row_both_print() {
+    for kind in plain_kinds() {
+        for (native, ocr) in [("Total \u{2212}.5", "Total .5"), ("Total -,5", "Total ,5")] {
+            let text = page_text(&[native], &[ocr], kind);
+            assert_eq!(lines_equal(&text, native), 1, "{kind:?} {native:?}: {text:?}");
+            assert_eq!(lines_equal(&text, ocr), 1, "{kind:?} {ocr:?}: {text:?}");
+        }
+    }
+}
+
+/// Native rows `Region Status` and `Region | Status` read the same words, one with a pipe and one
+/// without. Each takes the OCR row that has its own pipe, whatever order the OCR rows come in.
+#[test]
+fn bandpipe_a_native_row_without_a_pipe_leaves_the_piped_ocr_row_to_the_native_row_with_one() {
+    let piped = "Region | Status";
+    let plain = "Region Status";
+    for kind in plain_kinds() {
+        for native in [[plain, piped], [piped, plain]] {
+            for ocr in [[plain, piped], [piped, plain]] {
+                let text = page_text(&native, &ocr, kind);
+                assert_eq!(lines_equal(&text, piped), 1, "{kind:?} {native:?} {ocr:?}: {text:?}");
+                assert_eq!(lines_equal(&text, plain), 1, "{kind:?} {native:?} {ocr:?}: {text:?}");
+            }
+        }
+    }
+}
+
+/// A native row with a pipe and a lone OCR row without one: the OCR row is the missing-pipe twin, so
+/// it leaves and the native row prints. A native row without a pipe and a lone OCR row with one: the
+/// OCR row holds the native row, so the native row does not print again.
+#[test]
+fn bandpipe_a_lone_twin_of_either_kind_still_pairs() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Region | Status"], &["Region Status"], kind);
+        assert_eq!(lines_equal(&text, "Region | Status"), 1, "{kind:?}: {text:?}");
+        assert_eq!(lines_equal(&text, "Region Status"), 0, "{kind:?}: {text:?}");
+        let text = page_text(&["Region Status"], &["Region | Status"], kind);
+        assert_eq!(lines_equal(&text, "Region Status"), 0, "{kind:?}: {text:?}");
+        assert_eq!(lines_equal(&text, "Region | Status"), 1, "{kind:?}: {text:?}");
+    }
 }
 
 /// A native row without a pipe keeps its pairing with an OCR table row, as before.
