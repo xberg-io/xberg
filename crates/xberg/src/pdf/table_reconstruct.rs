@@ -1451,10 +1451,7 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
         return 1;
     }
-    if first_numeric_row == MAX_MERGED_HEADER_ROWS
-        && starts_with_complete_label_row(table)
-        && second_row_is_body_shaped(table)
-    {
+    if first_numeric_row >= MAX_MERGED_HEADER_ROWS && starts_with_label_row(table) && second_row_is_body_shaped(table) {
         return 1;
     }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
@@ -1526,7 +1523,7 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
 /// Fewest later rows that must share the second row's filled cells for it to read as a body row.
 const BODY_SHAPE_MIN_REPEATS: usize = 3;
 
-/// Whether the row under a complete label header is a body row the digit count misses: it holds a
+/// Whether the row under a label header is a body row the digit count misses: it holds a
 /// digit, is no parenthesized unit line, and at least [`BODY_SHAPE_MIN_REPEATS`] later rows fill
 /// exactly its cells. A ledger opens a page with a date group row (`02 Jan 2026` alone in the first
 /// column) or with a transaction whose description has no digit (`CARD PAYMENT | 59,887.81 | |
@@ -1559,6 +1556,17 @@ fn starts_with_complete_label_row(table: &[Vec<String>]) -> bool {
     table.first().is_some_and(|row| {
         !row.is_empty() && row.iter().all(|cell| !cell.trim().is_empty()) && digit_cell_count(row) == 0
     })
+}
+
+/// Whether the first row holds two or more labels and no digit. Unlike
+/// [`starts_with_complete_label_row`] it may leave a cell blank: over a description split across
+/// columns by a long reference number (`REVERSAL | 7893490581 TRANSACTION | UNSUCCESSFUL`) the
+/// header has nothing above the split-off part, and the row under it is still judged by its own
+/// shape ([`second_row_is_body_shaped`]). ~keep
+fn starts_with_label_row(table: &[Vec<String>]) -> bool {
+    table
+        .first()
+        .is_some_and(|row| row.iter().filter(|cell| !cell.trim().is_empty()).count() >= 2 && digit_cell_count(row) == 0)
 }
 
 fn cell_has_digit(cell: &str) -> bool {
@@ -4370,6 +4378,86 @@ mod tests {
             ["ATM WDL 62144121", "35,789.00", "", "599,451.00"],
             ["05 Jan 2026", "", "", ""],
         ]);
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    /// A ledger page that opens with transactions whose descriptions hold no digit, so the first row
+    /// with three digit cells sits four rows down, under a header with a blank over a split-off
+    /// description column. The transaction under the header recurs in shape and is body.
+    #[test]
+    fn ledger_page_whose_first_numeric_row_is_deep_keeps_a_one_row_header() {
+        let table: Vec<Vec<String>> = [
+            ["Narration", "", "Debit", "Credit", "Balance"],
+            ["SMS ALERT CHARGE JANUARY", "", "150.00", "", "1,361,420.28"],
+            ["01 Feb 2026", "", "", "", ""],
+            [
+                "CREDIT ALERT FROM NGOZI NWOSU FOR GOODS",
+                "",
+                "",
+                "111,169.00",
+                "1,472,589.28",
+            ],
+            [
+                "NIP CR/KEMI IDOWU/PAYMENT/2352845121",
+                "",
+                "",
+                "83,831.00",
+                "1,556,420.28",
+            ],
+            [
+                "CARD PAYMENT ORBIT ELECTRONICS LAGOS NG",
+                "",
+                "38,767.00",
+                "",
+                "1,477,793.28",
+            ],
+            ["WEB PURCHASE KITE SUPERSTORE", "", "12,000.00", "", "1,465,793.28"],
+            ["ATM CASH WITHDRAWAL", "", "20,000.00", "", "1,445,793.28"],
+        ]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
+        assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    /// The same ledger with its descriptions split across three columns: the header has nothing
+    /// above the two split-off ones, and the date row is still body.
+    #[test]
+    fn ledger_group_row_under_a_header_with_blank_cells_is_body() {
+        let table: Vec<Vec<String>> = [
+            ["Narration", "", "", "Debit", "Credit", "Balance"],
+            ["21 Jan 2026", "", "", "", "", ""],
+            [
+                "POS PURCHASE",
+                "ORBIT ELECTRONICS TERM",
+                "26504731",
+                "31,409.00",
+                "",
+                "1,029,223.05",
+            ],
+            ["22 Jan 2026", "", "", "", "", ""],
+            [
+                "MOBILE TRF FROM CHIDI EZE 4637384743",
+                "",
+                "",
+                "",
+                "143,019.00",
+                "1,172,242.05",
+            ],
+            ["23 Jan 2026", "", "", "", "", ""],
+            [
+                "CARD PAYMENT BAOBAB FUELS LAGOS NG",
+                "",
+                "",
+                "4,280.00",
+                "",
+                "853,537.30",
+            ],
+            ["24 Jan 2026", "", "", "", "", ""],
+        ]
+        .iter()
+        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
+        .collect();
         assert_eq!(find_data_start(&table, true), 1);
     }
 
