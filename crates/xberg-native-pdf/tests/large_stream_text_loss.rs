@@ -431,3 +431,49 @@ fn a_word_over_two_near_marked_content_scopes_keeps_its_ids_in_a_large_stream() 
     let near = text_of(word_cut_over_two_scopes_sheet(300_000, 40));
     assert_eq!(words(&near), ["Hel", "lo"], "got {near:?}");
 }
+
+/// The sheet of `word_cut_over_two_scopes_sheet`, with `before` written between each `BDC` and its text object
+/// and `inside` written inside the first text object.
+fn word_cut_sheet_with(before: &str, inside: &str) -> Vec<u8> {
+    let apart = "q Q ".repeat(100);
+    let mut c = linework(300_000);
+    c.push_str(&before.replace("{id}", "0").replace("{apart}", ""));
+    c.push_str(&format!(
+        "/Span << /MCID 0 >> BDC {apart}BT /F1 12 Tf 1 0 0 1 100 100 Tm (Hel) Tj {inside}ET EMC "
+    ));
+    c.push_str(&format!(
+        "/Span << /MCID 1 >> BDC {apart}BT /F1 12 Tf 1 0 0 1 120 100 Tm (lo) Tj ET EMC "
+    ));
+    one_page_pdf(&c, &[])
+}
+
+/// A `Q` with no `q` before it, inside the range of a text object, makes the region reader pass every operator, so
+/// the far scopes keep their ids too.
+#[test]
+fn an_unbalanced_restore_in_a_text_object_hands_over_every_scope_in_a_large_stream() {
+    let text = text_of(word_cut_sheet_with("", "Q "));
+    assert_eq!(words(&text), ["Hel", "lo"], "got {text:?}");
+}
+
+/// Forms that outnumber the text objects make the region reader pass every operator.
+#[test]
+fn forms_that_outnumber_text_objects_hand_over_every_scope_in_a_large_stream() {
+    let text = text_of(word_cut_sheet_with(&"/Fx Do ".repeat(60), ""));
+    assert_eq!(words(&text), ["Hel", "lo"], "got {text:?}");
+}
+
+/// A `Q` with no `q` between a `BDC` and its text object drops that `BDC` from the range, so the spans of the
+/// scope carry no id and merge.
+#[test]
+fn an_unbalanced_restore_between_a_scope_and_its_text_drops_the_scope_id_in_a_large_stream() {
+    let apart = "q Q ".repeat(10);
+    let mut c = linework(300_000);
+    c.push_str(&format!(
+        "/Span << /MCID 0 >> BDC Q {apart}BT /F1 12 Tf 1 0 0 1 100 100 Tm (Hel) Tj ET EMC "
+    ));
+    c.push_str(&format!(
+        "/Span << /MCID 1 >> BDC Q {apart}BT /F1 12 Tf 1 0 0 1 120 100 Tm (lo) Tj ET EMC "
+    ));
+    let text = text_of(one_page_pdf(&c, &[]));
+    assert_eq!(words(&text), ["Hello"], "got {text:?}");
+}
