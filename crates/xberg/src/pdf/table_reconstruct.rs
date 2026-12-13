@@ -1524,18 +1524,24 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
 const BODY_SHAPE_MIN_REPEATS: usize = 3;
 
 /// Whether the row under a label header is a body row the digit count misses: it holds a
-/// digit, is no parenthesized unit line, and at least [`BODY_SHAPE_MIN_REPEATS`] later rows fill
+/// digit, leaves blank a column the header labels, is no parenthesized unit line, and at least [`BODY_SHAPE_MIN_REPEATS`] later rows fill
 /// exactly its cells. A ledger opens a page with a date group row (`02 Jan 2026` alone in the first
 /// column) or with a transaction whose description has no digit (`CARD PAYMENT | 59,887.81 | |
 /// 7,135,500.74`); both fall short of [`DEFAULT_MIN_DATA_ROW_DIGIT_CELLS`] and were merged into the
-/// header, though the same shapes recur down the table. ~keep
+/// header, though the same shapes recur down the table. A second header line fills every labelled
+/// column (`Account | Note | 2025 | 2024` under `| | Group | Group`). ~keep
 fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
     let filled = |row: &[String]| row.iter().map(|cell| !cell.trim().is_empty()).collect::<Vec<bool>>();
     let Some(second) = table.get(1) else {
         return false;
     };
     let shape = filled(second);
+    let leaves_a_labelled_cell_blank = table[0]
+        .iter()
+        .zip(second)
+        .any(|(label, cell)| !label.trim().is_empty() && cell.trim().is_empty());
     digit_cell_count(second) > 0
+        && leaves_a_labelled_cell_blank
         && !looks_like_multiline_numeric_header(&table[0], &table[1..2])
         && table
             .iter()
@@ -4436,6 +4442,22 @@ mod tests {
         .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
         .collect();
         assert_eq!(find_data_start(&table, true), 1);
+    }
+
+    /// A two-line header whose second line holds a note number column and year labels fills every
+    /// column the first line labels, and stays in the header though the body repeats its shape.
+    #[test]
+    fn second_header_line_of_years_filling_every_labelled_column_joins_the_header() {
+        let table = string_grid(&[
+            &["", "", "Group", "Group"],
+            &["Account", "Note", "2025", "2024"],
+            &["Revenue", "5", "1,200", "1,100"],
+            &["Cost of sales", "6", "(700)", "(650)"],
+            &["Admin expenses", "7", "(210)", "(190)"],
+            &["Finance costs", "8", "(40)", "(35)"],
+        ]);
+        assert_eq!(find_data_start(&table, true), 2);
+        assert_eq!(find_data_start(&table, false), 2);
     }
 
     /// The same ledger with its descriptions split across three columns: the header has nothing
