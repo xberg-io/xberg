@@ -442,6 +442,7 @@ fn role_seg(text: &str, font_size: f32, is_bold: bool, assigned_role: Option<u8>
         rotation_degrees: 0.0,
         assigned_role,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -462,6 +463,7 @@ fn body_line_seg(text: &str, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -535,6 +537,7 @@ fn column_seg(text: &str, x: f32, width: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -558,6 +561,7 @@ fn ocr_raster_seg(text: &str, x: f32, y: f32, width: f32, height: f32, font_size
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -578,6 +582,7 @@ fn seg(text: &str, x: f32, width: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1074,6 +1079,7 @@ fn seg_with_font(text: &str, font_size: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1093,6 +1099,7 @@ pub(super) fn seg_at(text: &str, x: f32, y: f32, height: f32, monospace: bool) -
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1286,6 +1293,7 @@ fn seg_heuristic(text: &str, font_size: f32, baseline_y: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -1397,6 +1405,7 @@ fn stack_seg(text: &str, x: f32, width: f32, font_size: f32, baseline: f32) -> S
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
