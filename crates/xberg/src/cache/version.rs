@@ -187,7 +187,8 @@
 /// Invalidate cached PDFs whose two shows in a standard-14 font that overlap by a hair were split into two words (#3990). ~keep
 /// Invalidate cached PDFs whose pictures were read at an assumed 72 ppi instead of the resolution their placement gives (#4116). ~keep
 /// Invalidate cached PDFs that held a word twice when the page drew it a second time on itself a fraction of a point away, as faux bold does (#4007). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 84;
+/// Invalidate cached PDFs whose restored native row of one-character values, such as a count of 5 and 3, was written beside the OCR copy of it (#4025). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 85;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

@@ -6,10 +6,6 @@
 
 use super::LayerFirst;
 
-/// A token counts as a word only with this many letters or digits: a one-character token is as
-/// likely a bullet or a column label as a word. ~keep
-const MIN_COUNTED_CHARS: usize = 2;
-
 /// The punctuation trimmed from the ends of a token. A sign, a hyphen or a slash stays: `-100`
 /// and `100` are two words. ~keep
 const CLAUSE_PUNCTUATION: &[char] = &['.', ',', ';', ':', '!', '?', '(', ')', '[', ']', '"', '\''];
@@ -94,10 +90,12 @@ fn word_counts<'a>(lines: impl Iterator<Item = &'a str>) -> Budget {
     counts
 }
 
-/// The lower-case token without clause punctuation, or `None` for a token with fewer than
-/// `MIN_COUNTED_CHARS` letters or digits.
+/// The lower-case token without clause punctuation, or `None` for a token with no letter or
+/// digit, such as a bullet or a rule. A one-character token is a word: its value decides. ~keep
 fn word(token: &str) -> Option<String> {
     let trimmed = token.trim_matches(CLAUSE_PUNCTUATION);
-    let counted = trimmed.chars().filter(|c| c.is_alphanumeric()).count();
-    (counted >= MIN_COUNTED_CHARS).then(|| trimmed.to_lowercase())
+    trimmed
+        .chars()
+        .any(char::is_alphanumeric)
+        .then(|| trimmed.to_lowercase())
 }

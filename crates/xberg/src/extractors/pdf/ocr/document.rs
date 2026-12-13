@@ -2492,6 +2492,10 @@ fn finish_layer_prepend_on_page(
         return;
     }
     let Some(doc) = structured else {
+        if first.band_rule {
+            *text = text_with_layer_first(text, first);
+            return;
+        }
         let removed = misread_lines(text, &first.misread_ocr_rows);
         let first = restored_row_budget::without_covered_words(first, text, &removed);
         *text = text_with_layer_first(text, &first);
@@ -2555,8 +2559,15 @@ fn finish_layer_prepend_on_page(
         }
         removed_from_document = positions;
     }
-    let removed = misread_lines(text, &certified.misread_ocr_rows);
-    let written = restored_row_budget::without_covered_words(&certified, text, &removed);
+    // The word budget reads the rows that `layer_lines_to_put_first` restores; band rows print as the
+    // band rule paired them. A paired OCR row misreads its restored row, so it is no copy of it,
+    // whether it leaves or stays. ~keep
+    let written = if first.band_rule {
+        certified
+    } else {
+        let paired = misread_lines(text, &first.misread_ocr_rows);
+        restored_row_budget::without_covered_words(&certified, text, &paired)
+    };
     if written.lines.trim().is_empty() {
         return;
     }
