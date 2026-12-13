@@ -1229,7 +1229,12 @@ fn two_columns_meeting(left_end: &str, right_start: &str) -> Vec<String> {
             251.0,
             140.0,
         ),
-        column_seg("continuing the left column's own paragraph text here", 38.0, 251.0, 129.0),
+        column_seg(
+            "continuing the left column's own paragraph text here",
+            38.0,
+            251.0,
+            129.0,
+        ),
         column_seg(left_end, 38.0, 251.0, 118.0),
         column_seg(right_start, 307.0, 251.0, 120.5),
         column_seg(
@@ -1271,7 +1276,11 @@ fn blocks_to_paragraphs_keeps_the_break_after_a_sentence_ends_at_a_column_foot_4
         "the right column opens in lowercase, as a list of names does",
     );
 
-    assert_eq!(texts.len(), 2, "the sentence end keeps the columns apart, got {texts:?}");
+    assert_eq!(
+        texts.len(),
+        2,
+        "the sentence end keeps the columns apart, got {texts:?}"
+    );
 }
 
 #[test]
