@@ -135,6 +135,26 @@ pub use config::{
     PaddleOcrVlTaskKind, TrocrBackendOptions,
 };
 
+/// Bound the resident engines of every Candle OCR pool, or lift the bound with `None`.
+#[cfg(any(
+    feature = "candle-trocr",
+    feature = "candle-paddleocr-vl",
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
+    )
+))]
+pub(crate) fn set_engine_cache_limit(max_resident: Option<std::num::NonZeroUsize>) {
+    #[cfg(feature = "candle-trocr")]
+    trocr_backend::set_resident_limit(max_resident);
+    #[cfg(feature = "candle-paddleocr-vl")]
+    paddleocr_vl_backend::set_resident_limit(max_resident);
+    #[cfg(all(feature = "candle-glm-ocr", not(target_arch = "wasm32")))]
+    glm_ocr_backend::set_resident_limit(max_resident);
+    #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
+    deepseek_ocr_backend::set_resident_limit(max_resident);
+}
+
 #[cfg(feature = "candle-trocr")]
 pub use trocr_backend::TrocrBackend;
 
@@ -229,6 +249,25 @@ pub(crate) fn resolve_device_preference(
     }
 
     DevicePreference::Auto
+}
+
+/// Pick the floating-point precision that matches the actual compute device.
+///
+/// A BF16 checkpoint loaded as F32 doubles the weight footprint for no accuracy benefit -- on
+/// an L4 (24 GB) this was the 16.5 GB reported in #1674 for a 3B-parameter model whose weights
+/// are 6.67 GB in their native BF16 form. Metal's BF16 kernel coverage is incomplete, so F16 is
+/// the safe default there instead; CPU inference stays F32 for broad portability. Shared by
+/// the backends whose checkpoint is not tied to F32.
+#[cfg(any(
+    feature = "candle-paddleocr-vl",
+    all(not(target_arch = "wasm32"), feature = "candle-deepseek-ocr")
+))]
+pub(crate) fn default_dtype_for(device: &xberg_candle_ocr::Device) -> xberg_candle_ocr::DType {
+    match device {
+        xberg_candle_ocr::Device::Cuda(_) => xberg_candle_ocr::DType::BF16,
+        xberg_candle_ocr::Device::Metal(_) => xberg_candle_ocr::DType::F16,
+        xberg_candle_ocr::Device::Cpu => xberg_candle_ocr::DType::F32,
+    }
 }
 
 /// Map an [`AccelerationConfig`] to the candle [`DevicePreference`] taxonomy.

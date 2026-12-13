@@ -672,9 +672,9 @@ mod tests {
                 let job_id = job_id.clone();
                 let token = token.clone();
                 std::thread::spawn(move || {
-                    let deadline = std::time::Instant::now() + OBSERVER_TIMEOUT;
+                    let deadline = web_time::Instant::now() + OBSERVER_TIMEOUT;
                     ready_tx.send(()).expect("test still waiting for observer readiness");
-                    while std::time::Instant::now() < deadline {
+                    while web_time::Instant::now() < deadline {
                         if store.finished.get(&job_id).is_some() {
                             return token.is_cancelled();
                         }

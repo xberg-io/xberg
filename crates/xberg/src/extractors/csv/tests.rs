@@ -555,15 +555,15 @@ fn should_accept_the_exact_rectangular_csv_budget_gh2296() {
     let mut budget = SecurityBudget::from_config(&config);
     let (rows, delimiter) = parse_budgeted_csv(b"a,b,c\nx\ny\n", "text/csv", &config, &mut budget).unwrap();
     assert_eq!(delimiter, ',');
-    assert_eq!(rows, [vec!["a", "b", "c"], vec!["x"], vec!["y"]]);
+    assert_eq!(rows.into_rows(), [vec!["a", "b", "c"], vec!["x"], vec!["y"]]);
 }
 
 #[test]
 fn should_stop_csv_parsing_at_the_first_rejected_row_gh2296() {
     let mut visited = Vec::new();
-    let error = parse_csv_rows("a\nb\nc\n", ',', |row, count| {
-        visited.push(row[0].clone());
-        if count == 2 {
+    let error = parse_csv_rows("a\nb\nc\n", ',', |rows| {
+        visited.push(rows.last_row_cells().next().unwrap().to_string());
+        if rows.row_count() == 2 {
             return Err(crate::XbergError::validation("stop before the third row".to_string()));
         }
         Ok(())
@@ -620,4 +620,90 @@ async fn should_keep_the_table_and_its_element_text_for_a_large_input() {
     let table_text = &extracted.elements.last().unwrap().text;
     assert!(table_text.starts_with("id name score\n1 name 1 "), "{table_text}");
     assert!(table_text.ends_with('\n'));
+}
+
+const QUOTED_CSV: &[u8] = b"Name,Note,Qty\n\"Smith, J\",\"said \"\"hi\"\"\nthere\",3\r\nBob,,4\n";
+
+#[tokio::test]
+async fn quoted_csv_output_is_pinned() {
+    let result = CsvExtractor::new()
+        .extract_content(QUOTED_CSV, "text/csv", &ExtractionConfig::default())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result.tables[0].cells,
+        vec![
+            vec!["Name", "Note", "Qty"],
+            vec!["Smith, J", "said \"hi\"\nthere", "3"],
+            vec!["Bob", "", "4"],
+        ]
+    );
+    assert_eq!(
+        result.tables[0].columns,
+        Some(vec!["Name".into(), "Note".into(), "Qty".into()])
+    );
+    assert_eq!(crate::rendering::render_markdown(&result), PINNED_QUOTED_MARKDOWN);
+    assert_eq!(crate::rendering::render_plain(&result), PINNED_QUOTED_PLAIN);
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn csv_from_a_path_matches_the_in_memory_extraction() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("quoted.csv");
+    std::fs::write(&path, QUOTED_CSV).unwrap();
+    let config = ExtractionConfig::default();
+    let extractor = CsvExtractor::new();
+
+    let from_path = extractor.extract_path(&path, "text/csv", &config).await.unwrap();
+    let from_bytes = extractor
+        .extract_content(QUOTED_CSV, "text/csv", &config)
+        .await
+        .unwrap();
+
+    assert_eq!(from_path.tables.len(), from_bytes.tables.len());
+    assert_eq!(from_path.tables[0].cells, from_bytes.tables[0].cells);
+    assert_eq!(from_path.tables[0].markdown, from_bytes.tables[0].markdown);
+    assert_eq!(
+        crate::rendering::render_markdown(&from_path),
+        crate::rendering::render_markdown(&from_bytes)
+    );
+    assert_eq!(crate::rendering::render_markdown(&from_path), PINNED_QUOTED_MARKDOWN);
+}
+
+#[tokio::test]
+async fn csv_over_the_cell_limit_fails_with_a_security_error() {
+    let config = ExtractionConfig {
+        security_limits: Some(crate::extractors::security::SecurityLimits {
+            max_table_cells: 4,
+            ..Default::default()
+        }),
+        ..ExtractionConfig::default()
+    };
+    let error = CsvExtractor::new()
+        .extract_content(QUOTED_CSV, "text/csv", &config)
+        .await
+        .expect_err("nine cells exceed a four-cell limit");
+    assert!(matches!(error, crate::XbergError::Security { .. }), "{error:?}");
+}
+
+const PINNED_QUOTED_MARKDOWN: &str =
+    "| Name | Note | Qty |\n| --- | --- | --- |\n| Smith, J | said \"hi\" there | 3 |\n| Bob |  | 4 |\n";
+const PINNED_QUOTED_PLAIN: &str = "Name Note Qty\nSmith, J said \"hi\"\nthere 3\nBob  4";
+
+#[test]
+fn flat_rows_index_ragged_blank_and_quoted_rows_without_shifting_fields() {
+    let rows = parse_csv_flat("a,\"b\nc\",d\n\ne\nf,,", ',');
+    assert_eq!(rows.row_count(), 4);
+    assert_eq!((0..4).map(|row| rows.row_len(row)).collect::<Vec<_>>(), [3, 1, 1, 3]);
+    assert_eq!(rows.cell(0, 1), Some("b\nc"));
+    assert_eq!(rows.cell(1, 0), Some(""));
+    assert_eq!(rows.cell(2, 1), None);
+    assert_eq!(rows.cell(3, 2), Some(""));
+    assert_eq!(rows.max_row_len(), 3);
+    assert_eq!(
+        rows.into_rows(),
+        [vec!["a", "b\nc", "d"], vec![""], vec!["e"], vec!["f", "", ""]]
+    );
 }

@@ -777,7 +777,7 @@ fn print_run_summary(results: &[benchmark_harness::BenchmarkResult]) {
     println!("  Total: {}", results.len());
 }
 
-fn finalize_run(
+pub(crate) fn finalize_run(
     results: &[benchmark_harness::BenchmarkResult],
     provenance: benchmark_harness::RunProvenance,
     failed_frameworks: &[String],

@@ -345,3 +345,140 @@ fn compute_paragraph_gap_ys_breaks_short_entries_below_a_tight_paragraph() {
     let gaps = compute_paragraph_gap_ys(&segments);
     assert_eq!(gaps.len(), 4, "one gap per advance below the paragraph: {gaps:?}");
 }
+
+/// A 16pt heading, then `lines` (text, width) at 10pt and a 23pt pitch with no tighter
+/// paragraph on the page: the pitch is the page's leading.
+fn below_a_heading(lines: &[(&str, f32)]) -> Vec<SegmentData> {
+    let mut segments = vec![seg_at("Opening hours", 72.0, 720.0, 16.0, false)];
+    segments.extend(
+        lines
+            .iter()
+            .enumerate()
+            .map(|(k, &(text, width))| measured(text, 692.0 - 23.0 * k as f32, width)),
+    );
+    segments
+}
+
+/// GH#3987: four short entries directly below a heading are double-spaced one-line paragraphs.
+#[test]
+fn compute_paragraph_gap_ys_breaks_short_entries_directly_below_a_heading() {
+    let segments = below_a_heading(&[
+        ("Monday 8 to 12", 70.0),
+        ("Tuesday 8 to 12", 72.0),
+        ("Wednesday closed", 80.0),
+        ("Thursday 8 to 12", 76.0),
+    ]);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let between = gaps.iter().filter(|&&gap| (623.0..692.0).contains(&gap)).count();
+    assert_eq!(between, 3, "one gap per advance between the entries: {gaps:?}");
+}
+
+/// Double-spaced prose at the entries' pitch runs to a prose measure: its lines stay one block.
+#[test]
+fn compute_paragraph_gap_ys_keeps_double_spaced_prose_directly_below_a_heading_together() {
+    let segments = below_a_heading(&[
+        ("The office opens at eight in the morning and closes at noon on", 300.0),
+        (
+            "Weekdays, and visitors bring a valid identity card and the letter",
+            305.0,
+        ),
+        ("They received by post, which states the time of the appointment", 302.0),
+        ("And the name of the clerk who will see them on the day.", 260.0),
+    ]);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let between = gaps.iter().filter(|&&gap| (623.0..692.0).contains(&gap)).count();
+    assert_eq!(between, 0, "no gap inside the prose: {gaps:?}");
+}
+
+/// The wrapped sentence of GH#4144: five 10pt lines at a 23pt pitch, each opening with a capital.
+const WRAPPED_SENTENCE: [(&str, f32); 5] = [
+    ("Alice and Bob visited Paris in", 140.0),
+    ("March, London in April, and Rome", 150.0),
+    ("In June. Then they returned to", 142.0),
+    ("Boston, where Carol met them at", 148.0),
+    ("Logan Airport on the first of July.", 158.0),
+];
+
+fn lines_at_a_23pt_pitch(lines: &[(&str, f32)], top: f32) -> Vec<SegmentData> {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(k, &(text, width))| measured(text, top - 23.0 * k as f32, width))
+        .collect()
+}
+
+/// GH#4144: a wrapped sentence in a narrow double-spaced column is one paragraph, with no heading.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_wrapped_sentence_in_a_narrow_column_together() {
+    let segments = lines_at_a_23pt_pitch(&WRAPPED_SENTENCE, 720.0);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert!(gaps.is_empty(), "no gap inside the sentence: {gaps:?}");
+}
+
+/// GH#4144: the same sentence below a heading is still one paragraph.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_wrapped_sentence_below_a_heading_together() {
+    let segments = below_a_heading(&WRAPPED_SENTENCE);
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let between = gaps.iter().filter(|&&gap| (600.0..692.0).contains(&gap)).count();
+    assert_eq!(between, 0, "no gap inside the sentence: {gaps:?}");
+}
+
+/// Entries narrow enough to be entries, but with no heading above them: nothing tells them from
+/// a wrapped column, so they stay together.
+#[test]
+fn compute_paragraph_gap_ys_keeps_short_lines_with_no_heading_above_together() {
+    let segments = lines_at_a_23pt_pitch(
+        &[
+            ("Monday 8 to 12", 70.0),
+            ("Tuesday 8 to 12", 72.0),
+            ("Wednesday closed", 80.0),
+            ("Thursday 8 to 12", 76.0),
+        ],
+        720.0,
+    );
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert!(gaps.is_empty(), "no heading, no entries: {gaps:?}");
+}
+
+/// A line above the entries that is not larger than they are is not a heading.
+#[test]
+fn compute_paragraph_gap_ys_does_not_take_a_line_of_the_entries_size_for_a_heading() {
+    let mut segments = vec![seg_at("Opening hours", 72.0, 720.0, 10.0, false)];
+    segments.extend(lines_at_a_23pt_pitch(
+        &[
+            ("Monday 8 to 12", 70.0),
+            ("Tuesday 8 to 12", 72.0),
+            ("Wednesday closed", 80.0),
+            ("Thursday 8 to 12", 76.0),
+        ],
+        692.0,
+    ));
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    let between = gaps.iter().filter(|&&gap| (623.0..692.0).contains(&gap)).count();
+    assert_eq!(between, 0, "no gap between the entries: {gaps:?}");
+}
+
+/// GH#4144: a table's first line, `Day Hours`, with no heading above the rows is not split off.
+#[test]
+fn compute_paragraph_gap_ys_keeps_a_table_header_line_with_its_rows() {
+    let segments = lines_at_a_23pt_pitch(
+        &[
+            ("Day Hours", 45.0),
+            ("Monday 8 to 12", 70.0),
+            ("Tuesday 8 to 12", 72.0),
+            ("Wednesday closed", 80.0),
+            ("Thursday 8 to 12", 76.0),
+        ],
+        720.0,
+    );
+
+    let gaps = compute_paragraph_gap_ys(&segments);
+    assert!(gaps.is_empty(), "no gap between header and rows: {gaps:?}");
+}

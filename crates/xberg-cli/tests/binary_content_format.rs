@@ -16,6 +16,7 @@ fn report() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
+#[cfg(any(feature = "pdf-surface", feature = "formats-no-heic"))]
 fn extract(content_format: &str) -> Vec<u8> {
     let (_dir, input) = report();
     let output = Command::new(xberg_bin())
@@ -30,6 +31,8 @@ fn extract(content_format: &str) -> Vec<u8> {
     output.stdout
 }
 
+// The PDF renderer is registered only with `xberg/pdf`.
+#[cfg(feature = "pdf-surface")]
 #[test]
 fn extract_writes_a_pdf_file_to_stdout() {
     let stdout = extract("pdf");
@@ -40,6 +43,8 @@ fn extract_writes_a_pdf_file_to_stdout() {
     );
 }
 
+// The DOCX renderer is registered only with `xberg/office`, which `formats-no-heic` pulls in.
+#[cfg(feature = "formats-no-heic")]
 #[test]
 fn extract_writes_a_docx_package_to_stdout() {
     let stdout = extract("docx");

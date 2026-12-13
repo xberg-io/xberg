@@ -4,7 +4,7 @@ mod helpers;
 
 use helpers::extract_bytes_document_blocking;
 use std::collections::BTreeMap;
-use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
+use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat, PageConfig};
 use xberg::types::{ExtractedDocument, ExtractionMethod, TesseractConfig};
 
 // The no-DPI PNG uses the bundled DejaVu Sans at 14 px. Each source token is unique. ~keep
@@ -31,6 +31,10 @@ fn extract(bytes: &[u8], output_format: OutputFormat, psm: Option<i32>) -> Extra
         &ExtractionConfig {
             use_cache: false,
             output_format,
+            pages: Some(PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
             ocr: Some(OcrConfig {
                 tesseract_config: psm.map(|psm| TesseractConfig {
                     psm: Some(psm),
