@@ -80,9 +80,15 @@ fn writable_by_effective_user(path: &Path) -> bool {
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return true;
     };
+    // bionic's faccessat takes no flags and defines no AT_EACCESS; the check there uses the
+    // process credentials, which is the effective user on a non-setuid app.
+    #[cfg(target_os = "android")]
+    let flags = 0;
+    #[cfg(not(target_os = "android"))]
+    let flags = libc::AT_EACCESS;
     // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call; faccessat reads
     // it and writes nothing.
-    let result = unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, libc::AT_EACCESS) };
+    let result = unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, flags) };
     if result == 0 {
         return true;
     }
