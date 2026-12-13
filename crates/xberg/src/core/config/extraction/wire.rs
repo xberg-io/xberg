@@ -7,12 +7,12 @@
 
 use serde::Deserialize;
 
+use super::super::acceleration::AccelerationConfig;
 use super::super::content_filter::ContentFilterConfig;
 use super::super::formats::{JupyterCellRendering, OutputFormat};
-use super::super::acceleration::AccelerationConfig;
-use super::super::ocr::{OcrConfig, OcrMode};
 #[allow(deprecated)]
 use super::super::ocr::OcrStrategy;
+use super::super::ocr::{OcrConfig, OcrMode};
 use super::super::page::PageConfig;
 use super::super::processing::{ChunkingConfig, PostProcessorConfig};
 use super::core::{ExtractionConfig, default_true};
@@ -216,7 +216,12 @@ fn resolve_ocr_mode(
     force_ocr_pages: Option<Vec<u32>>,
     disable_ocr: Option<bool>,
 ) -> Result<OcrMode> {
-    let legacy = legacy_keys(force_ocr.is_some(), ocr_strategy.is_some(), force_ocr_pages.is_some(), disable_ocr.is_some());
+    let legacy = legacy_keys(
+        force_ocr.is_some(),
+        ocr_strategy.is_some(),
+        force_ocr_pages.is_some(),
+        disable_ocr.is_some(),
+    );
     match mode {
         Some(mode) if legacy.is_empty() => Ok(mode),
         Some(_) => Err(both_named(&legacy)),
@@ -253,7 +258,13 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
 
     #[allow(deprecated)]
     fn try_from(w: ExtractionConfigWire) -> Result<Self> {
-        let ocr_mode = resolve_ocr_mode(w.ocr_mode, w.force_ocr, w.ocr_strategy, w.force_ocr_pages, w.disable_ocr)?;
+        let ocr_mode = resolve_ocr_mode(
+            w.ocr_mode,
+            w.force_ocr,
+            w.ocr_strategy,
+            w.force_ocr_pages,
+            w.disable_ocr,
+        )?;
         Ok(Self {
             mime_detection_policy: w.mime_detection_policy,
             use_cache: w.use_cache,

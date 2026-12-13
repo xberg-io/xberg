@@ -1067,7 +1067,7 @@ typedef struct XBERGFictionBookMetadata XBERGFictionBookMetadata;
  *
  * // Override just OCR forcing for a specific file
  * let config = FileExtractionConfig {
- *     force_ocr: Some(true),
+ *     ocr_mode: Some(xberg::OcrMode::Force),
  *     ..Default::default()
  * };
  * \endcode
@@ -1785,6 +1785,25 @@ typedef struct XBERGOcrExtractionResult XBERGOcrExtractionResult;
  */
 typedef struct XBERGOcrMetadata XBERGOcrMetadata;
 /**
+ * Which pages of a document get OCR'd, and whether OCR runs at all.
+ *
+ * One value replaces the four 1.x switches (`force_ocr`, `force_ocr_pages`,
+ * `disable_ocr`, `ocr_strategy`), so contradictory combinations cannot be written.
+ * The 1.x keys are still read on input and folded through `OcrMode.from_switches`;
+ * output carries `ocr_mode` only.
+ * \code
+ * use xberg::{ExtractionConfig, OcrMode};
+ *
+ * // OCR pages that look like scans; keep native text everywhere else.
+ * let config = ExtractionConfig {
+ *     ocr_mode: OcrMode::ScannedPages { min_confidence: 0.7 },
+ *     ..Default::default()
+ * };
+ * assert_eq!(config.ocr_mode.scanned_min_confidence(), Some(0.7));
+ * \endcode
+ */
+typedef struct XBERGOcrMode XBERGOcrMode;
+/**
  * A page whose OCR failed while extraction of the document continued.
  *
  * The warning in `ExtractedDocument::processing_warnings` stays available. One warning
@@ -1825,17 +1844,9 @@ typedef struct XBERGOcrQualityThresholds XBERGOcrQualityThresholds;
  */
 typedef struct XBERGOcrRotation XBERGOcrRotation;
 /**
- * Which pages of a PDF get OCR'd when neither `force_ocr` nor `force_ocr_pages` applies.
- * \code
- * use xberg::{ExtractionConfig, OcrStrategy};
+ * The 1.x page-selection strategy, kept so `OcrMode.from_switches` can fold 1.x configuration.
  *
- * // OCR pages that look like scans; keep native text everywhere else.
- * let config = ExtractionConfig {
- *     ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
- *     ..Default::default()
- * };
- * assert!(matches!(config.ocr_strategy, OcrStrategy::ScannedPages { .. }));
- * \endcode
+ * Superseded by `OcrMode`; removed in v3.
  */
 typedef struct XBERGOcrStrategy XBERGOcrStrategy;
 /**
@@ -13052,36 +13063,13 @@ XBERGAlefHandle xberg_extraction_config_ocr(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_extraction_config_tessdata_model(XBERGAlefHandle handle);
 
 /**
- * Get the `force_ocr` field from a `ExtractionConfig`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_extraction_config_force_ocr(XBERGAlefHandle handle);
-
-/**
- * Get the `ocr_strategy` field from a `ExtractionConfig`.
+ * Get the `ocr_mode` field from a `ExtractionConfig`.
  * A non-null returned handle is owned by the caller.
- * It must be freed with `xberg_ocr_strategy_free`.
+ * It must be freed with `xberg_ocr_mode_free`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
-XBERGAlefHandle xberg_extraction_config_ocr_strategy(XBERGAlefHandle handle);
-
-/**
- * Get the `force_ocr_pages` field from a `ExtractionConfig`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_extraction_config_force_ocr_pages(XBERGAlefHandle handle);
-
-/**
- * Get the `disable_ocr` field from a `ExtractionConfig`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_extraction_config_disable_ocr(XBERGAlefHandle handle);
+XBERGAlefHandle xberg_extraction_config_ocr_mode(XBERGAlefHandle handle);
 
 /**
  * Get the `ocr_near_empty_fallback` field from a `ExtractionConfig`.
@@ -14320,62 +14308,13 @@ int32_t xberg_file_extraction_config_has_enable_quality_processing(XBERGAlefHand
 XBERGAlefHandle xberg_file_extraction_config_ocr(XBERGAlefHandle handle);
 
 /**
- * Get the `force_ocr` field from a `FileExtractionConfig`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_file_extraction_config_force_ocr(XBERGAlefHandle handle);
-
-/**
- * Report whether the `force_ocr` field on a `FileExtractionConfig` is `Some`.
- *
- * `xberg_file_extraction_config_force_ocr` cannot distinguish a `None` field from a
- * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
- * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
- * the field getter's return value is meaningful, `0` means the field is absent and the getter's
- * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_file_extraction_config_has_force_ocr(XBERGAlefHandle handle);
-
-/**
- * Get the `ocr_strategy` field from a `FileExtractionConfig`.
+ * Get the `ocr_mode` field from a `FileExtractionConfig`.
  * A non-null returned handle is owned by the caller.
- * It must be freed with `xberg_ocr_strategy_free`.
+ * It must be freed with `xberg_ocr_mode_free`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
-XBERGAlefHandle xberg_file_extraction_config_ocr_strategy(XBERGAlefHandle handle);
-
-/**
- * Get the `force_ocr_pages` field from a `FileExtractionConfig`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_file_extraction_config_force_ocr_pages(XBERGAlefHandle handle);
-
-/**
- * Get the `disable_ocr` field from a `FileExtractionConfig`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_file_extraction_config_disable_ocr(XBERGAlefHandle handle);
-
-/**
- * Report whether the `disable_ocr` field on a `FileExtractionConfig` is `Some`.
- *
- * `xberg_file_extraction_config_disable_ocr` cannot distinguish a `None` field from a
- * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
- * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
- * the field getter's return value is meaningful, `0` means the field is absent and the getter's
- * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-int32_t xberg_file_extraction_config_has_disable_ocr(XBERGAlefHandle handle);
+XBERGAlefHandle xberg_file_extraction_config_ocr_mode(XBERGAlefHandle handle);
 
 /**
  * Get the `chunking` field from a `FileExtractionConfig`.
@@ -30740,6 +30679,20 @@ int32_t xberg_ocr_element_level_from_i32(int32_t value);
 int32_t xberg_ocr_element_level_from_str(const char *name);
 
 /**
+ * Convert an integer to a `OcrMode` variant. Returns -1 on invalid input.
+ * # Safety
+ * Caller must ensure all pointer arguments are valid or null.
+ * Returned pointers must be freed with the appropriate free function.
+ */
+int32_t xberg_ocr_mode_from_i32(int32_t value);
+
+/**
+ * Convert a `OcrMode` serde wire value (C string) to its integer discriminant. Returns -1 on
+ * invalid input. # Safety Caller must ensure `ptr` is a valid pointer to a `c_char` or null.
+ */
+int32_t xberg_ocr_mode_from_str(const char *name);
+
+/**
  * Convert an integer to a `OcrStrategy` variant. Returns -1 on invalid input.
  * # Safety
  * Caller must ensure all pointer arguments are valid or null.
@@ -32783,29 +32736,29 @@ char *xberg_ocr_element_level_to_json(XBERGAlefHandle handle);
 char *xberg_ocr_element_level_to_string(XBERGAlefHandle handle);
 
 /**
- * Free a `OcrStrategy` handle.
+ * Free a `OcrMode` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
  */
-void xberg_ocr_strategy_free(XBERGAlefHandle handle);
+void xberg_ocr_mode_free(XBERGAlefHandle handle);
 
 /**
- * Serialize a `OcrStrategy` to a JSON string. Returns null on failure.
+ * Serialize a `OcrMode` to a JSON string. Returns null on failure.
  * # Safety
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
-char *xberg_ocr_strategy_to_json(XBERGAlefHandle handle);
+char *xberg_ocr_mode_to_json(XBERGAlefHandle handle);
 
 /**
- * Render a `OcrStrategy` as its string representation
+ * Render a `OcrMode` as its string representation
  * (the unit-variant name as serialized by serde — e.g. `"completed"`,
  * without surrounding JSON quotes).
  * # Safety
  * `handle` must be a valid, non-zero handle returned by a `xberg` function.
  * The returned string must be freed with `xberg_free_string`.
  */
-char *xberg_ocr_strategy_to_string(XBERGAlefHandle handle);
+char *xberg_ocr_mode_to_string(XBERGAlefHandle handle);
 
 /**
  * Free a `OutputFormat` handle.

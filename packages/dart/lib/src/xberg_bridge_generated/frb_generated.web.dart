@@ -938,6 +938,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata dco_decode_box_autoadd_ocr_metadata(dynamic raw);
 
   @protected
+  OcrMode dco_decode_box_autoadd_ocr_mode(dynamic raw);
+
+  @protected
   OcrPipelineConfig dco_decode_box_autoadd_ocr_pipeline_config(dynamic raw);
 
   @protected
@@ -947,9 +950,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation dco_decode_box_autoadd_ocr_rotation(dynamic raw);
-
-  @protected
-  OcrStrategy dco_decode_box_autoadd_ocr_strategy(dynamic raw);
 
   @protected
   OcrTableBoundingBox dco_decode_box_autoadd_ocr_table_bounding_box(
@@ -2130,6 +2130,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata dco_decode_ocr_metadata(dynamic raw);
 
   @protected
+  OcrMode dco_decode_ocr_mode(dynamic raw);
+
+  @protected
   OcrPageFailure dco_decode_ocr_page_failure(dynamic raw);
 
   @protected
@@ -2406,6 +2409,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrElementConfig? dco_decode_opt_box_autoadd_ocr_element_config(dynamic raw);
 
   @protected
+  OcrMode? dco_decode_opt_box_autoadd_ocr_mode(dynamic raw);
+
+  @protected
   OcrPipelineConfig? dco_decode_opt_box_autoadd_ocr_pipeline_config(
     dynamic raw,
   );
@@ -2417,9 +2423,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation? dco_decode_opt_box_autoadd_ocr_rotation(dynamic raw);
-
-  @protected
-  OcrStrategy? dco_decode_opt_box_autoadd_ocr_strategy(dynamic raw);
 
   @protected
   OcrTableBoundingBox? dco_decode_opt_box_autoadd_ocr_table_bounding_box(
@@ -3995,6 +3998,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata sse_decode_box_autoadd_ocr_metadata(SseDeserializer deserializer);
 
   @protected
+  OcrMode sse_decode_box_autoadd_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPipelineConfig sse_decode_box_autoadd_ocr_pipeline_config(
     SseDeserializer deserializer,
   );
@@ -4006,9 +4012,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation sse_decode_box_autoadd_ocr_rotation(SseDeserializer deserializer);
-
-  @protected
-  OcrStrategy sse_decode_box_autoadd_ocr_strategy(SseDeserializer deserializer);
 
   @protected
   OcrTableBoundingBox sse_decode_box_autoadd_ocr_table_bounding_box(
@@ -5479,6 +5482,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata sse_decode_ocr_metadata(SseDeserializer deserializer);
 
   @protected
+  OcrMode sse_decode_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPageFailure sse_decode_ocr_page_failure(SseDeserializer deserializer);
 
   @protected
@@ -5849,6 +5855,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OcrMode? sse_decode_opt_box_autoadd_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPipelineConfig? sse_decode_opt_box_autoadd_ocr_pipeline_config(
     SseDeserializer deserializer,
   );
@@ -5860,11 +5869,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation? sse_decode_opt_box_autoadd_ocr_rotation(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  OcrStrategy? sse_decode_opt_box_autoadd_ocr_strategy(
     SseDeserializer deserializer,
   );
 
@@ -7962,6 +7966,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_ocr_mode(OcrMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_ocr_pipeline_config(
     OcrPipelineConfig self,
     SseSerializer serializer,
@@ -7976,12 +7983,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_ocr_rotation(
     OcrRotation self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_ocr_strategy(
-    OcrStrategy self,
     SseSerializer serializer,
   );
 
@@ -9906,6 +9907,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_ocr_metadata(OcrMetadata self, SseSerializer serializer);
 
   @protected
+  void sse_encode_ocr_mode(OcrMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_ocr_page_failure(
     OcrPageFailure self,
     SseSerializer serializer,
@@ -10347,6 +10351,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_ocr_mode(
+    OcrMode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_ocr_pipeline_config(
     OcrPipelineConfig? self,
     SseSerializer serializer,
@@ -10361,12 +10371,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_ocr_rotation(
     OcrRotation? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_ocr_strategy(
-    OcrStrategy? self,
     SseSerializer serializer,
   );
 

@@ -32,7 +32,11 @@ fn ocr_mode_round_trips_each_variant_through_json() {
     ];
     for (mode, wire) in cases {
         assert_eq!(serde_json::to_value(&mode).unwrap(), wire, "serializing {mode:?}");
-        assert_eq!(serde_json::from_value::<OcrMode>(wire.clone()).unwrap(), mode, "reading {wire}");
+        assert_eq!(
+            serde_json::from_value::<OcrMode>(wire.clone()).unwrap(),
+            mode,
+            "reading {wire}"
+        );
 
         let nested = config(json!({"ocr_mode": wire})).unwrap();
         assert_eq!(nested.ocr_mode, mode);
@@ -92,10 +96,7 @@ fn legacy_switches_deserialize_into_the_equivalent_ocr_mode() {
             OcrMode::ForcePages { pages: vec![1] },
         ),
         (json!({"force_ocr": true, "ocr_strategy": scanned}), OcrMode::Force),
-        (
-            json!({"disable_ocr": true, "force_ocr_pages": [1]}),
-            OcrMode::Disabled,
-        ),
+        (json!({"disable_ocr": true, "force_ocr_pages": [1]}), OcrMode::Disabled),
         (
             json!({"disable_ocr": true, "ocr_strategy": {"mode": "auto"}}),
             OcrMode::Disabled,
@@ -115,12 +116,15 @@ fn legacy_toml_switches_are_still_read() {
 
 #[test]
 fn legacy_disable_with_force_is_rejected_with_a_validation_error() {
-    let error = config(json!({"force_ocr": true, "disable_ocr": true})).unwrap_err().to_string();
-    assert!(error.contains("force_ocr") && error.contains("disable_ocr"), "{error}");
-
-    let scanned = config(json!({"disable_ocr": true, "ocr_strategy": {"mode": "scanned_pages", "min_confidence": 0.5}}))
+    let error = config(json!({"force_ocr": true, "disable_ocr": true}))
         .unwrap_err()
         .to_string();
+    assert!(error.contains("force_ocr") && error.contains("disable_ocr"), "{error}");
+
+    let scanned =
+        config(json!({"disable_ocr": true, "ocr_strategy": {"mode": "scanned_pages", "min_confidence": 0.5}}))
+            .unwrap_err()
+            .to_string();
     assert!(scanned.contains("scanned pages"), "{scanned}");
 
     assert!(config(json!({"force_ocr_pages": [0]})).is_err());
@@ -141,7 +145,10 @@ fn ocr_mode_together_with_a_legacy_switch_is_rejected() {
 
         let error = config(value.clone()).unwrap_err().to_string();
         assert!(error.contains("ocr_mode") && error.contains(&name), "{error}");
-        assert!(file(value).is_err(), "per-file config must reject {name} next to ocr_mode");
+        assert!(
+            file(value).is_err(),
+            "per-file config must reject {name} next to ocr_mode"
+        );
     }
 }
 
@@ -258,7 +265,8 @@ fn legacy_per_file_force_ocr_overlays_a_batch_scanned_pages_mode() {
 #[test]
 fn from_switches_matches_the_1x_precedence() {
     let scanned = || OcrStrategy::ScannedPages { min_confidence: 0.7 };
-    let mode = |force, pages: Option<Vec<u32>>, disable, strategy| OcrMode::from_switches(force, pages, disable, strategy);
+    let mode =
+        |force, pages: Option<Vec<u32>>, disable, strategy| OcrMode::from_switches(force, pages, disable, strategy);
 
     assert_eq!(mode(false, None, false, OcrStrategy::Auto).unwrap(), OcrMode::Auto);
     assert_eq!(
@@ -271,8 +279,14 @@ fn from_switches_matches_the_1x_precedence() {
         "pages outrank the strategy"
     );
     assert_eq!(mode(true, Some(vec![1]), false, scanned()).unwrap(), OcrMode::Force);
-    assert_eq!(mode(false, Some(vec![1]), true, OcrStrategy::Auto).unwrap(), OcrMode::Disabled);
-    assert_eq!(mode(false, Some(Vec::new()), false, OcrStrategy::Auto).unwrap(), OcrMode::Auto);
+    assert_eq!(
+        mode(false, Some(vec![1]), true, OcrStrategy::Auto).unwrap(),
+        OcrMode::Disabled
+    );
+    assert_eq!(
+        mode(false, Some(Vec::new()), false, OcrStrategy::Auto).unwrap(),
+        OcrMode::Auto
+    );
 
     assert!(mode(true, None, true, OcrStrategy::Auto).is_err());
     assert!(mode(false, None, true, scanned()).is_err());
@@ -286,7 +300,10 @@ fn accessors_describe_each_mode() {
     assert!(OcrMode::Disabled.is_disabled());
     assert_eq!(OcrMode::ForcePages { pages: vec![2] }.forced_pages(), Some(&[2u32][..]));
     assert_eq!(OcrMode::Force.forced_pages(), None);
-    assert_eq!(OcrMode::ScannedPages { min_confidence: 0.4 }.scanned_min_confidence(), Some(0.4));
+    assert_eq!(
+        OcrMode::ScannedPages { min_confidence: 0.4 }.scanned_min_confidence(),
+        Some(0.4)
+    );
     assert_eq!(OcrMode::Auto.scanned_min_confidence(), None);
     assert!(OcrMode::ScannedPages { min_confidence: 0.4 }.selects_scanned_pages());
 }
