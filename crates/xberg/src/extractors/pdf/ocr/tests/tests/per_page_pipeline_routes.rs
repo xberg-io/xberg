@@ -1554,3 +1554,100 @@ async fn should_warn_when_pipeline_fallback_ocr_recovers_nothing() {
              on the embedded image bytes."
     );
 }
+
+/// #4190: the finish step assembles the document from every OCR page, in page order, when the
+/// caller defers the document-global heuristic (the skip-heuristic route, which the
+/// layout-ordered route shares). A call that drops a page or reads the pages reversed changes
+/// the text.
+#[cfg(feature = "ocr")]
+#[tokio::test]
+#[serial_test::serial]
+async fn skip_heuristic_assembly_keeps_every_page_in_page_order() {
+    use crate::core::config::OcrConfig;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
+    use std::sync::Arc;
+
+    const BACKEND_NAME: &str = "skip-heuristic-page-order-test-backend";
+    const FIRST_PAGE: &str = "The committee met on Tuesday to review the annual budget for the library.";
+    const SECOND_PAGE: &str = "The treasurer will publish the final figures for the roof repair next month.";
+    const FIRST_PAGE_WIDTH_PX: u32 = 100;
+    const SECOND_PAGE_WIDTH_PX: u32 = 120;
+
+    struct PageByWidthBackend;
+
+    #[async_trait::async_trait]
+    impl OcrBackend for PageByWidthBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, image_bytes: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let width = image::load_from_memory(image_bytes)
+                .expect("the page image decodes")
+                .width();
+            let content = if width == FIRST_PAGE_WIDTH_PX {
+                FIRST_PAGE
+            } else {
+                SECOND_PAGE
+            };
+            Ok(ExtractedDocument {
+                content: content.to_string(),
+                ..Default::default()
+            })
+        }
+    }
+
+    impl Plugin for PageByWidthBackend {
+        fn name(&self) -> &str {
+            BACKEND_NAME
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    crate::plugins::register_ocr_backend(Arc::new(PageByWidthBackend)).unwrap();
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let images = [
+        image::DynamicImage::new_rgb8(FIRST_PAGE_WIDTH_PX, 100),
+        image::DynamicImage::new_rgb8(SECOND_PAGE_WIDTH_PX, 100),
+    ];
+    let result = extract_with_ocr_for_page(
+        None,
+        Some(&images),
+        #[cfg(feature = "layout-detection")]
+        None,
+        &config,
+        None,
+        0,
+        true,
+        None,
+        None,
+        0,
+        None,
+    )
+    .await;
+    crate::plugins::unregister_ocr_backend(BACKEND_NAME).unwrap();
+
+    let document = result
+        .unwrap()
+        .4
+        .expect("the skip-heuristic route assembles a document");
+    let text = crate::rendering::render_plain(&document);
+    assert_eq!(text.trim(), format!("{FIRST_PAGE}\n\n\n{SECOND_PAGE}"));
+}

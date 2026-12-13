@@ -108,23 +108,45 @@ fn text_direction_fails_when_layout_analysis_has_nothing_to_analyse() {
     ));
 }
 
+/// `simple_table.png` has no paragraph model. Tesseract 5.5.0 left the list-item and crown outputs
+/// uninitialised for such a paragraph, so the wrapper skipped it through a sentinel; 5.5.5 defines
+/// every output instead and the paragraph is reported with those defaults. Either way the result
+/// must be one fixed paragraph or one fixed skip, never a value that changes between reads.
 #[test]
-fn paragraphs_without_a_model_are_skipped_with_safe_defaults() {
+fn paragraphs_without_a_model_report_defaults_or_are_skipped() {
     let api = new_engine();
     set_image(&api, "simple_table.png");
     let layout = api.analyse_layout().expect("layout iterator");
 
-    // The native wrapper copies uninitialized booleans on this path, so a single pass could
-    // pass by luck; repeating makes a leaked stack value overwhelmingly likely to show. ~keep
+    // A leaked stack value is random, so a single pass could match by luck; repeating makes it show. ~keep
     for _ in 0..50 {
         let outcome = layout.extract_all_paragraphs().expect("paragraphs");
-        assert!(outcome.paragraphs.is_empty(), "{:?}", outcome.paragraphs);
-        assert_eq!(outcome.skipped_no_para_info, 1);
+        assert_eq!(
+            outcome.paragraphs.len() + outcome.skipped_no_para_info,
+            1,
+            "{outcome:?}"
+        );
         assert_eq!(outcome.skipped_no_bbox, 0);
-        assert!(matches!(
-            layout.paragraph_info(),
-            Err(TesseractError::InvalidParameterError)
-        ));
+        for paragraph in &outcome.paragraphs {
+            assert_eq!(
+                paragraph.justification,
+                TessParagraphJustification::JUSTIFICATION_UNKNOWN
+            );
+            assert!(!paragraph.is_list_item && !paragraph.is_crown, "{paragraph:?}");
+            assert_eq!(paragraph.first_line_indent, 0);
+        }
+        match layout.paragraph_info() {
+            Ok((justification, is_list_item, is_crown, indent)) => {
+                assert_eq!(outcome.skipped_no_para_info, 0);
+                assert_eq!(justification, TessParagraphJustification::JUSTIFICATION_UNKNOWN);
+                assert!(!is_list_item && !is_crown);
+                assert_eq!(indent, 0);
+            }
+            Err(error) => {
+                assert!(matches!(error, TesseractError::InvalidParameterError), "{error:?}");
+                assert_eq!(outcome.skipped_no_para_info, 1);
+            }
+        }
     }
 }
 

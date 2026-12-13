@@ -16,6 +16,9 @@ pub(super) struct KnockoutResources {
     #[cfg(test)]
     paint_operation_limit: usize,
     failure: Option<String>,
+    /// The soft-mask plane kept past its paint. It is counted in `live` but evictable: a refused
+    /// reservation drops it and retries, so keeping it never changes what a page can allocate.
+    plane: Option<Arc<Vec<f32>>>,
     workspace_shortfall: Option<(usize, usize)>,
     work_exhausted: bool,
     degradations: usize,
@@ -34,6 +37,7 @@ impl Default for KnockoutResources {
             #[cfg(test)]
             paint_operation_limit: MAX_PAINT_OPERATIONS,
             failure: None,
+            plane: None,
             workspace_shortfall: None,
             work_exhausted: false,
             degradations: 0,
@@ -53,22 +57,6 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         self.live.fetch_sub(self.bytes, Ordering::Relaxed);
         self.depth.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// Bytes a page keeps alive past the paint that built them, counted in the working limit until
-/// dropped. Unlike a [`Reservation`] it takes no nesting slot, so it does not mark a group active.
-pub(super) struct Retention {
-    live: Arc<AtomicUsize>,
-    bytes: usize,
-}
-
-impl Drop for Retention {
-    fn drop(&mut self) {
-        // A page reset zeroes the counter first; never wrap below zero. ~keep
-        let _ = self.live.try_update(Ordering::Relaxed, Ordering::Relaxed, |live| {
-            Some(live.saturating_sub(self.bytes))
-        });
     }
 }
 
@@ -103,6 +91,7 @@ impl KnockoutResources {
 
     /// A DPI retry gets fresh raster state but spends the same page's paint budget.
     pub(super) fn reset_attempt(&mut self) {
+        self.plane = None;
         self.live.store(0, Ordering::Relaxed);
         self.depth.store(0, Ordering::Relaxed);
         self.surface_work = 0;
@@ -115,6 +104,7 @@ impl KnockoutResources {
     }
 
     pub(super) fn canvas(&mut self, bytes: usize) {
+        self.plane = None;
         self.live.store(bytes, Ordering::Relaxed);
     }
 
@@ -126,8 +116,23 @@ impl KnockoutResources {
         self.workspace_shortfall
     }
 
+    /// Bytes held by reservations and the canvas, not counting the evictable plane.
     pub(super) fn retained_bytes(&self) -> u64 {
-        self.live.load(Ordering::Relaxed) as u64
+        self.live.load(Ordering::Relaxed).saturating_sub(self.plane_bytes()) as u64
+    }
+
+    pub(super) fn plane_bytes(&self) -> usize {
+        self.plane.as_ref().map_or(0, |plane| plane_size(plane))
+    }
+
+    pub(super) fn plane(&self) -> Option<Arc<Vec<f32>>> {
+        self.plane.clone()
+    }
+
+    pub(super) fn release_plane(&mut self) {
+        if let Some(plane) = self.plane.take() {
+            self.live.fetch_sub(plane_size(&plane), Ordering::Relaxed);
+        }
     }
 
     fn refuse<T>(&mut self, reason: &str) -> Result<T> {
@@ -172,18 +177,20 @@ impl KnockoutResources {
         })
     }
 
-    /// Counts `bytes` kept past this paint, or `None` when they would pass the working limit.
-    /// A refusal is not latched: the caller just does not keep the bytes.
-    pub(super) fn retain(&mut self, bytes: usize) -> Option<Retention> {
-        let next = self.live.load(Ordering::Relaxed).checked_add(bytes)?;
+    /// Keeps `plane` past this paint, replacing the one held, and returns whether it fit under the
+    /// working limit. A refusal is not latched: the caller just does not keep the plane.
+    pub(super) fn keep_plane(&mut self, plane: Arc<Vec<f32>>) -> bool {
+        self.release_plane();
+        let bytes = plane_size(&plane);
+        let Some(next) = self.live.load(Ordering::Relaxed).checked_add(bytes) else {
+            return false;
+        };
         if next > self.limit {
-            return None;
+            return false;
         }
         self.live.fetch_add(bytes, Ordering::Relaxed);
-        Some(Retention {
-            live: Arc::clone(&self.live),
-            bytes,
-        })
+        self.plane = Some(plane);
+        true
     }
 
     pub(super) fn reserve(&mut self, required: Option<usize>) -> Result<Reservation> {
@@ -200,6 +207,12 @@ impl KnockoutResources {
         if next > isize::MAX as usize {
             return self.refuse("workspace arithmetic");
         }
+        let next = if next > self.limit && self.plane.is_some() {
+            self.release_plane();
+            self.live.load(Ordering::Relaxed).saturating_add(bytes)
+        } else {
+            next
+        };
         if next > self.limit {
             self.workspace_shortfall = Some((next, self.limit));
             return self.refuse("workspace");
@@ -296,6 +309,10 @@ impl KnockoutResources {
     }
 }
 
+fn plane_size(plane: &[f32]) -> usize {
+    plane.len().saturating_mul(std::mem::size_of::<f32>())
+}
+
 pub(super) fn shape_bytes(pixels: usize, inks: usize) -> Option<usize> {
     // Allow space for the per-ink map buckets as well as their raster planes. ~keep
     let entry = 4 * (std::mem::size_of::<(usize, Vec<u8>)>() + 1);
@@ -332,28 +349,44 @@ mod tests {
     }
 
     #[test]
-    fn retained_bytes_count_until_dropped_and_never_pass_the_limit() {
+    fn a_kept_plane_counts_until_a_reservation_needs_its_room() {
         let mut resources = KnockoutResources::default();
         resources.reset(Some(24));
         resources.canvas(8);
-        assert!(resources.retain(17).is_none(), "25 bytes pass the 24 byte limit");
-        assert_eq!(resources.retained_bytes(), 8, "a refusal keeps nothing");
+        assert!(
+            !resources.keep_plane(Arc::new(vec![0.0; 5])),
+            "28 bytes pass the 24 byte limit"
+        );
+        assert_eq!(resources.plane_bytes(), 0, "a refusal keeps nothing");
         assert_eq!(
             resources.workspace_shortfall(),
             None,
             "a refusal is not a workspace failure"
         );
-        let kept = resources.retain(16).expect("exact boundary fits");
+        assert!(resources.keep_plane(Arc::new(vec![0.0; 4])), "exact boundary fits");
+        assert_eq!(resources.plane_bytes(), 16);
+        assert_eq!(resources.retained_bytes(), 8, "the plane is not hard usage");
+        assert!(!resources.active(), "a kept plane takes no nesting slot");
+        let reservation = resources.reserve(Some(16)).expect("the plane gives way to a fit");
+        assert!(resources.plane().is_none(), "the plane was dropped for the reservation");
         assert_eq!(resources.retained_bytes(), 24);
-        assert!(!resources.active(), "retained bytes take no nesting slot");
-        assert!(resources.reserve(Some(1)).is_err(), "retained bytes leave no room");
-        resources.reset_attempt();
+        assert_eq!(resources.workspace_shortfall(), None);
+        assert!(resources.reserve(Some(1)).is_err(), "a real shortfall still refuses");
+        assert_eq!(resources.workspace_shortfall(), Some((25, 24)));
+        drop(reservation);
+    }
+
+    #[test]
+    fn a_refusal_the_plane_cannot_fix_still_reports_the_same_shortfall() {
+        let mut resources = KnockoutResources::default();
+        resources.reset(Some(24));
         resources.canvas(8);
-        drop(kept);
+        assert!(resources.keep_plane(Arc::new(vec![0.0; 2])));
+        assert!(resources.reserve(Some(17)).is_err());
         assert_eq!(
-            resources.retained_bytes(),
-            0,
-            "dropping after a reset saturates at zero"
+            resources.workspace_shortfall(),
+            Some((25, 24)),
+            "as if no plane was ever kept"
         );
     }
 
