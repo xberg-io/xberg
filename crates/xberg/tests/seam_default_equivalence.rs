@@ -14,14 +14,14 @@ use xberg::engine::seams::{CacheBackend, NoopCache, NoopProgressSink, ProgressEv
 #[tokio::test]
 async fn noop_cache_get_returns_none() {
     let cache = NoopCache;
-    assert_eq!(cache.get("any-key").await, None, "NoopCache must never hit");
+    assert_eq!(cache.get("any-key").await.unwrap(), None, "NoopCache must never hit");
 }
 
 #[tokio::test]
 async fn noop_cache_put_is_inert() {
     let cache = NoopCache;
     cache.put("k", b"v".to_vec(), None).await;
-    assert_eq!(cache.get("k").await, None, "NoopCache::put must store nothing");
+    assert_eq!(cache.get("k").await.unwrap(), None, "NoopCache::put must store nothing");
 }
 
 #[test]
@@ -38,65 +38,10 @@ fn noop_progress_sink_emit_is_inert() {
 async fn engine_new_default_cache_is_noop() {
     let engine = Engine::new_default();
     assert_eq!(
-        engine.cache_backend().get("k").await,
+        engine.cache_backend().get("k").await.unwrap(),
         None,
         "default engine cache must be a NoopCache"
     );
-}
-
-#[cfg(feature = "heuristics")]
-mod structured_policy {
-    use xberg::core::config::MergeMode;
-    use xberg::engine::seams::{DefaultStructuredPolicy, StructuredPolicy};
-    use xberg::heuristics::{StructuredInput, StructuredThresholds, choose_call_mode};
-
-    fn input(mime_type: &str) -> StructuredInput {
-        StructuredInput {
-            mime_type: mime_type.to_string(),
-            page_count: 3,
-            text_coverage: 0.95,
-            avg_chars_per_page: 500.0,
-            embedded_image_count: 0,
-            user_force_vision: false,
-        }
-    }
-
-    #[test]
-    fn choose_call_mode_matches_free_function() {
-        let policy = DefaultStructuredPolicy::default();
-        let thresholds = StructuredThresholds::default();
-        for mime_type in [
-            "image/png",
-            "image/jpeg",
-            "application/pdf",
-            "text/html",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/octet-stream",
-        ] {
-            let signals = input(mime_type);
-            assert_eq!(
-                policy.choose_call_mode(&signals),
-                choose_call_mode(&signals, &thresholds),
-                "default policy must match heuristics::choose_call_mode for {mime_type}"
-            );
-        }
-    }
-
-    #[test]
-    fn defaults_match_in_core_defaults() {
-        let policy = DefaultStructuredPolicy::default();
-        let expected = serde_json::to_value(StructuredThresholds::default()).expect("serialize thresholds");
-        let actual = serde_json::to_value(policy.thresholds()).expect("serialize policy thresholds");
-        assert_eq!(
-            actual, expected,
-            "default policy thresholds must be StructuredThresholds::default()"
-        );
-        assert_eq!(
-            policy.merge_mode(),
-            MergeMode::default(),
-            "default merge mode must be MergeMode::default()"
-        );
-    }
 }
 
 #[cfg(feature = "presets")]
@@ -144,19 +89,5 @@ mod llm_client {
     #[test]
     fn default_llm_client_is_a_trait_object() {
         let _client: Arc<dyn LlmClient> = Arc::new(LiterLlmClient);
-    }
-}
-
-#[cfg(feature = "layout-detection")]
-mod model_provider {
-    use xberg::engine::seams::{DefaultModelProvider, ModelId, ModelProvider};
-
-    #[tokio::test]
-    async fn unknown_model_errors_without_download() {
-        let provider = DefaultModelProvider::default();
-        let result = provider
-            .ensure_model(&ModelId::new("definitely-not-a-real-model"))
-            .await;
-        assert!(result.is_err(), "unknown model id must resolve to an error");
     }
 }

@@ -508,6 +508,19 @@ $XBERG_CACHE_DIR/
   ort-optimized/          # Saved ONNX Runtime graphs for CPU layout models
 ```
 
+### XBERG_MODEL_PATH
+
+**Type**: `String` (platform path list: `:` on Unix, `;` on Windows)
+**Default**: Unset
+
+Ordered, read-only Hugging Face cache roots (the `models--<owner>--<name>/snapshots/<revision>/` layout) searched before the writable cache. Point every replica at one root-owned directory baked into the image or mounted read-only, so the nodes share one page-cache copy of the models instead of copying them into each pod. Pinned SHA-256 digests are still checked; a corrupt store file is never rewritten or moved, so offline it is an error and online a fresh copy goes to the writable cache. Unreadable roots are skipped with a warning. Unset, model resolution is unchanged.
+
+`xberg cache seal-model-store <root>`, run as root, writes `<root>/.xberg-store-manifest` with each file's device, inode, size, timestamps and SHA-256. A process that is not root then skips hashing a file whose identity still matches, but only while the file, its directories and the manifest are root-owned and not group- or world-writable. Seal on the filesystem the store is served from; a different mount hashes as before.
+
+```bash title="Share a Read-Only Model Store"
+export XBERG_MODEL_PATH=/usr/share/xberg/models
+```
+
 ### XBERG_ORT_OPTIMIZED_CACHE
 
 **Type**: `Boolean` (`0`, `false`, `off` or `no` disables, case-insensitive)

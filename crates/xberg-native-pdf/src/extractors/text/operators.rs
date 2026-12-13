@@ -8,6 +8,37 @@
 use super::*;
 
 impl<'doc> TextExtractor<'doc> {
+    /// The `/Font` entry of the named ExtGState in the resources in force, if it has a usable one.
+    /// Containers are read in place; only an indirect one is loaded, and the state is parsed only
+    /// when it has a `/Font`, so a page of thousands of states copies none of them.
+    fn ext_g_state_font(&self, dict_name: &str) -> Option<crate::rendering::ext_gstate::ExtGStateFont> {
+        let doc = self.document?;
+        let shared = |object: &Object| {
+            object
+                .as_reference()
+                .and_then(|reference| doc.load_object_shared(reference).ok())
+        };
+        let resources = self.resources.as_deref()?;
+        let loaded_resources = shared(resources);
+        let resources = loaded_resources.as_deref().unwrap_or(resources);
+        let states = resources.as_dict()?.get("ExtGState")?;
+        let loaded_states = shared(states);
+        let states = loaded_states.as_deref().unwrap_or(states);
+        let state = states.as_dict()?.get(dict_name)?;
+        let loaded_state = shared(state);
+        let has_font = loaded_state
+            .as_deref()
+            .unwrap_or(state)
+            .as_dict()
+            .is_some_and(|state| state.contains_key("Font"));
+        if !has_font {
+            return None;
+        }
+        crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
+            .ok()?
+            .font
+    }
+
     /// Execute a single operator.
     ///
     /// Updates the graphics state and extracts text as appropriate.
@@ -716,23 +747,32 @@ impl<'doc> TextExtractor<'doc> {
                 self.state_stack.current_mut().flatness = tolerance;
             }
             Operator::SetExtGState { dict_name } => {
-                // ExtGState operator - set graphics state from resource dictionary
-                // PDF Spec: ISO 32000-1:2008, Section 8.4.5
-                //
-                // This operator references an ExtGState dictionary in the page resources
-                // that contains transparency, blend modes, and other graphics state parameters.
-                //
-                // For now, we log the usage. Full implementation would require:
-                // 1. Access to page resources (/ExtGState dictionary)
-                // 2. Loading the named dictionary
-                // 3. Extracting /CA (fill alpha), /ca (stroke alpha), /BM (blend mode), etc.
-                // 4. Updating graphics state accordingly
-                //
-                // Future enhancement: Pass resources to text extractor for full support ~keep
-                tracing::trace!(target: LOG_TARGET,
-                    "ExtGState '{}' referenced (transparency/blend modes not yet fully supported)",
-                    dict_name
-                );
+                // ISO 32000-1 §8.4.5: the only ExtGState entry that changes extracted text
+                // is `/Font`, which selects the font and size as `Tf` does (Table 58). ~keep
+                if let Some(font) = self.ext_g_state_font(&dict_name) {
+                    let loaded = self
+                        .document
+                        .map(|doc| doc.get_or_load_font_for_rendering(&font.reference));
+                    match loaded {
+                        Some(Ok(info)) => {
+                            if let Some((key, vacant)) = font.free_key(|key| self.fonts.get(key).cloned(), &info) {
+                                if vacant {
+                                    self.add_font_shared(key.clone(), info);
+                                }
+                                self.execute_operator_with_paint_restarts(
+                                    Operator::Tf {
+                                        font: key,
+                                        size: font.size,
+                                    },
+                                    paint_restarts,
+                                )?;
+                            }
+                        }
+                        _ => {
+                            tracing::debug!(target: LOG_TARGET, "ignoring an ExtGState /Font that cannot be loaded")
+                        }
+                    }
+                }
             }
             Operator::PaintShading { name } => {
                 // Shading operator - paint gradient/shading pattern
