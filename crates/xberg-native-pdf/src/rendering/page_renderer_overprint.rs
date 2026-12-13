@@ -8,9 +8,9 @@ impl PageRenderer {
     /// [`Self::apply_smask_after_paint`] with the snapshot to modulate
     /// the painted contribution by the soft mask. Returns `None` when
     /// the gs has no soft mask, so the caller takes the no-op branch.
-    pub(super) fn smask_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState) -> Option<Vec<u8>> {
+    pub(super) fn smask_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState) -> Option<RgbaSnapshot> {
         if gs.smask.is_some() {
-            Some(pixmap.data().to_vec())
+            Some(RgbaSnapshot::full(pixmap))
         } else {
             None
         }

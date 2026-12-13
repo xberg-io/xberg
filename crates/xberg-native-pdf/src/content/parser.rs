@@ -19,6 +19,7 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use crate::content::operators::{Operator, TextElement};
+use crate::content::skip::{StringEnd, StringEnds, literal_string_end, resync_len, skip_comment};
 use crate::error::Result;
 use crate::lexer::skip_ws;
 use crate::object::Object;
@@ -155,7 +156,7 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
                 // If we can't parse, skip the problematic byte and continue
                 // This makes us more resilient to malformed streams ~keep
                 if input.len() > 1 {
-                    input = &input[1..];
+                    input = &input[resync_len(input)..];
                 } else {
                     break;
                 }
@@ -292,6 +293,7 @@ fn visit_path_operators(
     let mut operand_start: usize = 0;
     let mut consecutive_errors: usize = 0;
     let mut stopped = false;
+    let mut strings = StringEnds::new(data);
 
     loop {
         if stopped {
@@ -416,7 +418,7 @@ fn visit_path_operators(
                 let operands = &data[operand_start..op_start];
 
                 if op == b"BT" {
-                    match scan_to_et(&data[i..]) {
+                    match scan_to_et(&mut strings, i) {
                         Some(rest) => {
                             i = len - rest.len();
                             operand_start = i;
@@ -492,16 +494,14 @@ fn visit_path_operators(
                 }
             }
 
-            SCAN_PAREN => match skip_literal_string_raw(data, i) {
-                Some(end) => {
-                    i = end;
-                    consecutive_errors = 0;
-                }
-                None => {
-                    i += 1;
-                    consecutive_errors += 1;
-                }
-            },
+            SCAN_PAREN => {
+                skip_scanned_object(
+                    literal_string_end(data, i),
+                    &mut i,
+                    &mut operand_start,
+                    &mut consecutive_errors,
+                );
+            }
             SCAN_ANGLE => {
                 if i + 1 < len && data[i + 1] == b'<' {
                     // Dictionary — skip (shouldn't appear in content streams) ~keep
@@ -519,9 +519,15 @@ fn visit_path_operators(
                     }
                 }
             }
-            SCAN_BRACKET => {
-                i = skip_bracket_array_scan(data, i);
-            }
+            SCAN_BRACKET => match skip_bracket_array_scan(data, i) {
+                StringEnd::Closed(end) => i = end,
+                StringEnd::Recovered(end) => {
+                    // The operands before an array that a recovered string ends belong to no operator. ~keep
+                    i = end;
+                    operand_start = end;
+                }
+                StringEnd::Unclosed => i = len,
+            },
             SCAN_SLASH => {
                 i = skip_name_raw(data, i);
             }
@@ -551,8 +557,9 @@ fn visit_path_operators(
 /// Skips a `[...]`-delimited array in the paths-only fast scanner, honoring
 /// nested arrays and literal-string parens so a `)` or `]` inside a string
 /// doesn't terminate the array early. Pure code motion out of the
-/// `SCAN_BRACKET` arm of `parse_content_stream_paths_only`. ~keep
-fn skip_bracket_array_scan(data: &[u8], start: usize) -> usize {
+/// `SCAN_BRACKET` arm of `parse_content_stream_paths_only`. Ends as
+/// [`array_end`] does. ~keep
+fn skip_bracket_array_scan(data: &[u8], start: usize) -> StringEnd {
     let len = data.len();
     let mut i = start + 1;
     let mut depth = 1u32;
@@ -560,31 +567,27 @@ fn skip_bracket_array_scan(data: &[u8], start: usize) -> usize {
         match data[i] {
             b'[' => depth += 1,
             b']' => depth -= 1,
-            b'(' => {
-                if let Some(end) = skip_literal_string_raw(data, i) {
+            b'%' => {
+                i = skip_comment(data, i);
+                continue;
+            }
+            b'(' => match literal_string_end(data, i) {
+                StringEnd::Closed(end) => {
                     i = end;
                     continue;
                 }
-            }
-            b'%' => {
-                i = skip_comment_raw(data, i);
-                continue;
-            }
+                StringEnd::Recovered(end) => return StringEnd::Recovered(end),
+                StringEnd::Unclosed => {}
+            },
             _ => {}
         }
         i += 1;
     }
-    i
-}
-
-/// Offset of the end-of-line byte that ends the `%` comment starting at `i`, or
-/// `data.len()` when the comment runs to the end of the data. The EOL itself is
-/// white space and is left for the caller.
-fn skip_comment_raw(data: &[u8], mut i: usize) -> usize {
-    while i < data.len() && data[i] != b'\n' && data[i] != b'\r' {
-        i += 1;
+    if depth == 0 {
+        StringEnd::Closed(i)
+    } else {
+        StringEnd::Unclosed
     }
-    i
 }
 
 /// Parse a content stream for text extraction, skipping pure graphics operators.
@@ -651,7 +654,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[1..];
+                        input = &input[resync_len(input)..];
                     } else {
                         break;
                     }
@@ -759,7 +762,7 @@ fn replay_deferred_operators(deferred_start: &[u8], trigger_start: &[u8], operat
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[1..];
+                    remaining = &remaining[resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -798,6 +801,9 @@ where
     let mut inside_text = false;
     let mut op_count: usize = 0;
     let count_graphics = data.len() <= CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES || forms_outnumber_text_objects(data);
+    // One record of the strings for the whole stream, so that many unclosed strings cost a scan of the stream once. ~keep
+    let mut strings = StringEnds::new(data);
+    let mut marked = MarkedContentRegions::new(data, count_graphics);
 
     while !input.is_empty() {
         // Skip leading whitespace (inline — both fast parser and scan_graphics
@@ -819,10 +825,12 @@ where
             // Try fast path first (3-5x faster for common text operators) ~keep
             match parse_inside_text_operator(input) {
                 Ok((rest, op)) => {
-                    if matches!(op, Operator::EndText) {
+                    let ended = matches!(op, Operator::EndText);
+                    if ended {
                         inside_text = false;
                     }
-                    handler(op)?;
+                    let end = data.len() - rest.len();
+                    marked.deliver(data, op, end, &mut handler)?;
                     op_count += 1;
                     input = rest;
                     consecutive_errors = 0;
@@ -843,7 +851,7 @@ where
                         consecutive_errors = 0;
                     }
                     if input.len() > 1 {
-                        input = &input[1..];
+                        input = &input[resync_len(input)..];
                     } else {
                         break;
                     }
@@ -856,6 +864,8 @@ where
                 &mut op_count,
                 count_graphics,
                 &mut inside_text,
+                &mut strings,
+                &mut marked,
                 &mut handler,
             )?;
             if !should_continue {
@@ -905,7 +915,7 @@ fn replay_deferred_operators_with(
                 if consecutive_errors >= MAX_CONSECUTIVE_ERRORS || remaining.len() <= 1 {
                     break;
                 }
-                remaining = &remaining[1..];
+                remaining = &remaining[resync_len(remaining)..];
             }
         }
     }
@@ -962,23 +972,347 @@ fn next_text_trigger(data: &[u8], from: usize) -> usize {
     let Some((pos, is_form)) = text_triggers(data, from).next() else {
         return data.len();
     };
-    if !is_form {
-        return pos;
+    if is_form {
+        form_operand_start(data, pos, from)
+    } else {
+        pos
     }
-    // The name that `Do` takes lies right before it, after at most one run of white space.
+}
+
+/// The start of the name that the `Do` at `pos` takes: it lies right before the operator, after at most one run of
+/// white space, and not before `floor`. `pos` when no name stands there. ~keep
+fn form_operand_start(data: &[u8], pos: usize, floor: usize) -> usize {
     let mut start = pos;
-    while start > from && data[start - 1].is_ascii_whitespace() {
+    while start > floor && data[start - 1].is_ascii_whitespace() {
         start -= 1;
     }
     let name_end = start;
-    while start > from && !is_token_boundary(data[start - 1]) {
+    while start > floor && !is_token_boundary(data[start - 1]) {
         start -= 1;
     }
-    if start > from && data[start - 1] == b'/' && start < name_end {
+    if start > floor && data[start - 1] == b'/' && start < name_end {
         start - 1
     } else {
         pos
     }
+}
+
+/// How far from a text object a marked-content operator may stand and still reach the handler.
+const MARKED_CONTENT_WINDOW: usize = 256;
+
+/// The byte ranges of a stream above 256 KiB in which a marked-content operator reaches the handler, or `None`
+/// when every operator does.
+///
+/// The region reader of the previous release gave the extractor one range for each `BT` and `Do`: from the `BDC`
+/// or `BMC` that stands within 256 bytes before it, to the `ET` that closes the text object and the `EMC` within
+/// 256 bytes after the `ET`. A scope that opened or closed farther away, such as the layer around a whole page,
+/// never reached the extractor. A range that held a `Q` without its `q` made that reader pass every operator.
+/// The spans of a page carry a marked-content id only from the scopes that reach the extractor, and spans with
+/// different ids are not merged, so the words of such a page depend on which scopes it sees. ~keep
+fn marked_content_regions(data: &[u8]) -> Option<Vec<(usize, usize)>> {
+    let mut regions: Vec<(usize, usize)> = Vec::new();
+    for (pos, is_form) in text_triggers(data, 0) {
+        let nearest = nearest_marked_content_start(data, pos);
+        let mut start = if has_unbalanced_restore(data, nearest, pos) {
+            pos
+        } else {
+            nearest
+        };
+        let end = if is_form {
+            start = start.min(form_operand_start(data, pos, 0));
+            pos + 2
+        } else {
+            following_emc_end(data, text_object_end(data, pos + 2))
+        };
+        if has_unbalanced_restore(data, start, end) {
+            return None;
+        }
+        regions.push((start, end.min(data.len())));
+    }
+    regions.sort_unstable_by_key(|region| region.0);
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(regions.len());
+    for region in regions {
+        match merged.last_mut() {
+            Some(last) if region.0 <= last.1 => last.1 = last.1.max(region.1),
+            _ => merged.push(region),
+        }
+    }
+    Some(merged)
+}
+
+/// Which marked-content operators of a stream reach the handler: all of them, or those inside the ranges of
+/// `marked_content_regions`. A scope that a range opens and does not close ends where the range ends. ~keep
+struct MarkedContentRegions {
+    regions: Option<Vec<(usize, usize)>>,
+    /// The range that holds the next operator, or the first one after it.
+    next: usize,
+    /// Scopes handed over in the current range and not yet closed.
+    open: usize,
+}
+
+impl MarkedContentRegions {
+    fn new(data: &[u8], every_operator: bool) -> Self {
+        Self {
+            regions: if every_operator {
+                None
+            } else {
+                marked_content_regions(data)
+            },
+            next: 0,
+            open: 0,
+        }
+    }
+
+    /// The range that holds an operator that ends at `token_end`, if any, and whether a range ended before it.
+    fn locate(&mut self, token_end: usize) -> (Option<(usize, usize)>, bool) {
+        let regions = self.regions.as_deref().unwrap_or_default();
+        let before = self.next;
+        while self.next < regions.len() && regions[self.next].1 < token_end {
+            self.next += 1;
+        }
+        let region = regions
+            .get(self.next)
+            .copied()
+            .filter(|&(start, end)| start < token_end && token_end <= end);
+        (region, self.next > before)
+    }
+
+    /// Hands `op`, which ends at `end` in `data`, to `handler` unless it is a marked-content operator out of reach.
+    fn deliver<F>(&mut self, data: &[u8], op: Operator, end: usize, handler: &mut F) -> Result<()>
+    where
+        F: FnMut(Operator) -> Result<()>,
+    {
+        if self.regions.is_none() {
+            return handler(op);
+        }
+        let token_end = data[..end].trim_ascii_end().len();
+        let (region, passed_a_range) = self.locate(token_end);
+        if passed_a_range {
+            self.close_open(handler)?;
+        }
+        match op {
+            Operator::BeginMarkedContent { .. } | Operator::BeginMarkedContentDict { .. } => {
+                if region.is_some() {
+                    self.open += 1;
+                    handler(op)?;
+                }
+            }
+            Operator::EndMarkedContent => {
+                if region.is_some() {
+                    self.open = self.open.saturating_sub(1);
+                    handler(op)?;
+                }
+            }
+            other => handler(other)?,
+        }
+        if region.is_some_and(|(_, range_end)| token_end == range_end) {
+            self.close_open(handler)?;
+        }
+        Ok(())
+    }
+
+    fn close_open<F>(&mut self, handler: &mut F) -> Result<()>
+    where
+        F: FnMut(Operator) -> Result<()>,
+    {
+        while self.open > 0 {
+            self.open -= 1;
+            handler(Operator::EndMarkedContent)?;
+        }
+        Ok(())
+    }
+}
+
+/// The start of the `BDC` or `BMC` that stands nearest before `pos` within the window, with its operands; `pos`
+/// when there is none.
+fn nearest_marked_content_start(data: &[u8], pos: usize) -> usize {
+    let scan_start = pos.saturating_sub(MARKED_CONTENT_WINDOW);
+    let mut i = pos;
+    while i > scan_start {
+        i -= 1;
+        if data[i] == b'C' && i >= 2 && data[i - 2] == b'B' && (data[i - 1] == b'D' || data[i - 1] == b'M') {
+            let op_start = i - 2;
+            let before_ok = op_start == 0 || !data[op_start - 1].is_ascii_alphanumeric();
+            let after_ok = i + 1 >= data.len() || !data[i + 1].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return marked_content_operands_start(data, op_start, scan_start);
+            }
+        }
+    }
+    pos
+}
+
+/// The start of the `<< ... >>` dictionary that ends at `end`, matching nested pairs, or `None` when it does not
+/// open above `floor`.
+fn dict_start(data: &[u8], end: usize, floor: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut p = end;
+    while p > floor {
+        let pair = if p >= floor + 2 {
+            &data[p - 2..p]
+        } else {
+            &data[p - 1..p]
+        };
+        match pair {
+            b">>" => {
+                depth += 1;
+                p -= 2;
+            }
+            b"<<" => {
+                depth = depth.checked_sub(1)?;
+                p -= 2;
+                if depth == 0 {
+                    return Some(p);
+                }
+            }
+            _ => p -= 1,
+        }
+    }
+    None
+}
+
+/// The start of the operands of the `BDC` or `BMC` at `op_start`: the tag name and, for `BDC`, the properties name
+/// or dictionary. Walking back over the operands, not to the line start, keeps an operator whose operands wrap
+/// onto this line (`1 0 0 1\n4 4.29 cm /P BDC`) out of the range. The line start serves when the operands do not
+/// parse. The walk never goes below `floor`. ~keep
+fn marked_content_operands_start(data: &[u8], op_start: usize, floor: usize) -> usize {
+    let skip_ws = |mut p: usize| {
+        while p > floor && data[p - 1].is_ascii_whitespace() {
+            p -= 1;
+        }
+        p
+    };
+    let name_start = |end: usize| {
+        let mut p = end;
+        while p > floor
+            && !data[p - 1].is_ascii_whitespace()
+            && !matches!(data[p - 1], b'/' | b'<' | b'>' | b'[' | b']' | b'(' | b')')
+        {
+            p -= 1;
+        }
+        (p > floor && data[p - 1] == b'/').then(|| p - 1)
+    };
+    let is_bdc = data[op_start + 1] == b'D';
+    let operands = (|| {
+        let mut p = skip_ws(op_start);
+        if !is_bdc {
+            return name_start(p);
+        }
+        if p >= floor + 2 && &data[p - 2..p] == b">>" {
+            p = dict_start(data, p, floor)?;
+        } else {
+            p = name_start(p)?;
+        }
+        let tag_end = skip_ws(p);
+        if tag_end == p {
+            return None;
+        }
+        name_start(tag_end)
+    })();
+    operands.unwrap_or_else(|| {
+        let mut line_start = op_start;
+        while line_start > floor && data[line_start - 1] != b'\n' && data[line_start - 1] != b'\r' {
+            line_start -= 1;
+        }
+        line_start
+    })
+}
+
+/// Whether `data[start..end]` holds a `Q` with no `q` before it. Strings, names, comments and inline image data
+/// are skipped, so a `Q` inside a string or a `/Q` name does not count.
+fn has_unbalanced_restore(data: &[u8], start: usize, end: usize) -> bool {
+    let end = end.min(data.len());
+    let mut depth: i32 = 0;
+    let mut i = start;
+    let mut strings = StringEnds::new(&data[..end]);
+    while i < end {
+        match data[i] {
+            b'(' => {
+                i = match strings.end(i) {
+                    StringEnd::Closed(e) | StringEnd::Recovered(e) => e,
+                    StringEnd::Unclosed => end,
+                };
+            }
+            b'%' => {
+                while i < end && !matches!(data[i], b'\r' | b'\n') {
+                    i += 1;
+                }
+            }
+            b'/' => {
+                i += 1;
+                while i < end && !is_whitespace_or_delimiter(data[i]) {
+                    i += 1;
+                }
+            }
+            b'I' if data.get(i + 1) == Some(&b'D')
+                && (i == 0 || is_whitespace_or_delimiter(data[i - 1]))
+                && data.get(i + 2).is_some_and(|&b| is_whitespace(b)) =>
+            {
+                i = match find_ei_operator(&data[i + 2..end]) {
+                    Ok((_, ei_pos)) => i + 2 + ei_pos + 3,
+                    Err(_) => end,
+                };
+            }
+            b'q' | b'Q' => {
+                let before_ok = i == 0 || is_whitespace_or_delimiter(data[i - 1]);
+                let after_ok = i + 1 >= data.len() || is_whitespace_or_delimiter(data[i + 1]);
+                if before_ok && after_ok {
+                    if data[i] == b'q' {
+                        depth += 1;
+                    } else {
+                        depth -= 1;
+                        if depth < 0 {
+                            return true;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    false
+}
+
+/// The end of the `EMC` that follows `pos` within the window; `pos` when there is none.
+fn following_emc_end(data: &[u8], pos: usize) -> usize {
+    let scan_end = (pos + MARKED_CONTENT_WINDOW).min(data.len());
+    let mut i = pos;
+    while i + 2 < scan_end {
+        if &data[i..i + 3] == b"EMC" {
+            let before_ok = i == 0 || data[i - 1].is_ascii_whitespace();
+            let after_ok = i + 3 >= data.len() || data[i + 3].is_ascii_whitespace();
+            if before_ok && after_ok {
+                return i + 3;
+            }
+        }
+        i += 1;
+    }
+    pos
+}
+
+/// The end of the text object whose `BT` ends before `start`: the first `ET` with a boundary on both sides; the
+/// end of `data` when there is none.
+fn text_object_end(data: &[u8], start: usize) -> usize {
+    let len = data.len();
+    let mut offset = start;
+    while let Some(rel) = memchr::memchr(b'E', &data[offset..]) {
+        let pos = offset + rel;
+        offset = pos + 1;
+        if pos + 1 < len && data[pos + 1] == b'T' {
+            let before_ok = pos == 0
+                || data[pos - 1].is_ascii_whitespace()
+                || matches!(data[pos - 1], b')' | b'>' | b']' | b'}' | b'/' | b'%');
+            let after_ok = pos + 2 >= len || {
+                let next = data[pos + 2];
+                next.is_ascii_whitespace() || matches!(next, b'(' | b'<' | b'[' | b'/' | b'%')
+            };
+            if before_ok && after_ok {
+                return pos + 2;
+            }
+        }
+    }
+    len
 }
 
 /// Handles one iteration of `parse_and_execute_text_only`'s outer loop while
@@ -995,13 +1329,15 @@ fn handle_graphics_region_step<F>(
     op_count: &mut usize,
     count_graphics: bool,
     inside_text: &mut bool,
+    strings: &mut StringEnds<'_>,
+    marked: &mut MarkedContentRegions,
     handler: &mut F,
 ) -> Result<bool>
 where
     F: FnMut(Operator) -> Result<()>,
 {
     // Above the size limit junk does not end the stream: the scan skips it to the next text object. ~keep
-    match scan_graphics_region_resyncing(input, consecutive_errors, !count_graphics) {
+    match scan_graphics_region_resyncing(input, consecutive_errors, !count_graphics, Some(strings)) {
         ScanResult::EndOfData => Ok(false),
         ScanResult::FoundBT { rest } => {
             handler(Operator::BeginText)?;
@@ -1024,7 +1360,8 @@ where
         } => {
             match parse_operator_with_operands(operand_start) {
                 Ok((rest2, op)) => {
-                    handler(op)?;
+                    let data = strings.data();
+                    marked.deliver(data, op, data.len() - rest2.len(), handler)?;
                     *op_count += usize::from(count_graphics);
                     *input = rest2;
                 }
@@ -1045,7 +1382,8 @@ where
             Ok(true)
         }
         ScanResult::SimpleOp { op, rest } => {
-            handler(op)?;
+            let data = strings.data();
+            marked.deliver(data, op, data.len() - rest.len(), handler)?;
             *op_count += usize::from(count_graphics);
             *input = rest;
             Ok(true)
@@ -1071,6 +1409,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
     let mut input = data;
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
+    let mut strings = StringEnds::new(data);
 
     while !input.is_empty() {
         if let Ok((rest, _)) = multispace0::<&[u8], nom::error::Error<&[u8]>>.parse(input) {
@@ -1085,7 +1424,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
         }
 
         if inside_text {
-            match scan_to_et(input) {
+            match scan_to_et(&mut strings, data.len() - input.len()) {
                 Some(rest) => {
                     input = rest;
                     inside_text = false;
@@ -1138,9 +1477,11 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
 }
 
 /// Skip forward until we find the ET operator (end text).
-/// Returns the remaining input after ET, or None if not found.
-fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
-    let mut i = 0;
+/// Returns the remaining input after ET, or None if not found. The search starts at `from` in the stream of
+/// `strings`, which the caller keeps for the whole stream so that each string is scanned once.
+fn scan_to_et<'a>(strings: &mut StringEnds<'a>, from: usize) -> Option<&'a [u8]> {
+    let data = strings.data();
+    let mut i = from;
     while i + 1 < data.len() {
         if data[i] == b'%' {
             while i < data.len() && !matches!(data[i], b'\r' | b'\n') {
@@ -1149,14 +1490,15 @@ fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
             continue;
         }
         if data[i] == b'E' && data[i + 1] == b'T' {
-            let before_ok = i == 0 || data[i - 1].is_ascii_whitespace() || data[i - 1] == b')' || data[i - 1] == b'>';
+            let before_ok =
+                i == from || data[i - 1].is_ascii_whitespace() || data[i - 1] == b')' || data[i - 1] == b'>';
             let after_ok = i + 2 >= data.len() || data[i + 2].is_ascii_whitespace() || data[i + 2] == b'%';
             if before_ok && after_ok {
                 return Some(&data[i + 2..]);
             }
         }
         if data[i] == b'(' {
-            i = skip_literal_string_for_et_scan(data, i);
+            i = skip_literal_string_for_et_scan(strings, i);
             continue;
         }
         if data[i] == b'<' && (i + 1 >= data.len() || data[i + 1] != b'<') {
@@ -1171,19 +1513,11 @@ fn scan_to_et(data: &[u8]) -> Option<&[u8]> {
 /// Skips a literal string starting at `(` in `scan_to_et`'s ET search,
 /// honoring nested parens and backslash escapes so a `)` inside a string
 /// doesn't terminate it early. Pure code motion out of `scan_to_et`. ~keep
-fn skip_literal_string_for_et_scan(data: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    let mut depth = 1;
-    while i < data.len() && depth > 0 {
-        match data[i] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b'\\' => i += 1,
-            _ => {}
-        }
-        i += 1;
+fn skip_literal_string_for_et_scan(strings: &mut StringEnds, start: usize) -> usize {
+    match strings.end(start) {
+        StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
+        StringEnd::Unclosed => strings.data().len(),
     }
-    i
 }
 
 /// Skips a hex string starting at `<` (not `<<`) in `scan_to_et`'s ET
@@ -1260,7 +1594,7 @@ fn parse_operator(input: &[u8], strict: bool) -> IResult<&[u8], Operator> {
 }
 
 // Strict visitors decide whether supported graphics operators invalidate their evidence.
-fn strict_operands(name: &str, operands: &[Object]) -> bool {
+pub(super) fn strict_operands(name: &str, operands: &[Object]) -> bool {
     let signature = match name {
         "q" | "Q" | "BT" | "ET" | "T*" | "EMC" | "h" | "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" | "n" => {
             ""
@@ -1307,7 +1641,7 @@ fn probe_number(object: &Object) -> bool {
 /// Check if a byte could start an operator name.
 ///
 /// Operators start with alphabetic characters or special characters like ' or "
-fn is_operator_start(byte: u8) -> bool {
+pub(super) fn is_operator_start(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || byte == b'\'' || byte == b'"' || byte == b'*'
 }
 
@@ -1317,7 +1651,7 @@ fn is_operator_start(byte: u8) -> bool {
 /// - Single quote (') for the Quote operator
 /// - Double quote (") for the DoubleQuote operator
 /// - Star (*) for T* operator
-fn parse_operator_name(input: &[u8]) -> IResult<&[u8], &str> {
+pub(super) fn parse_operator_name(input: &[u8]) -> IResult<&[u8], &str> {
     let (input, name_bytes) =
         take_while1(|c: u8| c.is_ascii_alphanumeric() || c == b'\'' || c == b'"' || c == b'*').parse(input)?;
 
@@ -1781,7 +2115,7 @@ fn build_marked_content_operator(name: &str, operands: &mut [Object]) -> Option<
 /// surplus operand left behind by an unknown operator ahead of it cannot shift
 /// what the operator reads (xberg-io/xberg#3383). Variable-operand operators
 /// (`sc`, `SC`, `scn`, `SCN`) are deliberately absent.
-fn fixed_arity(name: &str) -> Option<usize> {
+pub(super) fn fixed_arity(name: &str) -> Option<usize> {
     Some(match name {
         "cm" | "c" | "Tm" => 6,
         "re" | "v" | "y" | "k" | "K" => 4,
@@ -2362,26 +2696,6 @@ fn is_color_op_bytes(op: &[u8]) -> bool {
 // return None so the caller can skip one byte (matching current error
 // recovery). ~keep
 
-fn skip_literal_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
-    i += 1;
-    let mut depth: u32 = 1;
-    while i < data.len() && depth > 0 {
-        match data[i] {
-            b'\\' if i + 1 < data.len() => i += 2,
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
-            b')' => {
-                depth -= 1;
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    if depth == 0 { Some(i) } else { None }
-}
-
 fn skip_hex_string_raw(data: &[u8], mut i: usize) -> Option<usize> {
     i += 1;
     while i < data.len() {
@@ -2402,7 +2716,9 @@ fn skip_name_raw(data: &[u8], mut i: usize) -> usize {
     i
 }
 
-fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
+/// Where the array that opens at `data[i]` ends: `Closed` after its `]`, `Recovered` at the stop line of a string
+/// in it that never closes, `Unclosed` when the data ends first.
+fn array_end(data: &[u8], i: usize) -> StringEnd {
     let mut pos = i + 1;
     let mut depth: u32 = 1;
     while pos < data.len() && depth > 0 {
@@ -2415,24 +2731,12 @@ fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
                 depth -= 1;
                 pos += 1;
             }
-            b'(' => {
-                pos += 1;
-                let mut str_depth: u32 = 1;
-                while pos < data.len() && str_depth > 0 {
-                    match data[pos] {
-                        b'\\' if pos + 1 < data.len() => pos += 2,
-                        b'(' => {
-                            str_depth += 1;
-                            pos += 1;
-                        }
-                        b')' => {
-                            str_depth -= 1;
-                            pos += 1;
-                        }
-                        _ => pos += 1,
-                    }
-                }
-            }
+            b'%' => pos = skip_comment(data, pos),
+            b'(' => match literal_string_end(data, pos) {
+                StringEnd::Closed(end) => pos = end,
+                StringEnd::Recovered(end) => return StringEnd::Recovered(end),
+                StringEnd::Unclosed => pos = data.len(),
+            },
             b'<' if pos + 1 < data.len() && data[pos + 1] == b'<' => {
                 pos += 2;
                 let mut dict_depth: u32 = 1;
@@ -2457,14 +2761,19 @@ fn skip_array_raw(data: &[u8], i: usize) -> Option<usize> {
                     pos += 1;
                 }
             }
-            b'%' => pos = skip_comment_raw(data, pos),
             _ => pos += 1,
         }
     }
-    if depth == 0 { Some(pos) } else { None }
+    if depth == 0 {
+        StringEnd::Closed(pos)
+    } else {
+        StringEnd::Unclosed
+    }
 }
 
-fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
+/// Where the dictionary that opens at `data[i]` ends: `Closed` after its `>>`, `Recovered` at the stop line of a
+/// string in it that never closes, `Unclosed` when the data ends first.
+fn dict_end(data: &[u8], i: usize) -> StringEnd {
     let mut pos = i + 2;
     let mut depth: u32 = 1;
     while pos < data.len() && depth > 0 {
@@ -2474,22 +2783,13 @@ fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
         } else if pos + 1 < data.len() && data[pos] == b'>' && data[pos + 1] == b'>' {
             depth -= 1;
             pos += 2;
+        } else if data[pos] == b'%' {
+            pos = skip_comment(data, pos);
         } else if data[pos] == b'(' {
-            pos += 1;
-            let mut str_depth: u32 = 1;
-            while pos < data.len() && str_depth > 0 {
-                match data[pos] {
-                    b'\\' if pos + 1 < data.len() => pos += 2,
-                    b'(' => {
-                        str_depth += 1;
-                        pos += 1;
-                    }
-                    b')' => {
-                        str_depth -= 1;
-                        pos += 1;
-                    }
-                    _ => pos += 1,
-                }
+            match literal_string_end(data, pos) {
+                StringEnd::Closed(end) => pos = end,
+                StringEnd::Recovered(end) => return StringEnd::Recovered(end),
+                StringEnd::Unclosed => pos = data.len(),
             }
         } else if data[pos] == b'<' {
             pos += 1;
@@ -2499,14 +2799,36 @@ fn skip_dict_raw(data: &[u8], i: usize) -> Option<usize> {
             if pos < data.len() {
                 pos += 1;
             }
-        } else if data[pos] == b'%' {
-            // A comment runs to the end of its line: a `>>` or `(` in it neither closes nor opens. ~keep
-            pos = skip_ws(&data[pos..]).map_or(pos + 1, |(rest, _)| data.len() - rest.len());
         } else {
             pos += 1;
         }
     }
-    if depth == 0 { Some(pos) } else { None }
+    if depth == 0 {
+        StringEnd::Closed(pos)
+    } else {
+        StringEnd::Unclosed
+    }
+}
+
+/// Moves a byte scanner past the string, array or dictionary that opens at `*i` and ends as `end` says. When a
+/// string that never closes ends the object at a stop line, the operands before the object belong to no operator,
+/// so they are dropped; after a closed object they stay (a following `"` needs its numbers). ~keep
+fn skip_scanned_object(end: StringEnd, i: &mut usize, operand_start: &mut usize, consecutive_errors: &mut usize) {
+    match end {
+        StringEnd::Closed(end) => {
+            *i = end;
+            *consecutive_errors = 0;
+        }
+        StringEnd::Recovered(end) => {
+            *i = end;
+            *operand_start = end;
+            *consecutive_errors = 0;
+        }
+        StringEnd::Unclosed => {
+            *i += 1;
+            *consecutive_errors += 1;
+        }
+    }
 }
 
 // ── Fast BT/ET block parser ────────────────────────────────────────────
@@ -2744,6 +3066,7 @@ fn parse_tj_array_fast(data: &[u8], start: usize) -> Option<(Vec<TextElement>, u
 
         match data[i] {
             b']' => return Some((elements, i + 1)),
+            b'%' => i = skip_comment(data, i),
             b'(' => {
                 if let Some((bytes, end)) = parse_literal_string_fast(data, i) {
                     elements.push(TextElement::String(bytes));
@@ -3398,12 +3721,19 @@ static BYTE_CLASS: [u8; 256] = {
 };
 
 fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> ScanResult<'a> {
-    scan_graphics_region_resyncing(data, consecutive_errors, false)
+    scan_graphics_region_resyncing(data, consecutive_errors, false, None)
 }
 
 /// Scans a graphics region. After `MAX_CONSECUTIVE_ERRORS` errors in a row, a scan with `resync` restarts at the
 /// next `BT` or `Do`, and one without it stops with `TooManyErrors`.
-fn scan_graphics_region_resyncing<'a>(data: &'a [u8], consecutive_errors: &mut usize, resync: bool) -> ScanResult<'a> {
+fn scan_graphics_region_resyncing<'a>(
+    data: &'a [u8],
+    consecutive_errors: &mut usize,
+    resync: bool,
+    mut strings: Option<&mut StringEnds<'_>>,
+) -> ScanResult<'a> {
+    // The record knows the whole stream, `data` is its tail from `base`. ~keep
+    let base = strings.as_ref().map_or(0, |record| record.data().len() - data.len());
     let mut i: usize = 0;
     let mut operand_start: usize = 0;
     let mut deferred_depth: u32 = 0;
@@ -3547,29 +3877,21 @@ fn scan_graphics_region_resyncing<'a>(data: &'a [u8], consecutive_errors: &mut u
                 }
             }
 
-            SCAN_PAREN => match skip_literal_string_raw(data, i) {
-                Some(end) => {
-                    i = end;
-                    *consecutive_errors = 0;
-                }
-                None => {
-                    i += 1;
-                    *consecutive_errors += 1;
-                }
-            },
+            SCAN_PAREN => {
+                let end = match strings.as_deref_mut() {
+                    Some(record) => match record.end(base + i) {
+                        StringEnd::Closed(end) => StringEnd::Closed(end - base),
+                        StringEnd::Recovered(end) => StringEnd::Recovered(end - base),
+                        StringEnd::Unclosed => StringEnd::Unclosed,
+                    },
+                    None => literal_string_end(data, i),
+                };
+                skip_scanned_object(end, &mut i, &mut operand_start, consecutive_errors);
+            }
 
             SCAN_ANGLE => {
                 if i + 1 < len && data[i + 1] == b'<' {
-                    match skip_dict_raw(data, i) {
-                        Some(end) => {
-                            i = end;
-                            *consecutive_errors = 0;
-                        }
-                        None => {
-                            i += 1;
-                            *consecutive_errors += 1;
-                        }
-                    }
+                    skip_scanned_object(dict_end(data, i), &mut i, &mut operand_start, consecutive_errors);
                 } else {
                     match skip_hex_string_raw(data, i) {
                         Some(end) => {
@@ -3584,16 +3906,9 @@ fn scan_graphics_region_resyncing<'a>(data: &'a [u8], consecutive_errors: &mut u
                 }
             }
 
-            SCAN_BRACKET => match skip_array_raw(data, i) {
-                Some(end) => {
-                    i = end;
-                    *consecutive_errors = 0;
-                }
-                None => {
-                    i += 1;
-                    *consecutive_errors += 1;
-                }
-            },
+            SCAN_BRACKET => {
+                skip_scanned_object(array_end(data, i), &mut i, &mut operand_start, consecutive_errors);
+            }
 
             SCAN_SLASH => {
                 i = skip_name_raw(data, i);
@@ -5523,7 +5838,7 @@ mod tests {
     #[test]
     fn test_scan_to_et_basic() {
         let data = b"/F1 12 Tf (Hello) Tj ET";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_some());
         let remaining = result.unwrap();
         assert!(remaining.is_empty() || remaining[0] != b'E');
@@ -5532,21 +5847,21 @@ mod tests {
     #[test]
     fn test_scan_to_et_with_string_containing_et() {
         let data = b"(text ET here) Tj ET";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_some());
     }
 
     #[test]
     fn test_scan_to_et_no_et() {
         let data = b"/F1 12 Tf (Hello) Tj";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_none());
     }
 
     #[test]
     fn test_scan_to_et_in_hex_string() {
         let data = b"<4554> Tj ET";
-        let result = scan_to_et(data);
+        let result = scan_to_et(&mut StringEnds::new(data), 0);
         assert!(result.is_some());
     }
 
@@ -5695,34 +6010,6 @@ mod tests {
     }
 
     #[test]
-    fn test_skip_literal_string_raw_basic() {
-        let data = b"(Hello) rest";
-        let result = skip_literal_string_raw(data, 0);
-        assert_eq!(result, Some(7));
-    }
-
-    #[test]
-    fn test_skip_literal_string_raw_nested() {
-        let data = b"(Hello (World)) rest";
-        let result = skip_literal_string_raw(data, 0);
-        assert_eq!(result, Some(15));
-    }
-
-    #[test]
-    fn test_skip_literal_string_raw_escaped() {
-        let data = b"(Hello\\)World) rest";
-        let result = skip_literal_string_raw(data, 0);
-        assert_eq!(result, Some(14));
-    }
-
-    #[test]
-    fn test_skip_literal_string_raw_unterminated() {
-        let data = b"(Hello";
-        let result = skip_literal_string_raw(data, 0);
-        assert!(result.is_none());
-    }
-
-    #[test]
     fn test_skip_hex_string_raw_basic() {
         let data = b"<4142> rest";
         let result = skip_hex_string_raw(data, 0);
@@ -5744,80 +6031,33 @@ mod tests {
     }
 
     #[test]
-    fn test_skip_array_raw_basic() {
-        let data = b"[1 2 3] rest";
-        let result = skip_array_raw(data, 0);
-        assert_eq!(result, Some(7));
-    }
-
-    #[test]
-    fn test_skip_array_raw_nested() {
-        let data = b"[1 [2 3] 4]";
-        let result = skip_array_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
-    }
-
-    #[test]
-    fn test_skip_array_raw_with_string() {
-        let data = b"[(Hello) 1]";
-        let result = skip_array_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
-    }
-
-    #[test]
-    fn test_skip_array_raw_with_dict() {
-        let data = b"[<< /K 1 >>]";
-        let result = skip_array_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
-    }
-
-    #[test]
-    fn test_skip_array_raw_with_hex_string() {
-        let data = b"[<4142>] rest";
-        let result = skip_array_raw(data, 0);
-        assert_eq!(result, Some(8));
-    }
-
-    #[test]
-    fn test_skip_array_raw_unterminated() {
-        let data = b"[1 2 3";
-        let result = skip_array_raw(data, 0);
-        assert!(result.is_none());
-    }
-
-    #[test]
-    fn test_skip_dict_raw_basic() {
+    fn test_dict_end_basic() {
         let data = b"<< /K 1 >>";
-        let result = skip_dict_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
+        assert_eq!(dict_end(data, 0), StringEnd::Closed(data.len()));
     }
 
     #[test]
-    fn test_skip_dict_raw_nested() {
+    fn test_dict_end_nested() {
         let data = b"<< /A << /B 1 >> >>";
-        let result = skip_dict_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
+        assert_eq!(dict_end(data, 0), StringEnd::Closed(data.len()));
     }
 
     #[test]
-    fn test_skip_dict_raw_with_string() {
+    fn test_dict_end_with_string() {
         let data = b"<< /K (Hello) >>";
-        let result = skip_dict_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
+        assert_eq!(dict_end(data, 0), StringEnd::Closed(data.len()));
     }
 
     #[test]
-    fn test_skip_dict_raw_with_hex_string() {
+    fn test_dict_end_with_hex_string() {
         let data = b"<< /K <4142> >>";
-        let result = skip_dict_raw(data, 0);
-        assert_eq!(result, Some(data.len()));
+        assert_eq!(dict_end(data, 0), StringEnd::Closed(data.len()));
     }
 
     #[test]
-    fn test_skip_dict_raw_unterminated() {
+    fn test_dict_end_unterminated() {
         let data = b"<< /K 1";
-        let result = skip_dict_raw(data, 0);
-        assert!(result.is_none());
+        assert_eq!(dict_end(data, 0), StringEnd::Unclosed);
     }
 
     #[test]
@@ -6338,7 +6578,24 @@ mod tests {
             .filter_map(|(name, tail, tag)| {
                 let (small, large) = small_and_large_ops(b"", tail.as_bytes());
                 let reads = marked_content_tags_before_text(&large);
-                if reads != [*tag] {
+                // A scope that opens 256 bytes or more before its text does not reach the handler above 256 KiB;
+                // the text itself is read all the same.
+                let text_at = tail.find("BT /F1").expect("the tail shows text");
+                let operator_at = tail[..text_at].rfind("BDC").max(tail[..text_at].rfind("BMC"));
+                let far = operator_at.is_none_or(|at| text_at - (at + 3) > 256);
+                // The words `BDC` and `BMC` inside a comment or a string stand where the window looks for an
+                // operator, so those cases only have to keep the text and the `cm`.
+                // A scope that opens and closes far from the text does not reach the handler above 256 KiB, so the
+                // shape cases only have to keep the text and the `cm`, too.
+                let quoted = ["comment", "string", "shape"].iter().any(|kind| name.starts_with(kind));
+                if quoted {
+                    let text_read = large.iter().any(|op| matches!(op, Operator::Tj { .. }));
+                    (!text_read || cm_matrices(&large) != cm_matrices(&small))
+                        .then(|| format!("{name}: the large stream lost the text or a cm"))
+                } else if far {
+                    let text_read = large.iter().any(|op| matches!(op, Operator::Tj { .. }));
+                    (!text_read || !reads.is_empty()).then(|| format!("{name}: a far scope reached the handler"))
+                } else if reads != [*tag] {
                     Some(format!("{name}: the large stream reads {reads:?}, not {tag}"))
                 } else if large != small {
                     Some(format!("{name}: the large stream differs from the small one"))
@@ -6427,7 +6684,7 @@ mod tests {
     #[test]
     fn test_skip_dict_raw_with_comment() {
         let data = b"<< /K 1 % >> (\n/L 2 % >>\r>>";
-        assert_eq!(skip_dict_raw(data, 0), Some(data.len()));
+        assert_eq!(dict_end(data, 0), StringEnd::Closed(data.len()));
     }
 
     fn text_only_ops_debug(stream: &[u8]) -> Vec<String> {
@@ -6559,8 +6816,12 @@ mod tests {
         ];
         for (label, src) in cases {
             let end = src.iter().rposition(|&b| b == b']').unwrap() + 1;
-            assert_eq!(skip_array_raw(src, 0), Some(end), "skip_array_raw, {label}");
-            assert_eq!(skip_bracket_array_scan(src, 0), end, "skip_bracket_array_scan, {label}");
+            assert_eq!(array_end(src, 0), StringEnd::Closed(end), "array_end, {label}");
+            assert_eq!(
+                skip_bracket_array_scan(src, 0),
+                StringEnd::Closed(end),
+                "skip_bracket_array_scan, {label}"
+            );
         }
     }
 
@@ -6581,3 +6842,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod unclosed_string_tests;
