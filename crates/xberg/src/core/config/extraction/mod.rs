@@ -14,9 +14,14 @@ mod env;
 mod file_config;
 mod loaders;
 mod types;
+mod wire;
+
+#[cfg(test)]
+mod ocr_mode_tests;
 
 pub use self::core::ExtractionConfig;
 pub use self::file_config::FileExtractionConfig;
+pub(crate) use self::file_config::LegacyOcrSwitches;
 #[cfg(feature = "svg")]
 pub use self::types::SvgOptions;
 pub use self::types::{

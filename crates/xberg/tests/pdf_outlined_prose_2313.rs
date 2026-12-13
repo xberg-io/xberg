@@ -34,7 +34,11 @@ async fn read_with(
     let output = xberg::extract(
         ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
         &ExtractionConfig {
-            force_ocr,
+            ocr_mode: if force_ocr {
+                xberg::OcrMode::Force
+            } else {
+                xberg::OcrMode::Auto
+            },
             ocr_near_empty_fallback: fallback,
             use_cache: false,
             ocr: Some(OcrConfig::default()),

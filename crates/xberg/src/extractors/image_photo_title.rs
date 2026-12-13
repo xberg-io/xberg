@@ -93,8 +93,8 @@ pub(super) fn eligible(config: &ExtractionConfig, ocr: &OcrConfig, mime_type: &s
     mime_type.eq_ignore_ascii_case("image/png")
         && supports_output(config)
         && config.images.is_none()
-        && !config.force_ocr
-        && config.force_ocr_pages.is_none()
+        && !config.ocr_mode.forces_all()
+        && config.ocr_mode.forced_pages().is_none()
         && !config.include_document_structure
         && config.redaction.is_none()
         && config.structured_extraction.is_none()

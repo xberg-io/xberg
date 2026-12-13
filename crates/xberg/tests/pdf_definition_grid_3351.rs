@@ -34,7 +34,7 @@ fn extract() -> ExtractedDocument {
     let mut pdf = Vec::new();
     GzDecoder::new(FIXTURE).read_to_end(&mut pdf).unwrap();
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         ..Default::default()

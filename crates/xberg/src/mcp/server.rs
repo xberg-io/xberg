@@ -1612,14 +1612,14 @@ mod tests {
     #[test]
     fn test_with_config_stores_provided_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ..Default::default()
         };
 
         let server = XbergMcp::with_config(custom_config);
 
-        assert!(server.default_config.force_ocr);
+        assert!(server.default_config.ocr_mode.forces_all());
         assert!(!server.default_config.use_cache);
     }
 
@@ -2111,7 +2111,7 @@ mod tests {
     #[test]
     fn test_server_creation_with_custom_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ocr: Some(crate::OcrConfig {
                 backend: "tesseract".to_string(),
@@ -2123,21 +2123,27 @@ mod tests {
 
         let server = XbergMcp::with_config(custom_config.clone());
 
-        assert_eq!(server.default_config.force_ocr, custom_config.force_ocr);
+        assert_eq!(
+            server.default_config.ocr_mode.forces_all(),
+            custom_config.ocr_mode.forces_all()
+        );
         assert_eq!(server.default_config.use_cache, custom_config.use_cache);
     }
 
     #[test]
     fn test_server_clone_preserves_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..Default::default()
         };
 
         let server1 = XbergMcp::with_config(custom_config);
         let server2 = server1.clone();
 
-        assert_eq!(server1.default_config.force_ocr, server2.default_config.force_ocr);
+        assert_eq!(
+            server1.default_config.ocr_mode.forces_all(),
+            server2.default_config.ocr_mode.forces_all()
+        );
     }
 
     #[tokio::test]

@@ -48,7 +48,7 @@ fn audit_ocr_capabilities_from(
     let mut required_configs = configured_backend_configs(config, &expected, &registered);
     let implicit_tesseract = config.ocr.is_none() && expected.contains("tesseract");
     let unavailable_implicit_tesseract = config.ocr.is_none() && !expected.contains("tesseract");
-    let forced_ocr = config.force_ocr || config.force_ocr_pages.as_ref().is_some_and(|pages| !pages.is_empty());
+    let forced_ocr = config.ocr_mode.forces_all() || config.ocr_mode.forced_pages().is_some();
     if implicit_tesseract || forced_ocr && config.ocr.is_none() {
         required_configs
             .entry("tesseract".to_string())
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn disabled_ocr_enumerates_all_capabilities_as_skipped() {
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         let checks = audit_ocr_capabilities_from(
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn empty_force_pages_does_not_require_unavailable_tesseract() {
         let config = ExtractionConfig {
-            force_ocr_pages: Some(Vec::new()),
+            ocr_mode: crate::OcrMode::ForcePages { pages: Vec::new() },
             ..Default::default()
         };
         let checks = audit_ocr_capabilities_from(&config, &[], vec![]);
@@ -791,7 +791,7 @@ mod tests {
     fn force_controls_do_not_add_tesseract_to_explicit_custom_backend() {
         for config in [
             ExtractionConfig {
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 ocr: Some(OcrConfig {
                     backend: "custom".to_string(),
                     ..Default::default()
@@ -799,7 +799,7 @@ mod tests {
                 ..Default::default()
             },
             ExtractionConfig {
-                force_ocr_pages: Some(vec![1]),
+                ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
                 ocr: Some(OcrConfig {
                     backend: "custom".to_string(),
                     ..Default::default()

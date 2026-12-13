@@ -19,7 +19,7 @@ const STRETCHED_ROW: (&str, &str) = ("EXPECTED SURPLUS", "1,012");
 #[test]
 fn a_label_word_with_a_stretched_box_stays_in_the_row_of_its_line() {
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),

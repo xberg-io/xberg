@@ -207,11 +207,13 @@ fn force_ocr_and_force_ocr_pages_agree_on_page_content_and_order() {
     let pdf_bytes = build_multi_page_pdf(&PAGE_WIDTHS_PT, PAGE_HEIGHT_PT);
 
     let force_ocr_config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..base_config(BACKEND_NAME)
     };
     let force_ocr_pages_config = ExtractionConfig {
-        force_ocr_pages: Some((1..=PAGE_COUNT as u32).collect()),
+        ocr_mode: xberg::OcrMode::ForcePages {
+            pages: (1..=PAGE_COUNT as u32).collect(),
+        },
         ..base_config(BACKEND_NAME)
     };
 
@@ -286,7 +288,7 @@ fn force_ocr_batch_render_output_is_stable_across_repeated_runs() {
 
     let pdf_bytes = build_multi_page_pdf(&PAGE_WIDTHS_PT, PAGE_HEIGHT_PT);
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..base_config(BACKEND_NAME)
     };
 

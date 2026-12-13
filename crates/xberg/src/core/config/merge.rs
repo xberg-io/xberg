@@ -5,6 +5,7 @@
 //! partial configuration overrides without losing unspecified fields.
 
 use super::ExtractionConfig;
+use super::extraction::LegacyOcrSwitches;
 
 /// Merge extraction configuration using JSON-level field override.
 ///
@@ -32,7 +33,7 @@ use super::ExtractionConfig;
 /// let overrides = r#"{"force_ocr": true}"#;
 /// let merged = xberg::core::config::merge::merge_config_json(&base, overrides).unwrap();
 /// assert!(merged.use_cache);   // preserved from base
-/// assert!(merged.force_ocr);   // applied from override
+/// assert!(merged.ocr_mode.forces_all());   // applied from override
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn merge_config_json(base: &ExtractionConfig, override_json: &str) -> Result<ExtractionConfig, String> {
@@ -42,9 +43,10 @@ pub fn merge_config_json(base: &ExtractionConfig, override_json: &str) -> Result
     let mut config_json =
         serde_json::to_value(base).map_err(|e| format!("Failed to serialize base config to JSON: {e}"))?;
 
-    if let serde_json::Value::Object(json_obj) = override_value
+    if let serde_json::Value::Object(mut json_obj) = override_value
         && let Some(config_obj) = config_json.as_object_mut()
     {
+        fold_legacy_ocr_switches(base, &mut json_obj)?;
         for (key, value) in json_obj {
             config_obj.insert(key, value);
         }
@@ -58,6 +60,39 @@ pub fn merge_config_json(base: &ExtractionConfig, override_json: &str) -> Result
     merged.validate().map_err(|e| e.to_string())?;
 
     Ok(merged)
+}
+
+const LEGACY_OCR_SWITCH_KEYS: [&str; 4] = ["force_ocr", "force_ocr_pages", "disable_ocr", "ocr_strategy"];
+
+/// Replace 1.x OCR switches in an override with the `ocr_mode` they select on top of `base`.
+///
+/// The serialized base already carries `ocr_mode`, so a legacy key left in the override would
+/// collide with it. Each switch overrides only itself, as it did before `ocr_mode` existed.
+fn fold_legacy_ocr_switches(
+    base: &ExtractionConfig,
+    overrides: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<(), String> {
+    let legacy: serde_json::Map<String, serde_json::Value> = LEGACY_OCR_SWITCH_KEYS
+        .iter()
+        .filter_map(|key| overrides.remove(*key).map(|value| ((*key).to_string(), value)))
+        .collect();
+    if legacy.is_empty() {
+        return Ok(());
+    }
+    if overrides.contains_key("ocr_mode") {
+        let keys: Vec<&str> = legacy.keys().map(String::as_str).collect();
+        return Err(format!(
+            "`ocr_mode` cannot be combined with the 1.x OCR switches ({}); use `ocr_mode` alone",
+            keys.join(", ")
+        ));
+    }
+    let switches: LegacyOcrSwitches = serde_json::from_value(serde_json::Value::Object(legacy))
+        .map_err(|e| format!("Failed to deserialize merged config: {e}"))?;
+    switches.validate().map_err(|e| e.to_string())?;
+    let mode = serde_json::to_value(switches.overlay_onto(&base.ocr_mode))
+        .map_err(|e| format!("Failed to serialize ocr_mode: {e}"))?;
+    overrides.insert("ocr_mode".to_string(), mode);
+    Ok(())
 }
 
 /// Restore fields marked `#[serde(skip)]` that the JSON round-trip in
@@ -123,7 +158,6 @@ mod tests {
         let base = ExtractionConfig {
             use_cache: false,
             enable_quality_processing: true,
-            force_ocr: false,
             ..Default::default()
         };
 
@@ -134,7 +168,7 @@ mod tests {
             merged.enable_quality_processing,
             "enable_quality_processing should be preserved"
         );
-        assert!(merged.force_ocr, "force_ocr should be overridden");
+        assert!(merged.ocr_mode.forces_all(), "force_ocr should be overridden");
     }
 
     #[test]
@@ -155,14 +189,14 @@ mod tests {
     fn test_merge_multiple_fields() {
         let base = ExtractionConfig {
             use_cache: true,
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..Default::default()
         };
 
         let merged = merge_config_json(&base, r#"{"use_cache": false, "output_format": "markdown"}"#).unwrap();
 
         assert!(!merged.use_cache);
-        assert!(merged.force_ocr, "force_ocr should be preserved");
+        assert!(merged.ocr_mode.forces_all(), "force_ocr should be preserved");
         assert_eq!(
             merged.output_format,
             crate::core::config::formats::OutputFormat::Markdown,
@@ -191,7 +225,7 @@ mod tests {
     fn test_build_config_from_json_some_merges() {
         let base = ExtractionConfig::default();
         let result = build_config_from_json(&base, Some(r#"{"force_ocr": true}"#)).unwrap();
-        assert!(result.force_ocr);
+        assert!(result.ocr_mode.forces_all());
     }
 
     /// Regression test for #218: the JSON round-trip in `merge_config_json`

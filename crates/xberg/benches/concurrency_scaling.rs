@@ -143,7 +143,7 @@ fn extraction_config(max_threads: usize, layout_active: bool) -> ExtractionConfi
         // Isolate document-worker/thread-budget scaling from Tesseract OCR latency: neither
         // fixture is a scanned document, but this keeps the claim under test (layout-model
         // inference speed) from being diluted by an unrelated OCR path.
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         concurrency: Some(ConcurrencyConfig {
             max_threads: Some(max_threads),
             max_concurrent_ocr: None,

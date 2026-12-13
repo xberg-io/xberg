@@ -180,7 +180,7 @@ fn forced_ocr_restoration_reports_the_unrecovered_glyphs() {
     register_ocr_backend(std::sync::Arc::new(backend)).unwrap();
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format: OutputFormat::Markdown,
         ocr: Some(OcrConfig {
             backend: name.clone(),
@@ -220,7 +220,7 @@ fn explicit_pipeline_reports_unrecovered_glyphs_after_a_real_ocr_read() {
     .unwrap();
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format: OutputFormat::Markdown,
         ocr: Some(OcrConfig {
             tessdata_path: Some(models.path().to_path_buf()),

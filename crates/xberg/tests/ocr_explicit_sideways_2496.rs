@@ -980,7 +980,7 @@ fn controls() -> (Vec<u8>, ExtractionConfig) {
     let upright = image::imageops::rotate90(&raster);
     assert_eq!(upright.dimensions(), (1276, 1650));
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,

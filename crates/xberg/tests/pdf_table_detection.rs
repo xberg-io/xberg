@@ -53,7 +53,6 @@ const TABLE_PDFS: &[&str] = &[
 fn table_detection_config() -> ExtractionConfig {
     ExtractionConfig {
         use_cache: false,
-        force_ocr: false,
         ..Default::default()
     }
 }

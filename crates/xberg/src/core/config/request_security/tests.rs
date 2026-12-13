@@ -275,8 +275,8 @@ fn should_reject_operator_stage_woken_by_a_changed_selector() {
             "ocr.vlm_config",
         ),
         (
-            serde_json::json!({"disable_ocr": true, "ocr": {"backend": "vlm", "vlm_config": llm}}),
-            serde_json::json!({"disable_ocr": false, "ocr": {"backend": "vlm", "vlm_config": llm}}),
+            serde_json::json!({"ocr_mode": {"mode": "disabled"}, "ocr": {"backend": "vlm", "vlm_config": llm}}),
+            serde_json::json!({"ocr_mode": {"mode": "auto"}, "ocr": {"backend": "vlm", "vlm_config": llm}}),
             "ocr.vlm_config",
         ),
         (
@@ -341,7 +341,7 @@ fn should_reject_request_config_that_wakes_a_dormant_operator_vlm_stage() {
 #[test]
 fn should_reject_per_input_override_that_wakes_a_dormant_operator_stage() {
     let effective = super::super::ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ocr: Some(super::super::OcrConfig {
             backend: "vlm".to_string(),
             vlm_config: Some(operator_vlm()),
@@ -350,7 +350,11 @@ fn should_reject_per_input_override_that_wakes_a_dormant_operator_stage() {
         ..Default::default()
     };
     let input = |disable_ocr| super::super::FileExtractionConfig {
-        disable_ocr: Some(disable_ocr),
+        ocr_mode: Some(if disable_ocr {
+            crate::OcrMode::Disabled
+        } else {
+            crate::OcrMode::Auto
+        }),
         ..Default::default()
     };
 

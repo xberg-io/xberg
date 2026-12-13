@@ -10,12 +10,72 @@
 use serde::{Deserialize, Serialize};
 
 use super::super::formats::OutputFormat;
-use super::super::ocr::{OcrConfig, OcrStrategy};
+#[allow(deprecated)]
+use super::super::ocr::OcrStrategy;
+use super::super::ocr::{OcrConfig, OcrMode};
 use super::super::page::PageConfig;
 use super::super::processing::{ChunkingConfig, PostProcessorConfig};
 use super::types::{
     ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions, UrlExtractionConfig,
 };
+
+/// The 1.x per-file OCR switches, each overriding only itself when applied to a batch mode.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+#[allow(deprecated)]
+pub struct LegacyOcrSwitches {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_ocr: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ocr_strategy: Option<OcrStrategy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub force_ocr_pages: Option<Vec<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disable_ocr: Option<bool>,
+}
+
+#[allow(deprecated)]
+impl LegacyOcrSwitches {
+    /// Reject switches that contradict each other on their own (1.x rejected the same pairs).
+    pub(crate) fn validate(&self) -> crate::Result<()> {
+        OcrMode::from_switches(
+            self.force_ocr.unwrap_or(false),
+            self.force_ocr_pages.clone(),
+            self.disable_ocr.unwrap_or(false),
+            self.ocr_strategy.clone().unwrap_or_default(),
+        )
+        .map(drop)
+    }
+
+    /// Overlay these switches on the batch mode's switches, as 1.x applied them field by field.
+    ///
+    /// A switch the file sets explicitly beats a conflicting one inherited from the batch: a
+    /// per-file `force_ocr` or scanned-pages strategy lifts a batch-level disable, and a
+    /// per-file `disable_ocr` drops a batch-level force or strategy.
+    pub(crate) fn overlay_onto(&self, batch: &OcrMode) -> OcrMode {
+        let (mut force, mut pages, mut disable, mut strategy) = batch.to_switches();
+        if let Some(value) = self.force_ocr {
+            force = value;
+        }
+        if let Some(value) = &self.force_ocr_pages {
+            pages = Some(value.clone());
+        }
+        if let Some(value) = self.disable_ocr {
+            disable = value;
+        }
+        if let Some(value) = &self.ocr_strategy {
+            strategy = value.clone();
+        }
+        if self.disable_ocr == Some(true) {
+            force = false;
+            strategy = OcrStrategy::Auto;
+        } else if self.force_ocr == Some(true) || matches!(self.ocr_strategy, Some(OcrStrategy::ScannedPages { .. })) {
+            disable = false;
+        }
+        OcrMode::from_switches(force, pages, disable, strategy).unwrap_or_else(|_| batch.clone())
+    }
+}
 
 /// Per-file extraction configuration overrides for batch processing.
 ///
@@ -39,12 +99,12 @@ use super::types::{
 ///
 /// // Override just OCR forcing for a specific file
 /// let config = FileExtractionConfig {
-///     force_ocr: Some(true),
+///     ocr_mode: Some(xberg::OcrMode::Force),
 ///     ..Default::default()
 /// };
 /// ```
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(try_from = "super::wire::FileExtractionConfigWire")]
 pub struct FileExtractionConfig {
     /// ~keep: Override MIME inference policy for this file.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,21 +119,17 @@ pub struct FileExtractionConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ocr: Option<OcrConfig>,
 
-    /// Override force OCR for this file.
+    /// Override the OCR mode for this file (`None` inherits the batch mode whole).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub force_ocr: Option<bool>,
+    pub ocr_mode: Option<OcrMode>,
 
-    /// Override the OCR page-selection strategy for this file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ocr_strategy: Option<OcrStrategy>,
-
-    /// Override force OCR pages for this file (1-indexed page numbers).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub force_ocr_pages: Option<Vec<u32>>,
-
-    /// Override disable OCR for this file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub disable_ocr: Option<bool>,
+    /// The 1.x per-file OCR switches as received, folded onto the batch mode when the
+    /// override is applied so each switch still overrides only itself. Internal state; use
+    /// [`Self::ocr_mode`].
+    #[doc(hidden)]
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(alef, alef(skip))]
+    pub legacy_ocr_switches: Option<LegacyOcrSwitches>,
 
     /// Override chunking configuration for this file.
     #[serde(skip_serializing_if = "Option::is_none")]

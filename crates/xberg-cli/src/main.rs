@@ -1591,7 +1591,7 @@ mod feature_profile_tests {
         overrides.apply(&mut config);
 
         assert!(
-            config.disable_ocr,
+            config.ocr_mode.is_disabled(),
             "--ocr false should hard-disable implicit OCR fallback"
         );
         assert!(config.ocr.is_none(), "--ocr false should clear OCR backend settings");

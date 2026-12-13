@@ -33,6 +33,8 @@ enum StageSelector {
     Equal(&'static str),
     /// Whether this JSON pointer holds a value must match the operator's.
     Present(&'static str),
+    /// Whether `ocr_mode` disables OCR must match the operator's.
+    OcrDisabled,
 }
 
 impl StageSelector {
@@ -43,6 +45,10 @@ impl StageSelector {
         match self {
             Self::Equal(pointer) => value(operator, pointer) == value(run, pointer),
             Self::Present(pointer) => value(operator, pointer).is_some() == value(run, pointer).is_some(),
+            Self::OcrDisabled => {
+                let disabled = |config| value(config, "/ocr_mode/mode").and_then(Value::as_str) == Some("disabled");
+                disabled(operator) == disabled(run)
+            }
         }
     }
 }
@@ -53,7 +59,7 @@ const POSTPROCESSOR: StageSelector = StageSelector::Equal("/postprocessor");
 
 /// What decides whether the stage at each [`LLM_LOCATIONS`] pointer runs, traced from its dispatch:
 /// - `ocr.vlm_config`: the `vlm` backend or a `vlm_fallback` policy uses it, and only while no
-///   explicit `ocr.pipeline` replaces them (`OcrConfig::effective_pipeline`); `disable_ocr` and its
+///   explicit `ocr.pipeline` replaces them (`OcrConfig::effective_pipeline`); a disabled `ocr_mode` and its
 ///   `ocr.enabled` shorthand turn OCR off (`ExtractionConfig::effective_disable_ocr`).
 /// - `ner.llm`: only the `llm` backend uses it (`NerProcessor`).
 /// - `summarization.llm`: the `extractive` strategy never calls it (`SummarizationProcessor`).
@@ -70,7 +76,7 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
             StageSelector::Equal("/ocr/vlm_fallback"),
             StageSelector::Present("/ocr/pipeline"),
             StageSelector::Equal("/ocr/enabled"),
-            StageSelector::Equal("/disable_ocr"),
+            StageSelector::OcrDisabled,
         ],
     ),
     ("/chunking/embedding/model/llm", &[]),
@@ -96,7 +102,7 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
 const OCR_PIPELINE_STAGE_SELECTORS: &[StageSelector] = &[
     StageSelector::Equal("/ocr/pipeline"),
     StageSelector::Equal("/ocr/enabled"),
-    StageSelector::Equal("/disable_ocr"),
+    StageSelector::OcrDisabled,
 ];
 
 /// Server environment variable that lets a caller's LLM stage authenticate with the server's

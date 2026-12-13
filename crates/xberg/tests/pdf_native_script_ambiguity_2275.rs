@@ -14,7 +14,7 @@ fn ambiguity_page(name: &str, hash: &str) -> xberg::ExtractedDocument {
     let bytes = std::fs::read(root.join("pdf/regression_pages").join(name)).expect("mandatory ambiguity fixture");
     assert_eq!(hex::encode(Sha256::digest(&bytes)), hash, "exact source PDF identity");
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

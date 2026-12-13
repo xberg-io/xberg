@@ -466,7 +466,7 @@ async fn a_failed_page_by_page_pipeline_run_carries_every_page_record() {
     let result = Box::pin(super::pipeline::extract_full_document_ocr_pipeline_per_page(
         &bytes::Bytes::copy_from_slice(&pdf),
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..config
         },
         None,

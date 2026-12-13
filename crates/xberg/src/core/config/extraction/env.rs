@@ -308,7 +308,7 @@ impl ExtractionConfig {
 
     fn apply_env_parse_flags_overrides(&mut self) -> Result<()> {
         if let Ok(val) = std::env::var("XBERG_DISABLE_OCR") {
-            self.disable_ocr = match val.to_lowercase().as_str() {
+            let disable = match val.to_lowercase().as_str() {
                 "true" | "1" => true,
                 "false" | "0" => false,
                 _ => {
@@ -321,6 +321,11 @@ impl ExtractionConfig {
                     });
                 }
             };
+            if disable {
+                self.ocr_mode = super::super::ocr::OcrMode::Disabled;
+            } else if self.ocr_mode.is_disabled() {
+                self.ocr_mode = super::super::ocr::OcrMode::Auto;
+            }
         }
 
         if let Ok(val) = std::env::var("XBERG_STRICT_PARSE") {

@@ -3,13 +3,13 @@ use super::super::*;
 #[cfg(feature = "ocr-surface")]
 use super::default_overrides;
 #[cfg(feature = "ocr-surface")]
-use xberg::ExtractionConfig;
+use xberg::{ExtractionConfig, OcrMode};
 
 #[cfg(feature = "ocr-surface")]
 #[test]
 fn should_enable_ocr_when_cli_true_overrides_loaded_disable() {
     let mut config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: OcrMode::Disabled,
         ..ExtractionConfig::default()
     };
     let overrides = ExtractionOverrides {
@@ -20,8 +20,8 @@ fn should_enable_ocr_when_cli_true_overrides_loaded_disable() {
     overrides.apply(&mut config);
 
     assert!(
-        !config.disable_ocr,
-        "explicit --ocr true should override loaded disable_ocr=true"
+        !config.ocr_mode.is_disabled(),
+        "explicit --ocr true should override a loaded disabled OCR mode"
     );
     assert!(config.ocr.expect("--ocr true should configure OCR").enabled);
 }
@@ -30,22 +30,23 @@ fn should_enable_ocr_when_cli_true_overrides_loaded_disable() {
 #[test]
 fn should_preserve_loaded_disable_ocr_when_ocr_flag_is_absent() {
     let mut config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: OcrMode::Disabled,
         ..ExtractionConfig::default()
     };
 
     default_overrides().apply(&mut config);
 
-    assert!(config.disable_ocr, "an absent OCR flag should preserve loaded config");
+    assert!(
+        config.ocr_mode.is_disabled(),
+        "an absent OCR flag should preserve loaded config"
+    );
 }
 
 #[cfg(feature = "ocr-surface")]
 #[test]
 fn should_clear_loaded_ocr_routing_when_cli_false_hard_disables_ocr() {
     let mut config = ExtractionConfig {
-        force_ocr: true,
-        ocr_strategy: xberg::OcrStrategy::ScannedPages { min_confidence: 0.8 },
-        force_ocr_pages: Some(vec![2, 4]),
+        ocr_mode: OcrMode::ForcePages { pages: vec![2, 4] },
         ..ExtractionConfig::default()
     };
     let overrides = ExtractionOverrides {
@@ -55,11 +56,10 @@ fn should_clear_loaded_ocr_routing_when_cli_false_hard_disables_ocr() {
 
     overrides.apply(&mut config);
 
-    assert!(!config.force_ocr, "--ocr false should override loaded force_ocr=true");
-    assert_eq!(config.ocr_strategy, xberg::OcrStrategy::Auto);
-    assert!(
-        config.force_ocr_pages.is_none(),
-        "--ocr false should clear forced page selection"
+    assert_eq!(
+        config.ocr_mode,
+        OcrMode::Disabled,
+        "--ocr false should replace the loaded forced page selection"
     );
 }
 

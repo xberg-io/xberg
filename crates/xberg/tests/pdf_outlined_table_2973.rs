@@ -7,7 +7,7 @@
 
 use sha2::{Digest, Sha256};
 use xberg::types::ExtractionMethod;
-use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OcrStrategy, OutputFormat, PageConfig, TesseractConfig};
+use xberg::{ExtractInput, ExtractionConfig, OcrConfig, OutputFormat, PageConfig, TesseractConfig};
 
 const TABLE: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/table.pdf");
 const SHORT: &[u8] = include_bytes!("fixtures/pdf_outlined_table_2973/short-heading.pdf");
@@ -52,7 +52,6 @@ async fn read(pdf: &[u8], output_format: OutputFormat, force_ocr: bool, disable_
             output_format,
             force_ocr,
             disable_ocr,
-            ocr_strategy: OcrStrategy::Auto,
             use_cache: false,
             pages: Some(PageConfig {
                 extract_pages: true,

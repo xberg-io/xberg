@@ -626,7 +626,7 @@ fn public_inline_image_ocr_warns_without_exposing_the_backend_error() {
         return;
     }
     let mut config = config(OCR_FAILURE_TRACE_BACKEND, false);
-    config.force_ocr_pages = Some(Vec::new());
+    config.ocr_mode = crate::OcrMode::ForcePages { pages: Vec::new() };
     config.pdf_options = Some(crate::core::config::pdf::PdfConfig {
         extract_images: true,
         ocr_inline_images: true,

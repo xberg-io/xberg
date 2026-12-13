@@ -20,7 +20,7 @@ fn should_keep_aes_inline_multiplication_dot_as_ordinary_prose_2275() {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
         include_document_structure: true,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         pdf_options: Some(PdfConfig {

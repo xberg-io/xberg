@@ -35,7 +35,7 @@ fn config(cap: usize, directory: &std::path::Path) -> (ExtractionConfig, OcrPipe
     (
         ExtractionConfig {
             use_cache: false,
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             security_limits: ocr.security_limits.clone(),
             ocr: Some(ocr),
             ..Default::default()

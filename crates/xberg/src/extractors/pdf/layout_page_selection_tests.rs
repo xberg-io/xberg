@@ -47,7 +47,7 @@ fn native_pdf_with_page_entries(
 
 fn config() -> ExtractionConfig {
     ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         use_cache: true,
         use_layout_for_markdown: true,
         pages: Some(PageConfig {
@@ -265,7 +265,7 @@ fn should_reject_unsupported_selection_on_the_highest_priority_extractor_gh2255(
 #[tokio::test]
 async fn should_accept_default_native_settings_for_explicit_layout_pages_gh2255() {
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     assert!(!config.use_layout_for_markdown);

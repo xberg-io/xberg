@@ -1088,7 +1088,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_layout_pages(
         },
         content,
         config,
-        if config.force_ocr_pages.is_some() {
+        if config.ocr_mode.forced_pages().is_some() {
             AllPagesFailedPolicy::ReturnError
         } else {
             AllPagesFailedPolicy::PreserveNative
@@ -1132,7 +1132,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         },
         content,
         config,
-        if config.force_ocr_pages.is_some() {
+        if config.ocr_mode.forced_pages().is_some() {
             AllPagesFailedPolicy::ReturnError
         } else {
             AllPagesFailedPolicy::PreserveNative
@@ -1597,7 +1597,7 @@ impl<'a> MixedOcrContext<'a> {
             all_pages_failed_policy,
             selected.probing_hidden_layer,
             mixed_route_layout_active,
-            &config.ocr_strategy,
+            &config.ocr_mode,
             config.ocr.as_ref(),
         ) {
             let markers = super::document::marker_native_ink_layers(
@@ -2179,8 +2179,8 @@ fn resolve_mixed_ocr_routing(
     let automatic_mixed_prose = cfg!(auto_rotate)
         && !probing_hidden_layer
         && !mixed_route_layout_active
-        && config.force_ocr_pages.is_none()
-        && matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto)
+        && config.ocr_mode.forced_pages().is_none()
+        && !config.ocr_mode.selects_scanned_pages()
         && !capture_rasters
         && uses_default_ocr_pipeline(&ocr_config_owned)
         && config
@@ -2246,7 +2246,7 @@ fn resolve_mixed_ocr_routing(
         && crate::ocr::processor::script_retry::may_retry_khmer(
             &ocr_config_owned.effective_tesseract_language().join("+"),
         )
-        && matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto);
+        && !config.ocr_mode.selects_scanned_pages();
 
     Ok(MixedOcrRouting {
         ocr_config_resolved,
@@ -4294,7 +4294,7 @@ impl MixedOcrContext<'_> {
             );
         }
         if correction_degrees == 0
-            && self.config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            && !self.config.ocr_mode.selects_scanned_pages()
             && self
                 .config
                 .pdf_options
@@ -5468,7 +5468,7 @@ impl MixedOcrContext<'_> {
         let mut lost_glyph_ink_pages = ahash::AHashMap::new();
         if self.probing_hidden_layer
             || self.mixed_route_layout_active
-            || self.config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+            || self.config.ocr_mode.selects_scanned_pages()
             || !self.config.ocr.as_ref().is_some_and(uses_default_ocr_pipeline)
         {
             return (type0_loss_pages, lost_glyph_ink_pages);
@@ -6373,7 +6373,7 @@ fn budget_retry_backend(
     // Native preservation excludes explicit layout: the refused render produced no detections
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
-        || config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+        || config.ocr_mode.selects_scanned_pages()
         || !super::document::native_preservation_is_automatic(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
@@ -6731,7 +6731,7 @@ fn forced_khmer_retry_allowed(config: &ExtractionConfig, ocr: &crate::core::conf
     if config.layout.is_some() {
         return false;
     }
-    config.force_ocr
+    config.ocr_mode.forces_all()
         && config
             .ocr
             .as_ref()
@@ -8866,9 +8866,9 @@ async fn diagnose_djot_budget_refusal(
     ocr: &crate::core::config::OcrConfig,
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> crate::Result<crate::XbergError> {
-    use crate::core::config::{OcrStrategy, OutputFormat};
+    use crate::core::config::OutputFormat;
     if config.output_format != OutputFormat::Djot
-        || config.ocr_strategy != OcrStrategy::Auto
+        || config.ocr_mode.selects_scanned_pages()
         || doc.page_count().ok() != Some(1)
         || !render_refused_by_source_image_budget(&error)
     {
@@ -9631,7 +9631,7 @@ fn recover_automatic_latin_rows(
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) {
     let (page_index, page_number) = page;
-    if config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+    if config.ocr_mode.selects_scanned_pages()
         || !super::document::automatic_tesseract_page(config, page_number)
         || super::document::resolved_ocr_correction_degrees(&read.metadata).is_some_and(|angle| angle != 0)
         || config
@@ -10393,7 +10393,8 @@ fn configured_preprocessing_render_dpi(
     ocr: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
 ) -> Option<i32> {
-    if !config.force_ocr || config.images.is_some() || !builtin_tesseract || !uses_default_ocr_pipeline(ocr) {
+    if !config.ocr_mode.forces_all() || config.images.is_some() || !builtin_tesseract || !uses_default_ocr_pipeline(ocr)
+    {
         return None;
     }
     ocr.tesseract_config
@@ -10432,13 +10433,13 @@ fn marker_layers_allowed(
     all_pages_failed_policy: AllPagesFailedPolicy,
     probing_hidden_layer: bool,
     mixed_route_layout_active: bool,
-    ocr_strategy: &crate::core::config::OcrStrategy,
+    ocr_mode: &crate::core::config::OcrMode,
     ocr: Option<&crate::core::config::OcrConfig>,
 ) -> bool {
     all_pages_failed_policy == AllPagesFailedPolicy::PreserveNative
         && !probing_hidden_layer
         && !mixed_route_layout_active
-        && *ocr_strategy == crate::core::config::OcrStrategy::Auto
+        && !ocr_mode.selects_scanned_pages()
         && ocr.is_some_and(uses_default_ocr_pipeline)
 }
 

@@ -2700,7 +2700,7 @@ async fn test_forced_ocr_does_not_report_a_plausibility_abstention() {
     let table_text = no_prose_table_text();
 
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "pdf-1709-forced-ocr-abstention".to_string(),
             language: vec!["eng".to_string()],
@@ -2806,7 +2806,7 @@ async fn test_wrong_mapping_page_without_ocr_config_warns_and_keeps_native() {
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[serial]
 async fn test_scanned_pages_strategy_ocrs_implausible_pages() {
-    use crate::core::config::{OcrConfig, OcrStrategy, PageConfig};
+    use crate::core::config::{OcrConfig, PageConfig};
 
     // Long enough that its alnum count clears `MIN_OCR_NATIVE_ALNUM_RETENTION_RATIO`
     // against `WRONG_MAPPING_PROSE`'s ~600 native alnum characters: that unrelated guard
@@ -2824,7 +2824,7 @@ async fn test_scanned_pages_strategy_ocrs_implausible_pages() {
     let _backend = register_mock_ocr_backend("pdf-1696-scanned-pages-strategy", OCR_TEXT);
 
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: Some(OcrConfig {
             backend: "pdf-1696-scanned-pages-strategy".to_string(),
             language: vec!["eng".to_string()],
@@ -3932,7 +3932,7 @@ const SCANNED_HELLO_PDF: &[u8] = include_bytes!(concat!(
     "/tests/fixtures/ocr/scanned_hello.pdf"
 ));
 
-/// #1568 -- the force-OCR route (`config.force_ocr` -> `run_ocr_with_layout` ->
+/// #1568 -- the force-OCR route (`config.ocr_mode.forces_all()` -> `run_ocr_with_layout` ->
 /// `extract_with_ocr`). Fails on unfixed code: `ocr_confidence` was `None` on every page
 /// because the per-page confidence the OCR loop already computes was never returned.
 #[cfg(all(feature = "pdf", feature = "ocr"))]
@@ -3946,7 +3946,7 @@ async fn force_ocr_route_attaches_page_ocr_confidence() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
@@ -4002,7 +4002,7 @@ async fn force_ocr_route_applies_numeric_repair() {
 
     let config_for = |numeric_repair: bool| ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             numeric_repair,
@@ -4118,7 +4118,7 @@ async fn a_pdfs_ocr_text_page_list_is_not_built_and_changes_no_output() {
 
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             quality_thresholds: Some(OcrQualityThresholds {
@@ -4375,7 +4375,7 @@ async fn run_forced_ocr_restoration_case(
         numeric_repair && !extract_pages && output_format == crate::core::config::OutputFormat::Plain;
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         output_format: output_format.clone(),
         include_document_structure: true,
         ocr: Some(OcrConfig {
@@ -4557,7 +4557,11 @@ async fn assert_blank_document_plugin_page_is_not_restored() {
     for force_ocr in [true, false] {
         let config = ExtractionConfig {
             use_cache: false,
-            force_ocr,
+            ocr_mode: if force_ocr {
+                crate::OcrMode::Force
+            } else {
+                crate::OcrMode::Auto
+            },
             ocr: Some(OcrConfig {
                 backend: BACKEND.into(),
                 quality_thresholds: Some(OcrQualityThresholds {
@@ -4621,7 +4625,7 @@ fn assert_public_pdf_paragraph(result: &crate::types::ExtractedDocument, page: u
 async fn assert_restoration_with_annotation_fallback(backend: &str, accepted: &str, restored: &str) {
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         include_document_structure: true,
         ocr: Some(crate::core::config::OcrConfig {
             backend: backend.into(),
@@ -4671,7 +4675,7 @@ async fn assert_document_plugin_page_ranges(backend: &str) {
     std::fs::write(file.path(), two_page_native_text_pdf()).expect("write PDF fixture");
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         include_document_structure: true,
         output_format: crate::core::config::OutputFormat::Markdown,
         ocr: Some(crate::core::config::OcrConfig {
@@ -5142,7 +5146,9 @@ async fn large_thread_budget_does_not_turn_off_ocr_at_a_fixed_content_limit() {
             max_threads: Some(4),
             max_concurrent_ocr: None,
         }),
-        force_ocr_pages: Some(vec![1, 2, 3, 4]),
+        ocr_mode: crate::OcrMode::ForcePages {
+            pages: vec![1, 2, 3, 4],
+        },
         security_limits: Some(SecurityLimits {
             max_content_size: 50 * 1024 * 1024,
             ..Default::default()
@@ -5199,7 +5205,7 @@ async fn scanned_pages_route_attaches_page_ocr_confidence_only_to_ocred_pages() 
 
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: Some(vec![2]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![2] },
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
@@ -5609,11 +5615,11 @@ fn test_per_page_ocr_multi_page_correct_page_count() {
 #[cfg(feature = "ocr")]
 #[test]
 fn test_scanned_pages_to_ocr_returns_full_page_set_on_whole_doc_failure() {
-    use crate::core::config::{OcrConfig, OcrStrategy};
+    use crate::core::config::OcrConfig;
     use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
 
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: Some(OcrConfig::default()),
         ..Default::default()
     };
@@ -5649,11 +5655,11 @@ fn test_scanned_pages_to_ocr_returns_full_page_set_on_whole_doc_failure() {
 #[cfg(feature = "ocr")]
 #[test]
 fn test_scanned_pages_to_ocr_falls_through_when_page_count_unknown() {
-    use crate::core::config::{OcrConfig, OcrStrategy};
+    use crate::core::config::OcrConfig;
     use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
 
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: Some(OcrConfig::default()),
         ..Default::default()
     };
@@ -5735,10 +5741,10 @@ fn scanned_page_quality_gate_unset_reproduces_the_presence_of_an_ocr_block() {
 #[cfg(feature = "ocr")]
 #[test]
 fn scanned_page_quality_gate_off_selects_detected_scans_only_despite_an_ocr_block() {
-    use crate::core::config::{OcrConfig, OcrStrategy};
+    use crate::core::config::OcrConfig;
 
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: Some(OcrConfig::default()),
         ocr_scanned_page_quality_gate: Some(false),
         ..Default::default()
@@ -5759,17 +5765,17 @@ fn scanned_page_quality_gate_off_selects_detected_scans_only_despite_an_ocr_bloc
 #[cfg(feature = "ocr")]
 #[test]
 fn scanned_page_quality_gate_on_without_an_ocr_block_matches_the_gate_with_one() {
-    use crate::core::config::{OcrConfig, OcrStrategy};
+    use crate::core::config::OcrConfig;
 
     let pdf_metadata = scanned_pages_metadata(Some(3), Vec::new());
 
     let with_block = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: Some(OcrConfig::default()),
         ..Default::default()
     };
     let without_block = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: None,
         ocr_scanned_page_quality_gate: Some(true),
         ..Default::default()
@@ -5792,10 +5798,8 @@ fn scanned_page_quality_gate_on_without_an_ocr_block_matches_the_gate_with_one()
 #[cfg(feature = "ocr")]
 #[test]
 fn scanned_page_quality_gate_unset_without_an_ocr_block_selects_detected_scans_only() {
-    use crate::core::config::OcrStrategy;
-
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         ocr: None,
         ..Default::default()
     };
@@ -6659,7 +6663,7 @@ async fn test_pdf_exposes_ocr_extraction_method() {
     let _backend = register_mock_ocr_backend("pdf-extraction-method-ocr", "mock OCR text");
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "pdf-extraction-method-ocr".to_string(),
             language: vec!["eng".to_string()],
@@ -6753,7 +6757,7 @@ async fn test_pdf_ocr_route_surfaces_backend_warning_and_metadata() {
 
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(crate::core::config::OcrConfig {
             backend: BACKEND_NAME.to_string(),
             language: vec!["eng".to_string()],
@@ -6878,7 +6882,7 @@ async fn should_report_native_when_forced_page_ocr_is_rejected() {
     let content =
         std::fs::read(pdf_test_document("multi_page.pdf")).expect("mixed extraction-method fixture must be available");
     let config = ExtractionConfig {
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: "pdf-rejected-mixed-method".to_string(),
@@ -6949,7 +6953,7 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
     let stale_page_one = native_pages[0].content.clone();
 
     let config = ExtractionConfig {
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
         output_format: crate::core::config::OutputFormat::Markdown,
         include_document_structure: true,
         use_cache: false,
@@ -7042,13 +7046,13 @@ async fn test_mixed_pdf_ocr_survives_full_postprocessing() {
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "chunking"))]
 #[serial]
 async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() {
-    use crate::core::config::{ChunkingConfig, OcrConfig, OcrStrategy, PageConfig};
+    use crate::core::config::{ChunkingConfig, OcrConfig, PageConfig};
 
     const NATIVE_TEXT: &str = "Issue 1281 native text remains on page one";
     const OCR_TEXT: &str = "Issue 1281 automatic OCR replacement on page two.";
     let _backend = register_mock_ocr_backend("pdf-automatic-mixed-routing", OCR_TEXT);
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         output_format: crate::core::config::OutputFormat::Markdown,
         include_document_structure: true,
         use_cache: false,
@@ -7126,11 +7130,11 @@ async fn test_scanned_page_strategy_automatically_routes_only_the_scan_to_ocr() 
 #[cfg(all(feature = "pdf", feature = "ocr"))]
 #[serial]
 async fn route_level_failure_records_each_scanned_page() {
-    use crate::core::config::{OcrConfig, OcrStrategy};
+    use crate::core::config::OcrConfig;
 
     const NATIVE_TEXT: &str = "Issue 1281 native text remains on page one";
     let config = ExtractionConfig {
-        ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+        ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
         use_cache: false,
         ocr: Some(OcrConfig {
             backend: "pdf-2064-backend-that-is-not-registered".to_string(),
@@ -7450,7 +7454,7 @@ async fn explicit_force_ocr_does_not_apply_the_automatic_block_mode() {
 
     const FABRICATED_NATIVE_TEXT: &str = "synthetic fabricated text used to verify explicit whole document ocr retains the caller controlled segmentation mode";
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig::default()),
         pages: Some(PageConfig {
             extract_pages: true,
@@ -7485,7 +7489,7 @@ async fn explicit_force_ocr_pages_does_not_apply_the_automatic_block_mode() {
 
     const FABRICATED_NATIVE_TEXT: &str = "synthetic fabricated text used to verify explicit selected page ocr retains the caller controlled segmentation mode";
     let config = ExtractionConfig {
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: crate::OcrMode::ForcePages { pages: vec![1] },
         ocr: Some(OcrConfig::default()),
         pages: Some(PageConfig {
             extract_pages: true,
@@ -7589,7 +7593,7 @@ async fn test_pdf_force_ocr_without_ocr_config() {
     let extractor = PdfExtractor::new();
 
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: None,
         ..Default::default()
     };
@@ -8194,7 +8198,7 @@ async fn test_force_ocr_sets_is_blank_from_ocr_content() {
     let _backend = register_mock_ocr_backend("is-blank-fix-1095", "extracted ocr text content here");
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "is-blank-fix-1095".to_string(),
             language: vec!["eng".to_string()],
@@ -8243,7 +8247,7 @@ async fn test_metadata_page_info_is_blank_matches_page_content_after_ocr() {
     let _backend = register_mock_ocr_backend("is-blank-metadata-fix-1293", "extracted ocr text content here");
     let extractor = PdfExtractor::new();
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "is-blank-metadata-fix-1293".to_string(),
             language: vec!["eng".to_string()],
@@ -8437,7 +8441,7 @@ async fn test_inject_placeholders_present_on_force_ocr_path() {
 
     let config = crate::core::config::ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "inject-placeholder-ocr".to_string(),
             language: vec!["eng".to_string()],
@@ -8487,7 +8491,7 @@ async fn test_inject_placeholders_absent_when_only_pdf_options_set() {
 
     let config = crate::core::config::ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "inject-placeholder-absent-ocr".to_string(),
             language: vec!["eng".to_string()],
@@ -8709,7 +8713,7 @@ async fn test_force_ocr_image_xobject_fallback_recovers_blank_page_and_warns() {
     let content = std::fs::read(&pdf_path).expect("failed to read embedded_images_tables.pdf");
 
     let config = crate::core::config::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             language: vec!["eng".to_string()],
@@ -8765,7 +8769,7 @@ async fn test_force_ocr_image_xobject_fallback_does_not_fire_on_non_blank_page()
     let content = std::fs::read(&pdf_path).expect("failed to read embedded_images_tables.pdf");
 
     let config = crate::core::config::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: BACKEND_NAME.to_string(),
             language: vec!["eng".to_string()],
@@ -9056,7 +9060,11 @@ async fn test_ocr_inline_images_respects_global_disable() {
         let expect_ocr = !disable_ocr && ocr_enabled;
         for extract_images in [false, true] {
             let config = ExtractionConfig {
-                disable_ocr,
+                ocr_mode: if disable_ocr {
+                    crate::OcrMode::Disabled
+                } else {
+                    crate::OcrMode::Auto
+                },
                 ocr: Some(OcrConfig {
                     backend: BACKEND_NAME.to_string(),
                     enabled: ocr_enabled,
@@ -9208,7 +9216,7 @@ async fn inline_image_ocr_backend_cancellation_stops_pdf_extraction() {
     let config = ExtractionConfig {
         use_cache: false,
         // With no requested OCR pages, only the inline-image route can call the backend. ~keep
-        force_ocr_pages: Some(Vec::new()),
+        ocr_mode: crate::OcrMode::ForcePages { pages: Vec::new() },
         ocr: Some(crate::core::config::OcrConfig {
             backend: BACKEND_NAME.to_string(),
             ..Default::default()
@@ -9929,7 +9937,7 @@ async fn auto_gate_skipping_a_page_keeps_formula_recognition_on_the_pages_it_ran
     let content = scanned_math_then_prose_pdf();
     let config = ExtractionConfig {
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         layout: Some(crate::core::config::LayoutDetectionConfig {
             strategy: crate::core::config::layout::LayoutStrategy::Auto,
             formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
@@ -9961,7 +9969,7 @@ async fn auto_gate_skipping_a_page_keeps_formula_recognition_on_the_pages_it_ran
 mod mixed_pdf_table_model_warning {
     use super::super::PdfExtractor;
     use crate::core::config::layout::LayoutDetectionConfig;
-    use crate::core::config::{ExtractionConfig, OcrConfig, OcrStrategy};
+    use crate::core::config::{ExtractionConfig, OcrConfig};
     use crate::plugins::InternalDocumentExtractor;
     use lopdf::content::{Content, Operation};
     use lopdf::{Document, Object, Stream, dictionary};
@@ -10102,7 +10110,7 @@ mod mixed_pdf_table_model_warning {
     /// ~keep The number of `pdf_tables` warnings on the returned document, and all of its warnings.
     async fn table_model_warning_count(content: &[u8]) -> (usize, Vec<crate::types::ProcessingWarning>) {
         let config = ExtractionConfig {
-            ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+            ocr_mode: crate::OcrMode::ScannedPages { min_confidence: 0.7 },
             use_cache: false,
             ocr: Some(OcrConfig {
                 backend: BACKEND_NAME.to_string(),
@@ -10182,7 +10190,7 @@ mod mixed_pdf_table_model_warning {
         }
         let _backend = super::register_mock_ocr_backend(BACKEND_NAME, "Region Q1 revenue Q2 revenue Change");
         let config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ocr: Some(OcrConfig {
                 backend: BACKEND_NAME.to_string(),
@@ -10491,7 +10499,7 @@ mod native_text_stop_tests {
 
         let _backend = register_mock_ocr_backend("native-stop-forced-ocr", "mock OCR text");
         let forced = |token: &CancellationToken| ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ocr: Some(OcrConfig {
                 backend: "native-stop-forced-ocr".to_string(),
                 language: vec!["eng".to_string()],

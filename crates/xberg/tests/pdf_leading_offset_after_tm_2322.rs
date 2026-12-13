@@ -143,7 +143,7 @@ fn pdf_with(stream: &str) -> Vec<u8> {
 fn words_of(stream: &str) -> Vec<String> {
     let config = ExtractionConfig {
         output_format: OutputFormat::Plain,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         ..Default::default()
     };

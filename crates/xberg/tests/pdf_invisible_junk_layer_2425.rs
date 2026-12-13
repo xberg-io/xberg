@@ -56,7 +56,7 @@ fn words(document: &xberg::ExtractedDocument) -> Vec<&str> {
 #[tokio::test]
 async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     let native = read(ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..Default::default()
     })
     .await;
@@ -67,7 +67,7 @@ async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     );
 
     let forced = read(ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     })
     .await;

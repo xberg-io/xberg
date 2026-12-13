@@ -119,7 +119,7 @@ fn config(base: bool) -> ExtractionConfig {
     ExtractionConfig {
         use_layout_for_markdown: base,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         enable_quality_processing: false,
         output_format: OutputFormat::Plain,
         max_concurrent_extractions: Some(2),

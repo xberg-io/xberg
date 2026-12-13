@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use xberg::core::config::{ConcurrencyConfig, OcrStrategy, PageConfig};
+use xberg::core::config::{ConcurrencyConfig, PageConfig};
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
@@ -268,7 +268,6 @@ fn try_read_pinned(
             pipeline: Some(serde_json::from_value(pipeline).unwrap()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
         concurrency: max_threads.map(|threads| ConcurrencyConfig {
             max_threads: Some(threads),
             max_concurrent_ocr: None,

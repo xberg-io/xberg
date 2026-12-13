@@ -74,7 +74,7 @@ fn should_inherit_runtime_environment_without_inheriting_xberg_overrides() {
         config
             .apply_env_overrides()
             .expect("only the explicit case override applies");
-        assert_eq!((config.use_cache, config.disable_ocr), (true, true));
+        assert_eq!((config.use_cache, config.ocr_mode.is_disabled()), (true, true));
         return;
     }
     if std::env::var("XBERG_ENV_INHERITANCE_STAGE").as_deref() == Ok("seeded") {
@@ -125,7 +125,7 @@ fn should_accept_case_insensitive_booleans_and_numeric_ocr_flags() {
     };
     config.apply_env_overrides().expect("supported boolean spellings");
     assert_eq!(
-        (config.use_cache, config.disable_ocr, config.strict_parse),
+        (config.use_cache, config.ocr_mode.is_disabled(), config.strict_parse),
         (true, true, false)
     );
 }
@@ -146,7 +146,7 @@ fn should_reject_numeric_cache_flag_before_applying_later_overrides() {
         validation_message(error),
         "Invalid value for XBERG_CACHE_ENABLED: '1'. Must be 'true' or 'false'."
     );
-    assert!(!config.disable_ocr);
+    assert!(!config.ocr_mode.is_disabled());
 }
 
 #[test]

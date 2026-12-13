@@ -13,7 +13,6 @@ fn test_mcp_basic_config_json_matches_rust_core() {
     let rust_config = ExtractionConfig {
         use_cache: true,
         enable_quality_processing: true,
-        force_ocr: false,
         output_format: OutputFormat::Plain,
         result_format: xberg::types::ResultFormat::Unified,
         ..Default::default()
@@ -65,7 +64,7 @@ fn test_mcp_ocr_config_nested_matches_rust_core() {
     let config: ExtractionConfig = serde_json::from_value(mcp_json).expect("Failed to deserialize OCR config");
 
     assert!(config.ocr.is_some(), "OCR config should be present");
-    assert!(config.force_ocr, "force_ocr should be true");
+    assert!(config.ocr_mode.forces_all(), "force_ocr should be true");
 
     if let Some(ocr) = &config.ocr {
         assert_eq!(ocr.backend, "tesseract", "OCR backend should be tesseract");
@@ -127,7 +126,7 @@ fn test_mcp_full_config_preserves_all_fields() {
         config.enable_quality_processing,
         "enable_quality_processing should be true"
     );
-    assert!(config.force_ocr, "force_ocr should be true");
+    assert!(config.ocr_mode.forces_all(), "force_ocr should be true");
     assert_eq!(
         config.max_concurrent_extractions,
         Some(8),
@@ -236,7 +235,7 @@ fn test_mcp_partial_override_preserves_defaults() {
 
     let config: ExtractionConfig = serde_json::from_value(partial_json).expect("Failed to deserialize partial config");
 
-    assert!(config.force_ocr, "force_ocr override should be applied");
+    assert!(config.ocr_mode.forces_all(), "force_ocr override should be applied");
 
     assert!(config.use_cache, "use_cache should retain default when not overridden");
     assert!(
@@ -284,5 +283,5 @@ fn test_mcp_config_json_keys_case_sensitive() {
         serde_json::from_value(lowercase_json).expect("Failed to deserialize lowercase config");
 
     assert!(config.use_cache, "use_cache should be true");
-    assert!(!config.force_ocr, "force_ocr should be false");
+    assert!(!config.ocr_mode.forces_all(), "force_ocr should be false");
 }

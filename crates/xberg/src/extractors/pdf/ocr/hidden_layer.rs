@@ -1,4 +1,4 @@
-use crate::core::config::{ExtractionConfig, OcrStrategy, OutputFormat, VlmFallbackPolicy};
+use crate::core::config::{ExtractionConfig, OutputFormat, VlmFallbackPolicy};
 use crate::ocr::processor::{light_page_foreground_mode, lower_mode_mask_has_text_structure};
 use crate::plugins::OcrBackend;
 use image::{GrayImage, ImageBuffer, Luma, Rgb, imageops};
@@ -70,7 +70,7 @@ fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
         return false;
     }
     config.output_format == OutputFormat::Plain
-        && config.ocr_strategy == OcrStrategy::Auto
+        && !config.ocr_mode.selects_scanned_pages()
         && !config.include_document_structure
         && config.content_filter.is_none()
         && config.images.as_ref().is_none_or(|images| !images.include_page_rasters)

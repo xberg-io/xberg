@@ -57,7 +57,7 @@ fn numeric_footnote_survives_public_extraction() {
          BT /Helvetica 6 Tf 72 100 Td (5) Tj /Helvetica 8 Tf ( A supporting note.) Tj ET",
     );
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         pdf_options: Some(PdfConfig {
@@ -81,7 +81,7 @@ fn numeric_script_without_matching_note_keeps_its_join() {
             "BT /Helvetica 12 Tf 72 700 Td (There are 2) Tj /Helvetica 8 Tf (5) Tj /Helvetica 12 Tf ( combinations.) Tj ET {note}"
         ));
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             enable_quality_processing: false,
             pdf_options: Some(PdfConfig {
@@ -122,7 +122,7 @@ fn numeric_footnote_survives_document_structure() {
                      BT /Helvetica 6 Tf 72 100 Td (5) Tj /Helvetica 8 Tf ( A supporting note.) Tj ET"
                 ));
                 let config = ExtractionConfig {
-                    disable_ocr: true,
+                    ocr_mode: xberg::OcrMode::Disabled,
                     use_cache: false,
                     enable_quality_processing: false,
                     include_document_structure: true,
@@ -163,7 +163,7 @@ fn structured_numeric_scripts_without_note_evidence_keep_their_join() {
             "BT /Helvetica 12 Tf 72 700 Td (There are 2) Tj /Helvetica 8 Tf (5) Tj /Helvetica 12 Tf ({suffix}) Tj ET {note}"
         ));
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             use_cache: false,
             enable_quality_processing: false,
             include_document_structure: true,
