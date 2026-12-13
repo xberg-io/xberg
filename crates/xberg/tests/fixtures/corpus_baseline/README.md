@@ -23,10 +23,11 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 
 | file | content |
 |---|---|
-| `manifest.tsv` | `path status words ocr noise cost_s` for each document, the commit and the `test_documents` commit; the lists of one shard also hold its row count (`# documents`) and the document count of the corpus (`# universe`) |
+| `manifest.tsv` | `path status words ocr noise cost_s mime` for each document, the commit and the `test_documents` commit; the lists of one shard also hold its row count (`# documents`) and the document count of the corpus (`# universe`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
 | `commit.txt` | the commit of the run that wrote the lists |
 
+`mime` is the `mime_type` that the CLI reports for the document, or `-` when the document does not read. A manifest of six cells, written before `mime` existed, still loads.
 A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding.
 Every run reads each document twice. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
 A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
@@ -62,6 +63,23 @@ A later loss of another word, or of the same word from other counts, fails.
 A document that stops being read has the word `*`, the word total of the reference and `0`.
 A document that read `ok` and now ends in `error` or `timeout` is never accepted.
 After the reference holds the loss, the line has no effect while the word stays out of the document. If the word comes back and a later run loses it again from the same count, the line accepts that loss too. Remove the line when the reference holds the change.
+
+## Choosing the documents of a change
+
+The job `corpus-words` of `ci-focused-pr.yaml` checks the documents that a push to main can change. It runs after the merge, because CI runs on main only. It reads the changed paths of the pushed commits and compares the selected documents with the reference. A loss shows on the commit that caused it, not at the next nightly run.
+
+A change to one extractor does not need every document. `scripts/ci/corpus-reach.py select` reads the changed paths and the reference, and prints the documents that the change can reach. The reference is the newest live artifact, as for a full run. It chooses the documents from the changed paths:
+
+- A path in no rule of `scripts/ci/corpus-baseline/reach.json`, a pinned path (the check itself, `.github/actions/`, `mise.toml`) or a shared helper of the extractors gives the full check, the same documents as the nightly run.
+- A path in `docs/`, `e2e/`, `packages/`, the tests of a crate, or a crate that the CLI does not depend on gives no check, so nothing needs a build.
+- A file of one extractor gives the documents whose MIME type that extractor lists in `supported_mime_types`, plus the documents of each extractor that names it in code. The `archive`, `email` and `ppt` extractors read their members with the whole registry, so any extractor change selects their documents too. A name in a comment is no call.
+- A change of the ledger selects the documents that it names.
+
+The selection uses the `mime` cell of the reference and not the file extension, because the content can override the extension. A reference with no `mime` cell gives the full check. No reference gives no check for an extractor change, because the run would compare nothing.
+
+`scripts/ci/test_corpus_reach.py` fails when an extractor has no entry in `reach.json` (`NOENTRY`), an entry has no extractor (`STALE`), or a MIME type name cannot be resolved (`UNRESOLVED`). Add the new extractor to `reach.json` with the value `own`. The formats of an extractor come from its source, never from the map.
+
+`corpus-baseline.py run --only FILE` reads and compares the documents named in FILE and no others. The 90% floors count those documents. A lost word in another document is not read.
 
 ## Local run
 

@@ -34,6 +34,14 @@ on:
       - "mise-tasks/nli/**"
       - "tools/benchmark-harness/nli_qualification/**"
       - "scripts/ci/rust/run-focused-pr-tests.sh"
+      # The word check reads these, so a change to one of them runs the check on every document. ~keep
+      - ".github/workflows/ci-corpus-baseline.yaml"
+      - "mise-tasks/corpus.toml"
+      - "scripts/ci/corpus-baseline.py"
+      - "scripts/ci/corpus-baseline/**"
+      - "scripts/ci/corpus-baseline-tessdata.sh"
+      - "scripts/ci/corpus-reach.py"
+      - "scripts/ci/test_corpus_*.py"
       # The gitlink selects which corpus pages the suites fetch (through corpus.lock.json), so a
       # pin bump changes what the regression page suite verifies. ~keep
       - "test_documents"
@@ -301,3 +309,146 @@ jobs:
             grep -Fx "test $name ... ok" "$RUNNER_TEMP/$name-run.log"
             grep -F 'test result: ok. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/$name-run.log"
           done
+
+  # The word check of the nightly run, on the documents that the pushed commits can reach. It runs after the merge,
+  # like every job of this workflow. The reference is the newest live corpus-words artifact of main. ~keep
+  corpus-words:
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+          (github.event_name == 'push' ||
+          (github.event_name == 'workflow_dispatch' && !inputs.python_callback_smoke)) }}
+    name: Word check of the changed formats
+    runs-on: ubuntu-latest
+    # The full check reads every document in one process, where the nightly run uses two shards. ~keep
+    timeout-minutes: 240
+    # The job downloads the artifact of a nightly run, which needs actions: read. ~keep
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # The push range can hold several commits, so the history is fetched in full. ~keep
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-corpus-baseline-cli
+          use-sccache: "true"
+          install-llvm-cov: "false"
+
+      - name: Test the map of the changed files to the formats
+        run: python3 -m unittest scripts/ci/test_corpus_reach.py
+
+      # No live artifact means no reference, and the selection then runs no check. A download that fails while the
+      # artifact is listed fails here, so a lost reference never passes in silence. ~keep
+      - name: Download the reference lists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          run_id="$(gh api "repos/$GH_REPO/actions/artifacts?name=corpus-words&per_page=100" --jq \
+            '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main")]
+            | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty')"
+          if [ -z "$run_id" ]; then
+            echo "No run on main holds a live corpus-words artifact, so there is no reference."
+            exit 0
+          fi
+          gh run download "$run_id" --name corpus-words --dir reference
+          test -s reference/manifest.tsv
+          test -s reference/commit.txt
+          echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
+
+      # A push checks the range before..after. A manual run, a first push of a branch (before is all zeros) and a
+      # forced push (before is gone) check the last commit. A renamed file counts under both names. ~keep
+      - name: Select the documents that the pushed commits reach
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base="HEAD^1"
+          if [ "$EVENT" = push ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}"; then
+            base="$BEFORE"
+          fi
+          echo "changed paths in $base..HEAD"
+          git diff --name-only --no-renames "$base" HEAD | tee changed.txt
+          args=(select --repo . --changed changed.txt --out selected.txt --include-out include.txt)
+          if [ -s reference/manifest.tsv ]; then args+=(--reference reference); fi
+          python3 scripts/ci/corpus-reach.py "${args[@]}" | tee select.log
+          verdict="$(sed -n 's/^SELECT \([a-z]*\).*/\1/p' select.log)"
+          test -n "$verdict"
+          run=false
+          if [ "$verdict" != none ] && [ -s reference/manifest.tsv ]; then run=true; fi
+          {
+            echo "verdict=$verdict"
+            echo "run=$run"
+            delimiter="include_$(openssl rand -hex 12)"
+            echo "include<<$delimiter"
+            if [ "$verdict" = some ]; then cat include.txt; fi
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+          echo "verdict: $verdict, run: $run"
+
+      - uses: ./.github/actions/install-system-deps
+        if: steps.select.outputs.run == 'true'
+
+      - name: Setup ONNX Runtime
+        if: steps.select.outputs.run == 'true'
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          dest-dir: ort-libs
+
+      - name: Build the release CLI
+        if: steps.select.outputs.run == 'true'
+        run: cargo build --locked --release -p xberg-cli
+
+      # The binary finds its ONNX Runtime beside itself, so both travel in one folder. ~keep
+      - name: Stage the CLI
+        if: steps.select.outputs.run == 'true'
+        run: |
+          mkdir cli
+          cp target/release/xberg cli/
+          cp ort-libs/libonnxruntime*.so* cli/
+
+      - name: Fetch the selected test documents
+        if: steps.select.outputs.run == 'true' && steps.select.outputs.verdict == 'some'
+        uses: xberg-io/actions/fetch-test-documents@v1
+        with:
+          include: ${{ steps.select.outputs.include }}
+          cache: "false"
+
+      - name: Fetch every test document
+        if: steps.select.outputs.run == 'true' && steps.select.outputs.verdict == 'full'
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      # The libraries are checked on the runner that runs the CLI. ~keep
+      - name: Check the libraries of the CLI
+        if: steps.select.outputs.run == 'true'
+        run: |
+          chmod +x cli/xberg
+          ldd cli/xberg | tee ldd.log
+          if grep -qF 'not found' ldd.log; then exit 1; fi
+
+      - name: Stage the pinned Tesseract data
+        if: steps.select.outputs.run == 'true'
+        run: |
+          tessdata="$(bash scripts/ci/corpus-baseline-tessdata.sh "$RUNNER_TEMP/tessdata")"
+          echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"
+
+      # With a selection the run reads the listed documents only, and its own floors count them: a missing file, a
+      # document that does not read and a shrunk list each fail the run. ~keep
+      - name: Read the documents and compare them with the reference
+        if: steps.select.outputs.run == 'true'
+        env:
+          VERDICT: ${{ steps.select.outputs.verdict }}
+        run: |
+          on_disk="$(find test_documents -type f -not -path 'test_documents/.git/*' | wc -l)"
+          echo "documents on disk: $on_disk"
+          test "$on_disk" -gt 0
+          args=(--exe cli/xberg --root test_documents --out "$RUNNER_TEMP/words"
+            --reference reference --jobs "$(nproc)")
+          if [ "$VERDICT" = some ]; then args+=(--only selected.txt); fi
+          python3 scripts/ci/corpus-baseline.py run "${args[@]}"
