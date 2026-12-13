@@ -955,8 +955,9 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
 /// its description column in two. Text in the other rows of such a column runs across that edge;
 /// only values (a wider amount in a right-aligned column) cross a real column's edge. A word with
 /// no letter or digit is a marker, not text: a chart legend's `•` glyph box can reach past the
-/// left of the label beside it. A word with nothing after it on its row is a section label
-/// spanning the table, not a cell of the column the edge splits. ~keep
+/// left of the label beside it. A row of one word is a section label
+/// spanning the table, not a cell of the column the edge splits; the last word of a longer row is
+/// still a cell (`ID | Description`). ~keep
 fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u32) -> usize {
     rows.iter()
         .filter(|row_words| {
@@ -965,7 +966,7 @@ fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u
                     && word.right() > high + tolerance
                     && word.text.chars().any(char::is_alphanumeric)
                     && !text_is_value(&word.text)
-                    && row_words.iter().any(|later| later.left > word.right())
+                    && row_words.len() > 1
             })
         })
         .count()
@@ -4950,6 +4951,33 @@ mod tests {
             "{} of 8 numbers blocked",
             numbers.intersection(&blocked).count()
         );
+    }
+
+    /// The last cell of an `ID | Description` row runs across an edge as text does, though nothing
+    /// follows it: twelve one-word descriptions cross the edge where ten two-word ones start their
+    /// second word, so that edge splits no column.
+    #[test]
+    fn trailing_description_cells_still_cross_an_edge() {
+        let mut row_words: Vec<Vec<HocrWord>> = (0..10u32)
+            .map(|i| {
+                let top = 100 + i * 60;
+                vec![
+                    word(&format!("ID{i:03}"), 0, top, 60, 32),
+                    word(&format!("first{i}"), 100, top, 90, 32),
+                    word(&format!("second{i}"), 200, top, 120, 32),
+                ]
+            })
+            .collect();
+        row_words.extend((10..22u32).map(|i| {
+            let top = 100 + i * 60;
+            vec![
+                word(&format!("ID{i:03}"), 0, top, 60, 32),
+                word(&format!("description{i}"), 100, top, 160, 32),
+            ]
+        }));
+        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
+
+        assert_eq!(rows_crossing_edge(&rows, 200, 200, 6), 12);
     }
 
     /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
