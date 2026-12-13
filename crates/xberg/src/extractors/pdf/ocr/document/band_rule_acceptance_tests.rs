@@ -603,6 +603,78 @@ fn bandacc_a_sign_before_a_currency_prefix_is_content_of_the_number() {
     );
 }
 
+/// A sign before a decimal separator and a digit belongs to the number, as before a digit: a read
+/// without it is no lacking read. A separator with no digit after it is a mark.
+#[test]
+fn bandacc_a_sign_before_a_decimal_without_a_leading_zero_is_content_of_the_number() {
+    for sign in ['-', '+', '\u{2212}', '\u{2013}'] {
+        for separator in ['.', ','] {
+            assert!(
+                !lacks_only_marks(&format!("Total {separator}5"), &format!("Total {sign}{separator}5")),
+                "the sign {sign:?} before {separator:?}5 belongs to the number"
+            );
+        }
+    }
+    assert!(
+        !lacks_only_marks("$.5", "-$.5"),
+        "the sign before a currency sign and a decimal"
+    );
+    for separator in ['.', ','] {
+        assert!(
+            lacks_only_marks(&format!("Total {separator}"), &format!("Total -{separator}")),
+            "a separator with no digit after it is no number"
+        );
+        assert!(
+            lacks_only_marks(&format!("Total {separator}5"), &format!("Total {separator}5*")),
+            "a mark after the decimal is lacking"
+        );
+    }
+}
+
+/// On the page, a native row with a signed decimal and the OCR row without the sign both print.
+#[test]
+fn bandacc_a_signed_decimal_row_and_its_unsigned_ocr_row_both_print() {
+    for kind in plain_kinds() {
+        for (native, ocr) in [("Total \u{2212}.5", "Total .5"), ("Total -,5", "Total ,5")] {
+            let text = page_text(&[native], &[ocr], kind);
+            assert_eq!(lines_equal(&text, native), 1, "{kind:?} {native:?}: {text:?}");
+            assert_eq!(lines_equal(&text, ocr), 1, "{kind:?} {ocr:?}: {text:?}");
+        }
+    }
+}
+
+/// Native rows `Region Status` and `Region | Status` read the same words, one with a pipe and one
+/// without. Each takes the OCR row that has its own pipe, whatever order the OCR rows come in.
+#[test]
+fn bandpipe_a_native_row_without_a_pipe_leaves_the_piped_ocr_row_to_the_native_row_with_one() {
+    let piped = "Region | Status";
+    let plain = "Region Status";
+    for kind in plain_kinds() {
+        for native in [[plain, piped], [piped, plain]] {
+            for ocr in [[plain, piped], [piped, plain]] {
+                let text = page_text(&native, &ocr, kind);
+                assert_eq!(lines_equal(&text, piped), 1, "{kind:?} {native:?} {ocr:?}: {text:?}");
+                assert_eq!(lines_equal(&text, plain), 1, "{kind:?} {native:?} {ocr:?}: {text:?}");
+            }
+        }
+    }
+}
+
+/// A native row with a pipe and a lone OCR row without one: the OCR row is the missing-pipe twin, so
+/// it leaves and the native row prints. A native row without a pipe and a lone OCR row with one: the
+/// OCR row holds the native row, so the native row does not print again.
+#[test]
+fn bandpipe_a_lone_twin_of_either_kind_still_pairs() {
+    for kind in plain_kinds() {
+        let text = page_text(&["Region | Status"], &["Region Status"], kind);
+        assert_eq!(lines_equal(&text, "Region | Status"), 1, "{kind:?}: {text:?}");
+        assert_eq!(lines_equal(&text, "Region Status"), 0, "{kind:?}: {text:?}");
+        let text = page_text(&["Region Status"], &["Region | Status"], kind);
+        assert_eq!(lines_equal(&text, "Region Status"), 0, "{kind:?}: {text:?}");
+        assert_eq!(lines_equal(&text, "Region | Status"), 1, "{kind:?}: {text:?}");
+    }
+}
+
 /// A native row without a pipe keeps its pairing with an OCR table row, as before.
 #[test]
 fn bandpipe_a_native_row_without_a_pipe_still_pairs_with_an_ocr_table_row() {
