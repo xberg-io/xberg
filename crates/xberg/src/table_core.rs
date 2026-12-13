@@ -955,7 +955,8 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
 /// its description column in two. Text in the other rows of such a column runs across that edge;
 /// only values (a wider amount in a right-aligned column) cross a real column's edge. A word with
 /// no letter or digit is a marker, not text: a chart legend's `•` glyph box can reach past the
-/// left of the label beside it. ~keep
+/// left of the label beside it. A word with nothing after it on its row is a section label
+/// spanning the table, not a cell of the column the edge splits. ~keep
 fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u32) -> usize {
     rows.iter()
         .filter(|row_words| {
@@ -964,6 +965,7 @@ fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u
                     && word.right() > high + tolerance
                     && word.text.chars().any(char::is_alphanumeric)
                     && !text_is_value(&word.text)
+                    && row_words.iter().any(|later| later.left > word.right())
             })
         })
         .count()
@@ -4920,6 +4922,34 @@ mod tests {
             .map(|row| std::ptr::from_ref(row.last().expect("an amount")))
             .collect();
         assert_eq!(blocked, amounts);
+    }
+
+    /// Eight rows set an identifier, a number and an amount in three columns, and four section
+    /// labels span the first two. A section label has nothing after it on its row, so it does not
+    /// cross the number column's edge, which stays blocked.
+    #[test]
+    fn section_labels_spanning_a_column_edge_do_not_cross_it() {
+        let mut row_words: Vec<Vec<HocrWord>> = (0..8u32)
+            .map(|i| {
+                let top = 100 + i * 60;
+                vec![
+                    word(&format!("ID{i:03}"), 100, top, 230, 32),
+                    word(&format!("{}", 1000 + i * 37), 340, top, 80, 32),
+                    word(&format!("{},000.00", 10 + i), 900, top, 80, 32),
+                ]
+            })
+            .collect();
+        row_words.extend((8..12u32).map(|i| vec![word(&format!("SECTION{i}"), 100, 100 + i * 60, 400, 32)]));
+        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
+
+        let blocked = repeated_column_edge_words(&rows, 32);
+
+        let numbers: HashSet<*const HocrWord> = row_words[..8].iter().map(|row| std::ptr::from_ref(&row[1])).collect();
+        assert!(
+            numbers.is_subset(&blocked),
+            "{} of 8 numbers blocked",
+            numbers.intersection(&blocked).count()
+        );
     }
 
     /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
