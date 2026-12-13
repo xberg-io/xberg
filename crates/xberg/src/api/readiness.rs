@@ -147,11 +147,13 @@ fn check_available(family: WarmFamily, config: &ExtractionConfig) -> Result<()> 
             )));
             #[cfg(feature = "embeddings")]
             {
-                if config.chunking.as_ref().and_then(|c| c.embedding.as_ref()).is_none() {
+                let Some(embedding) = config.chunking.as_ref().and_then(|c| c.embedding.as_ref()) else {
                     return Err(XbergError::validation(format!(
                         "{WARM_ENV}=embeddings requires chunking.embedding in the extraction config"
                     )));
-                }
+                };
+                crate::embeddings::warmable_backend(embedding)
+                    .map_err(|e| XbergError::validation(format!("{WARM_ENV}=embeddings: {e}")))?;
                 Ok(())
             }
         }
@@ -172,6 +174,28 @@ fn layout_warm_config(config: &ExtractionConfig) -> crate::core::config::layout:
         .unwrap_or_default()
 }
 
+/// Thread budgets a request's layout engine can be built with: the full budget (single document or
+/// an all-layout batch) and the per-worker share of a mixed batch. `LayoutEngine::matches_config`
+/// compares the budget, so each variant needs its own warmed session. The layout pool holds both.
+#[cfg(all(
+    feature = "layout-detection",
+    any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+))]
+fn layout_warm_thread_budgets(config: &ExtractionConfig) -> Vec<usize> {
+    use crate::core::config::concurrency::{LayoutBatchWorkload, resolve_batch_execution_plan, resolve_thread_budget};
+    let mut budgets = vec![resolve_thread_budget(config.concurrency.as_ref())];
+    let mixed = resolve_batch_execution_plan(
+        config.concurrency.as_ref(),
+        LayoutBatchWorkload::Mixed,
+        usize::MAX,
+        config.max_concurrent_extractions,
+    );
+    if !budgets.contains(&mixed.thread_budget) {
+        budgets.push(mixed.thread_budget);
+    }
+    budgets
+}
+
 /// Build the session for one family; the result stays in the process-wide cache that
 /// extraction requests draw from.
 fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
@@ -184,11 +208,11 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
             ))]
             {
                 let layout_config = layout_warm_config(config);
-                let thread_budget =
-                    crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
-                let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
-                    .map_err(|e| XbergError::Other(format!("layout warm-up failed: {e}")))?;
-                crate::layout::return_engine(engine);
+                for thread_budget in layout_warm_thread_budgets(config) {
+                    let engine = crate::layout::take_or_create_engine(&layout_config, thread_budget)
+                        .map_err(|e| XbergError::Other(format!("layout warm-up failed: {e}")))?;
+                    crate::layout::return_engine(engine);
+                }
             }
         }
         WarmFamily::Embeddings =>
@@ -276,6 +300,24 @@ mod tests {
             Some(ExecutionProviderType::Cpu)
         );
         assert!(layout_warm_config(&ExtractionConfig::default()).acceleration.is_none());
+    }
+
+    #[cfg(all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ))]
+    #[test]
+    fn layout_warm_covers_the_mixed_batch_thread_budget() {
+        use crate::core::config::concurrency::ConcurrencyConfig;
+        let with_threads = |n: usize| ExtractionConfig {
+            concurrency: Some(ConcurrencyConfig {
+                max_threads: Some(n),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(layout_warm_thread_budgets(&with_threads(8)), vec![8, 4]);
+        assert_eq!(layout_warm_thread_budgets(&with_threads(1)), vec![1]);
     }
 
     #[test]

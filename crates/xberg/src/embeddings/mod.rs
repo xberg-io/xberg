@@ -1007,7 +1007,30 @@ fn onnx_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Result<A
 #[cfg(feature = "embeddings")]
 #[cfg_attr(alef, alef(skip))]
 pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
-    onnx_engine(config).map(|_| ())
+    match warmable_backend(config)? {
+        EmbeddingBackend::Onnx => onnx_engine(config).map(|_| ()),
+        #[cfg(feature = "static-embeddings")]
+        EmbeddingBackend::Static => static_engine_for(config).map(|_| ()),
+        #[cfg(not(feature = "static-embeddings"))]
+        EmbeddingBackend::Static => Err(crate::XbergError::MissingDependency(
+            "Static (model2vec) embedding presets require the 'static-embeddings' feature. \
+             Rebuild with --features static-embeddings"
+                .into(),
+        )),
+    }
+}
+
+/// The local backend startup warming loads `config` through; hosted models (`Llm`, `Plugin`) have no
+/// local engine to warm and are rejected.
+#[cfg(feature = "embeddings")]
+pub(crate) fn warmable_backend(config: &crate::core::config::EmbeddingConfig) -> crate::Result<EmbeddingBackend> {
+    match &config.model {
+        crate::core::config::EmbeddingModelType::Llm { .. }
+        | crate::core::config::EmbeddingModelType::Plugin { .. } => Err(crate::XbergError::validation(
+            "startup warming supports local preset and custom embedding models, not hosted or plugin backends",
+        )),
+        model => resolve_local_backend(model),
+    }
 }
 
 /// ONNX-backed local embedding path (the historical `Preset`/`Custom` behavior).
@@ -1042,6 +1065,26 @@ fn embed_texts_static<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
 ) -> crate::Result<Vec<Vec<f32>>> {
+    let (preset, engine) = static_engine_for(config)?;
+
+    let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
+    let mut embeddings = engine.embed(&text_refs, config.batch_size, config.max_sequence_length);
+
+    validate_embedding_shape(&embeddings, texts.len(), preset.dimensions, &preset.name)?;
+
+    if config.normalize {
+        normalize_embeddings(&mut embeddings);
+    }
+
+    Ok(embeddings)
+}
+
+/// Resolve the static preset for `config` and fetch or build its cached engine; extraction and
+/// [`warm_embedding_config`] share it so both resolve the same cache key.
+#[cfg(feature = "static-embeddings")]
+fn static_engine_for(
+    config: &crate::core::config::EmbeddingConfig,
+) -> crate::Result<(EmbeddingPreset, CachedStaticEngine)> {
     let crate::core::config::EmbeddingModelType::Preset { name } = &config.model else {
         return Err(crate::XbergError::embedding(
             "Static embedding backend only supports EmbeddingModelType::Preset, not Custom".to_string(),
@@ -1057,17 +1100,7 @@ fn embed_texts_static<T: AsRef<str>>(
         cache_directory.as_deref(),
         config.into(),
     )?;
-
-    let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
-    let mut embeddings = engine.embed(&text_refs, config.batch_size, config.max_sequence_length);
-
-    validate_embedding_shape(&embeddings, texts.len(), preset.dimensions, &preset.name)?;
-
-    if config.normalize {
-        normalize_embeddings(&mut embeddings);
-    }
-
-    Ok(embeddings)
+    Ok((preset, engine))
 }
 
 /// Preserve an explicit alternate Hugging Face cache root. `None` delegates
@@ -1362,6 +1395,32 @@ mod tests {
         );
         config.max_sequence_length = Some(256);
         assert_eq!(engine_max_sequence_length(&config), 256);
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn warmable_backend_follows_the_preset_backend_and_rejects_hosted_models() {
+        use crate::core::config::{EmbeddingConfig, EmbeddingModelType};
+        let preset = |name: &str| EmbeddingConfig {
+            model: EmbeddingModelType::Preset { name: name.to_string() },
+            ..Default::default()
+        };
+        assert_eq!(warmable_backend(&preset("balanced")).unwrap(), EmbeddingBackend::Onnx);
+        assert_eq!(
+            warmable_backend(&preset("lightweight")).unwrap(),
+            EmbeddingBackend::Static
+        );
+        assert!(warmable_backend(&preset("no-such-preset")).is_err());
+        let plugin = EmbeddingConfig {
+            model: EmbeddingModelType::Plugin { name: "p".to_string() },
+            ..Default::default()
+        };
+        assert!(
+            warmable_backend(&plugin)
+                .unwrap_err()
+                .to_string()
+                .contains("not hosted")
+        );
     }
 
     /// Fail-closed guarantee: every hosted preset's weight file (and any external-data
