@@ -74,6 +74,10 @@ pub(super) fn paragraphs_read_upright(
     paragraphs
 }
 
+/// Per page, the corner coordinate sums a turned page's content is turned upright by, or `None` for
+/// a page left as read.
+type PageSums = Vec<Option<(f32, f32)>>;
+
 /// The corner coordinate sums of the box around a page's paragraphs, or `None` when a paragraph
 /// has no box to place it by.
 fn content_sums(paragraphs: &[PdfParagraph]) -> Option<(f32, f32)> {
@@ -126,7 +130,7 @@ fn upright_pages(
     pages: &[Vec<PdfParagraph>],
     turned: &[bool],
     tables: &[crate::types::Table],
-) -> Option<(Vec<Vec<PdfParagraph>>, Vec<Option<(f32, f32)>>)> {
+) -> Option<(Vec<Vec<PdfParagraph>>, PageSums)> {
     if !tables.is_empty() {
         return None;
     }
@@ -231,7 +235,10 @@ mod tests {
         }
     }
 
-    fn geometry(paragraph: &PdfParagraph) -> (Option<(f32, f32, f32, f32)>, Vec<(f32, f32, f32, f32, f32)>) {
+    type SegmentBox = (f32, f32, f32, f32, f32);
+    type Geometry = (Option<(f32, f32, f32, f32)>, Vec<SegmentBox>);
+
+    fn geometry(paragraph: &PdfParagraph) -> Geometry {
         (
             paragraph.block_bbox,
             paragraph

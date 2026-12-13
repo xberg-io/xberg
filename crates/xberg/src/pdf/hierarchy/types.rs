@@ -108,7 +108,7 @@ impl SegmentData {
     /// degrees of its axis; a diagonal watermark sits near 45 degrees.
     pub(crate) fn is_oblique(&self) -> bool {
         let offset = self.rotation_degrees.rem_euclid(90.0);
-        offset >= OBLIQUE_MIN_DEGREES && offset <= 90.0 - OBLIQUE_MIN_DEGREES
+        (OBLIQUE_MIN_DEGREES..=90.0 - OBLIQUE_MIN_DEGREES).contains(&offset)
     }
 
     /// Whether two segments share a reading frame.

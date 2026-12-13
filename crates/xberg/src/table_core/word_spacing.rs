@@ -45,14 +45,21 @@ pub(crate) fn joins_without_space(previous: &str, next: &str, gap: Option<(f64, 
         && gap.is_none_or(|(gap, height)| height <= 0.0 || gap < height * CJK_GAP_SPACE_RATIO)
 }
 
+// The pitch measure serves only Tesseract reads (`ocr`); a `pdf`-only build compiles it unused. ~keep
+
 /// Words a read needs, of [`MIN_PITCH_GLYPHS`] glyphs or more, before its glyph pitch is measured.
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 const MIN_PITCH_WORDS: usize = 8;
 /// Glyphs a word needs before its width per glyph counts towards the pitch.
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 const MIN_PITCH_GLYPHS: usize = 3;
 /// Share of measured words whose width per glyph lies within [`PITCH_TOLERANCE`] of the median.
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 const MIN_UNIFORM_PITCH_SHARE: f64 = 0.8;
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 const PITCH_TOLERANCE: f64 = 0.2;
 /// Word gaps wider than this many glyphs separate columns or fields, not words.
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 const MAX_WORD_GAP_GLYPHS: f64 = 3.0;
 /// Lower quartile of the word gaps, in glyphs, from which a fixed-pitch read is letter-spaced.
 ///
@@ -60,6 +67,7 @@ const MAX_WORD_GAP_GLYPHS: f64 = 3.0;
 /// letter-spaced EvalMatch memo, receipt and lease at 300 dpi measure 1.48 to 1.57 glyphs. Reads
 /// whose words merely have uniform widths measure less: a justified two-column page 1.1 to 1.2, a
 /// faxed lab report 1.07, a freight bill 1.2. ~keep
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 const MIN_LETTER_SPACED_WORD_GAP_GLYPHS: f64 = 1.35;
 
 /// Glyph pitch of a letter-spaced, fixed-pitch read, or `None` for any other read.
@@ -68,6 +76,7 @@ const MIN_LETTER_SPACED_WORD_GAP_GLYPHS: f64 = 1.35;
 /// The read qualifies when the widths per glyph of its words agree and the gaps between its words
 /// are, all but a few, well over one glyph wide. Tesseract splits words of such text inside a word too, where the
 /// letter spacing reads as a word gap; see [`joins_letter_spaced`].
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 pub(crate) fn letter_spaced_pitch<L>(lines: impl IntoIterator<Item = L>) -> Option<f64>
 where
     L: IntoIterator<Item = (f64, f64, usize)>,
@@ -107,11 +116,13 @@ where
 /// Whether two words of a letter-spaced, fixed-pitch read sit closer than a whole glyph apart, which
 /// on such a read is the letter spacing inside one word: a space spans at least one glyph cell.
 /// `pitch` is the read's [`letter_spaced_pitch`].
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 pub(crate) fn joins_letter_spaced(gap: Option<(f64, f64)>, pitch: Option<f64>) -> bool {
     matches!((gap, pitch), (Some((gap, _)), Some(pitch)) if (0.0..pitch).contains(&gap))
 }
 
 /// The value a `1 / parts` share of `values` lies below: the median for 2, the lower quartile for 4.
+#[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 fn quantile(values: &mut [f64], parts: usize) -> Option<f64> {
     values.sort_unstable_by(f64::total_cmp);
     values.get(values.len() / parts).copied()
