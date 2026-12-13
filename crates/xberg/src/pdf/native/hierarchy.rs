@@ -1578,8 +1578,9 @@ const WATERMARK_MIN_FONT_RATIO: f32 = 1.5;
 /// ([`SegmentData::is_oblique`]) set at least [`WATERMARK_MIN_FONT_RATIO`] times the size of the
 /// upright text beside it. A diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` drawn over every
 /// page of a statement carries no `/Artifact` tag, and was read as a heading on each page. A page
-/// whose oblique text outweighs its upright text keeps everything: its oblique text is the page,
-/// and the upright text beside it is furniture such as a folio. ~keep
+/// whose watermark-sized oblique text outweighs its upright text, counted in characters, keeps
+/// everything: its oblique text is the page, and the upright text beside it is furniture such as a
+/// folio. ~keep
 fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
     let mut upright_sizes: Vec<f32> = segments
         .iter()
