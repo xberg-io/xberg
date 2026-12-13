@@ -184,7 +184,8 @@
 /// Invalidate cached PDFs whose scanned page, drawn as a small image under a finer soft mask or stencil mask, was rendered blank for OCR (#3986). ~keep
 /// Invalidate cached PDFs whose words, each placed with its own text matrix a word space apart, ran together into one word (#3992). ~keep
 /// Invalidate cached PDFs whose table heading rows over a closed-box table were merged into the paragraph beside it (#3784). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 81;
+/// Invalidate cached PDFs whose two shows in a standard-14 font that overlap by a hair were split into two words (#3990). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 82;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -408,6 +409,7 @@ mod tests {
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
         (77, "66bdffceb90e0860144e5b26954c6e1f518b97853421f1e8f3e0dadde17dea6b"),
         (81, "133b6c8afcf7225f88b56f91ad54d7e71d05a3db2a4df94de773242a004e827b"),
+        (82, "c0eae279652bcc98f413380f34f3e3a30dfcbc3eb26477f17e329c85be9f6952"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
