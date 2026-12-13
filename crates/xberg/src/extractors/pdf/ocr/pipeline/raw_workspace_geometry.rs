@@ -41,6 +41,7 @@ fn scale_payloads(result: &mut ExtractedDocument, scale_x: f64, scale_y: f64) {
     };
     if let Some(doc) = result.ocr_internal_document.as_mut() {
         for element in &mut doc.elements {
+            crate::types::internal::map_first_read_block(element, scale_bbox);
             if let Some(bbox) = element.bbox.as_mut() {
                 scale_bbox(bbox);
             }

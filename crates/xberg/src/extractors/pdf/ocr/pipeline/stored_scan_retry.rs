@@ -264,11 +264,15 @@ pub(super) fn place_in_render_frame(
     let scale_x = f64::from(scan.render.0) / f64::from(width);
     let scale_y = f64::from(scan.render.1) / f64::from(height);
     let transform = |x, y| (x * scale_x, y * scale_y);
+    let transform_bbox = |bbox: &mut crate::types::BoundingBox| {
+        (bbox.x0, bbox.y0) = transform(bbox.x0, bbox.y0);
+        (bbox.x1, bbox.y1) = transform(bbox.x1, bbox.y1);
+    };
     if let Some(doc) = result.ocr_internal_document.as_mut() {
         for element in &mut doc.elements {
+            crate::types::internal::map_first_read_block(element, transform_bbox);
             if let Some(bbox) = element.bbox.as_mut() {
-                (bbox.x0, bbox.y0) = transform(bbox.x0, bbox.y0);
-                (bbox.x1, bbox.y1) = transform(bbox.x1, bbox.y1);
+                transform_bbox(bbox);
             }
             if let Some(geometry) = element.ocr_geometry.as_mut() {
                 super::undo_ocr_element_geometry(geometry, transform);

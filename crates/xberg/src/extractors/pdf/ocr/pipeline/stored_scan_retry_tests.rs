@@ -190,3 +190,73 @@ fn stored_scan_page_route_reads_its_single_batch_page() {
         assert_eq!(texts.len(), 1, "the stored scan is read as exactly one page");
     });
 }
+
+/// #3984: placing a stored-scan result in the render frame maps the first-read block box a merged element
+/// records with the element box, so the first read's view of the page sits in the render frame.
+#[test]
+fn the_first_read_block_box_scales_with_the_element_box_when_a_stored_scan_result_takes_the_render_frame() {
+    use crate::ocr_metadata_keys::{OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY};
+    use crate::types::formats::{ImageDpi, ImagePreprocessingMetadata, PixelDimensions};
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_FIRST_READ_BLOCK_ATTRIBUTE};
+
+    let scan = StoredScan {
+        data: Arc::new(Vec::new()),
+        render: (200, 400),
+        source: (100, 200),
+        dpi: 150.0,
+    };
+    let mut document = InternalDocument::new("ocr");
+    let mut element = InternalElement::text(ElementKind::Paragraph, "word", 0).with_page(1);
+    element.bbox = Some(crate::types::BoundingBox {
+        x0: 10.0,
+        y0: 20.0,
+        x1: 30.0,
+        y1: 60.0,
+    });
+    element
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(OCR_FIRST_READ_BLOCK_ATTRIBUTE.to_owned(), "10 20 30 60".to_owned());
+    document.push_element(element);
+    let mut result = crate::types::ExtractedDocument {
+        ocr_internal_document: Some(document),
+        ..Default::default()
+    };
+    result.metadata.image_preprocessing = Some(ImagePreprocessingMetadata {
+        original_dimensions: PixelDimensions {
+            width: 100,
+            height: 200,
+        },
+        original_dpi: ImageDpi {
+            horizontal: 150.0,
+            vertical: 150.0,
+        },
+        target_dpi: 300,
+        scale_factor: 1.0,
+        auto_adjusted: false,
+        final_dpi: 150,
+        new_dimensions: None,
+        resample_method: String::new(),
+        dimension_clamped: false,
+        calculated_dpi: None,
+        skipped_resize: true,
+        resize_error: None,
+    });
+    for (key, value) in [
+        (OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, 100),
+        (OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, 200),
+    ] {
+        result.metadata.additional.insert(key.into(), value.into());
+    }
+
+    place_in_render_frame(&mut result, &scan).expect("the geometry frame is verified");
+
+    let element = &result.ocr_internal_document.as_ref().unwrap().elements[0];
+    let bbox = element.bbox.expect("the element keeps its box");
+    assert_eq!((bbox.x0, bbox.y0, bbox.x1, bbox.y1), (20.0, 40.0, 60.0, 120.0));
+    assert_eq!(
+        element.attributes.as_ref().expect("attributes")[OCR_FIRST_READ_BLOCK_ATTRIBUTE],
+        "20 40 60 120",
+        "the recorded first-read block takes the scale of the element box"
+    );
+}

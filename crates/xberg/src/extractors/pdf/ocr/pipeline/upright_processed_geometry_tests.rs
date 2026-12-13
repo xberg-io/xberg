@@ -270,3 +270,29 @@ fn should_reject_missing_invalid_or_unrelated_processed_metadata_for_table_mappi
         );
     }
 }
+
+/// #3984: the return of downscaled raw geometry to the render frame maps the first-read block box a merged
+/// element records with the element box, so the first read's view of the page sits in the render frame.
+#[test]
+fn the_first_read_block_box_scales_with_the_element_box_when_raw_geometry_returns_to_the_render_frame() {
+    use crate::types::internal::OCR_FIRST_READ_BLOCK_ATTRIBUTE;
+    let render = (160, 240);
+    let mut result = fixture(Some((120, 80)));
+    result.raw_ocr_source_frame = Some(crate::types::formats::RawOcrSourceFrame { dimensions: (240, 160) });
+    result.ocr_internal_document.as_mut().unwrap().elements[0]
+        .attributes
+        .get_or_insert_with(Default::default)
+        .insert(OCR_FIRST_READ_BLOCK_ATTRIBUTE.to_owned(), "20 40 50 60".to_owned());
+
+    undo_upright_raster_correction(&mut result, 90, 240, 160);
+    assert!(super::raw_workspace_geometry::normalize(&mut result, render, true));
+
+    let element = &result.ocr_internal_document.as_ref().unwrap().elements[0];
+    let bbox = element.bbox.expect("the element keeps its box");
+    assert_eq!((bbox.x0, bbox.y0, bbox.x1, bbox.y1), (80.0, 140.0, 120.0, 200.0));
+    assert_eq!(
+        element.attributes.as_ref().expect("attributes")[OCR_FIRST_READ_BLOCK_ATTRIBUTE],
+        "80 140 120 200",
+        "the recorded first-read block takes the turn and the scale of the element box"
+    );
+}
