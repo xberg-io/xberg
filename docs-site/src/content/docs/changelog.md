@@ -216,6 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** a Type 3 glyph procedure is clipped by the clip in force where the text is shown, both a `W n` clip and the `/BBox` or caller clip of the form it is shown in, instead of painting past it; the procedure's own clip narrows that clip (#4222).
 - **asciidoc:** an escaped pipe (`\|`) inside a table cell stays a literal pipe in the cell instead of splitting it (#4233).
 - **pdf:** an embedded Type 1 or CFF font whose `/Encoding` is a bare name such as `/WinAnsiEncoding` now decodes through that named encoding wherever it defines the code; the font program's built-in encoding only fills codes the named encoding leaves undefined (ISO 32000-1 §9.6.6.1). Previously the built-in entries overrode the named encoding, so a font whose program remapped a defined code (for example a space at 0xCA) decoded to the program's glyph instead of the named encoding's (#4033).
 - **tesseract:** the paragraph-metadata test no longer assumes a paragraph without a model is skipped. Tesseract 5.5.5 defines every output of `PageIterator::ParagraphInfo` (justification unknown, not a list item, not a crown, indent 0), so such a paragraph is now reported with those defaults; the test accepts either outcome and checks the values stay fixed across reads.
