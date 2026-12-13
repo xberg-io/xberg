@@ -16,6 +16,7 @@ use tempfile::tempdir;
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_xberg"))
         .args(args)
+        .env_remove("XBERG_EMIT_STAGE_TIMING")
         .output()
         .unwrap_or_else(|error| panic!("failed to run `xberg {}`: {error}", args.join(" ")))
 }
