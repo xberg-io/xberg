@@ -129,7 +129,12 @@ pub fn closes_column_set(above: &[ColumnLine], tail: &ColumnLine) -> bool {
         (false, true) => false,
         _ => return false,
     };
-    if above.iter().any(|line| !(line.y > tail.y)) {
+    // A line whose position is NaN, or that is not higher than the tail, keeps the tail in its own
+    // column: a position that cannot be ordered gives no evidence that the column set ended.
+    if above
+        .iter()
+        .any(|line| line.y.partial_cmp(&tail.y) != Some(std::cmp::Ordering::Greater))
+    {
         return false;
     }
     let other_ink = |line: &&ColumnLine| if left { line.right_ink } else { line.left_ink };
@@ -202,6 +207,14 @@ mod tests {
         }
         assert!(closes_column_set(&page, &line(617.7 - 28.9, 8.0, true, false)));
         assert!(!closes_column_set(&page, &line(617.7 - 28.9, 11.0, true, false)));
+    }
+
+    #[test]
+    fn a_position_that_is_not_a_number_never_closes_the_set() {
+        let mut page = columns();
+        page.push(line(f32::NAN, 11.0, true, true));
+        assert!(!closes_column_set(&page, &line(592.0 - 36.0, 11.0, true, false)));
+        assert!(!closes_column_set(&columns(), &line(f32::NAN, 11.0, true, false)));
     }
 
     #[test]
