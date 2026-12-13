@@ -1,8 +1,8 @@
 //! Rust-only engine extension seams.
 //!
 //! Cache and progress are injectable through [`EngineBuilder`](super::EngineBuilder).
-//! The remaining traits expose standalone Rust primitives for structured extraction,
-//! preset lookup, LLM calls, and model resolution; they are not Engine configuration.
+//! The remaining traits expose standalone Rust primitives for preset lookup and
+//! LLM calls; they are not Engine configuration.
 //!
 //! These are deliberately **not** part of the language-binding surface: the
 //! whole `engine` module is a bare `pub mod engine;` in `lib.rs` whose files are
@@ -18,11 +18,6 @@ mod progress;
 mod llm_client;
 #[cfg(feature = "presets")]
 mod preset_resolver;
-#[cfg(feature = "heuristics")]
-mod structured_policy;
-
-#[cfg(feature = "layout-detection")]
-mod model_provider;
 
 pub use cache::{CacheBackend, NoopCache};
 // ~keep Liveness is configuration-dependent: the only consumers are compiled out on
@@ -42,8 +37,3 @@ pub use progress::{NoopProgressSink, ProgressEvent, ProgressSink};
 pub use llm_client::{LiterLlmClient, LlmClient};
 #[cfg(feature = "presets")]
 pub use preset_resolver::{CorePresetResolver, PresetResolver};
-#[cfg(feature = "heuristics")]
-pub use structured_policy::{DefaultStructuredPolicy, StructuredPolicy};
-
-#[cfg(feature = "layout-detection")]
-pub use model_provider::{DefaultModelProvider, ModelId, ModelProvider};
