@@ -224,8 +224,10 @@ fn build_pending_ocr_tasks(
             continue;
         }
         // The PDF states the placed size of a picture on a page: the read takes that resolution
-        // whatever the config sets, and a resolution the caller states still wins. ~keep
-        let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, placed_dpi).into_owned();
+        // whatever the config sets, unless the glyphs imply a lower one, and a resolution the
+        // caller states still wins. ~keep
+        let read_dpi = placed_dpi.map(|placed| read_resolution(&image.data, placed, ocr_config, config));
+        let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, read_dpi).into_owned();
         ocr_config_clone.inherit_output_format(&config.output_format);
         ocr_config_clone.acceleration = acceleration.clone();
         // Conditional for the same reason as the standalone-image route (GH#1651): do not
@@ -241,6 +243,46 @@ fn build_pending_ocr_tasks(
         });
     }
     pending
+}
+
+/// The resolution the read of a placed picture takes: the lower of its placed resolution and the
+/// one its glyphs imply.
+///
+/// Small text on a picture placed at a low resolution needs the enlargement the glyph estimate
+/// gives, and the placed resolution alone would not enlarge it. The placement bounds the
+/// estimate, so a picture that already is large is not enlarged further. A picture without a
+/// measurable glyph height implies 72 ppi, as a raster of unknown resolution does. A picture
+/// that cannot be decoded, or whose estimate does not fit the workspace, keeps its placed
+/// resolution. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn read_resolution(
+    data: &[u8],
+    placed_dpi: f64,
+    ocr_config: &crate::core::config::OcrConfig,
+    config: &crate::core::config::ExtractionConfig,
+) -> f64 {
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let Ok(rgb) = crate::extraction::image::decode_image_to_rgb8_with_security_limits(data, &limits) else {
+        return placed_dpi;
+    };
+    let target_dpi = ocr_config
+        .tesseract_config
+        .as_ref()
+        .and_then(|tesseract| tesseract.preprocessing.as_ref())
+        .map_or_else(
+            || crate::types::ImagePreprocessingConfig::default().target_dpi,
+            |p| p.target_dpi,
+        );
+    let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
+    let available = limits.max_content_size.saturating_sub(retained) as u64;
+    crate::image::preprocessing::bounded_unknown_raster_dpi(
+        rgb.as_raw(),
+        rgb.width() as usize,
+        rgb.height() as usize,
+        target_dpi,
+        available,
+    )
+    .map_or(placed_dpi, |implied| placed_dpi.min(implied))
 }
 
 /// Spawn one OCR task onto `join_set`, resolving the backend from the registry at spawn time.
