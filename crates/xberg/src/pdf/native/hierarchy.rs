@@ -1578,9 +1578,9 @@ const WATERMARK_MIN_FONT_RATIO: f32 = 1.5;
 /// ([`SegmentData::is_oblique`]) set at least [`WATERMARK_MIN_FONT_RATIO`] times the size of the
 /// upright text beside it. A diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` drawn over every
 /// page of a statement carries no `/Artifact` tag, and was read as a heading on each page. A page
-/// whose watermark-sized oblique text outweighs its upright text, counted in characters, keeps
-/// everything: its oblique text is the page, and the upright text beside it is furniture such as a
-/// folio. ~keep
+/// whose oblique text, of any size, outweighs its upright text, counted in characters, keeps
+/// everything: its oblique text is the page (a rotated body and its larger title), and the upright
+/// text beside it is furniture such as a folio. ~keep
 pub(crate) fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
     let mut upright_sizes: Vec<f32> = segments
         .iter()
@@ -1595,9 +1595,9 @@ pub(crate) fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<Segm
     let is_watermark =
         |segment: &SegmentData| segment.is_oblique() && segment.font_size >= body_size * WATERMARK_MIN_FONT_RATIO;
     let chars = |segment: &SegmentData| segment.text.chars().filter(|c| !c.is_whitespace()).count();
-    let watermark_chars: usize = segments.iter().filter(|segment| is_watermark(segment)).map(chars).sum();
+    let oblique_chars: usize = segments.iter().filter(|segment| segment.is_oblique()).map(chars).sum();
     let upright_chars: usize = segments.iter().filter(|segment| !segment.is_oblique()).map(chars).sum();
-    if watermark_chars >= upright_chars {
+    if oblique_chars >= upright_chars {
         return segments;
     }
     segments.into_iter().filter(|segment| !is_watermark(segment)).collect()
@@ -3268,6 +3268,21 @@ mod tests {
             seg("Page 3", 300.0, 20.0, 7.0, false),
             rotated(seg("Grand opening of the north wing", 80.0, 300.0, 14.0, true), 30.0),
             rotated(seg("Doors open at nine on Saturday", 80.0, 270.0, 14.0, false), 30.0),
+        ];
+        assert_eq!(super::without_oblique_watermarks(segments).len(), 3);
+    }
+
+    /// The rotated body text counts towards the page's oblique text though it is smaller than a
+    /// watermark: with it, the page is oblique, and its larger title is no watermark.
+    #[test]
+    fn rotated_page_keeps_its_title_set_larger_than_the_upright_folio() {
+        let segments = vec![
+            seg("Page 3 of 12", 300.0, 20.0, 7.0, false),
+            rotated(seg("SALE", 80.0, 330.0, 14.0, true), 30.0),
+            rotated(
+                seg("Everything in the store at half price", 80.0, 300.0, 10.0, false),
+                30.0,
+            ),
         ];
         assert_eq!(super::without_oblique_watermarks(segments).len(), 3);
     }
