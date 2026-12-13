@@ -348,3 +348,9 @@ fn should_not_carry_block_attributes_or_titles_across_a_break() {
         assert_eq!(table.attributes.as_ref().and_then(|a| a.get("title")), None, "{brk}");
     }
 }
+
+#[test]
+fn should_keep_an_escaped_pipe_inside_a_table_cell() {
+    let doc = parse("|===\n|a \\| b |c\n|`x \\| y` |d\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a | b", "c"], vec!["x | y", "d"]]);
+}
