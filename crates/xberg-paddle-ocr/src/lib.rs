@@ -53,7 +53,3 @@ pub use ocr_result::{
     Angle, DetailedOcrResult, DetailedTextBlock, DetailedTextLine, OcrResult, Point, RecognizedWord, TextBlock,
     TextBox, TextLine, WordBlock,
 };
-
-/// Backward-compatible name for [`PaddleOcrEngine`].
-#[deprecated(note = "use PaddleOcrEngine")]
-pub type OcrLite = PaddleOcrEngine;
