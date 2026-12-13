@@ -1676,6 +1676,41 @@ fn a_header_cell_with_no_body_cell_under_it_keeps_the_top_of_the_body_as_its_flo
     );
 }
 
+/// The header overlaps a body cell with a top at 20 and one with a top at 60. It must clear the taller one. ~keep
+#[test]
+fn a_header_over_body_cells_of_different_heights_clears_the_tallest_of_them() {
+    let cell = |x1: f32, y1: f32, x2: f32, y2: f32, closed_box: bool| IntersectionCell {
+        x1,
+        y1,
+        x2,
+        y2,
+        closed_box,
+    };
+    let body = [
+        cell(0., 0., 40., 20., true),
+        cell(40., 0., 80., 20., false),
+        cell(40., 20., 80., 60., false),
+    ];
+    let over_the_low_cell = cell(0., 20., 40., 40., false);
+    let mut cells = body.to_vec();
+    cells.push(over_the_low_cell);
+    let joined = attach_spanning_headers(&cells, vec![vec![0, 1, 2], vec![3]], 3);
+    assert_eq!(
+        joined.len(),
+        1,
+        "control: a header over the low cell alone joins: {joined:?}"
+    );
+    let over_both = cell(20., 20., 60., 40., false);
+    let mut cells = body.to_vec();
+    cells.push(over_both);
+    let apart = attach_spanning_headers(&cells, vec![vec![0, 1, 2], vec![3]], 3);
+    assert_eq!(
+        apart.len(),
+        2,
+        "a header that overlaps a cell with a top at 60 stays out: {apart:?}"
+    );
+}
+
 fn plain_cell(x1: f32, y1: f32, x2: f32, y2: f32) -> IntersectionCell {
     IntersectionCell {
         x1,
