@@ -619,3 +619,30 @@ Body.
     );
     assert!(!result.content.contains("textit") && !result.content.contains("thanks"));
 }
+
+#[tokio::test]
+async fn test_latex_thanks_note_with_space_before_brace_is_dropped() {
+    let latex = br"\documentclass{article}
+\title{Notes}
+\author{Ann Lee\thanks {MIT} \and Bo Chen}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee, Bo Chen"));
+    assert!(
+        !result.content.contains("MIT"),
+        "the note is dropped: {}",
+        result.content
+    );
+}
