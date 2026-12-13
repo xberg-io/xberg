@@ -1003,12 +1003,10 @@ const MARKED_CONTENT_WINDOW: usize = 256;
 /// The byte ranges of a stream above 256 KiB in which a marked-content operator reaches the handler, or `None`
 /// when every operator does.
 ///
-/// The region reader of the previous release gave the extractor one range for each `BT` and `Do`: from the `BDC`
-/// or `BMC` that stands within 256 bytes before it, to the `ET` that closes the text object and the `EMC` within
-/// 256 bytes after the `ET`. A scope that opened or closed farther away, such as the layer around a whole page,
-/// never reached the extractor. A range that held a `Q` without its `q` made that reader pass every operator.
-/// The spans of a page carry a marked-content id only from the scopes that reach the extractor, and spans with
-/// different ids are not merged, so the words of such a page depend on which scopes it sees. ~keep
+/// One range for each `BT` and `Do`: from the `BDC` or `BMC` within 256 bytes before it, to the `ET` that closes
+/// the text object and the `EMC` within 256 bytes after the `ET`. A range that holds a `Q` without its `q` makes
+/// every operator reach the handler. Spans with different marked-content ids do not merge, so these ranges
+/// decide the words of a page. ~keep
 fn marked_content_regions(data: &[u8]) -> Option<Vec<(usize, usize)>> {
     let mut regions: Vec<(usize, usize)> = Vec::new();
     for (pos, is_form) in text_triggers(data, 0) {

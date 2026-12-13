@@ -477,3 +477,38 @@ fn an_unbalanced_restore_between_a_scope_and_its_text_drops_the_scope_id_in_a_la
     let text = text_of(one_page_pdf(&c, &[]));
     assert_eq!(words(&text), ["Hello"], "got {text:?}");
 }
+
+/// One text object of the word sheets, `(text)` shown at `x`.
+fn word_text_object(text: &str, x: usize) -> String {
+    format!("BT /F1 12 Tf 1 0 0 1 {x} 100 Tm ({text}) Tj ET ")
+}
+
+/// A scope whose `EMC` stands more than 256 bytes after its text object ends where the range of that text object
+/// ends, so the text object after it carries no id.
+#[test]
+fn a_scope_without_a_near_end_closes_at_the_end_of_its_range_in_a_large_stream() {
+    let mut c = linework(300_000);
+    c.push_str("/Span << /MCID 0 >> BDC ");
+    c.push_str(&word_text_object("Hel", 100));
+    c.push_str(&"q Q ".repeat(100));
+    c.push_str(&word_text_object("lo", 120));
+    c.push_str("EMC ");
+    let text = text_of(one_page_pdf(&c, &[]));
+    assert_eq!(words(&text), ["Hel", "lo"], "got {text:?}");
+}
+
+/// The range of the first text object ends at its `ET` (no `EMC` within 256 bytes), and the range of the second
+/// reaches back to the same `BDC`. The two ranges overlap and form one, so the scope stays open between the text
+/// objects and both spans carry its id.
+#[test]
+fn overlapping_ranges_of_one_scope_form_one_range_in_a_large_stream() {
+    let mut c = linework(300_000);
+    c.push_str("/Span << /MCID 0 >> BDC ");
+    c.push_str(&word_text_object("Hel", 100));
+    c.push_str(&"q Q ".repeat(32));
+    c.push_str(&word_text_object("lo", 120));
+    c.push_str(&"q Q ".repeat(32));
+    c.push_str("EMC ");
+    let text = text_of(one_page_pdf(&c, &[]));
+    assert_eq!(words(&text), ["Hello"], "got {text:?}");
+}
