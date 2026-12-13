@@ -945,18 +945,24 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
     blocked
 }
 
-/// How many rows hold a word, other than a value, that runs across the edge spanning `low..=high`.
+/// How many rows hold a word, other than a value or a glyph, that runs across the edge spanning
+/// `low..=high`.
 ///
 /// Words of a free-text column start wherever the text before them ends, so in a long ledger the
 /// same few lefts recur, with varied words on both sides, and pass every other test of
 /// [`repeated_column_edge_words`]. A bank statement's `INWARD TRANSFER FUNMI | DANJUMA` then split
 /// its description column in two. Text in the other rows of such a column runs across that edge;
-/// only values (a wider amount in a right-aligned column) cross a real column's edge. ~keep
+/// only values (a wider amount in a right-aligned column) cross a real column's edge. A word with
+/// no letter or digit is a marker, not text: a chart legend's `•` glyph box can reach past the
+/// left of the label beside it. ~keep
 fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u32) -> usize {
     rows.iter()
         .filter(|row_words| {
             row_words.iter().any(|word| {
-                word.left + tolerance < low && word.right() > high + tolerance && !text_is_value(&word.text)
+                word.left + tolerance < low
+                    && word.right() > high + tolerance
+                    && word.text.chars().any(char::is_alphanumeric)
+                    && !text_is_value(&word.text)
             })
         })
         .count()
@@ -4913,6 +4919,30 @@ mod tests {
             .map(|row| std::ptr::from_ref(row.last().expect("an amount")))
             .collect();
         assert_eq!(blocked, amounts);
+    }
+
+    /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
+    /// `•` markers' boxes reach past that edge in six rows, but a glyph is not text running across
+    /// a column, so the label edge stays blocked.
+    #[test]
+    fn marker_glyphs_reaching_past_an_edge_do_not_cross_it() {
+        let row_words: Vec<Vec<HocrWord>> = (0..10u32)
+            .map(|i| {
+                let top = 100 + i * 60;
+                let marker = if i < 6 {
+                    word("•", 400, top, 60, 32)
+                } else {
+                    word(&format!("m{i}"), 400, top, 12, 32)
+                };
+                vec![marker, word(&format!("{i}, label{i}"), 440, top, 120, 32)]
+            })
+            .collect();
+        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
+
+        assert_eq!(rows_crossing_edge(&rows, 440, 440, 6), 0);
+        let blocked = repeated_column_edge_words(&rows, 32);
+        let labels: HashSet<*const HocrWord> = row_words.iter().map(|row| std::ptr::from_ref(&row[1])).collect();
+        assert_eq!(blocked, labels);
     }
 
     /// Runs the column-edge scan over `row_words` with a tolerance spanning every edge, returning
