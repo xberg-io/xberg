@@ -211,31 +211,3 @@ fn test_second_run_of_an_extractor_does_not_read_the_sizes_of_the_first() {
     assert_eq!(extractor.extract(b"/Fc Do\n").unwrap().len(), 752);
     assert_eq!(extractor.extract(b"/Fp Do\n").unwrap().len(), 0);
 }
-
-/// A form above 256 KiB is read as one sequence, so its `/PlacedPDF` tag reaches the extractor. The region
-/// reader of the previous release gave the tag to the extractor only when it stood within 256 bytes of a text
-/// object, so a placed copy of the page text in such a form kept its text. A smaller form is the control.
-#[test]
-fn test_placed_copy_in_a_form_above_256_kib_keeps_its_text() {
-    let line = "Duplicated sentence of the page body that a placed copy repeats";
-    let page = format!("BT /F1 12 Tf 72 700 Td ({line}) Tj ET\n/Fm0 Do\n");
-    let placed = format!("/PlacedPDF BMC\nBT /F1 12 Tf 72 600 Td ({line}) Tj ET\nEMC\n");
-    let copies = |pad: usize| {
-        let form = format!("{}{placed}", "q Q\n".repeat(pad));
-        let doc = PdfDocument::from_bytes(build_page_and_form_pdf(&page, &form)).expect("parse pdf");
-        let spans: String = doc
-            .extract_spans(0)
-            .unwrap()
-            .iter()
-            .map(|s| s.text.as_str())
-            .collect::<Vec<_>>()
-            .join(" ");
-        (form.len(), spans.matches("Duplicated sentence").count())
-    };
-    let (small_len, small_copies) = copies(0);
-    assert!(small_len < 256 * 1024);
-    assert_eq!(small_copies, 1, "the control: a small form drops the placed copy");
-    let (large_len, large_copies) = copies(70_000);
-    assert!(large_len > 256 * 1024, "the form must exceed 256 KiB");
-    assert_eq!(large_copies, 2, "a placed copy in a form above 256 KiB keeps its text");
-}

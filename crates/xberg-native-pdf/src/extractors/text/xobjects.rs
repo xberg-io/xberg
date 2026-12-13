@@ -477,12 +477,6 @@ impl<'doc> TextExtractor<'doc> {
                 self.mcid_scope_stack
                     .push(crate::structure::McidScope::Form(xobject_ref));
 
-                // A form above this size is read as one sequence, so its scopes reach the extractor. The region
-                // reader of the previous release gave a placed scope to the extractor only when its tag stood
-                // within 256 bytes of a text object, so a placed region of such a form kept its text. ~keep
-                let large_form = stream_data.len() > crate::content::parser::CAP_COUNTS_EVERY_OPERATOR_UP_TO_BYTES;
-                let enclosing_keep = self.placed_pdf_keep;
-                self.placed_pdf_keep |= large_form;
                 let has_placed_tag = Self::has_placed_tag(&stream_data);
                 let enclosing_hold = self.placed_hold;
                 // The page pre-scan cannot count text behind a Do operator. ~keep
@@ -515,7 +509,6 @@ impl<'doc> TextExtractor<'doc> {
                     .map(|(parent, child)| parent.max(child));
                 self.placed_hold = enclosing_hold;
                 self.placed_hold_scope_start = enclosing_hold_scope;
-                self.placed_pdf_keep = enclosing_keep;
                 // Pop the Form XObject scope pushed before the
                 // content-stream walk. Cleared regardless of parse
                 // success so the parent stream's scope is correctly

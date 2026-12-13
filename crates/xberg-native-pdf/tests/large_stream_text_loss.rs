@@ -400,3 +400,34 @@ fn inline_image_payload_is_not_counted_as_a_graphics_state_save() {
 fn spaced_restore_of_an_inherited_save_is_kept() {
     assert_inherited_restore_survives("Q ");
 }
+
+/// One word cut over two text objects, each inside a marked-content scope that opens `gap` bytes before it.
+/// The words of invented text only. The second text object starts where the gap to the first is just under the
+/// merge limit for spans of one font, so the two spans merge when their ids match and stay apart when they differ.
+fn word_cut_over_two_scopes_sheet(pad: usize, gap: usize) -> Vec<u8> {
+    let apart = "q Q ".repeat(gap / 4);
+    let mut c = linework(pad);
+    c.push_str(&format!(
+        "/Span << /MCID 0 >> BDC {apart}BT /F1 12 Tf 1 0 0 1 100 100 Tm (Hel) Tj ET EMC "
+    ));
+    c.push_str(&format!(
+        "/Span << /MCID 1 >> BDC {apart}BT /F1 12 Tf 1 0 0 1 120 100 Tm (lo) Tj ET EMC "
+    ));
+    one_page_pdf(&c, &[])
+}
+
+/// In a stream above 256 KiB a scope whose `BDC` stands more than 256 bytes before its text object gives its
+/// spans no marked-content id, so the two spans of the word merge. Handing every scope to the extractor gives
+/// the spans two ids, and spans with two ids do not merge.
+#[test]
+fn a_word_over_two_far_marked_content_scopes_stays_whole_in_a_large_stream() {
+    let far = text_of(word_cut_over_two_scopes_sheet(300_000, 400));
+    assert_eq!(words(&far), ["Hello"], "got {far:?}");
+}
+
+/// The scopes that stand next to their text still reach the extractor, so their spans keep their ids.
+#[test]
+fn a_word_over_two_near_marked_content_scopes_keeps_its_ids_in_a_large_stream() {
+    let near = text_of(word_cut_over_two_scopes_sheet(300_000, 40));
+    assert_eq!(words(&near), ["Hel", "lo"], "got {near:?}");
+}

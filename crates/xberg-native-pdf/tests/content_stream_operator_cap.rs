@@ -189,6 +189,18 @@ fn a_large_stream_goes_on_after_junk_inside_a_text_object() {
 }
 
 #[test]
+fn a_large_stream_counts_the_text_object_after_junk_alone() {
+    // The junk ends the first text object, which has no `ET`, so the count restarts at the next `BT`: with a cap of 8
+    // the seven strings of the second text object are all read. If the first text object stayed open, the second
+    // `BT` would count against the first and the cap would end the stream after five of them.
+    let _cap = Cap::set(8);
+    let mut stream = b"BT (a) Tj ".to_vec();
+    stream.extend(std::iter::repeat_n(0x80_u8, 1100));
+    let large = large_stream_of(&stream, b" BT (b) Tj (c) Tj (d) Tj (e) Tj (f) Tj (g) Tj (h) Tj ET");
+    assert_eq!(shown_strings(&large), 8);
+}
+
+#[test]
 fn a_large_stream_of_forms_stops_at_one_million_operators() {
     // `Do` outnumbers `BT` here, so every operator counts against the cap, as it did before the two routes became one.
     let _cap = Cap::built_in();
