@@ -573,17 +573,20 @@ impl OrgModeExtractor {
             }
 
             // Consecutive fixed-width lines (`: text`, or `:` alone) are one example block,
-            // shown without the `: ` prefix.
+            // shown without the `: ` prefix. Empty `:` lines are kept, except at the end of
+            // the block, where they add nothing to the example.
             if Self::is_fixed_width_line(trimmed) {
                 let mut block_content = String::new();
+                let mut first_line = true;
                 while i < lines.len() && Self::is_fixed_width_line(lines[i].trim()) {
-                    if !block_content.is_empty() {
+                    if !first_line {
                         block_content.push('\n');
                     }
+                    first_line = false;
                     block_content.push_str(lines[i].trim().strip_prefix(": ").unwrap_or(""));
                     i += 1;
                 }
-                b.push_code(block_content.trim_end(), None, None, None);
+                b.push_code(block_content.trim_end_matches('\n'), None, None, None);
                 continue;
             }
 
@@ -1564,7 +1567,7 @@ mod tests {
     #[test]
     fn test_fixed_width_lines_are_an_example_block() {
         let doc = OrgModeExtractor::build_internal_document("Output:\n: $ ls\n:   a.txt\n:\n: done\nAfter.\n");
-        let elements: Vec<_> = doc.elements.iter().map(|e| (e.kind.clone(), e.text.as_str())).collect();
+        let elements: Vec<_> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
         assert_eq!(
             elements,
             [
@@ -1573,6 +1576,22 @@ mod tests {
                 (crate::types::internal::ElementKind::Paragraph, "After."),
             ]
         );
+    }
+
+    #[test]
+    fn test_fixed_width_block_keeps_leading_and_drops_trailing_empty_lines() {
+        let code = |src: &str| -> Vec<String> {
+            OrgModeExtractor::build_internal_document(src)
+                .elements
+                .iter()
+                .filter(|e| e.kind == crate::types::internal::ElementKind::Code)
+                .map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(code(":\n: done\n"), ["\ndone"]);
+        assert_eq!(code(":\n:\n: done\n"), ["\n\ndone"]);
+        assert_eq!(code(": done\n:\n:\n"), ["done"]);
+        assert_eq!(code(":\n: done\n:\n"), ["\ndone"]);
     }
 
     #[test]
