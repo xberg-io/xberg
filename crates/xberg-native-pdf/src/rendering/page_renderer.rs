@@ -24,7 +24,7 @@ use crate::content::parser::parse_content_stream;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
-use crate::rendering::ext_gstate::{ParsedExtGState, parse_ext_g_state_inner};
+use crate::rendering::ext_gstate::{ExtGStateFont, ParsedExtGState, parse_ext_g_state_inner};
 use crate::rendering::path_rasterizer::PathRasterizer;
 use crate::rendering::resolution::{
     DeviceColor, IccTransformCache, LogicalColor, PaintIntent, PaintKind, PaintSide, ResolutionContext,
@@ -283,6 +283,8 @@ pub struct PageRenderer {
     image_selection_matches: usize,
     /// Font cache (name -> FontInfo) for current context
     fonts: HashMap<String, Arc<FontInfo>>,
+    /// The font reference of each key of `fonts` that an ExtGState `/Font` registered.
+    ext_g_state_fonts: HashMap<String, (Arc<FontInfo>, Object)>,
     /// Color space cache (name -> Object) for current context
     color_spaces: HashMap<String, Object>,
     /// Snapshot of `options.excluded_layers` wrapped in an `Arc` so that every
@@ -706,6 +708,7 @@ impl PageRenderer {
         self.reported_source_budget_exceeded = false;
         self.source_image_budget = png_budget.map(|budget| image_budget::ImageBudget::new(budget.max_working_bytes));
         self.fonts.clear();
+        self.ext_g_state_fonts.clear();
         self.color_spaces.clear();
         // The qcms transform cache is per-page: dropping every entry
         // keeps memory bounded when the renderer is reused across many
@@ -2939,11 +2942,13 @@ impl PageRenderer {
         let parent_shape = self.knockout_shape.take();
         self.knockout_shape = parent_shape.as_ref().map(|_| KnockoutShape::new(cw, ch));
         let saved_fonts = self.fonts.clone();
+        let saved_ext_g_state_fonts = self.ext_g_state_fonts.clone();
         let saved_cs = self.color_spaces.clone();
         let _ = self.load_resources(doc, &pattern_resources);
         let render_res =
             self.execute_operators(&mut cell, cell_transform, &cell_ops, doc, page_num, &pattern_resources);
         self.fonts = saved_fonts;
+        self.ext_g_state_fonts = saved_ext_g_state_fonts;
         self.color_spaces = saved_cs;
         self.cmyk_sidecar = saved_sidecar;
         let cell_shape = self.knockout_shape.take();
@@ -3669,6 +3674,7 @@ impl PageRenderer {
                                 };
 
                                 let old_fonts = self.fonts.clone();
+                                let old_ext_g_state_fonts = self.ext_g_state_fonts.clone();
                                 let old_cs = self.color_spaces.clone();
                                 if let Some(res) = dict.get("Resources") {
                                     let res_obj = match doc.resolve_object(res) {
@@ -3694,6 +3700,7 @@ impl PageRenderer {
                                 )?;
 
                                 self.fonts = old_fonts;
+                                self.ext_g_state_fonts = old_ext_g_state_fonts;
                                 self.color_spaces = old_cs;
                             }
                         }

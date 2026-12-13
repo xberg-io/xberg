@@ -1,15 +1,32 @@
 //! API server startup functions.
 
-use std::net::{IpAddr, SocketAddr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 
 use crate::{
     ExtractionConfig, Result, core::ServerConfig, extractors, plugins::startup_validation::validate_plugins_at_startup,
 };
 
 use super::{
-    auth::ApiAuth, config::load_server_config, router::create_router_with_limits_and_server_config,
+    auth::ApiAuth,
+    config::load_server_config,
+    readiness::{Readiness, WarmFamily, families_from_env, spawn_warming},
+    router::create_router_with_readiness,
     types::ApiSizeLimits,
 };
+
+/// Read `XBERG_WARM` and build the gate `/ready` reports: closed while families are warming.
+fn warm_plan(config: &ExtractionConfig) -> Result<(Vec<WarmFamily>, Arc<ExtractionConfig>, Readiness)> {
+    let families = families_from_env(config)?;
+    let readiness = if families.is_empty() {
+        Readiness::ready()
+    } else {
+        Readiness::warming()
+    };
+    Ok((families, Arc::new(config.clone()), readiness))
+}
 
 /// Wait for a shutdown signal: SIGTERM on Unix platforms or Ctrl-C on all platforms.
 ///
@@ -95,7 +112,7 @@ async fn shutdown_signal() {
 /// export XBERG_HOST=0.0.0.0
 /// export XBERG_PORT=8000
 ///
-/// # Authentication: bearer token required on every route except GET /health.
+/// # Authentication: bearer token required on every route except GET /health and GET /ready.
 /// # Binding a non-loopback host without a token is refused unless
 /// # XBERG_ALLOW_UNAUTHENTICATED=true is set.
 /// export XBERG_API_TOKEN="<secret>"
@@ -224,7 +241,8 @@ pub async fn serve_with_config_and_limits(
     };
 
     let addr = SocketAddr::new(ip, port);
-    let app = create_router_with_limits_and_server_config(config, limits, server_config);
+    let (warm_families, warm_config, readiness) = warm_plan(&config)?;
+    let app = create_router_with_readiness(config, limits, server_config, readiness.clone());
 
     extractors::ensure_initialized()?;
     validate_plugins_at_startup()?;
@@ -234,6 +252,10 @@ pub async fn serve_with_config_and_limits(
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(crate::XbergError::from)?;
+
+    if !warm_families.is_empty() {
+        spawn_warming(warm_families, warm_config, readiness);
+    }
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
@@ -288,7 +310,8 @@ pub async fn serve_with_server_config(extraction_config: ExtractionConfig, serve
     );
 
     let addr = SocketAddr::new(ip, server_config.port);
-    let app = create_router_with_limits_and_server_config(extraction_config, limits, server_config.clone());
+    let (warm_families, warm_config, readiness) = warm_plan(&extraction_config)?;
+    let app = create_router_with_readiness(extraction_config, limits, server_config.clone(), readiness.clone());
 
     extractors::ensure_initialized()?;
     validate_plugins_at_startup()?;
@@ -304,6 +327,10 @@ pub async fn serve_with_server_config(extraction_config: ExtractionConfig, serve
     let listener = tokio::net::TcpListener::bind(addr)
         .await
         .map_err(crate::XbergError::from)?;
+
+    if !warm_families.is_empty() {
+        spawn_warming(warm_families, warm_config, readiness);
+    }
 
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
