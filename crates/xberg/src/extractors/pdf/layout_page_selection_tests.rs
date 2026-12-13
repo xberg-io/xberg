@@ -129,13 +129,15 @@ struct CountingCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, _key: &str) -> Option<Vec<u8>> {
+    async fn get(&self, _key: &str) -> crate::Result<Option<bytes::Bytes>> {
         self.gets.fetch_add(1, Ordering::SeqCst);
         let document = crate::ExtractedDocument {
             content: "WRONG CACHED DOCUMENT".to_string(),
             ..Default::default()
         };
-        Some(rmp_serde::to_vec_named(&crate::ExtractionResult::single(document)).unwrap())
+        Ok(Some(bytes::Bytes::from(
+            rmp_serde::to_vec_named(&crate::ExtractionResult::single(document)).unwrap(),
+        )))
     }
 
     async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {

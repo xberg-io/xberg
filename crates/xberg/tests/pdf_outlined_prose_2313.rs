@@ -508,11 +508,13 @@ struct DocumentCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for DocumentCache {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
+    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
         let guard = self.entry.lock().unwrap();
-        let (_, bytes) = guard.as_ref().filter(|(stored_key, _)| stored_key == key)?;
+        let Some((_, bytes)) = guard.as_ref().filter(|(stored_key, _)| stored_key == key) else {
+            return Ok(None);
+        };
         self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Some(bytes.clone())
+        Ok(Some(bytes::Bytes::from(bytes.clone())))
     }
 
     async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {

@@ -99,8 +99,8 @@ struct CountingCache {
 
 #[async_trait::async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
-        self.entries.lock().unwrap().get(key).cloned()
+    async fn get(&self, key: &str) -> crate::Result<Option<bytes::Bytes>> {
+        Ok(self.entries.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
     }
     async fn put(&self, key: &str, value: Vec<u8>, _: Option<std::time::Duration>) {
         self.entries.lock().unwrap().insert(key.into(), value);

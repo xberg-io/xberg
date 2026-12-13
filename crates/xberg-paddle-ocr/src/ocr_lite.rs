@@ -980,10 +980,6 @@ impl PaddleOcrEngine {
     }
 }
 
-/// Backward-compatible name for [`PaddleOcrEngine`].
-#[deprecated(note = "use PaddleOcrEngine")]
-pub type OcrLite = PaddleOcrEngine;
-
 #[path = "ocr_lite/classifier.rs"]
 mod classifier;
 

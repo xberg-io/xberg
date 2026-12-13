@@ -45,11 +45,24 @@ Values are validated against `values.schema.json`. Common keys:
 | `xberg.apiTokenSecret.name` | `""`        | Existing Secret with the API bearer token (`XBERG_API_TOKEN`); required unless `allowUnauthenticated` is true. |
 | `xberg.apiTokenSecret.key`  | `token`     | Key in that Secret.                                      |
 | `xberg.allowUnauthenticated` | `false`    | Start without a token (`XBERG_ALLOW_UNAUTHENTICATED`).   |
+| `xberg.warm` | `""` | Model families to build before the pod is ready (`XBERG_WARM`: `layout`, `embeddings`); the readiness probe hits `GET /ready`, which answers 503 until done. `embeddings` needs startup `chunking.embedding` config (see below). |
 | `cache.enabled`      | `true`             | Persist downloaded models on a PVC (90 MB–1.2 GB each). |
 | `cache.size`         | `2Gi`              | Cache PVC size.                                          |
 | `cache.seedFromImage` | `true`            | Copy the image's `/app/.xberg` models into the cache volume at pod start. |
 
 See [`values.yaml`](values.yaml) for the full, commented list.
+
+## Startup warming
+
+`xberg.warm` sets `XBERG_WARM`: the server builds the listed model sessions at startup and `GET /ready`
+returns 503 until they are done (`/health` stays 200). `layout` needs no extra configuration.
+
+`embeddings` warms the model named by the startup extraction config's `chunking.embedding`. The stock
+config has no `chunking`, and then `serve` exits at startup with a validation error instead of staying at
+503. The chart cannot set `chunking.embedding` itself: `XBERG_CHUNKING_*` variables do not select an
+embedding model and the container args are fixed. Supply it with an `xberg.toml` (or `.yaml`/`.json`) in
+the container's working directory, which `serve` auto-discovers (for example a ConfigMap mounted through a
+derived image or your own deployment overlay), and leave `xberg.warm` empty otherwise.
 
 ## Tesseract models
 

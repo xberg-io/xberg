@@ -904,6 +904,28 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     }
 }
 
+/// The layout rasters are held past routing only for a reader that will look at them.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "formula-recognition",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn layout_rasters_are_kept_past_routing_only_for_a_configured_reader() {
+    let mut config = ExtractionConfig::default();
+    assert!(!layout_rasters_read_after_routing(&config));
+
+    config.layout = Some(crate::core::config::LayoutDetectionConfig::default());
+    assert!(!layout_rasters_read_after_routing(&config));
+
+    config.layout = Some(crate::core::config::LayoutDetectionConfig {
+        formula_model: Some(crate::core::config::layout::FormulaModel::LatexOcr),
+        ..Default::default()
+    });
+    assert!(layout_rasters_read_after_routing(&config));
+}
+
 /// One rotated page must not withhold the other pages' layout from the native readers, and must
 /// itself read as a skipped page: placeholder raster, no detections and no hints.
 #[cfg(all(

@@ -277,12 +277,6 @@ impl LayoutDetection {
             bbox,
         }
     }
-
-    /// Deprecated: use the `class_name` field directly.
-    #[deprecated(since = "1.1.0", note = "Use `class_name` field instead")]
-    pub fn class(&self) -> LayoutClass {
-        self.class_name
-    }
 }
 
 impl fmt::Display for LayoutDetection {
