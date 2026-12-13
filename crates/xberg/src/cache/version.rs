@@ -176,7 +176,8 @@
 /// Invalidate cached PDFs whose untyped pagination header over a table, such as its spanning header line, was dropped as a running header (#3982). ~keep
 /// Invalidate cached PDFs whose document structure deleted the spaces between Hangul words, and whose Korean page then failed the structure coverage check and fell back to flat text (#4059). ~keep
 /// Invalidate cached PDFs that joined one-line entries set apart by space after, such as opening hours, into one paragraph when the entries end without punctuation (#3987). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 73;
+/// Invalidate cached PDFs whose restored native row of one-character values, such as a count of 5 and 3, was written beside the OCR copy of it (#4025). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 74;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
