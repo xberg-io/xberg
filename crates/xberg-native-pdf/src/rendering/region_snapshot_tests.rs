@@ -267,3 +267,220 @@ fn soft_mask_transfer_yielding_nan_matches_the_whole_page_snapshot() {
     );
     assert_narrowed_matches_full(&doc, "NaN transfer");
 }
+
+/// A one-page document painting `content` under ExtGState `/GS` (entries `ext_g_state`) with the
+/// colour spaces `color_spaces`; `/SM` is the luminosity form of [`SOFT_MASK`] and `intent` adds a
+/// CMYK OutputIntent so the compose-first and overprint corrections run through an ICC profile.
+fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: bool) -> PdfDocument {
+    let catalog = if intent {
+        "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
+         /OutputCondition (Constant) /DestOutputProfile 7 0 R >>] >>"
+    } else {
+        "<< /Type /Catalog /Pages 2 0 R >>"
+    };
+    let mask = format!(
+        "0.8 g 0 0 {} {SIZE} re f 0.3 g {} 0 {} {SIZE} re f",
+        SIZE / 2,
+        SIZE / 2,
+        SIZE / 2
+    );
+    let icc = super::super::own_colour_mirror_tests::constant_cmyk_icc();
+    let mut profile = format!("<< /N 4 /Length {} >>\nstream\n", icc.len()).into_bytes();
+    profile.extend_from_slice(&icc);
+    profile.extend_from_slice(b"\nendstream");
+    let bodies: Vec<Vec<u8>> = vec![
+        catalog.as_bytes().to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIZE} {SIZE}] /Contents 4 0 R \
+             /Resources << /ExtGState << /GS << {ext_g_state} >> >> /ColorSpace << {color_spaces} >> >> >>"
+        )
+        .into_bytes(),
+        stream("", content).into_bytes(),
+        b"<< >>".to_vec(),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 {SIZE} {SIZE}] \
+                 /Group << /S /Transparency /CS /DeviceGray >>"
+            ),
+            &mask,
+        )
+        .into_bytes(),
+        profile,
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        bytes.extend_from_slice(body);
+        bytes.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = bytes.len();
+    bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", bodies.len() + 1).as_bytes());
+    for offset in &offsets {
+        bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            bodies.len() + 1
+        )
+        .as_bytes(),
+    );
+    PdfDocument::from_bytes(bytes).expect("synthetic PDF")
+}
+
+/// [`render_both`] with the CMYK sidecar plane forced on, so the sidecar mirrors take snapshots.
+fn render_paint_both(doc: &PdfDocument) -> ((Vec<u8>, usize), (Vec<u8>, usize)) {
+    let render = |full: bool| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.full_group_snapshots = full;
+        renderer.force_cmyk_sidecar = true;
+        let image = renderer.render_page(doc, 0).expect("synthetic page renders");
+        assert_eq!(image.data.len(), FULL_BYTES, "the page renders at one pixel per point");
+        (image.data, renderer.rgba_snapshot_bytes.load(Ordering::Relaxed))
+    };
+    (render(false), render(true))
+}
+
+fn assert_paint_matches_full(doc: &PdfDocument, case: &str) {
+    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_paint_both(doc);
+    assert!(
+        narrowed == full,
+        "{case}: a paint snapshot of the paint's bounds must render the same bytes as a whole-page one"
+    );
+    assert!(full_bytes > 0, "{case}: the control must take a paint snapshot");
+    assert!(
+        narrowed_bytes < full_bytes,
+        "{case}: the snapshots must be narrowed ({narrowed_bytes} of {full_bytes} bytes)"
+    );
+}
+
+const OVERPRINT: &str = "/OP true /op true /OPM 1";
+const SEPARATION: &str = "/Spot [/Separation /Spot /DeviceCMYK << /FunctionType 2 /Domain [0 1] \
+                          /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>]";
+
+#[test]
+fn overprinted_fills_match_the_whole_page_snapshot() {
+    let content = "/GS gs 1 0 0 0 k 10.3 10.3 20 20 re f 0 1 0 0 k 18.6 18.2 20 20 re f \
+                   0 0 1 0 k 50 50 20 20 re f";
+    for intent in [false, true] {
+        let doc = paint_document(content, OVERPRINT, "", intent);
+        assert_paint_matches_full(&doc, &format!("overprint fill intent={intent}"));
+    }
+}
+
+#[test]
+fn overprinted_strokes_reach_their_joins_and_caps() {
+    // A sharp mitred join reaches many half-widths past the vertex; square caps reach past the ends.
+    let content = "/GS gs 0 0 1 0 K 8 w 0 j 10 M 12 12 m 50 20 l 12 25 l S \
+                   2 J 6 w 0 1 0 0 K 55 55 m 60 60 l S 1 j 1 J 10 w 20 45 m 21 45 l S";
+    for intent in [false, true] {
+        let doc = paint_document(content, OVERPRINT, "", intent);
+        assert_paint_matches_full(&doc, &format!("overprint stroke intent={intent}"));
+    }
+}
+
+#[test]
+fn hairline_and_transformed_strokes_match_the_whole_page_snapshot() {
+    let content = "/GS gs 0 0 0 1 K 0 w 5 5 m 58 40 l S q 0.6 0.4 -0.3 0.8 20 4 cm 3 w 0 j 4 4 m 30 4 l 4 30 l S Q";
+    let doc = paint_document(content, OVERPRINT, "", true);
+    assert_paint_matches_full(&doc, "hairline and skewed stroke");
+}
+
+#[test]
+fn fill_and_stroke_combinations_match_the_whole_page_snapshot() {
+    let content = "/GS gs 0.2 0.7 0 0.1 k 0 0 1 0 K 5 w 15.5 15.5 30 30 re B 1 0 0 0 k 40 40 30 30 re b";
+    for ext in [OVERPRINT, "/ca 0.5 /CA 0.5", "/ca 0.5 /OP true /op true"] {
+        let doc = paint_document(content, ext, "", true);
+        assert_paint_matches_full(&doc, &format!("B and b under {ext}"));
+    }
+}
+
+#[test]
+fn transparent_cmyk_paints_match_the_whole_page_snapshot() {
+    let content = "/GS gs 0.2 0.7 0 0.1 k 12 12 30 30 re f 0.9 0 0.4 0 K 3 w 20 20 40 40 re S";
+    for ext in ["/ca 0.5 /CA 0.5", "/BM /Multiply /ca 0.8 /CA 0.8"] {
+        let doc = paint_document(content, ext, "", true);
+        assert_paint_matches_full(&doc, &format!("transparent cmyk {ext}"));
+    }
+}
+
+#[test]
+fn opaque_sidecar_paints_match_the_whole_page_snapshot() {
+    let content = "0.2 0.7 0 0.1 k 12.4 12.4 30 30 re f 0 0.5 0.5 0 K 4 w 8 8 m 50 30 l S \
+                   0.3 0.6 0.9 rg 30 30 25 25 re f 0.1 0.2 0.3 RG 3 w 40 5 20 20 re S";
+    // `/GS` declares overprint so the page gets a sidecar, but the content never selects it.
+    let doc = paint_document(content, OVERPRINT, "", false);
+    assert_paint_matches_full(&doc, "opaque cmyk and rgb under a sidecar");
+}
+
+#[test]
+fn spot_ink_paints_match_the_whole_page_snapshot() {
+    let content = "/GS gs /Spot cs 0.8 scn 12.3 12.3 30 30 re f /Spot CS 0.6 SCN 5 w 30 30 m 60 60 l S";
+    for ext in ["/ca 0.5", OVERPRINT] {
+        let doc = paint_document(content, ext, SEPARATION, true);
+        assert_paint_matches_full(&doc, &format!("spot ink under {ext}"));
+    }
+}
+
+#[test]
+fn soft_masked_path_paints_match_the_whole_page_snapshot() {
+    // The mask's NaN transfer makes the blend leave the unpainted half untouched.
+    let content = "/GS gs 0 0.4 1 rg 20.3 10 30.5 25 re f 1 j 1 J 6 w 1 0 0 RG 10 40 m 55 50 l S \
+                   0.2 0.8 0.1 rg 0 0 0 RG 2 w 30 30 20.5 20.5 re B";
+    for blend in ["Normal", "Multiply", "Hue"] {
+        let doc = paint_document(content, &format!("{SOFT_MASK_SM} /BM /{blend}"), "", false);
+        assert_paint_matches_full(&doc, &format!("soft-masked path paints {blend}"));
+    }
+}
+
+const SOFT_MASK_SM: &str = "/SMask << /Type /Mask /S /Luminosity /G 6 0 R /BC [0.5] >> /ca 0.7";
+
+#[test]
+fn paint_bounds_cover_the_stroke_and_stay_on_the_raster() {
+    let pixmap = Pixmap::new(64, 64).expect("pixmap");
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(10.0, 10.0);
+    builder.line_to(20.0, 10.0);
+    let path = builder.finish().expect("path");
+    let identity = tiny_skia::Transform::identity();
+    let fill = path_paint_bounds(&pixmap, &path, identity, None).expect("fill bounds");
+    assert_eq!(
+        (fill.left, fill.top, fill.right, fill.bottom),
+        (8, 8, 22, 12),
+        "the fill bounds grow by the anti-aliasing margin"
+    );
+    let gs = crate::content::graphics_state::GraphicsState {
+        line_width: 4.0,
+        ..Default::default()
+    };
+    let stroke = path_paint_bounds(&pixmap, &path, identity, Some(&gs)).expect("stroke bounds");
+    assert!(stroke.left <= 8 - 2 && stroke.top <= 10 - 2 - 2 && stroke.bottom >= 10 + 2 + 2);
+    let beyond = tiny_skia::Transform::from_translate(100.0, 0.0);
+    assert_eq!(
+        path_paint_bounds(&pixmap, &path, beyond, None),
+        None,
+        "a paint past the raster holds nothing"
+    );
+}
+
+#[test]
+fn paint_bounds_reach_a_wide_stroke_under_a_tiny_transform() {
+    let pixmap = Pixmap::new(64, 64).expect("pixmap");
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(0.0, 0.0);
+    builder.line_to(1.0, 0.0);
+    let path = builder.finish().expect("path");
+    let tiny = tiny_skia::Transform::from_row(1e-25, 0.0, 0.0, 1e-25, 32.0, 32.0);
+    let gs = crate::content::graphics_state::GraphicsState {
+        line_width: 1e26,
+        ..Default::default()
+    };
+    let stroke = path_paint_bounds(&pixmap, &path, tiny, Some(&gs)).expect("stroke bounds");
+    assert!(
+        stroke.left <= 32 - 5 && stroke.right >= 32 + 5 && stroke.top <= 32 - 5 && stroke.bottom >= 32 + 5,
+        "a stroke reaching 5 device pixels is covered, got {stroke:?}"
+    );
+}

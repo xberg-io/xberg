@@ -443,8 +443,7 @@ fn test_parse_trailer_empty_input() {
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_page_count_u32_zero_pages() {
+fn test_page_count_zero_pages() {
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let off1 = pdf.len();
     pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
@@ -456,7 +455,7 @@ fn test_page_count_u32_zero_pages() {
     pdf.extend_from_slice(format!("{:010} 00000 n \n", off1).as_bytes());
     pdf.extend_from_slice(format!("{:010} 00000 n \n", off2).as_bytes());
     pdf.extend_from_slice(format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref_off).as_bytes());
-    assert_eq!(PdfDocument::from_bytes(pdf).unwrap().page_count_u32(), 0);
+    assert_eq!(PdfDocument::from_bytes(pdf).unwrap().page_count().unwrap(), 0);
 }
 
 /// Regression test: validate_object_at_offset must return true for

@@ -356,21 +356,6 @@ pub(crate) fn append_transition_row<T: Copy + Into<u32>>(
     Ok(())
 }
 
-/// Decompresses CCITT Group 4 encoded data (legacy API for backwards compatibility).
-///
-/// This is a convenience function that uses default CCITT parameters.
-#[deprecated(since = "0.1.5", note = "Use decompress_ccitt with CcittParams instead")]
-pub fn decompress_ccitt_group4(data: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
-    let params = CcittParams {
-        columns: width,
-        rows: Some(height),
-        // Table 11: K < 0 is Group 4; the default K = 0 is Group 3 one-dimensional.
-        k: -1,
-        ..Default::default()
-    };
-    decompress_ccitt(data, &params)
-}
-
 /// Invert all bits in a bilevel image.
 ///
 /// This is used when /BlackIs1=true to convert from:
@@ -535,12 +520,9 @@ mod tests {
 mod group4_entry_point_tests {
     use super::*;
 
-    /// A Group 4 stream is two-dimensional only; an EOFB alone decodes to zero
-    /// rows under Group 4 and is rejected by the Group 3 decoder, so the
-    /// reported row count tells which decoder the legacy entry point asked for.
+    /// `k < 0` selects Group 4; the default `k = 0` is Group 3 one-dimensional.
     #[test]
-    #[allow(deprecated)]
-    fn test_group4_entry_point_requests_group4() {
+    fn test_negative_k_requests_group4() {
         let params = CcittParams {
             columns: 8,
             rows: Some(1),
@@ -561,8 +543,11 @@ mod group4_entry_point_tests {
         let g4 = [0b1000_0000, 0b0001_0000, 0b0000_0001];
         let (_, rows_valid) = decompress_ccitt_reporting(&g4, &params).expect("group 4 decode");
         assert_eq!(rows_valid, 1, "one all-white row decodes under Group 4");
-        let legacy = decompress_ccitt_group4(&g4, 8, 1).expect("legacy entry point");
-        assert_eq!(legacy, vec![0x00], "legacy entry point must decode as Group 4");
+        assert_eq!(
+            decompress_ccitt(&g4, &params).expect("group 4 decode"),
+            vec![0x00],
+            "an all-white row decodes to zero bytes"
+        );
 
         // An all-white row is also what a failed decode falls back to, so a row with ink is what
         // tells decoding from blank substitution. Horizontal mode: white run 2, black run 6, EOFB.
@@ -572,11 +557,6 @@ mod group4_entry_point_tests {
             (reported.as_slice(), rows_valid),
             (&[0x3F][..], 1),
             "test premise: the row carries ink"
-        );
-        let legacy = decompress_ccitt_group4(&g4_ink, 8, 1).expect("legacy entry point");
-        assert_eq!(
-            legacy, reported,
-            "legacy entry point must decode a row with ink as Group 4"
         );
     }
 }
