@@ -11393,7 +11393,11 @@ mod formula_provider_and_warnings {
     #[tokio::test]
     #[serial]
     async fn native_route_reads_the_provider_the_layout_stage_ended_on() {
-        assert_layout_stage_provider_is_read(Route::Native).await;
+        // The run handed in ended on CPU after a retry: a platform without RT-DETR's CPU choice for auto, which
+        // the next test pins. ~keep
+        layout_runner::STUB_RTDETR_CPU_FOR_AUTO
+            .scope(false, assert_layout_stage_provider_is_read(Route::Native))
+            .await;
     }
 
     /// One entry per layout attempt: the run it belongs to (0 for the first run that finished) and the provider
@@ -11457,14 +11461,19 @@ mod formula_provider_and_warnings {
         let content = build_two_page_text_pdf();
 
         let (model, attempts) = layout_model(vec![true]);
-        let result = layout_runner::STUB_LAYOUT_RUN
+        // A platform where the layout model starts on the configured provider, so that it can retry on CPU. On
+        // macOS it starts on CPU for an automatic provider and has no retry. ~keep
+        let result = layout_runner::STUB_RTDETR_CPU_FOR_AUTO
             .scope(
-                model,
-                PdfExtractor::new().extract_core_native(
-                    PdfSource::Borrowed(&content),
-                    "application/pdf",
-                    &config,
-                    None,
+                false,
+                layout_runner::STUB_LAYOUT_RUN.scope(
+                    model,
+                    PdfExtractor::new().extract_core_native(
+                        PdfSource::Borrowed(&content),
+                        "application/pdf",
+                        &config,
+                        None,
+                    ),
                 ),
             )
             .await;
@@ -11673,10 +11682,14 @@ mod formula_provider_and_warnings {
         config.ocr.as_mut().expect("the route needs OCR").backend = BACKEND.to_string();
 
         let (model, attempts) = layout_model(vec![true]);
-        let out = layout_runner::STUB_LAYOUT_RUN
+        // A platform where the layout model starts on the configured provider, so that it can retry on CPU. ~keep
+        let out = layout_runner::STUB_RTDETR_CPU_FOR_AUTO
             .scope(
-                model,
-                run_ocr_with_layout(&fixture(), &config, None, None, None, None, None),
+                false,
+                layout_runner::STUB_LAYOUT_RUN.scope(
+                    model,
+                    run_ocr_with_layout(&fixture(), &config, None, None, None, None, None),
+                ),
             )
             .await
             .expect("the whole-document route reads the page");
