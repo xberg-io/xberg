@@ -11,8 +11,7 @@
 //! [`ChunkMetadata::node_ids`](crate::types::ChunkMetadata::node_ids).
 //!
 //! There is currently no byte-offset mapping from rendered output back to individual
-//! [`DocumentNode`](crate::types::document_structure::DocumentNode)s (tracked under #1294;
-//! see [`DocumentStructure::node_rendered_offset`](crate::types::document_structure::DocumentStructure::node_rendered_offset)).
+//! [`DocumentNode`](crate::types::document_structure::DocumentNode)s (tracked under #1294).
 //! In its absence, node-to-chunk membership on a given page is determined by a textual
 //! containment check — the same substring-matching approach
 //! [`locate_page_boundaries`](crate::core::pipeline::features) already uses to align raw page

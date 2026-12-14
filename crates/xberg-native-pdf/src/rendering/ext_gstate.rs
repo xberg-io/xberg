@@ -58,6 +58,44 @@ pub(crate) struct ParsedExtGState {
     /// Dash pattern (ExtGState `/D`, Table 57): on/off lengths and phase.
     /// `None` when the entry is absent or malformed.
     pub(crate) dash: Option<(Vec<f32>, f32)>,
+    /// Text font and size (ExtGState `/Font [fontRef size]`, Table 58). `None` when the
+    /// entry is absent or malformed. Readers load the font and select it as `Tf` does.
+    pub(crate) font: Option<ExtGStateFont>,
+}
+
+/// The `/Font` entry of an ExtGState: an indirect reference to a font dictionary and a size.
+#[derive(Clone, Debug)]
+pub(crate) struct ExtGStateFont {
+    pub(crate) reference: Object,
+    pub(crate) size: f32,
+}
+
+impl ExtGStateFont {
+    /// The preferred key under which readers register the font in a map keyed by resource name.
+    /// A resource can be named the same (`/~gs#205#200` decodes to `~gs 5 0`), so a reader
+    /// registers the font under the first key from [`Self::free_key`] that is not another
+    /// font's.
+    pub(crate) fn key(&self) -> Option<String> {
+        let reference = self.reference.as_reference()?;
+        Some(format!("~gs {} {}", reference.id, reference.generation))
+    }
+
+    /// The key to register this font under: [`Self::key`], extended until it names nothing in
+    /// `fonts` but this font. `Some((key, true))` means the key is free and must be inserted.
+    pub(crate) fn free_key<T>(
+        &self,
+        registered: impl Fn(&str) -> Option<std::sync::Arc<T>>,
+        font: &std::sync::Arc<T>,
+    ) -> Option<(String, bool)> {
+        let mut key = self.key()?;
+        loop {
+            match registered(&key) {
+                Some(existing) if std::sync::Arc::ptr_eq(&existing, font) => return Some((key, false)),
+                Some(_) => key.push('\''),
+                None => return Some((key, true)),
+            }
+        }
+    }
 }
 
 impl ParsedExtGState {
@@ -130,6 +168,7 @@ pub(crate) fn parse_ext_g_state_inner(state_obj: &Object, doc: &impl ObjectResol
             .or_else(|| ca_upper.as_integer().map(|v| v as f32));
     }
     out.dash = read("D").and_then(|d| parse_dash(&d, doc));
+    out.font = read("Font").and_then(|font| parse_font(&font, doc));
     if let Some(bm) = read("BM") {
         out.blend_mode = Some(parse_blend_mode(&bm, doc));
     }
@@ -167,6 +206,26 @@ fn finite_number(obj: &Object, doc: &impl ObjectResolver) -> Option<f32> {
     let obj = doc.resolve_object(obj).ok()?;
     let n = obj.as_real().or_else(|| obj.as_integer().map(|i| i as f64))? as f32;
     n.is_finite().then_some(n)
+}
+
+/// Classify an ExtGState `/Font` value: `[fontRef size]`, the font an indirect reference to a
+/// dictionary. Anything else is ignored, leaving the font in force. ~keep
+fn parse_font(font: &Object, doc: &impl ObjectResolver) -> Option<ExtGStateFont> {
+    let parsed = (|| {
+        let [reference, size] = font.as_array()?.as_slice() else {
+            return None;
+        };
+        reference.as_reference()?;
+        doc.resolve_object(reference).ok()?.as_dict()?;
+        Some(ExtGStateFont {
+            reference: reference.clone(),
+            size: finite_number(size, doc)?,
+        })
+    })();
+    if parsed.is_none() {
+        tracing::debug!(target: crate::LOG_TARGET_ROOT, "ignoring a malformed ExtGState /Font entry");
+    }
+    parsed
 }
 
 /// Classify an ExtGState `/D` value: `[dashArray phase]` with non-negative
