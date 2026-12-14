@@ -1,6 +1,6 @@
 //! Renderer registry.
 
-use crate::plugins::{InternalRenderer, Plugin, Renderer};
+use crate::plugins::{InternalRenderer, Plugin, Renderer, RendererCapabilities};
 use crate::types::internal::InternalDocument;
 use crate::{Result, XbergError};
 use ahash::AHashMap;
@@ -108,6 +108,14 @@ impl InternalRenderer for DocTagsRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_doctags(doc))
     }
+
+    /// A picture is written as an empty `<picture>` element.
+    fn capabilities(&self) -> RendererCapabilities {
+        RendererCapabilities {
+            picture_text: false,
+            ..Default::default()
+        }
+    }
 }
 
 /// Built-in Graphviz DOT renderer.
@@ -122,6 +130,15 @@ impl Plugin for DotRenderer {
 impl InternalRenderer for DotRenderer {
     fn render(&self, doc: &InternalDocument) -> Result<String> {
         Ok(crate::rendering::render_dot(doc))
+    }
+
+    /// DOT output holds diagrams only.
+    fn capabilities(&self) -> RendererCapabilities {
+        RendererCapabilities {
+            paragraph_text: false,
+            picture_text: false,
+            page_content: false,
+        }
     }
 }
 
@@ -389,9 +406,10 @@ impl RendererRegistry {
         name == "html" && self.renderers.get(name).is_some_and(|entry| entry.internal.is_some())
     }
 
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    pub(crate) fn is_registered(&self, name: &str) -> bool {
-        self.renderers.contains_key(name)
+    /// What the renderer `name` keeps, or `None` when no renderer has that name.
+    #[cfg(any(test, all(feature = "ocr", feature = "tokio-runtime")))]
+    pub(crate) fn capabilities(&self, name: &str) -> Option<RendererCapabilities> {
+        self.renderers.get(name).map(|entry| entry.renderer.capabilities())
     }
 
     pub(crate) fn renders_markdown(&self, name: &str) -> bool {
@@ -781,5 +799,48 @@ mod tests {
             registry.render("markdown", &InternalDocument::new("test")).unwrap(),
             "mock-rendered-0-elements"
         );
+    }
+
+    /// Markdown, HTML, DOCX, PDF and plain output count as keeping picture words whatever the
+    /// image element renders as. Every other built-in renderer declares what its output does
+    /// keep of a paragraph and of a picture with OCR text.
+    #[test]
+    fn built_in_renderers_declare_the_text_their_output_keeps() {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+        let mut doc = InternalDocument::new("test");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "paragraphword", 0));
+        doc.push_element(InternalElement::text(ElementKind::Image { image_index: 0 }, "", 0));
+        doc.images = vec![crate::types::ExtractedImage {
+            ocr_result: Some(Box::new(crate::types::ExtractedDocument {
+                content: "pictureword".to_string(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }];
+        let registry = RendererRegistry::new();
+        let names = registry.list();
+        assert!(names.iter().any(|name| name == "dot"), "{names:?}");
+
+        for name in names {
+            let keeps = registry.capabilities(&name).expect("a listed renderer is registered");
+            if matches!(name.as_str(), "markdown" | "html" | "docx" | "pdf" | "plain") {
+                assert_eq!(keeps, RendererCapabilities::default(), "{name}");
+                continue;
+            }
+            let rendered = registry.render(&name, &doc).expect("a built-in renderer renders");
+
+            assert_eq!(
+                keeps.paragraph_text,
+                rendered.contains("paragraphword"),
+                "{name}: {rendered:?}"
+            );
+            assert_eq!(
+                keeps.picture_text,
+                rendered.contains("pictureword"),
+                "{name}: {rendered:?}"
+            );
+            assert!(!keeps.page_content, "{name}");
+        }
     }
 }

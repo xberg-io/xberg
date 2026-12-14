@@ -10,6 +10,32 @@ use crate::plugins::Plugin;
 use crate::types::ExtractedDocument;
 use crate::types::internal::InternalDocument;
 
+/// What the output of a [`Renderer`] keeps of a document.
+///
+/// The extraction pipeline reads this to decide whether the OCR text of an embedded picture
+/// goes into the document `content` and the page content. The default is what the plain
+/// rendering keeps: the text of paragraphs and of pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct RendererCapabilities {
+    /// The output holds the text of the paragraphs of the document.
+    pub paragraph_text: bool,
+    /// The output holds the OCR text of a picture that has an image element.
+    pub picture_text: bool,
+    /// The output is written from the content of the pages of the document.
+    pub page_content: bool,
+}
+
+impl Default for RendererCapabilities {
+    fn default() -> Self {
+        Self {
+            paragraph_text: true,
+            picture_text: true,
+            page_content: false,
+        }
+    }
+}
+
 /// Trait for document renderers that convert extraction results to output strings.
 ///
 /// Renderers are typically stateless converters that transform extracted
@@ -51,6 +77,13 @@ pub trait Renderer: Plugin {
     fn render_result(&self, result: &ExtractedDocument) -> Result<String> {
         Ok(result.content.clone())
     }
+
+    /// State what the output of this renderer keeps of a document.
+    ///
+    /// Override this when the output leaves out the text of paragraphs or of pictures.
+    fn capabilities(&self) -> RendererCapabilities {
+        RendererCapabilities::default()
+    }
 }
 
 /// Crate-private rendering capability used by native Rust renderers.
@@ -64,6 +97,11 @@ pub(crate) trait InternalRenderer: Plugin {
     /// renders text there that redaction can still rewrite, and encodes it here.
     fn finish(&self, rendered: String) -> Result<String> {
         Ok(rendered)
+    }
+
+    /// See [`Renderer::capabilities`].
+    fn capabilities(&self) -> RendererCapabilities {
+        RendererCapabilities::default()
     }
 }
 
@@ -81,6 +119,10 @@ where
             Some(doc) => self.finish(InternalRenderer::render(self, doc)?),
             None => Ok(result.content.clone()),
         }
+    }
+
+    fn capabilities(&self) -> RendererCapabilities {
+        InternalRenderer::capabilities(self)
     }
 }
 

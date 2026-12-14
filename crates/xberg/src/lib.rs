@@ -522,7 +522,7 @@ pub use plugins::{
 pub use plugins::{
     ConfidenceSemantics, DocumentExtractor, EmbeddingBackend, InternalDocumentExtractor, OcrBackend,
     OcrBackendCapabilities, OcrBackendType, PageOrientationHandling, Plugin, PostProcessor, ProcessingStage, Renderer,
-    RerankerBackend, TokenizerBackend, Validator,
+    RendererCapabilities, RerankerBackend, TokenizerBackend, Validator,
 };
 
 #[cfg(feature = "embedding-presets")]
