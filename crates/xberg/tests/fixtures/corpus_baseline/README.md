@@ -76,7 +76,7 @@ commit alone. A loss shows on the commit that caused it or on a later one, not a
 
 A push starts the job only when it changes a path of the `on.push.paths` filter of the workflow. A path outside the
 filter starts no check, and the next push that passes the filter checks it. `test_corpus_words_job.py` fails when a
-path that `reach.json` lists under `everything` is outside the filter.
+file of the repository, at any depth, that `reach.json` lists under `everything` is outside the filter.
 
 A change to one extractor does not need every document.
 `scripts/ci/corpus-reach.py select` reads the changed paths and the reference, and prints the documents that the
@@ -105,7 +105,12 @@ its source, never from the map.
 
 `scripts/ci/test_corpus_words_job.py` runs the job against stubs, with each condition, `env:` and `with:` of the
 workflow read as data: the range of commits, the reference download, the run flag, the `--only` list, and the steps
-that run for each event.
+that run for each event. A list of the steps is a literal in the test. Each `uses:` step and each stubbed command can
+fail, a tool on one line of a step alone, and the job must end red at that step: a `continue-on-error` on any step or
+on the job fails a test. A `|| true` on a stubbed command fails a test when no other line of the same step ends the
+job red for that failure. A tool called by its path fails a test, because no stub stands before it. The job sets
+`shell: bash`, so every step stops on a failure inside a pipe, and the test runs each step in the shell that the
+workflow gives it.
 
 `scripts/ci/test_corpus_report.py` runs `run` and then `report` against a fake `gh` that records its calls.
 `scripts/ci/test_main_only_ci.py` keeps the report jobs to their permissions, their triggers and their queue.

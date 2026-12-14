@@ -323,6 +323,10 @@ jobs:
     runs-on: ubuntu-latest
     # The full check reads every document in one process, where the nightly run uses two shards. ~keep
     timeout-minutes: 240
+    # A step with no shell runs as `bash -e` without pipefail, so a failed command before a pipe would pass. ~keep
+    defaults:
+      run:
+        shell: bash
     # The job downloads the artifact of a nightly run, which needs actions: read. ~keep
     permissions:
       actions: read

@@ -2,17 +2,24 @@
 
 The job is read as data. A small evaluator runs the `if:` of the job and of each step, and renders each `env:` and
 `with:` value, from the workflow itself, so a gate, an output name or a variable that the shell reads cannot be
-dropped with every test green. The steps run through the shell that GitHub uses (`bash -e -o pipefail`), in a scratch
-git repository. The stubs stand for `gh`, `cargo`, `ldd` and the scripts of the job, so each test names the input
-that decides one clause.
+dropped with every test green. Each step runs through the shell that the workflow gives it: `shell: bash` is
+`bash -eo pipefail`, and no shell is `bash -e`, as on the runner. The steps run in a scratch git repository. The stubs
+stand for `gh`, `cargo`, `ldd`, `git`, `cp`, `find`, `mkdir`, `chmod` and the scripts of the job. Each `uses:` step and
+each stub can fail on request, a tool on one line of a step alone, and the job must then end red at that step: a
+`continue-on-error` on any step or on the job turns a test red. A `|| true` on a stubbed command turns a test red when
+no other line of the same step ends the job red for that failure. The list of steps is a literal in this file: a step
+that the workflow loses or changes is a change here too.
 """
 
 from __future__ import annotations
 
 import copy
+import functools
+import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -26,9 +33,23 @@ import yaml
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from types import ModuleType
 
 WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci-focused-pr.yaml"
 REACH_MAP = Path(__file__).parent / "corpus-baseline" / "reach.json"
+
+
+def load_sibling(name: str, file: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(file))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+REACH = load_sibling("corpus_reach", "corpus-reach.py")
+EXPR = load_sibling("test_corpus_words_expr", "test_corpus_words_expr.py")
+condition, render = EXPR.condition, EXPR.render
 JOB = "corpus-words"
 SELECT_STEP = "Select the documents that the pushed commits reach"
 DOWNLOAD_STEP = "Download the reference lists"
@@ -37,6 +58,8 @@ MAP_STEP = "Test the map of the changed files to the formats"
 FETCH_SOME_STEP = "Fetch the selected test documents"
 FETCH_FULL_STEP = "Fetch every test document"
 LIBRARIES_STEP = "Check the libraries of the CLI"
+UPLOAD_STEP = "Upload the findings"
+UPLOAD_ACTION = "actions/upload-artifact@v7"
 SYSTEM_DEPS = "./.github/actions/install-system-deps"
 CHECKOUT = "actions/checkout@v7"
 SETUP_RUST = "xberg-io/actions/setup-rust@v1"
@@ -51,6 +74,46 @@ TRIGGER_PATHS = (
     "scripts/ci/test_corpus_*.py",
 )
 RUN_GATE = "steps.select.outputs.run == 'true'"
+FETCH_ACTION = "xberg-io/actions/fetch-test-documents@v1"
+TESSDATA_STEP = "Stage the pinned Tesseract data"
+STAGE_STEP = "Stage the CLI"
+BUILD_STEP = "Build the release CLI"
+ONNX_STEP = "Setup ONNX Runtime"
+ONNX_ACTION = "./.github/actions/setup-onnx-runtime"
+# Every step of the job, in order: (label, `uses:` value or none, when it runs). A step has the label of its `name:`,
+# or its `uses:` value when it has no name. This is a literal on purpose: the job file cannot change the list.
+# `when` is `always` (every run), `run` (a run that checked), `some` or `full` (that verdict only), or `kept` (after a
+# failed step too, when the run checked, because the findings of a red run are what the report job needs).
+STEPS: tuple[tuple[str, str | None, str], ...] = (
+    (CHECKOUT, CHECKOUT, "always"),
+    (SETUP_RUST, SETUP_RUST, "always"),
+    (MAP_STEP, None, "always"),
+    (DOWNLOAD_STEP, None, "always"),
+    (SELECT_STEP, None, "always"),
+    (SYSTEM_DEPS, SYSTEM_DEPS, "run"),
+    (ONNX_STEP, ONNX_ACTION, "run"),
+    (BUILD_STEP, None, "run"),
+    (STAGE_STEP, None, "run"),
+    (FETCH_SOME_STEP, FETCH_ACTION, "some"),
+    (FETCH_FULL_STEP, FETCH_ACTION, "full"),
+    (LIBRARIES_STEP, None, "run"),
+    (TESSDATA_STEP, None, "run"),
+    (RUN_STEP, None, "run"),
+    (UPLOAD_STEP, UPLOAD_ACTION, "kept"),
+)
+# A command of the job that a stub can fail, and the step that must then fail the job: (stub key, step label). A line
+# that calls a wrapped tool and each `uses:` step get their rows from the workflow (`failure_rows`).
+FAILURES: tuple[tuple[str, str], ...] = (
+    ("map", MAP_STEP),
+    ("gh-api", DOWNLOAD_STEP),
+    ("gh-download", DOWNLOAD_STEP),
+    ("select", SELECT_STEP),
+    ("cargo", BUILD_STEP),
+    ("ldd", LIBRARIES_STEP),
+    ("tessdata", TESSDATA_STEP),
+    ("find", RUN_STEP),
+    ("baseline", RUN_STEP),
+)
 ARTIFACTS = [
     {"expired": False, "created_at": "2026-01-01T00:00:00Z", "workflow_run": {"id": 11, "head_branch": "main"}},
     {"expired": True, "created_at": "2026-01-09T00:00:00Z", "workflow_run": {"id": 12, "head_branch": "main"}},
@@ -59,6 +122,8 @@ ARTIFACTS = [
     {"expired": False, "created_at": "2026-01-02T00:00:00Z", "workflow_run": {"id": 15, "head_branch": "main"}},
 ]
 REACH_STUB = """import os, pathlib, sys
+if os.environ.get("STUB_FAIL") == "select":
+    sys.exit(1)
 args = sys.argv[1:]
 pathlib.Path("args.txt").write_text(" ".join(args))
 pathlib.Path(args[args.index("--out") + 1]).write_text("selected-list.txt\\n")
@@ -76,10 +141,12 @@ api)
     *) exit 9 ;;
   esac
   test "$3" = --jq || exit 9
+  test "$STUB_FAIL" = gh-api && exit 1
   jq -r "$4" "$ARTIFACTS_JSON"
   ;;
 run)
   test "$2 $3 $4 $5 $6 $7" = "download $RUN_ID --name corpus-words --dir reference" || exit 9
+  test "$STUB_FAIL" = gh-download && exit 1
   mkdir reference
   printf '%s' "$DL_MANIFEST" > reference/manifest.tsv
   printf '%s' "$DL_COMMIT" > reference/commit.txt
@@ -91,19 +158,43 @@ PYTHON_STUB = """#!/bin/sh
 echo "$@" > "$ARGS_OUT"
 """
 # The scripts that the job runs, as stubs that record how the job called them.
-BASELINE_STUB = """import pathlib, sys
+BASELINE_STUB = """import os, pathlib, sys
 pathlib.Path("baseline-args.txt").write_text(" ".join(sys.argv[1:]))
+if os.environ.get("STUB_FAIL") == "baseline":
+    sys.exit(1)
+# The run reads the pinned Tesseract data only when an earlier step exported the folder that it staged.
+if os.environ.get("TESSDATA_PREFIX") != os.environ["RUNNER_TEMP"] + "/tessdata":
+    sys.exit(3)
 """
-MAP_TEST_STUB = """import pathlib, unittest
+MAP_TEST_STUB = """import os, pathlib, unittest
 
 
 class MapTest(unittest.TestCase):
     def test_map(self):
         pathlib.Path("map-test.ran").write_text("yes")
+        self.assertNotEqual(os.environ.get("STUB_FAIL"), "map")
 """
-TESSDATA_STUB = '#!/bin/sh\necho "$1"\n'
-CARGO_STUB = '#!/bin/sh\necho "$@" >> cargo.log\n'
+TESSDATA_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = tessdata && exit 1\necho "$1"\n'
+CARGO_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = cargo && exit 1\necho "$@" >> cargo.log\n'
+# A real tool that a test can make fail: it ends 1 when `STUB_FAIL` names it, or names it with a glob that its first
+# argument matches (`cp:ort-libs/*`), and runs the real tool otherwise.
+WRAPPER_STUB = """#!/bin/sh
+case "$STUB_FAIL" in
+{name}) exit 1 ;;
+{name}:*) pattern="${{STUB_FAIL#{name}:}}"; case "$1" in $pattern) exit 1 ;; esac ;;
+esac
+exec {real} "$@"
+"""
+WRAPPED_TOOLS = ("git", "cp", "find", "mkdir", "chmod")
+ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails that `uses:` step
+# A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument. A tool
+# called by a path is found by the last part of the path. No stub stands before such a call, so its row is red.
+TOOL_CALL = re.compile(r"(?<![\w.-])(" + "|".join(WRAPPED_TOOLS) + r")\s+(\S+)")
+# The calls whose failure the job handles on purpose, so no row fails them: `git cat-file` asks whether the
+# recorded commit exists.
+HANDLED_CALLS = frozenset({"git:cat-file"})
 LDD_STUB = """#!/bin/sh
+test "$STUB_FAIL" = ldd && exit 1
 echo "libc.so.6 => /lib/libc.so.6"
 if [ -n "$STUB_LDD_MISSING" ]; then echo "libonnxruntime.so.1 => not found"; fi
 """
@@ -112,139 +203,6 @@ STUB_ARTIFACTS = {
     "live": ARTIFACTS,
     "none": [ARTIFACTS[1], ARTIFACTS[2]],
 }
-STATUS_CALLS = ("success", "always", "failure", "cancelled")
-TOKEN = re.compile(r"\s*(?:(?P<text>'(?:[^']|'')*')|(?P<op>&&|\|\||==|!=|[!()])|(?P<name>[A-Za-z_][\w.]*))")
-TEMPLATE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
-
-
-class Expression:
-    """The subset of the GitHub expression language that the workflow uses.
-
-    `&&` and `||` return an operand, as GitHub does. A context that the case does not hold is an error, and a missing
-    key inside a context is null, so a step id that the workflow lacks reads as an empty output.
-    """
-
-    def __init__(self, source: str, context: dict, failed: bool = False) -> None:
-        self.context = context
-        self.failed = failed
-        self.used_status = False
-        self.tokens: list[tuple[str, str]] = []
-        source = source.strip()
-        pos = 0
-        while pos < len(source):
-            found = TOKEN.match(source, pos)
-            if found is None or found.lastgroup is None:
-                raise ValueError(f"cannot read {source[pos:]!r}")
-            pos = found.end()
-            self.tokens.append((found.lastgroup, found.group(found.lastgroup)))
-        self.at = 0
-
-    def peek(self) -> tuple[str, str]:
-        return self.tokens[self.at] if self.at < len(self.tokens) else ("end", "")
-
-    def take(self) -> tuple[str, str]:
-        token = self.peek()
-        self.at += 1
-        return token
-
-    def evaluate(self) -> object:
-        value = self.parse_or()
-        if self.peek()[0] != "end":
-            raise ValueError(f"unread tokens from {self.peek()[1]!r}")
-        return value
-
-    def parse_or(self) -> object:
-        left = self.parse_and()
-        while self.peek() == ("op", "||"):
-            self.take()
-            right = self.parse_and()
-            left = left or right
-        return left
-
-    def parse_and(self) -> object:
-        left = self.parse_equal()
-        while self.peek() == ("op", "&&"):
-            self.take()
-            right = self.parse_equal()
-            left = right if left else left
-        return left
-
-    def parse_equal(self) -> object:
-        left = self.parse_not()
-        while self.peek() in (("op", "=="), ("op", "!=")):
-            op = self.take()[1]
-            right = self.parse_not()
-            same = same_value(left, right)
-            left = same if op == "==" else not same
-        return left
-
-    def parse_not(self) -> object:
-        if self.peek() == ("op", "!"):
-            self.take()
-            return not self.parse_not()
-        return self.parse_primary()
-
-    def parse_primary(self) -> object:
-        kind, text = self.take()
-        if kind == "text":
-            return text[1:-1].replace("''", "'")
-        if kind == "op" and text == "(":
-            value = self.parse_or()
-            if self.take() != ("op", ")"):
-                raise ValueError("a bracket is not closed")
-            return value
-        if kind != "name":
-            raise ValueError(f"unexpected {text!r}")
-        if self.peek() == ("op", "("):
-            self.take()
-            if self.take() != ("op", ")") or text not in STATUS_CALLS:
-                raise ValueError(f"unknown call {text}")
-            self.used_status = True
-            return {"success": not self.failed, "always": True, "failure": self.failed, "cancelled": False}[text]
-        if text in ("true", "false"):
-            return text == "true"
-        root, *path = text.split(".")
-        node = self.context[root]
-        for part in path:
-            node = node.get(part) if isinstance(node, dict) else None
-        return node
-
-
-def same_value(left: object, right: object) -> bool:
-    """GitHub compares strings without regard to case, and reads null as an empty string next to a string."""
-    if isinstance(left, str) and isinstance(right, str):
-        return left.lower() == right.lower()
-    if left is None and isinstance(right, str):
-        return right == ""
-    if right is None and isinstance(left, str):
-        return left == ""
-    return left == right
-
-
-def condition(source: str | None, context: dict, failed: bool) -> bool:
-    """Whether a job or a step with this `if:` runs. Without a status call, GitHub adds `success()`."""
-    if source is None:
-        return not failed
-    text = source.strip()
-    if text.startswith("${{") and text.endswith("}}"):
-        text = text[3:-2]
-    expression = Expression(text, context, failed)
-    value = expression.evaluate()
-    return bool(value) if expression.used_status else bool(value) and not failed
-
-
-def render(value: object, context: dict) -> object:
-    """A `${{ }}` template in a string, as GitHub renders it."""
-    if not isinstance(value, str):
-        return value
-
-    def one(found: re.Match[str]) -> str:
-        result = Expression(found[1], context).evaluate()
-        if result is None:
-            return ""
-        return str(result).lower() if isinstance(result, bool) else str(result)
-
-    return TEMPLATE.sub(one, value)
 
 
 @dataclass
@@ -260,12 +218,14 @@ class Case:
     reference_commit: int = 0  # the index of the history commit that the reference records
     head: int = 2
     missing_library: bool = False
+    fail: str = ""  # the key of a command or a `uses:` step that ends 1, one of `failure_rows`
 
 
 @dataclass
 class Outcome:
     ran: list[str] = field(default_factory=list)
-    failed: str | None = None
+    failed: str | None = None  # the step that failed the job; a step with `continue-on-error` fails nothing
+    red: bool = False  # the job ends red: a step failed and the job does not continue on error
     uses: dict[str, dict] = field(default_factory=dict)
     repo: Path = field(default_factory=Path)
 
@@ -289,26 +249,81 @@ def step_of(job: dict, name: str) -> dict:
     return next(s for s in job["steps"] if s.get("name") == name)
 
 
+@functools.cache
+def filter_regex(pattern: str) -> re.Pattern[str]:
+    return re.compile(re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*"))
+
+
 def covers(pattern: str, path: str) -> bool:
     """A path filter of GitHub: `**` crosses folders, `*` stays in one."""
-    rx = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
-    return re.fullmatch(rx, path) is not None
+    return filter_regex(pattern).fullmatch(path) is not None
 
 
-def job_problems(workflow: dict) -> list[str]:
-    """The clauses of the job that the shell tests do not run: its triggers, checkout, limits and step gates."""
+def repository_files() -> list[str]:
+    """Every file that the repository tracks, at any depth."""
+    done = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=WORKFLOW.parents[2], capture_output=True, text=True, check=True
+    )
+    return [path for path in done.stdout.split("\0") if path]
+
+
+def full_check_files(files: list[str]) -> list[tuple[str, str]]:
+    """(rule, file) for each file of the repository that a rule of the map reads as a change to every format."""
+    rules = json.loads(REACH_MAP.read_text(encoding="utf-8"))["everything"]
+    return [(rule, path) for path in files for rule in rules if REACH.matches(rule, path)]
+
+
+def step_shell(job: dict, step: dict) -> list[str]:
+    """The command that the runner starts for the `run:` of a step: `shell: bash` adds pipefail, no shell does not."""
+    shell = step.get("shell") or job.get("defaults", {}).get("run", {}).get("shell")
+    flags = {None: ["-e"], "bash": ["-e", "-o", "pipefail"]}
+    if shell not in flags:
+        raise ValueError(f"the test does not know the shell {shell!r}")
+    return ["bash", "--noprofile", "--norc", *flags[shell]]
+
+
+def failure_rows(job: dict) -> list[tuple[str, str, str]]:
+    """(stub key, step label, verdict) for each failure that must end the job red at that step.
+
+    The rows of FAILURES, one row for each call of a wrapped tool on a `run:` line, keyed by its first argument so
+    that each call fails alone, and one row for each `uses:` step. A call in HANDLED_CALLS gets no row. A step that
+    runs for the full verdict only is run with that verdict.
+    """
+    rows = list(FAILURES)
+    for step in job["steps"]:
+        label = step.get("name") or step.get("uses")
+        if "uses" in step:
+            rows.append((ACTION_FAIL + label, label))
+        for line in step.get("run", "").splitlines():
+            for tool, argument in TOOL_CALL.findall(line):
+                if f"{tool}:{argument}" not in HANDLED_CALLS:
+                    rows.append((f"{tool}:{argument}", label))
+    keys = [key for key, _ in rows]
+    if len(keys) != len(set(keys)):
+        raise ValueError(f"two failures share a key, so one cannot fail alone: {sorted(keys)}")
+    when = {label: when for label, _, when in STEPS}
+    return [(key, label, "full" if when.get(label) == "full" else "some") for key, label in rows]
+
+
+def job_problems(workflow: dict, files: list[str] | None = None) -> list[str]:
+    """The clauses of the job that the shell tests do not run: its triggers, checkout, limits and step gates.
+
+    `files` are the files of the repository; the filter of the push must hold every file that a full check rule reads.
+    """
     problems = []
     paths = workflow[True]["push"]["paths"]
     problems += [f"push paths miss {p}" for p in TRIGGER_PATHS if not any(covers(q, p) for q in paths)]
-    for pattern in json.loads(REACH_MAP.read_text(encoding="utf-8"))["everything"]:
-        sample = pattern + "x" if pattern.endswith("/") else pattern
-        if not any(covers(q, sample) for q in paths):
-            problems.append(
-                f"push paths miss {sample}: the map runs {pattern} in full, and a push there starts no check"
-            )
+    for rule, path in full_check_files(repository_files() if files is None else files):
+        if not any(covers(q, path) for q in paths):
+            problems.append(f"push paths miss {path}: the map runs {rule} in full, and a push there starts no check")
     job = workflow["jobs"].get(JOB)
     if job is None:
         return [*problems, "the job is missing"]
+    problems += [
+        f"step {s.get('name') or s.get('uses')} has no `shell: bash`, so it runs without pipefail"
+        for s in job["steps"]
+        if "run" in s and (s.get("shell") or job.get("defaults", {}).get("run", {}).get("shell")) != "bash"
+    ]
     if not isinstance(job.get("timeout-minutes"), int) or job["timeout-minutes"] < 240:
         problems.append("the timeout is under 240 minutes, the time of the full check in one process")
     checkout = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
@@ -378,11 +393,11 @@ def checkout(change: Callable[[dict], None]) -> Callable[[dict], None]:
     return step_change("actions/checkout@v7", change)
 
 
-def bash(text: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+def bash(text: str, cwd: Path, env: dict[str, str], shell: list[str]) -> subprocess.CompletedProcess:
     script = cwd / "step.sh"
     script.write_text(text, encoding="utf-8")
     return subprocess.run(
-        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", str(script)],
+        [*shell, str(script)],
         cwd=cwd,
         env=env,
         capture_output=True,
@@ -474,6 +489,8 @@ class Sandbox(unittest.TestCase):
             (self.repo / rel).write_text(text, encoding="utf-8")
         for name, text in (("gh", GH_STUB), ("cargo", CARGO_STUB), ("ldd", LDD_STUB)):
             self.stub(name, text)
+        for name in WRAPPED_TOOLS:
+            self.stub(name, WRAPPER_STUB.format(name=name, real=shlex.quote(shutil.which(name) or name)))
         artifacts = self.tmp / "artifacts.json"
         artifacts.write_text(json.dumps({"artifacts": STUB_ARTIFACTS[case.artifacts]}), encoding="utf-8")
         commit = shas[case.reference_commit]
@@ -481,6 +498,7 @@ class Sandbox(unittest.TestCase):
             "RUNNER_TEMP": str(self.tmp / "runner"),
             "GITHUB_ENV": str(self.tmp / "github-env"),
             "STUB_VERDICT": case.verdict,
+            "STUB_FAIL": case.fail,
             "STUB_LDD_MISSING": "1" if case.missing_library else "",
             "ARTIFACTS_JSON": str(artifacts),
             "RUN_ID": "14",
@@ -495,17 +513,23 @@ class Sandbox(unittest.TestCase):
             outcome.ran.append(label)
             if "uses" in step:
                 outcome.uses[label] = {k: render(v, context) for k, v in step.get("with", {}).items()}
-                continue
-            out = self.tmp / f"github-output-{number}"
-            out.write_text("", encoding="utf-8")
-            env = self.env(**runner, **self.step_env(step, context), GITHUB_OUTPUT=str(out))
-            for line in (self.tmp / "github-env").read_text(encoding="utf-8").splitlines():
-                key, _, value = line.partition("=")
-                env[key] = value
-            if bash(step["run"], self.repo, env).returncode != 0:
+                passed = case.fail != ACTION_FAIL + label
+            else:
+                out = self.tmp / f"github-output-{number}"
+                out.write_text("", encoding="utf-8")
+                env = self.env(**runner, **self.step_env(step, context), GITHUB_OUTPUT=str(out))
+                for line in (self.tmp / "github-env").read_text(encoding="utf-8").splitlines():
+                    key, _, value = line.partition("=")
+                    env[key] = value
+                passed = bash(step["run"], self.repo, env, step_shell(job, step)).returncode == 0
+                if "id" in step:
+                    context["steps"][step["id"]] = {"outputs": self.outputs(out)}
+            if not passed and render(step.get("continue-on-error", False), context) not in (True, "true"):
                 outcome.failed = label
-            elif "id" in step:
-                context["steps"][step["id"]] = {"outputs": self.outputs(out)}
+        outcome.red = outcome.failed is not None and render(job.get("continue-on-error", False), context) not in (
+            True,
+            "true",
+        )
         return outcome
 
     def select(
@@ -524,7 +548,7 @@ class Sandbox(unittest.TestCase):
         out.write_text("", encoding="utf-8")
         step = step_of(self.job, SELECT_STEP)
         env = self.env(**self.step_env(step, {}), GITHUB_OUTPUT=str(out), STUB_VERDICT=verdict)
-        done = bash(step["run"], self.repo, env)
+        done = bash(step["run"], self.repo, env, step_shell(self.job, step))
         return done, self.outputs(out)
 
     @staticmethod
@@ -629,7 +653,7 @@ class JobShellTests(Sandbox):
             RUN_ID="14",
             **fields,
         )
-        return bash(step["run"], work, env), work
+        return bash(step["run"], work, env, step_shell(self.job, step)), work
 
     def test_should_download_the_newest_live_artifact_of_main(self) -> None:
         done, work = self.download()
@@ -648,7 +672,7 @@ class JobShellTests(Sandbox):
         env = self.env(
             **self.step_env(step, GITHUB_CONTEXT), ARTIFACTS_JSON=str(self.tmp / "artifacts.json"), RUN_ID="x"
         )
-        done = bash(step["run"], work, env)
+        done = bash(step["run"], work, env, step_shell(self.job, step))
         assert done.returncode == 0, done.stderr
         assert "no reference" in done.stdout and not (work / "reference").exists()
 
@@ -670,7 +694,7 @@ class JobShellTests(Sandbox):
         step = step_of(self.job, RUN_STEP)
         context = {"steps": {"select": {"outputs": {"verdict": verdict}}}}
         env = self.env(**self.step_env(step, context), RUNNER_TEMP=str(work / "tmp"), ARGS_OUT=str(args_out))
-        done = bash(step["run"], work, env)
+        done = bash(step["run"], work, env, step_shell(self.job, step))
         return done, args_out.read_text(encoding="utf-8").split() if args_out.exists() else []
 
     def test_should_read_only_the_selected_documents_for_a_some_verdict(self) -> None:
@@ -733,37 +757,78 @@ class JobClauseTests(unittest.TestCase):
                 workflow[True]["push"]["paths"] = [p for p in filters if not covers(p, path)]
                 assert any(path in problem for problem in job_problems(workflow))
 
-    def test_should_report_each_full_check_path_of_the_map_that_the_filter_loses(self) -> None:
-        rules = json.loads(REACH_MAP.read_text(encoding="utf-8"))
-        assert rules["everything"], "the map has no full check path, so nothing was tested"
+    def test_should_report_each_file_of_the_repository_that_the_filter_loses(self) -> None:
+        """Every tracked file that a full check rule reads must start the workflow, at any depth.
+
+        Each pattern of the filter loses in turn: dropped, or cut to one level by `**` becoming `*`. A file that only
+        that pattern covers must then be named.
+        """
+        files = repository_files()
+        read = full_check_files(files)
+        assert len({rule for rule, _ in read}) > 5 and any(path.count("/") > 2 for _, path in read), "too few files"
         base = load_workflow()
-        for pattern in rules["everything"]:
-            sample = pattern + "x" if pattern.endswith("/") else pattern
-            with self.subTest(pattern):
-                workflow = copy.deepcopy(base)
-                filters = workflow[True]["push"]["paths"]
-                workflow[True]["push"]["paths"] = [p for p in filters if not covers(p, sample)]
-                assert any(f"the map runs {pattern} in full" in problem for problem in job_problems(workflow))
+        paths = base[True]["push"]["paths"]
+        losers = 0
+        for index, pattern in enumerate(paths):
+            for label, cut in (("dropped", None), ("one level", pattern.replace("**", "*"))):
+                if cut == pattern:
+                    continue
+                kept = paths[:index] + ([cut] if cut else []) + paths[index + 1 :]
+                lost = sorted(
+                    path for _, path in read if covers(pattern, path) and not any(covers(q, path) for q in kept)
+                )
+                if not lost:
+                    continue
+                losers += 1
+                with self.subTest(f"{label}: {pattern}"):
+                    workflow = copy.deepcopy(base)
+                    workflow[True]["push"]["paths"] = kept
+                    reported = job_problems(workflow, files)
+                    for path in lost:
+                        assert any(f"push paths miss {path}:" in problem for problem in reported), path
+        assert losers >= 2, "no filter pattern was tested"
+
+    def test_should_hold_the_nested_files_of_the_local_actions_in_the_filter(self) -> None:
+        """`.github/actions/*` reaches one level only: a file two levels down must still start the workflow."""
+        nested = ".github/actions/install-system-deps/action.yml"
+        assert nested in repository_files()
+        workflow = load_workflow()
+        workflow[True]["push"]["paths"] = [
+            ".github/actions/*" if p == ".github/actions/**" else p for p in workflow[True]["push"]["paths"]
+        ]
+        assert any(f"push paths miss {nested}" in problem for problem in job_problems(workflow))
+
+    def test_should_report_a_step_without_the_bash_shell(self) -> None:
+        for name, change in {
+            "no default shell": drop_key(("defaults",)),
+            "a step with the sh shell": step_change(MAP_STEP, lambda s: s.update({"shell": "sh"})),
+        }.items():
+            with self.subTest(name):
+                workflow = load_workflow()
+                change(workflow["jobs"][JOB])
+                assert any("`shell: bash`" in problem for problem in job_problems(workflow))
+
+    def test_should_find_a_call_by_the_last_part_of_its_path_and_by_no_longer_name(self) -> None:
+        assert TOOL_CALL.findall("/usr/bin/git diff --name-only | tee changed.txt") == [("git", "diff")]
+        assert TOOL_CALL.findall("./cp a b && mkdir -p c") == [("cp", "a"), ("mkdir", "-p")]
+        for line in ("repo.git status", "my-cp a b", "xfind . -type f"):
+            with self.subTest(line):
+                assert TOOL_CALL.findall(line) == []
 
 
-def scenario_labels(job: dict) -> list[str]:
-    return [step.get("name") or step.get("uses") for step in job["steps"]]
-
-
-def expected_steps(job: dict, verdict: str | None, failed_at: str | None = None) -> list[str]:
-    """The steps that run in the order of the job: all before the gate, and all or none behind it."""
-    after = scenario_labels(job)
-    gated = after[after.index(SELECT_STEP) + 1 :]
-    wanted = set(after[: after.index(SELECT_STEP) + 1])
-    if verdict in ("some", "full"):
-        wanted |= {label for label in gated if label not in (FETCH_SOME_STEP, FETCH_FULL_STEP)}
-        wanted.add(FETCH_SOME_STEP if verdict == "some" else FETCH_FULL_STEP)
-    ordered = [label for label in after if label in wanted]
+def expected_steps(verdict: str | None, failed_at: str | None = None) -> list[str]:
+    """The steps that run, from the pinned list STEPS: all before the gate, and all or none behind it."""
+    checked = verdict in ("some", "full")
+    ordered = [
+        label for label, _, when in STEPS if when == "always" or (checked and when in ("run", "kept", verdict))
+    ]
     if not failed_at:
         return ordered
     cut = ordered.index(failed_at) + 1
-    always = {(s.get("name") or s.get("uses")) for s in job["steps"] if "always()" in str(s.get("if"))}
-    return ordered[:cut] + [label for label in ordered[cut:] if label in always]
+    labels = [label for label, _, _ in STEPS]
+    selected = labels.index(failed_at) > labels.index(SELECT_STEP)
+    kept = [label for label, _, when in STEPS if when == "kept" and label in ordered[cut:]]
+    return ordered[:cut] + (kept if selected else [])
 
 
 class WiringTests(Sandbox):
@@ -771,7 +836,6 @@ class WiringTests(Sandbox):
 
     def wiring_problems(self, workflow: dict, first_only: bool = False) -> list[str]:
         """Run the job for each event that matters, and name each place where the run differs from the one it needs."""
-        job = load_workflow()["jobs"][JOB]  # the steps and the order that a run must follow
         problems: list[str] = []
 
         def expect(label: str, got: object, want: object) -> None:
@@ -788,7 +852,14 @@ class WiringTests(Sandbox):
             }.items():
                 expect(label, self.simulate(case, workflow).ran, [])
             some = self.simulate(Case(), workflow)
-            expect("a some verdict: the steps", some.ran, expected_steps(job, "some"))
+            steps = workflow["jobs"][JOB]["steps"]
+            expect(
+                "the steps of the job",
+                [(step.get("name") or step.get("uses"), step.get("uses")) for step in steps],
+                [(label, uses) for label, uses, _ in STEPS],
+            )
+            expect("a some verdict: the steps", some.ran, expected_steps("some"))
+            expect("a some verdict: no step fails", (some.failed, some.red), (None, False))
             expect("a some verdict: the include list", some.uses.get(FETCH_SOME_STEP, {}).get("include"), "a.txt")
             expect(
                 "a some verdict: the documents of the run",
@@ -808,24 +879,29 @@ class WiringTests(Sandbox):
             )
             expect("a some verdict: the build", some.read("cargo.log").strip(), "build --locked --release -p xberg-cli")
             full = self.simulate(Case(verdict="full"), workflow)
-            expect("a full verdict: the steps", full.ran, expected_steps(job, "full"))
+            expect("a full verdict: the steps", full.ran, expected_steps("full"))
             expect("a full verdict: no include list", full.uses.get(FETCH_FULL_STEP), {})
             expect("a full verdict: every document", option(full.read("baseline-args.txt"), "--only"), None)
             manual = self.simulate(Case(event="workflow_dispatch", verdict="full"), workflow)
-            expect("a manual run", manual.ran, expected_steps(job, "full"))
+            expect("a manual run", manual.ran, expected_steps("full"))
             expect(
                 "a none verdict",
                 self.simulate(Case(verdict="none (no reference)"), workflow).ran,
-                expected_steps(job, None),
+                expected_steps(None),
             )
             expect(
                 "no live reference",
                 self.simulate(Case(verdict="full", artifacts="none"), workflow).ran,
-                expected_steps(job, None),
+                expected_steps(None),
             )
             broken = self.simulate(Case(missing_library=True), workflow)
             expect("a missing library: the failed step", broken.failed, LIBRARIES_STEP)
-            expect("a missing library: the steps", broken.ran, expected_steps(job, "some", LIBRARIES_STEP))
+            expect("a missing library: the steps", broken.ran, expected_steps("some", LIBRARIES_STEP))
+            # A command that fails must end the job red at its own step, whatever a step or the job does about errors.
+            for key, label, verdict in failure_rows(workflow["jobs"][JOB]):
+                failing = self.simulate(Case(fail=key, verdict=verdict), workflow)
+                expect(f"the command {key} fails: the red step", (failing.failed, failing.red), (label, True))
+                expect(f"the command {key} fails: the steps", failing.ran, expected_steps(verdict, label))
         except StopIteration:
             pass
         except (ValueError, KeyError) as error:
@@ -835,10 +911,39 @@ class WiringTests(Sandbox):
     def test_should_run_each_step_that_the_job_names_and_no_other(self) -> None:
         assert self.wiring_problems(load_workflow()) == []
 
+    def test_should_fail_the_job_for_a_failure_at_each_step(self) -> None:
+        """Each step of the job, `run:` or `uses:`, has a failure in `failure_rows`, so no step can hide a failure."""
+        rows = failure_rows(load_workflow()["jobs"][JOB])
+        assert {label for _, label, _ in rows} == {label for label, _, _ in STEPS}
+        lines = [key for key, _, _ in rows if key.split(":")[0] in WRAPPED_TOOLS]
+        assert len(lines) >= 5, f"too few lines of a wrapped tool: {lines}"
+        for key, label, verdict in rows:
+            with self.subTest(key):
+                done = self.simulate(Case(fail=key, verdict=verdict))
+                assert (done.failed, done.red) == (label, True)
+
     def test_should_report_each_wiring_clause_that_a_change_removes(self) -> None:
         base = load_workflow()
-        names = scenario_labels(base["jobs"][JOB])
+        names = [label for label, _, _ in STEPS]
         changes: dict[str, Callable[[dict], None]] = {
+            "the pinned Rust setup is another action": step_change(
+                SETUP_RUST, lambda s: s.update({"uses": "other/setup-rust@v1"})
+            ),
+            "the system libraries step runs another action": step_change(
+                SYSTEM_DEPS, lambda s: s.update({"uses": "./.github/actions/other"})
+            ),
+            "the tessdata folder is not exported": replace_in_run(
+                'echo "TESSDATA_PREFIX=$tessdata" >> "$GITHUB_ENV"', "true"
+            ),
+            "the tessdata folder is exported under another name": replace_in_run("TESSDATA_PREFIX=", "TESSDATA="),
+            "the compare command ends in true": replace_in_run(
+                'corpus-baseline.py run "${args[@]}"', 'corpus-baseline.py run "${args[@]}" || true'
+            ),
+            "the map test ends in true": replace_in_run(
+                "unittest scripts/ci/test_corpus_reach.py", "unittest scripts/ci/test_corpus_reach.py || true"
+            ),
+            "the job continues on error": lambda job: job.update({"continue-on-error": True}),
+            "the steps run without the bash shell": drop_key(("defaults",)),
             "the select step has no id": step_change(SELECT_STEP, lambda s: s.pop("id")),
             "the output of the select step is renamed": replace_in_run('echo "run=$run"', 'echo "go=$run"'),
             "the push clause is gone": replace_in_job_if("github.event_name == 'push' ||", "false ||"),
@@ -864,9 +969,16 @@ class WiringTests(Sandbox):
             "the range ignores the commit of the reference": replace_in_run(
                 'base="$(cat reference/commit.txt)"', 'base="HEAD^1"'
             ),
+            "the range command is called by its path, past its stub": replace_in_run(
+                "git diff --name-only", f"{shutil.which('git')} diff --name-only"
+            ),
         }
         for name in names:
             changes[f"the step {name} is gone"] = remove_step(name)
+        for name in names:
+            changes[f"the step {name} continues on error"] = step_change(
+                name, lambda s: s.update({"continue-on-error": True})
+            )
         for name in names[names.index(SELECT_STEP) + 1 :]:
             changes[f"the step {name} runs without a gate"] = step_change(name, lambda s: s.pop("if", None))
         for name, change in changes.items():
