@@ -1,0 +1,616 @@
+use super::*;
+
+fn resync_len(data: &[u8]) -> usize {
+    StringEnds::new(data).resync_len(data)
+}
+
+/// The index of the first byte of `needle` in `data`.
+fn at(data: &[u8], needle: &str) -> usize {
+    data.windows(needle.len())
+        .position(|w| w == needle.as_bytes())
+        .unwrap_or_else(|| panic!("{needle:?} not in the data"))
+}
+
+/// `(broken text` plus a line break and `line`: where the string ends, with `line` the only candidate.
+fn end_with_line(line: &str) -> StringEnd {
+    let data = format!("(broken text\n{line}\nplain words\n");
+    literal_string_end(data.as_bytes(), 0)
+}
+
+fn is_stop(line: &str) -> bool {
+    end_with_line(line) == StringEnd::Recovered("(broken text\n".len())
+}
+
+/// The rule in one pass, as the module first wrote it: the reference for the split scans and the record.
+fn one_pass_end(data: &[u8], open: usize) -> StringEnd {
+    let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
+    let mut i = open + 1;
+    let mut depth: u32 = 1;
+    let mut stop: Option<usize> = None;
+    while i < data.len() {
+        match data[i] {
+            b'\\' if i + 1 < data.len() => i += escape_len(data, i),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return StringEnd::Closed(i);
+                }
+            }
+            b'\r' | b'\n' => {
+                if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
+                    i += 1;
+                }
+                i += 1;
+                if stop.is_none()
+                    && i - open <= STRING_RECOVERY_LOOKAHEAD
+                    && is_stop_line_in_window(data, i, window_end)
+                {
+                    stop = Some(i);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    stop.map_or(StringEnd::Unclosed, StringEnd::Recovered)
+}
+
+#[test]
+fn every_string_of_generated_streams_ends_where_the_one_pass_rule_ends_it() {
+    // Streams of parens, escapes, line breaks and stop lines. The record answers each `(` in increasing order,
+    // as a scanner asks, and again from the start, as a second scanner of the same stream asks.
+    let pieces: [&[u8]; 9] = [
+        b"(",
+        b")",
+        b"\\(",
+        b"\\)",
+        b"\\\\",
+        b"\\\r\n",
+        b"\n0 0 m\n",
+        b"\r\nx",
+        b" a ",
+    ];
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    for _ in 0..3000 {
+        let mut data = Vec::new();
+        for _ in 0..24 {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            data.extend_from_slice(pieces[(seed >> 33) as usize % pieces.len()]);
+        }
+        let opens: Vec<usize> = (0..data.len()).filter(|&i| data[i] == b'(').collect();
+        let mut strings = StringEnds::new(&data);
+        for &open in opens.iter().chain(&opens) {
+            let want = one_pass_end(&data, open);
+            assert_eq!(
+                literal_string_end(&data, open),
+                want,
+                "{:?} at {open}",
+                String::from_utf8_lossy(&data)
+            );
+            // The recovery budget of a stream this short is small, and a string after it answers `Unclosed`
+            // for a string that would recover: that is the only difference allowed.
+            let spent = strings.recovery_budget_spent();
+            let got = strings.end(open);
+            assert!(
+                got == want || (spent && got == StringEnd::Unclosed && matches!(want, StringEnd::Recovered(_))),
+                "{got:?} for {want:?} at {open} in {:?}",
+                String::from_utf8_lossy(&data)
+            );
+        }
+    }
+}
+
+#[test]
+fn closed_string_ends_at_its_matching_paren() {
+    let data = b"(ab (c) d\\) e) tail";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " tail")));
+}
+
+#[test]
+fn closed_string_is_never_cut_by_operator_lines() {
+    let data = b"(line one\nBT\n0 0 m\nq\nline two) Tj\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " Tj")));
+}
+
+#[test]
+fn closed_string_longer_than_the_cap_is_never_cut() {
+    let mut data = b"(".to_vec();
+    data.extend(std::iter::repeat_n(b'x', 40_000));
+    data.extend_from_slice(b"\n0 0 m\n");
+    data.extend(std::iter::repeat_n(b'y', 10));
+    data.push(b')');
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Closed(data.len()));
+}
+
+#[test]
+fn percent_inside_a_string_is_text() {
+    let data = b"(50 % off ) Tj";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " Tj")));
+}
+
+#[test]
+fn unclosed_string_at_end_of_data_without_stop_line_is_unclosed() {
+    assert_eq!(literal_string_end(b"(broken words\nplain\n", 0), StringEnd::Unclosed);
+    assert_eq!(literal_string_end(b"(", 0), StringEnd::Unclosed);
+}
+
+#[test]
+fn stop_line_ends_the_string_at_its_first_byte() {
+    let data = b"(broken words\n3 4 m\n(x) Tj\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+}
+
+#[test]
+fn first_stop_line_wins() {
+    let data = b"(broken\n3 4 m\n5 6 l\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+}
+
+#[test]
+fn nested_unclosed_strings_end_at_the_stop_line() {
+    let data = b"((((broken\nQ\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "Q")));
+}
+
+#[test]
+fn stop_line_holds_its_operands_on_its_own_line() {
+    // The operands and the operator sit on different lines, so no line before `BT` is a stop line. ~keep
+    for split in ["0.5\nsc", "0.1 0.2\n0.3 rg", "10 20\nTd", "3 4\nm"] {
+        let data = format!("(broken\n{split}\nBT /F1 10 Tf (A) Tj ET\n");
+        let data = data.as_bytes();
+        assert_eq!(
+            literal_string_end(data, 0),
+            StringEnd::Recovered(at(data, "BT")),
+            "{split:?}"
+        );
+    }
+}
+
+/// Every line must end an unclosed string at its own first byte.
+fn assert_all_stop(lines: &[&str]) {
+    for line in lines {
+        assert!(
+            is_stop(line),
+            "{line:?} must stop an unclosed string, got {:?}",
+            end_with_line(line)
+        );
+    }
+}
+
+#[test]
+fn path_operators_stop_the_string() {
+    assert_all_stop(&[
+        "5 6 m",
+        "5 6 l",
+        "1 2 3 4 5 6 c",
+        "1 2 3 4 v",
+        "1 2 3 4 y",
+        "1 2 3 4 re",
+        "h",
+        "S",
+        "s",
+        "f",
+        "F",
+        "f*",
+        "B",
+        "B*",
+        "b",
+        "b*",
+        "n",
+        "W",
+        "W*",
+    ]);
+}
+
+#[test]
+fn graphics_state_operators_stop_the_string() {
+    assert_all_stop(&[
+        "q",
+        "Q",
+        "1 0 0 1 10 20 cm",
+        "2 w",
+        "1 J",
+        "1 j",
+        "10 M",
+        "[3 2] 0 d",
+        "/Perceptual ri",
+        "50 i",
+        "/GS0 gs",
+    ]);
+}
+
+#[test]
+fn text_operators_stop_the_string() {
+    assert_all_stop(&[
+        "BT",
+        "ET",
+        "2 Tc",
+        "2 Tw",
+        "90 Tz",
+        "14 TL",
+        "/F1 12 Tf",
+        "1 Tr",
+        "3 Ts",
+        "0 -14 Td",
+        "0 -14 TD",
+        "1 0 0 1 5 5 Tm",
+        "T*",
+    ]);
+}
+
+#[test]
+fn colour_operators_stop_the_string() {
+    assert_all_stop(&[
+        "/Cs1 CS",
+        "/Cs1 cs",
+        "0.1 SC",
+        "0.1 0.2 0.3 sc",
+        "0.1 0.2 0.3 SCN",
+        "0.1 0.2 0.3 scn",
+        "0.5 G",
+        "0.5 g",
+        "1 0 0 RG",
+        "1 0 0 rg",
+        "1 0 0 0 K",
+        "1 0 0 0 k",
+    ]);
+}
+
+#[test]
+fn colour_operators_without_an_operand_are_text() {
+    for line in ["sc", "SC", "scn", "SCN"] {
+        assert!(!is_stop(line), "{line:?} has no operand, so it is no stop line");
+    }
+}
+
+#[test]
+fn marked_content_and_object_operators_stop_the_string() {
+    assert_all_stop(&[
+        "/Artifact BMC",
+        "/Span <</MCID 0>> BDC",
+        "EMC",
+        "/Tag MP",
+        "/Tag <</K 1>> DP",
+        "BX",
+        "EX",
+        "/Sh0 sh",
+        "/Im0 Do",
+        "BI",
+    ]);
+}
+
+#[test]
+fn show_operators_with_a_string_stop_the_string() {
+    assert_all_stop(&[
+        "(shown) Tj",
+        "[ (shown) -5 ( array) ] TJ",
+        "(shown) '",
+        "1 2 (shown) \"",
+    ]);
+}
+
+#[test]
+fn show_operators_with_a_hex_string_stop_the_string() {
+    assert_all_stop(&[
+        "<4142> Tj",
+        "[ <41> -5 <42> ] TJ",
+        "[ (a) <42> ] TJ",
+        "<4142> '",
+        "1 2 <4142> \"",
+    ]);
+}
+
+#[test]
+fn show_operators_with_wrong_operands_do_not_stop_the_string() {
+    let lines = [
+        "(junk) 1 2 Tj", // extra operands after the string
+        "1 (junk) Tj",   // an extra operand before the string
+        "(a) (b) Tj",    // two strings
+        "(junk) TJ",     // TJ takes an array
+        "[ (a) ] Tj",    // Tj takes a string
+        "(junk) 1 '",    // an extra operand
+        "(junk) \"",     // a string without the two spacings
+        "1 (junk) 2 \"", // the string is not last
+        "[ (a) /N ] TJ", // a name in a TJ array
+        "[ <41 ] TJ",    // a hex string that does not close
+        "<41> 5 Tj",     // an extra operand after a hex string
+        "/F1 (x) Tf",    // a string where Tf takes a number
+        "(x) 0 m",       // a string where m takes a number
+    ];
+    for line in lines {
+        assert_eq!(
+            end_with_line(line),
+            StringEnd::Unclosed,
+            "{line:?} must not stop an unclosed string"
+        );
+    }
+}
+
+#[test]
+fn a_comment_hides_the_rest_of_a_candidate_line() {
+    let lines = [
+        "[(junk) % ] TJ", // the `]` and the operator are in the comment
+        "(junk) % Tj",    // the operator is in the comment
+        "3 4 % m",        // the operator is in the comment
+        "% 3 4 m",        // the whole line is a comment
+    ];
+    for line in lines {
+        assert_eq!(
+            end_with_line(line),
+            StringEnd::Unclosed,
+            "{line:?} must not stop an unclosed string"
+        );
+    }
+    assert_all_stop(&["3 4 m % a comment after the operator", "[ (a) ] TJ % ] TJ"]);
+}
+
+#[test]
+fn a_line_without_its_own_operands_does_not_stop_the_string() {
+    let lines = [
+        "5 m",       // too few operands
+        "1 2 3 m",   // too many operands
+        "2020 s",    // an operator that takes none
+        "1 q",       //
+        "12 apples", // not an operator
+        "(shown) and more",
+        "(shown Tj", // a string that does not close on its line
+        "Tj",        // a show operator with no string
+        "5 Tj",      // a show operator with no string
+        "[ 1 2 ] TJ",
+        "[ (shown ] TJ",  // a string in an array that does not close
+        "[ (a ] 5 m",     // a string in an array that does not close, then an operator
+        "[ (a) TJ",       // an array that does not close
+        "/P << /K 1 BDC", // a dictionary that does not close
+        "<abc Do",        // a hex string that does not close
+        "/Im0 /Im1 Do",
+        "0.5 0.5 0.5 g",
+        "% comment",
+        "plain words",
+        "",
+    ];
+    for line in lines {
+        assert_eq!(
+            end_with_line(line),
+            StringEnd::Unclosed,
+            "{line:?} must not stop an unclosed string"
+        );
+    }
+}
+
+#[test]
+fn stop_line_may_start_after_leading_white_space() {
+    assert!(is_stop("  \t5 6 m"));
+}
+
+#[test]
+fn stop_line_inside_the_cap_ends_the_string() {
+    let mut data = b"(".to_vec();
+    data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 8));
+    data.push(b'\n');
+    let start = data.len();
+    assert!(start < STRING_RECOVERY_LOOKAHEAD);
+    data.extend_from_slice(b"3 4 m\n");
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(start));
+}
+
+#[test]
+fn stop_line_exactly_at_the_cap_ends_the_string() {
+    // The last byte of the window is the whole stop line, and the data ends after it. ~keep
+    let mut data = b"(".to_vec();
+    data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 2));
+    data.push(b'\n');
+    assert_eq!(data.len(), STRING_RECOVERY_LOOKAHEAD);
+    data.push(b'q');
+    assert_eq!(
+        literal_string_end(&data, 0),
+        StringEnd::Recovered(STRING_RECOVERY_LOOKAHEAD)
+    );
+}
+
+/// `(`, filler, then the stop line `3 4 m` whose line break sits at `break_at`, then more lines.
+fn stop_line_with_break_at(break_at: usize) -> Vec<u8> {
+    let mut data = b"(".to_vec();
+    data.extend(std::iter::repeat_n(b'x', break_at - "\n3 4 m".len() - 1));
+    data.extend_from_slice(b"\n3 4 m");
+    assert_eq!(data.len(), break_at);
+    data.extend_from_slice(b"\nplain words\n");
+    data
+}
+
+#[test]
+fn stop_line_whose_break_is_the_last_byte_of_the_window_ends_the_string() {
+    let data = stop_line_with_break_at(STRING_RECOVERY_LOOKAHEAD);
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(at(&data, "3 4 m")));
+}
+
+#[test]
+fn stop_line_whose_break_is_past_the_window_leaves_the_string_unclosed() {
+    let data = stop_line_with_break_at(STRING_RECOVERY_LOOKAHEAD + 1);
+    assert!(at(&data, "3 4 m") < STRING_RECOVERY_LOOKAHEAD);
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
+}
+
+#[test]
+fn stop_line_check_reads_only_the_window_after_the_paren() {
+    // A colour setter takes any number of operands, so only the bytes read decide this 2 MB line. ~keep
+    let mut data = b"(broken\n".to_vec();
+    data.extend(std::iter::repeat_n(*b"0.5 ", 500_000).flatten());
+    data.extend_from_slice(b"sc\nplain words\n");
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
+    let mut data = b"(broken\n".to_vec();
+    data.extend(std::iter::repeat_n(*b"0.5 ", 8_000).flatten());
+    data.extend_from_slice(b"sc\nplain words\n");
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(at(&data, "0.5")));
+}
+
+#[test]
+fn stop_line_one_byte_past_the_cap_leaves_the_string_unclosed() {
+    let mut data = b"(".to_vec();
+    data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 1));
+    data.push(b'\n');
+    assert_eq!(data.len(), STRING_RECOVERY_LOOKAHEAD + 1);
+    data.extend_from_slice(b"3 4 m\n");
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
+}
+
+#[test]
+fn cap_counts_from_the_open_paren_not_from_the_data_start() {
+    let mut data = vec![b' '; 5_000];
+    let open = data.len();
+    data.push(b'(');
+    data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 7));
+    data.push(b'\n');
+    let start = data.len();
+    data.extend_from_slice(b"3 4 m\n");
+    assert_eq!(data.len() - 1, open + STRING_RECOVERY_LOOKAHEAD);
+    assert_eq!(literal_string_end(&data, open), StringEnd::Recovered(start));
+}
+
+#[test]
+fn closing_paren_beyond_the_cap_still_closes_the_string() {
+    let mut data = b"(".to_vec();
+    data.extend_from_slice(b"\n3 4 m\n");
+    data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD + 10));
+    data.push(b')');
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Closed(data.len()));
+}
+
+#[test]
+fn escaped_line_break_does_not_start_a_line() {
+    let data = b"(broken \\\n3 4 m\nplain\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Unclosed);
+    let data = b"(broken \\\r\n3 4 m\nplain\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Unclosed);
+    let data = b"(broken \\\r3 4 m\nplain\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Unclosed);
+}
+
+#[test]
+fn escaped_paren_does_not_close_the_string() {
+    let data = b"(broken \\)\n3 4 m\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+}
+
+#[test]
+fn carriage_return_and_crlf_start_a_line() {
+    let data = b"(broken\r3 4 m\r";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+    let data = b"(broken\r\n3 4 m\r\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
+}
+
+#[test]
+fn a_stop_line_does_not_cut_a_string_that_closes_later() {
+    let data = b"(broken\n3 4 m\nmore text) Tj\n";
+    assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " Tj")));
+}
+
+#[test]
+fn resync_skips_to_the_end_of_a_recovered_string_else_one_byte() {
+    let data = b"(broken words\n3 4 m\n";
+    assert_eq!(resync_len(data), at(data, "3 4 m"));
+    assert_eq!(resync_len(b"(broken words\nplain\n"), 1);
+    assert_eq!(resync_len(b"(closed) Tj"), 1);
+    assert_eq!(resync_len(b"xyz"), 1);
+    assert_eq!(resync_len(b"x\n3 4 m\n"), 1);
+    assert_eq!(resync_len(b""), 1);
+}
+
+#[test]
+fn comment_ends_at_the_line_break_or_the_data_end() {
+    let data = b"[ 3 % ] (\n 2 ]";
+    assert_eq!(skip_comment(data, at(data, "%")), at(data, "\n"));
+    assert_eq!(skip_comment(b"% no break", 0), b"% no break".len());
+    assert_eq!(skip_comment(b"%a\rb", 0), 2);
+}
+
+#[test]
+fn a_stop_line_far_beyond_the_cap_leaves_the_string_unclosed() {
+    // Without the cap the stop line at the end would end the string. Each stray paren of a stream would then
+    // cost a scan to that line, so the cost of a stream grows with the square of its length.
+    let mut data = b"(broken text\n".to_vec();
+    data.extend(std::iter::repeat_n(*b"filler words\n", 6000).flatten());
+    data.extend_from_slice(b"3 4 m\n");
+    assert!(data.len() > 2 * STRING_RECOVERY_LOOKAHEAD);
+    assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
+}
+
+fn steps_of(scan: impl FnOnce()) -> usize {
+    SCAN_STEPS.with(|steps| steps.set(0));
+    scan();
+    SCAN_STEPS.with(std::cell::Cell::get)
+}
+
+#[test]
+fn a_hex_string_with_no_end_is_read_once_and_one_before_it_still_closes() {
+    let data = b"<41> <42 x <43 y";
+    let mut ends = StringEnds::new(data);
+    assert_eq!(ends.closing_hex_end(5), None);
+    assert_eq!(
+        steps_of(|| assert_eq!(ends.closing_hex_end(5), None)),
+        0,
+        "the same hex string"
+    );
+    assert_eq!(
+        steps_of(|| assert_eq!(ends.closing_hex_end(11), None)),
+        0,
+        "a later hex string"
+    );
+    assert_eq!(ends.closing_hex_end(0), Some(4), "an earlier hex string that closes");
+}
+
+#[test]
+fn a_crlf_before_the_stop_line_ends_a_dictionary_at_the_line_after_it() {
+    let data = b"<< /K 1\r\n0.5 sc\r\n";
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.5 sc")));
+    let lone = b"<< /K 1\r0.5 sc\r";
+    assert_eq!(dict_end(lone, 0), StringEnd::Recovered(at(lone, "0.5 sc")));
+}
+
+#[test]
+fn each_unclosed_string_of_a_dictionary_run_is_read_for_its_paren_only_once() {
+    // Every `(` never closes, and no line break gives a stop line. A scan to the end of the data for each `<<`
+    // or each `(` would read about `reps` times the length of the stream.
+    for piece in [&b"<<("[..], b"<(", b"<<(<", b"<< /K ("] {
+        let data = piece.repeat(60_000 / piece.len());
+        let mut ends = StringEnds::new(&data);
+        let steps = steps_of(|| {
+            for open in 0..data.len() {
+                match (data[open], data.get(open + 1)) {
+                    (b'<', Some(b'<')) => assert_eq!(ends.dict_end(open), StringEnd::Unclosed),
+                    (b'<', _) => assert_eq!(ends.hex_string_end(open), StringEnd::Unclosed),
+                    _ => {}
+                }
+            }
+        });
+        assert!(
+            steps <= 24 * data.len(),
+            "{}: {} steps for {} bytes",
+            String::from_utf8_lossy(piece),
+            steps,
+            data.len()
+        );
+    }
+}
+
+#[test]
+fn nested_dictionaries_that_one_unclosed_string_holds_read_its_recovery_window_within_the_budget() {
+    // One record holds every `<<`, so no dictionary scan runs for them. Each answer reads the window of the
+    // string, which has no line break, so only the budget bounds the total.
+    let mut data = b"<<".repeat(10_000);
+    data.push(b'(');
+    data.extend(std::iter::repeat_n(b'x', 40_000));
+    let mut ends = StringEnds::new(&data);
+    let steps = steps_of(|| {
+        for open in (0..20_000).step_by(2) {
+            assert_eq!(ends.dict_end(open), StringEnd::Unclosed);
+        }
+    });
+    assert!(steps <= 24 * data.len(), "{} steps for {} bytes", steps, data.len());
+}
