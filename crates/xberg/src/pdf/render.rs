@@ -1029,9 +1029,10 @@ pub(crate) fn render_pdf_layout_page(
     let dimensions = media
         .map(|(llx, lly, urx, ury)| ((urx - llx).abs(), (ury - lly).abs()))
         .unwrap_or((612.0, 792.0));
-    let requested =
-        crate::image::dpi::effective_pdf_render_dpi(images_config, f64::from(dimensions.0), f64::from(dimensions.1));
-    let options = safeguarded_render_options(page_index, requested.max(1) as u32, dimensions);
+    // The table model reads this raster, so its size must not follow the `images` block, which
+    // controls image extraction (#4300). `min_dpi` still bounds the reduction under the budget. ~keep
+    let requested = crate::image::dpi::DEFAULT_PDF_RENDER_DPI as u32;
+    let options = safeguarded_render_options(page_index, requested, dimensions);
     // The layout point frame also depends on a valid MediaBox. Keep the fixed-DPI
     // behavior when layout would project into fallback dimensions. ~keep
     if !layout_media_matches_renderer(doc, page_index, media) {

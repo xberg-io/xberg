@@ -3350,6 +3350,35 @@ mod tests {
         );
     }
 
+    /// #4300: the table model reads the structure render, so the `images` block, which only
+    /// controls image extraction, must not change that render's size. ~keep
+    #[test]
+    fn structure_render_size_is_independent_of_the_images_config_gh4300() {
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 612, 792]))
+            .expect("Letter fixture must open");
+        let security_limits = crate::extractors::security::SecurityLimits::default();
+        let render = |images_config: Option<&crate::core::config::ImageExtractionConfig>| {
+            let budget = RenderBudget {
+                security_limits: &security_limits,
+                images_config,
+            };
+            let pages = render_layout_chunk(&doc, &[0], 0, 1, None, GatedPageHandling::SkipRender, budget);
+            pages[0].image.as_ref().expect("page must render").dimensions()
+        };
+        assert_eq!(render(None), (1275, 1650));
+        for max_image_dimension in [64, 1024, 4096] {
+            let images = crate::core::config::ImageExtractionConfig {
+                max_image_dimension,
+                ..Default::default()
+            };
+            assert_eq!(
+                render(Some(&images)),
+                (1275, 1650),
+                "max_image_dimension {max_image_dimension} changed the structure render"
+            );
+        }
+    }
+
     #[cfg(feature = "ocr")]
     #[test]
     fn ocr_layout_render_retains_exact_budget_dpi_with_its_image() {

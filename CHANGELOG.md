@@ -223,6 +223,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** the `images` config no longer changes the tables that layout detection finds on pages with a text layer. It sized the page raster the table model reads, so `maxImageDimension` or the default `targetDpi` could add, drop or lose columns and whole tables (#4300).
 - **ocr:** Candle OCR backends no longer fail `backend_options` validation when caching is disabled (`--no-cache`, `use_cache = false`) (#4275).
 - **pdf:** a `gs` operator whose ExtGState has `/Font [fontRef size]` now sets the text font and size as `Tf` does, in rendering and in text extraction; text shown after it used to keep the previous font, or none, so a page that selects its font only through an ExtGState rendered and extracted blank (#4223).
 - **pdf:** a Type 3 glyph procedure is clipped by the clip in force where the text is shown, both a `W n` clip and the `/BBox` or caller clip of the form it is shown in, instead of painting past it; the procedure's own clip narrows that clip (#4222).
