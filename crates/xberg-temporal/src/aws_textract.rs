@@ -24,6 +24,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -61,8 +62,10 @@ const VALID_FEATURE_TYPES: &[&str] = &["TABLES", "FORMS", "QUERIES", "SIGNATURES
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct AwsTextractOptions {
-    /// AWS region override (fallback: `AWS_TEXTRACT_REGION` -> `AWS_REGION` -> `AWS_DEFAULT_REGION` -> `us-east-1`).
+    /// AWS region override (fallback: `AWS_TEXTRACT_REGION` -> `AWS_REGION` -> `AWS_DEFAULT_REGION` -> `~/.aws/config` -> `us-east-1`).
     pub region: Option<String>,
+    /// Optional AWS shared profile name (fallback: `AWS_PROFILE` -> `AWS_DEFAULT_PROFILE` -> `"default"`).
+    pub profile: Option<String>,
     /// Operation: `"detect_document_text"` (default) or `"analyze_document"`.
     pub operation: Option<String>,
     /// Feature types for `analyze_document` (default: `["TABLES", "FORMS"]`).
@@ -259,7 +262,22 @@ impl AwsTextractOcrBackend {
             });
         }
 
-        // 4. Cached workload-identity credentials
+        // 4. AWS shared credentials / config files (~/.aws/credentials, ~/.aws/config)
+        let profile = resolve_aws_profile_name(opts, dotenv);
+        let profile_cfg = load_aws_profile_settings(&profile, dotenv);
+        if let (Some(ak), Some(sk)) = (
+            profile_cfg.access_key_id.as_deref(),
+            profile_cfg.secret_access_key.as_deref(),
+        ) {
+            return Ok(AwsCredentials {
+                access_key_id: ak.to_string(),
+                secret_access_key: sk.to_string(),
+                session_token: profile_cfg.session_token,
+                expires_at: None,
+            });
+        }
+
+        // 5. Cached workload-identity credentials
         {
             let guard = self.cached_creds.read().await;
             if let Some(ref creds) = *guard
@@ -269,11 +287,11 @@ impl AwsTextractOcrBackend {
             }
         }
 
-        // 5. EKS IRSA / STS AssumeRoleWithWebIdentity
-        if let (Some(token_file), Some(role_arn)) = (
-            env_var("AWS_WEB_IDENTITY_TOKEN_FILE", dotenv),
-            env_var("AWS_ROLE_ARN", dotenv),
-        ) {
+        // 6. EKS IRSA / STS AssumeRoleWithWebIdentity (from env or ~/.aws/config profile)
+        let web_identity_token_file = env_var("AWS_WEB_IDENTITY_TOKEN_FILE", dotenv)
+            .or(profile_cfg.web_identity_token_file);
+        let role_arn = env_var("AWS_ROLE_ARN", dotenv).or(profile_cfg.role_arn);
+        if let (Some(token_file), Some(role_arn)) = (web_identity_token_file, role_arn) {
             let creds = self
                 .fetch_sts_web_identity_credentials(&token_file, &role_arn, region, dotenv)
                 .await?;
@@ -446,6 +464,91 @@ impl AwsTextractOcrBackend {
             .map_err(|e| XbergError::Other(format!("IMDSv2 credentials read failed: {e}")))?;
 
         parse_metadata_json_credentials(&creds_body)
+    }
+}
+
+/// Parsed settings from `~/.aws/credentials` and `~/.aws/config` for one profile.
+#[derive(Debug, Default, Clone)]
+struct AwsProfileSettings {
+    access_key_id: Option<String>,
+    secret_access_key: Option<String>,
+    session_token: Option<String>,
+    region: Option<String>,
+    web_identity_token_file: Option<String>,
+    role_arn: Option<String>,
+}
+
+fn resolve_aws_profile_name(opts: &AwsTextractOptions, dotenv: &HashMap<String, String>) -> String {
+    opts.profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| env_var("AWS_PROFILE", dotenv))
+        .or_else(|| env_var("AWS_DEFAULT_PROFILE", dotenv))
+        .unwrap_or_else(|| "default".to_string())
+}
+
+fn parse_aws_ini_section(contents: &str, section_names: &[String]) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut in_target = false;
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let name = line[1..line.len() - 1].trim();
+            in_target = section_names.iter().any(|s| s == name);
+            continue;
+        }
+        if in_target && let Some((k, v)) = line.split_once('=') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if !key.is_empty() && !val.is_empty() {
+                out.insert(key, val.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn load_aws_profile_settings(profile: &str, dotenv: &HashMap<String, String>) -> AwsProfileSettings {
+    let home = std::env::var("HOME").ok().map(PathBuf::from);
+    let config_path = env_var("AWS_CONFIG_FILE", dotenv)
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".aws").join("config")));
+    let creds_path = env_var("AWS_SHARED_CREDENTIALS_FILE", dotenv)
+        .map(PathBuf::from)
+        .or_else(|| home.as_ref().map(|h| h.join(".aws").join("credentials")));
+
+    let config_sections = if profile == "default" {
+        vec!["default".to_string(), "profile default".to_string()]
+    } else {
+        vec![format!("profile {profile}"), profile.to_string()]
+    };
+    let cred_sections = vec![profile.to_string()];
+
+    let mut merged = HashMap::new();
+    if let Some(path) = config_path
+        && let Ok(text) = std::fs::read_to_string(&path)
+    {
+        merged.extend(parse_aws_ini_section(&text, &config_sections));
+    }
+    // Credentials file takes precedence over config file for access keys.
+    if let Some(path) = creds_path
+        && let Ok(text) = std::fs::read_to_string(&path)
+    {
+        merged.extend(parse_aws_ini_section(&text, &cred_sections));
+    }
+
+    AwsProfileSettings {
+        access_key_id: merged.remove("aws_access_key_id"),
+        secret_access_key: merged.remove("aws_secret_access_key"),
+        session_token: merged.remove("aws_session_token"),
+        region: merged.remove("region"),
+        web_identity_token_file: merged.remove("web_identity_token_file"),
+        role_arn: merged.remove("role_arn"),
     }
 }
 
@@ -750,6 +853,8 @@ impl OcrBackend for AwsTextractOcrBackend {
         };
 
         let dotenv = load_dotenv_map();
+        let profile = resolve_aws_profile_name(&opts, &dotenv);
+        let profile_cfg = load_aws_profile_settings(&profile, &dotenv);
         let region = opts
             .region
             .as_deref()
@@ -760,6 +865,7 @@ impl OcrBackend for AwsTextractOcrBackend {
             .or_else(|| env_var("AWS_TEXTRACT_REGION", &dotenv))
             .or_else(|| env_var("AWS_REGION", &dotenv))
             .or_else(|| env_var("AWS_DEFAULT_REGION", &dotenv))
+            .or(profile_cfg.region)
             .unwrap_or_else(|| DEFAULT_AWS_REGION.to_string());
 
         let endpoint_str = opts
@@ -1102,5 +1208,43 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err_throttle, XbergError::Other(_)));
+    }
+
+    #[test]
+    fn loads_shared_credentials_and_config_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config");
+        let creds_path = dir.path().join("credentials");
+
+        std::fs::write(
+            &config_path,
+            "[default]\nregion = us-west-2\n\n[profile prod]\nregion = ap-southeast-1\nrole_arn = arn:aws:iam::123:role/doc\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &creds_path,
+            "[default]\naws_access_key_id = AKIADEFAULT\naws_secret_access_key = SECRETDEF\n\n[prod]\naws_access_key_id = AKIAPROD\naws_secret_access_key = SECRETPROD\naws_session_token = TOKPROD\n",
+        )
+        .unwrap();
+
+        let mut dotenv = HashMap::new();
+        dotenv.insert(
+            "AWS_CONFIG_FILE".to_string(),
+            config_path.to_string_lossy().into_owned(),
+        );
+        dotenv.insert(
+            "AWS_SHARED_CREDENTIALS_FILE".to_string(),
+            creds_path.to_string_lossy().into_owned(),
+        );
+
+        let default_cfg = load_aws_profile_settings("default", &dotenv);
+        assert_eq!(default_cfg.access_key_id.as_deref(), Some("AKIADEFAULT"));
+        assert_eq!(default_cfg.region.as_deref(), Some("us-west-2"));
+
+        let prod_cfg = load_aws_profile_settings("prod", &dotenv);
+        assert_eq!(prod_cfg.access_key_id.as_deref(), Some("AKIAPROD"));
+        assert_eq!(prod_cfg.session_token.as_deref(), Some("TOKPROD"));
+        assert_eq!(prod_cfg.region.as_deref(), Some("ap-southeast-1"));
+        assert_eq!(prod_cfg.role_arn.as_deref(), Some("arn:aws:iam::123:role/doc"));
     }
 }

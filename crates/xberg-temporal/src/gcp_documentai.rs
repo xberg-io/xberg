@@ -27,6 +27,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -76,8 +77,11 @@ pub struct GcpDocumentAiOptions {
     pub endpoint_url: Option<String>,
     /// Optional static OAuth2 bearer access token override.
     pub access_token: Option<String>,
-    /// Optional path to a GCP Service Account JSON key file (fallback: `GOOGLE_APPLICATION_CREDENTIALS`).
+    /// Optional path to a GCP credentials JSON file (`service_account`, `authorized_user`,
+    /// or `external_account` WIF; fallback: `GOOGLE_APPLICATION_CREDENTIALS` -> `~/.config/gcloud/application_default_credentials.json`).
     pub credentials_path: Option<String>,
+    /// Optional GCP quota project ID sent via `x-goog-user-project` (auto-detected from ADC JSON when present).
+    pub quota_project_id: Option<String>,
     /// Skip Human-in-the-Loop review (default: `true`).
     pub skip_human_review: Option<bool>,
     /// Enable imageless mode for higher page limits when supported (default: `false`).
@@ -89,6 +93,7 @@ pub struct GcpDocumentAiOptions {
 #[derive(Clone)]
 struct CachedToken {
     access_token: String,
+    quota_project_id: Option<String>,
     expires_at: Instant,
 }
 
@@ -104,6 +109,60 @@ struct ServiceAccountJson {
     private_key: String,
     #[serde(default)]
     token_uri: Option<String>,
+    #[serde(default)]
+    quota_project_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AuthorizedUserJson {
+    client_id: String,
+    client_secret: String,
+    refresh_token: String,
+    #[serde(default)]
+    token_uri: Option<String>,
+    #[serde(default)]
+    quota_project_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ExternalAccountJson {
+    audience: String,
+    subject_token_type: String,
+    #[serde(default)]
+    token_url: Option<String>,
+    credential_source: ExternalCredentialSource,
+    #[serde(default)]
+    service_account_impersonation_url: Option<String>,
+    #[serde(default)]
+    quota_project_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ExternalCredentialSource {
+    #[serde(default)]
+    file: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    headers: HashMap<String, String>,
+    #[serde(default)]
+    format: Option<ExternalTokenFormat>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ExternalTokenFormat {
+    #[serde(rename = "type", default)]
+    format_type: String,
+    #[serde(default)]
+    subject_token_field_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImpersonationTokenResponse {
+    access_token: String,
+    #[serde(default)]
+    expire_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -270,71 +329,114 @@ impl GcpDocumentAiOcrBackend {
         &self,
         opts: &GcpDocumentAiOptions,
         dotenv: &HashMap<String, String>,
-    ) -> Result<String> {
+    ) -> Result<(String, Option<String>)> {
         // 1. Per-request explicit bearer token
         if let Some(tok) = opts.access_token.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            return Ok(tok.to_string());
+            return Ok((tok.to_string(), None));
         }
 
         // 2. Explicit builder default
         if let Some(ref tok) = self.default_access_token {
-            return Ok(tok.clone());
+            return Ok((tok.clone(), None));
         }
 
         // 3. Static environment / .env bearer token
         if let Some(tok) = env_var("GCP_DOCUMENTAI_ACCESS_TOKEN", dotenv) {
-            return Ok(tok);
+            return Ok((tok, None));
         }
 
-        // 4. Cached OAuth2 token from Service Account JWT or Metadata Server ADC
+        // 4. Cached OAuth2 token (Service Account, authorized_user ADC, external_account WIF, or Metadata Server)
         {
             let guard = self.cached_token.read().await;
             if let Some(ref cached) = *guard
                 && cached.is_fresh()
             {
-                return Ok(cached.access_token.clone());
+                return Ok((cached.access_token.clone(), cached.quota_project_id.clone()));
             }
         }
 
-        // 5. Service Account JSON key file (GOOGLE_APPLICATION_CREDENTIALS or backend_options.credentials_path)
-        if let Some(sa_path) = opts
+        // 5. Explicit credentials JSON path (backend_options.credentials_path or GOOGLE_APPLICATION_CREDENTIALS)
+        //    OR well-known local gcloud ADC file (~/.config/gcloud/application_default_credentials.json)
+        let explicit_path = opts
             .credentials_path
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .or_else(|| env_var("GOOGLE_APPLICATION_CREDENTIALS", dotenv))
-        {
-            let cached = self.exchange_service_account_json(&sa_path).await?;
-            let token = cached.access_token.clone();
+            .map(PathBuf::from)
+            .or_else(|| env_var("GOOGLE_APPLICATION_CREDENTIALS", dotenv).map(PathBuf::from));
+
+        if let Some(cred_path) = explicit_path {
+            let cached = self.exchange_credentials_file(&cred_path).await?;
+            let result = (cached.access_token.clone(), cached.quota_project_id.clone());
             *self.cached_token.write().await = Some(cached);
-            return Ok(token);
+            return Ok(result);
+        }
+
+        if let Some(adc_path) = default_gcloud_adc_path(dotenv)
+            && adc_path.is_file()
+        {
+            let cached = self.exchange_credentials_file(&adc_path).await?;
+            let result = (cached.access_token.clone(), cached.quota_project_id.clone());
+            *self.cached_token.write().await = Some(cached);
+            return Ok(result);
         }
 
         // 6. GCP Metadata Server ADC (GKE Workload Identity, GCE, Cloud Run)
         match self.fetch_metadata_adc_token(dotenv).await {
             Ok(cached) => {
-                let token = cached.access_token.clone();
+                let result = (cached.access_token.clone(), cached.quota_project_id.clone());
                 *self.cached_token.write().await = Some(cached);
-                Ok(token)
+                Ok(result)
             }
             Err(adc_err) => Err(XbergError::validation(format!(
-                "gcp-documentai credentials not found: set GCP_DOCUMENTAI_ACCESS_TOKEN, GOOGLE_APPLICATION_CREDENTIALS (Service Account JSON), or run with GCP Workload Identity / ADC ({adc_err})"
+                "gcp-documentai credentials not found: set GCP_DOCUMENTAI_ACCESS_TOKEN, GOOGLE_APPLICATION_CREDENTIALS (service_account / authorized_user / external_account WIF JSON), run `gcloud auth application-default login`, or run with GCP Workload Identity ({adc_err})"
             ))),
         }
     }
 
-    async fn exchange_service_account_json(&self, path: &str) -> Result<CachedToken> {
+    async fn exchange_credentials_file(&self, path: &std::path::Path) -> Result<CachedToken> {
+        let display = path.display();
         let raw = tokio::fs::read_to_string(path).await.map_err(|e| {
             XbergError::validation(format!(
-                "failed to read GCP service account file '{path}': {e}"
+                "failed to read GCP credentials file '{display}': {e}"
             ))
         })?;
-        let sa: ServiceAccountJson = serde_json::from_str(&raw).map_err(|e| {
+        let raw_json: serde_json::Value = serde_json::from_str(&raw).map_err(|e| {
             XbergError::validation(format!(
-                "invalid GCP service account JSON in '{path}': {e}"
+                "invalid GCP credentials JSON in '{display}': {e}"
             ))
         })?;
+        let cred_type = raw_json
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("service_account");
+
+        match cred_type {
+            "service_account" => {
+                let sa: ServiceAccountJson = serde_json::from_value(raw_json).map_err(|e| {
+                    XbergError::validation(format!("invalid service_account JSON in '{display}': {e}"))
+                })?;
+                self.exchange_service_account(sa).await
+            }
+            "authorized_user" => {
+                let user: AuthorizedUserJson = serde_json::from_value(raw_json).map_err(|e| {
+                    XbergError::validation(format!("invalid authorized_user JSON in '{display}': {e}"))
+                })?;
+                self.exchange_authorized_user(user).await
+            }
+            "external_account" => {
+                let ext: ExternalAccountJson = serde_json::from_value(raw_json).map_err(|e| {
+                    XbergError::validation(format!("invalid external_account WIF JSON in '{display}': {e}"))
+                })?;
+                self.exchange_external_account_wif(ext).await
+            }
+            other => Err(XbergError::validation(format!(
+                "unsupported GCP credentials type '{other}' in '{display}' (expected service_account, authorized_user, or external_account)"
+            ))),
+        }
+    }
+
+    async fn exchange_service_account(&self, sa: ServiceAccountJson) -> Result<CachedToken> {
         let token_uri = sa
             .token_uri
             .as_deref()
@@ -349,6 +451,186 @@ impl GcpDocumentAiOcrBackend {
             .append_pair("assertion", assertion.as_str())
             .finish();
 
+        self.post_oauth_form(token_uri, form_body, sa.quota_project_id, "service account")
+            .await
+    }
+
+    async fn exchange_authorized_user(&self, user: AuthorizedUserJson) -> Result<CachedToken> {
+        let token_uri = user
+            .token_uri
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_GOOGLE_TOKEN_URI);
+
+        let form_body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "refresh_token")
+            .append_pair("client_id", user.client_id.trim())
+            .append_pair("client_secret", user.client_secret.trim())
+            .append_pair("refresh_token", user.refresh_token.trim())
+            .finish();
+
+        self.post_oauth_form(token_uri, form_body, user.quota_project_id, "authorized_user ADC")
+            .await
+    }
+
+    async fn exchange_external_account_wif(&self, ext: ExternalAccountJson) -> Result<CachedToken> {
+        let subject_token = self.load_wif_subject_token(&ext.credential_source).await?;
+        let token_url = ext
+            .token_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("https://sts.googleapis.com/v1/token");
+
+        let form_body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange")
+            .append_pair("audience", ext.audience.trim())
+            .append_pair("scope", GOOGLE_CLOUD_PLATFORM_SCOPE)
+            .append_pair("requested_token_type", "urn:ietf:params:oauth:token-type:access_token")
+            .append_pair("subject_token", subject_token.trim())
+            .append_pair("subject_token_type", ext.subject_token_type.trim())
+            .finish();
+
+        let sts_token = self
+            .post_oauth_form(token_url, form_body, ext.quota_project_id.clone(), "external_account WIF STS")
+            .await?;
+
+        let Some(imp_url) = ext
+            .service_account_impersonation_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(sts_token);
+        };
+
+        let imp_body = serde_json::to_vec(&serde_json::json!({
+            "scope": [GOOGLE_CLOUD_PLATFORM_SCOPE],
+        }))
+        .map_err(|e| XbergError::Other(format!("WIF impersonation request encode failed: {e}")))?;
+
+        let resp = self
+            .client
+            .post(imp_url)
+            .bearer_auth(&sts_token.access_token)
+            .header("content-type", "application/json")
+            .timeout(Duration::from_secs(15))
+            .body(imp_body)
+            .send()
+            .await
+            .map_err(|e| XbergError::Other(format!("GCP WIF service account impersonation failed: {e}")))?;
+
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| XbergError::Other(format!("GCP WIF impersonation response read failed: {e}")))?;
+        if !status.is_success() {
+            let code = status.as_u16();
+            let preview: String = body.trim().chars().take(300).collect();
+            if (400..500).contains(&code) && code != 408 && code != 429 {
+                return Err(XbergError::validation(format!(
+                    "GCP WIF impersonation rejected (HTTP {code}): {preview}"
+                )));
+            }
+            return Err(XbergError::Other(format!(
+                "GCP WIF impersonation transient HTTP {code}: {preview}"
+            )));
+        }
+
+        let parsed: ImpersonationTokenResponse = serde_json::from_str(body.trim())
+            .map_err(|e| XbergError::Other(format!("GCP WIF impersonation invalid JSON: {e}")))?;
+        let expires_at = parsed
+            .expire_time
+            .as_deref()
+            .and_then(|raw| raw.trim().parse::<Timestamp>().ok())
+            .map(|ts| {
+                let rem = ts.as_second().saturating_sub(Timestamp::now().as_second()).max(0);
+                Instant::now() + Duration::from_secs(u64::try_from(rem).unwrap_or(0))
+            })
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
+
+        Ok(CachedToken {
+            access_token: parsed.access_token,
+            quota_project_id: ext.quota_project_id,
+            expires_at,
+        })
+    }
+
+    async fn load_wif_subject_token(&self, source: &ExternalCredentialSource) -> Result<String> {
+        let raw = if let Some(ref file_path) = source.file {
+            tokio::fs::read_to_string(file_path).await.map_err(|e| {
+                XbergError::validation(format!(
+                    "failed to read GCP WIF subject token file '{file_path}': {e}"
+                ))
+            })?
+        } else if let Some(ref url) = source.url {
+            let mut req = self.client.get(url).timeout(Duration::from_secs(10));
+            for (k, v) in &source.headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            let resp = req
+                .send()
+                .await
+                .map_err(|e| XbergError::Other(format!("failed to fetch GCP WIF subject token from '{url}': {e}")))?;
+            let status = resp.status();
+            let text = resp
+                .text()
+                .await
+                .map_err(|e| XbergError::Other(format!("failed to read GCP WIF subject token response: {e}")))?;
+            if !status.is_success() {
+                return Err(XbergError::Other(format!(
+                    "GCP WIF subject token URL HTTP {}: {}",
+                    status.as_u16(),
+                    text.trim()
+                )));
+            }
+            text
+        } else {
+            return Err(XbergError::validation(
+                "GCP external_account WIF credential_source must specify 'file' or 'url'".to_string(),
+            ));
+        };
+
+        let trimmed = raw.trim();
+        if let Some(ref fmt) = source.format
+            && fmt.format_type.eq_ignore_ascii_case("json")
+        {
+            let field = fmt.subject_token_field_name.as_deref().ok_or_else(|| {
+                XbergError::validation(
+                    "GCP WIF JSON credential_source.format requires subject_token_field_name".to_string(),
+                )
+            })?;
+            let parsed: serde_json::Value = serde_json::from_str(trimmed).map_err(|e| {
+                XbergError::validation(format!("GCP WIF subject token is not valid JSON: {e}"))
+            })?;
+            let tok = parsed
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    XbergError::validation(format!(
+                        "GCP WIF subject token JSON missing string field '{field}'"
+                    ))
+                })?;
+            return Ok(tok.to_string());
+        }
+
+        if trimmed.is_empty() {
+            return Err(XbergError::validation("GCP WIF subject token is empty".to_string()));
+        }
+        Ok(trimmed.to_string())
+    }
+
+    async fn post_oauth_form(
+        &self,
+        token_uri: &str,
+        form_body: String,
+        quota_project_id: Option<String>,
+        label: &str,
+    ) -> Result<CachedToken> {
         let resp = self
             .client
             .post(token_uri)
@@ -357,31 +639,32 @@ impl GcpDocumentAiOcrBackend {
             .body(form_body)
             .send()
             .await
-            .map_err(|e| XbergError::Other(format!("GCP OAuth2 token exchange request failed: {e}")))?;
+            .map_err(|e| XbergError::Other(format!("GCP OAuth2 ({label}) token request failed: {e}")))?;
 
         let status = resp.status();
         let body = resp
             .text()
             .await
-            .map_err(|e| XbergError::Other(format!("GCP OAuth2 token response read failed: {e}")))?;
+            .map_err(|e| XbergError::Other(format!("GCP OAuth2 ({label}) response read failed: {e}")))?;
         if !status.is_success() {
             let code = status.as_u16();
             let preview: String = body.trim().chars().take(300).collect();
             if (400..500).contains(&code) && code != 408 && code != 429 {
                 return Err(XbergError::validation(format!(
-                    "GCP OAuth2 rejected service account token exchange (HTTP {code}): {preview}"
+                    "GCP OAuth2 ({label}) rejected token exchange (HTTP {code}): {preview}"
                 )));
             }
             return Err(XbergError::Other(format!(
-                "GCP OAuth2 transient HTTP {code}: {preview}"
+                "GCP OAuth2 ({label}) transient HTTP {code}: {preview}"
             )));
         }
 
         let parsed: OAuthTokenResponse = serde_json::from_str(body.trim())
-            .map_err(|e| XbergError::Other(format!("GCP OAuth2 invalid JSON response: {e}")))?;
+            .map_err(|e| XbergError::Other(format!("GCP OAuth2 ({label}) invalid JSON response: {e}")))?;
 
         Ok(CachedToken {
             access_token: parsed.access_token,
+            quota_project_id,
             expires_at: Instant::now() + Duration::from_secs(parsed.expires_in),
         })
     }
@@ -421,9 +704,19 @@ impl GcpDocumentAiOcrBackend {
 
         Ok(CachedToken {
             access_token: parsed.access_token,
+            quota_project_id: None,
             expires_at: Instant::now() + Duration::from_secs(parsed.expires_in),
         })
     }
+}
+
+fn default_gcloud_adc_path(dotenv: &HashMap<String, String>) -> Option<PathBuf> {
+    if let Some(cfg_dir) = env_var("CLOUDSDK_CONFIG", dotenv) {
+        return Some(PathBuf::from(cfg_dir).join("application_default_credentials.json"));
+    }
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join(".config").join("gcloud").join("application_default_credentials.json"))
 }
 
 /// Build the Document AI `:process` endpoint URL.
@@ -693,7 +986,15 @@ impl OcrBackend for GcpDocumentAiOcrBackend {
             build_documentai_endpoint(&location, &project_id, &processor_id, processor_version.as_deref())
         };
 
-        let bearer_token = self.resolve_bearer_token(&opts, &dotenv).await?;
+        let (bearer_token, cred_quota_project) = self.resolve_bearer_token(&opts, &dotenv).await?;
+        let quota_project = opts
+            .quota_project_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .or_else(|| env_var("GCP_DOCUMENTAI_QUOTA_PROJECT", &dotenv))
+            .or(cred_quota_project);
         let mime_type = sniff_mime(image_bytes);
 
         let payload = serde_json::json!({
@@ -709,12 +1010,17 @@ impl OcrBackend for GcpDocumentAiOcrBackend {
         let body_bytes = serde_json::to_vec(&payload)
             .map_err(|e| XbergError::Other(format!("gcp-documentai request encode failed: {e}")))?;
 
-        let response = self
+        let mut req = self
             .client
             .post(&endpoint)
             .bearer_auth(&bearer_token)
             .header("content-type", "application/json")
-            .timeout(timeout)
+            .timeout(timeout);
+        if let Some(ref qp) = quota_project {
+            req = req.header("x-goog-user-project", qp);
+        }
+
+        let response = req
             .body(body_bytes)
             .send()
             .await
@@ -942,5 +1248,107 @@ mod tests {
         assert!(cached.is_fresh());
         assert!(raw_req.to_ascii_lowercase().contains("metadata-flavor: google"));
         assert!(raw_req.contains("/computeMetadata/v1/instance/service-accounts/default/token"));
+    }
+
+    #[tokio::test]
+    async fn exchanges_authorized_user_adc_and_sends_quota_project_header() {
+        let (oauth_url, oauth_task) = spawn_mock_http(
+            "200 OK",
+            r#"{"access_token":"ya29.user-token","expires_in":3600}"#.to_string(),
+        )
+        .await;
+        let (docai_url, docai_task) = spawn_mock_http(
+            "200 OK",
+            r#"{"document":{"text":"ADC hello","pages":[]}}"#.to_string(),
+        )
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let adc_file = dir.path().join("application_default_credentials.json");
+        std::fs::write(
+            &adc_file,
+            serde_json::json!({
+                "type": "authorized_user",
+                "client_id": "cid-123",
+                "client_secret": "csec-456",
+                "refresh_token": "1//refresh-789",
+                "token_uri": oauth_url,
+                "quota_project_id": "my-quota-proj"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let backend = GcpDocumentAiOcrBackend::new();
+        let mut cfg = OcrConfig::default();
+        cfg.backend_options = Some(serde_json::json!({
+            "endpoint_url": docai_url,
+            "credentials_path": adc_file.to_string_lossy()
+        }));
+
+        let doc = backend
+            .process_image(b"\x89PNG\r\n\x1a\nimg", &cfg)
+            .await
+            .unwrap();
+        let oauth_req = oauth_task.await.unwrap();
+        let docai_req = docai_task.await.unwrap();
+
+        assert!(oauth_req.contains("grant_type=refresh_token"));
+        assert!(oauth_req.contains("client_id=cid-123"));
+        assert!(docai_req.to_ascii_lowercase().contains("authorization: bearer ya29.user-token"));
+        assert!(docai_req.to_ascii_lowercase().contains("x-goog-user-project: my-quota-proj"));
+        assert_eq!(doc.content, "ADC hello");
+    }
+
+    #[tokio::test]
+    async fn exchanges_external_account_wif_with_impersonation() {
+        let (sts_url, sts_task) = spawn_mock_http(
+            "200 OK",
+            r#"{"access_token":"sts-federated-tok","expires_in":3600}"#.to_string(),
+        )
+        .await;
+        let (imp_url, imp_task) = spawn_mock_http(
+            "200 OK",
+            r#"{"accessToken":"ya29.wif-impersonated","expireTime":"2099-01-01T00:00:00Z"}"#.to_string(),
+        )
+        .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let ksa_token_file = dir.path().join("ksa-token");
+        std::fs::write(&ksa_token_file, r#"{"id_token":"eyJ.oidc.jwt"}"#).unwrap();
+
+        let wif_file = dir.path().join("wif-config.json");
+        std::fs::write(
+            &wif_file,
+            serde_json::json!({
+                "type": "external_account",
+                "audience": "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/p/providers/k8s",
+                "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+                "token_url": sts_url,
+                "service_account_impersonation_url": imp_url,
+                "quota_project_id": "wif-proj",
+                "credential_source": {
+                    "file": ksa_token_file.to_string_lossy(),
+                    "format": {
+                        "type": "json",
+                        "subject_token_field_name": "id_token"
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let backend = GcpDocumentAiOcrBackend::new();
+        let cached = backend.exchange_credentials_file(&wif_file).await.unwrap();
+        let sts_req = sts_task.await.unwrap();
+        let imp_req = imp_task.await.unwrap();
+
+        assert!(sts_req.contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange"));
+        assert!(sts_req.contains("subject_token=eyJ.oidc.jwt"));
+        assert!(imp_req.to_ascii_lowercase().contains("authorization: bearer sts-federated-tok"));
+        assert_eq!(cached.access_token, "ya29.wif-impersonated");
+        assert_eq!(cached.quota_project_id.as_deref(), Some("wif-proj"));
+        assert!(cached.is_fresh());
     }
 }

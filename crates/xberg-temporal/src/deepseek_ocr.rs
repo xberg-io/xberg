@@ -60,8 +60,10 @@ const VALID_PURPOSES: &[&str] = &["text_recognition", "rich_layout_recognition"]
 pub struct DeepseekApiOptions {
     /// Recognition mode: `"text_recognition"` (default) or `"rich_layout_recognition"`.
     pub purpose: Option<String>,
-    /// Optional base URL override (e.g., proxy or mock server).
+    /// Optional base URL override (e.g., `https://api.deepseek.com` or proxy base; `/v1/tools/ocr` is appended).
     pub base_url: Option<String>,
+    /// Optional exact full OCR endpoint URL override (used verbatim; takes precedence over `base_url` / `DEEPSEEK_OCR_URL`).
+    pub endpoint_url: Option<String>,
     /// Optional API key override (takes precedence over `DEEPSEEK_API_KEY`).
     pub api_key: Option<String>,
     /// Optional HTTP request timeout in seconds (default: 300).
@@ -188,14 +190,21 @@ impl DeepseekApiOcrBackend {
                 )
             })?;
 
-        let raw_base = opts
-            .base_url
+        let endpoint = if let Some(exact) = opts
+            .endpoint_url
             .filter(|v| !v.trim().is_empty())
-            .or_else(|| self.default_base_url.clone())
-            .or_else(|| env_var("DEEPSEEK_BASE_URL", &dotenv))
-            .unwrap_or_else(|| DEFAULT_DEEPSEEK_BASE_URL.to_string());
-
-        let endpoint = build_ocr_endpoint(&raw_base);
+            .or_else(|| env_var("DEEPSEEK_OCR_URL", &dotenv))
+        {
+            exact.trim().to_string()
+        } else {
+            let raw_base = opts
+                .base_url
+                .filter(|v| !v.trim().is_empty())
+                .or_else(|| self.default_base_url.clone())
+                .or_else(|| env_var("DEEPSEEK_BASE_URL", &dotenv))
+                .unwrap_or_else(|| DEFAULT_DEEPSEEK_BASE_URL.to_string());
+            build_ocr_endpoint(&raw_base)
+        };
         let timeout_secs = opts.timeout_secs.unwrap_or(DEFAULT_DEEPSEEK_TIMEOUT_SECS).max(5);
 
         Ok((endpoint, api_key, purpose, Duration::from_secs(timeout_secs)))

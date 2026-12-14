@@ -226,7 +226,8 @@ language = ["eng"]
 
 [ocr.backend_options]
 purpose = "rich_layout_recognition" # "text_recognition" (default) | "rich_layout_recognition"
-# base_url = "https://api.deepseek.com" # optional proxy/gateway override
+# base_url = "https://api.deepseek.com" # optional base URL override (or DEEPSEEK_BASE_URL)
+# endpoint_url = "https://..."          # optional exact URL override (or DEEPSEEK_OCR_URL)
 # timeout_secs = 300
 ```
 
@@ -259,7 +260,7 @@ api_key = "EMPTY"
 ### Example: AWS Textract & Google Cloud Document AI
 ```toml
 # AWS Textract (`DetectDocumentText` or `AnalyzeDocument` with TABLES/FORMS/LAYOUT)
-# Auth: AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, EKS IRSA, ECS container creds, or EC2 IMDSv2
+# Auth: env vars, ~/.aws/credentials + ~/.aws/config (AWS_PROFILE), EKS IRSA, ECS, or EC2 IMDSv2
 [ocr]
 backend = "aws-textract"
 language = ["eng"]
@@ -272,7 +273,8 @@ feature_types = ["TABLES", "FORMS"] # used by analyze_document
 
 ```toml
 # Google Cloud Document AI (`processDocument`)
-# Auth: GCP_DOCUMENTAI_ACCESS_TOKEN, GOOGLE_APPLICATION_CREDENTIALS (Service Account JSON), or GKE/GCE/Cloud Run ADC
+# Auth: bearer token, GOOGLE_APPLICATION_CREDENTIALS (service_account / authorized_user / external_account WIF),
+#       local gcloud ADC (~/.config/gcloud/application_default_credentials.json), or GKE/GCE/Cloud Run ADC
 [ocr]
 backend = "gcp-documentai"
 language = ["eng"]
