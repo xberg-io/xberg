@@ -253,7 +253,7 @@ fn is_equation(line: &str) -> bool {
 /// (`x = y`) and its tokens are not plausible text, or when it has a digit and every digit
 /// token is a digit with a stray quotation or section mark and no other token is plausible
 /// text. Any other line with a digit is kept.
-pub(super) fn is_symbol_noise_line(line: &str) -> bool {
+pub(crate) fn is_symbol_noise_line(line: &str) -> bool {
     let tokens: Vec<&str> = line.split_whitespace().collect();
     if tokens.is_empty() || line.chars().any(is_unspaced_script) {
         return false;
@@ -279,7 +279,7 @@ fn is_lone_capitalized_trigram(line: &str) -> bool {
 /// least [`MIN_LINES`] of them. A lone capitalized trigram is pruned from a noise page but does not
 /// count toward this decision. This is the one page decision; callers apply it to every rendering
 /// of the page.
-pub(super) fn page_is_dominated_by_noise_lines<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
+pub(crate) fn page_is_dominated_by_noise_lines<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
     let (mut total, mut noise) = (0usize, 0usize);
     for line in lines.filter(|line| !line.trim().is_empty()) {
         total += 1;

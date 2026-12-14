@@ -278,11 +278,14 @@ fn detect_signature_block(text: &str) -> bool {
 /// Builds a [`MultidocInput`] from `result.pages` (one [`PageSignals`] per
 /// [`crate::types::PageContent`] entry), then delegates to [`detect_boundaries`].
 ///
-/// # Fallback behaviour
+/// # Errors
 ///
-/// - If `result.pages` is `None` or empty the whole document is treated as a
-///   single document: returns `[Start(1), End(1)]`, matching the contract of
-///   [`detect_boundaries`] for a one-page input.
+/// Returns [`XbergError::Validation`](crate::error::XbergError::Validation) if
+/// `result.pages` is `None` or empty. Page boundaries cannot be derived from a
+/// result without per-page content, and treating it as one page would return
+/// bogus ranges. Request pages when extracting: set
+/// `ExtractionConfig::pages` with `extract_pages = true` (the default config
+/// returns no pages).
 ///
 /// # Text density
 ///
@@ -303,23 +306,13 @@ fn detect_signature_block(text: &str) -> bool {
 pub fn boundaries_from_extraction_result(
     result: &crate::types::ExtractedDocument,
     thresholds: &MultidocThresholds,
-) -> Vec<DocumentBoundary> {
+) -> crate::error::Result<Vec<DocumentBoundary>> {
     let pages = match result.pages.as_deref() {
         None | Some([]) => {
-            return detect_boundaries(
-                &MultidocInput {
-                    page_count: 1,
-                    pages: vec![PageSignals {
-                        page_number: 1,
-                        text_excerpt: result.content.chars().take(TEXT_EXCERPT_LEN).collect(),
-                        starts_with_letterhead_like: false,
-                        has_page_number_one_marker: false,
-                        has_signature_block: false,
-                        layout_text_density: 0.0,
-                    }],
-                },
-                thresholds,
-            );
+            return Err(crate::error::XbergError::validation(
+                "boundaries_from_extraction_result requires per-page content: \
+                 extract with `pages.extract_pages = true` in the extraction config",
+            ));
         }
         Some(pages) => pages,
     };
@@ -333,13 +326,13 @@ pub fn boundaries_from_extraction_result(
         })
         .collect();
 
-    detect_boundaries(
+    Ok(detect_boundaries(
         &MultidocInput {
             page_count,
             pages: signals,
         },
         thresholds,
-    )
+    ))
 }
 
 /// Density scale (visible chars): a page reaches ~0.63 density at this many
@@ -658,7 +651,7 @@ mod tests {
         ]);
 
         let thresholds = MultidocThresholds::default();
-        let boundaries = boundaries_from_extraction_result(&result, &thresholds);
+        let boundaries = boundaries_from_extraction_result(&result, &thresholds).unwrap();
 
         let page_2_boundary = boundaries.iter().find(|b| b.start_page == 2);
         assert!(
@@ -677,7 +670,7 @@ mod tests {
         let result = make_extraction_result(vec![("Single page document.", 1)]);
 
         let thresholds = MultidocThresholds::default();
-        let boundaries = boundaries_from_extraction_result(&result, &thresholds);
+        let boundaries = boundaries_from_extraction_result(&result, &thresholds).unwrap();
 
         assert_eq!(boundaries.len(), 2);
         assert_eq!(boundaries[0].reason, BoundaryReason::Start);
@@ -685,35 +678,54 @@ mod tests {
     }
 
     #[test]
-    fn boundaries_from_result_no_pages_returns_start_end() {
+    fn boundaries_from_result_no_pages_errors() {
         let result = crate::types::ExtractedDocument {
             content: "Whole document as one blob.".to_string(),
             pages: None,
             ..Default::default()
         };
 
-        let thresholds = MultidocThresholds::default();
-        let boundaries = boundaries_from_extraction_result(&result, &thresholds);
-
-        assert_eq!(boundaries.len(), 2);
-        assert_eq!(boundaries[0].reason, BoundaryReason::Start);
-        assert_eq!(boundaries[1].reason, BoundaryReason::End);
+        let err = boundaries_from_extraction_result(&result, &MultidocThresholds::default())
+            .expect_err("a result without pages must not yield boundaries");
+        assert!(
+            matches!(err, crate::error::XbergError::Validation { .. }),
+            "expected a validation error, got {err:?}"
+        );
+        assert!(err.to_string().contains("extract_pages"), "got: {err}");
     }
 
     #[test]
-    fn boundaries_from_result_empty_pages_returns_start_end() {
+    fn boundaries_from_result_empty_pages_errors() {
         let result = crate::types::ExtractedDocument {
             content: "Document content.".to_string(),
             pages: Some(vec![]),
             ..Default::default()
         };
 
-        let thresholds = MultidocThresholds::default();
-        let boundaries = boundaries_from_extraction_result(&result, &thresholds);
+        assert!(boundaries_from_extraction_result(&result, &MultidocThresholds::default()).is_err());
+    }
 
-        assert_eq!(boundaries.len(), 2);
-        assert_eq!(boundaries[0].reason, BoundaryReason::Start);
-        assert_eq!(boundaries[1].reason, BoundaryReason::End);
+    #[test]
+    fn boundaries_from_result_multi_page_pins_exact_ranges() {
+        let result = make_extraction_result(vec![
+            ("First document body text for page one.", 1),
+            ("Page 1 of 3\nACME CORP\nSecond document header content.", 2),
+            ("Continuation of second document.", 3),
+        ]);
+
+        let boundaries = boundaries_from_extraction_result(&result, &MultidocThresholds::default()).unwrap();
+        let ranges: Vec<(u32, u32, BoundaryReason)> = boundaries
+            .iter()
+            .map(|b| (b.start_page, b.end_page, b.reason.clone()))
+            .collect();
+        assert_eq!(
+            ranges,
+            vec![
+                (1, 1, BoundaryReason::Start),
+                (2, 2, BoundaryReason::PageOneMarker),
+                (3, 3, BoundaryReason::End),
+            ]
+        );
     }
 
     #[test]
@@ -724,7 +736,7 @@ mod tests {
         ]);
 
         let thresholds = MultidocThresholds::default();
-        let boundaries = boundaries_from_extraction_result(&result, &thresholds);
+        let boundaries = boundaries_from_extraction_result(&result, &thresholds).unwrap();
 
         let page_2_boundary = boundaries.iter().find(|b| b.start_page == 2);
         assert!(

@@ -280,6 +280,81 @@ async fn url_page_without_source_html_leaves_format_metadata_unset() {
     );
 }
 
+#[cfg(all(feature = "url-ingestion", feature = "html"))]
+fn page_links() -> Vec<crawlberg::LinkInfo> {
+    vec![
+        crawlberg::LinkInfo {
+            url: "https://example.com/a".to_string(),
+            text: "A".to_string(),
+            ..Default::default()
+        },
+        crawlberg::LinkInfo {
+            url: "https://example.com/b".to_string(),
+            ..Default::default()
+        },
+    ]
+}
+
+#[cfg(all(feature = "url-ingestion", feature = "html"))]
+fn page_summary(result: &ExtractedDocument) -> (String, String, Vec<(String, Option<String>)>) {
+    (
+        result.content.clone(),
+        result.mime_type.to_string(),
+        result
+            .uris
+            .iter()
+            .flatten()
+            .map(|uri| (uri.url.clone(), uri.label.clone()))
+            .collect(),
+    )
+}
+
+#[cfg(all(feature = "url-ingestion", feature = "html"))]
+#[tokio::test]
+async fn scrape_and_crawl_pages_pin_content_source_for_markdown_empty_markdown_and_html() {
+    let html = "<html><body><p>html body words here</p></body></html>";
+    let links = vec![
+        ("https://example.com/a".to_string(), Some("A".to_string())),
+        ("https://example.com/b".to_string(), None),
+    ];
+    let cases = [
+        (Some("markdown body words here"), "markdown body words here"),
+        (Some(""), "<html><body><p>html body words here</p></body></html>"),
+        (None, "html body words here"),
+    ];
+    for (markdown, expected_content) in cases {
+        let markdown_result = markdown.map(|content| crawlberg::MarkdownResult {
+            content: content.to_string(),
+            ..Default::default()
+        });
+        let expected = (expected_content.to_string(), "text/html".to_string(), links.clone());
+        let config = ExtractionConfig::default();
+
+        let scrape = ScrapeResult {
+            final_url: "https://example.com/".to_string(),
+            content_type: "text/html".to_string(),
+            html: html.to_string(),
+            links: page_links(),
+            markdown: markdown_result.clone(),
+            ..Default::default()
+        };
+        let result = result_from_scrape_page(scrape, &config, 0).await.unwrap();
+        assert_eq!(page_summary(&result), expected, "scrape, markdown {markdown:?}");
+
+        let page = CrawlPageResult {
+            url: "https://example.com/".to_string(),
+            normalized_url: "https://example.com/".to_string(),
+            content_type: "text/html".to_string(),
+            html: html.to_string(),
+            links: page_links(),
+            markdown: markdown_result,
+            ..Default::default()
+        };
+        let result = result_from_crawl_page(page, &config, 0).await.unwrap();
+        assert_eq!(page_summary(&result), expected, "crawl, markdown {markdown:?}");
+    }
+}
+
 #[cfg(feature = "tree-sitter")]
 #[tokio::test]
 async fn extract_py_local_uri_returns_source_code_mime() {

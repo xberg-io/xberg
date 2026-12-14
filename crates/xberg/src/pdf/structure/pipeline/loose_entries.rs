@@ -1,12 +1,18 @@
 use crate::pdf::hierarchy::SegmentData;
 
-use super::super::constants::SHORT_ENTRY_MAX_WIDTH_FONT_FACTOR;
 use super::LineBand;
 
 /// Fewest font sizes, baseline to baseline, between two short entries for the advance to be
 /// space between one-line paragraphs: double spacing. Single-spaced short lines, such as an
 /// address block, are the lines of one block. ~keep
 const LOOSE_ENTRY_MIN_ADVANCE_FONT_FACTOR: f32 = 2.0;
+/// Widest a loose entry may be, in its font sizes. A wrapped sentence in a narrow double-spaced
+/// column runs wider (about 14 ems or more at 30 characters), where an entry such as a day and
+/// its hours does not. ~keep
+const LOOSE_ENTRY_MAX_WIDTH_FONT_FACTOR: f32 = 12.0;
+/// How much larger, as a multiple of the entries' size, the line directly above a stack must be
+/// to be its heading. ~keep
+const HEADING_MIN_SIZE_FACTOR: f32 = 1.2;
 /// Fewest advances in a row between short entries for them to be a stack: four entries, as the
 /// continuation merge's stack of one-line paragraphs needs. ~keep
 const SHORT_ENTRY_MIN_STACK_ADVANCES: usize = 3;
@@ -22,8 +28,8 @@ const SAME_SIZE_TOLERANCE_PT: f32 = 0.5;
 ///
 /// Without a tighter paragraph on the page, such an advance is the page's leading, so it is
 /// never space after, and a run of one-line entries below a heading (opening hours) reads as
-/// one paragraph. Double-spaced prose has the same pitch, but its wrapped lines run to the
-/// measure of a prose column, far wider than an entry. ~keep
+/// one paragraph. Only a stack with a heading directly above it counts: without one, a wrapped
+/// sentence in a narrow double-spaced column is indistinguishable from entries. ~keep
 pub(super) fn short_entry_advances(
     lines: &[LineBand],
     segments: &[SegmentData],
@@ -38,7 +44,7 @@ pub(super) fn short_entry_advances(
         (opens_with_capital
             && size > 0.0
             && left.is_finite()
-            && right - left < size * SHORT_ENTRY_MAX_WIDTH_FONT_FACTOR)
+            && right - left < size * LOOSE_ENTRY_MAX_WIDTH_FONT_FACTOR)
             .then_some((left, size))
     };
     let steps: Vec<bool> = advances
@@ -66,10 +72,18 @@ pub(super) fn short_entry_advances(
             .iter()
             .position(|step| !step)
             .map_or(steps.len(), |offset| start + offset);
-        if end - start >= SHORT_ENTRY_MIN_STACK_ADVANCES {
+        if end - start >= SHORT_ENTRY_MIN_STACK_ADVANCES && heading_above(lines, segments, start) {
             stacked[start..end].fill(true);
         }
         start = end;
     }
     stacked
+}
+
+/// Whether the line directly above `lines[first]` is set larger than it: a heading.
+fn heading_above(lines: &[LineBand], segments: &[SegmentData], first: usize) -> bool {
+    let size = segments[lines[first].last].font_size;
+    first
+        .checked_sub(1)
+        .is_some_and(|above| segments[lines[above].last].font_size > size * HEADING_MIN_SIZE_FACTOR)
 }

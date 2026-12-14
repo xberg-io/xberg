@@ -65,7 +65,7 @@ mod section_spans;
 pub mod semantic;
 mod text_splitter;
 #[cfg(feature = "chunking-tokenizers")]
-mod tokenizer_cache;
+pub(crate) mod tokenizer_cache;
 pub mod validation;
 pub(crate) mod vectors;
 mod yaml_section;

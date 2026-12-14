@@ -82,12 +82,14 @@ fn extract_pdf_page_limit_rejects_zero() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("--pdf-page-limit"));
 }
 
+#[cfg(feature = "formats-no-heic")]
 fn html_input(dir: &tempfile::TempDir, name: &str, heading: &str) -> std::path::PathBuf {
     let path = dir.path().join(name);
     std::fs::write(&path, format!("<h1>{heading}</h1><p>Converted body.</p>")).expect("write HTML input");
     path
 }
 
+#[cfg(feature = "formats-no-heic")]
 #[test]
 fn extract_output_writes_converted_content_without_printing_it() {
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -118,6 +120,7 @@ fn extract_output_writes_converted_content_without_printing_it() {
     );
 }
 
+#[cfg(feature = "formats-no-heic")]
 #[test]
 fn extract_output_refuses_to_overwrite_an_existing_file() {
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -146,6 +149,7 @@ fn extract_output_refuses_to_overwrite_an_existing_file() {
     );
 }
 
+#[cfg(feature = "formats-no-heic")]
 #[test]
 fn extract_output_preserves_the_json_envelope_on_stdout() {
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -182,6 +186,7 @@ fn extract_output_preserves_the_json_envelope_on_stdout() {
     );
 }
 
+#[cfg(feature = "formats-no-heic")]
 #[test]
 fn batch_output_writes_one_converted_file_per_input() {
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -221,6 +226,7 @@ fn batch_output_writes_one_converted_file_per_input() {
     );
 }
 
+#[cfg(feature = "formats-no-heic")]
 #[test]
 fn batch_output_refuses_colliding_input_names_without_writing_files() {
     let dir = tempfile::tempdir().expect("temporary directory");

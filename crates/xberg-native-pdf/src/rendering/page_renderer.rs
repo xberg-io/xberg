@@ -24,7 +24,7 @@ use crate::content::parser::parse_content_stream;
 use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
-use crate::rendering::ext_gstate::{ParsedExtGState, parse_ext_g_state_inner};
+use crate::rendering::ext_gstate::{ExtGStateFont, ParsedExtGState, parse_ext_g_state_inner};
 use crate::rendering::path_rasterizer::PathRasterizer;
 use crate::rendering::resolution::{
     DeviceColor, IccTransformCache, LogicalColor, PaintIntent, PaintKind, PaintSide, ResolutionContext,
@@ -86,6 +86,8 @@ use group_process_text::GroupTextPaint;
 mod opaque_blit;
 #[path = "raster_budget.rs"]
 mod raster_budget;
+#[path = "region_snapshot.rs"]
+mod region_snapshot;
 pub(super) use raster_budget::PngRenderBudget;
 #[cfg(test)]
 use raster_budget::png_working_bytes_fit;
@@ -93,6 +95,7 @@ pub(super) use raster_budget::straight_rgb8_in_place;
 #[cfg(test)]
 pub(super) use raster_budget::{PNG_FIXED_OVERHEAD, RGBA_AND_PNG_BYTES_PER_PIXEL};
 use raster_budget::{declares_spot_soft_mask, encode_png, fit_png_dpi, raster_dimensions, resize_rgba};
+use region_snapshot::{PaintSnapshot, PixelRect, RgbaSnapshot, path_paint_bounds};
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
 /// should resolve for the current operator.
@@ -266,6 +269,8 @@ impl RenderedImage {
 pub struct PageRenderer {
     options: RenderOptions,
     source_image_budget: Option<image_budget::ImageBudget>,
+    masked_widened_bytes: u64,
+    pub(super) masked_fallback_draws: u32,
     pub(super) reported_source_budget_exceeded: bool,
     pub(super) text_contrast_probe: Option<super::text_contrast_probe::TextContrastProbe>,
     path_rasterizer: PathRasterizer,
@@ -280,6 +285,8 @@ pub struct PageRenderer {
     image_selection_matches: usize,
     /// Font cache (name -> FontInfo) for current context
     fonts: HashMap<String, Arc<FontInfo>>,
+    /// The font reference of each key of `fonts` that an ExtGState `/Font` registered.
+    ext_g_state_fonts: HashMap<String, (Arc<FontInfo>, Object)>,
     /// Color space cache (name -> Object) for current context
     color_spaces: HashMap<String, Object>,
     /// Snapshot of `options.excluded_layers` wrapped in an `Arc` so that every
@@ -308,6 +315,9 @@ pub struct PageRenderer {
     /// otherwise re-renders the mask form into a full-page pixmap. Only filled when no work
     /// budget tracks the page, and cleared at every page start.
     smask_alpha_cache: Option<SmaskAlphaCache>,
+    /// Set once a workspace refusal forces a lower-DPI retry, so the retry does not spend limit
+    /// on the cache again. Cleared at every page start.
+    smask_cache_refused: bool,
     /// Per-page CMYK + spot-ink compositing sidecar. When present,
     /// every opaque CMYK paint mirrors its plate values into the
     /// CMYK lanes so the compose-first and overprint-correction
@@ -356,6 +366,9 @@ pub struct PageRenderer {
     /// and decremented on exit; glyphs at or beyond [`MAX_TYPE3_DEPTH`] are
     /// skipped (their advance width is still applied by the caller).
     type3_depth: u32,
+    /// Per glyph procedure entered under a clip: the caller's mask and the one installed on the entry.
+    #[cfg(test)]
+    type3_clip_shares: Vec<(Arc<tiny_skia::Mask>, Arc<tiny_skia::Mask>)>,
     form_depth: u32,
     /// State a form XObject's operator run starts from; consumed by the next run.
     pub(super) form_entry: Option<FormEntry>,
@@ -374,6 +387,9 @@ pub struct PageRenderer {
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     smask_form_renders: usize,
+    /// Take whole-page group snapshots, the control the narrowed ones are compared against.
+    #[cfg(test)]
+    full_group_snapshots: bool,
 }
 
 /// Everything that decides the mask plane of a soft mask: the form, how it is projected and
@@ -388,13 +404,24 @@ struct SmaskAlphaKey {
     width: u32,
     height: u32,
     depth: u32,
+    /// The form nesting limit cuts a mask's drawing short, so the same mask drawn at another form
+    /// depth can come out differently.
+    form_depth: u32,
 }
 
 /// Per-pixel mask values for a key; `None` is a luminosity group that painted nothing, whose
 /// mask is discarded.
 struct SmaskAlphaCache {
     key: SmaskAlphaKey,
-    alpha: Option<Arc<Vec<f32>>>,
+    /// `Discarded` for a luminosity group that painted nothing; `Plane` when the plane is kept
+    /// by `knockout_resources`, which may evict it to satisfy a reservation.
+    kind: SmaskAlphaKind,
+}
+
+#[derive(Clone, Copy)]
+enum SmaskAlphaKind {
+    Discarded,
+    Plane,
 }
 
 /// Maximum SMask materialisation recursion depth. A cyclic
@@ -449,7 +476,7 @@ enum ScnColorSpaceResolution {
 #[derive(Clone)]
 pub(super) struct FormEntry {
     pub(super) gs: Option<GraphicsState>,
-    pub(super) clip: Option<tiny_skia::Mask>,
+    pub(super) clip: Option<Arc<tiny_skia::Mask>>,
 }
 
 /// Read-only paint context threaded through the post-paint colour-lane
@@ -478,9 +505,9 @@ struct GroupPathSnapshot {
 
 struct PaintModulatorSnapshots {
     process_path: Option<GroupPathSnapshot>,
-    cmyk_compose: Option<Vec<u8>>,
-    overprint: Option<Vec<u8>>,
-    spot: Option<Vec<u8>>,
+    cmyk_compose: Option<PaintSnapshot>,
+    overprint: Option<PaintSnapshot>,
+    spot: Option<PaintSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
@@ -491,15 +518,15 @@ struct PaintModulatorSnapshots {
 /// sidecar planes and always runs the (possibly-empty-snapshot) spot
 /// mirror. ~keep
 struct SidecarPaintModulatorSnapshots {
-    cmyk_compose: Option<Vec<u8>>,
-    overprint: Option<Vec<u8>>,
-    cmyk_sidecar: Option<Vec<u8>>,
-    rgb_sidecar: Option<Vec<u8>>,
+    cmyk_compose: Option<PaintSnapshot>,
+    overprint: Option<PaintSnapshot>,
+    cmyk_sidecar: Option<PaintSnapshot>,
+    rgb_sidecar: Option<PaintSnapshot>,
     smask: Option<PaintMaskSnapshots>,
 }
 
 struct PaintMaskSnapshots {
-    rgba: Vec<u8>,
+    rgba: RgbaSnapshot,
     spots: Option<Vec<u8>>,
     process: Option<Vec<u8>>,
     shape: Option<KnockoutShape>,
@@ -623,6 +650,7 @@ impl PageRenderer {
     ) -> Result<(RenderedImage, u32)> {
         let _warnings = doc.warning_scope();
         let _page = crate::extractors::warnings::page_scope(page_num);
+        self.smask_cache_refused = false;
         let result = self.render_page_with_workspace_retries(
             page_num,
             doc,
@@ -630,6 +658,7 @@ impl PageRenderer {
             raster_budget::MAX_WORKSPACE_DPI_RETRIES,
         );
         self.smask_alpha_cache = None;
+        self.knockout_resources.release_plane();
         result
     }
 
@@ -657,6 +686,7 @@ impl PageRenderer {
                 return result;
             }
             self.cmyk_sidecar = None;
+            self.smask_cache_refused = true;
             self.knockout_resources.reset_attempt();
             // ~keep Each refused reservation may expose a later peak. When measured retries
             // run out, try the floor once without resetting the page's paint count.
@@ -678,8 +708,11 @@ impl PageRenderer {
     ) -> Result<(RenderedImage, u32)> {
         self.knockout_shape = None;
         self.reported_source_budget_exceeded = false;
+        self.masked_widened_bytes = 0;
+        self.masked_fallback_draws = 0;
         self.source_image_budget = png_budget.map(|budget| image_budget::ImageBudget::new(budget.max_working_bytes));
         self.fonts.clear();
+        self.ext_g_state_fonts.clear();
         self.color_spaces.clear();
         // The qcms transform cache is per-page: dropping every entry
         // keeps memory bounded when the renderer is reused across many
@@ -811,6 +844,15 @@ impl PageRenderer {
             annotations?;
         }
         self.check_source_image_budget()?;
+
+        if self.masked_fallback_draws > 0 {
+            tracing::warn!(
+                "{} masked image draws on page {} kept a coarser mask: the widened rasters of the page reached \
+                 {MAX_MASKED_IMAGE_BYTES} bytes",
+                self.masked_fallback_draws,
+                page_num + 1
+            );
+        }
 
         let data = match self.options.format {
             ImageFormat::Png => encode_png(&pixmap)?,
@@ -1102,7 +1144,7 @@ impl PageRenderer {
             self.apply_overprint_after_paint(pixmap, &snap, ctx.gs, ctx.doc, ctx.fill_side);
         }
         if let Some(snap) = snapshots.spot {
-            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.fill_side);
+            self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, Some(&snap), coverage, ctx.gs, ctx.fill_side);
         }
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
@@ -1134,7 +1176,7 @@ impl PageRenderer {
         if let Some(snap) = snapshots.rgb_sidecar {
             self.mirror_rgb_paint_into_sidecar_with_coverage(pixmap, &snap, coverage, ctx.gs, ctx.doc, ctx.fill_side);
         }
-        self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, &[], coverage, ctx.gs, ctx.fill_side);
+        self.mirror_spot_paint_into_sidecar_with_coverage(pixmap, None, coverage, ctx.gs, ctx.fill_side);
         if let Some(snapshots) = snapshots.smask {
             self.apply_paint_mask(pixmap, snapshots, ctx)?;
         }
@@ -1219,7 +1261,7 @@ impl PageRenderer {
         let mut st = OpLoopState::new(gs_stack, excluded_layers, ext_g_states);
         // Depth 0 carries the caller's clip; `Q` never pops below it.
         if let Some(clip) = entry.and_then(|e| e.clip) {
-            st.clip_stack[0] = Some(Arc::new(clip));
+            st.clip_stack[0] = Some(clip);
         }
         for op in operators {
             if self.image_selection.is_some_and(|(_, include)| include) {
@@ -2447,9 +2489,7 @@ impl PageRenderer {
             } else {
                 None
             };
-            let mask_backdrop = invocation
-                .filter(|context| context.gs.smask.is_some())
-                .map(|_| pixmap.data().to_vec());
+            let masked_group = invocation.is_some_and(|context| context.gs.smask.is_some());
             let _shape_workspace = if self.knockout_shape.is_some() {
                 let inks = self
                     .cmyk_sidecar
@@ -2490,7 +2530,7 @@ impl PageRenderer {
                     seed.blend_mode = "Normal".to_string();
                     seed
                 }),
-                clip: bbox_clip,
+                clip: bbox_clip.map(Arc::new),
             };
             let mut work_fallback = None;
             self.form_entry = Some(group_entry.clone());
@@ -2554,6 +2594,13 @@ impl PageRenderer {
                 }
             }
             let source_isolated = is_isolated || recover_source;
+            // The parent is untouched until the group is composited, and compositing changes
+            // only the pixels the group's result covers, so the soft mask's backdrop is taken
+            // here and holds just those.
+            let mask_backdrop = masked_group.then(|| {
+                let bounds = region_snapshot::group_change_bounds(pixmap, &group_pixmap, source_isolated);
+                self.group_snapshot(pixmap, bounds)
+            });
             if let Some(parent) = &parent_lanes {
                 parent.composite(self, pixmap, &group_pixmap, invocation, source_isolated);
             }
@@ -2600,7 +2647,8 @@ impl PageRenderer {
                         .then(|| form_bbox_clip(dict, doc, pixmap, combined_transform))
                         .flatten(),
                     invocation.and_then(|context| context.clip),
-                ),
+                )
+                .map(Arc::new),
             });
             self.execute_operators(pixmap, combined_transform, &operators, doc, page_num, form_resources)?;
         }
@@ -2907,11 +2955,13 @@ impl PageRenderer {
         let parent_shape = self.knockout_shape.take();
         self.knockout_shape = parent_shape.as_ref().map(|_| KnockoutShape::new(cw, ch));
         let saved_fonts = self.fonts.clone();
+        let saved_ext_g_state_fonts = self.ext_g_state_fonts.clone();
         let saved_cs = self.color_spaces.clone();
         let _ = self.load_resources(doc, &pattern_resources);
         let render_res =
             self.execute_operators(&mut cell, cell_transform, &cell_ops, doc, page_num, &pattern_resources);
         self.fonts = saved_fonts;
+        self.ext_g_state_fonts = saved_ext_g_state_fonts;
         self.color_spaces = saved_cs;
         self.cmyk_sidecar = saved_sidecar;
         let cell_shape = self.knockout_shape.take();
@@ -3157,7 +3207,7 @@ impl PageRenderer {
     fn apply_smask_with_cmyk(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &RgbaSnapshot,
         spot_snapshot: Option<&[u8]>,
         cmyk_snapshot: Option<&[u8]>,
         gs: &GraphicsState,
@@ -3200,7 +3250,7 @@ impl PageRenderer {
         );
         self.smask_depth -= 1;
         if !matches!(&result, Ok(true)) {
-            pixmap.data_mut().copy_from_slice(snapshot);
+            snapshot.restore(pixmap);
             if let Some(sidecar) = self.cmyk_sidecar.as_mut() {
                 if let Some(parent) = spot_snapshot {
                     sidecar.restore_spot_state(parent);
@@ -3216,7 +3266,7 @@ impl PageRenderer {
     fn apply_smask_after_paint_inner(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &RgbaSnapshot,
         spot_snapshot: Option<&[u8]>,
         cmyk_snapshot: Option<&[u8]>,
         smask: &crate::content::graphics_state::SoftMaskForm,
@@ -3235,16 +3285,23 @@ impl PageRenderer {
             width: pixmap.width(),
             height: pixmap.height(),
             depth: self.smask_depth,
+            form_depth: self.form_depth,
         });
-        if let Some(cached) = cache_key
+        if let Some(kind) = cache_key
             .as_ref()
             .and_then(|key| self.smask_alpha_cache.as_ref().filter(|cache| cache.key == *key))
+            .map(|cache| cache.kind)
         {
-            let Some(alpha) = cached.alpha.clone() else {
-                return Ok(true);
-            };
-            self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &alpha);
-            return Ok(true);
+            match kind {
+                SmaskAlphaKind::Discarded => return Ok(true),
+                SmaskAlphaKind::Plane => {
+                    if let Some(alpha) = self.knockout_resources.plane() {
+                        self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &alpha);
+                        return Ok(true);
+                    }
+                    self.smask_alpha_cache = None;
+                }
+            }
         }
 
         // Render the Form XObject into a fresh pixmap. The pixmap
@@ -3265,7 +3322,7 @@ impl PageRenderer {
             None => {
                 // Allocation failed — restore the snapshot to avoid
                 // emitting an unmasked paint. ~keep
-                pixmap.data_mut().copy_from_slice(snapshot);
+                snapshot.restore(pixmap);
                 return Ok(false);
             }
         };
@@ -3277,7 +3334,7 @@ impl PageRenderer {
         let form_obj = match doc.load_object(smask.form_ref) {
             Ok(o) => o,
             Err(_) => {
-                pixmap.data_mut().copy_from_slice(snapshot);
+                snapshot.restore(pixmap);
                 return Ok(false);
             }
         };
@@ -3291,7 +3348,7 @@ impl PageRenderer {
                 (dict.clone(), data)
             }
             _ => {
-                pixmap.data_mut().copy_from_slice(snapshot);
+                snapshot.restore(pixmap);
                 return Ok(false);
             }
         };
@@ -3397,7 +3454,10 @@ impl PageRenderer {
         {
             tracing::debug!("luminosity soft-mask group painted nothing; discarding the mask");
             if let Some(key) = cache_key.filter(|_| has_own_resources) {
-                self.smask_alpha_cache = Some(SmaskAlphaCache { key, alpha: None });
+                self.smask_alpha_cache = Some(SmaskAlphaCache {
+                    key,
+                    kind: SmaskAlphaKind::Discarded,
+                });
             }
             return Ok(true);
         }
@@ -3415,7 +3475,6 @@ impl PageRenderer {
 
         let mask_data = mask_pixmap.data();
         debug_assert_eq!(mask_data.len(), pixmap.data().len());
-        debug_assert_eq!(snapshot.len(), pixmap.data().len());
 
         // §11.3.3 + §11.7.3: the SMask alpha is a single shape/opacity
         // value per pixel that applies to BOTH process and spot colour
@@ -3455,11 +3514,14 @@ impl PageRenderer {
         }
 
         self.blend_mask_alpha(pixmap, snapshot, spot_snapshot, cmyk_snapshot, &mask_alpha);
-        if let Some(key) = cache_key.filter(|_| has_own_resources) {
-            self.smask_alpha_cache = Some(SmaskAlphaCache {
-                key,
-                alpha: Some(Arc::new(mask_alpha)),
-            });
+        if let Some(key) = cache_key.filter(|_| has_own_resources && !self.smask_cache_refused) {
+            self.smask_alpha_cache = None;
+            if self.knockout_resources.keep_plane(Arc::new(mask_alpha)) {
+                self.smask_alpha_cache = Some(SmaskAlphaCache {
+                    key,
+                    kind: SmaskAlphaKind::Plane,
+                });
+            }
         }
         Ok(true)
     }
@@ -3469,21 +3531,39 @@ impl PageRenderer {
     fn blend_mask_alpha(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &RgbaSnapshot,
         spot_snapshot: Option<&[u8]>,
         cmyk_snapshot: Option<&[u8]>,
         mask_alpha: &[f32],
     ) {
+        let pixel_count = pixmap.data().len() / 4;
         let dest = pixmap.data_mut();
-        let pixel_count = dest.len() / 4;
+        // Outside the snapshot the paint left the pixel as it was, and `m * p + (1 - m) * p`
+        // rounds back to `p` for a finite `m`, so only the snapshot's pixels and non-finite mask
+        // values (a NaN blend stores 0) can change it.
         for (px, &m) in mask_alpha.iter().enumerate().take(pixel_count) {
-            let off = px * 4;
-            let inv_m = 1.0 - m;
-            for c in 0..4 {
-                let painted = dest[off + c] as f32;
-                let backed = snapshot[off + c] as f32;
-                let blended = m * painted + inv_m * backed;
-                dest[off + c] = blended.clamp(0.0, 255.0).round() as u8;
+            if !m.is_finite() && !snapshot.holds(px) {
+                let off = px * 4;
+                for c in 0..4 {
+                    let painted = dest[off + c] as f32;
+                    let blended = m * painted + (1.0 - m) * painted;
+                    dest[off + c] = blended.clamp(0.0, 255.0).round() as u8;
+                }
+            }
+        }
+        for (first, backed_row) in snapshot.rows() {
+            for (offset, backed) in backed_row.as_chunks::<4>().0.iter().enumerate() {
+                let px = first + offset;
+                let Some(&m) = mask_alpha.get(px) else {
+                    break;
+                };
+                let off = px * 4;
+                let inv_m = 1.0 - m;
+                for c in 0..4 {
+                    let painted = dest[off + c] as f32;
+                    let blended = m * painted + inv_m * f32::from(backed[c]);
+                    dest[off + c] = blended.clamp(0.0, 255.0).round() as u8;
+                }
             }
         }
 
@@ -3607,6 +3687,7 @@ impl PageRenderer {
                                 };
 
                                 let old_fonts = self.fonts.clone();
+                                let old_ext_g_state_fonts = self.ext_g_state_fonts.clone();
                                 let old_cs = self.color_spaces.clone();
                                 if let Some(res) = dict.get("Resources") {
                                     let res_obj = match doc.resolve_object(res) {
@@ -3632,6 +3713,7 @@ impl PageRenderer {
                                 )?;
 
                                 self.fonts = old_fonts;
+                                self.ext_g_state_fonts = old_ext_g_state_fonts;
                                 self.color_spaces = old_cs;
                             }
                         }
@@ -5482,32 +5564,253 @@ fn degenerate_clip_path(builder: &PathBuilder) -> Option<tiny_skia::Path> {
     pb.finish()
 }
 
-/// Fold a /Mask or /SMask sample plane into the alpha channel, stretching the mask
-/// over the image. A zero-dimension mask carries no sample to test (the image-to-user
-/// matrix of ISO 32000-1 8.9.5.1 is undefined at 0), so it is refused and the base image
-/// is left untouched; indexing it would underflow `mw - 1`. `stencil` flips the polarity
-/// for an ImageMask. Returns whether the mask was applied. ~keep
+/// The most memory the widened RGBA rasters of one page's masked images may take together.
+const MAX_MASKED_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// What one widening to a mask may take: the device size the image spans, the bytes its raster
+/// may hold, and whether the page's own cap is the tighter limit. ~keep
+#[derive(Clone, Copy, Debug)]
+struct MaskRoom {
+    footprint: (u32, u32),
+    max_bytes: u64,
+    page_bound: bool,
+}
+
+/// The device pixels an image spans on each axis, given the extents it paints over. An axis is at
+/// least 1 and at most the canvas's longer side; a length that is not finite takes that clamp. ~keep
+fn painted_footprint(painted: (f32, f32), canvas: (u32, u32)) -> (u32, u32) {
+    let longest = u64::from(canvas.0.max(canvas.1).max(1));
+    let axis = |length: f32| {
+        if length.is_finite() {
+            (length.ceil() as u64).clamp(1, longest) as u32
+        } else {
+            longest as u32
+        }
+    };
+    (axis(painted.0), axis(painted.1))
+}
+
+/// The mask samples `[start, end)` that each of `cells` output cells covers along an axis of
+/// `samples`. A cell covers at least one sample. Both counts are above zero, so `start` is below
+/// `samples` and `end` is at most `samples` without a clamp: `cell < cells`. ~keep
+fn axis_ranges(cells: u32, samples: u32) -> Vec<(u32, u32)> {
+    (0..cells)
+        .map(|cell| {
+            let start = (u64::from(cell) * u64::from(samples) / u64::from(cells)) as u32;
+            let end = ((u64::from(cell) + 1) * u64::from(samples) / u64::from(cells)) as u32;
+            (start, end.max(start + 1))
+        })
+        .collect()
+}
+
+/// Scale the alpha of each pixel by the mean mask sample its cell covers (0 to 255). `sum_rows`
+/// fills one total per column for the mask rows `[start, end)`; a run of pixel rows over the same
+/// mask rows shares one call. ~keep
+fn fold_cell_means(
+    rgba_image: &mut image::RgbaImage,
+    (mw, mh): (u32, u32),
+    mut sum_rows: impl FnMut((u32, u32), &[(u32, u32)], &mut [u128]),
+) {
+    let (iw, ih) = rgba_image.dimensions();
+    let columns = axis_ranges(iw, mw);
+    let mut sums = vec![0u128; iw as usize];
+    let mut summed = None;
+    for (y, rows) in axis_ranges(ih, mh).into_iter().enumerate() {
+        if summed != Some(rows) {
+            sums.fill(0);
+            sum_rows(rows, &columns, &mut sums);
+            summed = Some(rows);
+        }
+        let row_count = u128::from(rows.1 - rows.0);
+        for (x, (&(first, end), &sum)) in columns.iter().zip(&sums).enumerate() {
+            let count = row_count * u128::from(end - first);
+            let alpha = if count <= 1 << 48 {
+                (sum as u64 + count as u64 / 2) / count as u64
+            } else {
+                ((sum + count / 2) / count) as u64
+            };
+            let pixel = rgba_image.get_pixel_mut(x as u32, y as u32);
+            pixel[3] = ((u64::from(pixel[3]) * alpha) / 255) as u8;
+        }
+    }
+}
+
+/// Fold a /Mask or /SMask sample plane into the alpha channel. A mask maps onto the unit square
+/// on its own, independent of the image samples (ISO 32000-1 8.9.6.3, 11.6.5.2): an image that
+/// spans more device pixels than it has samples is first widened toward the mask's size (see
+/// [`widen_to_mask`]), then each cell takes the mean of the mask samples it covers. A mask with
+/// fewer samples stretches over the image. A zero-dimension mask carries no sample to test, so it
+/// is refused and the image is left untouched. `stencil` flips the polarity for an ImageMask.
+/// Returns whether the mask was applied. ~keep
 #[must_use]
-fn fold_mask_into_alpha(rgba_image: &mut image::RgbaImage, mask_gray: &image::GrayImage, stencil: bool) -> bool {
+fn fold_mask_into_alpha(
+    rgba_image: &mut image::RgbaImage,
+    mask_gray: &image::GrayImage,
+    stencil: bool,
+    room: MaskRoom,
+) -> bool {
     let (mw, mh) = (mask_gray.width(), mask_gray.height());
-    let (iw, ih) = (rgba_image.width(), rgba_image.height());
     if mw == 0 || mh == 0 {
         return false;
     }
-    if iw == 0 || ih == 0 {
+    if rgba_image.width() == 0 || rgba_image.height() == 0 {
         return true;
     }
-    for y in 0..ih {
-        let my = ((y as u64 * mh as u64 / ih as u64) as u32).min(mh - 1);
-        for x in 0..iw {
-            let mx = ((x as u64 * mw as u64 / iw as u64) as u32).min(mw - 1);
-            let sample = mask_gray.get_pixel(mx, my)[0];
-            let alpha = if stencil { 255 - sample } else { sample };
-            let pixel = rgba_image.get_pixel_mut(x, y);
-            pixel[3] = ((pixel[3] as u32 * alpha as u32) / 255) as u8;
+    widen_to_mask(rgba_image, (mw, mh), room);
+    let samples = mask_gray.as_raw();
+    fold_cell_means(rgba_image, (mw, mh), |(first, end), columns, sums| {
+        for row in first..end {
+            let row_samples = &samples[row as usize * mw as usize..][..mw as usize];
+            for (sum, &(left, right)) in sums.iter_mut().zip(columns) {
+                let cell: u64 = row_samples[left as usize..right as usize]
+                    .iter()
+                    .map(|&sample| u64::from(sample))
+                    .sum();
+                *sum += u128::from(if stencil {
+                    255 * u64::from(right - left) - cell
+                } else {
+                    cell
+                });
+            }
         }
+    });
+    true
+}
+
+/// Fold the packed 1-bit samples of a stencil /Mask (MSB first, rows padded to a byte) into the
+/// alpha channel like [`fold_mask_into_alpha`]. Default /Decode maps sample 0 to paint;
+/// `inverted_decode` ([1 0]) reverses that. A sample that `bits` does not hold paints. ~keep
+fn fold_bilevel_stencil_into_alpha(
+    rgba_image: &mut image::RgbaImage,
+    bits: &[u8],
+    (mw, mh): (u32, u32),
+    inverted_decode: bool,
+    room: MaskRoom,
+) {
+    if mw == 0 || mh == 0 || rgba_image.width() == 0 || rgba_image.height() == 0 {
+        return;
+    }
+    widen_to_mask(rgba_image, (mw, mh), room);
+    let row_bytes = u64::from(mw).div_ceil(8);
+    let len = bits.len() as u64;
+    let backed_rows = len.div_ceil(row_bytes);
+    fold_cell_means(rgba_image, (mw, mh), |(first, end), columns, sums| {
+        let unbacked_rows = u64::from(end) - u64::from(first).max(backed_rows).min(u64::from(end));
+        for (sum, &(left, right)) in sums.iter_mut().zip(columns) {
+            *sum = u128::from(unbacked_rows) * u128::from(right - left) * 255;
+        }
+        for row in u64::from(first)..u64::from(end).min(backed_rows) {
+            let start = row * row_bytes;
+            let backed_columns = ((len - start) * 8).min(u64::from(mw));
+            for (sum, &(left, right)) in sums.iter_mut().zip(columns) {
+                let backed_end = u64::from(right).min(backed_columns).max(u64::from(left));
+                let mut painted = u64::from(right) - backed_end;
+                for column in u64::from(left)..backed_end {
+                    let byte = bits[(start + column / 8) as usize];
+                    painted += u64::from(((byte >> (7 - column % 8)) & 1 == 1) == inverted_decode);
+                }
+                *sum += u128::from(painted) * 255;
+            }
+        }
+    });
+}
+
+/// Fold the opacity plane of a `/SMaskInData` image into the alpha channel. `plane` is the
+/// plane's size, which is the image's own; `rgba_image` can be larger once a mask widened it, and
+/// each of its pixels then reads the plane at the same relative position. A premultiplied plane
+/// also scales the colour by the alpha the pixel already held. A plane with a zero side, or with
+/// a length other than its size, carries no sample for a pixel: it is refused and the image is
+/// left untouched. Returns whether the plane was applied. ~keep
+#[must_use]
+fn fold_opacity_into_alpha(
+    rgba_image: &mut image::RgbaImage,
+    opacity: &[u8],
+    (pw, ph): (u32, u32),
+    premultiplied: bool,
+) -> bool {
+    let (iw, ih) = rgba_image.dimensions();
+    if pw == 0 || ph == 0 || opacity.len() as u64 != u64::from(pw) * u64::from(ph) {
+        return false;
+    }
+    for (x, y, pixel) in rgba_image.enumerate_pixels_mut() {
+        let px = (u64::from(x) * u64::from(pw) / u64::from(iw)) as usize;
+        let py = (u64::from(y) * u64::from(ph) / u64::from(ih)) as usize;
+        let alpha = u32::from(opacity[py * pw as usize + px]);
+        if premultiplied {
+            let prior_alpha = u32::from(pixel[3]);
+            for component in &mut pixel.0[..3] {
+                *component = ((u32::from(*component) * prior_alpha) / 255) as u8;
+            }
+        }
+        pixel[3] = ((u32::from(pixel[3]) * alpha) / 255) as u8;
     }
     true
+}
+
+/// The size an image of `image` pixels takes under a mask of `mask` samples: the mask's size on
+/// an axis, held to the `footprint` the image spans, and never below the image's own size. ~keep
+fn widen_target(image: (u32, u32), mask: (u32, u32), footprint: (u32, u32)) -> (u32, u32) {
+    (
+        image.0.max(mask.0.min(footprint.0)),
+        image.1.max(mask.1.min(footprint.1)),
+    )
+}
+
+/// Replace `image` by its nearest-neighbour enlargement to [`widen_target`], or to the largest
+/// size that fits `room.max_bytes` when that is too big. An axis on which the mask has fewer
+/// samples keeps the image's size. The size scales down in the shape of the mask; an axis never
+/// shrinks below the image's own size, and the other axis then takes the room that frees. A size
+/// other than the image's own is at most `room.max_bytes`. ~keep
+fn widen_to_mask(image: &mut image::RgbaImage, mask: (u32, u32), room: MaskRoom) {
+    let max_bytes = room.max_bytes;
+    let (iw, ih) = image.dimensions();
+    let target = widen_target((iw, ih), mask, room.footprint);
+    if target == (iw, ih) {
+        return;
+    }
+    // Two `u32` sides and four channels reach 2^66 bytes, so the count is held in `u128`.
+    let bytes = |(w, h): (u32, u32)| u128::from(w) * u128::from(h) * 4;
+    let max = u128::from(max_bytes);
+    let (mut tw, mut th) = target;
+    if bytes((tw, th)) > max {
+        let shrink = (max as f64 / bytes((tw, th)) as f64).sqrt();
+        tw = (f64::from(tw) * shrink) as u32;
+        th = (f64::from(th) * shrink) as u32;
+        let cells = max / 4;
+        if th < ih {
+            th = ih;
+            tw = (cells / u128::from(th.max(1))).min(u128::from(target.0)) as u32;
+        } else if tw < iw {
+            tw = iw;
+            th = (cells / u128::from(tw.max(1))).min(u128::from(target.1)) as u32;
+        }
+        tw = tw.max(iw);
+        th = th.max(ih);
+        let outcome = if (tw, th) == (iw, ih) {
+            "keeps its size"
+        } else {
+            "grows only"
+        };
+        tracing::warn!(
+            "Masked image {outcome} to {tw}x{th} instead of its mask's {}x{}: the raster would exceed {max_bytes} bytes",
+            mask.0,
+            mask.1,
+        );
+    }
+    if (tw, th) == (iw, ih) {
+        return;
+    }
+    let columns: Vec<u32> = (0..tw)
+        .map(|x| (u64::from(x) * u64::from(iw) / u64::from(tw)) as u32)
+        .collect();
+    let mut widened = image::RgbaImage::new(tw, th);
+    for y in 0..th {
+        let source_row = (u64::from(y) * u64::from(ih) / u64::from(th)) as u32;
+        for (x, &source_column) in columns.iter().enumerate() {
+            widened.put_pixel(x as u32, y, *image.get_pixel(source_column, source_row));
+        }
+    }
+    *image = widened;
 }
 
 /// Build the `PixmapPaint` used to blit an already-flipped image into
@@ -6822,3 +7125,7 @@ mod own_colour_mirror_tests;
 #[cfg(test)]
 #[path = "zero_dimension_image_tests.rs"]
 mod zero_dimension_image_tests;
+
+#[cfg(test)]
+#[path = "soft_masked_image_tests.rs"]
+mod soft_masked_image_tests;

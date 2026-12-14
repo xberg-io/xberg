@@ -3,7 +3,7 @@ use crate::ocr_metadata_keys::OCR_TESSERACT_DICT_INVALID_WORD_RATIO_METADATA_KEY
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
-use std::time::Instant;
+use web_time::Instant;
 
 const WARMUP_CALLS: usize = 2;
 const TIMED_CALLS: usize = 6;

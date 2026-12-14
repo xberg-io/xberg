@@ -939,7 +939,7 @@ fn merged_text_with_a_slight_overlap(marked: bool) -> String {
     let mut extractor = TextExtractor::new();
     extractor.add_font("F1".to_string(), create_test_font());
     let first = snap_span("Plan", 100.0, 700.0, 20.0, 10.0, 0);
-    let second = snap_span("area", 119.9, 700.0, 20.0, 10.0, 1);
+    let second = snap_span("Area", 119.9, 700.0, 20.0, 10.0, 1);
     if marked {
         extractor.pen_continuations.insert(SpanKey::of(&second));
     }
@@ -955,8 +955,8 @@ fn merged_text_with_a_slight_overlap(marked: bool) -> String {
 
 #[test]
 fn a_marked_pen_continuation_merges_with_the_raw_gap_and_an_unmarked_span_takes_the_width_fallback() {
-    assert_eq!(merged_text_with_a_slight_overlap(true), "Planarea");
-    assert_eq!(merged_text_with_a_slight_overlap(false), "Plan area");
+    assert_eq!(merged_text_with_a_slight_overlap(true), "PlanArea");
+    assert_eq!(merged_text_with_a_slight_overlap(false), "Plan Area");
 }
 
 #[test]
@@ -1023,4 +1023,85 @@ fn test_analyze_tj_distribution_high_variance() {
     let (is_justified, cv) = extractor.analyze_tj_distribution();
     assert!(is_justified, "High variance should indicate justified text, cv={}", cv);
     assert!(cv > 0.5, "CV should be > 0.5 for justified text, got {}", cv);
+}
+
+/// A Han or kana character at the end of a run and a single Latin letter in another font, tight against it, stay two
+/// runs: the cross-font glue treats Han and kana as one script and Latin as another. The Latin control glues. ~keep
+#[test]
+fn test_merge_adjacent_spans_keeps_a_han_or_kana_run_apart_from_a_tight_latin_letter_in_another_font() {
+    let glued = |first: &str| {
+        let mut extractor = TextExtractor::new();
+        extractor.merging_config = SpanMergingConfig::legacy();
+        extractor.spans = vec![
+            TextSpan {
+                text: first.to_string(),
+                bbox: Rect::new(100.0, 700.0, 12.0, 12.0),
+                font_name: "F1".into(),
+                font_size: 12.0,
+                ..TextSpan::default()
+            },
+            TextSpan {
+                text: "Z".to_string(),
+                bbox: Rect::new(112.0, 700.0, 7.0, 12.0),
+                font_name: "F2".into(),
+                font_size: 12.0,
+                ..TextSpan::default()
+            },
+        ];
+        extractor.merge_adjacent_spans();
+        extractor.spans.len() == 1
+    };
+    assert!(
+        glued("a"),
+        "a Latin letter in another font glues to a tight Latin letter"
+    );
+    assert!(!glued("\u{56E2}"), "Han stays apart");
+    assert!(!glued("\u{3042}"), "Hiragana stays apart");
+    assert!(!glued("\u{30A2}"), "Katakana stays apart");
+}
+/// Whether a run of `first` and a single `Z` in another font, tight against it, merge into one run. ~keep
+fn glues_to_a_tight_latin_letter_in_another_font(first: &str) -> bool {
+    let mut extractor = TextExtractor::new();
+    extractor.merging_config = SpanMergingConfig::legacy();
+    extractor.spans = vec![
+        TextSpan {
+            text: first.to_string(),
+            bbox: Rect::new(100.0, 700.0, 12.0, 12.0),
+            font_name: "F1".into(),
+            font_size: 12.0,
+            ..TextSpan::default()
+        },
+        TextSpan {
+            text: "Z".to_string(),
+            bbox: Rect::new(112.0, 700.0, 7.0, 12.0),
+            font_name: "F2".into(),
+            font_size: 12.0,
+            ..TextSpan::default()
+        },
+    ];
+    extractor.merge_adjacent_spans();
+    extractor.spans.len() == 1
+}
+
+/// An ideograph of Extension C stays apart from a tight Latin letter in another font, as one of the main block
+/// does. The Latin control glues. ~keep
+#[test]
+fn test_merge_adjacent_spans_keeps_an_extension_c_ideograph_apart_from_a_tight_latin_letter() {
+    assert!(glues_to_a_tight_latin_letter_in_another_font("a"));
+    assert!(!glues_to_a_tight_latin_letter_in_another_font("\u{56E2}"));
+    assert!(!glues_to_a_tight_latin_letter_in_another_font("\u{2A700}"));
+}
+
+/// Ideographs of Extensions G, H and J stay apart from a tight Latin letter in another font too. ~keep
+#[test]
+fn test_merge_adjacent_spans_reads_extensions_g_h_and_j_as_han() {
+    let got: Vec<(&str, bool)> = ["\u{30000}", "\u{31350}", "\u{323B0}"]
+        .iter()
+        .map(|han| (*han, glues_to_a_tight_latin_letter_in_another_font(han)))
+        .collect();
+    let want: Vec<(&str, bool)> = ["\u{30000}", "\u{31350}", "\u{323B0}"]
+        .iter()
+        .map(|han| (*han, false))
+        .collect();
+    assert_eq!(got, want, "(ideograph, glued)");
 }

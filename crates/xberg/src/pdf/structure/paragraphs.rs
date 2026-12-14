@@ -283,9 +283,14 @@ fn starts_with_lowercase_continuation(para: &PdfParagraph) -> bool {
         .lines
         .first()
         .and_then(|l| l.segments.first())
-        .map(|s| s.text.trim_start())
+        .map(|s| s.text.as_str())
         .unwrap_or("");
-    first_text.chars().next().is_some_and(|c| c.is_lowercase())
+    text_starts_lowercase(first_text)
+}
+
+/// Whether `text` opens with a lowercase letter, the way a sentence runs on from the line before.
+pub(super) fn text_starts_lowercase(text: &str) -> bool {
+    text.trim_start().chars().next().is_some_and(|c| c.is_lowercase())
 }
 
 /// Check if a paragraph's last line ends with sentence-terminating punctuation.
@@ -297,10 +302,15 @@ fn ends_with_sentence_terminator(para: &PdfParagraph) -> bool {
         .lines
         .last()
         .and_then(|l| l.segments.last())
-        .map(|s| s.text.trim_end())
+        .map(|s| s.text.as_str())
         .unwrap_or("");
+    text_ends_sentence(last_text)
+}
+
+/// Whether `text` ends with sentence-terminating punctuation, ASCII or CJK.
+pub(super) fn text_ends_sentence(text: &str) -> bool {
     matches!(
-        last_text.chars().last(),
+        text.trim_end().chars().last(),
         Some('.' | '?' | '!' | ':' | ';' | '\u{3002}' | '\u{FF1F}' | '\u{FF01}')
     )
 }
@@ -766,6 +776,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }];
 
@@ -803,6 +814,7 @@ fn text_to_paragraph(text: &str, font_size: f32, is_bold: bool, is_list_item: bo
 mod tests {
     mod accent_tests;
     mod display_rows_tests;
+    mod short_entry_tests;
     use super::*;
 
     fn make_body_paragraph(text: &str, font_size: f32) -> PdfParagraph {
@@ -822,6 +834,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         }];
 
@@ -1387,6 +1400,7 @@ mod tests {
             rotation_degrees: 0.0,
             assigned_role: None,
             ocr_heading_spans: None,
+            heading_text: None,
             ink_extent: None,
         }];
         let lines = vec![super::super::types::PdfLine {

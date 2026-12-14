@@ -31,6 +31,7 @@ use utoipa::OpenApi;
     ),
     paths(
         crate::api::handlers::health_handler,
+        crate::api::readiness::ready_handler,
         crate::api::handlers::info_handler,
         crate::api::handlers::extract_handler,
         crate::api::handlers::extract_async_handler,
@@ -49,6 +50,7 @@ use utoipa::OpenApi;
     components(
         schemas(
             crate::api::types::HealthResponse,
+            crate::api::readiness::ReadyResponse,
             crate::api::types::PluginStatus,
             crate::api::types::InfoResponse,
             crate::api::types::ErrorResponse,

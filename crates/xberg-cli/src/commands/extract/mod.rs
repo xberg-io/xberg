@@ -9,6 +9,7 @@
 //! - `manifest` - batch input manifest parsing and per-file config resolution
 //! - `runtime` - driving extraction work on the core's shared runtime
 //! - `batch` - the batch extraction command and its result aggregation
+//! - `stream` - `batch --stream`: windowed extraction that writes results as each window finishes
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
@@ -27,6 +28,7 @@ mod batch;
 mod images;
 mod manifest;
 mod runtime;
+mod stream;
 mod timing;
 
 pub use batch::batch_command;

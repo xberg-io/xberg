@@ -64,6 +64,7 @@ pub(super) fn split_ruled_sections(table: NativeTable) -> Vec<NativeTable> {
             rows,
             col_count: table.col_count,
             bbox: section_bounds(&table, *start, end),
+            closed_box: table.closed_box,
         });
     }
     sections
@@ -615,6 +616,7 @@ mod tests {
             has_header: false,
             col_count: 4,
             bbox: None,
+            closed_box: false,
         }
     }
 
@@ -636,6 +638,24 @@ mod tests {
         assert_eq!(sections[1].rows.len(), 3);
         assert_eq!(sections[0].rows[0].cells[0].text, "First Factors");
         assert_eq!(sections[1].rows[0].cells[0].text, "Second Factors");
+    }
+
+    #[test]
+    fn every_section_of_a_closed_box_table_stays_flagged() {
+        let mut merged = table(vec![
+            spanning("First Factors"),
+            header(&["Product", "One", "Two", "Three"]),
+            body(&["Alpha", "1", "2", "3"]),
+            spanning("Second Factors"),
+            header(&["Product", "One", "Two", "Three"]),
+            body(&["Beta", "4", "5", "6"]),
+        ]);
+        merged.closed_box = true;
+
+        let sections = split_ruled_sections(merged);
+
+        assert_eq!(sections.len(), 2);
+        assert!(sections.iter().all(|section| section.closed_box));
     }
 
     #[test]

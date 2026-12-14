@@ -129,7 +129,7 @@ pub(crate) async fn extract_bytes_with_layout_pages(
     // not enough — explicitly exclude wasm32 here, matching `run_timed_extraction` in
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let result = if let Some(secs) = config.extraction_timeout_secs {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         let mut extraction_future = extraction_future;
         match tokio::time::timeout(std::time::Duration::from_secs(secs), &mut extraction_future).await {
             Ok(inner) => {
