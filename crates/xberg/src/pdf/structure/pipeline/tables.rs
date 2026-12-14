@@ -73,10 +73,69 @@ pub(super) fn stitch_fragmented_tables(
     page_numbers.sort_unstable();
     for page_number in page_numbers {
         if let Some(page_tables) = by_page.remove(&page_number) {
-            result.extend(stitch_page_tables(page_tables, all_page_segments));
+            result.extend(stitch_by_reading_frame(page_tables, all_page_segments));
         }
     }
     result
+}
+
+/// Fragments whose boxes were moved into a reading frame: the table, ruled, complete.
+type OwnedFragments = Vec<(crate::types::Table, bool, bool)>;
+
+/// Stitch one page's fragments, comparing those of turned text in that text's upright frame: page
+/// `y` does not order them. Trailing-row recovery scans down the page, so it is left to upright ones.
+fn stitch_by_reading_frame(
+    fragments: Vec<(&crate::types::Table, bool, bool)>,
+    all_page_segments: &[Vec<SegmentData>],
+) -> Vec<crate::types::Table> {
+    let mut upright = Vec::with_capacity(fragments.len());
+    let mut turned: Vec<(f32, OwnedFragments)> = Vec::new();
+    for (table, ruled, complete) in fragments {
+        let Some((degrees, bbox)) = turned_fragment(table, all_page_segments) else {
+            upright.push((table, ruled, complete));
+            continue;
+        };
+        let mut framed = table.clone();
+        framed.bounding_box = Some(crate::pdf::hierarchy::turn_box(&bbox, -degrees));
+        match turned.iter_mut().find(|(rotation, _)| *rotation == degrees) {
+            Some((_, group)) => group.push((framed, ruled, complete)),
+            None => turned.push((degrees, vec![(framed, ruled, complete)])),
+        }
+    }
+
+    let mut output = stitch_page_tables(upright, all_page_segments);
+    for (degrees, group) in turned {
+        let group = group
+            .iter()
+            .map(|(table, ruled, complete)| (table, *ruled, *complete))
+            .collect();
+        output.extend(stitch_page_tables(group, &[]).into_iter().map(|mut table| {
+            table.bounding_box = table
+                .bounding_box
+                .map(|bbox| crate::pdf::hierarchy::turn_box(&bbox, degrees));
+            table
+        }));
+    }
+    output
+}
+
+/// The rotation of the text a fragment holds, with its page box, when that text is mostly turned.
+fn turned_fragment(
+    table: &crate::types::Table,
+    all_page_segments: &[Vec<SegmentData>],
+) -> Option<(f32, crate::types::BoundingBox)> {
+    let bbox = table.bounding_box?;
+    let segments = all_page_segments.get(table.page_number.checked_sub(1)? as usize)?;
+    if segments.iter().all(SegmentData::is_unrotated) {
+        return None;
+    }
+    let degrees = crate::pdf::hierarchy::majority_rotation(
+        segments
+            .iter()
+            .filter(|segment| covered_fraction(segment, &bbox) >= 0.5)
+            .map(|segment| segment.rotation_degrees),
+    )?;
+    Some((degrees, bbox))
 }
 
 /// Assign a stable, deterministic `table_id` to every table in `tables`, in the given order.
@@ -1446,23 +1505,24 @@ pub(super) fn covered_fraction(seg: &SegmentData, bb: &crate::types::BoundingBox
     if seg.height <= 0.0 {
         return 0.0;
     }
-    let inter_bottom = seg.y.max(bb.y0 as f32);
-    let inter_top = (seg.y + seg.height).min(bb.y1 as f32);
+    let (left, bottom, right, top) = seg.page_rect();
+    let inter_bottom = bottom.max(bb.y0 as f32);
+    let inter_top = top.min(bb.y1 as f32);
     // Negative when the run lies outside the box: the half-area threshold then rejects it. ~keep
-    let height_share = (inter_top - inter_bottom) / seg.height;
-    if seg.width == 0.0 {
+    let height_share = (inter_top - inter_bottom) / (top - bottom);
+    if seg.width == 0.0 && seg.is_unrotated() {
         return if (bb.x0 as f32..=bb.x1 as f32).contains(&seg.x) {
             height_share
         } else {
             0.0
         };
     }
-    let inter_left = seg.x.max(bb.x0 as f32);
-    let inter_right = (seg.x + seg.width).min(bb.x1 as f32);
-    if seg.width < 0.0 || inter_left >= inter_right {
+    let inter_left = left.max(bb.x0 as f32);
+    let inter_right = right.min(bb.x1 as f32);
+    if seg.width <= 0.0 || inter_left >= inter_right {
         return 0.0;
     }
-    (inter_right - inter_left) / seg.width * height_share
+    (inter_right - inter_left) / (right - left) * height_share
 }
 
 /// Whether a table covers at least half of a segment and carries its text.

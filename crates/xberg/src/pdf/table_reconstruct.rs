@@ -269,6 +269,42 @@ pub(crate) fn page_has_lifted_rotation_frame(segments: &[SegmentData], page_heig
         .any(|lift| lift.advance_offset > 0.0 || lift.top_offset > 0.0)
 }
 
+/// The page-space box of a table whose words come from turned text.
+///
+/// `frame` is the box as computed from the words, which lie in the turned run's lifted upright
+/// frame rather than on the page. Returns `None` when unrotated words make up most of what `frame`
+/// holds, or no single rotation does: the caller's own box then stands.
+#[cfg(feature = "pdf")]
+pub(crate) fn turned_table_page_box(
+    segments: &[SegmentData],
+    page_height: f32,
+    frame: &crate::types::BoundingBox,
+) -> Option<crate::types::BoundingBox> {
+    let lifts = rotation_lifts_for_page(segments, page_height);
+    let (image_top, image_bottom) = (f64::from(page_height) - frame.y1, f64::from(page_height) - frame.y0);
+    let mut rotations = Vec::new();
+    for segment in segments {
+        let (advance_offset, top_offset) = lift_for_rotation(&lifts, segment.rotation_degrees);
+        for word in split_segment_to_words_lifted(segment, page_height, advance_offset, top_offset) {
+            let x = f64::from(word.left) + f64::from(word.width) / 2.0;
+            let y = f64::from(word.top) + f64::from(word.height) / 2.0;
+            if x >= frame.x0 && x <= frame.x1 && y >= image_top && y <= image_bottom {
+                rotations.push(segment.rotation_degrees);
+            }
+        }
+    }
+    let degrees = crate::pdf::hierarchy::majority_rotation(rotations)?;
+    let (advance_offset, top_offset) = lift_for_rotation(&lifts, degrees);
+    let (advance_offset, top_offset) = (f64::from(advance_offset), f64::from(top_offset));
+    let lifted = crate::types::BoundingBox {
+        x0: frame.x0 - advance_offset,
+        y0: frame.y0 + top_offset,
+        x1: frame.x1 - advance_offset,
+        y1: frame.y1 + top_offset,
+    };
+    Some(crate::pdf::hierarchy::turn_box(&lifted, degrees))
+}
+
 /// Convert a page's segments to word-level `HocrWord`s for table extraction.
 ///
 /// Splits multi-word segments into individual words with proportional bounding

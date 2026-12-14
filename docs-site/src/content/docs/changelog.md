@@ -225,6 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A borderless PDF table on a turned page is no longer written twice**, once as prose and again as a table, and its `bounding_box` is now in page coordinates. ([#4313](https://github.com/xberg-io/xberg/issues/4313))
 - **asciidoc:** a table's `cols` attribute that is a single number (`[cols=3]`) is read as that many columns, and `;` separates column specs like `,` does (`[cols="1;2;1"]`). Before, both counted as one column, so a table written one cell per line came out as one-column rows. Repeat counts are added with saturation, so `[cols="18446744073709551615*;1"]` no longer overflows (#4232).
 - **asciidoc:** a `<<<` page break and a `'''` thematic break (three or more characters) on a line that starts a block are read as markup instead of being kept as paragraph text: `<<<` becomes a page break and `'''` is dropped. Block attributes and a block title written before either break are cleared there, as other blocks clear them, so they no longer apply to the block after it (#4235).
 - **asciidoc:** explicitly numbered items (`1. first`, `2. second`) are read as an ordered list instead of a paragraph, and keep their source numbers in the output, so a list starting at `3.` or a line of prose such as `14. März 2024` loses nothing. A numbered line that wraps a running paragraph, or an item outside a numbered list (`* Founded in` / `2024. Then more text.`), continues its text (#4234).

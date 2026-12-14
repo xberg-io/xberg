@@ -1137,22 +1137,9 @@ pub(crate) fn extract_tables_heuristic(
         );
         let mut page_tables: Vec<(Table, Option<crate::types::TableGrid>, bool)> = page_tables;
 
-        // GH#1358: a page with a rotated run whose frame needed lifting (see
-        // `table_reconstruct::page_has_lifted_rotation_frame`) produces
-        // `HocrWord`s whose left/top live in that run's advance/cross axes,
-        // not real page-space x/y. `region_bounding_box`'s page_height-only
-        // inversion is exact for the unrotated identity mapping but for a
-        // lifted frame back-projects to a rectangle in no real coordinate
-        // system — comparing that against real `SegmentData::x`/`y` in
-        // `filter_segments_by_table_bboxes` could delete unrelated prose it
-        // spuriously overlaps. Drop the bounding box rather than trust a
-        // fabricated one; the table's cell content is unaffected, and
-        // downstream page assignment and dedup are bbox-agnostic.
-        if lifted_frame {
-            for (table, _, _) in &mut page_tables {
-                table.bounding_box = None;
-            }
-        } else {
+        // The boxes of turned or lifted words are not page boxes yet, so stitching, which
+        // compares boxes across tables, waits for a page without a lifted frame. ~keep
+        if !lifted_frame {
             let rows: Vec<(Table, (Option<crate::types::TableGrid>, bool))> = page_tables
                 .into_iter()
                 .map(|(table, grid, complete_table)| (table, (grid, complete_table)))
@@ -1162,7 +1149,14 @@ pub(crate) fn extract_tables_heuristic(
                 .map(|(table, (grid, complete_table))| (table, grid, complete_table))
                 .collect();
         }
-        for (table, grid, complete_table) in page_tables {
+        for (mut table, grid, complete_table) in page_tables {
+            // A box computed from turned words is in their upright frame: map it back to the
+            // page. A lifted frame's box that cannot be mapped names no page area, and
+            // `filter_segments_by_table_bboxes` could delete unrelated prose with it (GH#1358). ~keep
+            table.bounding_box = table.bounding_box.and_then(|frame| {
+                crate::pdf::table_reconstruct::turned_table_page_box(segments, page_height, &frame)
+                    .or((!lifted_frame).then_some(frame))
+            });
             tables.push(table);
             grids.push(grid);
             completed.push(complete_table);

@@ -14,6 +14,53 @@ pub struct TextBlock {
     pub font_size: f32,
 }
 
+/// The page-space `(left, bottom, right, top)` of a rectangle given in the upright frame of text
+/// turned by `rotation_degrees`: the inverse of [`SegmentData::upright_origin`].
+pub(crate) fn upright_rect_to_page(rect: (f32, f32, f32, f32), rotation_degrees: f32) -> (f32, f32, f32, f32) {
+    let (left, bottom, right, top) = rect;
+    let (sin, cos) = rotation_degrees.to_radians().sin_cos();
+    [(left, bottom), (right, bottom), (left, top), (right, top)]
+        .into_iter()
+        .map(|(advance, cross)| (advance * cos - cross * sin, advance * sin + cross * cos))
+        .fold(
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY),
+            |(l, b, r, t), (x, y)| (l.min(x), b.min(y), r.max(x), t.max(y)),
+        )
+}
+
+/// [`upright_rect_to_page`] for a bounding box. A negated angle maps a page box into the upright frame.
+pub(crate) fn turn_box(bbox: &crate::types::BoundingBox, rotation_degrees: f32) -> crate::types::BoundingBox {
+    let rect = (bbox.x0 as f32, bbox.y0 as f32, bbox.x1 as f32, bbox.y1 as f32);
+    let (left, bottom, right, top) = upright_rect_to_page(rect, rotation_degrees);
+    crate::types::BoundingBox {
+        x0: f64::from(left),
+        y0: f64::from(bottom),
+        x1: f64::from(right),
+        y1: f64::from(top),
+    }
+}
+
+/// The rotation more than half of `rotations` share, or `None` when they are mostly upright (zero)
+/// or no one rotation holds a majority.
+pub(crate) fn majority_rotation(rotations: impl IntoIterator<Item = f32>) -> Option<f32> {
+    let mut total = 0usize;
+    let mut turned: Vec<(f32, usize)> = Vec::new();
+    for rotation in rotations {
+        total += 1;
+        if rotation.abs() <= f32::EPSILON {
+            continue;
+        }
+        match turned.iter_mut().find(|(degrees, _)| *degrees == rotation) {
+            Some((_, count)) => *count += 1,
+            None => turned.push((rotation, 1)),
+        }
+    }
+    turned
+        .into_iter()
+        .find(|(_, count)| count * 2 > total)
+        .map(|(degrees, _)| degrees)
+}
+
 /// Text segment data extracted from PDF.
 ///
 /// Backend-agnostic: populated by either the xberg_native_pdf or another extractor.
@@ -115,6 +162,21 @@ impl SegmentData {
         }
         let (sin, cos) = (-self.rotation_degrees).to_radians().sin_cos();
         (self.x * cos - self.y * sin, self.x * sin + self.y * cos)
+    }
+
+    /// The `(left, bottom, right, top)` rectangle the segment covers on the page.
+    ///
+    /// `x`/`y` are page-space, but a turned segment's `width` runs along its baseline and its
+    /// `height` across it, so `x + width` is not its right edge.
+    pub(crate) fn page_rect(&self) -> (f32, f32, f32, f32) {
+        if self.is_unrotated() {
+            return (self.x, self.y, self.x + self.width, self.y + self.height);
+        }
+        let (advance, cross) = self.upright_origin();
+        crate::pdf::hierarchy::upright_rect_to_page(
+            (advance, cross, advance + self.width, cross + self.height),
+            self.rotation_degrees,
+        )
     }
 
     /// `(start, end)` along this segment's reading direction.

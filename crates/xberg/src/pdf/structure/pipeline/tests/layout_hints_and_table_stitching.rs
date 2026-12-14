@@ -1816,3 +1816,65 @@ fn native_pipeline_splits_at_formula_regions_only_when_asked() {
     assert!(formula_texts(&kept).is_empty(), "got {:?}", kept.elements);
     assert!(kept.elements.iter().any(|element| element.text.contains("are: Mq")));
 }
+
+/// Two stacked fragments of a table on a page whose text is turned by `degrees`, boxes and text in
+/// page space as extraction leaves them.
+fn turned_fragments(degrees: f32) -> (Vec<crate::types::Table>, Vec<Vec<SegmentData>>) {
+    let mut tables = Vec::new();
+    let mut segments = Vec::new();
+    for (bottom, top, cells) in [
+        (90.0, 110.0, [["H1", "H2"], ["H3", "H4"]]),
+        (70.0, 89.0, [["a", "b"], ["c", "d"]]),
+    ] {
+        let rows: Vec<&[&str]> = cells.iter().map(|row| row.as_slice()).collect();
+        let mut table = cell_table(1, (100.0, bottom, 300.0, top), &rows);
+        let upright = table.bounding_box.expect("fixture box");
+        table.bounding_box = Some(crate::pdf::hierarchy::turn_box(&upright, degrees));
+        tables.push(table);
+
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (advance, cross) = (110.0_f32, bottom as f32 + 5.0);
+        let mut segment = printed_at("row", advance * cos - cross * sin, advance * sin + cross * cos);
+        segment.width = 100.0;
+        segment.rotation_degrees = degrees;
+        segments.push(segment);
+    }
+    (tables, vec![segments])
+}
+
+#[test]
+fn should_stitch_fragments_of_a_turned_table_in_its_reading_order() {
+    for degrees in [0.0, 90.0, 180.0, -90.0] {
+        let (tables, pages) = turned_fragments(degrees);
+
+        let stitched = stitch_fragmented_tables(&tables, &pages, 0, &[false, false]);
+
+        assert_eq!(stitched.len(), 1, "rotation {degrees}");
+        assert_eq!(
+            stitched[0].cells,
+            [["H1 H3", "H2 H4"], ["a c", "b d"]],
+            "rotation {degrees}"
+        );
+        let expected = crate::pdf::hierarchy::turn_box(
+            &crate::types::BoundingBox {
+                x0: 100.0,
+                y0: 70.0,
+                x1: 300.0,
+                y1: 110.0,
+            },
+            degrees,
+        );
+        let actual = stitched[0].bounding_box.expect("stitched box");
+        for (actual, expected) in [
+            (actual.x0, expected.x0),
+            (actual.y0, expected.y0),
+            (actual.x1, expected.x1),
+            (actual.y1, expected.y1),
+        ] {
+            assert!(
+                (actual - expected).abs() < 0.01,
+                "rotation {degrees}: {actual} != {expected}"
+            );
+        }
+    }
+}

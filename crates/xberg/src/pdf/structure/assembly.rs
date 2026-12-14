@@ -1222,6 +1222,40 @@ fn outside_tick_bounds(line: &super::types::PdfLine, table: BoundingBox) -> Opti
     Some(bounds)
 }
 
+/// The rotation most of the text in `paragraphs` is painted at, or `None` when most of it is upright.
+fn turned_reading_frame(paragraphs: &[PdfParagraph]) -> Option<f32> {
+    crate::pdf::hierarchy::majority_rotation(
+        paragraphs
+            .iter()
+            .flat_map(|paragraph| &paragraph.lines)
+            .flat_map(|line| &line.segments)
+            .map(|segment| segment.rotation_degrees),
+    )
+}
+
+/// A table's box in the frame its page is read in: page space unless the text is turned.
+fn reading_box(table: &crate::types::Table, turned: Option<f32>) -> Option<crate::types::BoundingBox> {
+    let bbox = table.bounding_box?;
+    Some(turned.map_or(bbox, |degrees| crate::pdf::hierarchy::turn_box(&bbox, -degrees)))
+}
+
+/// Where a paragraph starts in the frame its page is read in.
+fn reading_anchor(paragraph: &PdfParagraph, turned: Option<f32>) -> Option<f32> {
+    if turned.is_none() {
+        return paragraph_vertical_anchor(paragraph);
+    }
+    let segment = paragraph.lines.first()?.segments.first()?;
+    Some(segment.upright_origin().1)
+}
+
+/// The first slot whose paragraph starts below `top`, both in the frame of turned text.
+fn turned_insertion_slot(paragraphs: &[(usize, &PdfParagraph)], top: f32, degrees: f32) -> usize {
+    paragraphs
+        .iter()
+        .position(|(_, paragraph)| reading_anchor(paragraph, Some(degrees)).is_some_and(|anchor| anchor < top))
+        .unwrap_or(paragraphs.len())
+}
+
 /// Push paragraph elements in their established reading order, with tables interleaved.
 ///
 /// Returns the element and structural-transition positions for every non-caption
@@ -1237,12 +1271,16 @@ fn assemble_page_elements_with_tables(
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
+    // A table's box is on the page, but turned text is read in its own frame, where the page's
+    // `y` orders nothing: there, tables and paragraphs are compared in that frame. ~keep
+    let turned = turned_reading_frame(paragraphs);
+
     for table in tables {
         let md = table.markdown.trim();
         if md.is_empty() {
             continue;
         }
-        if let Some(ref bbox) = table.bounding_box {
+        if let Some(bbox) = reading_box(table, turned) {
             let top = bbox.y1 as f32;
             if top.is_finite() {
                 positioned.push((top, *table));
@@ -1254,7 +1292,7 @@ fn assemble_page_elements_with_tables(
 
     let reading_tops: Vec<f32> = positioned
         .iter()
-        .map(|&(top, table)| table_reading_top(top, table, &positioned))
+        .map(|&(top, table)| table_reading_top(top, table, &positioned, turned))
         .collect();
     let mut positioned: Vec<_> = positioned.into_iter().zip(reading_tops).collect();
     // Tables nested in one table's upper half share its reading top; their own tops order them.
@@ -1283,8 +1321,11 @@ fn assemble_page_elements_with_tables(
         (0..=ordered_paragraphs.len()).map(|_| Vec::new()).collect();
 
     for ((table_y, table), _) in positioned {
-        let geometric_slot = table_insertion_slot(&ordered_paragraphs, table, table_y);
-        let slot = top_level_table_slot(&ordered_paragraphs, geometric_slot, table_y);
+        let geometric_slot = match turned {
+            Some(degrees) => turned_insertion_slot(&ordered_paragraphs, table_y, degrees),
+            None => table_insertion_slot(&ordered_paragraphs, table, table_y),
+        };
+        let slot = top_level_table_slot(&ordered_paragraphs, geometric_slot, table_y, turned);
         tables_at_slot[slot].push(table);
     }
 
@@ -1405,15 +1446,20 @@ fn assemble_page_elements_with_tables(
 /// SERFF rate sheet's "2.2% Simple Inflation or ..." header cells sit 0.7pt under the top of the
 /// rate table and were emitted after all its rows. Read first, the band stays next to the header
 /// row it belongs to. ~keep
-fn table_reading_top(top: f32, table: &crate::types::Table, positioned: &[(f32, &crate::types::Table)]) -> f32 {
-    let Some(inner) = table.bounding_box else {
+fn table_reading_top(
+    top: f32,
+    table: &crate::types::Table,
+    positioned: &[(f32, &crate::types::Table)],
+    turned: Option<f32>,
+) -> f32 {
+    let Some(inner) = reading_box(table, turned) else {
         return top;
     };
     let area = |bbox: &crate::types::BoundingBox| (bbox.x1 - bbox.x0) * (bbox.y1 - bbox.y0);
     positioned
         .iter()
         .filter_map(|&(outer_top, other)| {
-            let outer = other.bounding_box?;
+            let outer = reading_box(other, turned)?;
             let encloses = outer.x0 <= inner.x0
                 && inner.x1 <= outer.x1
                 && outer.y0 <= inner.y0
@@ -1506,7 +1552,12 @@ fn transition_layout_path(
 /// layout root. Emitting there would duplicate that root around the table. Move
 /// the table to the cheaper edge of the root run so every detected region and
 /// table is emitted exactly once at the top level.
-fn top_level_table_slot(paragraphs: &[(usize, &PdfParagraph)], slot: usize, table_y: f32) -> usize {
+fn top_level_table_slot(
+    paragraphs: &[(usize, &PdfParagraph)],
+    slot: usize,
+    table_y: f32,
+    turned: Option<f32>,
+) -> usize {
     if slot == 0 || slot >= paragraphs.len() {
         return slot;
     }
@@ -1526,15 +1577,15 @@ fn top_level_table_slot(paragraphs: &[(usize, &PdfParagraph)], slot: usize, tabl
         run_end += 1;
     }
 
-    let before_cost = table_slot_displacement(&paragraphs[run_start..slot], table_y);
-    let after_cost = table_slot_displacement(&paragraphs[slot..run_end], table_y);
+    let before_cost = table_slot_displacement(&paragraphs[run_start..slot], table_y, turned);
+    let after_cost = table_slot_displacement(&paragraphs[slot..run_end], table_y, turned);
     if before_cost <= after_cost { run_start } else { run_end }
 }
 
-fn table_slot_displacement(paragraphs: &[(usize, &PdfParagraph)], table_y: f32) -> f32 {
+fn table_slot_displacement(paragraphs: &[(usize, &PdfParagraph)], table_y: f32, turned: Option<f32>) -> f32 {
     paragraphs
         .iter()
-        .filter_map(|(_, paragraph)| paragraph_vertical_anchor(paragraph))
+        .filter_map(|(_, paragraph)| reading_anchor(paragraph, turned))
         .map(|paragraph_y| (paragraph_y - table_y).abs())
         .sum()
 }
@@ -6880,6 +6931,79 @@ mod tests {
         let element = &document.elements[0];
         assert_eq!(element.text, "Ordinary prose only.");
         assert_eq!((element.annotations[0].start, element.annotations[0].end), (0, 8));
+    }
+
+    /// A line of text turned a quarter turn whose upright position is (`advance`, `cross`), in
+    /// layout region `region`.
+    fn quarter_turned_paragraph(text: &str, advance: f32, cross: f32, region: Option<usize>) -> PdfParagraph {
+        let mut paragraph = make_paragraph_at(text, None, cross);
+        paragraph.lines[0].baseline_y = Some(advance);
+        for segment in &mut paragraph.lines[0].segments {
+            segment.x = -cross;
+            segment.y = advance;
+            segment.baseline_y = advance;
+            segment.rotation_degrees = 90.0;
+        }
+        paragraph.layout_region_path = region.map(|id| LayoutRegionPath {
+            root: LayoutRegionTag {
+                id,
+                class_name: Some(LayoutHintClass::Text),
+            },
+            child: None,
+        });
+        paragraph
+    }
+
+    /// A table of a quarter-turned page, its box given upright and stored in page space.
+    fn quarter_turned_table(name: &str, left: f64, bottom: f64, right: f64, top: f64) -> crate::types::Table {
+        crate::types::Table {
+            markdown: name.to_string(),
+            bounding_box: Some(crate::types::BoundingBox {
+                x0: -top,
+                y0: left,
+                x1: -bottom,
+                y1: right,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn assembled_texts(paragraphs: &[PdfParagraph], tables: &[&crate::types::Table]) -> Vec<String> {
+        let mut builder = InternalDocumentBuilder::new("test");
+        assemble_page_elements_with_tables(&mut builder, paragraphs, tables, Some(1), &Default::default(), &[]);
+        let document = builder.build();
+        let mut tables = document.tables.iter();
+        document
+            .elements
+            .iter()
+            .filter_map(|element| match element.kind {
+                crate::types::internal::ElementKind::Table { .. } => tables.next().map(|table| table.markdown.clone()),
+                _ => (!element.text.is_empty()).then(|| element.text.clone()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_keep_a_layout_region_whole_around_a_table_on_a_turned_page() {
+        let paragraphs = [
+            quarter_turned_paragraph("first", 100.0, 500.0, Some(1)),
+            quarter_turned_paragraph("second", 100.0, 200.0, Some(1)),
+        ];
+        let table = quarter_turned_table("table", 100.0, 220.0, 300.0, 250.0);
+
+        assert_eq!(assembled_texts(&paragraphs, &[&table]), ["first", "second", "table"]);
+    }
+
+    #[test]
+    fn should_order_a_nested_header_band_before_its_table_on_a_turned_page() {
+        let paragraphs = [quarter_turned_paragraph("body", 100.0, 100.0, None)];
+        let outer = quarter_turned_table("outer", 100.0, 200.0, 400.0, 500.0);
+        let band = quarter_turned_table("band", 120.0, 450.0, 380.0, 480.0);
+
+        assert_eq!(
+            assembled_texts(&paragraphs, &[&band, &outer]),
+            ["band", "outer", "body"]
+        );
     }
 }
 
