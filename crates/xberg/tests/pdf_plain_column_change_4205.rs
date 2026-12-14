@@ -19,6 +19,8 @@ const HEADING_PITCH: f32 = 16.5;
 enum Item {
     Heading(&'static str),
     Line(&'static str),
+    /// A line set in `font` (`F1` regular, `F2` bold) at `size` points.
+    Styled(&'static str, &'static str, f32),
     Gap(f32),
 }
 
@@ -167,6 +169,7 @@ fn build_pdf(title: &str, columns: &[Vec<Item>]) -> Vec<u8> {
             let (font, size, text, step) = match item {
                 Item::Heading(text) => ("F2", HEADING_SIZE, *text, HEADING_PITCH),
                 Item::Line(text) => ("F1", BODY_SIZE, *text, BODY_PITCH),
+                Item::Styled(text, font, size) => (*font, *size, *text, size + 3.0),
                 Item::Gap(gap) => {
                     top += gap;
                     continue;
@@ -350,6 +353,48 @@ fn heading_after_an_unfinished_line_blocks(kind: &Kind) -> Vec<String> {
     )
 }
 
+/// The first column ends in the middle of a sentence and the second opens with `lead`.
+fn column_head_after_an_unfinished_line(kind: &Kind, lead: Item) -> Vec<Vec<Item>> {
+    vec![
+        column(vec![
+            vec![Item::Heading(kind.heading_a)],
+            lines(&kind.para_a),
+            vec![Item::Heading(kind.heading_run)],
+            lines(&kind.run[..3]),
+        ]),
+        column(vec![vec![lead], lines(&kind.para_b), lines(&kind.para_c)]),
+    ]
+}
+
+/// The blocks of that page when the lead line stays in the paragraph of the first column.
+fn column_head_joined_blocks(kind: &Kind, lead: &str) -> Vec<String> {
+    titled(
+        kind,
+        vec![
+            section(kind.heading_a, &kind.para_a),
+            format!(
+                "{} {lead} {}",
+                section(kind.heading_run, &kind.run[..3]),
+                joined(&kind.para_b)
+            ),
+            joined(&kind.para_c),
+        ],
+    )
+}
+
+/// The blocks of that page when the lead line starts a paragraph.
+fn column_head_apart_blocks(kind: &Kind, lead: &str) -> Vec<String> {
+    titled(
+        kind,
+        vec![
+            section(kind.heading_a, &kind.para_a),
+            section(kind.heading_run, &kind.run[..3]),
+            section(lead, &kind.para_b),
+            joined(&kind.para_c),
+        ],
+    )
+}
+
 /// Two paragraphs in one column, `gap` points apart.
 fn one_column(kind: &Kind, gap: f32) -> Vec<Vec<Item>> {
     let mut items = lines(&kind.para_a);
@@ -392,6 +437,28 @@ fn a_heading_at_a_column_top_stays_apart_after_an_unterminated_line() {
         assert_eq!(
             plain_blocks(kind, &heading_after_an_unfinished_line(kind)),
             heading_after_an_unfinished_line_blocks(kind)
+        );
+    }
+}
+
+#[test]
+fn a_column_head_keeps_the_break_by_its_size_or_weight_alone() {
+    const LEAD: &str = "which the front desk confirms by post";
+    for kind in [&NEWS, &PAPER] {
+        // A line set a fifth larger, or bold at the body size, starts a paragraph.
+        for lead in [Item::Styled(LEAD, "F1", 12.6), Item::Styled(LEAD, "F2", BODY_SIZE)] {
+            assert_eq!(
+                plain_blocks(kind, &column_head_after_an_unfinished_line(kind, lead)),
+                column_head_apart_blocks(kind, LEAD)
+            );
+        }
+        // A line a twentieth larger is body text: the sentence runs on.
+        assert_eq!(
+            plain_blocks(
+                kind,
+                &column_head_after_an_unfinished_line(kind, Item::Styled(LEAD, "F1", 11.0))
+            ),
+            column_head_joined_blocks(kind, LEAD)
         );
     }
 }
