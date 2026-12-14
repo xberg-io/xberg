@@ -108,4 +108,9 @@ fn a_stray_string_past_the_window_leaves_the_dictionary_unclosed() {
     let data = format!("<< /K 1\n{}{STRAY_TAIL}", JUNK_LINE.repeat(1_900)).into_bytes();
     assert!(at(&data, "(broken") > 32_768);
     assert_eq!(dict_end(&data, 0), StringEnd::Unclosed);
+    // The `(` at the first byte past the window, then at the last byte inside it.
+    let data = dictionary_then_at(32_768, STRAY_TAIL);
+    assert_eq!(dict_end(&data, 0), StringEnd::Unclosed, "past");
+    let data = dictionary_then_at(32_767, STRAY_TAIL);
+    assert_eq!(dict_end(&data, 0), StringEnd::Recovered(at(&data, "0.5 sc")), "inside");
 }
