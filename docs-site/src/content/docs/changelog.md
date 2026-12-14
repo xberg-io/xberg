@@ -82,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **api:** `XBERG_REQUEST_TIMEOUT_SECS` puts a deadline on extraction requests (`503` while still queued, `504` once running, which cancels the extraction), and `XBERG_MAX_INPUTS_PER_REQUEST` caps the inputs of one request (`400`). Both are off unless set (#3877).
+- **api:** `/extract-async` admits jobs by input bytes as well as by count: pending and running jobs may hold 1 GiB together (`XBERG_MAX_QUEUED_JOB_BYTES`, `0` disables), beyond which a submission gets `429` (#3877).
 - **models:** `XBERG_MODEL_PATH` lists read-only Hugging Face cache roots that are searched before the writable cache, so replicas can share one root-owned model directory (page cache) instead of copying it per pod. Pinned SHA-256 digests are still checked, a corrupt store file is never rewritten, and with the variable unset nothing changes (#3847).
 - **models:** `xberg cache seal-model-store <root>` records each store file's identity and digest in a root-owned `.xberg-store-manifest`; a process that is not root skips re-hashing a file whose identity still matches, while the file, its directories and the manifest are root-owned and unwritable. Any other case hashes as before (#3848, ADR-0029).
 - **api:** `XBERG_WARM=layout,embeddings` builds those model sessions at `serve` startup, and the new `GET /ready` answers 503 until that finishes and 200 after; `/health` is unchanged. `embeddings` needs `chunking.embedding` in the config, and a failed warm-up leaves `/ready` at 503. The chart sets it with `xberg.warm` and its readiness probe now hits `/ready` (#3846).

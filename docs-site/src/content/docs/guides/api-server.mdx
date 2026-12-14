@@ -144,7 +144,8 @@ curl -F "files=@scanned.pdf" \
 
 Queue an extraction job and return immediately. Accepts the same multipart form
 data or JSON body as `/extract`. Returns `202 Accepted` with a job identifier.
-Returns `429 Too Many Requests` when the concurrent job limit is reached.
+Returns `429 Too Many Requests` when the concurrent job limit or the queued
+input byte budget (`XBERG_MAX_QUEUED_JOB_BYTES`) is reached.
 At most `XBERG_MAX_CONCURRENT_REQUESTS` jobs extract at once, in slots separate
 from synchronous requests; a queued job stays `pending` until one is free. The
 limit counts running jobs: a job that times out frees its slot at once, while
@@ -306,6 +307,9 @@ The server discovers `xberg.toml`, `xberg.yaml`, `xberg.yml`, or `xberg.json` in
 | `XBERG_ALLOW_UNAUTHENTICATED`     | `false`     | Allow binding a non-loopback host without a token          |
 | `XBERG_CORS_ORIGINS`              | unset       | Comma-separated allowed origins (`*` allows all)           |
 | `XBERG_WARM`                      | unset       | Model families to build at startup: `layout`, `embeddings`. `embeddings` needs `chunking.embedding` in the config, otherwise `serve` exits. `GET /ready` returns 503 until warm-up finishes |
+| `XBERG_REQUEST_TIMEOUT_SECS`      | unset       | Deadline for one extraction request, including its wait for a slot. A request still queued gets `503`, a running one is cancelled and gets `504`. Async jobs are bounded by `XBERG_JOB_TIMEOUT_SECS` instead |
+| `XBERG_MAX_INPUTS_PER_REQUEST`    | unset       | Most inputs one `/extract` or `/extract-async` request may carry; more gets `400` |
+| `XBERG_MAX_QUEUED_JOB_BYTES`      | `1073741824` | Input bytes that pending and running async jobs may hold together; more gets `429`. An empty queue accepts a job of any size. `0` removes the limit |
 
 ### Authentication and CORS
 
