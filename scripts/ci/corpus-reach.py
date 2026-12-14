@@ -140,9 +140,9 @@ def import_edges(repo: Path, tops: set[str]) -> dict[str, set[str]]:
     """{module B: the modules A that name B in code}: a change of B can change the output of A.
 
     A name is `extractors::B`, `super::B` that climbs out of the file's own module, or a type that the
-    folder's `mod.rs` re-exports from B. Comments are stripped first, because a name in a comment is no call: with the comments kept, the doc comment of one
-    helper names the pdf extractor and a pdf change reaches nearly every document. The scan reads names, not types, so
-    it can only select too much.
+    folder's `mod.rs` re-exports from B. Comments are stripped first, because a name in a comment is no call:
+    with the comments kept, the doc comment of one helper names the pdf extractor and a pdf change reaches
+    nearly every document. The scan reads names, not types, so it can only select too much.
     """
     modrs = (repo / EXTRACTORS / "mod.rs").read_text(encoding="utf-8")
     names: dict[str, str] = {}
