@@ -63,6 +63,35 @@ pub(crate) use pages::source_short_circuits_ocr_page_text;
 /// Internal marker consumed by page derivation before publishing metadata. ~keep
 pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-document";
 
+/// The picture text that the pipeline left out of prebuilt pages because the probe of the custom
+/// renderer showed that its output has none, as `(page number, text)` pairs. Consumed before
+/// publishing metadata: the plain fallback of a failed render writes that text. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) const WITHHELD_PICTURE_TEXT_KEY: &str = "xberg:internal:withheld-picture-text";
+
+/// Add the OCR text of a picture to the prebuilt content of its page, if the document has one.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) fn append_page_picture_text(
+    prebuilt_pages: &mut Option<Vec<crate::types::PageContent>>,
+    ocr_text_pages: &mut Vec<u32>,
+    page_number: u32,
+    text: &str,
+) {
+    let Some(page) = prebuilt_pages
+        .as_mut()
+        .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
+    else {
+        return;
+    };
+    if !page.content.is_empty() {
+        page.content.push_str("\n\n");
+    }
+    page.content.push_str(text);
+    if !ocr_text_pages.contains(&page_number) {
+        ocr_text_pages.push(page_number);
+    }
+}
+
 /// Whether a backend contributed its own page structure: a public `DocumentStructure`, or a
 /// crate-built OCR document marked as adopted (the VLM backend's parsed Markdown, whose tables
 /// and lists the public structure cannot express). Such a document is kept as built instead of
@@ -874,6 +903,8 @@ fn compute_custom_formatted_content(
     crate::plugins::ensure_renderers_initialized();
     let registry = crate::plugins::registry::get_renderer_registry();
     let registry = registry.read();
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
     if observer.captures_verified_markup() && registry.renders_html(name) {
         let (rendered, verified) = crate::rendering::render_html_checked(doc, Some(plain));
         observer.formatted_html(&rendered, verified);
@@ -912,6 +943,13 @@ fn compute_custom_formatted_content(
                      returned plain text instead"
                 ),
             );
+            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+            for (page_number, text) in withheld_picture_text
+                .and_then(|value| serde_json::from_value::<Vec<(u32, String)>>(value).ok())
+                .unwrap_or_default()
+            {
+                append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
+            }
             None
         }
     }

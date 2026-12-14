@@ -1848,6 +1848,7 @@ fn fold_embedded_image_ocr_text_with_gap(
         .any(|element| element.page.is_some() && element.image_ocr_text_anchor_index().is_none());
 
     let mut keep = vec![true; doc.elements.len()];
+    let mut withheld: Vec<(u32, String)> = Vec::new();
     for (index, kept) in keep.iter_mut().enumerate() {
         let element = &doc.elements[index];
         let anchored_image = element.image_ocr_text_anchor_index();
@@ -1873,23 +1874,21 @@ fn fold_embedded_image_ocr_text_with_gap(
             _ => text,
         };
 
-        if let (Some(text), Some(page_number)) = (text, page_number)
-            && match page_picture_text {
+        if let (Some(text), Some(page_number)) = (text, page_number) {
+            let written = match page_picture_text {
                 PagePictureText::Every => true,
                 PagePictureText::AnchoredOnly => anchored_image.is_some(),
                 PagePictureText::None => false,
-            }
-            && let Some(page) = doc
-                .prebuilt_pages
-                .as_mut()
-                .and_then(|pages| pages.iter_mut().find(|page| page.page_number == page_number))
-        {
-            if !page.content.is_empty() {
-                page.content.push_str("\n\n");
-            }
-            page.content.push_str(text);
-            if !doc.ocr_text_pages.contains(&page_number) {
-                doc.ocr_text_pages.push(page_number);
+            };
+            if written {
+                crate::extraction::derive::append_page_picture_text(
+                    &mut doc.prebuilt_pages,
+                    &mut doc.ocr_text_pages,
+                    page_number,
+                    text,
+                );
+            } else {
+                withheld.push((page_number, text.to_string()));
             }
         }
 
@@ -1936,6 +1935,14 @@ fn fold_embedded_image_ocr_text_with_gap(
             }
         }
         run_start = boundary + 1;
+    }
+
+    // Only a custom format withholds text, and only its derivation reads this. ~keep
+    if !withheld.is_empty() {
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
+            serde_json::json!(withheld),
+        );
     }
 
     if keep.iter().all(|kept| *kept) {

@@ -383,6 +383,7 @@ fn a_page_writing_renderer_keeps_the_picture_words_in_content() {
         "picture-text-page-writing-append-on",
         "picture-text-page-writing-append-off",
     ];
+    let mut contents = Vec::new();
     for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
         let run = extract_with_page_content_built_from_elements(
             backend,
@@ -401,7 +402,9 @@ fn a_page_writing_renderer_keeps_the_picture_words_in_content() {
             "{setting}, page 1: {:?}",
             run.page_content(1)
         );
+        contents.push(run.document.content.clone());
     }
+    assert_eq!(contents[0], contents[1], "the setting changes no document content");
 }
 
 /// A custom format name that resolves to the built-in Markdown, HTML or plain renderer has the
@@ -448,6 +451,43 @@ fn a_failing_renderer_keeps_the_picture_words_in_page_content() {
     let run = extract_with_page_content_built_from_elements(
         "picture-text-failing-renderer",
         OutputFormat::Custom("pdf-picture-text-failing".to_string()),
+        true,
+    );
+
+    assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
+    assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
+}
+
+/// A registered custom renderer that accepts a document without the heading of the PDF, as the
+/// renderer probe is, and fails on the PDF itself.
+struct RejectingRenderer;
+
+impl xberg::plugins::Plugin for RejectingRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-rejecting"
+    }
+}
+
+impl xberg::plugins::Renderer for RejectingRenderer {
+    fn render_result(&self, result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        if result.content.contains(NATIVE_HEADING) {
+            Err(xberg::XbergError::Other(
+                "the renderer rejects the document".to_string(),
+            ))
+        } else {
+            Ok("A fixed line.".to_string())
+        }
+    }
+}
+
+/// The probe says that such a renderer writes no text, so the picture words stay out of the
+/// prebuilt pages; the plain fallback of `content` has them, and page content gets them too.
+#[test]
+fn a_renderer_that_fails_on_the_document_only_keeps_the_picture_words_in_page_content() {
+    register_renderer(Arc::new(RejectingRenderer)).expect("the renderer registers");
+    let run = extract_with_page_content_built_from_elements(
+        "picture-text-rejecting-renderer",
+        OutputFormat::Custom("pdf-picture-text-rejecting".to_string()),
         true,
     );
 
