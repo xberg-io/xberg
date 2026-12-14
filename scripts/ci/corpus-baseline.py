@@ -583,9 +583,9 @@ def group_title(mime: str, rows: list[Record], red: str) -> str:
     return f"bug({title_scope(mime, [r['path'] for r in rows])}): {n} {noun} {phrase} since {red[:7]}"
 
 
-def rows_digest(rows: list[Record], kept: list[str]) -> str:
+def rows_digest(rows: list[Record]) -> str:
     flat = [[r["path"], r["kind"], r["lost_total"], r["lost_distinct"], r["lost_words"]] for r in sorted_rows(rows)]
-    return hashlib.sha256(json.dumps([flat, sorted(kept)]).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
 
 
 def sorted_rows(rows: list[Record]) -> list[Record]:
@@ -710,27 +710,31 @@ class Reporter:
             self.comment(run_issues[0], text)
 
     def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
-        """Close the group when every document reads again; comment and rewrite the body when the group changes."""
+        """Close the group when every document reads again, or comment and rewrite it when a read document changed.
+
+        A document that the run did not read keeps its last state and never counts as a change.
+        """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
         gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
-        digest = rows_digest(mine, kept)
+        changed = [r for r in mine if rows_digest([r]) != state["rows"].get(r["path"])]
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
             link = f"https://github.com/{self.a.repo}/compare/{low}...{self.a.commit}"
             text = f"Every document reads its words again at {short}. The fix landed after {low[:7]} and up to {short}:"
             self.close(issue, f"{text} {link}", "completed")
-        elif digest != state["digest"]:
+        elif gone or changed:
             lines = [f"The group changed at {short}."]
             if gone:
                 lines += ["These documents read their words again:", *[f"- {p}" for p in gone]]
-            lines += [f"- {doc_line(r)}" for r in mine if rows_digest([r], []) != state["rows"].get(r["path"])]
+            lines += [f"- {doc_line(r)}" for r in changed]
             self.comment(issue, "\n".join(lines))
             docs = {**dict.fromkeys(kept, "kept"), **{r["path"]: r["kind"] for r in mine}}
-            new = {**state, "digest": digest, "docs": docs}
-            new["rows"] = {r["path"]: rows_digest([r], []) for r in mine}
+            new = {**state, "docs": docs}
+            new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
+            new["rows"] |= {r["path"]: rows_digest([r]) for r in mine}
             body = group_body(self.a, state["mime"], mine, kept, new)
             self.call("PATCH", f"issues/{issue['number']}", {"body": body})
 
@@ -744,9 +748,8 @@ class Reporter:
                 "ref": ref,
                 "red": self.a.commit,
                 "between": between,
-                "digest": rows_digest(group, []),
                 "docs": {r["path"]: r["kind"] for r in group},
-                "rows": {r["path"]: rows_digest([r], []) for r in group},
+                "rows": {r["path"]: rows_digest([r]) for r in group},
             }
             title = group_title(mime, group, self.a.commit)
             self.opened.append(self.file(title, group_body(self.a, mime, group, [], state)))
