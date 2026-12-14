@@ -69,6 +69,7 @@ TRIGGER_PATHS = (
     "scripts/ci/corpus-baseline/**",
     "scripts/ci/corpus-baseline-tessdata.sh",
     "scripts/ci/corpus-reach.py",
+    "scripts/ci/install-system-deps/**",
     "scripts/ci/test_corpus_*.py",
 )
 RUN_GATE = "steps.select.outputs.run == 'true'"
@@ -186,8 +187,8 @@ ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails t
 # called by a path is found by the last part of the path. No stub stands before such a call, so its row is red.
 TOOL_CALL = re.compile(r"(?<![\w.-])(" + "|".join(WRAPPED_TOOLS) + r")\s+(\S+)")
 # The calls whose failure the job handles on purpose, so no row fails them: `git cat-file` asks whether the
-# recorded commit exists.
-HANDLED_CALLS = frozenset({"git:cat-file"})
+# recorded commit exists, and `git merge-base` asks whether it is an ancestor of the checkout.
+HANDLED_CALLS = frozenset({"git:cat-file", "git:merge-base"})
 LDD_STUB = """#!/bin/sh
 test "$STUB_FAIL" = ldd && exit 1
 echo "libc.so.6 => /lib/libc.so.6"
@@ -594,6 +595,35 @@ class JobShellTests(Sandbox):
         assert done.returncode == 0, done.stderr
         assert self.changed() == ["f1", "g1"]
 
+    def test_should_run_no_check_for_a_reference_commit_that_is_not_an_ancestor(self) -> None:
+        """A later run wrote the reference, or it is of another line of history: its lists are of another commit."""
+        shas = self.history()
+        self.git("checkout", "--quiet", "-b", "side", shas[1])
+        side = self.commit("s1", s1="side\n")
+        for label, commit, head in (("a later commit", shas[3], shas[1]), ("another line", side, shas[2])):
+            with self.subTest(label):
+                done, out = self.select(commit, head=head)
+                assert done.returncode == 0, done.stderr
+                said = f"The reference is of commit {commit}, which is not an ancestor of this commit."
+                assert said in done.stdout, done.stdout
+                assert (out["verdict"], out["run"], out["include"]) == ("none", "false", "")
+                assert not (self.repo / "changed.txt").exists()  # no range command
+                assert not (self.repo / "args.txt").exists()  # no selection
+        done, out = self.select(shas[2], head=shas[2])  # control: a commit is an ancestor of itself
+        assert (done.returncode, self.changed(), out["run"]) == (0, [], "true"), done.stderr
+
+    def test_should_pass_a_name_with_a_non_ascii_character_or_a_quote_as_it_is(self) -> None:
+        """Git quotes such a name unless it splits the paths by NUL, and a quoted name matches no rule of the map."""
+        shas = self.history()
+        names = [f"crates/xberg/tests/fixtures/{name}" for name in ("a b.md", 'a"b.md', "caf\u00e9.md")]
+        head = self.commit("c5", **dict.fromkeys(names, "x\n"))
+        done, _ = self.select(shas[3], head=head)
+        assert done.returncode == 0, done.stderr
+        listed = (self.repo / "changed.txt").read_text(encoding="utf-8").splitlines()
+        assert listed == names
+        rules = REACH.load_map(WORKFLOW.parents[2])
+        assert [REACH.classify(name, rules, [])[0] for name in listed] == ["none", "none", "none"]
+
     def test_should_pass_the_changed_paths_and_the_reference_to_the_selection(self) -> None:
         shas = self.history()
         self.select(shas[0], head=shas[2])
@@ -792,6 +822,28 @@ class JobClauseTests(unittest.TestCase):
         ]
         assert any(f"push paths miss {nested}" in problem for problem in job_problems(workflow))
 
+    def test_should_start_the_workflow_for_each_script_that_a_local_action_of_the_job_runs(self) -> None:
+        """A local action runs scripts of another folder: each must be in the filter and give the full check."""
+        files = repository_files()
+        workflow = load_workflow()
+        scripts: set[str] = set()
+        for step in workflow["jobs"][JOB]["steps"]:
+            uses = str(step.get("uses", ""))
+            for action in (f"{uses[2:]}/action.yml", f"{uses[2:]}/action.yaml"):
+                if uses.startswith("./") and action in files:
+                    text = (WORKFLOW.parents[2] / action).read_text(encoding="utf-8")
+                    named = {n for n in re.findall(r"scripts/ci/[\w./-]+", text) if n in files}
+                    homes = tuple(n.rsplit("/", 1)[0] + "/" for n in named)
+                    scripts |= {f for f in files if f.startswith(homes)}
+        linux = "scripts/ci/install-system-deps/install-linux.sh"
+        assert linux in scripts and len(scripts) > 5, scripts
+        paths = workflow[True]["push"]["paths"]
+        assert [s for s in sorted(scripts) if not any(covers(q, s) for q in paths)] == []
+        rules = json.loads(REACH_MAP.read_text(encoding="utf-8"))
+        assert {REACH.classify(s, rules, [])[0] for s in scripts} == {"all"}
+        # a rule of the map names the folder, so the guard of the filter reads its files ~keep
+        assert linux in {path for _, path in full_check_files(sorted(scripts))}
+
     def test_should_report_a_step_without_the_bash_shell(self) -> None:
         for name, change in {
             "no default shell": drop_key(("defaults",)),
@@ -956,7 +1008,7 @@ class WiringTests(Sandbox):
                 'base="$(cat reference/commit.txt)"', 'base="HEAD^1"'
             ),
             "the range command is called by its path, past its stub": replace_in_run(
-                "git diff --name-only", f"{shutil.which('git')} diff --name-only"
+                "git diff -z", f"{shutil.which('git')} diff -z"
             ),
         }
         for name in names:

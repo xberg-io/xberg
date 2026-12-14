@@ -44,6 +44,7 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
+| `UNKNOWN <path> ...` | yes | the `--only` file names a document that neither the corpus nor the reference holds |
 | `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it, or its word list does not add up to the word total of the manifest |
 | `UNREAD only <n> of <m> documents read ok` | yes | the shard holds no document, or fewer than 90% of its documents read `ok` |
 | `SHRUNK the shard holds <n> of the <m> reference documents of its slot` | yes | the shard holds fewer than 90% of the reference documents that the reference assigns to it; a new document does not count |
@@ -73,6 +74,9 @@ It reads the paths that changed since the commit of the reference and compares t
 reference. A newer push cancels the run of an older push, so the range starts at the reference and not at the push:
 the commits of a cancelled run stay in the range of the newest run. A reference with no usable commit gives the last
 commit alone. A loss shows on the commit that caused it or on a later one, not at the next nightly run.
+The reference must be of an ancestor of the pushed commit. When it is not, for example when the job of an older push
+runs again after a later nightly run, the job prints the commit of the reference, runs no check and ends green. The
+lists of that reference are of another commit, and the nightly run reads every document.
 
 A push starts the job only when it changes a path of the `on.push.paths` filter of the workflow. A path outside the
 filter starts no check, and the next push that passes the filter checks it. `test_corpus_words_job.py` fails when a
@@ -84,7 +88,8 @@ change can reach. The reference is the newest live artifact, as for a full run. 
 changed paths:
 
 - A path in no rule of `scripts/ci/corpus-baseline/reach.json`, a pinned path (the check itself, `.github/actions/`,
-  `mise.toml`) or a shared helper of the extractors gives the full check, the same documents as the nightly run.
+  `scripts/ci/install-system-deps/`, `mise.toml`) or a shared helper of the extractors gives the full check, the same
+  documents as the nightly run.
 - A path in `docs/`, `e2e/`, `packages/`, the tests of a crate, or a crate that the CLI does not depend on gives no
   check, so nothing needs a build.
 - A file of one extractor gives the documents whose MIME type that extractor lists in `supported_mime_types`, plus
@@ -92,7 +97,8 @@ changed paths:
   `extractors::<name>`, `super::<name>` or a type that `extractors/mod.rs` re-exports. A name in a comment is no
   call. The `archive`, `email` and `ppt` extractors read their members with the whole registry, so any extractor
   change selects their documents too.
-- A change of the ledger selects the documents that it names.
+- A change of the ledger selects the documents that it names. The selection reads the ledger with the parser of the
+  check, so a malformed line fails the job before any verdict.
 
 The selection uses the `mime` cell of the reference and not the file extension, because the content can override the
 extension. A reference with no `mime` cell gives the full check. No reference gives no check for an extractor
@@ -113,7 +119,8 @@ job red for that failure. A tool called by its path fails a test, because no stu
 workflow gives it.
 
 `corpus-baseline.py run --only FILE` reads and compares the documents named in FILE and no others. The 90% floors
-count those documents. A lost word in another document is not read.
+count those documents. A lost word in another document is not read. A name in FILE that neither the corpus nor the
+reference holds fails the run with `UNKNOWN`.
 
 ## Local run
 

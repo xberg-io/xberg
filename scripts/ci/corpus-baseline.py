@@ -11,6 +11,7 @@ characters, no case folding. `run` reads the documents and writes their word lis
 document. `mime` is the MIME type the CLI detected, `-` when the document did not read. A manifest written before
 that cell existed has six cells and still loads. `--only F` reads and compares the documents that the lines of the
 file F name and no others: the floors count those documents, and a lost word of any other document is not read.
+A name in F that neither the corpus nor the reference holds fails the run.
 With `--reference` (the lists of an earlier run) it also compares the new lists with those. A lost word, a document that
 read `ok` before and does not now, and a missing document fail the run; a gained word, a document that reads now and a
 new document print and pass. Every run prints the count of documents by read status and fails when it holds no
@@ -413,6 +414,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone))
     found = [f"MISSING {f}" for f in gone]
+    if scope is not None:
+        found += [
+            f"UNKNOWN {f} is in the --only file, and neither the corpus nor the reference holds it"
+            for f in sorted(scope - {*everyone, *(ref or {})})
+        ]
     reads = Counter(stable_core(runs, f)[0]["status"] for f in mine)
     print(f"READ ok={reads['ok']} error={reads['error']} timeout={reads['timeout']}")
     # a broken extractor must never become the reference; a shard with no document reads nothing

@@ -9,6 +9,7 @@
     "scripts/ci/corpus-baseline/",
     "scripts/ci/corpus-baseline-tessdata.sh",
     "scripts/ci/corpus-reach.py",
+    "scripts/ci/install-system-deps/",
     "scripts/ci/test_corpus_baseline.py",
     "scripts/ci/test_corpus_reach.py",
     "scripts/ci/test_corpus_words_job.py"
