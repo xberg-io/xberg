@@ -292,18 +292,29 @@ fn soft_mask_transfer_yielding_nan_matches_the_whole_page_snapshot() {
 /// colour spaces `color_spaces`; `/SM` is the luminosity form of [`SOFT_MASK`] and `intent` adds a
 /// CMYK OutputIntent so the compose-first and overprint corrections run through an ICC profile.
 fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: bool) -> PdfDocument {
-    let catalog = if intent {
-        "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
-         /OutputCondition (Constant) /DestOutputProfile 7 0 R >>] >>"
-    } else {
-        "<< /Type /Catalog /Pages 2 0 R >>"
-    };
     let mask = format!(
         "0.8 g 0 0 {} {SIZE} re f 0.3 g {} 0 {} {SIZE} re f",
         SIZE / 2,
         SIZE / 2,
         SIZE / 2
     );
+    paint_document_with_mask(content, ext_g_state, color_spaces, intent, &mask)
+}
+
+/// [`paint_document`] with `mask` as the content of soft-mask form 6.
+fn paint_document_with_mask(
+    content: &str,
+    ext_g_state: &str,
+    color_spaces: &str,
+    intent: bool,
+    mask: &str,
+) -> PdfDocument {
+    let catalog = if intent {
+        "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX \
+         /OutputCondition (Constant) /DestOutputProfile 7 0 R >>] >>"
+    } else {
+        "<< /Type /Catalog /Pages 2 0 R >>"
+    };
     let icc = super::super::own_colour_mirror_tests::constant_cmyk_icc();
     let mut profile = format!("<< /N 4 /Length {} >>\nstream\n", icc.len()).into_bytes();
     profile.extend_from_slice(&icc);
@@ -323,7 +334,7 @@ fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: 
                 "/Type /XObject /Subtype /Form /BBox [0 0 {SIZE} {SIZE}] \
                  /Group << /S /Transparency /CS /DeviceGray >>"
             ),
-            &mask,
+            mask,
         )
         .into_bytes(),
         profile,
@@ -450,7 +461,6 @@ fn spot_ink_paints_match_the_whole_page_snapshot() {
 
 #[test]
 fn soft_masked_path_paints_match_the_whole_page_snapshot() {
-    // The mask's NaN transfer makes the blend leave the unpainted half untouched.
     let content = "/GS gs 0 0.4 1 rg 20.3 10 30.5 25 re f 1 j 1 J 6 w 1 0 0 RG 10 40 m 55 50 l S \
                    0.2 0.8 0.1 rg 0 0 0 RG 2 w 30 30 20.5 20.5 re B";
     for blend in ["Normal", "Multiply", "Hue"] {
@@ -534,17 +544,62 @@ fn a_path_paint_takes_no_spot_snapshot() {
 
 #[test]
 fn soft_masked_spot_paints_keep_the_planes_of_a_whole_page_snapshot() {
-    // The NaN transfer makes the blend zero what the paint never reached, in every plane.
-    let transfer = "/TR << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N -1 >>";
     let content = "0.2 0.4 0 0 k 0 0 64 8 re f /Spot cs 0.4 scn 0 50 64 8 re f \
                    /GS gs 0.8 scn 12.3 12.3 30 30 re f /Spot CS 0.6 SCN 5 w 30 30 m 60 60 l S";
-    for smask in [
-        SOFT_MASK_SM.to_string(),
-        format!("/SMask << /Type /Mask /S /Luminosity /G 6 0 R {transfer} >>"),
-    ] {
-        let doc = paint_document(content, &smask, SEPARATION, false);
-        assert_paint_matches_full(&doc, &format!("soft-masked spot paints under {smask}"));
-    }
+    let doc = paint_document(content, SOFT_MASK_SM, SEPARATION, false);
+    assert_paint_matches_full(&doc, "soft-masked spot paints");
+}
+
+/// A luminosity soft mask whose transfer `0.5 + x^-1 * 0` is NaN where the luminosity is 0.
+const NAN_SOFT_MASK: &str = "/SMask << /Type /Mask /S /Luminosity /G 6 0 R \
+                             /TR << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N -1 >> >>";
+
+#[test]
+fn a_nan_soft_mask_zeroes_the_planes_beyond_the_paint_as_a_whole_page_snapshot_does() {
+    // The right half of the mask is unpainted, so its blend stores 0 there. The spot band lies far
+    // above the only masked paint, outside its snapshot.
+    let content = "/Spot cs 0.4 scn 0 48 64 8 re f /GS gs 0.8 scn 4 4 8 8 re f";
+    let left_half = format!("0.8 g 0 0 {} {SIZE} re f", SIZE / 2);
+    let doc = paint_document_with_mask(content, NAN_SOFT_MASK, SEPARATION, false, &left_half);
+    assert_paint_matches_full(&doc, "NaN soft mask over a spot plane");
+}
+
+#[test]
+fn a_nan_mask_value_zeroes_every_plane_outside_the_snapshot_as_a_whole_page_snapshot_does() {
+    // A rendered group drops these pixels of its process plane at composite, so blend directly.
+    let size = SIZE as usize;
+    let outside = 40 * size + 40;
+    let mut mask_alpha = vec![1.0; size * size];
+    mask_alpha[outside] = f32::NAN;
+    let blend = |bounds: PixelRect| {
+        let mut pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
+        let mut renderer = renderer_with_spot_sidecar();
+        pixmap.data_mut().fill(200);
+        let sidecar = renderer.cmyk_sidecar.as_mut().expect("sidecar");
+        sidecar.cmyk_mut().fill(200);
+        sidecar.spot_state_mut().fill(200);
+        let rgba = renderer.rgba_snapshot(&pixmap, Some(bounds));
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("sidecar");
+        let cmyk = RgbaSnapshot::of(sidecar.cmyk(), sidecar.dims(), Some(bounds));
+        let spots = RegionSnapshot::of(sidecar.spot_state(), sidecar.dims(), Some(bounds));
+        renderer.blend_mask_alpha(&mut pixmap, &rgba, Some(&spots), Some(&cmyk), &mask_alpha);
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("sidecar");
+        [
+            pixmap.data().to_vec(),
+            sidecar.cmyk().to_vec(),
+            sidecar.spot_state().to_vec(),
+        ]
+    };
+    let whole = PixelRect {
+        left: 0,
+        top: 0,
+        right: size,
+        bottom: size,
+    };
+    let [rgba, cmyk, spots] = blend(PAINT_RECT);
+    assert_eq!(cmyk[outside * 4..outside * 4 + 4], [0; 4], "process plane");
+    assert_eq!(spots[outside], 0, "spot plane");
+    assert!([rgba, cmyk, spots] == blend(whole), "every plane matches");
 }
 
 #[test]
