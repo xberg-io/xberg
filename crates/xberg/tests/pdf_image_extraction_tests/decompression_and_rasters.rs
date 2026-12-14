@@ -731,6 +731,86 @@ fn test_ocr_only_config_returns_no_images() {
     );
 }
 
+/// GH#4348: `pdf_options.extract_images` asks for the images in the result, so running OCR on
+/// the embedded images (`ocr_embedded_images`) must not drop them afterwards. ~keep
+#[cfg(feature = "ocr")]
+#[test]
+fn test_pdf_extract_images_survives_embedded_image_ocr() {
+    use async_trait::async_trait;
+    use xberg::PdfConfig;
+    use xberg::core::config::OcrConfig;
+    use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
+    use xberg::types::ExtractedDocument;
+
+    const SENTINEL_OCR_TEXT: &str = "GH4348_SENTINEL_OCR_TEXT";
+    const BACKEND_NAME: &str = "gh4348-fixed-text-ocr";
+
+    struct FixedTextOcrBackend;
+
+    #[async_trait]
+    impl OcrBackend for FixedTextOcrBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], _config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
+            let mut document = ExtractedDocument::default();
+            document.content = SENTINEL_OCR_TEXT.to_string();
+            Ok(document)
+        }
+    }
+
+    impl Plugin for FixedTextOcrBackend {
+        fn name(&self) -> &str {
+            BACKEND_NAME
+        }
+        fn version(&self) -> String {
+            "0.0.0".to_string()
+        }
+        fn initialize(&self) -> xberg::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> xberg::Result<()> {
+            Ok(())
+        }
+    }
+
+    register_ocr_backend(std::sync::Arc::new(FixedTextOcrBackend)).unwrap();
+    struct BackendGuard(&'static str);
+    impl Drop for BackendGuard {
+        fn drop(&mut self) {
+            let _ = unregister_ocr_backend(self.0);
+        }
+    }
+    let _guard = BackendGuard(BACKEND_NAME);
+
+    let path = test_documents_dir().join("pdf/embedded_images_tables.pdf");
+    let config = ExtractionConfig {
+        ocr: Some(OcrConfig {
+            backend: BACKEND_NAME.to_string(),
+            ..Default::default()
+        }),
+        ocr_embedded_images: Some(true),
+        images: None,
+        pdf_options: Some(PdfConfig {
+            extract_images: true,
+            ..Default::default()
+        }),
+        use_cache: false,
+        ..Default::default()
+    };
+
+    let result = extract_uri_document_blocking(&path, None, &config).expect("extraction must succeed");
+
+    assert_eq!(
+        result.images.as_ref().map(Vec::len),
+        Some(1),
+        "pdf_options.extract_images must keep the embedded image after it is OCR'd"
+    );
+}
+
 /// GH#1703, OCR-text-survives variant: `images: Some(extract_images: false)` leaves
 /// `inject_placeholders` at its default `true`, so the PDF extractor creates
 /// `ElementKind::Image` elements and `render_plain`/`render_markdown` read
