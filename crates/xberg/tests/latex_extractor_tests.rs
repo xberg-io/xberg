@@ -646,3 +646,54 @@ Body.
         result.content
     );
 }
+
+#[tokio::test]
+async fn test_latex_and_variants_separate_authors() {
+    let latex = br"\documentclass{article}
+\title{Notes}
+\author{Ann Lee \And Bo Chen \AND Cy Doe \and Di Eng}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(
+        result.metadata.created_by.as_deref(),
+        Some("Ann Lee, Bo Chen, Cy Doe, Di Eng")
+    );
+}
+
+#[tokio::test]
+async fn test_latex_title_line_break_skips_optional_length() {
+    let latex = br"\documentclass{article}
+\title{A\\[2ex] B\\ [not a length]}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(result.metadata.title.as_deref(), Some("A B [not a length]"));
+    assert!(
+        !result.content.contains("2ex"),
+        "the length is dropped: {}",
+        result.content
+    );
+}

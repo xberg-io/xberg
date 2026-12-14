@@ -396,8 +396,8 @@ impl LatexExtractor {
 
     /// The text of a `\title`, `\author` or `\date` argument, read like a heading.
     ///
-    /// Inline commands keep their text, a `\thanks` note is dropped, `\and` separates
-    /// the authors and a `\\` line break becomes a space.
+    /// Inline commands keep their text, a `\thanks` note is dropped, `\and` (or `\And`, `\AND`)
+    /// separates the authors and a `\\` line break, with its optional `[2ex]` length, becomes a space.
     pub(crate) fn metadata_text(raw: &str) -> String {
         let mut source = String::with_capacity(raw.len());
         let mut rest = raw;
@@ -409,7 +409,7 @@ impl LatexExtractor {
                 .unwrap_or(rest.len() - 1);
             let after = &rest[1 + name_len..];
             match &rest[1..1 + name_len] {
-                "and" => {
+                "and" | "And" | "AND" => {
                     source.truncate(source.trim_end().len());
                     source.push_str(", ");
                     rest = after.trim_start();
@@ -426,6 +426,13 @@ impl LatexExtractor {
                     let keep = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
                     source.push_str(&rest[..keep]);
                     rest = &rest[keep..];
+                    // A `\\[2ex]` line break takes an optional length, which is not text.
+                    if source.ends_with("\\\\")
+                        && let Some(length) = rest.strip_prefix('[')
+                        && let Some(end) = length.find(']')
+                    {
+                        rest = &length[end + 1..];
+                    }
                 }
             }
         }
