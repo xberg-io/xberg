@@ -196,6 +196,61 @@ fn the_continuation_test_turns_on_each_of_its_clauses() {
 }
 
 #[test]
+fn two_spans_on_one_baseline_are_no_column_change() {
+    let previous = line("one", LEFT_X, TOP, BODY, false, 0.0);
+    assert!(!is_column_change(
+        &previous,
+        &line("two", RIGHT_X, TOP, BODY, false, 0.0)
+    ));
+}
+
+#[test]
+fn columns_that_touch_at_one_edge_are_a_column_change() {
+    let left = line("one", LEFT_X, TOP - 5.0 * PITCH, BODY, false, 0.0);
+    let touching_right = line("two", LEFT_X + COLUMN_WIDTH, TOP, BODY, false, 0.0);
+    assert!(is_column_change(&left, &touching_right));
+    let right = line("one", RIGHT_X, TOP - 5.0 * PITCH, BODY, false, 0.0);
+    let touching_left = line("two", RIGHT_X - COLUMN_WIDTH, TOP, BODY, false, 0.0);
+    assert!(is_column_change(&right, &touching_left));
+}
+
+fn all_bold(mut spans: Vec<TextSpan>) -> Vec<TextSpan> {
+    for span in &mut spans {
+        span.font_weight = FontWeight::Bold;
+    }
+    spans
+}
+
+#[test]
+fn a_page_set_in_bold_has_a_bold_body_and_its_sentences_run_on() {
+    let mut spans = all_bold(body_lines(&LEFT_RUNON, LEFT_X, TOP, 0.0));
+    spans.extend(all_bold(vec![right_body("and Groups of ten", 0.0)]));
+    spans.extend(all_bold(body_lines(&RIGHT_REST, RIGHT_X, TOP - PITCH, 0.0)));
+    spans.push(line("A regular note", RIGHT_X, TOP - 8.0 * PITCH, BODY, false, 0.0));
+    assert_eq!(LineType::body_of(&spans).weight, FontWeight::Bold);
+    let text = assemble_page_text(&spans);
+    assert!(text.contains("forty minutes\nand Groups of ten\n"), "{text:?}");
+}
+
+#[test]
+fn a_small_note_does_not_lower_the_body_size_of_the_page() {
+    let mut spans = body_lines(&LEFT_RUNON, LEFT_X, TOP, 0.0);
+    spans.push(right_body("and Groups of ten", 0.0));
+    spans.extend(body_lines(&RIGHT_REST, RIGHT_X, TOP - PITCH, 0.0));
+    spans.push(line(
+        "1 A note in small type.",
+        RIGHT_X,
+        TOP - 6.0 * PITCH,
+        8.0,
+        false,
+        0.0,
+    ));
+    assert_eq!(LineType::body_of(&spans).size, BODY);
+    let text = assemble_page_text(&spans);
+    assert!(text.contains("forty minutes\nand Groups of ten\n"), "{text:?}");
+}
+
+#[test]
 fn the_body_type_is_the_median_of_the_page() {
     let mut spans = body_lines(&LEFT_RUNON, LEFT_X, TOP, 0.0);
     spans.push(line("Big title", LEFT_X, TOP + 40.0, 24.0, true, 0.0));
