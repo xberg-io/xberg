@@ -1,0 +1,79 @@
+//! A stream's `/Filter` entry, or a member of its filter array, may be an indirect reference
+//! (ISO 32000-1:2008, Section 7.3.10). Treating it as absent left the content stream encoded and
+//! the page without any text.
+
+use xberg_native_pdf::PdfDocument;
+
+/// A one-page PDF whose content stream is ASCIIHex-encoded, with `filter_entry` as its `/Filter`
+/// value and `extra` appended as object 6.
+fn pdf_with_filter(filter_entry: &str, extra: &str) -> Vec<u8> {
+    let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
+    let mut encoded: String = content.bytes().map(|byte| format!("{byte:02x}")).collect();
+    encoded.push('>');
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!(
+            "<< /Filter {filter_entry} /Length {} >>\nstream\n{encoded}\nendstream",
+            encoded.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        extra.to_string(),
+    ];
+
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+fn page_text(pdf: Vec<u8>) -> String {
+    let document = PdfDocument::from_bytes(pdf).expect("the PDF must open");
+    document
+        .extract_text(0)
+        .expect("the page must extract")
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn filter_name_behind_a_reference_is_applied() {
+    assert_eq!(
+        page_text(pdf_with_filter("6 0 R", "/ASCIIHexDecode")),
+        "Indirect filter"
+    );
+}
+
+#[test]
+fn filter_array_behind_a_reference_is_applied() {
+    assert_eq!(
+        page_text(pdf_with_filter("6 0 R", "[/ASCIIHexDecode]")),
+        "Indirect filter"
+    );
+}
+
+#[test]
+fn filter_array_member_behind_a_reference_is_applied() {
+    assert_eq!(
+        page_text(pdf_with_filter("[6 0 R]", "/ASCIIHexDecode")),
+        "Indirect filter"
+    );
+}

@@ -524,6 +524,8 @@ impl PdfDocument {
         obj_ref: ObjectRef,
         byte_limit: usize,
     ) -> Result<Vec<u8>> {
+        let direct_filters = self.resolve_indirect_filters(stream_obj)?;
+        let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
         let resolved_stream = match stream_obj {
             Object::Stream { dict, data } => {
                 if let Some(params) = dict.get("DecodeParms")
@@ -548,6 +550,38 @@ impl PdfDocument {
             false,
             Some(byte_limit),
         )
+    }
+
+    /// `None` when `/Filter` is already direct; otherwise a copy of the stream with the references
+    /// in that entry resolved. The filter decoders read names only and treat a reference as no
+    /// filter, which hands the encoded bytes on as if they were the content.
+    fn resolve_indirect_filters(&self, stream_obj: &Object) -> Result<Option<Object>> {
+        let Object::Stream { dict, data } = stream_obj else {
+            return Ok(None);
+        };
+        let is_indirect = match dict.get("Filter") {
+            Some(Object::Reference(_)) => true,
+            Some(Object::Array(filters)) => filters.iter().any(|filter| filter.as_reference().is_some()),
+            _ => false,
+        };
+        let Some(filter) = dict.get("Filter").filter(|_| is_indirect) else {
+            return Ok(None);
+        };
+        let mut filter = match filter {
+            Object::Reference(_) => self.resolve_object(filter)?,
+            other => other.clone(),
+        };
+        if let Object::Array(filters) = &mut filter {
+            for member in filters.iter_mut().filter(|member| member.as_reference().is_some()) {
+                *member = self.resolve_object(member)?;
+            }
+        }
+        let mut dict = dict.clone();
+        dict.insert("Filter".into(), filter);
+        Ok(Some(Object::Stream {
+            dict,
+            data: data.clone(),
+        }))
     }
 
     /// `None` when the stream's first filter is not `/Crypt`; otherwise whether its parameters name `/Identity`.
@@ -636,6 +670,9 @@ impl PdfDocument {
         if matches!(stream_obj, Object::Null) {
             return Ok(Vec::new());
         }
+
+        let direct_filters = self.resolve_indirect_filters(stream_obj)?;
+        let stream_obj = direct_filters.as_ref().unwrap_or(stream_obj);
 
         // Per ISO 32000-2:2020 Section 7.6.3, object streams (/Type /ObjStm)
         // and cross-reference streams (/Type /XRef) shall NOT be encrypted.
