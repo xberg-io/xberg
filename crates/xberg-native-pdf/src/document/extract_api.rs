@@ -1954,32 +1954,20 @@ impl PdfDocument {
             reason: "Page is not a dictionary".to_string(),
         })?;
 
-        let resources = match page_dict.get("Resources") {
-            Some(r) => {
-                if let Some(rr) = r.as_reference() {
-                    self.load_object(rr)?
-                } else {
-                    r.clone()
-                }
-            }
-            None => return Ok(Vec::new()),
+        let Some(resources_entry) = page_dict.get("Resources") else {
+            return Ok(Vec::new());
         };
+        let resources = self.resolve_borrowed(resources_entry)?;
 
         let res_dict = match resources.as_dict() {
             Some(d) => d,
             None => return Ok(Vec::new()),
         };
 
-        let cs_obj = match res_dict.get("ColorSpace") {
-            Some(obj) => {
-                if let Some(r) = obj.as_reference() {
-                    self.load_object(r)?
-                } else {
-                    obj.clone()
-                }
-            }
-            None => return Ok(Vec::new()),
+        let Some(cs_entry) = res_dict.get("ColorSpace") else {
+            return Ok(Vec::new());
         };
+        let cs_obj = self.resolve_borrowed(cs_entry)?;
 
         let cs_dict = match cs_obj.as_dict() {
             Some(d) => d,
@@ -2030,7 +2018,7 @@ impl PdfDocument {
     /// surfacing their inks here would create plates that stay empty.
     pub fn get_page_inks_deep(&self, page_index: usize) -> Result<Vec<String>> {
         let _warnings = self.warning_scope();
-        let resources = self.page_resources_for_inks(page_index)?;
+        let resources = self.get_page_resources_shared(page_index)?;
         let content_data = self.cached_page_content(page_index)?;
         let operators = crate::content::parser::parse_content_stream(&content_data)?;
 
@@ -2045,36 +2033,6 @@ impl PdfDocument {
         Ok(ink_names)
     }
 
-    /// Resolve the page's `/Resources` entry, following an indirect
-    /// reference if present. Mirrors the same pattern used by
-    /// [`Self::get_page_inks`]. Internal helper that does not depend on
-    /// [`Self::get_page_resources`].
-    fn page_resources_for_inks(&self, page_index: usize) -> Result<Object> {
-        let page = self.get_page_shared(page_index)?;
-        let page_dict = page.as_dict().ok_or_else(|| Error::ParseError {
-            offset: 0,
-            reason: "Page is not a dictionary".to_string(),
-        })?;
-        let resources = match page_dict.get("Resources") {
-            Some(r) => match r.as_reference() {
-                Some(rr) => self.load_object(rr)?,
-                None => r.clone(),
-            },
-            None => Object::Dictionary(std::collections::HashMap::new()),
-        };
-        Ok(resources)
-    }
-
-    /// Dereference `obj` if it is an indirect reference; otherwise clone.
-    /// Internal helper that mirrors the rendering-gated
-    /// [`Self::resolve_object`] without taking the gate.
-    pub(super) fn deref_object_for_inks(&self, obj: &Object) -> Result<Object> {
-        match obj.as_reference() {
-            Some(r) => self.load_object(r),
-            None => Ok(obj.clone()),
-        }
-    }
-
     /// Append inks declared in `resources./ColorSpace` (resolving indirect
     /// references) to `out`. Internal helper for both
     /// [`Self::get_page_inks_deep`] and the recursive form walker.
@@ -2084,7 +2042,7 @@ impl PdfDocument {
             None => return Ok(()),
         };
         let cs_obj = match res_dict.get("ColorSpace") {
-            Some(obj) => self.deref_object_for_inks(obj)?,
+            Some(obj) => self.resolve_borrowed(obj)?,
             None => return Ok(()),
         };
         let cs_dict_raw = match cs_obj.as_dict() {
@@ -2128,7 +2086,7 @@ impl PdfDocument {
         }
         let xobjects = match parent_resources.as_dict() {
             Some(rd) => match rd.get("XObject") {
-                Some(o) => self.deref_object_for_inks(o)?,
+                Some(o) => self.resolve_borrowed(o)?,
                 None => return Ok(()),
             },
             None => return Ok(()),
@@ -2154,12 +2112,12 @@ impl PdfDocument {
                     continue;
                 }
             }
-            let xobj = match self.deref_object_for_inks(xobj_entry) {
+            let xobj = match self.resolve_borrowed(xobj_entry) {
                 Ok(o) => o,
                 Err(_) => continue,
             };
-            let (form_dict, form_stream) = match xobj {
-                Object::Stream { ref dict, .. } => {
+            let (form_dict, form_stream) = match &*xobj {
+                Object::Stream { dict, .. } => {
                     if dict.get("Subtype").and_then(Object::as_name) != Some("Form") {
                         continue;
                     }
@@ -2174,8 +2132,8 @@ impl PdfDocument {
 
             // §8.10.1: form may override resources or inherit the parent's. ~keep
             let form_resources = match form_dict.get("Resources") {
-                Some(res) => self.deref_object_for_inks(res)?,
-                None => parent_resources.clone(),
+                Some(res) => self.resolve_borrowed(res)?,
+                None => crate::document::ResolvedObject::Direct(parent_resources),
             };
             self.collect_inks_from_resources(&form_resources, out)?;
 
@@ -3212,7 +3170,7 @@ impl PdfDocument {
         };
 
         let content_data = if let Some(contents_ref_val) = contents_ref.as_reference() {
-            let contents = self.load_object(contents_ref_val)?;
+            let contents = self.load_object_shared(contents_ref_val)?;
 
             if let Some(contents_array) = contents.as_array() {
                 self.combine_content_array(contents_array, page_index)?
