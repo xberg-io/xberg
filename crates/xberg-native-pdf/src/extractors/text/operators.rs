@@ -212,7 +212,6 @@ impl<'doc> TextExtractor<'doc> {
                                 && Self::stretched_tm_starts_at_the_pen(buffer, a, e, severe_overlap_pt) =>
                         {
                             Self::restate_run_under_stretched_tm(buffer, a, e);
-                            buffer.draws_ruled_out = true;
                             true
                         }
                         _ => false,

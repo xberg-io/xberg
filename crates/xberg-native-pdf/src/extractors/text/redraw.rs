@@ -24,7 +24,7 @@ pub(super) struct DrawMark {
     shift: (f32, f32),
 }
 
-/// Where one glyph lies: its pen along the run and its line across it, in points.
+/// Where one glyph lies: its pen along the run and its line across it (from the line of the first draw), in points.
 #[derive(Clone, Copy)]
 struct Place {
     pen: f32,
@@ -50,21 +50,19 @@ impl TjBuffer {
         });
     }
 
-    /// Where each glyph lies. The line of a draw is the run's own line moved by the draw's shift across it,
-    /// which is the page's `x` for a run turned a quarter and its `y` for an upright one. It is not rounded:
-    /// the distance between two lines is what `drop_redrawn_draws` judges.
+    /// Where each glyph lies. The line of a draw is its shift across the line of the first draw, which is 0:
+    /// the page's `x` for a run turned a quarter and its `y` for an upright one. It is not rounded: the
+    /// distance between two lines is what `drop_redrawn_draws` judges, so no origin is added to them.
     fn glyph_places(&self) -> Vec<Place> {
         let vertical = (self.rotation_degrees.rem_euclid(180.0) - 90.0).abs() < 0.01;
-        let origin = if vertical { self.user_pos_x } else { self.user_pos_y };
         let mut places = Vec::with_capacity(self.char_widths.len());
-        let (mut pen, mut line) = (0.0f32, origin);
+        let (mut pen, mut line) = (0.0f32, 0.0f32);
         let mut next = 0;
         for (i, width) in self.char_widths.iter().enumerate() {
             while next < self.draws.len() && self.draws[next].glyph <= i {
                 let mark = self.draws[next];
-                let across = if vertical { mark.shift.0 } else { mark.shift.1 };
                 pen = mark.pen;
-                line = origin + across;
+                line = if vertical { mark.shift.0 } else { mark.shift.1 };
                 next += 1;
             }
             places.push(Place { pen, line });
@@ -109,9 +107,11 @@ impl TjBuffer {
         }
         let places = self.glyph_places();
         let scale = self.user_h_scale.abs();
+        // The nearest glyph first: the twin of a redrawn glyph is the glyph one draw back, so a page of redrawn
+        // glyphs costs a few tests for each glyph and only a page with no twin walks the whole bound.
         let lies_on_earlier = |i: usize, first: usize| {
             let (place, advance) = (places[i], self.char_widths[i] * scale);
-            (i.saturating_sub(MAX_TWIN_DISTANCE)..first).any(|q| {
+            (i.saturating_sub(MAX_TWIN_DISTANCE)..first).rev().any(|q| {
                 chars[q] == chars[i]
                     && TextExtractor::overlaps_as_one_glyph(advance, (places[q].pen - place.pen) * scale)
                     && TextExtractor::overlaps_as_one_glyph(advance, places[q].line - place.line)

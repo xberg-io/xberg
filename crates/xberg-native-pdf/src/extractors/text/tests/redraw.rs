@@ -158,16 +158,46 @@ fn should_look_back_exactly_a_thousand_and_twenty_four_glyphs_for_the_twin_of_a_
 }
 
 #[test]
+fn should_find_the_twin_of_each_glyph_of_a_page_of_redrawn_glyphs_without_walking_the_look_back() {
+    // 40000 one-glyph draws 0.0004 pt apart at a font size of 1 and a scale of 1%: the bar of a glyph is about
+    // 0.0013 pt, so each glyph has its twin a draw or two back and about 1020 glyphs before it that are not.
+    // The scan asks the nearest glyph first, so a debug build takes about 0.15 s; asked from the far end of the
+    // look-back it takes over 1 s, which the bound refuses.
+    let mut stream = String::from("BT 1 Tz /F1 1 Tf ");
+    for k in 0..40_000 {
+        stream.push_str(&format!("1 0 0 1 {:.4} 700 Tm (a) Tj ", 10.0 + k as f32 * 0.0004));
+    }
+    stream.push_str("ET");
+    let started = std::time::Instant::now();
+    assert_eq!(text_of(&stream), "a");
+    let took = started.elapsed();
+    assert!(took.as_secs_f32() < 1.0, "40000 redrawn glyphs took {took:?}");
+}
+
+#[test]
 fn should_keep_a_second_draw_whose_letters_differ_from_the_first_at_the_same_places() {
     let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.45 700 Tm (peopld) Tj ET";
     assert_eq!(text_of(stream), "peoplepeopld");
 }
 
 #[test]
-fn should_keep_every_draw_of_a_run_when_a_stretched_matrix_continues_a_redraw() {
+fn should_keep_every_draw_of_a_run_whose_horizontal_scale_changes_after_a_redraw() {
     let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.45 700 Tm (peo) Tj \
                   1.05 0 0 1 86.89 700 Tm (ple) Tj ET";
     assert_eq!(text_of(stream), "peoplepeople");
+}
+
+#[test]
+fn should_keep_every_draw_of_a_run_whose_horizontal_scale_changed_before_a_redraw() {
+    // `xy` continues the run at its pen under a stretched matrix, then `people` is drawn again 0.45 pt right of
+    // the first draw. The stretch sets the pen of the run in the new unit, so the widths of the run no longer
+    // follow its pens and the run keeps every draw, as the same run under one matrix does not.
+    let stretched = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1.05 0 0 1 98.66 700 Tm (xy) Tj \
+                     1.05 0 0 1 72.45 700 Tm (people) Tj ET";
+    assert_eq!(text_of(stretched), "peoplexypeople");
+    let plain = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 98.66 700 Tm (xy) Tj \
+                 1 0 0 1 72.45 700 Tm (people) Tj ET";
+    assert_eq!(text_of(plain), "peoplexy");
 }
 
 /// The text of a run, without the span separators, for a run whose glyph order the test does not care about.
@@ -547,10 +577,12 @@ fn should_keep_a_second_draw_that_a_glyph_without_text_pushed_off_the_first() {
 }
 
 #[test]
-fn should_show_a_word_once_when_the_second_draw_lies_a_fraction_of_a_point_before_the_first() {
-    for dx in [-0.15, -0.45] {
-        assert_eq!(text_of(&drawn_twice("people", dx, 0.0)), "people", "dx {dx}");
-    }
+fn should_show_a_word_once_when_its_only_twin_is_a_draw_that_lies_a_fraction_of_a_point_after_it() {
+    // `peopld` is not a redraw of `people` (its last glyph has no twin there). Its second draw lies 0.3 pt before
+    // the first, so the twin of its `d` is ahead of it along the run.
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.45 700 Tm (peopld) Tj \
+                  1 0 0 1 72.15 700 Tm (peopld) Tj ET";
+    assert_eq!(text_of(stream), "peoplepeopld");
 }
 
 #[test]
