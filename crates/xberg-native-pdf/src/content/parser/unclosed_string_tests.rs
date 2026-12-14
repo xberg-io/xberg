@@ -518,16 +518,88 @@ fn dictionary_reads_a_closed_string_and_a_comment_as_one_token() {
 
 #[test]
 fn dictionary_with_an_unclosed_string_ends_at_the_first_stop_line() {
-    // The string that never closes ends the dictionary at its own stop line, not an earlier line of the dictionary.
+    // A stop line before the string ends the dictionary there: the lines between the `<<` and the `(` are not the
+    // string's.
     let data = b"<< /K 1\n0.5 sc\n(broken\n0.6 g\nBT\n";
-    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.6 g")));
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.5 sc")));
+    // A string that comes before any stop line ends the dictionary at its own stop line.
     let data = b"<< /K (broken\n0.5 sc\nBT\n";
     assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.5 sc")));
-    // The window is the one of the string: its stop line may start up to 32,767 bytes after the `(`.
+    // The line that holds the `(` is no stop line, so the string decides and the lines it holds are its own.
+    let data = b"<< /K 1\n/K (broken\nword\n0.6 g\nBT\n";
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.6 g")));
+    // A `(` that comes before any stop line hands the dictionary to the string, which reads a backslash before a
+    // line break as part of the string: the next line does not start there.
+    let data = b"<< /K (broken\\\n0.5 sc\n0.6 g\nBT\n";
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.6 g")));
+    // The window of that line is counted from the `(`: it may start up to 32,767 bytes after the `(`.
     let inside = stop_line_at("<< /K (broken", 32_767, "0.5 sc\n");
     assert_eq!(dict_end(&inside, 0), StringEnd::Recovered(32_767));
     let crossing = stop_line_at("<< /K (broken", 32_768, "0.5 sc\n");
     assert_eq!(dict_end(&crossing, 0), StringEnd::Unclosed);
+    // A stop line before the string that crosses the window of the `<<` is no stop line; the `(` lies past that
+    // window, and the string ends the dictionary at its own stop line.
+    let straddling = stop_line_at("<< /K 1", 32_762, "0.5 sc\n(broken\n");
+    assert_eq!(dict_end(&straddling, 0), StringEnd::Recovered(at(&straddling, "0.6 g")));
+}
+
+/// `<< /K 1`, `lines` text lines, then a `(` that never closes and a colour line, then one more text line.
+fn dictionary_then_text_lines_then_a_stray_string(lines: usize) -> Vec<u8> {
+    let mut data = b"<< /K 1\n".to_vec();
+    for n in 0..lines {
+        data.extend_from_slice(format!("BT /F1 10 Tf (word{n}) Tj ET\n").as_bytes());
+    }
+    data.extend_from_slice(b"(broken\n0.5 sc\nBT /F1 10 Tf (A) Tj ET\n");
+    data
+}
+
+/// The strings that `Tj` shows, in stream order.
+fn shown_strings(ops: &[Operator]) -> Vec<String> {
+    ops.iter()
+        .filter_map(|op| match op {
+            Operator::Tj { text } => Some(String::from_utf8_lossy(text).into_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every text entry reads the stream, and each shows the strings of `want`.
+#[allow(deprecated)]
+fn assert_every_text_entry_shows(data: &[u8], want: &[String]) {
+    let full = parse_content_stream(data).expect("the stream parses");
+    assert_eq!(shown_strings(&full), want, "full parser");
+    let text_only = parse_content_stream_text_only(data).expect("the stream parses");
+    assert_eq!(shown_strings(&text_only), want, "text-only parser");
+    let mut executed = Vec::new();
+    parse_and_execute_text_only(data, |op| {
+        executed.push(op);
+        Ok(())
+    })
+    .expect("the stream parses");
+    assert_eq!(shown_strings(&executed), want, "text executor");
+}
+
+fn words(lines: usize) -> Vec<String> {
+    (0..lines)
+        .map(|n| format!("word{n}"))
+        .chain(std::iter::once("A".to_string()))
+        .collect()
+}
+
+#[test]
+fn text_lines_between_an_unclosed_dictionary_and_a_stray_string_are_kept() {
+    // The dictionary ends at its first stop line, so the three text lines show; the stray string ends at the
+    // colour line after it and drops nothing more.
+    let data = dictionary_then_text_lines_then_a_stray_string(3);
+    assert_every_text_entry_shows(&data, &words(3));
+}
+
+#[test]
+fn text_lines_farther_from_an_unclosed_dictionary_than_the_window_are_kept() {
+    // The first stop line is next to the `<<`; the `(` lies more than 32,767 bytes after it.
+    let data = dictionary_then_text_lines_then_a_stray_string(1_500);
+    assert!(data.len() > 40_000, "{} bytes", data.len());
+    assert_every_text_entry_shows(&data, &words(1_500));
 }
 
 #[test]
@@ -551,6 +623,14 @@ fn dictionary_and_hex_string_need_a_stop_line_wholly_inside_the_window() {
             hex_string_end(&crossing, 0)
         };
         assert_eq!(end, StringEnd::Unclosed, "{opener}: the line ends past the window");
+        // The line starts at the first byte past the window, where its slice of the window is empty.
+        let at_the_edge = stop_line_at(opener, 32_768, "0.5 sc\n");
+        let end = if opener.starts_with("<<") {
+            dict_end(&at_the_edge, 0)
+        } else {
+            hex_string_end(&at_the_edge, 0)
+        };
+        assert_eq!(end, StringEnd::Unclosed, "{opener}: the line starts at the window end");
         let beyond = stop_line_at(opener, 33_000, "0.5 sc\n");
         let end = if opener.starts_with("<<") {
             dict_end(&beyond, 0)

@@ -80,9 +80,10 @@ impl<'a> StringEnds<'a> {
     /// `Closed(end)`: the matching `>>`, however far it lies; a `>>` or `<<` inside a closed string, a hex string
     /// or a `%` comment counts for nothing. `Recovered(end)`: the dictionary never closes and ends at the start of
     /// the first later stop line that lies wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<` (the bytes
-    /// between are dropped). A string in the dictionary that never closes ends it at the stop line of that
-    /// string, as [`literal_string_end`] finds it, whatever lines come before the string. `Unclosed`: no `>>` and no
-    /// such line; callers keep their old handling.
+    /// between are dropped). A string in the dictionary that never closes ends it only when no stop line comes
+    /// before the `(`; then the string ends it at its own stop line, as [`literal_string_end`] finds it, and the
+    /// window of that line is counted from the `(`. `Unclosed`: no `>>` and no such line; callers keep their old
+    /// handling.
     pub(super) fn dict_end(&mut self, open: usize) -> StringEnd {
         if !self.unclosed_dicts.as_ref().is_some_and(|record| record.holds(open)) {
             match self.scan_dictionary(open) {
@@ -91,18 +92,13 @@ impl<'a> StringEnds<'a> {
                 DictScan::OutOfBudget => return StringEnd::Unclosed,
             }
         }
-        match self.unclosed_dicts.as_ref().and_then(|record| record.string) {
-            // A string that never closes ends the dictionary at its own stop line, whatever lines come before it.
-            Some(_) if self.recovery_budget_spent() => StringEnd::Unclosed,
-            Some(string) => {
-                let (end, scanned) = recovery_scan(self.data, string);
-                self.recovery_scanned += scanned;
-                match end {
-                    StringEnd::Recovered(end) => StringEnd::Recovered(end),
-                    _ => StringEnd::Unclosed,
-                }
-            }
-            None => self.open_recovery_end(open, open + 2),
+        let string = self.unclosed_dicts.as_ref().and_then(|record| record.string);
+        match (
+            self.open_recovery_end(open, open + 2, string.unwrap_or(usize::MAX)),
+            string,
+        ) {
+            (StringEnd::Unclosed, Some(string)) => self.end(string),
+            (end, _) => end,
         }
     }
 
@@ -113,7 +109,7 @@ impl<'a> StringEnds<'a> {
     pub(super) fn hex_string_end(&mut self, open: usize) -> StringEnd {
         match self.closing_hex_end(open) {
             Some(end) => StringEnd::Closed(end),
-            None => self.open_recovery_end(open, open + 1),
+            None => self.open_recovery_end(open, open + 1, usize::MAX),
         }
     }
 
@@ -134,8 +130,9 @@ impl<'a> StringEnds<'a> {
     /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the opener at `data[open]`, else `Unclosed`. The scan
     /// starts at `from`, after the opener. It passes closed strings, hex strings and comments whole, so a line
     /// inside one is never a stop line; the lines of a string that never closes are stop line candidates, as for
-    /// the string itself.
-    fn open_recovery_end(&mut self, open: usize, from: usize) -> StringEnd {
+    /// the string itself. The scan stops before `stop_before`, the `(` of a string that ends the dictionary by its
+    /// own rule when no stop line comes first.
+    fn open_recovery_end(&mut self, open: usize, from: usize, stop_before: usize) -> StringEnd {
         let data = self.data;
         let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
         let allowed = RECOVERY_SCAN_BUDGET_PER_BYTE
@@ -143,7 +140,7 @@ impl<'a> StringEnds<'a> {
             .saturating_sub(self.recovery_scanned);
         let mut i = from;
         let mut end = StringEnd::Unclosed;
-        while i < window_end && i - from < allowed {
+        while i < window_end.min(stop_before) && i - from < allowed {
             count_scan_step();
             match data[i] {
                 b'%' => i = skip_comment(data, i),
@@ -154,7 +151,7 @@ impl<'a> StringEnds<'a> {
                     // The `\n` of a `\r\n` starts an empty line, which is no stop line, so each byte of a line
                     // break may count as one break. ~keep
                     i += 1;
-                    if i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line_in_window(data, i, window_end) {
+                    if is_stop_line_in_window(data, i, window_end) {
                         end = StringEnd::Recovered(i);
                         break;
                     }
