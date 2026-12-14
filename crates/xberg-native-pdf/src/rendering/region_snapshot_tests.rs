@@ -226,7 +226,7 @@ fn region_snapshot_restores_only_its_rectangle() {
     assert_eq!(snapshot.byte_len(), 3 * 2 * 4);
     assert_eq!(snapshot.rows().map(|(first, _)| first).collect::<Vec<_>>(), vec![6, 11]);
     pixmap.data_mut().fill(255);
-    snapshot.restore(&mut pixmap);
+    snapshot.restore(pixmap.data_mut());
     for (pixel, bytes) in pixmap.data().as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = (pixel % 5, pixel / 5);
         let expected: &[u8] = if (1..4).contains(&x) && (1..3).contains(&y) {
@@ -352,6 +352,7 @@ fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: 
 }
 
 /// [`render_both`] with the CMYK sidecar plane forced on, so the sidecar mirrors take snapshots.
+/// Each result holds the raster followed by the sidecar's process and spot planes.
 fn render_paint_both(doc: &PdfDocument) -> ((Vec<u8>, usize), (Vec<u8>, usize)) {
     let render = |full: bool| {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
@@ -359,7 +360,9 @@ fn render_paint_both(doc: &PdfDocument) -> ((Vec<u8>, usize), (Vec<u8>, usize)) 
         renderer.force_cmyk_sidecar = true;
         let image = renderer.render_page(doc, 0).expect("synthetic page renders");
         assert_eq!(image.data.len(), FULL_BYTES, "the page renders at one pixel per point");
-        (image.data, renderer.rgba_snapshot_bytes.load(Ordering::Relaxed))
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("the page declares a sidecar");
+        let data = [image.data.as_slice(), sidecar.cmyk(), sidecar.spot_state()].concat();
+        (data, renderer.rgba_snapshot_bytes.load(Ordering::Relaxed))
     };
     (render(false), render(true))
 }
@@ -503,4 +506,177 @@ fn paint_bounds_reach_a_wide_stroke_under_a_tiny_transform() {
         stroke.left <= 32 - 5 && stroke.right >= 32 + 5 && stroke.top <= 32 - 5 && stroke.bottom >= 32 + 5,
         "a stroke reaching 5 device pixels is covered, got {stroke:?}"
     );
+}
+
+#[test]
+fn a_paint_snapshot_allocates_only_its_rectangle() {
+    let pixmap = Pixmap::new(64, 64).expect("pixmap");
+    let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let rect = PixelRect {
+        left: 3,
+        top: 5,
+        right: 11,
+        bottom: 9,
+    };
+    let snapshot = renderer.rgba_snapshot(&pixmap, Some(rect));
+    assert_eq!(snapshot.byte_len(), 8 * 4 * 4);
+}
+
+#[test]
+fn a_path_paint_takes_no_spot_snapshot() {
+    // `B` under a spot ink, with neither overprint nor transparency: only the spot mirror runs.
+    let content = "/Spot cs 0.8 scn /Spot CS 0.6 SCN 5 w 12 12 30 30 re B";
+    // `/GS` declares overprint so the page gets a sidecar, but the content never selects it.
+    let doc = paint_document(content, OVERPRINT, SEPARATION, false);
+    let ((_, bytes), _) = render_paint_both(&doc);
+    assert_eq!(bytes, 0);
+}
+
+#[test]
+fn soft_masked_spot_paints_keep_the_planes_of_a_whole_page_snapshot() {
+    // The NaN transfer makes the blend zero what the paint never reached, in every plane.
+    let transfer = "/TR << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N -1 >>";
+    let content = "0.2 0.4 0 0 k 0 0 64 8 re f /Spot cs 0.4 scn 0 50 64 8 re f \
+                   /GS gs 0.8 scn 12.3 12.3 30 30 re f /Spot CS 0.6 SCN 5 w 30 30 m 60 60 l S";
+    for smask in [
+        SOFT_MASK_SM.to_string(),
+        format!("/SMask << /Type /Mask /S /Luminosity /G 6 0 R {transfer} >>"),
+    ] {
+        let doc = paint_document(content, &smask, SEPARATION, false);
+        assert_paint_matches_full(&doc, &format!("soft-masked spot paints under {smask}"));
+    }
+}
+
+#[test]
+fn knockout_group_path_paints_keep_the_planes_of_a_whole_page_snapshot() {
+    // Without an OutputIntent a translucent CMYK paint in a group composes over its backdrop alpha.
+    let content = "/Half gs 0.2 0.7 0 0.1 k 0 0 1 0 K 4 w 10.3 10.3 30 30 re B 1 0 0 0 k 25 25 30 30 re B";
+    let doc = group_document("/ca 1", "/I true /K true", "[0 0 60 60]", content);
+    assert_paint_matches_full(&doc, "knockout group path paints");
+}
+
+/// A renderer with a 64 by 64 sidecar holding one spot ink.
+fn renderer_with_spot_sidecar() -> PageRenderer {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.cmyk_sidecar = Some(crate::rendering::sidecar::CmykSidecar::new(
+        SIZE,
+        SIZE,
+        vec!["Spot".into()],
+    ));
+    renderer
+}
+
+const PAINT_RECT: PixelRect = PixelRect {
+    left: 3,
+    top: 5,
+    right: 11,
+    bottom: 9,
+};
+
+#[test]
+fn a_soft_masked_paint_copies_only_its_rectangle_of_each_plane() {
+    let pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
+    let mut renderer = renderer_with_spot_sidecar();
+    let _group = {
+        renderer.knockout_resources.reset(Some(1 << 20));
+        renderer.knockout_resources.reserve(Some(0)).expect("group scope")
+    };
+    let gs = crate::content::graphics_state::GraphicsState {
+        smask: Some(crate::content::graphics_state::SoftMaskForm {
+            form_ref: crate::object::ObjectRef::new(1, 0),
+            subtype: crate::content::graphics_state::SoftMaskSubtype::Alpha,
+            backdrop: None,
+            transfer: None,
+        }),
+        ..Default::default()
+    };
+    let mask = renderer
+        .paint_mask_snapshots(&pixmap, &gs, Some(PAINT_RECT))
+        .expect("reservation")
+        .expect("a soft-masked paint takes snapshots");
+    let process = mask.process.expect("a group keeps the process plane");
+    assert_eq!(process.byte_len(), 8 * 4 * 4);
+    // One spot ink has a tint plane and a backdrop-alpha plane.
+    assert_eq!(mask.spots.expect("the page has a sidecar").byte_len(), 8 * 4 * 2);
+}
+
+#[test]
+fn a_group_path_paint_copies_only_the_backdrop_alpha_of_its_rectangle() {
+    let pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
+    let doc = paint_document("", OVERPRINT, "", false);
+    let mut renderer = renderer_with_spot_sidecar();
+    renderer.knockout_resources.reset(Some(1 << 20));
+    let _group = renderer.knockout_resources.reserve(Some(0)).expect("group scope");
+    let gs = crate::content::graphics_state::GraphicsState::default();
+    let snapshot = renderer
+        .group_path_snapshot(&pixmap, &gs, &doc, true, Some(PAINT_RECT))
+        .expect("reservation")
+        .expect("a paint in a group takes its backdrop alpha");
+    assert_eq!(snapshot.alpha.byte_len(), 8 * 4);
+}
+
+#[test]
+fn stacked_planes_restore_and_index_their_rectangle() {
+    let source: Vec<u8> = (0..40).collect();
+    let rect = PixelRect {
+        left: 1,
+        top: 1,
+        right: 3,
+        bottom: 3,
+    };
+    let snapshot = RegionSnapshot::<1>::of(&source, (5, 4), Some(rect));
+    assert_eq!(
+        snapshot.rows().map(|(first, _)| first).collect::<Vec<_>>(),
+        vec![6, 11, 26, 31]
+    );
+    let mut dest = vec![255u8; 40];
+    snapshot.restore(&mut dest);
+    for (index, byte) in dest.iter().enumerate() {
+        let held = [6, 7, 11, 12, 26, 27, 31, 32].contains(&index);
+        assert_eq!(*byte, if held { source[index] } else { 255 }, "byte {index}");
+        assert_eq!(snapshot.holds(index), held, "pixel {index}");
+    }
+}
+
+#[test]
+fn a_fill_and_stroke_under_a_spot_ink_writes_the_spot_plane_without_a_snapshot() {
+    let content = "/Spot cs 0.8 scn /Spot CS 0.6 SCN 8 w 16 16 32 32 re B";
+    let doc = paint_document(content, OVERPRINT, SEPARATION, false);
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.force_cmyk_sidecar = true;
+    renderer.render_page(&doc, 0).expect("synthetic page renders");
+    let sidecar = renderer.cmyk_sidecar.as_ref().expect("the page declares a sidecar");
+    let plane = sidecar.spot_plane(0).expect("the page has one spot ink");
+    let size = SIZE as usize;
+    assert_eq!(plane[32 * size + 32], 204, "the fill lays tint 0.8 inside the square");
+    assert_eq!(plane[32 * size + 16], 153, "the stroke lays tint 0.6 on its edge");
+    assert_eq!(plane[2 * size + 2], 0, "nothing paints the corner");
+    assert_eq!(renderer.rgba_snapshot_bytes.load(Ordering::Relaxed), 0);
+}
+
+/// Prints the render time and snapshot bytes of `test_documents/pdf/nougat_041.pdf` (one page),
+/// with whole-page snapshots and with ones narrowed to each paint.
+///
+/// `cargo test --release -p xberg-native-pdf --lib snapshot_figures -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+#[expect(clippy::print_stdout, reason = "the measurement is read from the test output")]
+fn snapshot_figures() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../test_documents/pdf/nougat_041.pdf");
+    let bytes = std::fs::read(path).expect("the test_documents corpus holds nougat_041.pdf");
+    let doc = PdfDocument::from_bytes(bytes).expect("nougat_041.pdf parses");
+    let mut rasters = Vec::new();
+    for full in [true, false] {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(150).as_raw());
+        renderer.full_group_snapshots = full;
+        let started = std::time::Instant::now();
+        let raster = renderer.render_page(&doc, 0).expect("page renders").data;
+        println!(
+            "page 1 at 150 DPI, whole-page snapshots {full}: {:?}, {} snapshot bytes",
+            started.elapsed(),
+            renderer.rgba_snapshot_bytes.load(Ordering::Relaxed)
+        );
+        rasters.push(raster);
+    }
+    assert!(rasters[0] == rasters[1], "both runs must render the same pixels");
 }
