@@ -224,6 +224,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **ocr:** Candle OCR backends no longer fail `backend_options` validation when caching is disabled (`--no-cache`, `use_cache = false`) (#4275).
+- **orgmode:** a heading's priority cookie (`[#A]`, or an integer from `[#0]` to `[#64]`) is no longer kept as heading text, and tags right after it (`* [#A] :tag:`) are split off as they are after a title. The heading anchor changes with the text, so `* [#A] Task` is anchored as `task` instead of `a-task`; an Org link `[[#a-task]]` that targeted the old anchor no longer resolves; point it at `[[#task]]` (#4239).
 - **pdf:** a `gs` operator whose ExtGState has `/Font [fontRef size]` now sets the text font and size as `Tf` does, in rendering and in text extraction; text shown after it used to keep the previous font, or none, so a page that selects its font only through an ExtGState rendered and extracted blank (#4223).
 - **pdf:** a Type 3 glyph procedure is clipped by the clip in force where the text is shown, both a `W n` clip and the `/BBox` or caller clip of the form it is shown in, instead of painting past it; the procedure's own clip narrows that clip (#4222).
 - **asciidoc:** an escaped pipe (`\|`) inside a table cell stays a literal pipe in the cell instead of splitting it (#4233).
