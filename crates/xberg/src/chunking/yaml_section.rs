@@ -267,7 +267,7 @@ fn build_chunks_from_sections(
         let page_data = section_page_data(section, page_index.as_ref());
 
         if config.max_characters == 0 || content.len() <= config.max_characters {
-            let token_count = token_counter.as_ref().map(|counter| counter(&content));
+            let token_count = token_counter.as_ref().and_then(|counter| counter(&content));
             let metadata = section_chunk_metadata(section.byte_start, section.byte_end, token_count, &page_data);
             chunks.push(build_chunk(content, metadata));
         } else {

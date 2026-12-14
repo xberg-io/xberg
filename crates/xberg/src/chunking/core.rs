@@ -14,7 +14,9 @@ use crate::types::{HeadingContext, PageBoundary};
 use super::boundaries::PageIndex;
 #[cfg(feature = "chunking-tokenizers")]
 use super::builder::TokenizerBackendSizer;
-use super::builder::{build_chunk_config, build_chunks, resolve_token_counter};
+use super::builder::{
+    build_chunk_config, build_chunks, resolve_token_counter, tokenizer_failure_mark, tokenizer_failure_since,
+};
 use super::classifier::classify_chunk;
 use super::config::{ChunkerType, ChunkingConfig, ChunkingResult, TableChunkingMode};
 use super::headings::{build_heading_map, resolve_heading_context};
@@ -94,7 +96,10 @@ pub(crate) fn chunk_text_with_heading_source(
         return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop);
     }
 
+    let failure_mark = tokenizer_failure_mark();
     let (text_chunks, measured_sizes) = split_text_by_sizing(text, config)?;
+    // Sizes measured while the backend was failing may be character counts, so count again.
+    let measured_sizes = measured_sizes.filter(|_| tokenizer_failure_since(failure_mark).is_none());
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
@@ -145,12 +150,12 @@ pub(crate) fn chunk_text_with_heading_source(
                 counter
                     .get_or_insert_with(|| resolve_token_counter(&config.sizing))
                     .as_ref()
-                    .map(|count| count(&chunk.content))
+                    .and_then(|count| count(&chunk.content))
             };
         }
     } else if let Some(counter) = resolve_token_counter(&config.sizing) {
         for chunk in &mut chunks {
-            chunk.metadata.token_count = Some(counter(&chunk.content));
+            chunk.metadata.token_count = counter(&chunk.content);
         }
     }
 

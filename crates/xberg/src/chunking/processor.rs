@@ -60,8 +60,10 @@ impl PostProcessor for ChunkingProcessor {
         let inferred = maybe_infer_yaml_chunker(chunking_config, &result.metadata);
         let effective_config = inferred.as_ref().unwrap_or(chunking_config);
 
-        let chunking_result = crate::chunking::chunk_text(&result.content, effective_config, None)
-            .map_err(|e| XbergError::Other(format!("Chunking failed: {}", e)))?;
+        let failure_mark = crate::chunking::tokenizer_failure_mark();
+        let chunking_result = crate::chunking::chunk_text(&result.content, effective_config, None);
+        crate::chunking::report_tokenizer_failure(&mut result.processing_warnings, failure_mark);
+        let chunking_result = chunking_result.map_err(|e| XbergError::Other(format!("Chunking failed: {}", e)))?;
         result.chunks = Some(chunking_result.chunks);
 
         Ok(())
@@ -329,5 +331,56 @@ mod tests {
         processor.process(&mut result, &config).await.unwrap();
         let chunks = result.chunks.unwrap();
         assert!(!chunks[0].content.contains("# server > host"));
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[tokio::test]
+    async fn processor_reports_a_failing_tokenizer_backend() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+
+        struct ProbeOnlyTokenizer;
+        impl Plugin for ProbeOnlyTokenizer {
+            fn name(&self) -> &str {
+                "processor-probe-only-tokenizer"
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> Result<()> {
+                Ok(())
+            }
+        }
+        impl TokenizerBackend for ProbeOnlyTokenizer {
+            fn count_tokens(&self, text: &str) -> usize {
+                usize::from(text == "a")
+            }
+        }
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        register_tokenizer_backend(std::sync::Arc::new(ProbeOnlyTokenizer)).unwrap();
+        let config = ExtractionConfig {
+            chunking: Some(ChunkingConfig {
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "processor-probe-only-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: "Some text to chunk.".to_string(),
+            mime_type: Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+
+        ChunkingProcessor.process(&mut result, &config).await.unwrap();
+
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+        assert_eq!(result.processing_warnings[0].source, "chunking");
     }
 }
