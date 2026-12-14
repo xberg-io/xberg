@@ -94,7 +94,7 @@ pub(crate) fn chunk_text_with_heading_source(
         return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop);
     }
 
-    let (text_chunks, measured_sizes) = split_text_by_sizing(text, config)?;
+    let (text_chunks, mut measured_sizes) = split_text_by_sizing(text, config)?;
 
     let mut chunks = build_chunks(text, text_chunks, page_boundaries)?;
 
@@ -118,14 +118,14 @@ pub(crate) fn chunk_text_with_heading_source(
         }
     }
 
-    let lengths_before_headers: Vec<usize> = if measured_sizes.is_some() {
+    let mut lengths_before_headers: Vec<usize> = if measured_sizes.is_some() {
         chunks.iter().map(|chunk| chunk.content.len()).collect()
     } else {
         Vec::new()
     };
 
     if config.chunker_type == ChunkerType::Markdown && config.table_chunking == TableChunkingMode::RepeatHeader {
-        inject_table_headers(&mut chunks);
+        inject_table_headers(text, &mut chunks, measured_sizes.as_mut(), &mut lengths_before_headers);
     }
 
     // Populate `token_count` from the configured tokenizer sizer, if any (#255).
@@ -323,7 +323,12 @@ fn split_with_config_sized<'a, S: ChunkSizer>(
 /// within its first two lines — i.e. it is mid-table rows without a header.
 ///
 /// Only called when `table_chunking == RepeatHeader` and `chunker_type == Markdown`.
-fn inject_table_headers(chunks: &mut [crate::types::Chunk]) {
+fn inject_table_headers(
+    source_text: &str,
+    chunks: &mut Vec<crate::types::Chunk>,
+    mut measured_sizes: Option<&mut Vec<usize>>,
+    lengths_before_headers: &mut Vec<usize>,
+) {
     fn extract_table_header(content: &str) -> Option<String> {
         let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
 
@@ -339,6 +344,10 @@ fn inject_table_headers(chunks: &mut [crate::types::Chunk]) {
             return None;
         }
         Some(format!("{first}{line_ending}{second}{line_ending}"))
+    }
+
+    fn is_header_only_chunk(content: &str) -> bool {
+        content.lines().skip(2).all(|line| line.trim().is_empty())
     }
 
     fn strip_line_terminator(line: &str) -> &str {
@@ -386,19 +395,73 @@ fn inject_table_headers(chunks: &mut [crate::types::Chunk]) {
         !is_table_separator(second)
     }
 
-    let mut last_header: Option<String> = None;
+    fn is_mid_row_continuation(source_text: &str, byte_start: usize, prev_byte_end: Option<usize>) -> bool {
+        if byte_start == 0 || byte_start > source_text.len() || !source_text.is_char_boundary(byte_start) {
+            return false;
+        }
+        if let Some(prev_end) = prev_byte_end
+            && prev_end <= byte_start
+            && prev_end <= source_text.len()
+            && source_text.is_char_boundary(prev_end)
+        {
+            let gap = &source_text[prev_end..byte_start];
+            if gap.contains("\n\n") || gap.contains("\r\n\r\n") {
+                return false;
+            }
+        }
+        let line_start = source_text[..byte_start].rfind('\n').map_or(0, |i| i + 1);
+        if line_start == byte_start {
+            return false;
+        }
+        source_text[line_start..byte_start].trim_start().starts_with('|')
+    }
 
-    for chunk in chunks.iter_mut() {
+    let mut last_header: Option<String> = None;
+    let mut prev_byte_end: Option<usize> = None;
+    let mut pending_header_only_idx: Option<usize> = None;
+    let mut drop_indices: Vec<usize> = Vec::new();
+
+    for (idx, chunk) in chunks.iter_mut().enumerate() {
         let content = &chunk.content;
+        let byte_start = chunk.metadata.byte_start;
+        let byte_end = chunk.metadata.byte_end;
 
         if let Some(header) = extract_table_header(content) {
             last_header = Some(header);
-        } else if is_table_continuation(content) {
+            pending_header_only_idx = is_header_only_chunk(content).then_some(idx);
+        } else if last_header.is_some()
+            && (is_table_continuation(content) || is_mid_row_continuation(source_text, byte_start, prev_byte_end))
+        {
             if let Some(ref header) = last_header {
                 chunk.content = format!("{header}{}", chunk.content);
+                if let Some(header_idx) = pending_header_only_idx.take() {
+                    drop_indices.push(header_idx);
+                }
             }
         } else {
             last_header = None;
+            pending_header_only_idx = None;
+        }
+
+        prev_byte_end = Some(byte_end);
+    }
+
+    if !drop_indices.is_empty() {
+        for &idx in drop_indices.iter().rev() {
+            chunks.remove(idx);
+            if let Some(sizes) = measured_sizes.as_deref_mut()
+                && idx < sizes.len()
+            {
+                sizes.remove(idx);
+            }
+            if idx < lengths_before_headers.len() {
+                lengths_before_headers.remove(idx);
+            }
+        }
+        let total = chunks.len();
+        for (idx, chunk) in chunks.iter_mut().enumerate() {
+            chunk.metadata.chunk_index = idx;
+            chunk.metadata.total_chunks = total;
         }
     }
 }

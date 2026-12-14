@@ -750,6 +750,62 @@ fn table_repeat_header_alignment_separators_are_detected_correctly() {
     }
 }
 
+#[test]
+fn table_repeat_header_long_row_keeps_header_on_all_continuation_chunks() {
+    let long_row = vec!["news channel"; 20].join(" ");
+    let short_rows: String = (1..=8).map(|i| format!("| Short {i} | Radio {i} |\n")).collect();
+    let markdown = format!(
+        "Text before the table.\n\n| Television | Radio |\n| --- | --- |\n| {long_row} | Radio A |\n{short_rows}\nText after the table."
+    );
+    let config = ChunkingConfig {
+        max_characters: 200,
+        overlap: 0,
+        trim: true,
+        chunker_type: ChunkerType::Markdown,
+        table_chunking: TableChunkingMode::RepeatHeader,
+        ..Default::default()
+    };
+    let result = chunk_text(&markdown, &config, None).unwrap();
+    let expected_header = "| Television | Radio |\n| --- | --- |\n";
+
+    assert_eq!(result.chunk_count, result.chunks.len());
+    for (idx, chunk) in result.chunks.iter().enumerate() {
+        assert_eq!(chunk.metadata.chunk_index, idx);
+        assert_eq!(chunk.metadata.total_chunks, result.chunks.len());
+
+        let is_prose = chunk.content == "Text before the table." || chunk.content == "Text after the table.";
+        if is_prose {
+            assert!(
+                !chunk.content.contains("| Television | Radio |"),
+                "prose chunk must not receive table header:\n{:?}",
+                chunk.content,
+            );
+            continue;
+        }
+
+        assert!(
+            chunk.content.starts_with(expected_header),
+            "table chunk {idx} must start with repeated header:\n{:?}",
+            chunk.content,
+        );
+        let body = &chunk.content[expected_header.len()..];
+        assert!(
+            !body.trim().is_empty(),
+            "chunk {idx} must not be a header-only orphan:\n{:?}",
+            chunk.content,
+        );
+    }
+
+    assert!(
+        result.chunks.iter().any(|c| c.content.contains("Radio A")),
+        "tail of split long row must be present",
+    );
+    assert!(
+        result.chunks.iter().any(|c| c.content.contains("Short 8")),
+        "trailing short rows must be present",
+    );
+}
+
 /// Regression test for #255: with `ChunkSizing::Tokenizer` pointed at a registered
 /// [`crate::plugins::TokenizerBackend`], `token_count` must be populated from that
 /// backend's count instead of staying `None` forever.
