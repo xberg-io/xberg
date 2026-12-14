@@ -31,9 +31,25 @@ impl PdfDocument {
     /// a non-finite vertex or `/Rect`, or a colour component outside
     /// `0.0..=1.0`).
     pub fn append_polygon_annotation(&self, page_index: usize, annotation: &PolygonAnnotation) -> Result<Vec<u8>> {
-        use std::collections::HashMap;
+        self.append_polygon_annotations(&[(page_index, annotation)])
+    }
 
-        use crate::object::{Object, encode_pdf_text_string};
+    /// Append several Polygon annotations in one incremental update and return the
+    /// complete PDF bytes.
+    ///
+    /// Each entry is a zero-based page index and the annotation to add to that
+    /// page. The source bytes are copied once, each touched page dictionary is
+    /// rewritten once, and one xref section plus trailer covers every new object.
+    /// Annotations for one page keep their order in `/Annots`. An empty slice
+    /// returns the source bytes unchanged.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::append_polygon_annotation`], plus
+    /// [`Error::InvalidPdf`] when the object numbers would overflow. Nothing is
+    /// written unless every entry is valid.
+    pub fn append_polygon_annotations(&self, annotations: &[(usize, &PolygonAnnotation)]) -> Result<Vec<u8>> {
+        use crate::object::ObjectRef;
         use crate::redaction::serialize::serialize_object;
 
         if self.is_encrypted() {
@@ -41,95 +57,19 @@ impl PdfDocument {
                 "appending an annotation to an encrypted PDF is not supported".to_string(),
             ));
         }
-        validate_annotation(annotation)?;
+        let pages = self.group_by_page(annotations)?;
+        let Some(&(highest_page_id, _)) = pages.keys().next_back() else {
+            return Ok(self.source_bytes.to_vec());
+        };
 
-        let page_ref = self.get_page_ref(page_index)?;
-        let page_obj = self.load_object(page_ref)?;
-        let page_dict = page_obj
-            .as_dict()
-            .ok_or_else(|| crate::error::Error::InvalidPdf("page object is not a dictionary".to_string()))?
-            .clone();
         let trailer_dict = self
             .trailer
             .as_dict()
-            .ok_or_else(|| crate::error::Error::InvalidPdf("the trailer is not a dictionary".to_string()))?
-            .clone();
-
-        let existing_annots = match page_dict.get("Annots") {
-            Some(Object::Array(array)) => array.clone(),
-            Some(Object::Reference(reference)) => match self.load_object(*reference)? {
-                Object::Array(array) => array,
-                _ => {
-                    return Err(crate::error::Error::InvalidPdf(
-                        "the page's /Annots reference does not hold an array".to_string(),
-                    ));
-                }
-            },
-            Some(Object::Null) | None => Vec::new(),
-            Some(_) => {
-                return Err(crate::error::Error::InvalidPdf(
-                    "the page's /Annots entry is not an array".to_string(),
-                ));
-            }
-        };
-
-        let size = trailer_dict
-            .get("Size")
-            .and_then(Object::as_integer)
-            .and_then(|value| u32::try_from(value).ok())
-            .unwrap_or(0);
-        let annotation_id = size.max(page_ref.id.saturating_add(1)).max(1);
-        let next_size = annotation_id.max(page_ref.id).saturating_add(1);
-
-        let rect = annotation.rect.unwrap_or_else(|| polygon_rect(&annotation.vertices));
-        let mut annot_dict: HashMap<String, Object> = HashMap::new();
-        annot_dict.insert("Type".to_string(), Object::Name("Annot".to_string()));
-        annot_dict.insert("Subtype".to_string(), Object::Name("Polygon".to_string()));
-        annot_dict.insert(
-            "Rect".to_string(),
-            Object::Array(rect.iter().map(|value| Object::Real(*value)).collect()),
-        );
-        annot_dict.insert(
-            "Vertices".to_string(),
-            Object::Array(
-                annotation
-                    .vertices
-                    .iter()
-                    .flat_map(|[x, y]| [Object::Real(*x), Object::Real(*y)])
-                    .collect(),
-            ),
-        );
-        // Print flag (bit 3): the annotation is part of the printable page.
-        annot_dict.insert("F".to_string(), Object::Integer(4));
-        annot_dict.insert(
-            "P".to_string(),
-            Object::Reference(crate::object::ObjectRef::new(page_ref.id, page_ref.generation)),
-        );
-        if let Some(contents) = &annotation.contents {
-            annot_dict.insert("Contents".to_string(), Object::String(encode_pdf_text_string(contents)));
-        }
-        if let Some(subject) = &annotation.subject {
-            annot_dict.insert("Subj".to_string(), Object::String(encode_pdf_text_string(subject)));
-        }
-        if let Some(color) = &annotation.color {
-            annot_dict.insert(
-                "C".to_string(),
-                Object::Array(color.iter().map(|value| Object::Real(*value)).collect()),
-            );
-        }
-        if let Some(measure) = &annotation.measure {
-            annot_dict.insert("Measure".to_string(), measure_to_object(measure));
-        }
-
-        let mut updated_annots = existing_annots;
-        // `detached`: whether the annotation id collides with a reachable object
-        // id. `Size` normally exceeds every id, so a valid file never collides. ~keep
-        updated_annots.push(Object::Reference(crate::object::ObjectRef::new(annotation_id, 0)));
-        let mut updated_page = page_dict;
-        updated_page.insert("Annots".to_string(), Object::Array(updated_annots));
+            .ok_or_else(|| crate::error::Error::InvalidPdf("the trailer is not a dictionary".to_string()))?;
+        let (first_annotation_id, next_size) = new_object_numbers(trailer_dict, highest_page_id, annotations.len())?;
 
         // The new xref must chain to the previous one. Without `/Prev` the
-        // rewritten page object would be the only reachable definition and every
+        // rewritten page objects would be the only reachable definitions and every
         // other object would read as free, so a source whose startxref cannot be
         // located is rejected instead of written as an invalid file. ~keep
         let previous_xref = last_startxref_offset(&self.source_bytes)
@@ -139,8 +79,9 @@ impl PdfDocument {
                     "the source PDF has no readable startxref offset to chain from".to_string(),
                 )
             })?;
-        // Headroom for the newline, two objects and the xref section, so the appends do not
-        // reallocate and copy the whole source a second time. ~keep
+        // Headroom for the newline, the new objects and the xref section, so a small update does
+        // not reallocate and copy the whole source a second time. A large batch, long
+        // `/Contents` or a large page dictionary can exceed it and reallocate. ~keep
         let mut output = Vec::with_capacity(self.source_bytes.len() + APPEND_HEADROOM);
         output.extend_from_slice(&self.source_bytes);
         if !output.ends_with(b"\n") {
@@ -148,23 +89,12 @@ impl PdfDocument {
         }
         // Each entry carries its real generation: a page whose object has a
         // non-zero generation must read back as in use under that generation. ~keep
-        let mut entries: Vec<(u32, u16, u64)> = Vec::with_capacity(2);
-        let annotation_offset = write_indirect_object(
-            &mut output,
-            annotation_id,
-            0,
-            &Object::Dictionary(annot_dict),
-            &serialize_object,
-        );
-        entries.push((annotation_id, 0, annotation_offset));
-        let page_offset = write_indirect_object(
-            &mut output,
-            page_ref.id,
-            page_ref.generation,
-            &Object::Dictionary(updated_page),
-            &serialize_object,
-        );
-        entries.push((page_ref.id, page_ref.generation, page_offset));
+        let mut entries: Vec<(u32, u16, u64)> = Vec::with_capacity(annotations.len() + pages.len());
+        let mut annotation_id = first_annotation_id;
+        for ((page_id, generation), additions) in pages {
+            let page_ref = ObjectRef::new(page_id, generation);
+            self.write_page_update(&mut output, &mut entries, page_ref, &additions, &mut annotation_id)?;
+        }
 
         entries.sort_by_key(|(id, _, _)| *id);
         entries.dedup_by_key(|(id, _, _)| *id);
@@ -173,11 +103,157 @@ impl PdfDocument {
             &entries,
             next_size,
             previous_xref,
-            &trailer_dict,
+            trailer_dict,
             &serialize_object,
         );
         Ok(output)
     }
+
+    /// Validate every entry and group the annotations by the page object that takes them.
+    fn group_by_page<'a>(
+        &self,
+        annotations: &[(usize, &'a PolygonAnnotation)],
+    ) -> Result<std::collections::BTreeMap<(u32, u16), Vec<&'a PolygonAnnotation>>> {
+        // Grouped by page object, not page index, so no page is rewritten twice. ~keep
+        let mut pages = std::collections::BTreeMap::<(u32, u16), Vec<&PolygonAnnotation>>::new();
+        for &(page_index, annotation) in annotations {
+            validate_annotation(annotation)?;
+            let page_ref = self.get_page_ref(page_index)?;
+            pages
+                .entry((page_ref.id, page_ref.generation))
+                .or_default()
+                .push(annotation);
+        }
+        Ok(pages)
+    }
+
+    /// Append one page's new annotation objects and its rewritten dictionary, recording their xref entries.
+    fn write_page_update(
+        &self,
+        output: &mut Vec<u8>,
+        entries: &mut Vec<(u32, u16, u64)>,
+        page_ref: crate::object::ObjectRef,
+        additions: &[&PolygonAnnotation],
+        annotation_id: &mut u32,
+    ) -> Result<()> {
+        use crate::object::{Object, ObjectRef};
+        use crate::redaction::serialize::serialize_object;
+
+        let page_obj = self.load_object_shared(page_ref)?;
+        let mut page_dict = page_obj
+            .as_dict()
+            .ok_or_else(|| crate::error::Error::InvalidPdf("page object is not a dictionary".to_string()))?
+            .clone();
+        let mut annots = self.existing_annots(&page_dict)?;
+        for annotation in additions {
+            let dictionary = Object::Dictionary(polygon_dictionary(annotation, page_ref));
+            let offset = write_indirect_object(output, *annotation_id, 0, &dictionary, &serialize_object);
+            entries.push((*annotation_id, 0, offset));
+            annots.push(Object::Reference(ObjectRef::new(*annotation_id, 0)));
+            *annotation_id += 1;
+        }
+        page_dict.insert("Annots".to_string(), Object::Array(annots));
+        let offset = write_indirect_object(
+            output,
+            page_ref.id,
+            page_ref.generation,
+            &Object::Dictionary(page_dict),
+            &serialize_object,
+        );
+        entries.push((page_ref.id, page_ref.generation, offset));
+        Ok(())
+    }
+
+    /// The page's current `/Annots` entries, resolved when the array is indirect.
+    fn existing_annots(
+        &self,
+        page_dict: &std::collections::HashMap<String, crate::object::Object>,
+    ) -> Result<Vec<crate::object::Object>> {
+        use crate::object::Object;
+
+        match page_dict.get("Annots") {
+            Some(Object::Array(array)) => Ok(array.clone()),
+            Some(Object::Reference(reference)) => match self.load_object(*reference)? {
+                Object::Array(array) => Ok(array),
+                _ => Err(crate::error::Error::InvalidPdf(
+                    "the page's /Annots reference does not hold an array".to_string(),
+                )),
+            },
+            Some(Object::Null) | None => Ok(Vec::new()),
+            Some(_) => Err(crate::error::Error::InvalidPdf(
+                "the page's /Annots entry is not an array".to_string(),
+            )),
+        }
+    }
+}
+
+/// The first free object number for `count` new annotations, and the trailer `/Size` that follows them.
+fn new_object_numbers(
+    trailer: &std::collections::HashMap<String, crate::object::Object>,
+    highest_page_id: u32,
+    count: usize,
+) -> Result<(u32, u32)> {
+    let size = trailer
+        .get("Size")
+        .and_then(crate::object::Object::as_integer)
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(0);
+    // `detached`: whether an annotation id collides with a reachable object
+    // id. `Size` normally exceeds every id, so a valid file never collides. ~keep
+    let first = size.max(highest_page_id.saturating_add(1)).max(1);
+    let next_size = u32::try_from(count)
+        .ok()
+        .and_then(|count| first.checked_add(count))
+        .ok_or_else(|| crate::error::Error::InvalidPdf("the PDF has no free object numbers".to_string()))?;
+    Ok((first, next_size))
+}
+
+/// Build the annotation object for one validated polygon on `page_ref`.
+fn polygon_dictionary(
+    annotation: &PolygonAnnotation,
+    page_ref: crate::object::ObjectRef,
+) -> std::collections::HashMap<String, crate::object::Object> {
+    use std::collections::HashMap;
+
+    use crate::object::{Object, encode_pdf_text_string};
+
+    let rect = annotation.rect.unwrap_or_else(|| polygon_rect(&annotation.vertices));
+    let mut annot_dict: HashMap<String, Object> = HashMap::new();
+    annot_dict.insert("Type".to_string(), Object::Name("Annot".to_string()));
+    annot_dict.insert("Subtype".to_string(), Object::Name("Polygon".to_string()));
+    annot_dict.insert(
+        "Rect".to_string(),
+        Object::Array(rect.iter().map(|value| Object::Real(*value)).collect()),
+    );
+    annot_dict.insert(
+        "Vertices".to_string(),
+        Object::Array(
+            annotation
+                .vertices
+                .iter()
+                .flat_map(|[x, y]| [Object::Real(*x), Object::Real(*y)])
+                .collect(),
+        ),
+    );
+    // Print flag (bit 3): the annotation is part of the printable page.
+    annot_dict.insert("F".to_string(), Object::Integer(4));
+    annot_dict.insert("P".to_string(), Object::Reference(page_ref));
+    if let Some(contents) = &annotation.contents {
+        annot_dict.insert("Contents".to_string(), Object::String(encode_pdf_text_string(contents)));
+    }
+    if let Some(subject) = &annotation.subject {
+        annot_dict.insert("Subj".to_string(), Object::String(encode_pdf_text_string(subject)));
+    }
+    if let Some(color) = &annotation.color {
+        annot_dict.insert(
+            "C".to_string(),
+            Object::Array(color.iter().map(|value| Object::Real(*value)).collect()),
+        );
+    }
+    if let Some(measure) = &annotation.measure {
+        annot_dict.insert("Measure".to_string(), measure_to_object(measure));
+    }
+    annot_dict
 }
 
 /// Spare capacity reserved after the source bytes for one incremental update.

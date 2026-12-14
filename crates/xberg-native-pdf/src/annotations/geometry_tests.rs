@@ -392,3 +392,98 @@ fn appended_polygon_passes_an_external_structural_check_when_available() {
         }
     }
 }
+
+/// Two empty pages; the first already holds one annotation.
+fn two_page_document() -> Vec<u8> {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        ),
+        (3, "<< /Type /Page /Parent 2 0 R /Annots [5 0 R] >>"),
+        (4, "<< /Type /Page /Parent 2 0 R >>"),
+        (
+            5,
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (existing) >>",
+        ),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    finish_pdf(pdf, offsets)
+}
+
+fn labelled_triangle(label: &str) -> PolygonAnnotation {
+    let mut annotation = PolygonAnnotation::new(vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]);
+    annotation.contents = Some(label.to_string());
+    annotation
+}
+
+fn contents_by_page(bytes: Vec<u8>) -> Vec<Vec<String>> {
+    let document = PdfDocument::from_bytes(bytes).expect("the document opens");
+    (0..2)
+        .map(|page| {
+            document
+                .get_annotations(page)
+                .expect("annotations are read")
+                .into_iter()
+                .filter_map(|annotation| annotation.contents)
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn several_annotations_are_appended_in_one_incremental_section() {
+    let source = two_page_document();
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let (first, second, third) = (
+        labelled_triangle("first"),
+        labelled_triangle("second"),
+        labelled_triangle("third"),
+    );
+    let written = document
+        .append_polygon_annotations(&[(1, &first), (0, &second), (1, &third)])
+        .expect("the annotations are appended");
+
+    assert!(written.starts_with(&source));
+    let sections = |bytes: &[u8]| bytes.windows(9).filter(|window| *window == b"startxref").count();
+    assert_eq!(sections(&written), sections(&source) + 1);
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert_eq!(appended.matches(" obj\n").count(), 5, "three annotations and two pages");
+    assert!(appended.contains("/Size 9"), "{appended}");
+    assert_eq!(
+        contents_by_page(written),
+        [vec!["existing", "second"], vec!["first", "third"]]
+    );
+}
+
+#[test]
+fn a_batch_with_one_invalid_entry_writes_nothing() {
+    let document = PdfDocument::from_bytes(two_page_document()).expect("the document opens");
+    let valid = labelled_triangle("valid");
+    let invalid = PolygonAnnotation::new(vec![[0.0, 0.0], [1.0, 1.0]]);
+    assert!(
+        document
+            .append_polygon_annotations(&[(0, &valid), (1, &invalid)])
+            .is_err()
+    );
+    assert!(
+        document
+            .append_polygon_annotations(&[(0, &valid), (2, &valid)])
+            .is_err()
+    );
+}
+
+#[test]
+fn an_empty_batch_returns_the_source_unchanged() {
+    let source = two_page_document();
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    assert_eq!(
+        document.append_polygon_annotations(&[]).expect("nothing to add"),
+        source
+    );
+}
