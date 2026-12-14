@@ -38,7 +38,7 @@ use tokio::sync::RwLock;
 use url::Url;
 use xberg::core::config::OcrConfig;
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend};
-use xberg::types::ExtractedDocument;
+use xberg::types::{ExtractedDocument, Table};
 use xberg::{Result, XbergError};
 
 use crate::config::{env_var, load_dotenv_map};
@@ -698,8 +698,8 @@ fn collect_child_text(block: &TextractBlock, by_id: &HashMap<&str, &TextractBloc
     parts.join(" ")
 }
 
-fn render_textract_tables(blocks: &[TextractBlock], by_id: &HashMap<&str, &TextractBlock>) -> Vec<String> {
-    let mut rendered = Vec::new();
+fn extract_textract_tables(blocks: &[TextractBlock], by_id: &HashMap<&str, &TextractBlock>) -> Vec<Table> {
+    let mut extracted = Vec::new();
     for block in blocks {
         if block.block_type != "TABLE" {
             continue;
@@ -717,7 +717,7 @@ fn render_textract_tables(blocks: &[TextractBlock], by_id: &HashMap<&str, &Textr
                         let c = cell.column_index.unwrap_or(1);
                         max_row = max_row.max(r);
                         max_col = max_col.max(c);
-                        let cell_text = collect_child_text(cell, by_id).replace('|', "\\|");
+                        let cell_text = collect_child_text(cell, by_id);
                         cells.push((r, c, cell_text));
                     }
                 }
@@ -734,8 +734,9 @@ fn render_textract_tables(blocks: &[TextractBlock], by_id: &HashMap<&str, &Textr
         }
         let mut md = String::new();
         for (idx, row) in grid.iter().enumerate() {
+            let escaped: Vec<String> = row.iter().map(|c| c.replace('|', "\\|")).collect();
             md.push_str("| ");
-            md.push_str(&row.join(" | "));
+            md.push_str(&escaped.join(" | "));
             md.push_str(" |\n");
             if idx == 0 {
                 md.push_str("| ");
@@ -743,9 +744,18 @@ fn render_textract_tables(blocks: &[TextractBlock], by_id: &HashMap<&str, &Textr
                 md.push_str(" |\n");
             }
         }
-        rendered.push(md.trim_end().to_string());
+        let columns = grid.first().cloned();
+        extracted.push(Table {
+            cells: grid,
+            markdown: md.trim_end().to_string(),
+            page_number: 1,
+            bounding_box: None,
+            table_id: None,
+            cell_styles: Vec::new(),
+            columns,
+        });
     }
-    rendered
+    extracted
 }
 
 fn extract_textract_forms(
@@ -988,18 +998,20 @@ impl OcrBackend for AwsTextractOcrBackend {
         }
 
         let mut content = lines.join("\n");
-        let tables = render_textract_tables(&parsed.blocks, &by_id);
+        let tables = extract_textract_tables(&parsed.blocks, &by_id);
         if !tables.is_empty() {
             if !content.is_empty() {
                 content.push_str("\n\n");
             }
-            content.push_str(&tables.join("\n\n"));
+            let md_tables: Vec<&str> = tables.iter().map(|t| t.markdown.as_str()).collect();
+            content.push_str(&md_tables.join("\n\n"));
         }
 
         let forms = extract_textract_forms(&parsed.blocks, &by_id);
 
         let mut doc = ExtractedDocument::default();
         doc.content = content;
+        doc.tables = tables;
         doc.mime_type = Cow::Borrowed("text/plain");
         doc.metadata.additional.insert(
             Cow::Borrowed("aws_textract_operation"),

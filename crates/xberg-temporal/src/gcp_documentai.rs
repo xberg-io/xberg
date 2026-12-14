@@ -41,7 +41,7 @@ use serde::Deserialize;
 use tokio::sync::RwLock;
 use xberg::core::config::OcrConfig;
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend};
-use xberg::types::ExtractedDocument;
+use xberg::types::{ExtractedDocument, Table};
 use xberg::{Result, XbergError};
 
 use crate::config::{env_var, load_dotenv_map};
@@ -851,16 +851,17 @@ fn extract_anchor_text(full_text: &str, layout: Option<&DocumentAiLayout>) -> St
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn render_documentai_tables(doc: &DocumentAiDocument) -> Vec<String> {
-    let mut rendered = Vec::new();
-    for page in &doc.pages {
+fn extract_documentai_tables(doc: &DocumentAiDocument) -> Vec<Table> {
+    let mut extracted = Vec::new();
+    for (page_idx, page) in doc.pages.iter().enumerate() {
+        let page_number = u32::try_from(page_idx + 1).unwrap_or(u32::MAX);
         for table in &page.tables {
             let mut rows: Vec<Vec<String>> = Vec::new();
             for row in table.header_rows.iter().chain(table.body_rows.iter()) {
                 let cells: Vec<String> = row
                     .cells
                     .iter()
-                    .map(|cell| extract_anchor_text(&doc.text, cell.layout.as_ref()).replace('|', "\\|"))
+                    .map(|cell| extract_anchor_text(&doc.text, cell.layout.as_ref()))
                     .collect();
                 if !cells.is_empty() {
                     rows.push(cells);
@@ -873,11 +874,14 @@ fn render_documentai_tables(doc: &DocumentAiDocument) -> Vec<String> {
             if cols == 0 {
                 continue;
             }
-            let mut md = String::new();
-            for (idx, mut row) in rows.into_iter().enumerate() {
+            for row in &mut rows {
                 row.resize(cols, String::new());
+            }
+            let mut md = String::new();
+            for (idx, row) in rows.iter().enumerate() {
+                let escaped: Vec<String> = row.iter().map(|c| c.replace('|', "\\|")).collect();
                 md.push_str("| ");
-                md.push_str(&row.join(" | "));
+                md.push_str(&escaped.join(" | "));
                 md.push_str(" |\n");
                 if idx == 0 {
                     md.push_str("| ");
@@ -885,10 +889,19 @@ fn render_documentai_tables(doc: &DocumentAiDocument) -> Vec<String> {
                     md.push_str(" |\n");
                 }
             }
-            rendered.push(md.trim_end().to_string());
+            let columns = rows.first().cloned();
+            extracted.push(Table {
+                cells: rows,
+                markdown: md.trim_end().to_string(),
+                page_number,
+                bounding_box: None,
+                table_id: None,
+                cell_styles: Vec::new(),
+                columns,
+            });
         }
     }
-    rendered
+    extracted
 }
 
 impl Plugin for GcpDocumentAiOcrBackend {
@@ -1055,16 +1068,18 @@ impl OcrBackend for GcpDocumentAiOcrBackend {
         };
 
         let mut content = doc_ai.text.trim().to_string();
-        let tables = render_documentai_tables(&doc_ai);
+        let tables = extract_documentai_tables(&doc_ai);
         if !tables.is_empty() {
             if !content.is_empty() {
                 content.push_str("\n\n");
             }
-            content.push_str(&tables.join("\n\n"));
+            let md_tables: Vec<&str> = tables.iter().map(|t| t.markdown.as_str()).collect();
+            content.push_str(&md_tables.join("\n\n"));
         }
 
         let mut doc = ExtractedDocument::default();
         doc.content = content;
+        doc.tables = tables;
         doc.mime_type = Cow::Borrowed("text/plain");
         doc.metadata.additional.insert(
             Cow::Borrowed("gcp_documentai_page_count"),

@@ -85,10 +85,17 @@ impl TemporalPipelineError {
 
     /// Convert into a Temporal [`ActivityError`] with accurate retryability and type metadata.
     pub fn into_activity_error(self) -> ActivityError {
-        match self.retryability() {
+        let retryability = self.retryability();
+        let type_name = self.error_type_name().to_string();
+        tracing::warn!(
+            error = %self,
+            retryability = ?retryability,
+            error_type = %type_name,
+            "Temporal activity failed"
+        );
+        match retryability {
             Retryability::Cancelled => ActivityError::cancelled(),
             Retryability::NonRetryable => {
-                let type_name = self.error_type_name().to_string();
                 let failure = ApplicationFailure::builder(self)
                     .type_name(type_name)
                     .non_retryable(true)
@@ -96,7 +103,6 @@ impl TemporalPipelineError {
                 ActivityError::application(failure)
             }
             Retryability::Retryable => {
-                let type_name = self.error_type_name().to_string();
                 let failure = ApplicationFailure::builder(self)
                     .type_name(type_name)
                     .non_retryable(false)
