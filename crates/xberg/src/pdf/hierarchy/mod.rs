@@ -11,4 +11,4 @@ pub use bounding_box::BoundingBox;
 pub(crate) use clustering::{assign_heading_levels_smart, cluster_font_sizes};
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", test))]
 pub(crate) use types::FirstRead;
-pub(crate) use types::{FirstLineId, HeadingBlock, MergeRead, SegmentData, TextBlock};
+pub(crate) use types::{FirstLineId, MergeRead, SegmentData, TextBlock};

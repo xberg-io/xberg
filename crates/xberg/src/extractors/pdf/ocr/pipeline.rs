@@ -9931,6 +9931,14 @@ pub(super) fn ocr_config_with_page_rotation_hint(
                 serde_json::Value::Bool(true),
             );
         }
+        // A caller that leaves the orientation of the page to the product gets the orientation recovery
+        // after this read. The recovery reads a page only while the page keeps its first read. ~keep
+        if segmentation_retry && config.auto_rotate.is_none() {
+            obj.insert(
+                crate::core::config::ocr::ORIENTATION_RECOVERY_FOLLOWS_BACKEND_OPTION.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
     }
     config.backend_options = Some(opts);
     Cow::Owned(config)

@@ -64,21 +64,15 @@ pub(crate) enum MergeRead {
     SecondOnly,
     /// A line of the first read, which the second read may have reworded.
     First(FirstRead),
-    /// A line of the first read whose first-read text the symbol-noise prune removes, while the merged
-    /// line holds words the prune keeps. The line keeps those words, its identity and its heading block,
-    /// but no decision made from the first read's text counts it.
-    PrunedFirst(FirstRead),
 }
 
 impl MergeRead {
-    /// Takes a line of the first read out of the first read: [`MergeRead::First`] becomes
-    /// [`MergeRead::PrunedFirst`]. Any other state stays.
+    /// Takes a line out of the first read. The symbol-noise prune removes the first-read text of the line
+    /// while the merged line holds words the prune keeps, so the first read alone does not show the line:
+    /// the line keeps those words as a line of the second read. ~keep
     #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) fn leave_first_read(&mut self) {
-        *self = match std::mem::replace(self, Self::SecondOnly) {
-            Self::First(first) => Self::PrunedFirst(first),
-            other => other,
-        };
+        *self = Self::SecondOnly;
     }
 }
 
@@ -94,8 +88,6 @@ pub(crate) struct FirstRead {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) font_size: f32,
-    /// The heading paragraph the first read's assembly makes of the line, once that assembly has run.
-    pub(crate) heading: Option<HeadingBlock>,
 }
 
 /// The identity of a first-read line on its page: the box of the block that holds it, and its index in
@@ -104,13 +96,6 @@ pub(crate) struct FirstRead {
 pub(crate) struct FirstLineId {
     pub(crate) block: [u32; 4],
     pub(crate) index: u32,
-}
-
-/// A heading paragraph of the first read of a page: its index among the page's paragraphs, and its level.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct HeadingBlock {
-    pub(crate) index: u32,
-    pub(crate) level: u8,
 }
 
 /// The x range of a segment's visible glyphs, without the character and word spacing and the padding

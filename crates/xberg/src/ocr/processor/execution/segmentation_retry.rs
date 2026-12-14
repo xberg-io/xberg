@@ -37,8 +37,8 @@ const MIN_ALIGNED_SHARE: f64 = 0.5;
 /// A first-read line taller than this multiple of the median first-read line is a display line: a
 /// heading or a title, whose words the second read does not change. ~keep
 const DISPLAY_LINE_HEIGHT_RATIO: f64 = 1.5;
-/// A line of at least this many characters that is more than twice as tall as it is wide runs down
-/// the page: a line of text that runs across the page is wider than three of its characters are tall. ~keep
+/// A line of at least this many characters that is more than twice as tall as it is wide runs down the
+/// page. A shorter line can be that tall and run across the page: one or two narrow letters. ~keep
 const DOWN_THE_PAGE_MIN_CHARACTERS: usize = 3;
 
 /// What a second read needs from the page being read.
@@ -69,6 +69,50 @@ pub(super) struct MergeInputs {
     markdown: bool,
     /// The dictionary line filter dropped a line of the first read. ~keep
     pub(super) first_filtered: bool,
+    down_the_page: DownThePage,
+}
+
+impl MergeInputs {
+    fn reads(&self) -> Reads<'_> {
+        Reads {
+            first_hocr: &self.first_hocr,
+            second_hocr: &self.second_hocr,
+            first_text: &self.first_text,
+            page_offset: self.page_offset,
+            down_the_page: self.down_the_page,
+        }
+    }
+}
+
+/// The two reads of one page, as the merge takes them.
+#[derive(Clone, Copy)]
+struct Reads<'a> {
+    first_hocr: &'a str,
+    second_hocr: &'a str,
+    first_text: &'a str,
+    page_offset: u32,
+    down_the_page: DownThePage,
+}
+
+/// What the merge does with a line that the second read reads down the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DownThePage {
+    /// The orientation recovery of the PDF route reads the page after this read, and it reads a page only
+    /// while the page keeps its first read. The line takes no place in the merge, so a page stored
+    /// sideways keeps its first read and the recovery reads it whole. ~keep
+    LeftToRecovery,
+    /// No orientation recovery follows this read. The line joins the merge at the confidence gate. ~keep
+    AtTheGate,
+}
+
+impl DownThePage {
+    fn of(config: &TesseractConfig) -> Self {
+        if config.orientation_recovery_follows {
+            Self::LeftToRecovery
+        } else {
+            Self::AtTheGate
+        }
+    }
 }
 
 /// Merges the second read into `output` when the first read is poor and the second read gives a
@@ -163,19 +207,17 @@ fn read_and_merge(
     let Some(second_hocr) = second_hocr else {
         return Ok(None);
     };
+    let inputs = MergeInputs {
+        first_hocr,
+        second_hocr,
+        first_text: first_text.to_owned(),
+        page_offset: source.config.page_number,
+        markdown,
+        first_filtered,
+        down_the_page: DownThePage::of(source.config),
+    };
     let filter = markdown.then_some(source.dictionary_filter);
-    let merged = merge_reads(&first_hocr, &second_hocr, filter, source.config.page_number, first_text);
-    Ok(merged.map(|merged| {
-        let inputs = MergeInputs {
-            first_hocr,
-            second_hocr,
-            first_text: first_text.to_owned(),
-            page_offset: source.config.page_number,
-            markdown,
-            first_filtered,
-        };
-        (merged, inputs)
-    }))
+    Ok(merge_reads(&inputs.reads(), filter).map(|merged| (merged, inputs)))
 }
 
 /// The merged document again, with the rows of the table claimed out of the lines of both reads and
@@ -187,16 +229,7 @@ pub(super) fn rebuild_with_table(
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<(String, InternalDocument)> {
     let filter = inputs.markdown.then_some(filter);
-    merge_reads_claiming(
-        &inputs.first_hocr,
-        &inputs.second_hocr,
-        filter,
-        inputs.page_offset,
-        &inputs.first_text,
-        table,
-        protected,
-    )
-    .map(|merged| (merged.text, merged.document))
+    merge_reads_claiming(&inputs.reads(), filter, table, protected).map(|merged| (merged.text, merged.document))
 }
 
 /// The merged read: the text of the merged document and the document itself.
@@ -256,8 +289,7 @@ impl Line {
 
     /// Whether the line runs down the page: Tesseract turned its text a quarter on its own. The first read
     /// of a page in the horizontal mode reads no such line, so no line of the first read says whether the
-    /// turned text is the text of the page: the line joins the merge only at the confidence gate. The
-    /// orientation recovery of the PDF route reads a page only while the page keeps its first read. ~keep
+    /// turned text is the text of the page. [`DownThePage`] says what the merge does with the line. ~keep
     fn runs_down_the_page(&self) -> bool {
         self.text.chars().filter(|c| !c.is_whitespace()).count() >= DOWN_THE_PAGE_MIN_CHARACTERS
             && self.bottom - self.top > 2.0 * (self.right - self.left)
@@ -465,16 +497,10 @@ fn reflow_place(
 /// place is better read by the second, the merged text lacks a word of the first read's text, or
 /// the merge tips a page that the first read keeps into symbol-noise dominance. The page decision
 /// is the one the later noise prune asks, so a page the prune would then empty keeps its first read.
-fn merge_reads(
-    first_hocr: &str,
-    second_hocr: &str,
-    filter: Option<&DictionaryLineFilter<'_>>,
-    page_offset: u32,
-    first_text: &str,
-) -> Option<Merged> {
-    let merged = merge_reads_claiming(first_hocr, second_hocr, filter, page_offset, first_text, None, None)?;
-    let tips_page =
-        !page_is_dominated_by_noise_lines(first_text.lines()) && page_is_dominated_by_noise_lines(merged.text.lines());
+fn merge_reads(reads: &Reads<'_>, filter: Option<&DictionaryLineFilter<'_>>) -> Option<Merged> {
+    let merged = merge_reads_claiming(reads, filter, None, None)?;
+    let tips_page = !page_is_dominated_by_noise_lines(reads.first_text.lines())
+        && page_is_dominated_by_noise_lines(merged.text.lines());
     (!tips_page).then_some(merged)
 }
 
@@ -503,15 +529,22 @@ fn record_first_read(merged: &mut [InternalElement], first_read: &[InternalEleme
 }
 
 fn merge_reads_claiming(
-    first_hocr: &str,
-    second_hocr: &str,
+    reads: &Reads<'_>,
     filter: Option<&DictionaryLineFilter<'_>>,
-    page_offset: u32,
-    first_text: &str,
     table: Option<(&BoundingBox, &[Vec<String>])>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
+    let Reads {
+        first_hocr,
+        second_hocr,
+        first_text,
+        page_offset,
+        down_the_page,
+    } = *reads;
     let gate = confidence_gate();
+    let joins = |line: &Line| {
+        !line.runs_down_the_page() || (down_the_page == DownThePage::AtTheGate && line.confidence >= gate)
+    };
     let first: Vec<Line> = hocr_line_summaries(first_hocr, filter, protected)
         .iter()
         .map(Line::from)
@@ -519,7 +552,7 @@ fn merge_reads_claiming(
     let second: Vec<Line> = hocr_line_summaries(second_hocr, filter, protected)
         .iter()
         .map(Line::from)
-        .filter(|line| !line.runs_down_the_page() || line.confidence >= gate)
+        .filter(joins)
         .collect();
     let (mut keep_first, mut keep_second) = (HashSet::new(), HashSet::new());
     let mut replacements: HashMap<[u32; 4], Vec<WordReading>> = HashMap::new();
@@ -617,6 +650,27 @@ fn merge_reads_claiming(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reads<'a>(first_hocr: &'a str, second_hocr: &'a str, first_text: &'a str, page_offset: u32) -> Reads<'a> {
+        Reads {
+            first_hocr,
+            second_hocr,
+            first_text,
+            page_offset,
+            down_the_page: DownThePage::AtTheGate,
+        }
+    }
+
+    /// The merge of two reads that no orientation recovery follows.
+    fn merge_reads(
+        first_hocr: &str,
+        second_hocr: &str,
+        filter: Option<&DictionaryLineFilter<'_>>,
+        page_offset: u32,
+        first_text: &str,
+    ) -> Option<Merged> {
+        super::merge_reads(&reads(first_hocr, second_hocr, first_text, page_offset), filter)
+    }
 
     fn word(id: u32, bbox: [u32; 4], conf: u32, text: &str) -> String {
         format!(
@@ -780,7 +834,7 @@ mod tests {
             !page_is_dominated_by_noise_lines(first_text.lines()),
             "the first read is clean"
         );
-        let merged = merge_reads_claiming(&first, &second, None, 0, &first_text, None, None)
+        let merged = merge_reads_claiming(&reads(&first, &second, &first_text, 0), None, None, None)
             .expect("the claiming merge has no page decision");
         assert!(
             page_is_dominated_by_noise_lines(merged.text.lines()),
@@ -1013,12 +1067,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn second_read_lines_that_run_down_the_page_join_at_the_confidence_gate() {
-        // The automatic read of test_documents/pdf/ocr_test_rotated_270.pdf on a build host. The sparse
-        // read holds no line.
-        let first = hocr(&[]);
-        let second = hocr(&[
+    /// The automatic read of test_documents/pdf/ocr_test_rotated_270.pdf on a build host. The sparse read
+    /// holds no line.
+    fn automatic_read_of_the_page_turned_to_the_left() -> String {
+        hocr(&[
             (
                 [3106, 308, 3183, 2097],
                 94,
@@ -1030,9 +1082,90 @@ mod tests {
                 "JSON and Markdown in an easy self contained",
             ),
             ([2882, 307, 2959, 627], 95, "package"),
-        ]);
+        ])
+    }
+
+    #[test]
+    fn second_read_lines_that_run_down_the_page_join_at_the_confidence_gate() {
+        let first = hocr(&[]);
+        let second = automatic_read_of_the_page_turned_to_the_left();
         let merged = merge_reads(&first, &second, None, 0, "").expect("the three lines read at the gate");
         assert_eq!(merged.text.split_whitespace().count(), 15, "{}", merged.text);
+    }
+
+    #[test]
+    fn second_read_lines_that_run_down_the_page_are_left_to_the_orientation_recovery_that_follows() {
+        let first = hocr(&[]);
+        let second = automatic_read_of_the_page_turned_to_the_left();
+        let left_to_recovery = Reads {
+            down_the_page: DownThePage::LeftToRecovery,
+            ..reads(&first, &second, "", 0)
+        };
+        assert!(
+            super::merge_reads(&left_to_recovery, None).is_none(),
+            "the page keeps its first read, and the orientation recovery reads it whole"
+        );
+    }
+
+    /// Lines of the two reads of page 1 of test_documents/pdf/12247534.pdf, rendered at 150 dpi and turned a
+    /// quarter clockwise, on a build host. The sparse read holds marks; the automatic read holds the text
+    /// of the page down the page. The orientation recovery reads this page whole when it keeps its first
+    /// read, and not at all when the page takes the merge.
+    #[test]
+    fn a_page_stored_sideways_keeps_its_first_read_for_the_orientation_recovery_that_follows() {
+        let first_text = "—e\n=\n=.\nsts DS";
+        let first = hocr(&[
+            ([1832, 321, 1865, 330], 30, "—e"),
+            ([2700, 347, 2732, 352], 78, "="),
+            ([2538, 385, 2570, 390], 79, "=."),
+            ([1348, 412, 1446, 430], 9, "sts DS"),
+        ]);
+        let second = hocr(&[
+            ([3001, 298, 3054, 482], 96, "photon"),
+            ([2871, 311, 2907, 562], 43, "Cl passing"),
+            (
+                [2690, 297, 2733, 1330],
+                95,
+                "efficient, powerful and highly scalable search platform.",
+            ),
+            (
+                [2462, 296, 2504, 1304],
+                94,
+                "ton.komoot.de. Please update your apps accordingly.",
+            ),
+            ([2305, 297, 2339, 553], 96, "Contribution"),
+        ]);
+        let at_the_gate = reads(&first, &second, first_text, 0);
+        let merged = super::merge_reads(&at_the_gate, None).expect("with no recovery to follow, the lines join");
+        assert!(merged.text.contains("photon"), "{}", merged.text);
+        assert!(
+            !merged.text.contains("passing"),
+            "the line under the gate stays out: {}",
+            merged.text
+        );
+        let left_to_recovery = Reads {
+            down_the_page: DownThePage::LeftToRecovery,
+            ..at_the_gate
+        };
+        assert!(super::merge_reads(&left_to_recovery, None).is_none());
+    }
+
+    #[test]
+    fn the_orientation_recovery_follows_the_read_only_when_the_pdf_route_notes_it() {
+        let noted = TesseractConfig {
+            orientation_recovery_follows: true,
+            ..Default::default()
+        };
+        assert_eq!(DownThePage::of(&noted), DownThePage::LeftToRecovery);
+        assert_eq!(DownThePage::of(&TesseractConfig::default()), DownThePage::AtTheGate);
+    }
+
+    #[test]
+    fn a_second_read_line_across_the_page_rewords_a_first_read_line_under_the_confidence_gate() {
+        let first = hocr(&[([180, 200, 260, 230], 40, "alpha")]);
+        let second = hocr(&[([180, 200, 330, 230], 60, "alpha bravo charlie")]);
+        let merged = merge_reads(&first, &second, None, 0, "alpha").expect("a line across the page needs no gate");
+        assert_eq!(merged.text, "alpha bravo charlie");
     }
 
     #[test]
@@ -1042,10 +1175,10 @@ mod tests {
         let first = hocr(&first_lines);
         let second_at = |confidence| hocr(&[([180, 100, 240, 400], confidence, "alpha bravo charlie")]);
         assert!(
-            merge_reads(&first, &second_at(60), None, 0, "alpha").is_none(),
+            merge_reads(&first, &second_at(74), None, 0, "alpha").is_none(),
             "under the gate the turned line takes no part in the merge"
         );
-        let merged = merge_reads(&first, &second_at(80), None, 0, "alpha").expect("at the gate the line joins");
+        let merged = merge_reads(&first, &second_at(75), None, 0, "alpha").expect("at the gate the line joins");
         assert_eq!(merged.text, "alpha bravo charlie");
     }
 
@@ -1054,6 +1187,14 @@ mod tests {
         let tall = [200, 100, 220, 160];
         assert!(!line_of(tall, &[("Il", tall)]).runs_down_the_page());
         assert!(line_of(tall, &[("Ill", tall)]).runs_down_the_page());
+    }
+
+    #[test]
+    fn a_line_runs_down_the_page_when_it_is_more_than_twice_as_tall_as_wide() {
+        let twice = [200, 100, 230, 160];
+        assert!(!line_of(twice, &[("Ill", twice)]).runs_down_the_page(), "twice as tall");
+        let more = [200, 100, 230, 161];
+        assert!(line_of(more, &[("Ill", more)]).runs_down_the_page(), "more than twice");
     }
 
     #[test]
@@ -1093,7 +1234,9 @@ mod tests {
     fn a_line_only_the_second_read_holds_at_the_confidence_gate_takes_its_place() {
         let first = hocr(&[([400, 800, 600, 830], 70, "alpha")]);
         let second_at = |confidence| hocr(&[([100, 100, 400, 130], confidence, "bravo charlie")]);
-        let gate = confidence_gate() as u32;
+        // The default of `min_ocr_mean_confidence` as a number: a change of the default shows here. ~keep
+        let gate = 75;
+        assert_eq!(confidence_gate(), 75.0);
         assert!(merge_reads(&first, &second_at(gate - 1), None, 0, "alpha").is_none());
         let merged = merge_reads(&first, &second_at(gate), None, 0, "alpha").expect("the line reads at the gate");
         assert_eq!(merged.text, "bravo charlie\n\nalpha");
@@ -1116,13 +1259,35 @@ mod tests {
             page_offset: 0,
             markdown: false,
             first_filtered: false,
+            down_the_page: DownThePage::AtTheGate,
         };
         take_merged(&mut output, merged, inputs);
         assert_eq!(output.raw_content, "first second");
+        assert!(output.hocr_document.is_none(), "a plain-text page takes no document");
         let kept = output
             .retained_hocr_confidence_stats
             .expect("the statistics of the first read stay");
         assert_eq!((kept.word_count(), kept.mean()), (1, Some(32)));
+    }
+
+    #[test]
+    fn a_merged_markdown_page_takes_the_merged_document() {
+        let mut output = Output::plain("first".to_owned(), "text/plain");
+        let merged = Merged {
+            text: "first second".to_owned(),
+            document: InternalDocument::new("ocr"),
+        };
+        let inputs = MergeInputs {
+            first_hocr: String::new(),
+            second_hocr: String::new(),
+            first_text: "first".to_owned(),
+            page_offset: 0,
+            markdown: true,
+            first_filtered: false,
+            down_the_page: DownThePage::AtTheGate,
+        };
+        take_merged(&mut output, merged, inputs);
+        assert!(output.hocr_document.is_some());
     }
 
     #[test]

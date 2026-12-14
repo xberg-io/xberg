@@ -211,14 +211,11 @@ fn build_heading_map(
     // font as "body" and over-promotes every larger run to a heading. ~keep
     for &i in heuristic_pages {
         for seg in &all_page_segments[i] {
-            // A line only the second read of a merged scan page holds adds no block, and a line it
-            // reworded counts the first read's text: the second read adds body text, not font mass. ~keep
-            let counted = super::first_read::counted_text(seg);
-            if seg.text.trim().is_empty() || counted.trim().is_empty() {
+            if seg.text.trim().is_empty() {
                 continue;
             }
             all_blocks.push(TextBlock {
-                text: counted.to_owned(),
+                text: seg.text.clone(),
                 bbox: empty_bbox,
                 font_size: seg.font_size,
             });
@@ -1055,16 +1052,6 @@ fn process_single_page_with_folio(
             "process_single_page: heuristic path"
         );
         let page_segments = filter_segments_by_table_bboxes(page_segments, &table_bboxes);
-        let page_segments = super::first_read::tie_heading_blocks(page_segments, |first_read| {
-            segments_to_paragraphs_with_folio(
-                first_read,
-                heading_map,
-                &paragraph_gap_ys,
-                witnesses,
-                isolated_folio_frame,
-                &mut None,
-            )
-        });
         #[cfg(feature = "layout-detection")]
         let mut paragraphs = if let Some(ref hints) = page_hints {
             let wrapper_ownership = wrapper_ownership_by_hint(hints, &hint_validations);
@@ -1358,9 +1345,7 @@ fn segments_to_paragraphs_with_folio(
     isolated_folio_frame: Option<PageBandFrame>,
     accepted_folio: &mut Option<FolioBounds>,
 ) -> Vec<PdfParagraph> {
-    let segments = super::first_read::hold_heading_blocks_whole(place_script_stacks_after_bases(
-        order_segments_in_reading_frames(segments),
-    ));
+    let segments = place_script_stacks_after_bases(order_segments_in_reading_frames(segments));
     let mut paragraphs = blocks_to_paragraphs(segments, heading_map, paragraph_gap_ys);
     let row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
@@ -1388,9 +1373,8 @@ fn merge_native_continuations_keeping_apart(
     row_breaks: &[stray_scripts::RowBreak],
 ) -> Option<FolioBounds> {
     let accepted = isolated_folio_frame.and_then(|frame| classify_isolated_folio_header(paragraphs, frame));
-    let keep_apart = |current: &PdfParagraph, next: &PdfParagraph| {
-        stray_scripts::keeps_apart(row_breaks, current, next) || super::first_read::paragraphs_break(current, next)
-    };
+    let keep_apart =
+        |current: &PdfParagraph, next: &PdfParagraph| stray_scripts::keeps_apart(row_breaks, current, next);
     if accepted.is_some() {
         let mut body = paragraphs.split_off(1);
         merge_continuation_paragraphs_keeping_apart(&mut body, paragraph_gaps, keep_apart);
@@ -3274,7 +3258,6 @@ fn blocks_to_paragraphs(
             // boundary `follows_section` accepts, not to headings in general. ~keep
             let crossed_gap = !in_extended_stack
                 && !heading_continuation_accepted
-                && !super::first_read::in_one_heading_block(prev, line)
                 && paragraph_gap_ys.iter().any(|&gap_y| {
                     let previous_baseline = prev.upright_baseline();
                     let current_baseline = line.upright_baseline();
@@ -3308,12 +3291,7 @@ fn blocks_to_paragraphs(
             // body share size, weight and line pitch, so without this term 2026-13845's
             // lettered subsections were welded to their first body paragraph. ~keep
             let ends_italic_heading = starts_new_line && ends_italic_outline_heading(&current_lines, line);
-            // On a merged scan page the second read changes the lines around a heading of the first
-            // read. The merge breaks where the line source changes and at the edge of a heading block,
-            // so the second read never runs a heading into the text that follows it. ~keep
-            let merge_break = super::first_read::breaks_between(prev, line);
             rotation_change
-                || merge_break
                 || font_change
                 || role_change
                 || bold_change
@@ -5840,6 +5818,9 @@ fn build_document_structure_with_native(
         #[cfg(feature = "layout-detection")]
         split_at_formula_regions,
     } = config;
+    // A merged scan page is assembled from its first read alone, so every decision below is the one a
+    // page that keeps its first read gets. The second read goes in after the last of them (#3984). ~keep
+    let second_reads = super::first_read::take_second_reads(&mut all_page_segments);
     let page_count = all_page_segments.len();
     tracing::debug!(
         page_count,
@@ -6374,9 +6355,7 @@ fn build_document_structure_with_native(
     let process_page = |mut input: PageInput| {
         let page_work = || {
             // Measured on the unfiltered segments, as before the table filter moved above it. ~keep
-            // A merged scan page measures the gaps of its first read: the second read adds lines the
-            // first read did not have, which move the page's line pitch and its median line height. ~keep
-            input.paragraph_gap_ys = compute_paragraph_gap_ys(&super::first_read::gap_lines(&input.heuristic_segments));
+            input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
             #[cfg(not(feature = "layout-detection"))]
             let projection = ();
             // The projection reads the segments the page keeps, so the table filter runs once, here,
@@ -6616,7 +6595,14 @@ fn build_document_structure_with_native(
     #[cfg(feature = "formula-recognition")]
     tracing::trace!(target: "xberg::pdf::cmsy", matched = inline_math_bounds.iter().map(Vec::len).sum::<usize>(), "paragraph offsets recovered");
 
-    super::first_read::keep_heading_levels(&mut all_page_paragraphs);
+    super::first_read::weave_second_reads(&mut all_page_paragraphs, second_reads, |page, lines| {
+        let lines = match extracted_table_bboxes_by_page.get(&page) {
+            Some(tables) => filter_segments_by_table_bboxes(lines, tables),
+            None => lines,
+        };
+        let gaps = compute_paragraph_gap_ys(&lines);
+        segments_to_paragraphs_with_folio(lines, &heading_map, &gaps, &witnesses, None, &mut None)
+    });
     super::display_math::split_display_formulas(&mut all_page_paragraphs);
     let total_paragraphs: usize = all_page_paragraphs.iter().map(|p| p.len()).sum();
     tracing::debug!(

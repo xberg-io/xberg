@@ -631,6 +631,11 @@ pub(crate) const KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: &str = "known_full_page_sc
 #[allow(dead_code)]
 pub(crate) const AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION: &str = "automatic_segmentation_retry";
 
+/// The PDF OCR route's note that its orientation recovery reads the page after this read, so the second
+/// read of the Tesseract processor leaves text that runs down the page to it. ~keep
+#[allow(dead_code)]
+pub(crate) const ORIENTATION_RECOVERY_FOLLOWS_BACKEND_OPTION: &str = "orientation_recovery_follows";
+
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")

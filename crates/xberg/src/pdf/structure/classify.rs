@@ -883,16 +883,10 @@ fn refine_heading_hierarchy_inner(all_pages: &mut [Vec<PdfParagraph>]) {
             let total_paragraphs: usize = all_pages.iter().map(|page| page.len()).sum();
             let page0 = &all_pages[0];
             let max_font_on_page = page0.iter().map(|p| p.dominant_font_size).fold(0.0f32, f32::max);
-            // A paragraph the second read made or reworded is no title: the title is a paragraph of the
-            // first read as the first read reads it. ~keep
-            let lead = page0
-                .iter()
-                .position(|paragraph| !super::first_read::holds_only_second_read_lines(paragraph))
-                .unwrap_or(0);
-            let first = &page0[lead];
+            let first = &page0[0];
             let first_text = paragraph_plain_text(first);
             let first_wc = first_text.split_whitespace().count();
-            let rest_font_size = other_paragraphs_font_size(all_pages, 0, lead);
+            let rest_font_size = other_paragraphs_font_size(all_pages, 0, 0);
             let clears_font_gate = rest_font_size.is_none_or(|body_font| {
                 body_font <= 0.0
                     || (first.dominant_font_size >= body_font * MIN_HEADING_FONT_RATIO
@@ -905,9 +899,9 @@ fn refine_heading_hierarchy_inner(all_pages: &mut [Vec<PdfParagraph>]) {
                 && first_wc > 0
                 && !first.is_page_furniture
                 && !looks_like_bare_url(&first_text)
-                && !is_changelog_hierarchy_member(page0, lead)
+                && !is_changelog_hierarchy_member(page0, 0)
             {
-                all_pages[0][lead].heading_level = Some(1);
+                all_pages[0][0].heading_level = Some(1);
             }
         }
     }
@@ -5150,74 +5144,6 @@ mod tests {
             pages[0][0].heading_level,
             Some(1),
             "at the sparsity floor a clearly larger title line must still be promoted"
-        );
-    }
-
-    #[test]
-    fn the_title_inference_skips_a_leading_paragraph_the_second_read_reworded() {
-        use crate::pdf::hierarchy::{FirstLineId, FirstRead, MergeRead};
-        let mut reworded = make_text_paragraph(18.0, "ee Annual", false);
-        for segment in &mut reworded.lines[0].segments {
-            segment.merge_read = Some(Box::new(MergeRead::First(FirstRead {
-                id: FirstLineId {
-                    block: [0, 0, 10, 10],
-                    index: 0,
-                },
-                text: "Annual".into(),
-                x: 0.0,
-                y: 700.0,
-                width: 200.0,
-                height: 18.0,
-                font_size: 18.0,
-                heading: None,
-            })));
-        }
-        let mut pages = vec![vec![
-            reworded,
-            make_text_paragraph(18.0, "Annual Report", false),
-            make_text_paragraph(12.0, "Some body text here for the document", false),
-            make_text_paragraph(12.0, "More body text in a second paragraph", false),
-            make_text_paragraph(12.0, "Yet another paragraph of body text", false),
-            make_text_paragraph(12.0, "A final paragraph rounding out the document", false),
-        ]];
-        refine_heading_hierarchy(&mut pages);
-        assert_ne!(pages[0][0].heading_level, Some(1), "a reworded line is no title");
-        assert_eq!(pages[0][1].heading_level, Some(1), "the title is the next paragraph");
-    }
-
-    #[test]
-    fn the_title_inference_skips_a_leading_paragraph_the_first_read_holds_only_as_pruned_noise() {
-        use crate::pdf::hierarchy::{FirstLineId, FirstRead, MergeRead};
-        let mut pruned = make_text_paragraph(6.0, "word", false);
-        for segment in &mut pruned.lines[0].segments {
-            segment.merge_read = Some(Box::new(MergeRead::PrunedFirst(FirstRead {
-                id: FirstLineId {
-                    block: [0, 0, 10, 10],
-                    index: 0,
-                },
-                text: "~ ^ | ` ~".into(),
-                x: 0.0,
-                y: 700.0,
-                width: 200.0,
-                height: 6.0,
-                font_size: 6.0,
-                heading: None,
-            })));
-        }
-        let mut pages = vec![vec![
-            pruned,
-            make_text_paragraph(18.0, "Annual Report", false),
-            make_text_paragraph(12.0, "Some body text here for the document", false),
-            make_text_paragraph(12.0, "More body text in a second paragraph", false),
-            make_text_paragraph(12.0, "Yet another paragraph of body text", false),
-            make_text_paragraph(12.0, "A final paragraph rounding out the document", false),
-        ]];
-        refine_heading_hierarchy(&mut pages);
-        assert_eq!(pages[0][0].heading_level, None);
-        assert_eq!(
-            pages[0][1].heading_level,
-            Some(1),
-            "the title is the paragraph the first read leads with"
         );
     }
 

@@ -516,7 +516,6 @@ mod merged_lines {
             width: 100.0,
             height: 10.0,
             font_size: 10.0,
-            heading: None,
         }))
     }
 
@@ -551,8 +550,6 @@ mod merged_lines {
     fn state(paragraphs: &[PdfParagraph], slot: usize, line: usize) -> &'static str {
         match paragraphs[slot].lines[line].segments[0].merge_read.as_deref() {
             Some(MergeRead::First(_)) => "first",
-            Some(MergeRead::PrunedFirst(first)) if &*first.text == "~ ^ | ` ~" => "pruned first",
-            Some(MergeRead::PrunedFirst(_)) => "pruned first, text changed",
             Some(MergeRead::SecondOnly) => "second only",
             None => "none",
         }
@@ -573,7 +570,7 @@ mod merged_lines {
         );
         assert_eq!(
             state(&paragraphs, 0, 0),
-            "pruned first",
+            "second only",
             "the line leaves the first read"
         );
         assert_eq!(state(&paragraphs, 1, 0), "first");

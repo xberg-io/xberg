@@ -195,6 +195,12 @@ pub struct TesseractConfig {
     #[serde(default)]
     pub automatic_segmentation_retry: bool,
 
+    /// The orientation recovery of the PDF route reads the page after this read, so the second read
+    /// leaves text that runs down the page to it. Internal, set from `backend_options` only: the public
+    /// config has no counterpart. ~keep
+    #[serde(default)]
+    pub orientation_recovery_follows: bool,
+
     /// The true, 1-indexed page number of the source document that `image_bytes` came
     /// from, when the caller knows it.
     ///
@@ -299,6 +305,7 @@ impl Default for TesseractConfig {
             source_dpi: None,
             known_full_page_scan: false,
             automatic_segmentation_retry: false,
+            orientation_recovery_follows: false,
             page_number: default_page_number(),
             security_limits: None,
         }
@@ -366,6 +373,7 @@ impl From<&crate::types::TesseractConfig> for TesseractConfig {
             // any one image is a whole-page scan; only the per-call `backend_options` hint can.
             known_full_page_scan: false,
             automatic_segmentation_retry: false,
+            orientation_recovery_follows: false,
             // Same rationale as `source_dpi`: the public config has no notion of which page
             // of a document this one call is for. Unlike `source_dpi`, no caller currently
             // threads a per-call value in through `backend_options`, so this always resolves

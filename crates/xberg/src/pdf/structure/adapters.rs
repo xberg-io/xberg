@@ -1130,7 +1130,6 @@ fn merge_read_of_line(
         width: segment.width,
         height: segment.height,
         font_size: segment.font_size,
-        heading: None,
     })))
 }
 
@@ -2225,7 +2224,7 @@ mod tests {
             .remove(0)
             .into_iter()
             .map(|segment| match segment.merge_read.as_deref() {
-                Some(MergeRead::SecondOnly | MergeRead::PrunedFirst(_)) => Some(String::new()),
+                Some(MergeRead::SecondOnly) => Some(String::new()),
                 Some(MergeRead::First(first)) => Some(first.text.to_string()),
                 None => None,
             })

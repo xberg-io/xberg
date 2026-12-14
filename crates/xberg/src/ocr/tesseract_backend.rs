@@ -255,12 +255,18 @@ impl TesseractBackend {
         internal.tessdata_model = config.effective_tessdata_model();
         internal.source_dpi = Self::source_dpi_from_backend_options(config);
         internal.known_full_page_scan = Self::known_full_page_scan_from_backend_options(config);
-        internal.automatic_segmentation_retry = config
-            .backend_options
-            .as_ref()
-            .and_then(|options| options.get(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION))
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        let noted = |option: &str| {
+            config
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get(option))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        internal.automatic_segmentation_retry =
+            noted(crate::core::config::ocr::AUTOMATIC_SEGMENTATION_RETRY_BACKEND_OPTION);
+        internal.orientation_recovery_follows =
+            noted(crate::core::config::ocr::ORIENTATION_RECOVERY_FOLLOWS_BACKEND_OPTION);
         if let Some(use_cache) = Self::use_cache_from_backend_options(config) {
             internal.use_cache = use_cache;
         }
@@ -2338,6 +2344,30 @@ mod tests {
         };
 
         assert!(backend.config_to_tesseract(&ocr_config).known_full_page_scan);
+    }
+
+    /// #3984: the two notes of the PDF route for the second read reach the processor's config, each by
+    /// its own key, and a caller that stamps neither gets neither.
+    #[test]
+    fn should_read_the_second_read_notes_from_backend_options() {
+        let backend = TesseractBackend::new();
+        let noted = |options: serde_json::Value| {
+            let config = backend.config_to_tesseract(&OcrConfig {
+                backend: "tesseract".to_string(),
+                backend_options: Some(options),
+                ..Default::default()
+            });
+            (config.automatic_segmentation_retry, config.orientation_recovery_follows)
+        };
+        assert_eq!(noted(serde_json::json!({})), (false, false));
+        assert_eq!(
+            noted(serde_json::json!({ "automatic_segmentation_retry": true })),
+            (true, false)
+        );
+        assert_eq!(
+            noted(serde_json::json!({ "automatic_segmentation_retry": true, "orientation_recovery_follows": true })),
+            (true, true)
+        );
     }
 
     /// Callers that never stamp the hint — standalone image OCR, plugin callers, direct API

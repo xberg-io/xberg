@@ -155,6 +155,9 @@ fn hash_source_context(hasher: &mut blake3::Hasher, config: &TesseractConfig, di
     if config.automatic_segmentation_retry {
         hasher.update(&[2]);
     }
+    if config.orientation_recovery_follows {
+        hasher.update(&[3]);
+    }
     // ~keep Canonical, so one directory spelled `/a/b` and `/a/b/` (or reached through a
     // symlink) has one key.
     hash_bytes(hasher, directory.as_os_str().as_encoded_bytes());
@@ -365,6 +368,25 @@ mod tests {
             hash_config(&config_for(TessdataModel::Best), TEST_TESSDATA_PATH),
             "the same set and directory must keep sharing an entry"
         );
+    }
+
+    /// A second read that leaves text down the page to the orientation recovery gives another result
+    /// than one that joins it, so the two do not share a cache entry.
+    #[test]
+    fn the_second_read_and_what_it_leaves_to_the_orientation_recovery_are_part_of_the_cache_key() {
+        let plain = create_test_config();
+        let second_read = TesseractConfig {
+            automatic_segmentation_retry: true,
+            ..create_test_config()
+        };
+        let recovery_follows = TesseractConfig {
+            orientation_recovery_follows: true,
+            ..second_read.clone()
+        };
+        let keys = [&plain, &second_read, &recovery_follows].map(|config| hash_config(config, TEST_TESSDATA_PATH));
+        assert_ne!(keys[0], keys[1]);
+        assert_ne!(keys[1], keys[2]);
+        assert_ne!(keys[0], keys[2]);
     }
 
     /// The fast set adds nothing to the key, so OCR cache entries written before model sets

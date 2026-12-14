@@ -481,6 +481,37 @@ async fn whole_document_automatic_fallback_applies_block_mode_only_to_fabricated
 /// Negative control (flip the trailing `true` to `false`): fails with
 /// `left: None, right: Some(true)` -- proving this assertion actually reads the stamped
 /// hint rather than passing regardless of `whole_page_raster`.
+/// #3984: a scan page in the implicit mode may be read a second time. The second read leaves text that
+/// runs down the page to the orientation recovery when the caller leaves the orientation to the product,
+/// and only then: with `auto_rotate` off no recovery follows the read.
+#[cfg(feature = "pdf")]
+#[test]
+fn should_note_the_second_read_and_whether_the_orientation_recovery_follows_it() {
+    let notes = |auto_rotate: Option<bool>, whole_page_raster: bool| {
+        let config = crate::core::config::ocr::OcrConfig {
+            auto_rotate,
+            ..Default::default()
+        };
+        let hinted = ocr_config_with_page_rotation_hint(&config, 0, None, whole_page_raster, false, false);
+        let noted = |option: &str| {
+            hinted
+                .backend_options
+                .as_ref()
+                .and_then(|options| options.get(option))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        (
+            noted("automatic_segmentation_retry"),
+            noted("orientation_recovery_follows"),
+        )
+    };
+    assert_eq!(notes(None, true), (true, true));
+    assert_eq!(notes(Some(false), true), (true, false));
+    assert_eq!(notes(Some(true), true), (false, false));
+    assert_eq!(notes(None, false), (false, false), "a page that is no whole-page scan");
+}
+
 #[cfg(feature = "pdf")]
 #[test]
 fn should_stamp_known_full_page_scan_hint_for_a_tesseract_scan_page() {
