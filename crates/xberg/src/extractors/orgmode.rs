@@ -579,21 +579,8 @@ impl OrgModeExtractor {
                 continue;
             }
 
-            // Consecutive fixed-width lines (`: text`, or `:` alone) are one example block,
-            // shown without the `: ` prefix. Empty `:` lines are kept, except at the end of
-            // the block, where they add nothing to the example.
             if Self::is_fixed_width_line(trimmed) {
-                let mut block_content = String::new();
-                let mut first_line = true;
-                while i < lines.len() && Self::is_fixed_width_line(lines[i].trim()) {
-                    if !first_line {
-                        block_content.push('\n');
-                    }
-                    first_line = false;
-                    block_content.push_str(lines[i].trim().strip_prefix(": ").unwrap_or(""));
-                    i += 1;
-                }
-                b.push_code(block_content.trim_end_matches('\n'), None, None, None);
+                Self::push_fixed_width_block(&mut b, &lines, &mut i, 0);
                 continue;
             }
 
@@ -678,6 +665,7 @@ impl OrgModeExtractor {
             if !trimmed.is_empty() && Self::is_org_list_item(trimmed) {
                 let is_ordered = Self::is_org_ordered_item(trimmed);
                 b.push_list(is_ordered);
+                let list_indent = Self::indent_width(lines[i]);
                 while i < lines.len() {
                     let t = lines[i].trim();
                     if t.is_empty() {
@@ -707,6 +695,9 @@ impl OrgModeExtractor {
                         if !joined_item.trim().is_empty() {
                             b.push_list_item(&joined_item, is_ordered, vec![], None, None);
                         }
+                    } else if Self::is_fixed_width_line(t) && Self::indent_width(lines[i]) > list_indent {
+                        // Indented past the list's markers, so part of the item: the list stays open ~keep
+                        Self::push_fixed_width_block(&mut b, &lines, &mut i, list_indent + 1);
                     } else {
                         break;
                     }
@@ -1077,6 +1068,32 @@ impl OrgModeExtractor {
     /// Drawer lines such as `:PROPERTIES:` are not.
     fn is_fixed_width_line(trimmed: &str) -> bool {
         trimmed == ":" || trimmed.starts_with(": ")
+    }
+
+    /// Bytes of leading whitespace.
+    fn indent_width(line: &str) -> usize {
+        line.len() - line.trim_start().len()
+    }
+
+    /// Push the consecutive fixed-width lines at `lines[*i]` that are indented at least
+    /// `min_indent` as one example block, without the `: ` prefix, and advance past them.
+    ///
+    /// Empty `:` lines are kept, except at the end of the block, where they add nothing to the
+    /// example. A block of only empty lines is dropped.
+    fn push_fixed_width_block(b: &mut InternalDocumentBuilder, lines: &[&str], i: &mut usize, min_indent: usize) {
+        let mut content = Vec::new();
+        while let Some(line) = lines.get(*i).copied() {
+            if !Self::is_fixed_width_line(line.trim()) || Self::indent_width(line) < min_indent {
+                break;
+            }
+            content.push(line.trim().strip_prefix(": ").unwrap_or(""));
+            *i += 1;
+        }
+        let content = content.join("\n");
+        let content = content.trim_end_matches('\n');
+        if !content.is_empty() {
+            b.push_code(content, None, None, None);
+        }
     }
 
     /// Check if a trimmed line is an Org comment: `#` alone or followed by whitespace.
@@ -1599,6 +1616,38 @@ mod tests {
         assert_eq!(code(":\n:\n: done\n"), ["\n\ndone"]);
         assert_eq!(code(": done\n:\n:\n"), ["done"]);
         assert_eq!(code(":\n: done\n:\n"), ["\ndone"]);
+    }
+
+    /// An indented fixed-width block belongs to the item above it, so the list stays open
+    /// and the items after it keep their numbers.
+    #[test]
+    fn test_indented_fixed_width_block_does_not_renumber_the_list() {
+        let doc = OrgModeExtractor::build_internal_document("1. a\n   : $ ls\n   : done\n2. b\n");
+
+        let plain = crate::rendering::render_plain(&doc);
+        assert_eq!(plain.trim_end(), "a\n$ ls\ndone\n\nb");
+        let markdown = crate::rendering::render_markdown(&doc);
+        assert_eq!(
+            markdown.trim_end(),
+            "1. a\n   \n   ```\n   $ ls\n   done\n   ```\n\n2. b"
+        );
+    }
+
+    #[test]
+    fn test_empty_fixed_width_lines_emit_no_code_block() {
+        for source in [":\n", ":\n:\n:\n", "Before.\n:\nAfter.\n", "1. a\n   :\n2. b\n"] {
+            let doc = OrgModeExtractor::build_internal_document(source);
+            assert!(
+                !doc.elements
+                    .iter()
+                    .any(|e| e.kind == crate::types::internal::ElementKind::Code),
+                "{source:?}"
+            );
+            let markdown = crate::rendering::render_markdown(&doc);
+            assert!(!markdown.contains("```"), "{source:?}: {markdown:?}");
+        }
+        let doc = OrgModeExtractor::build_internal_document("1. a\n   :\n2. b\n");
+        assert_eq!(crate::rendering::render_markdown(&doc).trim_end(), "1. a\n2. b");
     }
 
     #[test]
