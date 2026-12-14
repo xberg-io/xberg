@@ -82,8 +82,8 @@ impl<'a> StringEnds<'a> {
     /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<`: `Recovered` at its start, and the bytes between
     /// are dropped. If a string that never closes comes first, inside that distance, the string ends the dictionary
     /// at its own stop line, as [`literal_string_end`] finds it, with the window counted from the `(`. If the first
-    /// stop line ends past that distance, or neither comes within it, the answer is `Unclosed`, and callers keep
-    /// their old handling.
+    /// stop line ends past that distance (a line too long to judge within it counts as one), or neither comes
+    /// within it, the answer is `Unclosed`, and callers keep their old handling.
     pub(super) fn dict_end(&mut self, open: usize) -> StringEnd {
         if !self.unclosed_dicts.as_ref().is_some_and(|record| record.holds(open)) {
             match self.scan_dictionary(open) {
@@ -131,8 +131,10 @@ impl<'a> StringEnds<'a> {
     /// opener at `data[open]`, inside the `STRING_RECOVERY_LOOKAHEAD` bytes after it. The walk passes closed
     /// strings, hex strings and comments whole, so a line inside one is never a stop line. It ends at the first
     /// stop line, judged as a whole line even when it holds the `(` at `stop_before`: `StopLine` when the line ends
-    /// inside the window, `Nothing` when it ends past it. It ends at `Paren` when it reaches `stop_before` first,
-    /// inside the window, and at `Nothing` when the window or the scan budget ends first.
+    /// inside the window, `Nothing` when it ends past it. A line that runs past the window and does not end within
+    /// the lookahead from its own start cannot be judged, and also gives `Nothing`. It ends at `Paren` when it
+    /// reaches `stop_before` first, inside the window, and at `Nothing` when the window or the scan budget ends
+    /// first.
     fn open_recovery_end(&mut self, open: usize, from: usize, stop_before: usize) -> Walk {
         let data = self.data;
         let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
@@ -157,8 +159,9 @@ impl<'a> StringEnds<'a> {
                         end = Walk::StopLine(i);
                         break;
                     }
+                    // A line too long to judge within the lookahead counts as a stop line past the window. ~keep
                     let line_end = data.len().min(i + STRING_RECOVERY_LOOKAHEAD + 1);
-                    if is_stop_line_in_window(data, i, line_end) {
+                    if is_stop_line_in_window(data, i, line_end) || !line_ends_before(data, i, line_end) {
                         crossing = true;
                         break;
                     }
@@ -437,6 +440,11 @@ fn is_stop_line_in_window(data: &[u8], start: usize, window_end: usize) -> bool 
     }
 }
 
+/// Whether the line that starts at `data[start]` ends before `limit`: at a line break, or at the end of the data.
+fn line_ends_before(data: &[u8], start: usize, limit: usize) -> bool {
+    limit == data.len() || data[start..limit].iter().any(|&b| b == b'\n' || b == b'\r')
+}
+
 /// The length of the escape at `data[i]` (a `\` with a byte after it). A backslash before a line break escapes the
 /// whole break, so the next line does not start there.
 fn escape_len(data: &[u8], i: usize) -> usize {
@@ -509,7 +517,8 @@ enum Walk {
     StopLine(usize),
     /// At the `(` of the first string that never closes, inside the window, with no stop line before it.
     Paren(usize),
-    /// At a stop line that ends past the window, at the end of the window, or at the end of the scan budget.
+    /// At a stop line that ends past the window, at a line past the window too long to judge, at the end of the
+    /// window, or at the end of the scan budget.
     Nothing,
 }
 
