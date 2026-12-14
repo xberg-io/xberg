@@ -361,16 +361,16 @@ jobs:
           test -s reference/commit.txt
           echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
 
-      # A push checks the range before..after. A manual run, a first push of a branch (before is all zeros) and a
-      # forced push (before is gone) check the last commit. A renamed file counts under both names. ~keep
+      # A push checks the range before..after. A manual run (no before), a first push of a branch (before is all
+      # zeros) and a forced push (before is gone) check the last commit, because no such commit is in the history.
+      # A renamed file counts under both names. ~keep
       - name: Select the documents that the pushed commits reach
         id: select
         env:
-          EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
         run: |
           base="HEAD^1"
-          if [ "$EVENT" = push ] && [ -n "${BEFORE//0/}" ] && git cat-file -e "$BEFORE^{commit}"; then
+          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             base="$BEFORE"
           fi
           echo "changed paths in $base..HEAD"

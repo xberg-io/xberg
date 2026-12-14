@@ -116,10 +116,31 @@ def strip_comments(text: str) -> str:
     return re.sub(r"(?<!:)//[^\n]*", "", text)
 
 
+SUPER_PATH = re.compile(r"\b((?:super::)+)(?:\{([^}]*)\}|(\w+))")
+
+
+def super_hits(repo: Path, p: Path, text: str) -> set[str]:
+    """The extractor modules that a file names with `super::`.
+
+    The `super::` chain reaches a sibling extractor only when it climbs out of the file's own top module, that is, when
+    its length equals the depth of the file's module path inside the extractors folder.
+    """
+    parts = list(p.relative_to(repo / EXTRACTORS).parts)
+    name = parts.pop().removesuffix(".rs")
+    module = parts if name == "mod" else [*parts, name]
+    hits: set[str] = set()
+    for m in SUPER_PATH.finditer(text):
+        if len(module) == m[1].count("super::"):
+            items = m[2].split(",") if m[2] is not None else [m[3]]
+            hits |= {i.strip().split("::")[0] for i in items if i.strip()}
+    return hits
+
+
 def import_edges(repo: Path, tops: set[str]) -> dict[str, set[str]]:
     """{module B: the modules A that name B in code}: a change of B can change the output of A.
 
-    Comments are stripped first, because a name in a comment is no call: with the comments kept, the doc comment of one
+    A name is `extractors::B`, `super::B` that climbs out of the file's own module, or a type that the
+    folder's `mod.rs` re-exports from B. Comments are stripped first, because a name in a comment is no call: with the comments kept, the doc comment of one
     helper names the pdf extractor and a pdf change reaches nearly every document. The scan reads names, not types, so
     it can only select too much.
     """
@@ -136,6 +157,7 @@ def import_edges(repo: Path, tops: set[str]) -> dict[str, set[str]]:
         hits = set(re.findall(r"extractors::(\w+)", text))
         for m in re.finditer(r"extractors::\{([^}]*)\}", text):
             hits |= {x.strip().split("::")[0] for x in m.group(1).split(",") if x.strip()}
+        hits |= super_hits(repo, p, text)
         hits |= {mod for n, mod in names.items() if re.search(rf"\b{n}\b", text)}
         for b in hits & tops:
             if b != a:
@@ -213,11 +235,9 @@ def classify(path: str, rules: dict, outside: list[str]) -> tuple[str, str]:
     for pat in outside:
         if matches(pat, path):
             cands.append((len(pat), 2, "none", pat + " (not a dependency of the CLI)"))
-    for key, kind in rules.get("extractors", {}).items():
+    for key in rules.get("extractors", {}):
         if path == key + ".rs" or path.startswith(key + "/"):
-            cands.append(
-                (len(key) + 1, 0 if kind == "all" else 1, "all" if kind == "all" else "mods", key.rsplit("/", 1)[1])
-            )
+            cands.append((len(key) + 1, 1, "mods", key.rsplit("/", 1)[1]))
     if rules.get("ledger") == path:
         cands.append((len(path), 1, "ledger", path))
     if not cands:
@@ -311,13 +331,13 @@ def check_problems(rules: dict, mimes: dict[str, set[str]], unresolved: list[str
     for top in sorted(mimes):
         if top not in keys:
             problems.append(f"NOENTRY {EXTRACTORS}/{top} serves {sorted(mimes[top])[:3]} but the map has no entry")
-        elif not mimes[top] and rules["extractors"][keys[top]] != "all":
+        elif not mimes[top]:
             problems.append(f"NOMIME {top} lists no MIME type")
     for top, key in keys.items():
         if top not in mimes:
             problems.append(f"STALE {key} is in the map but no extractor source lists MIME types there")
-        if rules["extractors"][key] not in {"own", "all"}:
-            problems.append(f"BADVALUE {key} must be own or all")
+        if rules["extractors"][key] != "own":
+            problems.append(f"BADVALUE {key} must be own")
     problems += [f"BADCONTAINER {c} is no extractor" for c in rules.get("containers", []) if c not in mimes]
     return problems
 

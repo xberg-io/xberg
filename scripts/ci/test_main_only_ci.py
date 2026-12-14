@@ -150,6 +150,56 @@ def corpus_words_violations(job: dict | None) -> list[str]:
     return violations
 
 
+def grant_job_write(workflow: dict) -> None:
+    workflow["jobs"]["corpus-words"]["permissions"]["actions"] = "write"
+
+
+def drop_job_permissions(workflow: dict) -> None:
+    del workflow["jobs"]["corpus-words"]["permissions"]
+
+
+def run_on_smoke_dispatch(workflow: dict) -> None:
+    job = workflow["jobs"]["corpus-words"]
+    job["if"] = job["if"].replace("!inputs.python_callback_smoke", "true")
+
+
+def upload_word_lists(workflow: dict) -> None:
+    workflow["jobs"]["corpus-words"]["steps"].append(
+        {"uses": "actions/upload-artifact@v4", "with": {"name": "corpus-words", "path": "words"}}
+    )
+
+
+def read_every_document(workflow: dict) -> None:
+    step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "--only" in s.get("run", ""))
+    step["run"] = step["run"].replace("--only selected.txt", "")
+
+
+def drop_reference(workflow: dict) -> None:
+    step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "--only" in s.get("run", ""))
+    step["run"] = step["run"].replace("--reference reference", "")
+
+
+def add_full_run(workflow: dict) -> None:
+    workflow["jobs"]["corpus-words"]["steps"].append(
+        {"run": "python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --reference reference --only a"}
+    )
+
+
+def remove_job(workflow: dict) -> None:
+    del workflow["jobs"]["corpus-words"]
+
+
+CORPUS_WORDS_MUTATIONS = (
+    grant_job_write,
+    drop_job_permissions,
+    run_on_smoke_dispatch,
+    upload_word_lists,
+    read_every_document,
+    drop_reference,
+    add_full_run,
+    remove_job,
+)
+
 CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 # The nightly run and a manual run that asks to rebaseline write the reference; no other run does.
 PUBLISHING_RUN = "github.event_name == 'schedule' || inputs.rebaseline"
@@ -543,46 +593,8 @@ class MainOnlyCiTests(unittest.TestCase):
                 if str(step.get("uses", "")).startswith("actions/checkout@")
             )["with"]["persist-credentials"] = True
 
-        def grant_job_write(workflow: dict) -> None:
-            workflow["jobs"]["corpus-words"]["permissions"]["actions"] = "write"
-
-        def drop_job_permissions(workflow: dict) -> None:
-            del workflow["jobs"]["corpus-words"]["permissions"]
-
-        def run_on_smoke_dispatch(workflow: dict) -> None:
-            job = workflow["jobs"]["corpus-words"]
-            job["if"] = job["if"].replace("!inputs.python_callback_smoke", "true")
-
-        def upload_word_lists(workflow: dict) -> None:
-            workflow["jobs"]["corpus-words"]["steps"].append(
-                {"uses": "actions/upload-artifact@v4", "with": {"name": "corpus-words", "path": "words"}}
-            )
-
-        def read_every_document(workflow: dict) -> None:
-            step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "--only" in s.get("run", ""))
-            step["run"] = step["run"].replace("--only selected.txt", "")
-
-        def drop_reference(workflow: dict) -> None:
-            step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "--only" in s.get("run", ""))
-            step["run"] = step["run"].replace("--reference reference", "")
-
-        def add_full_run(workflow: dict) -> None:
-            workflow["jobs"]["corpus-words"]["steps"].append(
-                {"run": "python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --reference reference --only a"}
-            )
-
-        def remove_job(workflow: dict) -> None:
-            del workflow["jobs"]["corpus-words"]
-
         for change in [
-            grant_job_write,
-            drop_job_permissions,
-            run_on_smoke_dispatch,
-            upload_word_lists,
-            read_every_document,
-            drop_reference,
-            add_full_run,
-            remove_job,
+            *CORPUS_WORDS_MUTATIONS,
             add_target_trigger,
             add_pr_trigger,
             admit_non_main_dispatch,
