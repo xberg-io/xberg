@@ -991,6 +991,91 @@ fn h09g_a_hidden_layer_shown_in_one_letter_pieces_stays_whole() {
     }
 }
 
+/// Helvetica whose codes `a` to `z` read as the 26 letters that start at `base`, so a content stream of
+/// ASCII shows letters of another script with the widths of the standard font.
+fn letters_font(base: char) -> FontInfo {
+    let mut cmap = b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n26 beginbfchar\n".to_vec();
+    for (index, code) in (b'a'..=b'z').enumerate() {
+        let letter = u32::from(base) + index as u32;
+        cmap.extend_from_slice(format!("<{code:02X}> <{letter:04X}>\n").as_bytes());
+    }
+    cmap.extend_from_slice(b"endbfchar\n");
+    FontInfo {
+        to_unicode: Some(crate::fonts::LazyCMap::new(cmap)),
+        ..std_font("Helvetica")
+    }
+}
+
+/// `text` as `letters_font(base)` reads it.
+fn read_as(text: &str, base: char) -> String {
+    text.chars()
+        .map(|c| char::from_u32(u32::from(base) + u32::from(c) - u32::from('a')).unwrap())
+        .collect()
+}
+
+/// The layer's word break takes Latin and Cyrillic letters, which are written with spaces, as two
+/// words at a hair of overlap. Letters at or above U+0530, such as Hebrew and Han, are written without
+/// spaces or with joining marks, so the pair keeps the merge's own decision and joins. ~keep
+#[test]
+fn h09h_a_hidden_pair_in_a_script_without_spaces_joins() {
+    for (script, base, joins) in [
+        ("latin", 'a', false),
+        ("cyrillic", '\u{0430}', false),
+        ("hebrew", '\u{05D0}', true),
+        ("han", '\u{4E00}', true),
+    ] {
+        let (first, second) = (read_as("flow", base), read_as("through", base));
+        let spans = shows_a_hair_apart(letters_font(base), 12.0, "flow", "through", -0.336, 3);
+        if joins {
+            assert_eq!(runs(&spans), format!("{first}{second}"), "{script}");
+        } else {
+            assert_eq!(words(&spans), format!("{first} {second}"), "{script}: {}", runs(&spans));
+        }
+    }
+}
+
+/// A part of an e-mail address or a URL never starts a word of the layer, on either side of the seam:
+/// "mail@example" + "com" and "http://ab" + "cd" join, and so do "flow" + "user@host" and "flow" +
+/// "a/bc". Two plain words in the same place stay apart. ~keep
+#[test]
+fn h09i_a_hidden_e_mail_or_url_part_joins() {
+    for (first, second) in [
+        ("mail@example", "com"),
+        ("http://ab", "cd"),
+        ("flow", "user@host"),
+        ("flow", "a/bc"),
+    ] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, first, second, -0.336, 3);
+        assert_eq!(runs(&spans), format!("{first}{second}"), "{first} + {second}");
+    }
+    let apart = shows_a_hair_apart(std_font("Helvetica"), 12.0, "mail", "example", -0.336, 3);
+    assert_eq!(words(&apart), "mail example", "{}", runs(&apart));
+}
+
+/// The last character of the first string decides too: a hyphen does not end a word of the layer, so
+/// "flow-" + "through" reads "flow-through", while a letter, a digit, or one of `.` `,` `;` `:` `)` in
+/// that place keeps the gap. ~keep
+#[test]
+fn h09j_the_last_character_of_the_first_hidden_show_decides() {
+    let font = std_font("Helvetica");
+    let hyphen = shows_a_hair_apart(font.clone(), 12.0, "flow-", "through", -0.336, 3);
+    assert_eq!(runs(&hyphen), "flow-through");
+    for (shown, text) in [
+        ("flow.", "flow."),
+        ("flow,", "flow,"),
+        ("flow;", "flow;"),
+        ("flow:", "flow:"),
+        ("flow\\)", "flow)"),
+        ("flow", "flow"),
+        ("flow7", "flow7"),
+    ] {
+        // The escape character of the literal counts in `units`, not in the text: add it back to the gap.
+        let escape = (shown.len() - text.len()) as f32 * units(&font, "\\") / 1000.0 * 12.0;
+        let spans = shows_a_hair_apart(font.clone(), 12.0, shown, "through", -0.336 + escape, 3);
+        assert_eq!(words(&spans), format!("{text} through"), "{}", runs(&spans));
+    }
+}
+
 /// The two gaps of a scanned page of a report: a hidden layer, each word set by a `TD` at the integer
 /// position of its box in Helvetica 12 pt. "flow" + "through" overlap by 0.34 point and "and" + "nearly"
 /// by 0.016 point, each pair in a text object of its own; each pair stays two words. ~keep
