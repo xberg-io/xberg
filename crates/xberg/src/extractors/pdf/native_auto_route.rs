@@ -41,12 +41,22 @@ struct AutoGate {
     picture_candidates: Vec<u32>,
 }
 
+/// How much of the automatic route a run takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GateScope {
+    /// The per-page quality gate, the script probes and the picture reads.
+    Full,
+    /// Only the pages that are one picture of prose under a thin text layer.
+    ProsePictures,
+}
+
 pub(super) async fn route_auto_fallback(
     route: &mut OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
+    scope: GateScope,
 ) -> Result<(String, ExtractionMethod)> {
-    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text).await?;
+    let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope).await?;
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
         ocr::OcrGateOutcome::SkipNonText => {
@@ -76,7 +86,11 @@ pub(super) async fn route_auto_fallback(
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        ocr::OcrGateOutcome::UseNative => probe_hidden_layers(route, routing, native_text).await?,
+        ocr::OcrGateOutcome::UseNative if scope == GateScope::Full => {
+            probe_hidden_layers(route, routing, native_text).await?
+        }
+        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+        ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
     };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let routed = read_picture_pages(route, routing, routed, &gate).await?;
@@ -88,6 +102,7 @@ async fn evaluate_auto_gate(
     #[cfg_attr(not(all(feature = "ocr", not(target_arch = "wasm32"))), allow(unused_variables))]
     routing: &mut OcrRoutingState,
     native_text: &str,
+    scope: GateScope,
 ) -> Result<(ocr::OcrGateOutcome, AutoGate)> {
     let (config, pdf_metadata, boundaries) = (route.config, route.pdf_metadata, route.boundaries);
     // Under `Auto`, a PDF with NO native text at all (a scan / missing text layer)
@@ -102,25 +117,56 @@ async fn evaluate_auto_gate(
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let thresholds = ocr_config.effective_thresholds();
-    let mut decision = ocr::evaluate_per_page_ocr(
-        native_text,
-        boundaries,
-        pdf_metadata.pdf_specific.page_count,
-        &thresholds,
-    );
+    let mut decision = if scope == GateScope::Full {
+        ocr::evaluate_per_page_ocr(
+            native_text,
+            boundaries,
+            pdf_metadata.pdf_specific.page_count,
+            &thresholds,
+        )
+    } else {
+        // Under a default config the thin pages are the only pages this run may read. ~keep
+        ocr::OcrFallbackDecision {
+            stats: ocr::NativeTextStats::default(),
+            avg_non_whitespace: 0.0,
+            avg_alnum: 0.0,
+            fallback: false,
+            failing_pages: Vec::new(),
+            whole_doc_failure: false,
+        }
+    };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let mut script = probe_native_script(route, routing, native_text, &mut decision).await?;
+    let mut script = if scope == GateScope::Full {
+        probe_native_script(route, routing, native_text, &mut decision).await?
+    } else {
+        ScriptProbe {
+            native_script_pages: Vec::new(),
+            probe_reads: None,
+            picture_candidates: Vec::new(),
+        }
+    };
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let mut script = ScriptProbe {
         native_script_pages: Vec::new(),
     };
-    union_flagged_pages(
-        route,
-        &mut decision,
-        &mut script.native_script_pages,
-        native_text,
-        &thresholds,
-    );
+    if scope == GateScope::Full {
+        union_flagged_pages(
+            route,
+            &mut decision,
+            &mut script.native_script_pages,
+            native_text,
+            &thresholds,
+        );
+    } else {
+        let has_boundaries = boundaries.is_some_and(|b| !b.is_empty());
+        apply_outlined_pages(
+            &mut *route.outlined_ocr_pages,
+            &mut decision,
+            &mut script.native_script_pages,
+            &[],
+            has_boundaries,
+        );
+    }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     script
         .picture_candidates

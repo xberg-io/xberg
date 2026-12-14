@@ -1,7 +1,7 @@
 use super::{
     BandCoverage, ImageEncoding, ImageSource, MAX_CONTENT_BYTES, MAX_OPERATORS, StreamFilters, band_coverage, bands,
-    decode_probe_stream, gray_preview, image_source, native_boxes, page_frame_and_contents, positive_axis_matrix,
-    preview_byte_limit, preview_page_limit, preview_size, simple_font_resources, stock_backend, stream_filters,
+    decode_probe_stream, finite_box, gray_preview, image_source, native_boxes, page_frame_and_contents,
+    positive_axis_matrix, preview_byte_limit, preview_page_limit, preview_size, simple_font_resources, stream_filters,
     text_like_band,
 };
 use crate::core::config::ExtractionConfig;
@@ -31,24 +31,32 @@ pub(in crate::extractors::pdf) struct VisibleRasterProof {
 }
 
 impl VisibleRasterProof {
-    pub(in crate::extractors::pdf) fn new(config: &ExtractionConfig) -> Option<Self> {
-        stock_backend(config)?;
-        Some(Self {
+    /// The proof judges the page pixels and the text drawn on the page. It needs no stock OCR backend:
+    /// the read that follows uses the backend of the config, or the default one. ~keep
+    pub(in crate::extractors::pdf) fn new(config: &ExtractionConfig) -> Self {
+        Self {
             // Reserve half the caller limit for Native decoder stream copies.
             byte_limit: preview_byte_limit(config) / 2,
             work_left: preview_page_limit(config),
             pixels_left: MAX_DOCUMENT_PIXELS,
-        })
+        }
     }
 
     pub(in crate::extractors::pdf) fn has_prose(&mut self, doc: &PdfDocument, index: usize) -> bool {
         self.inspect(doc, index, PageText::AuditedStubs).unwrap_or(false)
     }
 
-    /// Whether the page is one picture over the whole page that holds prose, by the same colour, size and
-    /// pixel checks as [`Self::has_prose`], with any text drawn after the picture. The text is not audited
-    /// here: the caller has judged that the page has no body text, and the pixel check still refuses a
-    /// picture whose ink lies under a native glyph. ~keep
+    /// Whether no text of the page paints, so that its text layer is hidden or empty. A page whose spans
+    /// cannot be read counts as painting. ~keep
+    pub(in crate::extractors::pdf) fn paints_no_text(doc: &PdfDocument, index: usize) -> bool {
+        doc.extract_painting_spans(index)
+            .is_ok_and(|spans| spans.iter().all(|span| span.text.trim().is_empty()))
+    }
+
+    /// Whether the page is one picture of prose over at least half of the page, gray or RGB, with any text
+    /// drawn after the picture. The text is not audited: the pixel check refuses a picture whose ink lies
+    /// under text that paints, and text that paints nothing, such as a scanner's hidden layer, is no
+    /// reason to refuse. ~keep
     pub(in crate::extractors::pdf) fn has_prose_picture(&mut self, doc: &PdfDocument, index: usize) -> bool {
         self.inspect(doc, index, PageText::AnyAfterPicture).unwrap_or(false)
     }
@@ -60,14 +68,14 @@ impl VisibleRasterProof {
             PageText::AuditedStubs => audited_stub_image(doc, index, &content, self.byte_limit, &mut self.work_left)?,
             PageText::AnyAfterPicture => leading_picture_image(&content, self.byte_limit, &mut self.work_left)?,
         };
-        if paint != frame {
+        if !text.fills(frame, paint) {
             return None;
         }
         let (source, icc) = match image_source(doc, index, &name) {
             Some(source) => (source, false),
             None => (icc_gray_image_source(doc, index, &name, self.byte_limit)?, true),
         };
-        if source.channels != 1
+        if !text.accepts_channels(source.channels)
             || !matches!(
                 source.encoding,
                 ImageEncoding::Stream {
@@ -78,12 +86,13 @@ impl VisibleRasterProof {
         {
             return None;
         }
-        let pixels = source.decoded_size()?;
+        // The caps count pixels, not bytes, so that an RGB picture weighs what a gray one of its size does. ~keep
+        let pixels = (source.width as usize).checked_mul(source.height as usize)?;
         if pixels > text.pixel_cap() {
             return None;
         }
 
-        let size = preview_size(frame, &source, self.byte_limit)?;
+        let size = preview_size(paint, &source, self.byte_limit)?;
         self.pixels_left = self.pixels_left.checked_sub(pixels)?;
         if doc.get_page_content_data(index).ok()? != audited {
             return None;
@@ -94,30 +103,33 @@ impl VisibleRasterProof {
         let margin = frame.height * RUNNING_MARGIN_BAND_FRACTION;
         let in_margin =
             |bbox: &Rect| bbox.y + bbox.height <= frame.y + margin || bbox.y >= frame.y + frame.height - margin;
-        let mut pictures = handles.iter().filter(|handle| handle.bbox == frame);
+        let mut pictures = handles.iter().filter(|handle| handle.bbox == paint);
         let (Some(image), None) = (pictures.next(), pictures.next()) else {
             return None;
         };
         let others_in_margin = handles
             .iter()
-            .filter(|handle| handle.bbox != frame)
+            .filter(|handle| handle.bbox != paint)
             .all(|handle| !handle.is_inline && handle.rotation_degrees == 0.0 && in_margin(&handle.bbox));
         if !others_in_margin
             || image.is_inline
             || image.rotation_degrees != 0.0
-            || image.bbox != frame
+            || image.bbox != paint
             || (image.width, image.height) != (source.width, source.height)
         {
             return None;
         }
-        let boxes = native_boxes(doc, index, frame)?;
+        let boxes = match text {
+            PageText::AuditedStubs => native_boxes(doc, index, frame)?,
+            PageText::AnyAfterPicture => painted_boxes(doc, index, frame)?,
+        };
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
         } else {
             source.decode_samples(self.byte_limit)?
         };
         let preview = gray_preview(&samples, &source, size)?;
-        Some(disjoint_prose_bands(&preview, frame, &boxes))
+        Some(disjoint_prose_bands(&preview, paint, &boxes))
     }
 }
 
@@ -255,12 +267,45 @@ enum PageText {
 }
 
 impl PageText {
+    /// Whether the picture drawn at `paint` is the one this proof reads on a page of `frame`.
+    fn fills(self, frame: Rect, paint: Rect) -> bool {
+        match self {
+            Self::AuditedStubs => paint == frame,
+            Self::AnyAfterPicture => frame.contains_rect(&paint) && 2.0 * paint.area() >= frame.area(),
+        }
+    }
+
+    fn accepts_channels(self, channels: usize) -> bool {
+        match self {
+            Self::AuditedStubs => channels == 1,
+            Self::AnyAfterPicture => matches!(channels, 1 | 3),
+        }
+    }
+
     fn pixel_cap(self) -> usize {
         match self {
             Self::AuditedStubs => MAX_SOURCE_PIXELS,
             Self::AnyAfterPicture => MAX_SCANNED_PICTURE_PIXELS,
         }
     }
+}
+
+/// The boxes of the text that paints, which is the text a reader sees over the picture. Text in render
+/// mode 3 or 7 paints nothing and is left out, so a page with no text that paints has no box.
+fn painted_boxes(doc: &PdfDocument, index: usize, frame: Rect) -> Option<Vec<Rect>> {
+    let spans = doc.extract_painting_spans(index).ok()?;
+    if spans.len() > MAX_OPERATORS {
+        return None;
+    }
+    let mut boxes = Vec::new();
+    for span in spans.into_iter().filter(|span| !span.text.trim().is_empty()) {
+        let b = span.bbox;
+        if span.rotation_degrees != 0.0 || !finite_box(b) || !frame.intersects(&b) {
+            return None;
+        }
+        boxes.push(b);
+    }
+    Some(boxes)
 }
 
 // The operators of `q cm Do Q`, the picture draw that opens the page.

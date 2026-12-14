@@ -54,6 +54,14 @@ pub(crate) struct OutlinedPages {
 }
 
 #[cfg(feature = "pdf")]
+impl OutlinedPages {
+    /// Whether the detector flagged any page.
+    pub(crate) fn has_pages(&self) -> bool {
+        !(self.sparse_body.is_empty() && self.margin_only.is_empty())
+    }
+}
+
+#[cfg(feature = "pdf")]
 #[derive(Clone)]
 pub(crate) struct AnnotationTextFallback {
     native_pages: Vec<String>,
@@ -1322,7 +1330,7 @@ pub(crate) fn extract_all_from_native_document(
 
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let outlined_ocr_pages = if cut_short {
-        if super::outline_ocr::requested(config, &native_text) {
+        if super::outline_ocr::requested(config) {
             skipped_stages.push("outline OCR candidates");
         }
         OutlinedPages::default()

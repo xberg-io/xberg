@@ -22,13 +22,16 @@ const MIN_ROW_WIDTH_IN_HEIGHTS: f32 = 12.0;
 const BODY_CONTOUR_WIDTH_PT: std::ops::RangeInclusive<f32> = 1.0..=18.0;
 const BODY_CONTOUR_HEIGHT_PT: std::ops::RangeInclusive<f32> = 4.0..=18.0;
 
-/// Whether this run looks for outlined pages at all, before any page is read.
-pub(super) fn requested(config: &ExtractionConfig, text: &str) -> bool {
+/// Whether this run looks for outlined pages at all, before any page is read. The search does not wait
+/// for an empty text layer: a scan with a thin layer is the page it looks for, and a default config
+/// reads it when an automatic OCR backend is registered. ~keep
+pub(super) fn requested(config: &ExtractionConfig) -> bool {
     !(config.effective_disable_ocr()
         || config.ocr_strategy != OcrStrategy::Auto
         || config.force_ocr
         || config.force_ocr_pages.is_some()
-        || !super::near_empty_ocr_fallback_applies(config, text))
+        || config.ocr_near_empty_fallback == Some(false))
+        && (config.ocr.is_some() || crate::plugins::registry::automatic_ocr_backend_is_registered())
 }
 
 pub(super) fn candidates(
@@ -37,7 +40,7 @@ pub(super) fn candidates(
     text: &str,
     boundaries: &[PageBoundary],
 ) -> OutlinedPages {
-    if !requested(config, text) {
+    if !requested(config) {
         return OutlinedPages::default();
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
@@ -61,14 +64,20 @@ pub(super) fn candidates(
             let index = page.checked_sub(1)? as usize;
             let (allowance, margin_only) = native_allowance(body_nonspace(doc, index), nonspace);
             let outlined = outline_rows(doc, index, allowance, margin_only).is_some_and(|rows| rows >= MIN_PROSE_ROWS);
-            // A page of one picture of prose whose text layer holds only margin text has no native text to
-            // lose. The raster proof refuses the running header as text it has not audited, so for such a
-            // page only the picture itself is judged. An outlined page qualifies without the picture, so it
-            // does not spend the pixel budget that the raster proof shares between the pages. ~keep
-            let scan =
-                !outlined && margin_only && raster.as_mut().is_some_and(|proof| proof.has_prose_picture(doc, index));
-            (outlined || scan || raster.as_mut().is_some_and(|proof| proof.has_prose(doc, index)))
-                .then_some((page, margin_only))
+            // A page of one picture of prose under a thin text layer, whether that layer is a running header,
+            // a footer or a hidden sidecar, keeps its prose only if OCR reads the picture. The raster proof
+            // judges the picture and refuses it when text that paints lies on its ink. An outlined page
+            // qualifies without the picture, so it does not spend the pixel budget that the raster proof
+            // shares between the pages. ~keep
+            // Hidden text that no OCR read can hold goes to the band rule, which puts each such line
+            // before the read once, so the layer words and the picture words both reach the output. ~keep
+            let scan = !outlined && raster.has_prose_picture(doc, index);
+            (outlined || scan || raster.has_prose(doc, index)).then(|| {
+                (
+                    page,
+                    margin_only || (scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index)),
+                )
+            })
         })
     {
         if margin_only {
@@ -731,21 +740,57 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_of_prose_with_body_text_is_not_a_candidate() {
+    fn a_picture_of_prose_with_painted_body_text_is_a_sparse_body_candidate() {
         let body = "BT /F1 12 Tf 72 400 Td (Body line of the page) Tj ET\n";
         let pages = pages_of(&scanned_page(body), "Body line of the page");
-        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+        assert!(pages.margin_only.is_empty());
+        assert_eq!(pages.sparse_body, vec![1]);
     }
 
     #[test]
-    fn a_picture_of_prose_with_hidden_margin_text_is_not_a_candidate() {
+    fn a_picture_of_prose_with_hidden_margin_text_is_a_candidate() {
         for hide in ["1 g ", "3 Tr "] {
             let hidden = format!("BT /F1 12 Tf {hide}72 780 Td (Hidden heading) Tj ET\n");
             let pages = pages_of(&scanned_page(&hidden), "Hidden heading");
-            assert!(
-                pages.margin_only.is_empty() && pages.sparse_body.is_empty(),
-                "text drawn with `{hide}`"
-            );
+            let mut listed = pages.margin_only.clone();
+            listed.extend(&pages.sparse_body);
+            assert_eq!(listed, vec![1], "text drawn with `{hide}`");
         }
+    }
+
+    #[test]
+    fn a_page_with_painted_text_is_not_a_page_that_paints_nothing() {
+        let doc = scanned_page("");
+        assert!(!crate::extractors::pdf::ocr::VisibleRasterProof::paints_no_text(
+            &doc, 0
+        ));
+    }
+
+    fn with_block(edit: impl FnOnce(&mut ExtractionConfig)) -> bool {
+        let mut config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        edit(&mut config);
+        requested(&config)
+    }
+
+    #[test]
+    fn the_search_stops_at_each_refusal_of_the_automatic_route() {
+        assert!(with_block(|_| {}));
+        assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
+        assert!(!with_block(|config| config.force_ocr = true));
+        assert!(!with_block(|config| config.disable_ocr = true));
+        assert!(!with_block(
+            |config| config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.5 }
+        ));
+    }
+
+    #[test]
+    fn hidden_text_on_a_page_with_painted_text_keeps_the_native_line_check() {
+        let hidden = "BT /F1 12 Tf 3 Tr 72 400 Td (Hidden body line of the page) Tj ET\n";
+        let pages = pages_of(&scanned_page(hidden), "Hidden body line of the page");
+        assert!(pages.margin_only.is_empty());
+        assert_eq!(pages.sparse_body, vec![1]);
     }
 }
