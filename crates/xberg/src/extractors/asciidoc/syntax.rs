@@ -69,6 +69,12 @@ pub(super) fn is_delimiter(line: &str, ch: char) -> bool {
     line.len() >= MIN_DELIMITER_RUN && line.chars().all(|c| c == ch)
 }
 
+/// `true` when `line` is a page break (`<<<`) or thematic break (`'''`) of `ch`: Asciidoctor
+/// accepts three or more.
+pub(super) fn is_layout_break(line: &str, ch: char) -> bool {
+    line.len() >= 3 && line.chars().all(|c| c == ch)
+}
+
 /// Section level for a `== Heading` line: the number of leading `=` characters.
 pub(super) fn section_level(line: &str) -> Option<usize> {
     let equals = line.chars().take_while(|c| *c == '=').count();
@@ -179,9 +185,16 @@ pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
     }
 }
 
-/// Count declared table columns from a `cols` spec such as `">,<,^,"` or `"3*"`.
+/// Count declared table columns from a `cols` spec such as `">,<,^,"`, `"3*"` or `"3"`.
+///
+/// A spec that is a single integer is a column count (`cols=3` is three columns), and
+/// `;` separates column specs like `,` does.
 pub(super) fn count_columns(spec: &str) -> usize {
-    spec.split(',')
+    let spec = spec.trim();
+    if !spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit()) {
+        return spec.parse::<usize>().unwrap_or(1);
+    }
+    spec.split([',', ';'])
         .map(|item| {
             let item = item.trim();
             match item.split_once('*') {
@@ -189,7 +202,7 @@ pub(super) fn count_columns(spec: &str) -> usize {
                 None => 1,
             }
         })
-        .sum()
+        .fold(0usize, |total, count| total.saturating_add(count))
 }
 
 /// Split a `|a |b |c` table row into cells, discarding cell specifiers such as `2+`.
