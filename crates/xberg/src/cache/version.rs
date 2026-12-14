@@ -180,7 +180,8 @@
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
 /// Invalidate cached PDFs for the golden-output set gaining the `cm`-wrapped marked-content page (#3697). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 77;
+/// Invalidate cached PDFs whose line-numbered code listings ran together as one paragraph or were read as tables (#4260). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 78;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

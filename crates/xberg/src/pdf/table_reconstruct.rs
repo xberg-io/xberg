@@ -3145,6 +3145,16 @@ const LINE_NUMBERED_LISTING_MIN_ROWS: usize = 3;
 /// the rows must also read as code: at least half carry a code token, and one a token no
 /// prose or figure carries (`::`, `=>`, a `:symbol`, a `snake_case` name, `def`, a comment).
 fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
+    // A wrapped line has no number: its gutter cell is empty. ~keep
+    let printed_rows = || {
+        table_cells
+            .iter()
+            .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+    };
+    let wrapped_rows = printed_rows()
+        .skip(1)
+        .filter(|row| row.first().is_some_and(|cell| cell.trim().is_empty()))
+        .count();
     let rows: Vec<(u32, String)> = table_cells
         .iter()
         .filter_map(|row| {
@@ -3159,12 +3169,8 @@ fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
             Some((number, rest.to_string()))
         })
         .collect();
-    let numbered_rows = table_cells
-        .iter()
-        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
-        .count();
     if rows.len() < LINE_NUMBERED_LISTING_MIN_ROWS
-        || rows.len() != numbered_rows
+        || rows.len() + wrapped_rows != printed_rows().count()
         || rows.windows(2).any(|pair| pair[0].0.checked_add(1) != Some(pair[1].0))
     {
         return false;
@@ -3179,7 +3185,7 @@ fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
 /// identifier used as code: beside a keyword, or carrying a call, assignment or member
 /// access. A bare `snake_case` key heads a parameter table's rows, and a `#` is a numero
 /// sign as often as a comment, so neither is strong on its own.
-fn has_code_token(text: &str, strong_only: bool) -> bool {
+pub(crate) fn has_code_token(text: &str, strong_only: bool) -> bool {
     const STRONG_OPERATORS: [&str; 3] = ["::", "=>", "->"];
     const WEAK_KEYWORDS: [&str; 7] = ["end", "do", "class", "return", "import", "self", "nil"];
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -6005,6 +6011,13 @@ mod tests {
             &["21", "author.save # this will pass validation"],
         ]);
         assert!(looks_like_code_listing(&fused));
+        let wrapped = grid_of(&[
+            &["23", "# you can pass options to the library via `opts`", ""],
+            &["", "", "parameter"],
+            &["24", "def get_token!(params) do", ""],
+            &["25", "OAuth2.Client.get_token!(client(), params)", ""],
+        ]);
+        assert!(looks_like_code_listing(&wrapped), "a wrapped line carries no number");
     }
 
     #[test]

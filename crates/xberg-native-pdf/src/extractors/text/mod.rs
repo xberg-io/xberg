@@ -1052,7 +1052,9 @@ pub(crate) fn is_monospace_font(font_name: &str) -> bool {
         "consolas",
         "menlo",
         "fira code", // does NOT match "Fira Sans" (proportional) ~keep
+        "firacode",
         "source code",
+        "sourcecode",
         "inconsolata",
         "cmtt", // pdfTeX Computer Modern Typewriter ~keep
         "texgyrecursor",
