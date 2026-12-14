@@ -155,8 +155,8 @@ const DEFAULT_MODEL_ID: &str = "xberg-io/paddleocr-vl-1.6";
 /// - `model_path` (string, optional): path to a local model directory. When omitted,
 ///   the weights named by `model_id` are downloaded on first use into the standard
 ///   Hugging Face cache — no manual staging required.
-/// - `hf_revision` (string, optional): immutable commit for a custom `model_id`.
-///   The default model is pinned automatically.
+/// - `hf_revision` (string, optional): immutable commit, required for a custom `model_id`.
+///   The default model and `PaddlePaddle/PaddleOCR-VL-1.8` are pinned automatically.
 /// - `cache_dir` (string, optional): explicit Hugging Face Hub cache root. When
 ///   omitted, `HF_HUB_CACHE`, `HUGGINGFACE_HUB_CACHE`, and `HF_HOME` are honored.
 #[cfg_attr(alef, alef(skip))]

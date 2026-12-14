@@ -62,12 +62,37 @@ const PADDLEOCR_VL_18: HfModel = HfModel {
     manifest: PADDLEOCR_VL_18_SHA256_MANIFEST,
 };
 
-/// The checksum-pinned PaddleOCR-VL release that `repo_id` names, if any.
+/// Where the weights for a PaddleOCR-VL `repo_id` come from.
 #[cfg(feature = "candle-paddleocr-vl")]
-fn pinned_paddleocr_vl(repo_id: &str) -> Option<&'static HfModel> {
-    [&PADDLEOCR_VL_16, &PADDLEOCR_VL_18]
+enum PaddleOcrVlSource<'a> {
+    /// A checksum-pinned release.
+    Pinned(&'static HfModel),
+    /// A caller's own repository, fetched at their revision without checksums.
+    Unverified { revision: &'a str },
+}
+
+/// Choose between pinned and unverified staging. Separate from [`ensure_paddleocr_vl`]
+/// so the choice is testable without the Hub.
+#[cfg(feature = "candle-paddleocr-vl")]
+fn paddleocr_vl_source<'a>(repo_id: &str, revision: Option<&'a str>) -> Result<PaddleOcrVlSource<'a>, String> {
+    if let Some(model) = [&PADDLEOCR_VL_16, &PADDLEOCR_VL_18]
         .into_iter()
         .find(|model| model.repo == repo_id)
+    {
+        return Ok(PaddleOcrVlSource::Pinned(model));
+    }
+
+    tracing::warn!(
+        repo = repo_id,
+        "PaddleOCR-VL model_id names no checksum-pinned release; downloading without \
+         checksum verification"
+    );
+    let revision = revision.ok_or_else(|| {
+        format!(
+            "custom PaddleOCR-VL model '{repo_id}' requires an explicit immutable `hf_revision`; refusing to resolve a mutable default branch"
+        )
+    })?;
+    Ok(PaddleOcrVlSource::Unverified { revision })
 }
 
 /// Parse the model manifest into an ordered `(filename, sha256)` list, requiring at
@@ -84,11 +109,11 @@ fn manifest_files(content: &str) -> Result<Vec<(String, String)>, String> {
 /// Ensure PaddleOCR-VL weights are present locally and return the model directory.
 ///
 /// `repo_id` is normally the backend's default `xberg-io/paddleocr-vl-1.6` or the
-/// official `PaddlePaddle/PaddleOCR-VL-1.8` — for both, every manifest file is fetched from an immutable revision through `hf-hub`
-/// (warm cache hits skip the
-/// network) and verified against the checked-in sha256 manifest before use, so a
-/// tampered or corrupted download fails staging instead of silently feeding wrong
-/// weights into inference.
+/// official `PaddlePaddle/PaddleOCR-VL-1.8`. For both, every manifest file is fetched
+/// from an immutable revision through `hf-hub` (warm cache hits skip the network) and
+/// verified against the checked-in sha256 manifest before use, so a tampered or
+/// corrupted download fails staging instead of silently feeding wrong weights into
+/// inference.
 ///
 /// A caller-supplied `repo_id` (via `backend_options.model_id`) that names neither
 /// pinned release has no corresponding checksum manifest, so it is fetched via plain
@@ -100,21 +125,12 @@ pub(crate) fn ensure_paddleocr_vl(
     revision: Option<&str>,
     cache_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    if let Some(model) = pinned_paddleocr_vl(repo_id) {
-        return ensure_model(model, revision, cache_dir);
+    match paddleocr_vl_source(repo_id, revision)? {
+        PaddleOcrVlSource::Pinned(model) => ensure_model(model, revision, cache_dir),
+        PaddleOcrVlSource::Unverified { revision } => {
+            ensure_model_unverified(repo_id, revision, cache_dir, PADDLEOCR_VL_FILES)
+        }
     }
-
-    tracing::warn!(
-        repo = repo_id,
-        "PaddleOCR-VL model_id names no checksum-pinned release; downloading without \
-         checksum verification"
-    );
-    let revision = revision.ok_or_else(|| {
-        format!(
-            "custom PaddleOCR-VL model '{repo_id}' requires an explicit immutable `hf_revision`; refusing to resolve a mutable default branch"
-        )
-    })?;
-    ensure_model_unverified(repo_id, revision, cache_dir, PADDLEOCR_VL_FILES)
 }
 
 /// Fetch every file in `files` from `repo_id` via `hf-hub` without checksum
@@ -301,7 +317,10 @@ mod tests {
     #[cfg(feature = "candle-paddleocr-vl")]
     #[test]
     fn paddleocr_vl_18_repo_id_resolves_to_the_pinned_official_release() {
-        let model = pinned_paddleocr_vl("PaddlePaddle/PaddleOCR-VL-1.8").expect("1.8 must be pinned");
+        let source = paddleocr_vl_source("PaddlePaddle/PaddleOCR-VL-1.8", None).expect("1.8 needs no hf_revision");
+        let PaddleOcrVlSource::Pinned(model) = source else {
+            panic!("1.8 must be checksum-pinned");
+        };
         assert_eq!(model.revision, "104b2c073daf3dd0fa96d2f1eca46c5002f0e6f5");
 
         let files = manifest_files(model.manifest).expect("bundled manifest must parse");
@@ -320,10 +339,17 @@ mod tests {
 
     #[cfg(feature = "candle-paddleocr-vl")]
     #[test]
+    fn paddleocr_vl_18_stays_checksum_pinned_with_a_caller_revision() {
+        let source = paddleocr_vl_source("PaddlePaddle/PaddleOCR-VL-1.8", Some("0123456789abcdef"))
+            .expect("a revision override is allowed");
+        assert!(matches!(source, PaddleOcrVlSource::Pinned(model) if model.repo == PADDLEOCR_VL_18.repo));
+    }
+
+    #[cfg(feature = "candle-paddleocr-vl")]
+    #[test]
     fn default_paddleocr_vl_repo_id_still_resolves_to_the_16_mirror() {
-        let model = pinned_paddleocr_vl("xberg-io/paddleocr-vl-1.6").expect("1.6 must stay pinned");
-        assert_eq!(model.revision, PADDLEOCR_VL_16.revision);
-        assert_eq!(model.manifest, PADDLEOCR_VL_16_SHA256_MANIFEST);
+        let source = paddleocr_vl_source("xberg-io/paddleocr-vl-1.6", None).expect("1.6 needs no hf_revision");
+        assert!(matches!(source, PaddleOcrVlSource::Pinned(model) if model.revision == PADDLEOCR_VL_16.revision));
     }
 
     #[cfg(feature = "candle-paddleocr-vl")]
@@ -332,6 +358,19 @@ mod tests {
         let error = ensure_paddleocr_vl("some-org/custom-paddleocr-vl", None, None)
             .expect_err("a mutable default branch must not be resolved");
         assert!(error.contains("hf_revision"), "{error}");
+    }
+
+    #[cfg(feature = "candle-paddleocr-vl")]
+    #[test]
+    fn unpinned_paddleocr_vl_repo_id_is_fetched_unverified_at_the_caller_revision() {
+        let source = paddleocr_vl_source("some-org/custom-paddleocr-vl", Some("0123456789abcdef"))
+            .expect("an explicit revision is enough");
+        assert!(matches!(
+            source,
+            PaddleOcrVlSource::Unverified {
+                revision: "0123456789abcdef"
+            }
+        ));
     }
 
     /// Stages the small 1.8 files from the official repository and verifies them

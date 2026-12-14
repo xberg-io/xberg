@@ -21,7 +21,6 @@ Every model below is downloaded from a checksum-pinned `xberg-io` repository wit
 | Table structure — SLANeXt (wired/wireless), SLANet+, table classifier | [`xberg-io/paddleocr-onnx-models`](https://huggingface.co/xberg-io/paddleocr-onnx-models) | `v2/table/*`, `v2/classifiers/*`. |
 | Layout detection — RT-DETR, TATR, PP-DocLayout-V3 | [`xberg-io/layout-models`](https://huggingface.co/xberg-io/layout-models) | |
 | PaddleOCR-VL 1.6 (candle vision-language OCR) | [`xberg-io/paddleocr-vl-1.6`](https://huggingface.co/xberg-io/paddleocr-vl-1.6) | Mirror of [`PaddlePaddle/PaddleOCR-VL-1.6`](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6) (Apache-2.0). SigLIP vision encoder + Ernie-4.5 text decoder; tasks `ocr`, `table`, `formula`, `chart`. |
-| PaddleOCR-VL 1.8 (candle, opt-in via `model_id`) | [`PaddlePaddle/PaddleOCR-VL-1.8`](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) | Official repository (Apache-2.0), pinned revision and SHA-256 manifest. Same tensor layout as 1.6. |
 | Named-entity recognition (GLiNER) | [`xberg-io/gliner-models`](https://huggingface.co/xberg-io/gliner-models) | xberg-managed span-mode ONNX exports and tokenizer files. Source model lineage is [`gliner-community`](https://huggingface.co/gliner-community). |
 | Dense embeddings — gte-modernbert-base, arctic-embed-m-v2.0, qwen3-embedding-0.6b | [`xberg-io/embedding-models`](https://huggingface.co/xberg-io/embedding-models) | Mirrors of [`Alibaba-NLP/gte-modernbert-base`](https://huggingface.co/Alibaba-NLP/gte-modernbert-base) (Apache-2.0), [`Snowflake/snowflake-arctic-embed-m-v2.0`](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) (Apache-2.0), and [`Qwen/Qwen3-Embedding-0.6B`](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) (Apache-2.0). |
 | Dense embeddings — potion-base-8M (`lightweight` preset, model2vec) | [`xberg-io/embedding-models`](https://huggingface.co/xberg-io/embedding-models) (`potion-base-8m/`) | Mirror of [`minishlab/potion-base-8M`](https://huggingface.co/minishlab/potion-base-8M) (MIT). Pure-Rust static backend — no ONNX Runtime. |
@@ -66,6 +65,7 @@ cache or running inference.
 
 | Capability | Repositories |
 | ---------- | ------------ |
+| PaddleOCR-VL 1.8 (candle, opt-in via `model_id`) | [`PaddlePaddle/PaddleOCR-VL-1.8`](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.8) (Apache-2.0), pinned to a revision and verified against a SHA-256 manifest |
 | Embeddings | [`Xenova/all-MiniLM-L6-v2`](https://huggingface.co/Xenova/all-MiniLM-L6-v2), [`Xenova/bge-base-en-v1.5`](https://huggingface.co/Xenova/bge-base-en-v1.5), [`Xenova/bge-large-en-v1.5`](https://huggingface.co/Xenova/bge-large-en-v1.5), [`intfloat/multilingual-e5-base`](https://huggingface.co/intfloat/multilingual-e5-base) |
 | Reranking | [`BAAI/bge-reranker-base`](https://huggingface.co/BAAI/bge-reranker-base), [`rozgo/bge-reranker-v2-m3`](https://huggingface.co/rozgo/bge-reranker-v2-m3), [`jinaai/jina-reranker-v1-turbo-en`](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) |
 | Sparse embeddings (SPLADE) | [`prithivida/Splade_PP_en_v1`](https://huggingface.co/prithivida/Splade_PP_en_v1) |
