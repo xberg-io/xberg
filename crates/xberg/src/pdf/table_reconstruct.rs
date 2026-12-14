@@ -1554,10 +1554,10 @@ fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
             == BODY_SHAPE_MIN_REPEATS
 }
 
-/// Whether the cells of `row` with a digit are two or more distinct four-digit years at most
-/// [`MAX_COLUMN_YEAR_SPAN`] apart, as in a header line that labels its columns `2025 | 2026`. A
-/// ledger row of whole amounts (`Rent | 2000 | | 2050`) can look like years one by one, but not
-/// like a run of neighbouring years. ~keep
+/// Whether the cells of `row` with a digit are two or more four-digit years that repeat or run
+/// one year apart, as header lines label their columns `2025 | 2026` or `Actual 2025 | Budget 2025`
+/// with the years alone. A ledger row of whole amounts (`Rent | 2000 | | 2005`) can look like years
+/// one by one, but rarely like a run of adjacent years. ~keep
 fn digit_cells_are_bare_years(row: &[String]) -> bool {
     let mut years = Vec::new();
     for cell in row.iter().map(|cell| cell.trim()).filter(|cell| cell_has_digit(cell)) {
@@ -1570,12 +1570,8 @@ fn digit_cells_are_bare_years(row: &[String]) -> bool {
         }
     }
     years.sort_unstable();
-    let distinct = years.windows(2).all(|pair| pair[0] != pair[1]);
-    years.len() >= 2 && distinct && years[years.len() - 1] - years[0] <= MAX_COLUMN_YEAR_SPAN
+    years.len() >= 2 && years.windows(2).all(|pair| pair[1] - pair[0] <= 1)
 }
-
-/// Widest span, in years, of the year labels one header line can hold.
-const MAX_COLUMN_YEAR_SPAN: u16 = 10;
 
 /// Whether the first row labels every column and holds no digit, as a column header row does.
 ///
@@ -4504,19 +4500,34 @@ mod tests {
         assert_eq!(find_data_start(&table, true), 2);
     }
 
-    /// Whole amounts are four-digit numbers in the year range, but `2000 | 2050` is no pair of
-    /// column years, so the row is data.
+    /// Whole amounts are four-digit numbers in the year range, but `2000 | 2050` and `2000 | 2005`
+    /// are no run of column years, so the row is data.
     #[test]
     fn ledger_row_of_whole_amounts_is_not_a_year_header() {
+        for balance in ["2050", "2005"] {
+            let table = string_grid(&[
+                &["Narration", "Debit", "Credit", "Balance"],
+                &["Rent", "2000", "", balance],
+                &["Invoice 123", "100", "", "1950"],
+                &["Power", "150", "", "1800"],
+                &["Water", "100", "", "1700"],
+                &["Refund", "", "300", "2000"],
+            ]);
+            assert_eq!(find_data_start(&table, true), 1, "{balance}");
+        }
+    }
+
+    /// An actual and a budget column labelled with the same year stay in the header.
+    #[test]
+    fn second_header_line_of_one_repeated_year_joins_the_header() {
         let table = string_grid(&[
-            &["Narration", "Debit", "Credit", "Balance"],
-            &["Rent", "2000", "", "2050"],
-            &["Invoice 123", "100", "", "1950"],
-            &["Power", "150", "", "1800"],
-            &["Water", "100", "", "1700"],
-            &["Refund", "", "300", "2000"],
+            &["Account", "Actual", "Movement", "Budget"],
+            &["name", "2025", "", "2025"],
+            &["Cash 1001", "1200", "", "1500"],
+            &["Receivables 1100", "4000", "", "3750"],
+            &["Inventory 1200", "2100", "", "2200"],
         ]);
-        assert_eq!(find_data_start(&table, true), 1);
+        assert_eq!(find_data_start(&table, true), 2);
     }
 
     /// The same ledger with its descriptions split across three columns: the header has nothing
