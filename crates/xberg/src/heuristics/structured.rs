@@ -44,9 +44,7 @@ pub enum StructuredCallMode {
 /// This is a plain DTO; it intentionally has no dependency on internal
 /// xberg extraction types so it can be constructed from any source.
 /// The built-in [`choose_call_mode`] policy intentionally uses only the MIME
-/// type, average characters per page, and explicit vision override. Custom
-/// [`StructuredPolicy`](crate::engine::seams::StructuredPolicy)
-/// implementations may use the remaining signals.
+/// type, average characters per page, and explicit vision override.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StructuredInput {
     /// MIME type, canonicalised to lowercase by the caller.

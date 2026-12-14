@@ -254,23 +254,11 @@ impl PdfDocument {
         self.erase_page_area_content(page_index, PageArea::Header)
     }
 
-    /// Deprecated: Use `erase_header` instead.
-    #[deprecated(note = "use erase_header instead")]
-    pub fn edit_header(&self, page_index: usize) -> Result<()> {
-        self.erase_header(page_index)
-    }
-
     /// Erase existing footer content.
     ///
     /// Identifies existing text in the footer area (bottom 15%) and marks it for erasure.
     pub fn erase_footer(&self, page_index: usize) -> Result<()> {
         self.erase_page_area_content(page_index, PageArea::Footer)
-    }
-
-    /// Deprecated: Use `erase_footer` instead.
-    #[deprecated(note = "use erase_footer instead")]
-    pub fn edit_footer(&self, page_index: usize) -> Result<()> {
-        self.erase_footer(page_index)
     }
 
     /// Erase both header and footer content.

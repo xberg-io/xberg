@@ -3,20 +3,7 @@
 use super::*;
 
 impl PageRenderer {
-    /// Take a snapshot of `pixmap` if the graphics state has an active
-    /// `/SMask`. The caller paints normally, then calls
-    /// [`Self::apply_smask_after_paint`] with the snapshot to modulate
-    /// the painted contribution by the soft mask. Returns `None` when
-    /// the gs has no soft mask, so the caller takes the no-op branch.
-    pub(super) fn smask_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState) -> Option<RgbaSnapshot> {
-        if gs.smask.is_some() {
-            Some(RgbaSnapshot::full(pixmap))
-        } else {
-            None
-        }
-    }
-
-    /// Companion to [`Self::smask_snapshot`] for the spot-lane sidecar.
+    /// Snapshot of the spot-lane sidecar planes for a soft-masked paint.
     /// When the graphics state has an active `/SMask` AND the sidecar
     /// is allocated, return a flat snapshot of every spot plane so the
     /// SMask attenuation path can blend `m·post_mirror + (1-m)·pre`
@@ -39,6 +26,7 @@ impl PageRenderer {
         &mut self,
         pixmap: &Pixmap,
         gs: &GraphicsState,
+        bounds: Option<PixelRect>,
     ) -> Result<Option<PaintMaskSnapshots>> {
         if gs.smask.is_none() {
             return Ok(None);
@@ -69,7 +57,7 @@ impl PageRenderer {
             None
         };
         Ok(Some(PaintMaskSnapshots {
-            rgba: self.smask_snapshot(pixmap, gs).expect("checked mask state"),
+            rgba: self.group_snapshot(pixmap, bounds),
             spots: self.smask_spot_snapshot(gs),
             process: if group {
                 self.cmyk_sidecar.as_ref().map(|sidecar| sidecar.cmyk().to_vec())
@@ -144,9 +132,10 @@ impl PageRenderer {
         gs: &GraphicsState,
         doc: &PdfDocument,
         fill_side: bool,
-    ) -> Option<Vec<u8>> {
+        bounds: Option<PixelRect>,
+    ) -> Option<PaintSnapshot> {
         if self.cmyk_compose_active(gs, doc, fill_side) {
-            Some(pixmap.data().to_vec())
+            Some(self.paint_snapshot(pixmap, bounds))
         } else {
             None
         }
@@ -161,11 +150,17 @@ impl PageRenderer {
     /// post-paint diff when the caller has no pre-rasterised coverage
     /// mask. Path-paint callers pass the pre-rasterised coverage
     /// directly and ignore the snapshot's diff role.
-    pub(super) fn spot_paint_snapshot(&self, pixmap: &Pixmap, gs: &GraphicsState, fill_side: bool) -> Option<Vec<u8>> {
+    pub(super) fn spot_paint_snapshot(
+        &self,
+        pixmap: &Pixmap,
+        gs: &GraphicsState,
+        fill_side: bool,
+        bounds: Option<PixelRect>,
+    ) -> Option<PaintSnapshot> {
         if !self.spot_paint_active(gs, fill_side) {
             return None;
         }
-        Some(pixmap.data().to_vec())
+        Some(self.paint_snapshot(pixmap, bounds))
     }
 
     /// Snapshot the pixmap when the CMYK sidecar plane is present and
@@ -180,7 +175,8 @@ impl PageRenderer {
         pixmap: &Pixmap,
         gs: &GraphicsState,
         fill_side: bool,
-    ) -> Option<Vec<u8>> {
+        bounds: Option<PixelRect>,
+    ) -> Option<PaintSnapshot> {
         self.cmyk_sidecar.as_ref()?;
         let has_cmyk = if fill_side {
             gs.fill_color_cmyk.is_some()
@@ -190,7 +186,7 @@ impl PageRenderer {
         if !has_cmyk {
             return None;
         }
-        Some(pixmap.data().to_vec())
+        Some(self.paint_snapshot(pixmap, bounds))
     }
 
     /// After a CMYK paint (opaque or transparent), write updated CMYK
@@ -212,7 +208,7 @@ impl PageRenderer {
     pub(super) fn mirror_cmyk_paint_into_sidecar(
         &mut self,
         pixmap: &Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         gs: &GraphicsState,
         doc: &PdfDocument,
         fill_side: bool,
@@ -274,7 +270,7 @@ impl PageRenderer {
         debug_assert_eq!(post.len(), snapshot.len());
         debug_assert_eq!(post.len(), plane.len());
 
-        for px in 0..(post.len() / 4) {
+        for px in snapshot.pixels() {
             let off = px * 4;
             let painted = post[off] != snapshot[off]
                 || post[off + 1] != snapshot[off + 1]
@@ -789,7 +785,7 @@ impl PageRenderer {
     pub(super) fn apply_cmyk_compose_after_paint_with_coverage(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         coverage: Option<&[u8]>,
         gs: &GraphicsState,
         doc: &PdfDocument,
@@ -829,7 +825,7 @@ impl PageRenderer {
         let transform = self.icc_transform_cache.get_or_build(&profile, intent);
         let dest = pixmap.data_mut();
 
-        for px in 0..(dest.len() / 4) {
+        for px in snapshot.pixels() {
             let off = px * 4;
             let cov = coverage[px];
             if cov == 0 {
@@ -878,7 +874,7 @@ impl PageRenderer {
     pub(super) fn apply_cmyk_compose_after_paint(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         gs: &GraphicsState,
         doc: &PdfDocument,
         fill_side: bool,
@@ -930,7 +926,7 @@ impl PageRenderer {
         let dest = pixmap.data_mut();
         debug_assert_eq!(dest.len(), snapshot.len());
 
-        for px in 0..(dest.len() / 4) {
+        for px in snapshot.pixels() {
             let off = px * 4;
 
             // Detect "this pixel was painted": any RGBA byte differs
@@ -1110,9 +1106,10 @@ impl PageRenderer {
         gs: &GraphicsState,
         doc: &PdfDocument,
         fill_side: bool,
-    ) -> Option<Vec<u8>> {
+        bounds: Option<PixelRect>,
+    ) -> Option<PaintSnapshot> {
         if self.overprint_source(gs, doc, fill_side).is_some() {
-            Some(pixmap.data().to_vec())
+            Some(self.paint_snapshot(pixmap, bounds))
         } else {
             None
         }
@@ -1143,7 +1140,7 @@ impl PageRenderer {
     pub(super) fn apply_overprint_after_paint_with_coverage(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         coverage: Option<&[u8]>,
         gs: &GraphicsState,
         doc: &PdfDocument,
@@ -1181,7 +1178,7 @@ impl PageRenderer {
         };
 
         let dest = pixmap.data_mut();
-        for px in 0..(dest.len() / 4) {
+        for px in snapshot.pixels() {
             let off = px * 4;
             let cov = coverage[px];
             if cov == 0 {
@@ -1360,7 +1357,8 @@ impl PageRenderer {
         pixmap: &Pixmap,
         gs: &GraphicsState,
         fill_side: bool,
-    ) -> Option<Vec<u8>> {
+        bounds: Option<PixelRect>,
+    ) -> Option<PaintSnapshot> {
         self.cmyk_sidecar.as_ref()?;
         let has_cmyk = if fill_side {
             gs.fill_color_cmyk.is_some()
@@ -1372,7 +1370,7 @@ impl PageRenderer {
             // must NOT double-touch the sidecar. ~keep
             return None;
         }
-        Some(pixmap.data().to_vec())
+        Some(self.paint_snapshot(pixmap, bounds))
     }
 
     /// Convert the active side's RGB colour to a CMYK quadruple using
@@ -1574,7 +1572,7 @@ impl PageRenderer {
     pub(super) fn mirror_rgb_paint_into_sidecar(
         &mut self,
         pixmap: &Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         gs: &GraphicsState,
         doc: &PdfDocument,
         fill_side: bool,
@@ -1613,7 +1611,7 @@ impl PageRenderer {
         debug_assert_eq!(post.len(), snapshot.len());
         debug_assert_eq!(post.len(), plane.len());
 
-        for px in 0..(post.len() / 4) {
+        for px in snapshot.pixels() {
             let off = px * 4;
             let painted = post[off] != snapshot[off]
                 || post[off + 1] != snapshot[off + 1]
@@ -1653,7 +1651,7 @@ impl PageRenderer {
     pub(super) fn mirror_rgb_paint_into_sidecar_with_coverage(
         &mut self,
         pixmap: &Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         coverage: Option<&[u8]>,
         gs: &GraphicsState,
         doc: &PdfDocument,
@@ -1689,7 +1687,7 @@ impl PageRenderer {
             return;
         }
         let plane = self.cmyk_sidecar.as_mut().expect("checked above").cmyk_mut();
-        for px in 0..(plane.len() / 4) {
+        for px in snapshot.pixels() {
             let cov = coverage[px];
             if cov == 0 {
                 continue;
@@ -1719,7 +1717,7 @@ impl PageRenderer {
     pub(super) fn mirror_cmyk_paint_into_sidecar_with_coverage(
         &mut self,
         pixmap: &Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         coverage: Option<&[u8]>,
         gs: &GraphicsState,
         doc: &PdfDocument,
@@ -1925,7 +1923,7 @@ impl PageRenderer {
     pub(super) fn mirror_spot_paint_into_sidecar_with_coverage(
         &mut self,
         pixmap: &Pixmap,
-        snapshot: &[u8],
+        snapshot: Option<&PaintSnapshot>,
         coverage: Option<&[u8]>,
         gs: &GraphicsState,
         fill_side: bool,
@@ -1966,17 +1964,16 @@ impl PageRenderer {
         let cov_slice: &[u8] = if let Some(c) = coverage {
             c
         } else {
+            let snapshot = snapshot.expect("a spot paint without coverage carries a snapshot");
             debug_assert_eq!(post.len(), snapshot.len());
-            computed_coverage = (0..post.len() / 4)
-                .map(|px| {
-                    let off = px * 4;
-                    let changed = post[off] != snapshot[off]
-                        || post[off + 1] != snapshot[off + 1]
-                        || post[off + 2] != snapshot[off + 2]
-                        || post[off + 3] != snapshot[off + 3];
-                    if changed { 255 } else { 0 }
-                })
-                .collect();
+            let mut changed_pixels = vec![0u8; post.len() / 4];
+            for px in snapshot.pixels() {
+                let off = px * 4;
+                if post[off..off + 4] != snapshot[off..off + 4] {
+                    changed_pixels[px] = 255;
+                }
+            }
+            computed_coverage = changed_pixels;
             &computed_coverage
         };
 
@@ -2072,7 +2069,7 @@ impl PageRenderer {
     pub(super) fn apply_overprint_after_paint(
         &mut self,
         pixmap: &mut Pixmap,
-        snapshot: &[u8],
+        snapshot: &PaintSnapshot,
         gs: &GraphicsState,
         doc: &PdfDocument,
         fill_side: bool,
@@ -2140,7 +2137,7 @@ impl PageRenderer {
         let dest = pixmap.data_mut();
         debug_assert_eq!(dest.len(), snapshot.len());
 
-        for px in 0..(dest.len() / 4) {
+        for px in snapshot.pixels() {
             let off = px * 4;
 
             let painted = dest[off] != snapshot[off]
