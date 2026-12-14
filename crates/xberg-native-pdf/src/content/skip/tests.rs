@@ -614,3 +614,73 @@ fn nested_dictionaries_that_one_unclosed_string_holds_read_its_recovery_window_w
     });
     assert!(steps <= 24 * data.len(), "{} steps for {} bytes", steps, data.len());
 }
+
+#[test]
+fn nested_closed_dictionaries_are_read_within_the_budget_and_then_answer_unclosed() {
+    // Every `<<` closes, and none has a record, so a scan from each one reads up to its own `>>`: the scans of a
+    // nest read about the square of its length. Only the bytes that a closed dictionary charges bound the sum.
+    let depth = 5_000;
+    let mut data = b"<<".repeat(depth);
+    data.extend(b">>".repeat(depth));
+    let mut ends = StringEnds::new(&data);
+    assert_eq!(
+        ends.dict_end(0),
+        StringEnd::Closed(data.len()),
+        "the outer dictionary closes"
+    );
+    let steps = steps_of(|| {
+        for open in (2..2 * depth).step_by(2) {
+            ends.dict_end(open);
+        }
+    });
+    assert!(steps <= 24 * data.len(), "{} steps for {} bytes", steps, data.len());
+    // The budget is spent: the innermost dictionary closes, and the answer is `Unclosed`, so the caller reads it
+    // as it did before this module.
+    assert_eq!(ends.dict_end(2 * (depth - 1)), StringEnd::Unclosed);
+}
+
+#[test]
+fn a_run_of_openers_read_from_both_parities_is_read_within_the_budget() {
+    // `<<` read from an even and from an odd offset opens a dictionary that never closes in both cases, and the
+    // record of one parity does not hold the other. Each scan reads to the end of the data, but the window that
+    // a stop line is searched in is far shorter, so only the bytes that the scan charges bound the sum.
+    // The `>` closes the lone `<` that the odd parity meets at the end of the run, so that both scans read on.
+    let mut data = b"<<".repeat(1_000);
+    data.push(b'>');
+    data.extend(std::iter::repeat_n(b'x', 600_000));
+    let mut ends = StringEnds::new(&data);
+    let steps = steps_of(|| {
+        for open in 0..1_999 {
+            assert_eq!(ends.dict_end(open), StringEnd::Unclosed, "offset {open}");
+        }
+    });
+    assert!(steps <= 24 * data.len(), "{} steps for {} bytes", steps, data.len());
+}
+
+#[test]
+fn a_scan_that_runs_out_of_budget_spends_what_it_read() {
+    // Every scan of the run reads to the end of the data, about 100,000 bytes, and the record of one parity does
+    // not hold the other. The budget is eight bytes for each byte of the data, so some scan finds less than its own
+    // length left and stops there. That scan charges what it read, and the scans after it answer `Unclosed` at
+    // once; without the charge, each of them reads the rest again, and the steps pass the budget. The padding in
+    // front of the run moves the point where the budget ends, so that some length leaves much of a scan over.
+    for pad in (0..8).map(|k| k * 1_600) {
+        let mut data = vec![b'x'; pad];
+        data.extend(b"<<".repeat(1_000));
+        data.push(b'>');
+        data.extend(std::iter::repeat_n(b'x', 98_000));
+        let mut ends = StringEnds::new(&data);
+        let steps = steps_of(|| {
+            for open in pad..pad + 1_999 {
+                assert_eq!(ends.dict_end(open), StringEnd::Unclosed, "pad {pad}, offset {open}");
+            }
+        });
+        let budget = RECOVERY_SCAN_BUDGET_PER_BYTE * data.len();
+        assert!(
+            steps <= budget + 4_096,
+            "pad {pad}: {} steps for a budget of {}",
+            steps,
+            budget
+        );
+    }
+}
