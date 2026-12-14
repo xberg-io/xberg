@@ -1069,9 +1069,10 @@ fn h09j_the_last_character_of_the_first_hidden_show_decides() {
         ("flow", "flow"),
         ("flow7", "flow7"),
     ] {
-        // The escape character of the literal counts in `units`, not in the text: add it back to the gap.
+        // `units` counts the escape character of the literal in the position of the second show, so it
+        // widens the real gap by its width: take the width off to keep the real gap at -0.336 point.
         let escape = (shown.len() - text.len()) as f32 * units(&font, "\\") / 1000.0 * 12.0;
-        let spans = shows_a_hair_apart(font.clone(), 12.0, shown, "through", -0.336 + escape, 3);
+        let spans = shows_a_hair_apart(font.clone(), 12.0, shown, "through", -0.336 - escape, 3);
         assert_eq!(words(&spans), format!("{text} through"), "{}", runs(&spans));
     }
 }
