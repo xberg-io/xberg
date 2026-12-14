@@ -90,6 +90,17 @@ class OnlyAndMimeTests(load_check_case()):  # type: ignore[misc]
         _, lines = self.check("--only", self.only("a.txt", "page.scan", "noisy.txt", "empty.txt"))
         assert "STALE dir/b.txt" not in lines
 
+    def test_should_fail_a_name_of_the_only_file_that_neither_the_corpus_nor_the_reference_holds(self) -> None:
+        unknown = "UNKNOWN typo.txt is in the --only file, and neither the corpus nor the reference holds it"
+        assert self.check("--only", self.only("a.txt", "typo.txt")) == (1, [unknown])
+        code, out = self.cli(self.tmp / "first", "--noise-passes", "1", "--only", self.only("a.txt", "typo.txt"))
+        assert code == 1, out
+        assert [ln for ln in out.splitlines() if ln.startswith("UNKNOWN")] == [unknown], out
+        subprocess.run(["git", "-C", str(self.root), "rm", "-q", "-f", "dir/b.txt"], check=True)
+        code, lines = self.check("--only", self.only("a.txt", "dir/b.txt"))  # in the reference: stale
+        assert code == 1 and "STALE dir/b.txt" in lines
+        assert not [ln for ln in lines if ln.startswith("UNKNOWN")], lines
+
     def test_should_fail_an_only_file_with_no_document(self) -> None:
         code, out = self.cli(self.tmp / "none", "--reference", str(self.ref), "--only", self.only())
         assert (code, "UNREAD only 0 of 0 documents read ok" in out) == (1, True)

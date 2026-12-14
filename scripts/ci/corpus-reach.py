@@ -11,7 +11,9 @@ each document to check, writes the paths to `--out` and the same paths as glob p
 The reference is the word lists of the newest reference run (see corpus-baseline.py). It records the MIME type
 that the CLI detected for each document, so the choice follows the content, never the file extension. A reference
 with no `mime` cell, written before that cell existed, gives `full`. No reference gives `none` for an extractor
-change, because the check would compare nothing, and `full` for a path that any format can reach.
+change, because the check would compare nothing, and `full` for a path that any format can reach. When the
+ledger of intended losses is among the changed paths, `select` reads it with the parser of corpus-baseline.py:
+a malformed line ends the command with an error and no verdict.
 
 The map `corpus-baseline/reach.json` holds the decisions that no source file states. The MIME types of an extractor
 come from its own `supported_mime_types`, never from the map. `check-map` fails when an extractor has no entry in the
@@ -257,13 +259,8 @@ def read_reference(folder: Path | None) -> tuple[dict[str, str] | None, str]:
 
 
 def ledger_docs(repo: Path, rules: dict) -> set[str]:
-    """The documents that the ledger of intended losses names."""
-    p = repo / rules["ledger"]
-    if not p.exists():
-        return set()
-    return {
-        ln.split("\t")[0] for ln in p.read_text(encoding="utf-8").split("\n") if "\t" in ln and not ln.startswith("#")
-    }
+    """The documents that the ledger of intended losses names, read with the parser of the word check."""
+    return {entry[0] for entry in baseline().read_ledger(repo / rules["ledger"])}
 
 
 def mime_hit(mime: str, wanted: set[str]) -> bool:
@@ -296,11 +293,13 @@ def cmd_select(a: argparse.Namespace) -> int:
     kinds = [(p, *classify(p, rules, outside)) for p in changed]
     for p, kind, detail in kinds:
         print(f"PATH {p} -> {kind} {detail}")
+    ledger = any(k == "ledger" for _, k, _ in kinds)
+    # a malformed line of a changed ledger ends the command here, before any verdict ~keep
+    named = ledger_docs(repo, rules) if ledger else set()
     if any(k == "all" for _, k, _ in kinds):
         print("SELECT full")
         return 0
     mods = {d for _, k, d in kinds if k == "mods"}
-    ledger = any(k == "ledger" for _, k, _ in kinds)
     if not mods and not ledger:
         print("SELECT none")
         return 0
@@ -311,7 +310,7 @@ def cmd_select(a: argparse.Namespace) -> int:
     wanted = reached_formats(repo, rules, mods)
     chosen = {d for d, mime in docs.items() if mime_hit(mime, wanted)}
     if ledger:
-        chosen |= ledger_docs(repo, rules) & set(docs)
+        chosen |= named & set(docs)
     if not chosen:
         print("SELECT none (no document reads as a reached format)")
         return 0

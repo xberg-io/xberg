@@ -194,6 +194,8 @@ def focused_pr_violations(workflow: dict) -> list[str]:
             is_checkout = str(step.get("uses", "")).startswith("actions/checkout@")
             if is_checkout and step.get("with", {}).get("persist-credentials") is not False:
                 violations.append(f"{name}: checkout must not persist credentials")
+            if not checks_out_main_source(step):
+                violations.append(f"{name}: checkout must use the commit that started the run")
     violations.extend(corpus_words_violations(workflow["jobs"].get(CORPUS_WORDS_JOB)))
     report = workflow["jobs"].get(CORPUS_REPORT_JOB)
     gate = f"needs.{CORPUS_WORDS_JOB}.outputs.run == 'true'"
@@ -743,6 +745,16 @@ class MainOnlyCiTests(unittest.TestCase):
     def test_focused_pr_workflow_stays_read_only_and_same_repository(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
         assert focused_pr_violations(workflow) == []
+
+    def test_focused_pr_checkout_of_the_word_check_uses_the_commit_that_started_the_run(self) -> None:
+        def checked_out_at(ref: str) -> list[str]:
+            workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
+            steps = workflow["jobs"][CORPUS_WORDS_JOB]["steps"]
+            next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["ref"] = ref
+            return focused_pr_violations(workflow)
+
+        assert checked_out_at("main") == [f"{CORPUS_WORDS_JOB}: checkout must use the commit that started the run"]
+        assert checked_out_at("${{ github.sha }}") == []
 
     def test_focused_pr_license_job_uses_pinned_cargo_deny_and_the_repo_task(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())

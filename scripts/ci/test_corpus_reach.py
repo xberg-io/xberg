@@ -67,7 +67,9 @@ DOCS = {
 }
 
 
-class ReachTests(unittest.TestCase):
+class ReachFixture(unittest.TestCase):
+    """A small repository with five extractors, a map, a ledger and a reference."""
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="corpus-reach-test-"))
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -124,6 +126,8 @@ class ReachTests(unittest.TestCase):
             code = reach.cmd_check_map(argparse.Namespace(repo=self.repo))
         return code, buffer.getvalue()
 
+
+class ReachTests(ReachFixture):
     def test_should_reach_the_extractor_the_modules_that_name_it_in_code_and_the_containers(self) -> None:
         verdict, docs = self.select(f"{EXTR}/alpha.rs")
         assert verdict == "some 4"
@@ -367,6 +371,31 @@ def deadline(seconds: int) -> Iterator[None]:
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
+
+
+class LedgerTests(ReachFixture):
+    def refusal(self, *changed: str, reference: Path | str | None = "default") -> str:
+        """The message that `select` ends with in place of a verdict; empty when it gives a verdict."""
+        try:
+            self.select(*changed, reference=reference)
+        except SystemExit as stop:
+            return str(stop.code)
+        return ""
+
+    def test_should_refuse_a_malformed_line_of_a_changed_ledger_before_any_verdict(self) -> None:
+        """The word check refuses such a ledger, so the push that writes it must not end with a verdict."""
+        self.write(LEDGER, "# only a comment\noops\n")
+        expected = "line 2: expected path, word, count before, count now"
+        assert expected in self.refusal(LEDGER)
+        assert expected in self.refusal(LEDGER, reference=None)
+        assert expected in self.refusal(LEDGER, "tools/check/x.py")
+        assert self.refusal(f"{EXTR}/alpha.rs") == ""  # a push that leaves the ledger alone does not read it
+
+    def test_should_select_a_ledger_document_whose_name_starts_with_a_hash(self) -> None:
+        with (self.reference / "manifest.tsv").open("a", encoding="utf-8") as handle:
+            handle.write("#hash.txt\tok\t3\t0\t0\t1\ttext/plain\n")
+        self.write(LEDGER, "# path\tword\tcount before\tcount now\treason\n#hash.txt\tword\t1\t0\treason\n")
+        assert self.select(LEDGER) == ("some 1", ["#hash.txt"])
 
 
 class ClosureTests(unittest.TestCase):
