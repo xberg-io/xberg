@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Counts the input copies the Python binding makes for bytes input, from peak RSS.
+"""Counts the extra input copies the Python binding makes for bytes input, from peak RSS.
 
 usage: input-copy-rss.py FILE [FILE...] [--rounds 5] [--python PYTHON]
 
 For each file, extracts it from its path and from `bytes` with the `xberg` package installed for
 PYTHON, each in a fresh process, interleaved. `copies` is the difference of the median peaks
-divided by the file size. It counts the caller's own `bytes` object, so 1.0 is the floor: the
-binding added nothing. Use a large file; on a small one the difference is below the noise.
+divided by the file size: the copies beyond what path input holds. Path input keeps the file
+resident too (read to the heap or mapped), which cancels the caller's own `bytes` object, so a
+binding that adds nothing reads about 0 (up to 1 if a mapped file is only partly touched). Use a
+large file; on a small one the difference is below the noise.
 """
 
 from __future__ import annotations

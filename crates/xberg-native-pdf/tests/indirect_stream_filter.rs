@@ -8,9 +8,8 @@ use xberg_native_pdf::PdfDocument;
 /// value and `extra` appended as object 6.
 fn pdf_with_filter(filter_entry: &str, extra: &str) -> Vec<u8> {
     let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
-    let mut encoded: String = content.bytes().map(|byte| format!("{byte:02x}")).collect();
-    encoded.push('>');
-    let objects = [
+    let encoded = ascii_hex(content);
+    build_pdf(&[
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
@@ -22,8 +21,17 @@ fn pdf_with_filter(filter_entry: &str, extra: &str) -> Vec<u8> {
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
         extra.to_string(),
-    ];
+    ])
+}
 
+fn ascii_hex(content: &str) -> String {
+    let mut encoded: String = content.bytes().map(|byte| format!("{byte:02x}")).collect();
+    encoded.push('>');
+    encoded
+}
+
+/// Numbers `objects` from 1 and appends the cross-reference table; object 1 is the catalog.
+fn build_pdf(objects: &[String]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -43,6 +51,27 @@ fn pdf_with_filter(filter_entry: &str, extra: &str) -> Vec<u8> {
         .as_bytes(),
     );
     pdf
+}
+
+/// The page content is unencoded and only draws `/Fm`, whose own `/Filter` is a reference.
+fn pdf_with_form_filter() -> Vec<u8> {
+    let draw = "/Fm Do";
+    let encoded = ascii_hex("BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET");
+    build_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /XObject << /Fm 7 0 R >> >> >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "/ASCIIHexDecode".to_string(),
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> \
+             /Filter 6 0 R /Length {} >>\nstream\n{encoded}\nendstream",
+            encoded.len()
+        ),
+    ])
 }
 
 fn page_text(pdf: Vec<u8>) -> String {
@@ -76,4 +105,9 @@ fn filter_array_member_behind_a_reference_is_applied() {
         page_text(pdf_with_filter("[6 0 R]", "/ASCIIHexDecode")),
         "Indirect filter"
     );
+}
+
+#[test]
+fn form_xobject_filter_behind_a_reference_is_applied() {
+    assert_eq!(page_text(pdf_with_form_filter()), "Indirect filter");
 }

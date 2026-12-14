@@ -17,6 +17,6 @@ Generate those locally as untracked files and pass them to `ab-rss.sh` directly.
 | Question | Probe |
 | --- | --- |
 | Peak RSS of the generative reranker head (32 documents at 512 tokens) | `crates/xberg/tests/reranker_peak_rss.rs` (ignored; run the release test binary under `/usr/bin/time`) |
-| Input copies the Python binding makes for bytes input | `scripts/benchmarks/input-copy-rss.py FILE` |
+| Extra input copies the Python binding makes for bytes input | `scripts/benchmarks/input-copy-rss.py FILE` |
 | Server RSS and `GET /jobs/{id}` latency after 200 async image jobs | `scripts/benchmarks/api-job-store-rss.py XBERG_BINARY IMAGE...` |
 | WASM `extract` time on in-memory bytes | `scripts/benchmarks/wasm-extract-timing.mjs PACKAGE_DIR FILE...` |
