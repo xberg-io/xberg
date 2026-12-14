@@ -1380,13 +1380,14 @@ fn segments_to_paragraphs_with_folio(
 }
 
 fn prose_to_paragraphs(
-    segments: Vec<SegmentData>,
+    mut segments: Vec<SegmentData>,
     heading_map: &[(f32, Option<u8>)],
     paragraph_gap_ys: &[f32],
     witnesses: &TextRepairWitnesses,
     isolated_folio_frame: Option<PageBandFrame>,
     accepted_folio: &mut Option<FolioBounds>,
 ) -> Vec<PdfParagraph> {
+    numbered_listing::demote_inline_monospace(&mut segments);
     let mut paragraphs = blocks_to_paragraphs(segments, heading_map, paragraph_gap_ys);
     let row_breaks = stray_scripts::join_stray_scripts(&mut paragraphs);
     apply_text_repair_to_structure_tree_paragraphs(&mut paragraphs, true, witnesses);
@@ -6765,6 +6766,8 @@ pub(super) fn finalize_element_hyphens(elem: &mut crate::types::internal::Intern
 fn normalize_annotated_element_text(elem: &mut crate::types::internal::InternalElement, ocr_text: bool) {
     for step in 0..3 {
         let repaired = match step {
+            // Code keeps `!params` and `#comment`, as in the unannotated path. ~keep
+            0 if elem.kind == crate::types::internal::ElementKind::Code => continue,
             0 => repair_contextual_ligatures_mapped(&elem.text, true),
             1 => expand_ligatures_mapped(&elem.text, true, ocr_text),
             _ => normalize_unicode_text_mapped(&elem.text, true),

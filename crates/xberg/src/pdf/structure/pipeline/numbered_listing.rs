@@ -6,8 +6,12 @@
 use super::super::types::{PdfLine, PdfParagraph};
 use super::{SegmentData, finish_pdf_line};
 
-/// Fewest numbered lines that need no further evidence that they are code.
+/// Fewest numbered lines that need no code token to be a listing.
 const MIN_UNPROVEN_LINES: usize = 3;
+/// Fewest words that make a line without a code token read as a sentence.
+const MIN_PROSE_WORDS: usize = 5;
+/// How far apart, in advance widths, two runs on a line must be to be separate words.
+const WORD_GAP_IN_ADVANCES: f32 = 0.25;
 /// How far apart, in font sizes, two baselines of one printed line may be.
 const ROW_TOLERANCE_IN_EM: f32 = 0.3;
 /// How far apart, in points, the right edges of right-aligned line numbers may be.
@@ -96,17 +100,68 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
         }
         end = index + 1;
     }
-    let proven = numbered >= MIN_UNPROVEN_LINES
-        || (first.number == 1
-            && rows[start..end].iter().any(|row| {
-                let code = segments[row.start + 1..row.end]
-                    .iter()
-                    .map(|segment| segment.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                crate::pdf::table_reconstruct::has_code_token(&code, true)
-            }));
-    proven.then_some(end)
+    reads_as_code(segments, &rows[start..end], first.number, numbered).then_some(end)
+}
+
+/// Whether the numbered rows hold code, not bare numbers (axis labels) or line-numbered prose
+/// set in a monospace face (a legislative bill).
+fn reads_as_code(segments: &[SegmentData], rows: &[Row], first_number: u32, numbered: usize) -> bool {
+    let lines: Vec<String> = rows
+        .iter()
+        .filter_map(|row| {
+            let line = &segments[row.start..row.end];
+            gutter(line)?;
+            let code = line[1..]
+                .iter()
+                .map(|segment| segment.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (!code.trim().is_empty()).then_some(code)
+        })
+        .collect();
+    let has_strong_token = lines
+        .iter()
+        .any(|line| crate::pdf::table_reconstruct::has_code_token(line, true));
+    if numbered < MIN_UNPROVEN_LINES {
+        return first_number == 1 && has_strong_token;
+    }
+    // Blank lines are numbered too, but most lines of a listing carry code. ~keep
+    let mostly_filled = lines.len() * 2 >= numbered;
+    let prose = lines.iter().filter(|line| is_prose_line(line)).count();
+    mostly_filled && (has_strong_token || prose * 2 <= lines.len())
+}
+
+/// Five words or more, nearly all of them plain alphabetic words.
+fn is_prose_line(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let plain = words
+        .iter()
+        .filter(|word| {
+            let word = word.trim_matches(|character: char| "()[]\"'.,;:?!".contains(character));
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|character| character.is_alphabetic() || matches!(character, '-' | '\''))
+        })
+        .count();
+    words.len() >= MIN_PROSE_WORDS && plain * 5 >= words.len() * 4
+}
+
+/// Treat a monospace run that shares its printed line with another face as inline text, so a
+/// code word inside a sentence does not split the paragraph. A line that is monospace throughout
+/// keeps its flag, and so does a single character: a Courier `o` is a list bullet.
+pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
+    for row in rows(segments) {
+        let line = &mut segments[row.start..row.end];
+        if line
+            .iter()
+            .any(|segment| !segment.is_monospace && !segment.text.trim().is_empty())
+        {
+            line.iter_mut()
+                .filter(|segment| segment.text.trim().chars().count() > 1)
+                .for_each(|segment| segment.is_monospace = false);
+        }
+    }
 }
 
 /// The listing's text, one printed line per line, each segment placed in its character column.
@@ -129,6 +184,7 @@ fn listing_text(lines: &[(Option<String>, &[SegmentData])]) -> String {
         .iter()
         .map(|(number, code)| {
             let mut line = String::new();
+            let mut previous_right: Option<f32> = None;
             for segment in *code {
                 let column = if advance > 0.0 {
                     ((segment.x - left) / advance).round().max(0.0) as usize
@@ -136,8 +192,16 @@ fn listing_text(lines: &[(Option<String>, &[SegmentData])]) -> String {
                     0
                 };
                 let written = line.chars().count();
-                line.extend(std::iter::repeat_n(' ', column.saturating_sub(written)));
+                let mut padding = column.saturating_sub(written);
+                // A run whose column is already written over must still not fuse with the text. ~keep
+                let apart =
+                    previous_right.is_some_and(|right| (segment.x - right).abs() > advance * WORD_GAP_IN_ADVANCES);
+                if padding == 0 && apart && !line.ends_with(' ') && !segment.text.starts_with(' ') {
+                    padding = 1;
+                }
+                line.extend(std::iter::repeat_n(' ', padding));
                 line.push_str(segment.text.trim_end());
+                previous_right = Some(segment.x + segment.width);
             }
             let number = number.as_deref().unwrap_or("");
             format!("{number:>number_width$} {line}").trim_end().to_string()
@@ -330,6 +394,61 @@ mod tests {
         let mut element = builder.build().elements.remove(0);
         super::super::normalize_element_text(&mut element, false);
         assert_eq!(element.text, "1 # key: value, #default");
+
+        element.annotations = vec![crate::types::builder::bold(0, 1)];
+        super::super::normalize_element_text(&mut element, false);
+        assert_eq!(element.text, "1 # key: value, #default");
+    }
+
+    #[test]
+    fn a_column_of_bare_numbers_is_not_a_listing() {
+        let segments = (3..=6)
+            .map(|value| number(value, 700.0 - value as f32 * 12.0))
+            .collect();
+        assert!(listings(segments).is_empty());
+    }
+
+    #[test]
+    fn line_numbered_prose_in_a_monospace_face_is_not_a_listing() {
+        let prose = [
+            "for the purpose of enabling a provider to originate or terminate",
+            "telecommunication services within the local exchange. Except for",
+            "access service to a person who is not a provider.",
+            "(b) \"Basic local exchange service\" or \"local exchange service\"",
+        ];
+        let segments = prose
+            .iter()
+            .zip(1..)
+            .flat_map(|(text, value)| {
+                let baseline = 700.0 - value as f32 * 12.0;
+                [number(value, baseline), code(text, 0, baseline)]
+            })
+            .collect();
+        assert!(listings(segments).is_empty());
+    }
+
+    #[test]
+    fn runs_that_overrun_their_column_stay_separate_words() {
+        let segments = vec![
+            number(1, 700.0),
+            code("x = per_second.call()", 0, 700.0),
+            segment("by wire", CODE_LEFT + 20.0 * ADVANCE, 700.0, true),
+        ];
+        assert_eq!(listings(segments), vec!["1 x = per_second.call() by wire".to_string()]);
+    }
+
+    #[test]
+    fn a_monospace_word_inside_a_sentence_loses_its_monospace_flag() {
+        let mut segments = vec![
+            segment("The ", 90.0, 700.0, false),
+            segment("export", 114.0, 700.0, true),
+            code("$ make", 0, 688.0),
+            segment("o", 90.0, 676.0, true),
+            segment("Switches", 114.0, 676.0, false),
+        ];
+        demote_inline_monospace(&mut segments);
+        let flags: Vec<bool> = segments.iter().map(|segment| segment.is_monospace).collect();
+        assert_eq!(flags, vec![false, false, true, true, false]);
     }
 
     #[test]
