@@ -80,26 +80,29 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
     let markdown = source.config.output_format == "markdown";
     let first_filtered = output.dictionary_filtered_line_count > 0;
     match read_and_merge(source, &output.raw_content, markdown, first_filtered) {
-        Ok(Some((merged, inputs))) => {
-            output.raw_content = merged.text;
-            if markdown {
-                output.hocr_document = Some(merged.document);
-            }
-            output.merge_inputs = Some(inputs);
-            // The merged page has no single hOCR read: the steps that need one do not run for it. ~keep
-            output.hocr_for_tables = None;
-            output.dictionary_filtered_line_count = 0;
-            output.dictionary_kept_numeral_line_count = 0;
-            output.retained_hocr_confidence_stats = None;
-            output.retained_hocr_read = None;
-            #[cfg(feature = "pdf")]
-            let _ = output.dehyphenation_words.take();
-        }
+        Ok(Some((merged, inputs))) => take_merged(output, merged, inputs),
         Ok(None) => {}
         Err(error) => {
             tracing::debug!(%error, "second read of a whole-page scan failed; the first is kept");
         }
     }
+}
+
+/// Puts the merged read in `output`. The word confidence statistics stay: they are the first read's, the
+/// ones the page reports when it keeps its first read. ~keep
+fn take_merged(output: &mut Output, merged: Merged, inputs: MergeInputs) {
+    output.raw_content = merged.text;
+    if inputs.markdown {
+        output.hocr_document = Some(merged.document);
+    }
+    output.merge_inputs = Some(inputs);
+    // The merged page has no single hOCR read: the steps that need one do not run for it. ~keep
+    output.hocr_for_tables = None;
+    output.dictionary_filtered_line_count = 0;
+    output.dictionary_kept_numeral_line_count = 0;
+    output.retained_hocr_read = None;
+    #[cfg(feature = "pdf")]
+    let _ = output.dehyphenation_words.take();
 }
 
 /// Whether the first read scores under the bar, or holds so few words that the score has nothing
@@ -252,8 +255,9 @@ impl Line {
     }
 
     /// Whether the line runs down the page: Tesseract turned its text a quarter on its own. The first read
-    /// of a page in the horizontal mode reads no such line, and the orientation recovery of the PDF route
-    /// reads such a page only while the page keeps its first read. ~keep
+    /// of a page in the horizontal mode reads no such line, so no line of the first read says whether the
+    /// turned text is the text of the page: the line joins the merge only at the confidence gate. The
+    /// orientation recovery of the PDF route reads a page only while the page keeps its first read. ~keep
     fn runs_down_the_page(&self) -> bool {
         self.text.chars().filter(|c| !c.is_whitespace()).count() >= DOWN_THE_PAGE_MIN_CHARACTERS
             && self.bottom - self.top > 2.0 * (self.right - self.left)
@@ -318,10 +322,17 @@ enum Reading {
     Second,
 }
 
+/// The confidence a second-read line needs when no line of the first read says what the place holds: the
+/// product's gate for the mean confidence of an OCR read, on the scale of a hOCR line. ~keep
+fn confidence_gate() -> f64 {
+    crate::core::config::OcrQualityThresholds::default().min_ocr_mean_confidence
+}
+
 /// The better reading of a place: the second only when it holds every word the first holds there,
 /// is worth more and has no more symbol-noise lines, so the merge never drops a word of the first
-/// read and a tie keeps the first.
-fn better_reading(place: &Place, first: &[Line], second: &[Line]) -> Reading {
+/// read and a tie keeps the first. A place that only the second read holds is read by the second when
+/// its lines read at `gate`. Under the gate the place keeps the first read, which holds nothing there.
+fn better_reading(place: &Place, first: &[Line], second: &[Line], gate: f64) -> Reading {
     let worth = |lines: &[Line], ids: &[usize]| ids.iter().map(|&id| lines[id].worth()).sum::<f64>();
     let text = |lines: &[Line], ids: &[usize]| {
         ids.iter()
@@ -331,7 +342,11 @@ fn better_reading(place: &Place, first: &[Line], second: &[Line]) -> Reading {
     };
     let noise = |lines: &[Line], ids: &[usize]| ids.iter().filter(|&&id| is_symbol_noise_line(&lines[id].text)).count();
     if place.first.is_empty() {
-        Reading::Second
+        if place.second.iter().all(|&id| second[id].confidence >= gate) {
+            Reading::Second
+        } else {
+            Reading::First
+        }
     } else if place.second.is_empty()
         || worth(second, &place.second) <= worth(first, &place.first)
         || !text_holds_every_word(&text(second, &place.second), &text(first, &place.first))
@@ -351,11 +366,12 @@ fn text_holds_every_word(text: &str, other: &str) -> bool {
         .all(|(word, count)| held.get(word).is_some_and(|held| held >= count))
 }
 
-/// The words of `text` and how often each occurs: two or more letters or digits, in lower case.
+/// The words of `text` and how often each occurs, in lower case: a run of two or more letters or digits,
+/// and a run of one digit. A number of one digit is a word of the page, such as a list number.
 fn word_counts(text: &str) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for word in text.split(|c: char| !c.is_alphanumeric()) {
-        if word.chars().nth(1).is_some() {
+        if word.chars().nth(1).is_some() || word.chars().any(char::is_numeric) {
             *counts.entry(word.to_lowercase()).or_default() += 1;
         }
     }
@@ -374,17 +390,12 @@ fn words_coincide(a: &WordReading, b: &WordReading) -> bool {
     a.text.eq_ignore_ascii_case(&b.text) && width * height >= MIN_ALIGNED_SHARE * area(a).min(area(b))
 }
 
-/// Whether the boxes of two readings share any part of the page.
-fn boxes_overlap(a: &WordReading, b: &WordReading) -> bool {
-    a.bbox[0] < b.bbox[2] && b.bbox[0] < a.bbox[2] && a.bbox[1] < b.bbox[3] && b.bbox[1] < a.bbox[3]
-}
-
-/// The words of the second read of a place go into the first-read lines of the place. A word goes
-/// to the line that holds its middle, else to the line with the nearest middle height. A line keeps
-/// every word of the first read and gains the second read's words whose box overlaps no first-read word
-/// of the place: where the two reads differ on a word, the first read's word stays. A display line, and a
-/// line whose words then read as symbol noise where the first read's words did not, keep the first
-/// read's words alone.
+/// The words of the second read of a place go into the first-read lines of the place. A word goes to
+/// the line that holds the same word, else to the line that holds its middle, else to the line beside it
+/// with the nearest middle height. A line that gets words reads as the second read reads it: the place
+/// is the second read's only when the second read holds every word of the first. A line that gets no
+/// word, a display line, and a line whose new words read as symbol noise where the first read's words
+/// did not, keep the first read's words.
 fn reflow_place(
     place: &Place,
     first: &[Line],
@@ -428,18 +439,12 @@ fn reflow_place(
             }
         }
     }
-    let first_words: Vec<&WordReading> = place.first.iter().flat_map(|&id| &first[id].words).collect();
     for (slot, &id) in place.first.iter().enumerate() {
-        let added: Vec<WordReading> = std::mem::take(&mut assigned[slot])
-            .into_iter()
-            .filter(|word| !first_words.iter().any(|known| boxes_overlap(known, word)))
-            .collect();
-        if added.is_empty() {
+        let mut words = std::mem::take(&mut assigned[slot]);
+        if words.is_empty() {
             replacements.insert(first[id].key, first[id].words.clone());
             continue;
         }
-        let mut words = first[id].words.clone();
-        words.extend(added);
         words.sort_by_key(|word| word.bbox[0]);
         let rendered = words
             .iter()
@@ -506,6 +511,7 @@ fn merge_reads_claiming(
     table: Option<(&BoundingBox, &[Vec<String>])>,
     protected: Option<&HashSet<PositionedWord>>,
 ) -> Option<Merged> {
+    let gate = confidence_gate();
     let first: Vec<Line> = hocr_line_summaries(first_hocr, filter, protected)
         .iter()
         .map(Line::from)
@@ -513,13 +519,13 @@ fn merge_reads_claiming(
     let second: Vec<Line> = hocr_line_summaries(second_hocr, filter, protected)
         .iter()
         .map(Line::from)
-        .filter(|line| !line.runs_down_the_page())
+        .filter(|line| !line.runs_down_the_page() || line.confidence >= gate)
         .collect();
     let (mut keep_first, mut keep_second) = (HashSet::new(), HashSet::new());
     let mut replacements: HashMap<[u32; 4], Vec<WordReading>> = HashMap::new();
     let mut from_second = 0usize;
     for place in places(&first, &second) {
-        match better_reading(&place, &first, &second) {
+        match better_reading(&place, &first, &second, gate) {
             Reading::First => keep_first.extend(place.first.iter().map(|&id| first[id].key)),
             Reading::Second if place.first.is_empty() => {
                 from_second += 1;
@@ -982,7 +988,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_read_line_that_runs_down_the_page_takes_no_place() {
+    fn second_read_lines_that_run_down_the_page_under_the_confidence_gate_take_no_place() {
         // Two reads of test_documents/pdf/ocr_test_rotated_90.pdf on a build host, one markup character
         // left out: the sparse read holds two stray lines, and the automatic read turns the sideways text
         // a quarter on its own and reads three lines that run down the page.
@@ -1008,15 +1014,129 @@ mod tests {
     }
 
     #[test]
-    fn a_short_second_read_line_taller_than_wide_still_takes_its_place() {
-        let first = hocr(&[([400, 800, 460, 820], 70, "O")]);
-        let second = hocr(&[([200, 100, 220, 160], 90, "Il")]);
-        let merged = merge_reads(&first, &second, None, 0, "O").expect("two characters run across the page");
-        assert!(merged.text.contains("Il"), "{}", merged.text);
+    fn second_read_lines_that_run_down_the_page_join_at_the_confidence_gate() {
+        // The automatic read of test_documents/pdf/ocr_test_rotated_270.pdf on a build host. The sparse
+        // read holds no line.
+        let first = hocr(&[]);
+        let second = hocr(&[
+            (
+                [3106, 308, 3183, 2097],
+                94,
+                "Docling bundles PDF document conversion to",
+            ),
+            (
+                [2994, 302, 3072, 2096],
+                95,
+                "JSON and Markdown in an easy self contained",
+            ),
+            ([2882, 307, 2959, 627], 95, "package"),
+        ]);
+        let merged = merge_reads(&first, &second, None, 0, "").expect("the three lines read at the gate");
+        assert_eq!(merged.text.split_whitespace().count(), 15, "{}", merged.text);
     }
 
     #[test]
-    fn a_second_read_word_that_overlaps_a_first_read_word_does_not_join_the_line() {
+    fn a_second_read_line_that_runs_down_the_page_rewords_a_first_read_line_only_at_the_confidence_gate() {
+        // The tall line of the second read covers the short line of the first read and holds its word.
+        let first_lines = [([180, 200, 260, 230], 40, "alpha")];
+        let first = hocr(&first_lines);
+        let second_at = |confidence| hocr(&[([180, 100, 240, 400], confidence, "alpha bravo charlie")]);
+        assert!(
+            merge_reads(&first, &second_at(60), None, 0, "alpha").is_none(),
+            "under the gate the turned line takes no part in the merge"
+        );
+        let merged = merge_reads(&first, &second_at(80), None, 0, "alpha").expect("at the gate the line joins");
+        assert_eq!(merged.text, "alpha bravo charlie");
+    }
+
+    #[test]
+    fn a_line_of_two_characters_taller_than_wide_does_not_run_down_the_page() {
+        let tall = [200, 100, 220, 160];
+        assert!(!line_of(tall, &[("Il", tall)]).runs_down_the_page());
+        assert!(line_of(tall, &[("Ill", tall)]).runs_down_the_page());
+    }
+
+    #[test]
+    fn a_line_only_the_second_read_holds_under_the_confidence_gate_takes_no_place() {
+        // Two reads of test_documents/pdf/ocr_test_rotated_180.pdf on a build host, one markup character
+        // left out: both reads hold the upside-down text as stray characters, and the automatic read
+        // holds one line more than the sparse read.
+        let first_lines = [
+            ([1853, 2882, 2172, 2959], 32, "ese yoed"),
+            (
+                [383, 3106, 2172, 3183],
+                32,
+                "0] UOISJBAUOD JUBSLUNDOP 4qGd se}pung 8ulj90q",
+            ),
+        ];
+        let first = hocr(&first_lines);
+        let second = hocr(&[
+            ([1853, 2882, 2172, 2959], 32, "ese yoed"),
+            (
+                [384, 2994, 2178, 3072],
+                36,
+                "peule}Uuoo jjes Asee ue Ul UMOpyJe|,) PUB NOS",
+            ),
+            (
+                [383, 3106, 2172, 3183],
+                27,
+                "0] UOISJOAUOD JUBSLUNDOP 4qqd s98)]pung sulj90q",
+            ),
+        ]);
+        assert!(
+            merge_reads(&first, &second, None, 0, &text_of(&first_lines)).is_none(),
+            "the page keeps its first read"
+        );
+    }
+
+    #[test]
+    fn a_line_only_the_second_read_holds_at_the_confidence_gate_takes_its_place() {
+        let first = hocr(&[([400, 800, 600, 830], 70, "alpha")]);
+        let second_at = |confidence| hocr(&[([100, 100, 400, 130], confidence, "bravo charlie")]);
+        let gate = confidence_gate() as u32;
+        assert!(merge_reads(&first, &second_at(gate - 1), None, 0, "alpha").is_none());
+        let merged = merge_reads(&first, &second_at(gate), None, 0, "alpha").expect("the line reads at the gate");
+        assert_eq!(merged.text, "bravo charlie\n\nalpha");
+    }
+
+    #[test]
+    fn a_merged_page_keeps_the_word_confidence_statistics_of_the_first_read() {
+        let mut statistics = crate::ocr::hocr_parser::RetainedWordConfidenceStats::default();
+        statistics.record(32.0);
+        let mut output = Output::plain("first".to_owned(), "text/plain");
+        output.retained_hocr_confidence_stats = Some(statistics);
+        let merged = Merged {
+            text: "first second".to_owned(),
+            document: InternalDocument::new("ocr"),
+        };
+        let inputs = MergeInputs {
+            first_hocr: String::new(),
+            second_hocr: String::new(),
+            first_text: "first".to_owned(),
+            page_offset: 0,
+            markdown: false,
+            first_filtered: false,
+        };
+        take_merged(&mut output, merged, inputs);
+        assert_eq!(output.raw_content, "first second");
+        let kept = output
+            .retained_hocr_confidence_stats
+            .expect("the statistics of the first read stay");
+        assert_eq!((kept.word_count(), kept.mean()), (1, Some(32)));
+    }
+
+    #[test]
+    fn a_second_read_that_lacks_a_number_of_one_digit_leaves_the_first_read_whole() {
+        let first = hocr(&[([10, 100, 210, 130], 40, "(8) total")]);
+        let second = hocr(&[([10, 100, 210, 130], 90, "(a1 total due")]);
+        assert!(
+            merge_reads(&first, &second, None, 0, "(8) total").is_none(),
+            "the list number is a word of the first read"
+        );
+    }
+
+    #[test]
+    fn a_second_read_that_splits_the_words_elsewhere_leaves_the_place_to_the_first_read() {
         // The second read splits the line elsewhere: its middle word lies across the gap between two
         // first-read words and overlaps each by less than half.
         let first = vec![line_of(
@@ -1035,10 +1155,10 @@ mod tests {
             first: vec![0],
             second: vec![0],
         };
-        let mut replacements = HashMap::new();
-        reflow_place(&place, &first, &second, &mut replacements);
-        let words: Vec<&str> = replacements[&first[0].key].iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(words, ["charlie", "delta"]);
+        assert_eq!(
+            better_reading(&place, &first, &second, confidence_gate()),
+            Reading::First
+        );
     }
 
     #[test]
@@ -1063,30 +1183,6 @@ mod tests {
         reflow_place(&place, &first, &second, &mut replacements);
         let words: Vec<&str> = replacements[&first[1].key].iter().map(|w| w.text.as_str()).collect();
         assert_eq!(words, ["charlie", "golf"]);
-    }
-
-    #[test]
-    fn a_first_read_word_the_second_read_rewords_stays_and_a_new_word_joins_the_line() {
-        let first = vec![line_of(
-            [10, 100, 210, 130],
-            &[("(8)", [10, 100, 40, 130]), ("total", [50, 100, 120, 130])],
-        )];
-        let second = vec![line_of(
-            [10, 100, 210, 130],
-            &[
-                ("(a1", [10, 100, 42, 130]),
-                ("total", [50, 100, 120, 130]),
-                ("due", [130, 100, 200, 130]),
-            ],
-        )];
-        let place = Place {
-            first: vec![0],
-            second: vec![0],
-        };
-        let mut replacements = HashMap::new();
-        reflow_place(&place, &first, &second, &mut replacements);
-        let words: Vec<&str> = replacements[&first[0].key].iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(words, ["(8)", "total", "due"]);
     }
 
     #[test]

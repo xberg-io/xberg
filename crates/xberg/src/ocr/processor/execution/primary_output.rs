@@ -41,7 +41,7 @@ pub(super) struct Output {
 }
 
 impl Output {
-    fn plain(raw_content: String, mime_type: &str) -> Self {
+    pub(super) fn plain(raw_content: String, mime_type: &str) -> Self {
         Self {
             raw_content,
             mime_type: mime_type.to_string(),

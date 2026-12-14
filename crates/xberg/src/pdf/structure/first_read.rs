@@ -14,7 +14,8 @@
 //!    holds against a line of the first read) and where a heading block begins or ends. A line only the
 //!    second read holds inside a heading block follows the block.
 //! 4. A paragraph made of the lines of one heading block keeps the level of the block. A line of a
-//!    heading block is the first read's line: its text, its place and its size.
+//!    heading block is the first read's line: its text, its place and its size. The words the second
+//!    read added to it follow it as a line only the second read holds.
 //!
 //! Every function here does nothing on a page that has no merged segment.
 
@@ -77,6 +78,56 @@ fn made_or_reworded_by_second_read(segment: &SegmentData) -> bool {
     }
 }
 
+/// The words of `merged` that `first` lacks, in order. A word is its letters and digits in lower case, and
+/// each word of `first` stands for one word of `merged`.
+fn words_beyond(merged: &str, first: &str) -> String {
+    let key = |word: &str| {
+        word.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let mut held: HashMap<String, usize> = HashMap::new();
+    for word in first.split_whitespace() {
+        *held.entry(key(word)).or_default() += 1;
+    }
+    let mut beyond: Vec<&str> = Vec::new();
+    for word in merged.split_whitespace() {
+        let key = key(word);
+        if key.is_empty() {
+            continue;
+        }
+        match held.get_mut(&key) {
+            Some(count) if *count > 0 => *count -= 1,
+            _ => beyond.push(word),
+        }
+    }
+    beyond.join(" ")
+}
+
+/// The words the second read added to a line of a heading block, as a line only the second read holds.
+/// `merged` is the line as the merge made it and `line` the first read's line. The new line takes the part
+/// of the merged box that the first read's box leaves, on the side where more of it lies.
+fn added_words_line(mut merged: SegmentData, line: &SegmentData) -> Option<SegmentData> {
+    let text = words_beyond(&merged.text, &line.text);
+    if text.is_empty() {
+        return None;
+    }
+    let line_right = line.x + line.width;
+    let left = (line.x - merged.x).max(0.0);
+    let right = (merged.x + merged.width - line_right).max(0.0);
+    if left >= right && left > 0.0 {
+        merged.width = left;
+    } else if right > 0.0 {
+        merged.x = line_right;
+        merged.width = right;
+    }
+    merged.text = text;
+    merged.ink_extent = None;
+    merged.merge_read = Some(Box::new(MergeRead::SecondOnly));
+    Some(merged)
+}
+
 /// The lines of the first read, each as the first read alone placed it. The lines of a page that is not
 /// merged are its own.
 pub(super) fn first_read_view(segments: &[SegmentData]) -> Cow<'_, [SegmentData]> {
@@ -120,7 +171,8 @@ pub(super) fn in_one_heading_block(above: &SegmentData, below: &SegmentData) -> 
 /// Ties each line of the first read on the page to the heading paragraph the first read's own assembly
 /// makes of it. `assemble` is the page's paragraph assembly. The tie is the identity of the line, so a
 /// line the second read reworded or moved stays in its block. A line of a heading block becomes the first
-/// read's line again: the second read changes no heading.
+/// read's line again: the second read changes no heading. The words the second read added to the line stay
+/// on the page, as a line only the second read holds, after the line.
 pub(super) fn tie_heading_blocks(
     mut segments: Vec<SegmentData>,
     assemble: impl FnOnce(Vec<SegmentData>) -> Vec<PdfParagraph>,
@@ -140,7 +192,8 @@ pub(super) fn tie_heading_blocks(
             }
         }
     }
-    for segment in &mut segments {
+    let mut added: Vec<(usize, SegmentData)> = Vec::new();
+    for (position, segment) in segments.iter_mut().enumerate() {
         let in_heading_block = match segment.merge_read.as_deref_mut() {
             Some(MergeRead::First(first)) => {
                 first.heading = blocks.get(&first.id).copied();
@@ -153,8 +206,13 @@ pub(super) fn tie_heading_blocks(
             _ => false,
         };
         if in_heading_block {
+            let merged = segment.clone();
             as_first_read_line(segment);
+            added.extend(added_words_line(merged, segment).map(|line| (position, line)));
         }
+    }
+    for (position, line) in added.into_iter().rev() {
+        segments.insert(position + 1, line);
     }
     segments
 }
@@ -432,7 +490,7 @@ mod tests {
     #[test]
     fn a_line_of_a_heading_block_takes_the_first_reads_text_place_and_size() {
         let page = vec![
-            segment("a heading reworded", 123.0, Some(first(0, None))),
+            segment("First, TEXT", 123.0, Some(first(0, None))),
             segment("a body line reworded", 90.0, Some(first(1, None))),
         ];
         let tied = tie_heading_blocks(page, |lines| {
@@ -441,6 +499,7 @@ mod tests {
                 paragraph(vec![lines[1].clone()], None),
             ]
         });
+        assert_eq!(tied.len(), 2, "the second read added no word to the heading line");
         assert_eq!(
             (tied[0].text.as_str(), tied[0].x, tied[0].y, tied[0].font_size),
             ("first text", 20.0, 500.0, 12.0),
@@ -450,6 +509,38 @@ mod tests {
             tied[1].text, "a body line reworded",
             "a body line keeps the merged words"
         );
+    }
+
+    #[test]
+    fn the_words_the_second_read_added_to_a_heading_line_follow_it_as_a_line_of_the_second_read() {
+        let mut heading = segment("left first text added words", 123.0, Some(first(0, None)));
+        (heading.x, heading.width) = (10.0, 210.0);
+        let page = vec![heading, segment("a body line reworded", 90.0, Some(first(1, None)))];
+        let tied = tie_heading_blocks(page, |lines| {
+            vec![
+                paragraph(vec![lines[0].clone()], Some(6)),
+                paragraph(vec![lines[1].clone()], None),
+            ]
+        });
+        let texts: Vec<&str> = tied.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["first text", "left added words", "a body line reworded"]);
+        assert!(heading_block(&tied[0]).is_some(), "the heading line stays in its block");
+        assert!(
+            is_second_only(&tied[1]),
+            "the added words are a line only the second read holds"
+        );
+        assert_eq!(
+            (tied[1].x, tied[1].width),
+            (100.0, 120.0),
+            "the line lies where the merged line is wider than the first read's line"
+        );
+    }
+
+    #[test]
+    fn words_beyond_takes_each_word_of_the_first_read_once() {
+        assert_eq!(words_beyond("Total total (8) due", "total 8"), "total due");
+        assert_eq!(words_beyond("first text", "First, TEXT"), "");
+        assert_eq!(words_beyond("a - b", "a"), "b", "a mark alone is no word");
     }
 
     #[test]
