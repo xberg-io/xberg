@@ -20,6 +20,10 @@ const ROW_BASELINE_SPREAD_EM: f32 = 0.4;
 /// title set six times the body size would otherwise reach the first body line under it. ~keep
 const ROW_REACH_MAX_SIZE_RATIO: f32 = 1.5;
 
+/// Widest gap, in ems of the smaller word, between two title-sized words that reach past the capped
+/// row reach: words of one title sit a space apart, headings of two columns a gutter apart. ~keep
+const TITLE_WORD_GAP_EM: f32 = 1.0;
+
 /// Widest gap between two words of one run, in ems of the row's median size. A wider gap is a
 /// gutter or a table column, and the text on either side is leveled on its own. ~keep
 const RUN_MAX_WORD_GAP_EM: f32 = 3.0;
@@ -173,7 +177,8 @@ fn median(mut values: Vec<f32>) -> Option<f32> {
 /// Group `members` into rows anchored (not chained) on their topmost baseline, then cut each row,
 /// left to right, at every gap wider than `RUN_MAX_WORD_GAP_EM`. No size above
 /// [`ROW_REACH_MAX_SIZE_RATIO`] times `page_size` widens the reach between a word and a smaller
-/// one; two title-sized words keep their own reach.
+/// one; two title-sized words keep their own reach only within [`TITLE_WORD_GAP_EM`] of a word of
+/// the row.
 fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec<Vec<usize>> {
     let reach_size_cap = page_size * ROW_REACH_MAX_SIZE_RATIO;
     members.sort_by(|&a, &b| {
@@ -188,8 +193,13 @@ fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec
         let joins = rows.last().is_some_and(|row| {
             let anchor = &spans[row[0]];
             let (size, other) = (anchor.font_size, spans[index].font_size);
-            let reach = ROW_BASELINE_SPREAD_EM * size.max(other).min(reach_size_cap.max(size.min(other)));
-            anchor.bbox.y - spans[index].bbox.y <= reach
+            let drop = anchor.bbox.y - spans[index].bbox.y;
+            let title_size = size.min(other);
+            drop <= ROW_BASELINE_SPREAD_EM * size.max(other).min(reach_size_cap)
+                || (drop <= ROW_BASELINE_SPREAD_EM * title_size
+                    && row.iter().any(|&member| {
+                        horizontal_gap(&spans[member].bbox, &spans[index].bbox) <= TITLE_WORD_GAP_EM * title_size
+                    }))
         });
         match rows.last_mut() {
             Some(row) if joins => row.push(index),
@@ -217,6 +227,11 @@ fn word_runs(spans: &[TextSpan], mut members: Vec<usize>, page_size: f32) -> Vec
         runs.push(run);
     }
     runs
+}
+
+/// The horizontal distance between two boxes, zero where they overlap.
+fn horizontal_gap(a: &Rect, b: &Rect) -> f32 {
+    (b.x - (a.x + a.width)).max(a.x - (b.x + b.width)).max(0.0)
 }
 
 /// The median ratio of the largest to the smallest word size within the runs that hold at least

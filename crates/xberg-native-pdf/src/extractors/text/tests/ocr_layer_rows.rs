@@ -309,3 +309,24 @@ fn words_of_one_large_title_still_share_a_row() {
     assert_eq!(read.len(), BODY.len() + 1, "{read:?}");
     assert_eq!(read[0].1, "Annual report");
 }
+
+/// Two large headings of separate columns, 20 points apart and a gutter apart, are two lines: the
+/// title reach joins only words a space apart.
+#[test]
+fn large_headings_of_two_columns_keep_their_own_baselines() {
+    let font = widths_font();
+    let left_width: f32 = b"Overview"
+        .iter()
+        .map(|&b| font.get_glyph_width(u16::from(b)))
+        .sum::<f32>()
+        / 1000.0
+        * 60.0;
+    let right_x = 90.0 + left_width + 100.0;
+    let headings = format!("60 0 0 60 90 680 Tm (Overview) Tj 60 0 0 60 {right_x} 660 Tm (Results) Tj ET");
+    let stream = format!("{}{headings}", layer(3, &BODY).strip_suffix("ET").unwrap());
+    let read = lines_by_baseline(&spans(&stream));
+
+    assert_eq!(read.len(), BODY.len() + 2, "{read:?}");
+    assert_eq!(read[0], (680.0, "Overview".to_string()));
+    assert_eq!(read[1], (660.0, "Results".to_string()));
+}
