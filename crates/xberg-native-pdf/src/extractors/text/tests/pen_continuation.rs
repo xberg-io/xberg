@@ -924,23 +924,70 @@ fn h09c_the_opening_character_of_the_second_hidden_show_decides() {
     assert_eq!(words(&apart), "21083 Public,", "{}", runs(&apart));
 }
 
-/// A digit opens a word like a letter does: a hidden "2" after "flow" or after "21083" stays apart. ~keep
+/// A digit opens a word like a letter does when it starts a run of two: "flow" + "2nd" and "21083" +
+/// "24" keep the gap. A show of one character is no word, so "flow" + "2" joins. ~keep
 #[test]
 fn h09d_a_hidden_show_opening_with_a_digit_keeps_the_gap() {
-    for (first, second) in [("flow", "2"), ("21083", "2"), ("flow", "2nd")] {
+    for (first, second) in [("flow", "2nd"), ("21083", "24")] {
         let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, first, second, -0.2, 3);
         assert_eq!(words(&spans), format!("{first} {second}"), "{}", runs(&spans));
     }
+    let single = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "2", -0.2, 3);
+    assert_eq!(runs(&single), "flow2");
 }
 
-/// A hidden show that opens with an opening mark starts a word, as `breaks_ocr_layer_word` takes it:
-/// "flow" + "(" keeps its space, as it does without the join of a hair of overlap. ~keep
+/// The hidden-layer word break takes "(" as the one opening mark that starts a word: "flow" + "(ab)"
+/// keeps its space. Every other mark joins the word before it, as it does at a gap of a word space: a
+/// hyphen, a bracket, a brace, a dollar sign, a quote, and the closing ")" and ".". ~keep
 #[test]
-fn h09e_a_hidden_show_opening_with_an_opening_mark_keeps_the_gap() {
-    for second in ["\\(", "\\(2\\)", "[a]", "{a}", "-through", "$5", "\"quoted", "'quoted"] {
-        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", second, -0.2, 3);
-        let expected = format!("flow {}", second.replace('\\', ""));
-        assert_eq!(words(&spans), expected, "{}", runs(&spans));
+fn h09e_only_an_opening_parenthesis_starts_a_hidden_word() {
+    let apart = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "(ab)", -0.2, 3);
+    assert_eq!(words(&apart), "flow (ab)", "{}", runs(&apart));
+    for (shown, text) in [
+        ("[ab]", "[ab]"),
+        ("{ab}", "{ab}"),
+        ("-known", "-known"),
+        ("$50", "$50"),
+        ("\"ab", "\"ab"),
+        ("'ab", "'ab"),
+        ("\\)ab", ")ab"),
+        (".ab", ".ab"),
+    ] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", shown, -0.2, 3);
+        assert_eq!(runs(&spans), format!("flow{text}"), "flow + {text}");
+    }
+}
+
+/// A hyphenated word keeps its hyphen at a hair of overlap in a hidden layer, as it does at every
+/// gap of a word space: "well" + "-known" at -0.028 em reads "well-known". ~keep
+#[test]
+fn h09f_a_hidden_hyphenated_word_stays_whole() {
+    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "well", "-known", -0.336, 3);
+    assert_eq!(runs(&spans), "well-known");
+}
+
+/// A hidden layer that shows a word in pieces keeps the pieces joined at a hair of overlap when one side
+/// of the seam holds a single letter or digit: "thro" + "u" + "g" + "h" and "t" + "hrough" read
+/// "through", and "W." + "hrough" reads "W.hrough" because the "." ends a one-letter tail. ~keep
+#[test]
+fn h09g_a_hidden_layer_shown_in_one_letter_pieces_stays_whole() {
+    let font = std_font("Helvetica");
+    for (pieces, whole) in [
+        (vec!["thro", "u", "g", "h"], "through"),
+        (vec!["t", "hrough"], "through"),
+        (vec!["W.", "hrough"], "W.hrough"),
+    ] {
+        let mut stream = format!("BT /F1 12 Tf 3 Tr 100 {Y} TD ");
+        for (index, piece) in pieces.iter().enumerate() {
+            if index > 0 {
+                let advance = units(&font, pieces[index - 1]) / 1000.0 * 12.0 - 0.05;
+                stream.push_str(&format!("{advance:.4} 0 TD "));
+            }
+            stream.push_str(&format!("({piece}) Tj "));
+        }
+        stream.push_str("ET");
+        let spans = extract(font.clone(), &stream);
+        assert_eq!(runs(&spans), whole, "{pieces:?}");
     }
 }
 
