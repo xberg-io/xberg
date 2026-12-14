@@ -78,12 +78,12 @@ impl<'a> StringEnds<'a> {
     /// Where the dictionary that opens with `<<` at `data[open]` ends.
     ///
     /// `Closed(end)`: the matching `>>`, however far it lies; a `>>` or `<<` inside a closed string, a hex string
-    /// or a `%` comment counts for nothing. `Recovered(end)`: the dictionary never closes and ends at the start of
-    /// the first later stop line that lies wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<` (the bytes
-    /// between are dropped). A string in the dictionary that never closes ends it only when no stop line comes
-    /// before the `(`; then the string ends it at its own stop line, as [`literal_string_end`] finds it, and the
-    /// window of that line is counted from the `(`. `Unclosed`: no `>>` and no such line; callers keep their old
-    /// handling.
+    /// or a `%` comment counts for nothing. A dictionary that never closes ends at the first stop line that lies
+    /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<`: `Recovered` at its start, and the bytes between
+    /// are dropped. If a string that never closes comes first, inside that distance, the string ends the dictionary
+    /// at its own stop line, as [`literal_string_end`] finds it, with the window counted from the `(`. If the first
+    /// stop line ends past that distance, or neither comes within it, the answer is `Unclosed`, and callers keep
+    /// their old handling.
     pub(super) fn dict_end(&mut self, open: usize) -> StringEnd {
         if !self.unclosed_dicts.as_ref().is_some_and(|record| record.holds(open)) {
             match self.scan_dictionary(open) {
@@ -93,12 +93,10 @@ impl<'a> StringEnds<'a> {
             }
         }
         let string = self.unclosed_dicts.as_ref().and_then(|record| record.string);
-        match (
-            self.open_recovery_end(open, open + 2, string.unwrap_or(usize::MAX)),
-            string,
-        ) {
-            (StringEnd::Unclosed, Some(string)) => self.end(string),
-            (end, _) => end,
+        match self.open_recovery_end(open, open + 2, string.unwrap_or(usize::MAX)) {
+            Walk::StopLine(end) => StringEnd::Recovered(end),
+            Walk::Paren(string) => self.end(string),
+            Walk::Nothing => StringEnd::Unclosed,
         }
     }
 
@@ -109,7 +107,10 @@ impl<'a> StringEnds<'a> {
     pub(super) fn hex_string_end(&mut self, open: usize) -> StringEnd {
         match self.closing_hex_end(open) {
             Some(end) => StringEnd::Closed(end),
-            None => self.open_recovery_end(open, open + 1, usize::MAX),
+            None => match self.open_recovery_end(open, open + 1, usize::MAX) {
+                Walk::StopLine(end) => StringEnd::Recovered(end),
+                Walk::Paren(_) | Walk::Nothing => StringEnd::Unclosed,
+            },
         }
     }
 
@@ -126,20 +127,21 @@ impl<'a> StringEnds<'a> {
         end
     }
 
-    /// Where a dictionary or hex string that never closes ends: `Recovered` at the first stop line that lies
-    /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the opener at `data[open]`, else `Unclosed`. The scan
-    /// starts at `from`, after the opener. It passes closed strings, hex strings and comments whole, so a line
-    /// inside one is never a stop line; the lines of a string that never closes are stop line candidates, as for
-    /// the string itself. The scan stops before `stop_before`, the `(` of a string that ends the dictionary by its
-    /// own rule when no stop line comes first.
-    fn open_recovery_end(&mut self, open: usize, from: usize, stop_before: usize) -> StringEnd {
+    /// Where the walk from a dictionary or hex string that never closes ends, line by line from `from`, after the
+    /// opener at `data[open]`, inside the `STRING_RECOVERY_LOOKAHEAD` bytes after it. The walk passes closed
+    /// strings, hex strings and comments whole, so a line inside one is never a stop line. It ends at the first
+    /// stop line, judged as a whole line even when it holds the `(` at `stop_before`: `StopLine` when the line ends
+    /// inside the window, `Nothing` when it ends past it. It ends at `Paren` when it reaches `stop_before` first,
+    /// inside the window, and at `Nothing` when the window or the scan budget ends first.
+    fn open_recovery_end(&mut self, open: usize, from: usize, stop_before: usize) -> Walk {
         let data = self.data;
         let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
         let allowed = RECOVERY_SCAN_BUDGET_PER_BYTE
             .saturating_mul(data.len())
             .saturating_sub(self.recovery_scanned);
         let mut i = from;
-        let mut end = StringEnd::Unclosed;
+        let mut end = Walk::Nothing;
+        let mut crossing = false;
         while i < window_end.min(stop_before) && i - from < allowed {
             count_scan_step();
             match data[i] {
@@ -152,7 +154,12 @@ impl<'a> StringEnds<'a> {
                     // break may count as one break. ~keep
                     i += 1;
                     if is_stop_line_in_window(data, i, window_end) {
-                        end = StringEnd::Recovered(i);
+                        end = Walk::StopLine(i);
+                        break;
+                    }
+                    let line_end = data.len().min(i + STRING_RECOVERY_LOOKAHEAD + 1);
+                    if is_stop_line_in_window(data, i, line_end) {
+                        crossing = true;
                         break;
                     }
                 }
@@ -160,6 +167,9 @@ impl<'a> StringEnds<'a> {
             }
         }
         self.recovery_scanned += i - from;
+        if matches!(end, Walk::Nothing) && !crossing && stop_before < window_end && i >= stop_before {
+            end = Walk::Paren(stop_before);
+        }
         end
     }
 
@@ -491,6 +501,16 @@ impl UnclosedDicts {
     fn holds(&self, open: usize) -> bool {
         self.openers.binary_search(&open).is_ok()
     }
+}
+
+/// How the walk from an opener that never closes ends.
+enum Walk {
+    /// At the start of a stop line that lies wholly inside the window of the opener.
+    StopLine(usize),
+    /// At the `(` of the first string that never closes, inside the window, with no stop line before it.
+    Paren(usize),
+    /// At a stop line that ends past the window, at the end of the window, or at the end of the scan budget.
+    Nothing,
 }
 
 enum DictScan {

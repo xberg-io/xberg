@@ -6,6 +6,8 @@
 
 use super::*;
 
+mod dict_walk_tests;
+
 fn resync_len(data: &[u8]) -> usize {
     StringEnds::new(data).resync_len(data)
 }
@@ -537,10 +539,10 @@ fn dictionary_with_an_unclosed_string_ends_at_the_first_stop_line() {
     assert_eq!(dict_end(&inside, 0), StringEnd::Recovered(32_767));
     let crossing = stop_line_at("<< /K (broken", 32_768, "0.5 sc\n");
     assert_eq!(dict_end(&crossing, 0), StringEnd::Unclosed);
-    // A stop line before the string that crosses the window of the `<<` is no stop line; the `(` lies past that
-    // window, and the string ends the dictionary at its own stop line.
+    // A first stop line that crosses the window of the `<<` gives the dictionary no end, also when a string that
+    // never closes follows it.
     let straddling = stop_line_at("<< /K 1", 32_762, "0.5 sc\n(broken\n");
-    assert_eq!(dict_end(&straddling, 0), StringEnd::Recovered(at(&straddling, "0.6 g")));
+    assert_eq!(dict_end(&straddling, 0), StringEnd::Unclosed);
 }
 
 /// `<< /K 1`, `lines` text lines, then a `(` that never closes and a colour line, then one more text line.
