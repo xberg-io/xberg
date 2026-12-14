@@ -69,6 +69,12 @@ pub(super) fn is_delimiter(line: &str, ch: char) -> bool {
     line.len() >= MIN_DELIMITER_RUN && line.chars().all(|c| c == ch)
 }
 
+/// `true` when `line` is a page break (`<<<`) or thematic break (`'''`) of `ch`: Asciidoctor
+/// accepts three or more.
+pub(super) fn is_layout_break(line: &str, ch: char) -> bool {
+    line.len() >= 3 && line.chars().all(|c| c == ch)
+}
+
 /// Section level for a `== Heading` line: the number of leading `=` characters.
 pub(super) fn section_level(line: &str) -> Option<usize> {
     let equals = line.chars().take_while(|c| *c == '=').count();
