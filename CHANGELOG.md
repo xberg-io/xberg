@@ -223,7 +223,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **asciidoc:** a `<<<` page break and a `'''` thematic break are read as markup instead of being kept as paragraph text: `<<<` becomes a page break and `'''` is dropped. Block attributes and a block title written before either break are cleared there, as other blocks clear them, so they no longer apply to the block after it (#4235).
+- **asciidoc:** a `<<<` page break and a `'''` thematic break (three or more characters) on a line that starts a block are read as markup instead of being kept as paragraph text: `<<<` becomes a page break and `'''` is dropped. Block attributes and a block title written before either break are cleared there, as other blocks clear them, so they no longer apply to the block after it (#4235).
 - **ocr:** Candle OCR backends no longer fail `backend_options` validation when caching is disabled (`--no-cache`, `use_cache = false`) (#4275).
 - **pdf:** a `gs` operator whose ExtGState has `/Font [fontRef size]` now sets the text font and size as `Tf` does, in rendering and in text extraction; text shown after it used to keep the previous font, or none, so a page that selects its font only through an ExtGState rendered and extracted blank (#4223).
 - **pdf:** a Type 3 glyph procedure is clipped by the clip in force where the text is shown, both a `W n` clip and the `/BBox` or caller clip of the form it is shown in, instead of painting past it; the procedure's own clip narrows that clip (#4222).

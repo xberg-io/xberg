@@ -11,6 +11,7 @@
 //! - **Delimited blocks**: `----` listing blocks (with the language from a preceding
 //!   `[source,lang]` attribute line), `....` literal blocks, `____` quote blocks and
 //!   `====` example blocks.
+//! - **Breaks**: `<<<` becomes a page break and the `'''` thematic break is dropped.
 //! - **Admonitions**: both the inline `NOTE: text` form and the `[NOTE]` + `====` block
 //!   form.
 //! - **Tables**: `|===` delimited tables, including multi-line rows, become structured
@@ -39,9 +40,10 @@ use std::borrow::Cow;
 
 mod syntax;
 use syntax::{
-    MathNotation, can_close_macro, count_columns, is_delimiter, list_marker, macro_delimiters, parse_attribute_entry,
-    parse_block_attributes, parse_block_title, parse_constrained_span, parse_inline_macro, parse_link_macro,
-    parse_math_macro, parse_passthrough, section_level, single_attribute, split_inline_admonition, split_table_row,
+    MathNotation, can_close_macro, count_columns, is_delimiter, is_layout_break, list_marker, macro_delimiters,
+    parse_attribute_entry, parse_block_attributes, parse_block_title, parse_constrained_span, parse_inline_macro,
+    parse_link_macro, parse_math_macro, parse_passthrough, section_level, single_attribute, split_inline_admonition,
+    split_table_row,
 };
 
 /// Inline admonition labels recognised in the `LABEL: text` form.
@@ -228,20 +230,7 @@ impl<'a> AsciiDocParser<'a> {
             self.index += 1;
             return;
         }
-        // `<<<` is a page break and `'''` a thematic break: markup, not text.
-        if trimmed == "<<<" {
-            self.close_lists();
-            self.builder.push_page_break();
-            self.index += 1;
-            self.pending_attrs.clear();
-            self.pending_title = None;
-            return;
-        }
-        if trimmed == "'''" {
-            self.close_lists();
-            self.index += 1;
-            self.pending_attrs.clear();
-            self.pending_title = None;
+        if self.parse_break(trimmed) {
             return;
         }
         if let Some(entry) = parse_attribute_entry(trimmed) {
@@ -296,6 +285,25 @@ impl<'a> AsciiDocParser<'a> {
             return;
         }
         self.parse_paragraph();
+    }
+
+    /// Consume a `<<<` page break or `'''` thematic break line, returning whether it was one.
+    ///
+    /// Break lines are honored only where a block starts: inside a paragraph or a list
+    /// item Asciidoctor keeps them as text. ~keep
+    fn parse_break(&mut self, trimmed: &str) -> bool {
+        let page_break = is_layout_break(trimmed, '<');
+        if !page_break && !is_layout_break(trimmed, '\'') {
+            return false;
+        }
+        self.close_lists();
+        if page_break {
+            self.builder.push_page_break();
+        }
+        self.index += 1;
+        self.pending_attrs.clear();
+        self.pending_title = None;
+        true
     }
 
     fn parse_section_heading(&mut self, level: usize, trimmed: &str) {

@@ -334,6 +334,39 @@ fn should_not_emit_page_and_thematic_breaks_as_text() {
 }
 
 #[test]
+fn should_read_longer_break_lines_as_breaks() {
+    let doc = parse("Before.\n\n<<<<\n\n''''\n\nAfter.\n");
+    let kinds: Vec<_> = doc.elements.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [ElementKind::Paragraph, ElementKind::PageBreak, ElementKind::Paragraph]
+    );
+}
+
+#[test]
+fn should_keep_a_break_line_inside_a_paragraph_or_list_item_as_text() {
+    for (input, expected) in [
+        ("Before.\n<<<\nAfter.\n", "Before. <<< After."),
+        ("Before.\n'''\nAfter.\n", "Before. ''' After."),
+        ("* item\n<<<\n", "item <<<"),
+        ("* item\n'''\n", "item '''"),
+    ] {
+        let doc = parse(input);
+        let texts: Vec<_> = doc
+            .elements
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Paragraph | ElementKind::ListItem { .. }))
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(texts, [expected], "{input:?}");
+        assert!(
+            doc.elements.iter().all(|e| e.kind != ElementKind::PageBreak),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
 fn should_not_carry_block_attributes_or_titles_across_a_break() {
     for brk in ["<<<", "'''"] {
         let doc = parse(&format!("[cols=2]\n{brk}\n\n|===\n|A |B |C |D\n|===\n"));
