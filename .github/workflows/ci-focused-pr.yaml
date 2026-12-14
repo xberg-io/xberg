@@ -8,6 +8,8 @@ on:
       - ".github/workflows/ci-focused-pr.yaml"
       - ".github/workflows/ci-rust.yaml"
       - ".github/actions/setup-onnx-runtime/**"
+      # The word check installs its system libraries with a local action, so a change there runs the check. ~keep
+      - ".github/actions/**"
       - "scripts/ci/actions/setup-onnx-runtime/**"
       - "crates/**"
       - "packages/**"
@@ -361,17 +363,16 @@ jobs:
           test -s reference/commit.txt
           echo "Reference: run $run_id, commit $(cat reference/commit.txt)"
 
-      # A push checks the range before..after. A manual run (no before), a first push of a branch (before is all
-      # zeros) and a forced push (before is gone) check the last commit, because no such commit is in the history.
-      # A renamed file counts under both names. ~keep
+      # The range starts at the commit of the reference, the last commit that every document was read at. A newer push
+      # cancels the run of an older push, so a range that starts at the push itself would lose the commits of a
+      # cancelled run; this range holds them, and the newest run is never cancelled. A reference commit that the
+      # history lacks leaves the last commit alone. A renamed file counts under both names. ~keep
       - name: Select the documents that the pushed commits reach
         id: select
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
           base="HEAD^1"
-          if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            base="$BEFORE"
+          if git cat-file -e "$(cat reference/commit.txt 2>/dev/null)^{commit}" 2>/dev/null; then
+            base="$(cat reference/commit.txt)"
           fi
           echo "changed paths in $base..HEAD"
           git diff --name-only --no-renames "$base" HEAD | tee changed.txt

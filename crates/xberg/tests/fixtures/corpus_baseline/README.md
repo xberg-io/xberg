@@ -23,7 +23,7 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 
 | file | content |
 |---|---|
-| `manifest.tsv` | `path status words ocr noise cost_s mime` for each document, the commit and the `test_documents` commit; the lists of one shard also hold its row count (`# documents`) and the document count of the corpus (`# universe`) |
+| `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
 | `commit.txt` | the commit of the run that wrote the lists |
 
@@ -69,8 +69,14 @@ After the reference holds the loss, the line has no effect while the word stays 
 
 The job `corpus-words` of `ci-focused-pr.yaml` checks the documents that a push to main can change.
 It runs after the merge, because CI runs on main only: no check runs before the merge of a pull request.
-It reads the changed paths of the pushed commits and compares the selected documents with the reference.
-A loss shows on the commit that caused it, not at the next nightly run.
+It reads the paths that changed since the commit of the reference and compares the selected documents with the
+reference. A newer push cancels the run of an older push, so the range starts at the reference and not at the push:
+the commits of a cancelled run stay in the range of the newest run. A reference with no usable commit gives the last
+commit alone. A loss shows on the commit that caused it or on a later one, not at the next nightly run.
+
+A push starts the job only when it changes a path of the `on.push.paths` filter of the workflow. A path outside the
+filter starts no check, and the next push that passes the filter checks it. `test_corpus_words_job.py` fails when a
+path that `reach.json` lists under `everything` is outside the filter.
 
 A change to one extractor does not need every document.
 `scripts/ci/corpus-reach.py select` reads the changed paths and the reference, and prints the documents that the
@@ -97,8 +103,9 @@ extractor (`STALE`), an extractor lists no MIME type (`NOMIME`), or a MIME type 
 (`UNRESOLVED`). Add the new extractor to `reach.json` with the value `own`. The formats of an extractor come from
 its source, never from the map.
 
-`scripts/ci/test_corpus_words_job.py` runs the shell steps of the job against stubs: the range of the pushed
-commits, the reference download, the run flag and the `--only` list.
+`scripts/ci/test_corpus_words_job.py` runs the job against stubs, with each condition, `env:` and `with:` of the
+workflow read as data: the range of commits, the reference download, the run flag, the `--only` list, and the steps
+that run for each event.
 
 `corpus-baseline.py run --only FILE` reads and compares the documents named in FILE and no others. The 90% floors
 count those documents. A lost word in another document is not read.
