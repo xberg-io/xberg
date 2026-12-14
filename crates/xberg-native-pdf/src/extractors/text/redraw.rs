@@ -24,11 +24,11 @@ pub(super) struct DrawMark {
     shift: (f32, f32),
 }
 
-/// Where one glyph lies: its pen along the run and its rounded line across it.
+/// Where one glyph lies: its pen along the run and its line across it, in points.
 #[derive(Clone, Copy)]
 struct Place {
     pen: f32,
-    line: i32,
+    line: f32,
 }
 
 impl TjBuffer {
@@ -51,19 +51,20 @@ impl TjBuffer {
     }
 
     /// Where each glyph lies. The line of a draw is the run's own line moved by the draw's shift across it,
-    /// which is the page's `x` for a run turned a quarter and its `y` for an upright one.
+    /// which is the page's `x` for a run turned a quarter and its `y` for an upright one. It is not rounded:
+    /// the distance between two lines is what `drop_redrawn_draws` judges.
     fn glyph_places(&self) -> Vec<Place> {
         let vertical = (self.rotation_degrees.rem_euclid(180.0) - 90.0).abs() < 0.01;
         let origin = if vertical { self.user_pos_x } else { self.user_pos_y };
         let mut places = Vec::with_capacity(self.char_widths.len());
-        let (mut pen, mut line) = (0.0f32, origin.round() as i32);
+        let (mut pen, mut line) = (0.0f32, origin);
         let mut next = 0;
         for (i, width) in self.char_widths.iter().enumerate() {
             while next < self.draws.len() && self.draws[next].glyph <= i {
                 let mark = self.draws[next];
                 let across = if vertical { mark.shift.0 } else { mark.shift.1 };
                 pen = mark.pen;
-                line = (origin + across).round() as i32;
+                line = origin + across;
                 next += 1;
             }
             places.push(Place { pen, line });
@@ -91,8 +92,8 @@ impl TjBuffer {
             })
     }
 
-    /// Drops every draw whose glyphs all lie on a glyph of an earlier draw
-    /// (same character, same line, closer than the character-overlap bar), and returns how many glyphs went.
+    /// Drops every draw whose glyphs all lie on a glyph of an earlier draw (same character, closer than the
+    /// character-overlap bar both along the line and across it), and returns how many glyphs went.
     /// A draw that has one glyph of its own stays whole: a glyph-wise drop would garble narrow glyphs.
     pub(super) fn drop_redrawn_draws(&mut self) -> usize {
         if self.draws.is_empty() {
@@ -112,8 +113,8 @@ impl TjBuffer {
             let (place, advance) = (places[i], self.char_widths[i] * scale);
             (i.saturating_sub(MAX_TWIN_DISTANCE)..first).any(|q| {
                 chars[q] == chars[i]
-                    && places[q].line == place.line
                     && TextExtractor::overlaps_as_one_glyph(advance, (places[q].pen - place.pen) * scale)
+                    && TextExtractor::overlaps_as_one_glyph(advance, places[q].line - place.line)
             })
         };
         let mut gone = vec![false; chars.len()];

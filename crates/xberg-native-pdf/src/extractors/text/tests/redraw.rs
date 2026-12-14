@@ -145,6 +145,19 @@ fn should_look_for_the_twin_of_a_glyph_only_a_bounded_number_of_glyphs_back() {
 }
 
 #[test]
+fn should_look_back_exactly_a_thousand_and_twenty_four_glyphs_for_the_twin_of_a_glyph() {
+    let twice = |glyphs: usize| {
+        let word = "a".repeat(glyphs);
+        text_of(&format!(
+            "BT /F1 10 Tf 1 0 0 1 72 700 Tm ({word}) Tj 1 0 0 1 72.45 700 Tm ({word}) Tj ET"
+        ))
+        .len()
+    };
+    assert_eq!(twice(1024), 1024, "the twin of each glyph is 1024 glyphs back");
+    assert_eq!(twice(1025), 2050, "the twin of the first glyph is 1025 glyphs back");
+}
+
+#[test]
 fn should_keep_a_second_draw_whose_letters_differ_from_the_first_at_the_same_places() {
     let stream = "BT /F1 10 Tf 1 0 0 1 72 700 Tm (people) Tj 1 0 0 1 72.45 700 Tm (peopld) Tj ET";
     assert_eq!(text_of(stream), "peoplepeopld");
@@ -195,11 +208,17 @@ fn should_keep_the_second_draw_of_a_run_turned_a_quarter_when_it_lies_a_point_or
 }
 
 #[test]
-fn should_keep_the_second_draw_of_a_turned_run_whose_line_moved_while_its_pen_barely_did() {
-    // On a turned run the move across the line is also the pen of the draw: 1.4 pt is inside the bar of `p`
-    // and `o` (1.5 pt), so only the line tells the two draws apart.
-    let stream = "BT /F1 10 Tf 0 1 -1 0 100.5 300.5 Tm (pop) Tj 0 1 -1 0 101.9 300.95 Tm (pop) Tj ET";
-    assert_eq!(glyphs_of(stream), 6);
+fn should_judge_the_second_draw_of_a_turned_run_whose_line_moved_while_its_pen_barely_did() {
+    // On a turned run the move across the line is the page's x, and the pen moves 0.45 pt: the bar of `p` and
+    // `o` is 1.5 pt, so only the distance across the line tells the two draws apart.
+    let twice = |across: f32| {
+        glyphs_of(&format!(
+            "BT /F1 10 Tf 0 1 -1 0 100.5 300.5 Tm (pop) Tj 0 1 -1 0 {} 300.95 Tm (pop) Tj ET",
+            100.5 + across
+        ))
+    };
+    assert_eq!(twice(1.4), 3, "1.4 pt across is inside the bar");
+    assert_eq!(twice(1.6), 6, "1.6 pt across is outside the bar");
 }
 
 #[test]
@@ -211,7 +230,7 @@ fn should_judge_the_line_of_a_run_turned_half_a_turn_by_the_matrix_it_was_drawn_
         ))
     };
     assert_eq!(twice(0.0), 6, "no offset");
-    assert_eq!(twice(0.25), 6, "0.25 pt across, inside the rounded line");
+    assert_eq!(twice(0.25), 6, "0.25 pt across, inside the bar of every glyph");
     assert_eq!(twice(3.0), 12, "3 pt across");
 }
 
@@ -434,6 +453,22 @@ fn should_keep_the_second_draw_of_a_run_with_a_glyph_whose_width_is_missing() {
     assert_eq!(buffer.unicode, "peoplepeople");
 }
 
+#[test]
+fn should_keep_the_second_draw_of_a_run_that_has_more_characters_than_widths() {
+    // The second draw shows two characters on one width, so the widths still add up to the pen of the run:
+    // only the count of characters against the count of widths tells that the glyphs cannot be placed.
+    let mut buffer = empty_buffer();
+    buffer.unicode.push('a');
+    buffer.char_widths.push(5.0);
+    buffer.accumulated_width = 5.0;
+    buffer.mark_draw(0.45, 0.0, 0.45);
+    buffer.unicode.push_str("aa");
+    buffer.char_widths.push(5.0);
+    buffer.accumulated_width = 5.45;
+    assert_eq!(buffer.drop_redrawn_draws(), 0);
+    assert_eq!(buffer.unicode, "aaa");
+}
+
 /// The text of every span of `stream` under a font whose code `\200` stands for `target`, in one string.
 fn ligature_text_of(target: &str, stream: &[u8]) -> String {
     let mut extractor = TextExtractor::new();
@@ -559,4 +594,59 @@ fn should_drop_the_second_draw_of_a_long_run_whose_summed_widths_differ_in_the_l
         }
     }
     assert_eq!(buffer.drop_redrawn_draws(), glyphs);
+}
+
+/// `people` drawn at `matrix` and a baseline `y`, then once for each `(dx, dy)` move of the origin, and the
+/// number of glyphs that come out.
+fn drawn_at_line(matrix: &str, y: f32, moves: &[(f32, f32)]) -> usize {
+    let mut stream = format!("BT /F1 10 Tf {matrix} 72 {y} Tm (people) Tj ");
+    for (dx, dy) in moves {
+        stream.push_str(&format!("/F1 10 Tf {matrix} {} {} Tm (people) Tj ", 72.0 + dx, y + dy));
+    }
+    stream.push_str("ET");
+    glyphs_of(&stream)
+}
+
+#[test]
+fn should_show_a_word_once_when_a_baseline_on_a_rounding_border_moves_a_fraction_of_a_point() {
+    for (y, dy) in [(700.4, 0.3), (700.45, 0.1), (700.55, -0.1), (700.3, 0.5)] {
+        assert_eq!(
+            drawn_at_line("1 0 0 1", y, &[(0.0, dy)]),
+            6,
+            "baseline {y}, second draw {dy} pt up"
+        );
+    }
+    assert_eq!(
+        drawn_at_line("1 0 0 1", 700.4, &[(0.45, 0.3)]),
+        6,
+        "baseline 700.4, second draw 0.45 pt right and 0.3 pt up"
+    );
+}
+
+#[test]
+fn should_show_a_word_once_when_three_draws_straddle_a_rounding_border() {
+    assert_eq!(drawn_at_line("1 0 0 1", 700.45, &[(0.0, 0.1), (0.3, 0.2)]), 6);
+}
+
+#[test]
+fn should_show_a_word_once_when_a_stretched_run_on_a_rounding_border_is_drawn_twice() {
+    assert_eq!(drawn_at_line("2 0 0 1", 700.4, &[(0.45, 0.3)]), 6);
+}
+
+#[test]
+fn should_show_a_label_once_when_a_form_draws_it_twice_across_a_rounding_border() {
+    let stream = "BT /F1 10 Tf 1 0 0 1 72 700.4 Tm (date) Tj 1 0 0 1 72 700.65 Tm (date) Tj ET";
+    assert_eq!(text_of(stream), "date");
+}
+
+#[test]
+fn should_judge_the_line_by_the_distance_across_it_and_not_by_the_whole_point_it_rounds_to() {
+    let twice = |y: f32, dy: f32| drawn_at_line("1 0 0 1", y, &[(0.0, dy)]);
+    assert_eq!(
+        twice(700.0, 0.6),
+        6,
+        "0.6 pt across is inside the bar of every glyph, in two whole points"
+    );
+    assert_eq!(twice(700.5, 1.6), 12, "1.6 pt across is outside the bar of `p` and `o`");
+    assert_eq!(twice(700.4, 2.1), 12, "2.1 pt across is outside the cap");
 }
