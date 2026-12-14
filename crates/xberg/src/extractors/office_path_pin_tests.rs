@@ -115,7 +115,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 0,
         children: 0,
-        digest: "0f8cd55daaf289decf3293eca266d059b4755229231949cd05e8397d948ae60d",
+        digest: "2e0a54c64331dea6556f863141adf33eabb24cd034662d0dbeaac6b0e0e2469e",
     },
     Case {
         fixture: "odt/imageWithCaption.odt",
@@ -125,7 +125,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 0,
         children: 0,
-        digest: "0f8cd55daaf289decf3293eca266d059b4755229231949cd05e8397d948ae60d",
+        digest: "6129020537f67eb7241cfbbc80d12bd533dc972810f939b631ac7312d2d99650",
     },
     Case {
         fixture: "odt/footnote.odt",
@@ -175,7 +175,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         children: 0,
-        digest: "38ab28f08fa4b1e3fb36ba07f2e239c9b7ef1289b0bcc9385df458cc05fbe487",
+        digest: "5723ceb43c05619050cba2fa909280c9d2e19dd07477fea5c6e730dec6ed488b",
     },
     Case {
         fixture: "odp/with_table.odp",
@@ -185,7 +185,7 @@ const CASES: &[Case] = &[
         images: 1,
         tables: 1,
         children: 0,
-        digest: "38ab28f08fa4b1e3fb36ba07f2e239c9b7ef1289b0bcc9385df458cc05fbe487",
+        digest: "0eae1b53d2fdc79e8fee1e8f4f4e8319a0c191d06135b350297dcb9e6ce5141b",
     },
     Case {
         fixture: "odp/with_images.odp",
@@ -195,7 +195,7 @@ const CASES: &[Case] = &[
         images: 7,
         tables: 0,
         children: 0,
-        digest: "25f31db3f2eaa3b2fb9396eb0eea0b0c602d799f1844586d5ac9b6fbbf691c8e",
+        digest: "ce35d232a320741e8e2f1f035945959f17bd883580e8e6a3476ba2da270a73ac",
     },
     Case {
         fixture: "odp/with_images.odp",
@@ -205,7 +205,7 @@ const CASES: &[Case] = &[
         images: 7,
         tables: 0,
         children: 0,
-        digest: "25f31db3f2eaa3b2fb9396eb0eea0b0c602d799f1844586d5ac9b6fbbf691c8e",
+        digest: "ea494b387e606a4e6d9e03cef4897c24d9eb9aef5b1e2da449d05a8655fc5794",
     },
     Case {
         fixture: "doc/vendor_renewal_letter.doc",

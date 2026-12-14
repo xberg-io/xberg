@@ -21,8 +21,9 @@ use crate::pdf::document::page::text::segments::PdfPageTextSegments;
 use crate::pdf::points::PdfPoints;
 use crate::pdf::rect::PdfRect;
 use crate::utils::mem::{create_byte_buffer, create_sized_buffer};
-use crate::utils::utf16le::{get_pdfium_utf16le_bytes_from_str, get_string_from_pdfium_utf16le_bytes};
-use bytemuck::cast_slice;
+use crate::utils::utf16le::{
+    get_pdfium_utf16le_bytes_from_str, get_string_from_pdfium_utf16_units, get_string_from_pdfium_utf16le_bytes,
+};
 use std::fmt::{Display, Formatter};
 use std::os::raw::{c_double, c_int};
 use std::ptr::null_mut;
@@ -396,7 +397,7 @@ impl<'a> PdfPageText<'a> {
 
         // `written` counts the terminator.
         let units = (written as usize - 1).min(buffer.len());
-        get_string_from_pdfium_utf16le_bytes(cast_slice(&buffer[..units]).to_vec()).unwrap_or_default()
+        get_string_from_pdfium_utf16_units(&buffer[..units]).unwrap_or_default()
     }
 
     /// Returns all page text with corrected word spacing, filtering out spurious
@@ -451,7 +452,7 @@ impl<'a> PdfPageText<'a> {
 
         assert_eq!(result, chars_count);
 
-        get_string_from_pdfium_utf16le_bytes(cast_slice(buffer.as_slice()).to_vec()).unwrap_or_default()
+        get_string_from_pdfium_utf16_units(buffer.as_slice()).unwrap_or_default()
     }
 
     /// Returns text within the given rectangle with corrected word spacing.
