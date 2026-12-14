@@ -107,8 +107,24 @@ its source, never from the map.
 workflow read as data: the range of commits, the reference download, the run flag, the `--only` list, and the steps
 that run for each event.
 
+`scripts/ci/test_corpus_report.py` runs `run` and then `report` against a fake `gh` that records its calls.
+`scripts/ci/test_main_only_ci.py` keeps the report jobs to their permissions, their triggers and their queue.
+
 `corpus-baseline.py run --only FILE` reads and compares the documents named in FILE and no others. The 90% floors
 count those documents. A lost word in another document is not read.
+
+## Issues for regressions
+
+Every `run` also writes `findings.json` to its output folder. It holds one row for each document that got worse (its MIME type, the kind of the regression and up to 50 lost words), the documents that read `ok`, and the findings that fail the whole run. A loss that the ledger accepts has no row. The file is not part of the reference.
+
+The command `corpus-baseline.py report` reads the `findings.json` of the shards and keeps the issues of the repository in step with it. It runs in one job of each workflow that checks words on main: `report` in `ci-corpus-baseline.yaml` (nightly run) and `corpus-report` in `ci-focused-pr.yaml` (push to main that selected documents). Each job has `issues: write` and uses the token of the workflow. Both jobs share one queue and never cancel a report that runs.
+A job runs after a red word check, because a lost word is what it reports. It never runs for a manual run or a pull request. The command also checks `GITHUB_EVENT_NAME` and `GITHUB_REF`, and prints `SKIP` when the run is not a nightly or push run on main.
+
+The command files one issue for each MIME type and first red commit, and lists each issue under one epic. A new issue names the last green commit, the first red commit and one command that reproduces the loss. One run files at most `--limit` new issues (default 10); the epic names the MIME types that wait for a later run.
+A later run changes an issue only when its documents change. It comments the change and rewrites the list. When every document of an issue reads its words again, the command closes the issue with a link to the commits that fixed it.
+If the reference changes, the command closes the issues of the old reference as not planned, because the check no longer compares with their commit.
+If the run fails as a whole (`UNREAD`, `EMPTY`, `THIN`, `SHRUNK`, `MISSING`, `INCOMPLETE`, a shard without findings, or shards that compare with different references), the command files one run issue and changes no group issue. It closes the run issue when the run is whole again.
+If the run has no reference, the command files nothing.
 
 ## Local run
 

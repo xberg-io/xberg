@@ -454,6 +454,7 @@ class Sandbox(unittest.TestCase):
             "github": {"ref": case.ref, "repository": case.repository, "event_name": case.event, "token": "tok"},
             "inputs": {"python_callback_smoke": case.smoke} if case.event == "workflow_dispatch" else {},
             "steps": {},
+            "runner": {"temp": str(self.tmp / "runner")},
         }
         outcome = Outcome()
         if not condition(job.get("if"), context, failed=False):
@@ -758,7 +759,11 @@ def expected_steps(job: dict, verdict: str | None, failed_at: str | None = None)
         wanted |= {label for label in gated if label not in (FETCH_SOME_STEP, FETCH_FULL_STEP)}
         wanted.add(FETCH_SOME_STEP if verdict == "some" else FETCH_FULL_STEP)
     ordered = [label for label in after if label in wanted]
-    return ordered[: ordered.index(failed_at) + 1] if failed_at else ordered
+    if not failed_at:
+        return ordered
+    cut = ordered.index(failed_at) + 1
+    always = {(s.get("name") or s.get("uses")) for s in job["steps"] if "always()" in str(s.get("if"))}
+    return ordered[:cut] + [label for label in ordered[cut:] if label in always]
 
 
 class WiringTests(Sandbox):

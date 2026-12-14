@@ -11,6 +11,7 @@
     "scripts/ci/corpus-reach.py",
     "scripts/ci/test_corpus_baseline.py",
     "scripts/ci/test_corpus_reach.py",
+    "scripts/ci/test_corpus_report.py",
     "scripts/ci/test_corpus_words_job.py"
   ],
   "nothing": [
