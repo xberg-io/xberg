@@ -1312,8 +1312,14 @@ fn try_retarget_cmyk_via_embedded_profile(
         .and_then(Object::as_integer)
         .filter(|n| *n == 4)
         .map(|n| n as u8)?;
-    let bytes = resolved_stream.decode_stream_data().ok()?;
-    let src_profile = std::sync::Arc::new(crate::color::IccProfile::parse(bytes, declared_n)?);
+    let parse = || {
+        let bytes = resolved_stream.decode_stream_data().ok()?;
+        crate::color::IccProfile::parse(bytes, declared_n)
+    };
+    let src_profile = match stream_obj.as_reference() {
+        Some(reference) => doc.icc_cache.profile(reference, i64::from(declared_n), parse),
+        None => parse().map(std::sync::Arc::new),
+    }?;
 
     // Identity retarget — both profiles are byte-identical, so any
     // transform we built would round-trip the input through Lab and
