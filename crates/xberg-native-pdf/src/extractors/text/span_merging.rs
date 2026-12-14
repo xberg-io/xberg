@@ -238,14 +238,21 @@ impl<'doc> TextExtractor<'doc> {
             let continues_pen = marks[span_idx].continues_pen;
             // A standard-14 font has known glyph widths, so its gap is honest. A lower-case letter
             // followed by an upper-case one is a word start ("Plans" + "Non-U.S."), and keeps the
-            // correction: a hair of overlap there still holds a space. ~keep
+            // correction: a hair of overlap there still holds a space. Two strings of an OCR text
+            // layer (render mode 3) are the exception: the layer shows each recognised word in a stock
+            // font at the box of the word on the scan, so the font's widths are not the scan's and a
+            // hair of overlap between two words says nothing about them being one word. ~keep
             let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
                 && span.text.chars().next().is_some_and(char::is_uppercase);
+            let between_ocr_layer_words = preceding_is_ocr_layer && span_is_ocr_layer;
             let reliable_widths = continues_pen
                 || self
                     .fonts
                     .get(current.font_name.as_str())
-                    .map(|f| f.has_explicit_widths() || (f.has_standard_font_metrics() && !starts_new_word))
+                    .map(|f| {
+                        f.has_explicit_widths()
+                            || (f.has_standard_font_metrics() && !starts_new_word && !between_ocr_layer_words)
+                    })
                     .unwrap_or(true);
             let space_gap = corrected_space_gap(
                 gap,

@@ -877,12 +877,35 @@ fn h05_fallback_width_font_keeps_its_space_at_a_hair_of_overlap() {
     assert_eq!(words(&spans), "inter national", "{}", runs(&spans));
 }
 
-/// A hidden text layer (render mode 3) writes each word as its own show; two shows that overlap by a
-/// hair in a standard font are one word. ~keep
+/// A hidden text layer (render mode 3) writes each recognised word as its own show, in a stock font
+/// whose widths are not the scan's. The hair of overlap between two such words is no signal that
+/// they are one word, so the layer keeps its space. The same shows drawn visible (render mode 0)
+/// still join: only the render mode decides this input. ~keep
 #[test]
-fn h06_hidden_text_layer_joins_a_hair_of_overlap() {
-    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
-    assert_eq!(runs(&spans), "flowthrough");
+fn h06_hidden_text_layer_keeps_its_space_at_a_hair_of_overlap() {
+    let hidden = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
+    assert_eq!(words(&hidden), "flow through", "{}", runs(&hidden));
+    let visible = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 0);
+    assert_eq!(runs(&visible), "flowthrough");
+}
+
+/// The shape of a scanned page's text layer: one text object, hidden Helvetica, each word its own
+/// show, the next word placed by a `TD` of whole points. The stock widths put "flow" 0.34 pt and "and"
+/// 0.02 pt past the start of the word after it, so both seams overlap by a hair, and both are word
+/// breaks. ~keep
+#[test]
+fn h09_hidden_layer_placed_by_whole_point_offsets_keeps_every_word_apart() {
+    let font = std_font("Helvetica");
+    assert!((units(&font, "flow") / 1000.0 * 12.0 - 21.336).abs() < 0.01);
+    assert!((units(&font, "and") / 1000.0 * 12.0 - 20.016).abs() < 0.01);
+    let stream = format!(
+        "BT /F1 12 Tf 3 Tr 1 0 0 1 100 {Y} Tm (Since) Tj 26 0 TD (flow) Tj 21 0 TD (through) Tj 37 0 TD (weak) Tj \
+         0 0 TD -190 -12 TD (series,) Tj 31 0 TD (and) Tj 20 0 TD (nearly) Tj 31 0 TD (equal) Tj ET"
+    );
+    let spans = extract(font, &stream);
+    let text = words(&spans);
+    assert!(text.contains("flow through"), "{}", runs(&spans));
+    assert!(text.contains("and nearly"), "{}", runs(&spans));
 }
 
 /// Every seam but lower-case then upper-case joins at a hair of overlap, as `pdftotext` joins it: a

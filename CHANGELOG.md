@@ -425,6 +425,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (engine):** the `ModelProvider`, `DefaultModelProvider`, `ModelId`, `StructuredPolicy` and `DefaultStructuredPolicy` Rust traits and types in `xberg::engine::seams` are removed; nothing in xberg consulted them, and `Engine` offers no way to inject them. Use `LayoutModelManager` and `heuristics::choose_call_mode` directly.
 - **pdf:** a short line set below two columns, such as a note under the first column, is read after both columns, not between the two halves of the column set. This holds on a dense two-column page and on a page read with the column-aware reading order. In Markdown, HTML and Djot output, a paragraph that stops short of the end of a sentence at the foot of one column and carries on in lowercase at the top of the next column stays one paragraph. (#4153)
+- **pdf:** two words of a hidden OCR text layer (render mode 3), each shown by its own operator in a standard-14 font, keep the space between them when they overlap by a hair of a point, so `flow through` and `and nearly` no longer read `flowthrough` and `andnearly`. The layer sets each word in a stock font at the box of the word on the scan, so the font's widths say nothing about where one word ends. The same overlap between two visible shows still joins them. (#4107)
 
 ## [1.5.5] - 2026-11-30
 
