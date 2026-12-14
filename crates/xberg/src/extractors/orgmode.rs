@@ -1602,6 +1602,16 @@ mod tests {
     }
 
     #[test]
+    fn test_colon_without_a_following_space_is_not_fixed_width() {
+        for line in [":LOGBOOK:", ":END:", ":smile:", ":-)", ":\tx"] {
+            assert!(!OrgModeExtractor::is_fixed_width_line(line), "{line:?}");
+        }
+        for line in [":", ": x", ":   indented"] {
+            assert!(OrgModeExtractor::is_fixed_width_line(line), "{line:?}");
+        }
+    }
+
+    #[test]
     fn test_inline_markup_accepts_org_emphasis_border_characters() {
         for (raw, text, inner) in [
             ("Is it *bold*?", "Is it bold?", "bold"),
