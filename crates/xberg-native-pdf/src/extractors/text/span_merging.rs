@@ -241,11 +241,21 @@ impl<'doc> TextExtractor<'doc> {
             // correction: a hair of overlap there still holds a space. ~keep
             let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
                 && span.text.chars().next().is_some_and(char::is_uppercase);
+            // The strings of an OCR text layer sit at the boxes of the scan and their glyphs are a stock
+            // font's, so the standard metrics do not measure the gap between two of them: two words of
+            // the scan that the stock font sets a hair apart are still two words. A show that opens with
+            // a closing mark ("," or ")") never starts a word, so it keeps the standard metrics. ~keep
+            let ocr_layer_pair = preceding_is_ocr_layer
+                && span_is_ocr_layer
+                && span.text.chars().next().is_some_and(opens_ocr_layer_word);
             let reliable_widths = continues_pen
                 || self
                     .fonts
                     .get(current.font_name.as_str())
-                    .map(|f| f.has_explicit_widths() || (f.has_standard_font_metrics() && !starts_new_word))
+                    .map(|f| {
+                        f.has_explicit_widths()
+                            || (f.has_standard_font_metrics() && !starts_new_word && !ocr_layer_pair)
+                    })
                     .unwrap_or(true);
             let space_gap = corrected_space_gap(
                 gap,
@@ -973,6 +983,13 @@ pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_ch
         (None, Some(range)) if current_blank => Some(range),
         _ => None,
     }
+}
+
+/// Whether a string of an OCR text layer opens a word with this character: a letter, a digit or an
+/// opening mark (the `(` that `breaks_ocr_layer_word` takes as a word start, a hyphen, a quote or a
+/// dollar sign). A closing mark such as "," or ")" opens none, so it stays with the word before. ~keep
+fn opens_ocr_layer_word(first: char) -> bool {
+    first.is_alphanumeric() || matches!(first, '(' | '[' | '{' | '-' | '$' | '"' | '\'')
 }
 
 /// Whether two strings of an OCR text layer meet at a word boundary: each side shows a run of at
