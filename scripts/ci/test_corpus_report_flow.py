@@ -129,6 +129,15 @@ class Reporting:
     def issue(self, number: int) -> dict:
         return self.state()["issues"][str(number)]
 
+    def listed(self, number: int) -> list[str]:
+        """The lines that the body of an issue lists under the relevant files, before the config line."""
+        return self.issue(number)["body"].split("```text\n", 1)[1].split("\nconfig:", 1)[0].split("\n")
+
+    def count(self, number: int) -> int:
+        found = re.search(r"(\d+) documents of the format", self.issue(number)["body"])
+        assert found, "the body names the number of documents"
+        return int(found[1])
+
     def by_title(self, start: str) -> list[int]:
         return [int(n) for n, i in self.state()["issues"].items() if i["title"].startswith(start)]
 
@@ -369,6 +378,102 @@ class PartialRunTests(Base):
         at = self.mark()
         self.ok(part([worse, *docs(3)[1:]]), commit=H3)
         assert self.comments(n, at) == [], "the unread documents had no change in the run between"
+        assert self.creates(at) == [], "the unread documents still belong to the group"
+        assert self.issue(n)["state"] == "open"
+
+    def test_should_keep_the_group_open_when_the_one_document_of_a_later_subset_run_recovers(self) -> None:
+        n, _ = self.worse_in_a_subset_run()
+        at = self.mark()
+        self.ok(part([], ok=["books/b0.epub"], scope="only"), commit=H3, event="push")
+        assert self.issue(n)["state"] == "open", "b1 and b2 were not read"
+        assert self.creates(at) == []
+
+    def worse_in_a_subset_run(self) -> tuple[int, dict]:
+        """Three documents lose words; a post-push run reads the first one alone, and it loses more."""
+        self.ok(part(docs(3)))
+        worse = row("books/b0.epub", words=(("alpha", 2), ("omega", 4)))
+        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        return self.group_of(), worse
+
+    def test_should_list_every_document_of_the_group_after_a_subset_run_changes_one(self) -> None:
+        n, _ = self.worse_in_a_subset_run()
+        assert self.count(n) == 3
+        assert self.listed(n) == [
+            "books/b0.epub: lost 6 words: alpha x2, omega x4",
+            "books/b1.epub: lost 2 words: alpha x2",
+            "books/b2.epub: lost 2 words: alpha x2",
+        ]
+        assert "xberg extract test_documents/books/b0.epub " in self.issue(n)["body"]
+
+    def test_should_keep_the_whole_list_through_the_nightly_runs_that_follow_a_subset_run(self) -> None:
+        n, worse = self.worse_in_a_subset_run()
+        at = self.mark()
+        self.ok(part([worse, *docs(3)[1:]]), commit=H3)
+        self.ok(part([worse, *docs(3)[1:]]), commit=H4)
+        assert len(self.listed(n)) == 3
+        assert self.count(n) == 3
+        assert self.patches(n, at) == []
+
+    def test_should_list_the_documents_that_remain_when_a_subset_run_reads_one_recovered(self) -> None:
+        self.ok(part(docs(3)))
+        n = self.group_of()
+        self.ok(part([], ok=["books/b0.epub"], scope="only"), commit=H2, event="push")
+        assert self.issue(n)["state"] == "open"
+        assert self.count(n) == 2
+        assert self.listed(n) == ["books/b1.epub: lost 2 words: alpha x2", "books/b2.epub: lost 2 words: alpha x2"]
+        assert "xberg extract test_documents/books/b1.epub " in self.issue(n)["body"], "the first document that is left"
+
+    def test_should_keep_the_line_of_an_unread_document_whose_path_ends_a_longer_path(self) -> None:
+        self.ok(part([row("b.epub"), row("x/b.epub")]))
+        n = self.group_of()
+        worse = row("x/b.epub", words=(("alpha", 2), ("omega", 4)))
+        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        assert self.listed(n) == ["b.epub: lost 2 words: alpha x2", "x/b.epub: lost 6 words: alpha x2, omega x4"]
+
+    def test_should_count_the_documents_that_a_cut_list_leaves_out_after_a_subset_run(self) -> None:
+        words = tuple((f"w{j:03d}", 1) for j in range(50))
+        many = [row(f"large/folder/with/a/long/path/document-{k:04d}.epub", words=words) for k in range(300)]
+        self.ok(part(many))
+        n = self.group_of()
+        worse = row(many[0]["path"], words=(*words, ("zzz", 5)))
+        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        body = self.issue(n)["body"]
+        shown = self.listed(n)
+        assert len(body) < 60_000
+        assert self.count(n) == 300
+        assert "zzz x5" in shown[0], "the document that the run read is listed with its new loss"
+        assert shown[-1] == f"and {300 - (len(shown) - 1)} more documents", shown[-1]
+
+
+class DigestTests(Base):
+    """A group comments when a document, its kind, its lost words or its lost total changes, each alone."""
+
+    def comments_for(self, before: dict, after: dict) -> int:
+        self.ok(part([before]))
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part([after]), commit=H2)
+        return len(self.comments(n, at))
+
+    def test_should_comment_when_only_the_lost_words_change(self) -> None:
+        before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
+        assert self.comments_for(before, {**before, "lost_words": [["alpha", 2], ["gamma", 1]]}) == 1
+
+    def test_should_comment_when_only_the_kind_changes(self) -> None:
+        before = row("books/b0.epub", kind="fails")
+        assert self.comments_for(before, {**before, "kind": "timeout"}) == 1
+
+    def test_should_comment_when_only_the_lost_total_changes(self) -> None:
+        before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
+        assert self.comments_for(before, {**before, "lost_total": before["lost_total"] + 1}) == 1
+
+    def test_should_comment_when_only_the_number_of_distinct_lost_words_changes(self) -> None:
+        before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
+        assert self.comments_for(before, {**before, "lost_distinct": before["lost_distinct"] + 1}) == 1
+
+    def test_should_not_comment_when_the_row_is_the_same(self) -> None:
+        before = row("books/b0.epub", words=(("alpha", 2), ("beta", 1)))
+        assert self.comments_for(before, dict(before)) == 0
 
 
 class RunFailureTests(Base):

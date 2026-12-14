@@ -589,13 +589,9 @@ def group_title(mime: str, rows: list[Record], red: str) -> str:
     return f"bug({title_scope(mime, [r['path'] for r in rows])}): {n} {noun} {phrase} since {red[:7]}"
 
 
-def rows_digest(rows: list[Record]) -> str:
-    flat = [[r["path"], r["kind"], r["lost_total"], r["lost_distinct"], r["lost_words"]] for r in sorted_rows(rows)]
+def row_digest(r: Record) -> str:
+    flat = [r["path"], r["kind"], r["lost_total"], r["lost_distinct"], r["lost_words"]]
     return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
-
-
-def sorted_rows(rows: list[Record]) -> list[Record]:
-    return sorted(rows, key=lambda r: r["path"])
 
 
 def doc_line(r: Record) -> str:
@@ -606,26 +602,40 @@ def doc_line(r: Record) -> str:
     return f"{r['path']}: lost {r['lost_total']} words: {shown}" + (f" and {more} more words" if more > 0 else "")
 
 
-def group_body(a: argparse.Namespace, mime: str, rows: list[Record], kept: list[str], state: Record) -> str:
-    """The body of a group issue in the form of the bug template; the list of documents shrinks to fit the budget."""
-    first = sorted_rows(rows)[0]["path"] if rows else (kept[0] if kept else "")
-    by_loss = sorted(rows, key=lambda r: (-r["lost_total"], r["path"]))
+FILES_HEAD = "### Relevant files and configuration\n\n```text\n"
+CONFIG_LINE = "config: scripts/ci/corpus-baseline/config.json"
+
+
+def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
+    """The lines that an earlier body lists for these documents; a document that the list cut has none."""
+    listed = body.partition(FILES_HEAD)[2].partition(f"\n{CONFIG_LINE}")[0].split("\n")
+    return {p: line for p in paths for line in listed if line.startswith(f"{p}: ")}
+
+
+def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:
+    """The body of a group issue in the form of the bug template.
+
+    The state names every document of the group; `lines` holds the line of each document that is listed. The list
+    shrinks to fit the budget and counts the documents that it leaves out.
+    """
+    docs = len(state["docs"])
+    listed = [lines[p] for p in sorted(lines)]
     tail = (
         f"\n<!-- corpus-regression: {mime} {state['red']} -->\n"
         f"<!-- corpus-regression-state: {encode_state(state)} -->\n"
     )
-    for limit in range(len(by_loss), -1, -25):
-        lines = [doc_line(r) for r in by_loss[:limit]]
-        if len(by_loss) > limit:
-            lines.append(f"and {len(by_loss) - limit} more documents")
-        files = "\n".join([*lines, "config: scripts/ci/corpus-baseline/config.json", f"run: {a.run_url}"])
+    for limit in range(len(listed), -1, -25):
+        shown = listed[:limit]
+        if docs > limit:
+            shown.append(f"and {docs - limit} more documents")
+        files = "\n".join([*shown, CONFIG_LINE, f"run: {a.run_url}"])
         body = (
-            f"### Description\n\n{len(rows) + len(kept)} documents of the format {mime} regress against the "
+            f"### Description\n\n{docs} documents of the format {mime} regress against the "
             f"reference. Last green commit: {state['ref']}. First red commit: {state['red']}. "
             f"Commits between them: {state['between']}.\n\n"
             f"### Steps to reproduce\n\nBuild the CLI at {state['red']} and run:\n\n```\n"
-            f"xberg extract test_documents/{first} --config scripts/ci/corpus-baseline/config.json --format json\n```"
-            f"\n\n### Relevant files and configuration\n\n```text\n{files}\n```\n"
+            f"xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
+            f"--format json\n```\n\n{FILES_HEAD}{files}\n```\n"
         )
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
@@ -724,7 +734,7 @@ class Reporter:
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
         gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
-        changed = [r for r in mine if rows_digest([r]) != state["rows"].get(r["path"])]
+        changed = [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
@@ -737,12 +747,12 @@ class Reporter:
                 lines += ["These documents read their words again:", *[f"- {p}" for p in gone]]
             lines += [f"- {doc_line(r)}" for r in changed]
             self.comment(issue, "\n".join(lines))
-            docs = {**dict.fromkeys(kept, "kept"), **{r["path"]: r["kind"] for r in mine}}
+            docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
             new = {**state, "docs": docs}
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
-            new["rows"] |= {r["path"]: rows_digest([r]) for r in mine}
-            body = group_body(self.a, state["mime"], mine, kept, new)
-            self.call("PATCH", f"issues/{issue['number']}", {"body": body})
+            new["rows"] |= {r["path"]: row_digest(r) for r in mine}
+            listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
+            self.call("PATCH", f"issues/{issue['number']}", {"body": group_body(self.a, state["mime"], listed, new)})
 
     def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
         """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
@@ -755,10 +765,11 @@ class Reporter:
                 "red": self.a.commit,
                 "between": between,
                 "docs": {r["path"]: r["kind"] for r in group},
-                "rows": {r["path"]: rows_digest([r]) for r in group},
+                "rows": {r["path"]: row_digest(r) for r in group},
             }
             title = group_title(mime, group, self.a.commit)
-            self.opened.append(self.file(title, group_body(self.a, mime, group, [], state)))
+            listed = {r["path"]: doc_line(r) for r in group}
+            self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
 
     def commits_between(self, low: str, high: str) -> Any:

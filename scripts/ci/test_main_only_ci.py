@@ -50,6 +50,7 @@ REPORT_PERMISSIONS = {"contents": "read", "issues": "write"}
 REPORT_CONCURRENCY = {"group": "corpus-regression-report", "cancel-in-progress": False, "queue": "max"}
 # The shard upload that the report downloads: the file of one shard, and no error when a shard wrote none.
 REPORT_TIMEOUT = 15
+REPORT_PARTS = "parts"  # the download folder; without `merge-multiple` each shard keeps a subfolder in it ~keep
 FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words/findings.json", "retention-days": 1, "if-no-files-found": "ignore"}
 NIGHTLY_UPLOAD = "corpus-findings-part-${{ strategy.job-index }}"
 MISE_CORPUS_TASKS = Path(__file__).parents[2] / "mise-tasks" / "corpus.toml"
@@ -91,11 +92,15 @@ def report_job_violations(
         violations.append(f"{name}: one step runs the report with the token of the workflow")
     elif re.findall(r"--expect (\d+) ", runs[0]["run"]) != [str(shards)]:
         violations.append(f"{name}: the report expects the {shards} shard(s) that upload findings")
+    elif not all(arg in runs[0]["run"] for arg in ('--repo "$GITHUB_REPOSITORY"', '--commit "$GITHUB_SHA"')) or (
+        not runs[0]["run"].rstrip().endswith(f" {REPORT_PARTS}/*")
+    ):
+        violations.append(f"{name}: the report names its repository, its commit and the shard folders")
     if gate and gate not in condition:
         violations.append(f"{name}: the report runs only when the word check selected documents")
     downloads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
-    if len(downloads) != 1 or downloads[0].get("with", {}).get("pattern") != "corpus-findings-part-*":
-        violations.append(f"{name}: the report downloads the findings that the shards upload")
+    if len(downloads) != 1 or downloads[0].get("with") != {"pattern": "corpus-findings-part-*", "path": REPORT_PARTS}:
+        violations.append(f"{name}: the report downloads the findings of each shard into the folder {REPORT_PARTS}")
     if "secrets." in yaml.safe_dump(job):
         violations.append(f"{name}: the report uses no secret")
     checkouts = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
@@ -415,7 +420,7 @@ def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
     steps = [s["run"] for s in workflow["jobs"]["test"]["steps"] if "unittest" in s.get("run", "")]
     task = tomllib.loads(mise_tasks)["corpus:baseline:test"]["run"]
     files = [set(re.findall(r"scripts/ci/test_corpus_\w+\.py", text)) for text in (*steps, task)]
-    if len(steps) != 1 or files[0] != files[1] or not REPORT_TEST_FILES <= files[1]:
+    if len(steps) != 1 or files[0] != files[1] or not files[1] >= REPORT_TEST_FILES:
         return ["the test job and the mise task run the same files, the tests of the report included"]
     return []
 
