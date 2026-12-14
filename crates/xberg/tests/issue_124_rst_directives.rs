@@ -274,3 +274,61 @@ async fn should_keep_admonition_body_in_document_structure() {
         ]
     );
 }
+
+/// A body equal to its label (`.. note:: note`) is still a body, and a bare directive has none.
+#[tokio::test]
+async fn should_keep_admonition_body_that_repeats_its_label() {
+    use xberg::types::document_structure::NodeContent;
+
+    let rst = b"Intro.\n\n.. note:: note\n\n.. tip::\n";
+
+    let doctags_config = ExtractionConfig {
+        output_format: xberg::OutputFormat::DocTags,
+        ..ExtractionConfig::default()
+    };
+    let doctags = extract_bytes_document(rst, "text/x-rst", &doctags_config)
+        .await
+        .expect("admonitions should extract successfully");
+    assert_eq!(
+        doctags.content.matches("<text>note</text>").count(),
+        2,
+        "{:?}",
+        doctags.content
+    );
+    assert_eq!(
+        doctags.content.matches("<text>tip</text>").count(),
+        1,
+        "{:?}",
+        doctags.content
+    );
+
+    let config = ExtractionConfig {
+        include_document_structure: true,
+        ..ExtractionConfig::default()
+    };
+    let result = extract_bytes_document(rst, "text/x-rst", &config)
+        .await
+        .expect("admonitions should extract successfully");
+    let document = result.document.as_ref().expect("document structure");
+    let admonitions: Vec<(String, Vec<String>)> = document
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.content {
+            NodeContent::Admonition { kind, .. } => Some((
+                kind.clone(),
+                node.children
+                    .iter()
+                    .filter_map(|child| document.nodes[child.0 as usize].content.text().map(str::to_string))
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        admonitions,
+        [
+            ("note".to_string(), vec!["note".to_string()]),
+            ("tip".to_string(), vec![]),
+        ]
+    );
+}

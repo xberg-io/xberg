@@ -1106,7 +1106,7 @@ impl RstExtractor {
                     i += 1;
                 }
                 if !admonition_text.is_empty() {
-                    b.set_text(idx, &admonition_text);
+                    b.set_admonition_body(idx, &admonition_text);
                 }
                 continue;
             }

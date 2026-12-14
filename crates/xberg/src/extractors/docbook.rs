@@ -414,7 +414,7 @@ fn build_docbook_internal_document(
                             // The body is the admonition's own text, as in the other extractors;
                             // a paragraph after it rendered outside the callout, under the kind. ~keep
                             let idx = builder.push_admonition(tag, None, None);
-                            builder.set_text(idx, &admonition_text);
+                            builder.set_admonition_body(idx, &admonition_text);
                         }
                     }
                     "figure" => {

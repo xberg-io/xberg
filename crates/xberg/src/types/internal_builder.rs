@@ -26,8 +26,8 @@ use self::continuation::continuation_join;
 use super::document_structure::{ContentLayer, TextAnnotation};
 use super::extraction::BoundingBox;
 use super::internal::{
-    ElementKind, InternalDocument, InternalElement, InternalElementId, MARKDOWN_PLAIN_TEXT_ATTRIBUTE,
-    RECORD_GROUP_LABEL, Relationship, RelationshipKind, RelationshipTarget,
+    ADMONITION_BODY_ATTRIBUTE, ElementKind, InternalDocument, InternalElement, InternalElementId,
+    MARKDOWN_PLAIN_TEXT_ATTRIBUTE, RECORD_GROUP_LABEL, Relationship, RelationshipKind, RelationshipTarget,
 };
 use super::metadata::Metadata;
 use super::ocr_elements::{OcrBoundingGeometry, OcrConfidence, OcrElementLevel, OcrRotation};
@@ -697,6 +697,17 @@ impl InternalDocumentBuilder {
     pub fn set_owned_text(&mut self, index: u32, text: String) {
         if let Some(elem) = self.doc.elements.get_mut(index as usize) {
             elem.text = text;
+        }
+    }
+
+    /// Give an admonition its body, in place of the label `push_admonition` stored as its text.
+    /// The body is recorded explicitly, so a body equal to the label is still a body.
+    pub fn set_admonition_body(&mut self, index: u32, text: &str) {
+        if let Some(elem) = self.doc.elements.get_mut(index as usize) {
+            elem.text = text.into();
+            elem.attributes
+                .get_or_insert_with(AHashMap::new)
+                .insert(ADMONITION_BODY_ATTRIBUTE.to_string(), String::new());
         }
     }
 

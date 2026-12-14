@@ -441,7 +441,7 @@ impl<'a> AsciiDocParser<'a> {
         let idx = self.builder.push_admonition(kind, None, None);
         let (text, annotations) = self.parse_inline(body.trim());
         if !text.is_empty() {
-            self.builder.set_text(idx, &text);
+            self.builder.set_admonition_body(idx, &text);
         }
         if !annotations.is_empty() {
             self.builder.set_annotations(idx, annotations);

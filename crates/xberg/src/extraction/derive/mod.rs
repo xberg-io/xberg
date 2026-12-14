@@ -288,11 +288,10 @@ fn process_document_element(
 }
 
 /// Give an admonition node its body as a `Paragraph` child. `push_admonition` stores
-/// the label (title or kind) as the element text, so only text that replaced it is a body.
+/// the label (title or kind) as the element text, so the text is a body only where the
+/// extractor recorded one; the body of a Markdown or MyST admonition is in its sibling elements.
 fn push_admonition_body(ds: &mut DocumentStructure, admonition_idx: NodeIndex, elem: &mut InternalElement, index: u32) {
-    let attrs = elem.attributes.as_ref();
-    let label = attrs.and_then(|a| a.get("title").or_else(|| a.get("kind")));
-    if elem.text.is_empty() || label.is_some_and(|label| *label == elem.text) {
+    if elem.admonition_body().is_none() {
         return;
     }
     let text = std::mem::take(&mut elem.text);
