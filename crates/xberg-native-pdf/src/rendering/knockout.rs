@@ -1085,6 +1085,135 @@ mod tests {
     }
 
     #[test]
+    fn knockout_group_with_a_clip_of_another_size_keeps_the_whole_page() {
+        let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        let pixmap = Pixmap::new(8, 6).expect("canvas");
+        let mut clip = tiny_skia::Mask::new(4, 3).expect("clip");
+        clip.data_mut()[5] = 255;
+        let group = KnockoutGroup::new(&renderer, &pixmap, Some(&clip));
+        assert_eq!(group.backdrop.rgba.byte_len(), 8 * 6 * 4);
+        assert_eq!(group.accumulator.rgba.byte_len(), 8 * 6 * 4);
+    }
+
+    /// Scans `content` against `resources` of `doc`, where the font in force at the start is Type 3
+    /// when `inherited` is true.
+    fn scan_content(doc: &PdfDocument, content: &str, resources: &str, inherited: bool) -> bool {
+        let resources = crate::parser::parse_object(resources.as_bytes())
+            .expect("resources parse")
+            .1;
+        let operators = crate::content::parser::parse_content_stream(content.as_bytes()).expect("content");
+        may_show_type3_text(doc, &operators, &resources, inherited)
+    }
+
+    /// A document whose object 4 is `form`, written under the header `header`.
+    fn document_with_object(header: u32, form: &str) -> PdfDocument {
+        let mut bytes = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (number, body) in [
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, "<< /Type /Pages /Kids [] /Count 0 >>"),
+            (3, "<< >>"),
+            (header, form),
+        ] {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = bytes.len();
+        bytes.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+        for offset in &offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+        PdfDocument::from_bytes(bytes).expect("synthetic PDF")
+    }
+
+    fn scanned_form(entries: &str, content: &str) -> String {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] {entries} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        )
+    }
+
+    const SHOW: &str = "BT (a) Tj ET";
+    const FORM_RESOURCES: &str = "<< /XObject << /C 4 0 R >> >>";
+
+    #[test]
+    fn type3_scan_counts_the_inherited_and_the_restored_font() {
+        let doc = document_with_object(4, "<< >>");
+        let type1 = "<< /Font << /F1 << /Type /Font /Subtype /Type1 >> >> >>";
+        assert!(scan_content(&doc, SHOW, type1, true), "inherited Type 3 font");
+        assert!(!scan_content(&doc, SHOW, type1, false), "inherited other font");
+        let restored = "q BT /F1 12 Tf (a) Tj ET Q BT (a) Tj ET";
+        assert!(
+            scan_content(&doc, restored, type1, true),
+            "`Q` restores the Type 3 font"
+        );
+        assert!(!scan_content(&doc, restored, type1, false));
+        assert!(
+            scan_content(&doc, "Q BT (a) Tj ET", type1, false),
+            "a `Q` with no `q` leaves an unknown font"
+        );
+    }
+
+    #[test]
+    fn type3_scan_past_the_nesting_limit_assumes_type3_text() {
+        let show = "BT /F1 12 Tf (a) Tj ET";
+        let limit = TYPE3_SCAN_DEPTH as usize;
+        let within = form_chain(limit, 1, "q Q", "Type1");
+        assert!(!scan_chain(&within, TYPE3_SCAN_FORM_BUDGET, false).0);
+        let past = form_chain(limit + 1, 1, show, "Type3");
+        assert!(scan_chain(&past, TYPE3_SCAN_FORM_BUDGET, false).0);
+    }
+
+    #[test]
+    fn type3_scan_of_a_readable_form_finds_its_inherited_type3_text() {
+        let doc = document_with_object(4, &scanned_form("/Resources << >>", SHOW));
+        assert!(scan_content(&doc, "/C Do", FORM_RESOURCES, true));
+        assert!(!scan_content(&doc, "/C Do", FORM_RESOURCES, false));
+    }
+
+    #[test]
+    fn type3_scan_assumes_type3_text_in_a_form_that_does_not_resolve() {
+        let doc = document_with_object(9, &scanned_form("", SHOW));
+        assert!(doc.load_object(ObjectRef::new(4, 0)).is_err(), "object 4 must not load");
+        assert!(scan_content(&doc, "/C Do", FORM_RESOURCES, false));
+    }
+
+    #[test]
+    fn type3_scan_assumes_type3_text_in_a_form_that_cannot_be_decoded() {
+        let doc = document_with_object(4, &scanned_form("/Filter /FlateDecode", "not-deflated"));
+        let form = doc.load_object(ObjectRef::new(4, 0)).expect("form loads");
+        assert!(form.decode_stream_data().is_err(), "the form must not decode");
+        assert!(scan_content(&doc, "/C Do", FORM_RESOURCES, false));
+    }
+
+    #[test]
+    fn type3_scan_assumes_type3_text_where_the_form_resources_do_not_resolve() {
+        // Object 9 is referenced as the form's resources but its header names another object.
+        let mut bytes = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (number, body) in [
+            (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+            (2, "<< /Type /Pages /Kids [] /Count 0 >>".to_string()),
+            (3, "<< >>".to_string()),
+            (4, scanned_form("/Resources 5 0 R", SHOW)),
+            (8, "<< >>".to_string()),
+        ] {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+        }
+        let xref = bytes.len();
+        bytes.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+        for offset in &offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+        let doc = PdfDocument::from_bytes(bytes).expect("synthetic PDF");
+        assert!(doc.load_object(ObjectRef::new(5, 0)).is_err(), "object 5 must not load");
+        assert!(scan_content(&doc, "/C Do", FORM_RESOURCES, false));
+    }
+
+    #[test]
     fn failed_isolated_group_restores_parent_lanes_and_discards_its_shape() {
         for knockout in [false, true] {
             let doc = document_with_failing_child(knockout);
