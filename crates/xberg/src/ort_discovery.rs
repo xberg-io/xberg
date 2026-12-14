@@ -596,8 +596,10 @@ pub(crate) fn provider_name(provider: &crate::core::config::acceleration::Execut
     }
 }
 
-/// For a failure under an explicit GPU provider, the sentence that names it and says why no
-/// CPU retry ran. `None` for `auto` and `cpu`.
+/// A failed run of an ONNX model (the layout model or LaTeX-OCR) and the acceleration it ran
+/// with. Only such a run builds its session from the provider the `XBERG_ORT_EP` override and the
+/// acceleration choose, so only it can add the provider sentence to a failure warning. A region
+/// OCR backend or a remote VLM builds no such session and never makes one. ~keep
 #[cfg(any(
     test,
     all(
@@ -606,23 +608,46 @@ pub(crate) fn provider_name(provider: &crate::core::config::acceleration::Execut
     ),
     all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
 ))]
-pub(crate) fn explicit_provider_note(
-    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
-) -> Option<String> {
-    use crate::core::config::acceleration::ExecutionProviderType;
-
-    let provider = resolve_execution_provider(accel);
-    if matches!(provider, ExecutionProviderType::Auto | ExecutionProviderType::Cpu) {
-        return None;
-    }
-    Some(format!(
-        "the {} execution provider was requested explicitly, so there was no CPU retry",
-        provider_name(&provider)
-    ))
+#[derive(Debug)]
+pub(crate) struct OnnxRun {
+    acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
 }
 
-/// The processing warning for a failed layout or formula read: `detail`, then the sentence of
-/// [`explicit_provider_note`] when an explicit GPU provider was in effect.
+#[cfg(any(
+    test,
+    all(
+        feature = "layout-detection",
+        any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
+    ),
+    all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm"))
+))]
+impl OnnxRun {
+    /// The failed run of a model whose session was built from `acceleration`.
+    pub(crate) fn on(acceleration: Option<&crate::core::config::acceleration::AccelerationConfig>) -> Self {
+        Self {
+            acceleration: acceleration.cloned(),
+        }
+    }
+
+    /// For a failure under an explicit GPU provider, the sentence that names it and says why no
+    /// CPU retry ran. `None` for `auto` and `cpu`.
+    pub(crate) fn explicit_provider_note(&self) -> Option<String> {
+        use crate::core::config::acceleration::ExecutionProviderType;
+
+        let provider = resolve_execution_provider(self.acceleration.as_ref());
+        if matches!(provider, ExecutionProviderType::Auto | ExecutionProviderType::Cpu) {
+            return None;
+        }
+        Some(format!(
+            "the {} execution provider was requested explicitly, so there was no CPU retry",
+            provider_name(&provider)
+        ))
+    }
+}
+
+/// The processing warning for a failed read: `detail`, then the provider sentence of `failed_run`
+/// when an explicit GPU provider was in effect. `None` when no ONNX run failed: the warning is
+/// plain, and neither the acceleration nor `XBERG_ORT_EP` is read.
 #[cfg(any(
     all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
     all(feature = "pdf", feature = "formula-recognition")
@@ -630,13 +655,39 @@ pub(crate) fn explicit_provider_note(
 pub(crate) fn provider_failure_warning(
     source: &'static str,
     detail: String,
-    accel: Option<&crate::core::config::acceleration::AccelerationConfig>,
+    failed_run: Option<OnnxRun>,
 ) -> crate::types::ProcessingWarning {
-    let message = match explicit_provider_note(accel) {
+    let message = match failed_run.as_ref().and_then(OnnxRun::explicit_provider_note) {
         Some(note) => format!("{detail}; {note}"),
         None => detail,
     };
     crate::core::diagnostics::warning(source, message)
+}
+
+/// Sets `XBERG_ORT_EP` while it lives and clears it on drop, so a failed assertion cannot leave
+/// it set for the next test. Tests that use it run serially. ~keep
+#[cfg(test)]
+pub(crate) struct OrtEpOverride;
+
+#[cfg(test)]
+impl OrtEpOverride {
+    pub(crate) fn set(value: &str) -> Self {
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::set_var("XBERG_ORT_EP", value);
+        }
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for OrtEpOverride {
+    fn drop(&mut self) {
+        #[allow(unsafe_code)]
+        unsafe {
+            std::env::remove_var("XBERG_ORT_EP");
+        }
+    }
 }
 
 #[cfg(all(test, ort_session_providers))]
@@ -1184,8 +1235,8 @@ mod runtime_route_tests;
 #[cfg(test)]
 mod auto_cpu_retry_tests {
     use super::{
-        CpuRetryFailure, cpu_recovery_warning, cpu_retry_acceleration, execution_provider_override,
-        explicit_provider_note, provider_name, run_with_auto_cpu_retry,
+        CpuRetryFailure, OnnxRun, OrtEpOverride, cpu_recovery_warning, cpu_retry_acceleration,
+        execution_provider_override, provider_name, run_with_auto_cpu_retry,
     };
     use crate::core::config::acceleration::{AccelerationConfig, ExecutionProviderType};
 
@@ -1311,14 +1362,85 @@ mod auto_cpu_retry_tests {
             execution_provider_override().is_none(),
             "XBERG_ORT_EP must be unset for this test"
         );
-        let note = explicit_provider_note(Some(&accel(ExecutionProviderType::CoreMl))).expect("coreml is explicit");
+        let note = OnnxRun::on(Some(&accel(ExecutionProviderType::CoreMl)))
+            .explicit_provider_note()
+            .expect("coreml is explicit");
 
         assert_eq!(
             note,
             "the coreml execution provider was requested explicitly, so there was no CPU retry"
         );
-        assert_eq!(explicit_provider_note(None), None);
-        assert_eq!(explicit_provider_note(Some(&accel(ExecutionProviderType::Cpu))), None);
+        assert_eq!(OnnxRun::on(None).explicit_provider_note(), None);
+        assert_eq!(
+            OnnxRun::on(Some(&accel(ExecutionProviderType::Cpu))).explicit_provider_note(),
+            None
+        );
         assert_eq!(provider_name(&ExecutionProviderType::TensorRt), "tensorrt");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_override_guard_clears_the_variable_after_a_panic() {
+        let result = std::panic::catch_unwind(|| {
+            let _override = OrtEpOverride::set("coreml");
+            assert!(execution_provider_override().is_some(), "the guard sets the variable");
+            panic!("a failing assertion");
+        });
+
+        assert!(result.is_err());
+        assert!(
+            execution_provider_override().is_none(),
+            "the variable is cleared after the panic"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn the_note_of_a_failed_run_reads_the_environment_override() {
+        let _override = OrtEpOverride::set("cuda");
+
+        assert_eq!(
+            OnnxRun::on(None).explicit_provider_note().as_deref(),
+            Some("the cuda execution provider was requested explicitly, so there was no CPU retry")
+        );
+    }
+
+    #[cfg(any(
+        all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
+        all(feature = "pdf", feature = "formula-recognition")
+    ))]
+    #[test]
+    #[serial_test::serial]
+    fn a_warning_without_a_failed_onnx_run_stays_plain_under_the_environment_override() {
+        let _override = OrtEpOverride::set("coreml");
+
+        let warning = super::provider_failure_warning("layout-ocr", "region read failed".to_string(), None);
+
+        assert_eq!(warning.message, "region read failed");
+    }
+
+    #[cfg(any(
+        all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")),
+        all(feature = "pdf", feature = "formula-recognition")
+    ))]
+    #[test]
+    #[serial_test::serial]
+    fn a_warning_for_a_failed_onnx_run_names_the_provider_of_its_acceleration() {
+        let named = super::provider_failure_warning(
+            "layout-ocr",
+            "layout failed".to_string(),
+            Some(OnnxRun::on(Some(&accel(ExecutionProviderType::Cuda)))),
+        );
+        let plain = super::provider_failure_warning(
+            "layout-ocr",
+            "layout failed".to_string(),
+            Some(OnnxRun::on(Some(&accel(ExecutionProviderType::Auto)))),
+        );
+
+        assert_eq!(
+            named.message,
+            "layout failed; the cuda execution provider was requested explicitly, so there was no CPU retry"
+        );
+        assert_eq!(plain.message, "layout failed");
     }
 }

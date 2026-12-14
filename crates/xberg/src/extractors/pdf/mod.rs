@@ -2750,7 +2750,41 @@ fn warn_formula_counts_differ(page: u32, detections: usize, (formulas, elements)
 
 /// A formula region's recognition: the LaTeX (`None` when there is none), or why it failed.
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-type FormulaAnswer = std::result::Result<Option<String>, String>;
+type FormulaAnswer = std::result::Result<Option<String>, FormulaFailure>;
+
+/// Why a formula region's recognition failed. `onnx_run` is set only when a LaTeX-OCR run failed:
+/// a remote VLM runs no ONNX model, so its failure never names an execution provider. ~keep
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+struct FormulaFailure {
+    reason: String,
+    onnx_run: Option<crate::ort_discovery::OnnxRun>,
+}
+
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+impl FormulaFailure {
+    /// A failure that ran no ONNX model.
+    fn plain(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            onnx_run: None,
+        }
+    }
+
+    /// A failed LaTeX-OCR run on `acceleration`.
+    fn latex_ocr(reason: String, acceleration: Option<&crate::core::config::AccelerationConfig>) -> Self {
+        Self {
+            reason,
+            onnx_run: Some(crate::ort_discovery::OnnxRun::on(acceleration)),
+        }
+    }
+}
+
+#[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
+impl std::fmt::Display for FormulaFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
 
 /// The answers to every planned region, in plan order: one VLM batch for the document, or
 /// LaTeX-OCR one crop at a time.
@@ -2789,7 +2823,12 @@ async fn recognize_formula_crops(
             match answer {
                 Ok(latex) => answers.push(Ok(latex)),
                 Err(crate::formula_recognition::FormulaError::Cancelled) => return Err(crate::XbergError::Cancelled),
-                Err(crate::formula_recognition::FormulaError::Failed(reason)) => answers.push(Err(reason)),
+                Err(crate::formula_recognition::FormulaError::Failed(reason)) => {
+                    answers.push(Err(FormulaFailure::latex_ocr(
+                        reason,
+                        plan.layout.acceleration.as_ref(),
+                    )));
+                }
             }
         }
     }
@@ -2855,7 +2894,7 @@ fn accept_formula_answer(
     answer: crate::Result<String>,
     vlm_ms: u64,
 ) -> FormulaAnswer {
-    let answer = answer.map_err(|error| format!("VLM formula recognition failed: {error}"))?;
+    let answer = answer.map_err(|error| FormulaFailure::plain(format!("VLM formula recognition failed: {error}")))?;
     let latex = crate::extraction::derive::strip_math_delimiters(&answer);
     if latex.chars().all(|c| c == '$' || c.is_whitespace()) {
         return Ok(None);
@@ -2977,7 +3016,7 @@ fn splice_formula_page(
     for job in &plan.jobs {
         let answer = answers
             .next()
-            .unwrap_or_else(|| Err("formula recognition returned too few answers".to_string()));
+            .unwrap_or_else(|| Err(FormulaFailure::plain("formula recognition returned too few answers")));
         let formula_slot = plan.formula_assign[job.region].and_then(|i| formula_slots.get(i).copied());
         let element_slot = plan.element_assign[job.region].and_then(|i| plan.elements.get(i).copied());
         if splice.demote_unanswered
@@ -3019,9 +3058,9 @@ fn splice_formula_page(
                 }
             }
             Ok(None) => {}
-            Err(error) => {
+            Err(failure) => {
                 tracing::warn!(
-                    error = %error,
+                    error = %failure,
                     page = page_number,
                     "pdf formula recognition failed; keeping OCR text"
                 );
@@ -3029,8 +3068,8 @@ fn splice_formula_page(
                     &mut splice.warnings,
                     crate::ort_discovery::provider_failure_warning(
                         "formula_recognition",
-                        format!("formula recognition failed on page {page_number} ({error}); kept the page text"),
-                        plan.layout.acceleration.as_ref(),
+                        format!("formula recognition failed on page {page_number} ({failure}); kept the page text"),
+                        failure.onnx_run,
                     ),
                 );
             }

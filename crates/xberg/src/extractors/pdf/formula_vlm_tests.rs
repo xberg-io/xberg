@@ -512,3 +512,136 @@ async fn a_dropped_equation_number_comes_back_from_the_replaced_element_only() {
     let element = recognize_one_formula(answer, "stop", "\u{3c6}(x) = x 2 ,", &[(number, "(10)")]).await;
     assert_eq!(element, (ElementKind::Formula, r"\phi(x)=x^{2},".to_string()));
 }
+
+/// The formula warnings of one failed VLM answer, through the context an extraction builds from
+/// `config` (so the resolved acceleration reaches it), with `XBERG_ORT_EP` set to `environment`.
+async fn vlm_failure_warnings(
+    layout_provider: Option<crate::core::config::acceleration::ExecutionProviderType>,
+    global_provider: Option<crate::core::config::acceleration::ExecutionProviderType>,
+    environment: Option<&str>,
+) -> Vec<String> {
+    use crate::core::config::acceleration::AccelerationConfig;
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    let acceleration = |provider| AccelerationConfig {
+        provider,
+        ..Default::default()
+    };
+    let config = crate::core::config::ExtractionConfig {
+        ocr: Some(crate::core::config::OcrConfig {
+            vlm_config: Some(vlm_config(server.uri())),
+            ..Default::default()
+        }),
+        layout: Some(LayoutDetectionConfig {
+            formula_model: Some(FormulaModel::Vlm),
+            acceleration: layout_provider.map(acceleration),
+            ..Default::default()
+        }),
+        acceleration: global_provider.map(acceleration),
+        ..Default::default()
+    };
+    let content = bytes::Bytes::from(letter_pdf(1));
+    let context = FormulaContext::new(&config, &content).expect("a layout config");
+    assert!(context.vlm.is_some(), "the VLM reads the formulas");
+    let mut doc = InternalDocument::default();
+    doc.elements
+        .push(element(ElementKind::Formula, "x 2 + y 2", REGION_PTS));
+    let pages = [image::RgbImage::new(612, 792)];
+    let detections = [formula_regions(&[REGION])];
+    let _override = environment.map(crate::ort_discovery::OrtEpOverride::set);
+    let warnings = super::recognize_pdf_formula_regions(Some(&mut doc), &mut Vec::new(), &pages, &detections, &context)
+        .await
+        .expect("recognition is not cancelled");
+    assert!(
+        !server.received_requests().await.unwrap_or_default().is_empty(),
+        "the VLM was asked"
+    );
+    warnings
+        .iter()
+        .filter(|warning| warning.source == "formula_recognition")
+        .map(|warning| warning.message.to_string())
+        .collect()
+}
+
+/// A page whose answers run out reports the missing answer without a provider: no ONNX run failed. ~keep
+#[test]
+#[serial_test::serial]
+fn a_missing_formula_answer_does_not_name_the_environment_provider() {
+    let _override = crate::ort_discovery::OrtEpOverride::set("coreml");
+    let layout = LayoutDetectionConfig::default();
+    let image = image::RgbImage::new(4, 4);
+    let plan = super::FormulaPagePlan {
+        page_idx: 0,
+        image: &image,
+        layout: &layout,
+        elements: Vec::new(),
+        regions_pts: None,
+        formula_assign: vec![None],
+        element_assign: vec![None],
+        allow_synthesis: false,
+        jobs: vec![super::FormulaJob {
+            region: 0,
+            rect: (0, 0, 2, 2),
+            text_layer: None,
+        }],
+    };
+    let mut splice = super::FormulaSplice::default();
+
+    super::splice_formula_page(None, &mut Vec::new(), &plan, &mut std::iter::empty(), &mut splice);
+
+    let messages: Vec<String> = splice
+        .warnings
+        .iter()
+        .map(|warning| warning.message.to_string())
+        .collect();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("returned too few answers"), "{messages:?}");
+    assert!(
+        !messages[0].contains("execution provider") && !messages[0].contains("no CPU retry"),
+        "{messages:?}"
+    );
+}
+
+fn assert_plain_vlm_warning(messages: &[String]) {
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains("VLM formula recognition failed"), "{messages:?}");
+    assert!(
+        !messages[0].contains("execution provider") && !messages[0].contains("no CPU retry"),
+        "{messages:?}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_vlm_failure_does_not_name_the_global_provider() {
+    use crate::core::config::acceleration::ExecutionProviderType;
+    let messages = vlm_failure_warnings(None, Some(ExecutionProviderType::CoreMl), None).await;
+    assert_plain_vlm_warning(&messages);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_vlm_failure_does_not_name_the_layout_provider() {
+    use crate::core::config::acceleration::ExecutionProviderType;
+    let messages = vlm_failure_warnings(Some(ExecutionProviderType::CoreMl), None, None).await;
+    assert_plain_vlm_warning(&messages);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_vlm_failure_does_not_name_the_environment_provider() {
+    let messages = vlm_failure_warnings(None, None, Some("coreml")).await;
+    assert_plain_vlm_warning(&messages);
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_vlm_failure_under_auto_is_plain() {
+    use crate::core::config::acceleration::ExecutionProviderType;
+    let messages = vlm_failure_warnings(None, Some(ExecutionProviderType::Auto), None).await;
+    assert_plain_vlm_warning(&messages);
+}

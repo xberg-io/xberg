@@ -181,7 +181,7 @@ fn run_layout_with_auto_cpu_retry<T>(
             warning: Some(cpu_recovery_warning("layout", "layout inference", &initial_error)),
         }),
         Err(CpuRetryFailure::Initial(error)) => {
-            match crate::ort_discovery::explicit_provider_note(initial_acceleration.as_ref()) {
+            match crate::ort_discovery::OnnxRun::on(initial_acceleration.as_ref()).explicit_provider_note() {
                 Some(note) => Err(XbergError::Other(format!("{error}; {note}"))),
                 None => Err(error),
             }
@@ -2089,6 +2089,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn should_not_retry_a_cancelled_layout_pass_on_cpu() {
         let config = LayoutDetectionConfig::default();
         let mut attempts = 0;
@@ -2104,6 +2105,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn should_not_retry_when_auto_provider_failure_is_not_inference_run() {
         let config = LayoutDetectionConfig::default();
         let mut attempts = Vec::new();
@@ -2144,6 +2146,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn should_not_retry_when_execution_provider_environment_override_is_set() {
         let config = LayoutDetectionConfig::default();
         for value in ["cpu", "coreml", "cuda", "tensorrt", "auto"] {
