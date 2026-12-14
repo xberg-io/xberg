@@ -221,6 +221,23 @@ fn wrapped_sentence_in_a_narrow_double_spaced_column_below_a_heading_stays_one_p
     assert_eq!(paragraphs[1].trim(), WRAPPED_SENTENCE.join(" "), "{content}");
 }
 
+/// GH#4276: lines narrower than the entry width limit below a heading are still a sentence when
+/// the last one closes it.
+#[test]
+fn wrapped_sentence_in_lines_narrower_than_the_entry_limit_stays_one_paragraph() {
+    let sentence = [
+        "Alice and Bob walked",
+        "Then Carol met them",
+        "Later Dave joined in",
+        "Every one of them ate",
+        "Some wine and cheese.",
+    ];
+    let content = content(&below_a_heading(23.0, &sentence));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(paragraphs[1].trim(), sentence.join(" "), "{content}");
+}
+
 /// GH#4144: a table's first line, `Day Hours`, is read with its rows, not apart from them.
 #[test]
 fn table_first_line_with_no_heading_is_not_split_from_its_rows() {

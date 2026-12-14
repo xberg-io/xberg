@@ -232,3 +232,35 @@ fn marks_each_stack_with_its_own_heading_and_nothing_between() {
     lines.extend(heading_then(&entries(4)));
     assert_eq!(stack(&lines), [false, true, true, true, false, false, true, true, true]);
 }
+
+fn texts(texts: [&'static str; 4]) -> Vec<Spec> {
+    heading_then(&texts.map(entry))
+}
+
+#[test]
+fn a_stack_whose_last_line_alone_ends_a_sentence_is_prose() {
+    for last in ["Some cheese.", "Some cheese?", "Some cheese!", "Or \"cheese.\""] {
+        let lines = texts(["Alice walked", "Then Carol", "Later Dave", last]);
+        assert_eq!(stack(&lines), [false; 4], "{last}");
+    }
+}
+
+#[test]
+fn entries_that_all_end_with_a_full_stop_stay_a_stack() {
+    let lines = texts(["Open Monday.", "Open Tuesday.", "Open Friday.", "Open Sunday."]);
+    assert_eq!(stack(&lines), [false, true, true, true]);
+}
+
+#[test]
+fn a_last_line_ending_in_an_abbreviation_does_not_end_a_sentence() {
+    let lines = texts(["Monday closed", "Tuesday closed", "Friday closed", "Sunday 9 p.m."]);
+    assert_eq!(stack(&lines), [false, true, true, true]);
+}
+
+#[test]
+fn a_last_line_ending_in_a_name_or_address_abbreviation_does_not_end_a_sentence() {
+    for last in ["Hooli Inc.", "Baker St.", "And so on, etc.", "John Doe JR."] {
+        let lines = texts(["Acme", "Globex", "Initech", last]);
+        assert_eq!(stack(&lines), [false, true, true, true], "{last}");
+    }
+}
