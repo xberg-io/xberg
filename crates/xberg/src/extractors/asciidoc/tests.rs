@@ -115,6 +115,96 @@ fn should_detect_list_markers_with_depth() {
     assert_eq!(list_marker(". first"), Some((1, true)));
     assert_eq!(list_marker(".. second"), Some((2, true)));
     assert_eq!(list_marker(".Block title"), None);
+    assert_eq!(list_marker("1. first"), None);
+    assert_eq!(block_list_marker("* one"), Some((1, false)));
+    assert_eq!(block_list_marker("1. first"), Some((1, true)));
+    assert_eq!(block_list_marker("10. tenth"), Some((1, true)));
+    assert_eq!(block_list_marker("1.5 GHz"), None);
+    assert_eq!(block_list_marker("2024."), None);
+}
+
+#[test]
+fn should_read_explicitly_numbered_items_as_an_ordered_list() {
+    let doc = parse("1. first\n2. second\n");
+    let items: Vec<_> = doc
+        .elements
+        .iter()
+        .filter(|e| e.kind == ElementKind::ListItem { ordered: true })
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(items, ["first", "second"]);
+}
+
+/// The plain and markdown renderings of `source`.
+fn rendered(source: &str) -> (String, String) {
+    let doc = parse(source);
+    (
+        crate::rendering::render_plain(&doc),
+        crate::rendering::render_markdown(&doc),
+    )
+}
+
+#[test]
+fn should_keep_the_source_number_of_a_list_that_does_not_start_at_one() {
+    let (plain, markdown) = rendered("3. third\n4. fourth\n");
+    assert_eq!(plain.trim_end(), "3. third\n4. fourth");
+    assert_eq!(markdown.trim_end(), "3. third\n4. fourth");
+}
+
+#[test]
+fn should_keep_the_date_that_starts_a_line_of_prose() {
+    let source = "14. März 2024 begann die Sitzung.\n";
+    let (plain, markdown) = rendered(source);
+    assert_eq!(plain.trim_end(), source.trim_end());
+    assert_eq!(markdown.trim_end(), source.trim_end());
+}
+
+/// A wrapped line that starts with a year continues an item outside a numbered list.
+#[test]
+fn should_not_split_an_unnumbered_item_at_a_numbered_line() {
+    for marker in ["*", "-", "."] {
+        let source = format!("{marker} The company was founded in\n2024. It grew.\n");
+        let (plain, markdown) = rendered(&source);
+        assert_eq!(
+            plain.trim_end(),
+            "The company was founded in 2024. It grew.",
+            "{marker}"
+        );
+        assert!(
+            markdown
+                .trim_end()
+                .ends_with(" The company was founded in 2024. It grew."),
+            "{marker}: {markdown:?}"
+        );
+    }
+}
+
+#[test]
+fn should_keep_the_number_of_a_wrapped_line_inside_a_numbered_list() {
+    let (plain, markdown) = rendered("1. The company was founded in\n2024. It grew.\n");
+    assert_eq!(plain.trim_end(), "1. The company was founded in\n2024. It grew.");
+    assert!(markdown.contains("2024. It grew."), "{markdown:?}");
+}
+
+#[test]
+fn should_not_renumber_an_item_after_a_nested_bullet() {
+    for source in ["1. a\n* detail\n2. b\n", "1. a\n\n* detail\n\n2. b\n"] {
+        let (plain, markdown) = rendered(source);
+        assert_eq!(plain.trim_end(), "1. a\ndetail\n2. b", "{source:?}");
+        assert!(markdown.contains("1. a\n"), "{source:?}: {markdown:?}");
+        assert!(markdown.contains("- detail\n"), "{source:?}: {markdown:?}");
+        assert!(markdown.trim_end().ends_with("\n2. b"), "{source:?}: {markdown:?}");
+    }
+}
+
+#[test]
+fn should_not_interrupt_a_paragraph_at_a_numbered_line() {
+    for input in ["foo\n2024. bar\n", "Founded in\n2024. Then more text.\n"] {
+        let doc = parse(input);
+        assert_eq!(doc.elements.len(), 1, "{input:?}");
+        assert_eq!(doc.elements[0].kind, ElementKind::Paragraph, "{input:?}");
+    }
+    assert_eq!(parse("foo\n2024. bar\n").elements[0].text, "foo 2024. bar");
 }
 
 #[test]
