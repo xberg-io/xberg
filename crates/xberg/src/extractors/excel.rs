@@ -130,13 +130,25 @@ pub(crate) fn is_ooxml_zip_mime(mime_type: &str) -> bool {
     .any(|known| known.eq_ignore_ascii_case(mime_type))
 }
 
-/// Whether the result will carry pages, and so the tables on them.
-fn pages_requested(config: &ExtractionConfig) -> bool {
+/// Whether the pipeline reads the tables on the pages: the result carries the pages, or a
+/// redaction pass counts its findings on them before they are dropped.
+fn needs_page_tables(config: &ExtractionConfig) -> bool {
     config
         .normalized()
         .pages
         .as_ref()
         .is_some_and(|pages| pages.extract_pages)
+        || redaction_runs(config)
+}
+
+#[cfg(feature = "redaction")]
+fn redaction_runs(config: &ExtractionConfig) -> bool {
+    config.redaction.is_some() || crate::text::redaction::external::external_redaction_is_scoped()
+}
+
+#[cfg(not(feature = "redaction"))]
+fn redaction_runs(_config: &ExtractionConfig) -> bool {
+    false
 }
 
 /// Excel spreadsheet extractor using calamine.
@@ -214,7 +226,7 @@ impl ExcelExtractor {
     /// declares a header row reading the same (`table_headers`).
     ///
     /// Each page carries its own copy of the sheet's table only with `page_tables`, which is off
-    /// when the pipeline is going to drop the pages anyway; the grid then moves into the document.
+    /// when nothing reads it (`needs_page_tables`); the grid then moves into the document.
     fn build_internal_document(
         workbook: crate::types::ExcelWorkbook,
         table_headers: &DeclaredTableHeaders,
@@ -488,7 +500,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
 
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let mut doc = Self::workbook_to_internal_document(workbook, &table_headers, pages_requested(config));
+        let mut doc = Self::workbook_to_internal_document(workbook, &table_headers, needs_page_tables(config));
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
 
@@ -576,7 +588,7 @@ impl InternalDocumentExtractor for ExcelExtractor {
         drop(reader);
         let mut budget = SecurityBudget::from_config(config);
         validate_workbook_budget(&workbook, &mut budget)?;
-        let mut doc = Self::workbook_to_internal_document(workbook, &table_headers, pages_requested(config));
+        let mut doc = Self::workbook_to_internal_document(workbook, &table_headers, needs_page_tables(config));
         doc.processing_warnings.extend(read_warnings);
         doc.mime_type = mime_type.to_string();
 
@@ -1892,6 +1904,40 @@ mod tests {
         let pages = doc.prebuilt_pages.unwrap();
         assert!(pages[0].tables.is_empty());
         assert_eq!(pages[0].content, "## People\n\n| Name |\n| --- |\n| Alice |\n");
+    }
+
+    #[cfg(all(feature = "excel", feature = "redaction"))]
+    #[tokio::test]
+    async fn test_redaction_counts_findings_on_page_tables_that_are_not_returned() {
+        let data = build_test_xlsx(&[]);
+        let redacting = ExtractionConfig {
+            use_cache: false,
+            redaction: Some(crate::core::config::redaction::RedactionConfig {
+                custom_terms: vec![crate::core::config::redaction::RedactionTerm::literal("Hello")],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let with_pages = ExtractionConfig {
+            pages: Some(crate::core::config::PageConfig {
+                extract_pages: true,
+                ..Default::default()
+            }),
+            ..redacting.clone()
+        };
+
+        let mut counts = Vec::new();
+        for config in [redacting, with_pages] {
+            let input = crate::ExtractInput::from_bytes(data.clone(), XLSX_MIME, None);
+            let output = crate::extract(input, &config).await.unwrap();
+            counts.push(output.results[0].redaction_report.as_ref().unwrap().total_redacted);
+        }
+
+        assert!(counts[0] > 0);
+        assert_eq!(
+            counts[0], counts[1],
+            "dropping the pages must not change the audit count"
+        );
     }
 
     #[cfg(feature = "excel")]
