@@ -72,3 +72,12 @@ fn should_keep_invoice_rows_whole_under_forced_ocr() {
         );
     }
 }
+
+#[test]
+fn should_keep_rent_roll_rows_whole_under_forced_ocr() {
+    assert_rows_stay_whole(
+        "pdf/evalmatch/burnet_commercial_rent_roll.pdf",
+        OutputFormat::Plain,
+        &["Brazos Coffee Roasters LLC 1,850 4,625.00"],
+    );
+}

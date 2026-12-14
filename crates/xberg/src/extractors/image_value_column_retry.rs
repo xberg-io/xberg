@@ -2,7 +2,8 @@
 //!
 //! Automatic page segmentation (PSM 3) takes a wide, evenly spaced gap for a column gutter, as
 //! on a monospace table page: every row label comes first, then every amount. A single-column
-//! read (PSM 4) keeps each row whole (GH#4258).
+//! read (PSM 4) keeps each row whole (GH#4258). PSM 4 would also merge columns of prose, so a
+//! page that has those keeps its automatic read.
 
 use super::merge_primary_warnings_into_selected;
 use crate::cancellation::{CancellationToken, check_cancelled};
@@ -16,6 +17,11 @@ const VALUE_COLUMN_RETRY_PSM: i32 = 4;
 
 /// Fewest amounts stacked in one block for the block to count as a value column.
 const MIN_VALUE_ROWS: usize = 3;
+
+/// Fewest lines, and fewest words per line on average, for a block to count as running prose.
+/// Table label cells are shorter or stand alone.
+const MIN_PROSE_LINES: usize = 3;
+const MIN_PROSE_WORDS_PER_LINE: usize = 4;
 
 /// The single-column read must read about as many tokens as the automatic read, in percent.
 const MIN_RETAINED_TOKENS_PERCENT: usize = 90;
@@ -51,6 +57,34 @@ fn splits_value_column(blocks: &[(BoundingBox, &str)]) -> bool {
     })
 }
 
+fn is_prose(text: &str) -> bool {
+    let lines = text.lines().count();
+    let words = text
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphabetic))
+        .count();
+    lines >= MIN_PROSE_LINES && words >= lines * MIN_PROSE_WORDS_PER_LINE
+}
+
+/// Whether two blocks of prose stand side by side. A single-column read would merge them line by
+/// line, which the token count of the re-read cannot show.
+fn has_side_by_side_prose(blocks: &[(BoundingBox, &str)]) -> bool {
+    let prose: Vec<BoundingBox> = blocks
+        .iter()
+        .filter(|(_, text)| is_prose(text))
+        .map(|&(bounds, _)| bounds)
+        .collect();
+    prose.iter().any(|left| {
+        prose
+            .iter()
+            .any(|right| left.x1 < right.x0 && left.y0 < right.y1 && right.y0 < left.y1)
+    })
+}
+
+fn should_reread(blocks: &[(BoundingBox, &str)]) -> bool {
+    splits_value_column(blocks) && !has_side_by_side_prose(blocks)
+}
+
 fn text_blocks(document: &ExtractedDocument) -> Vec<(BoundingBox, &str)> {
     document
         .ocr_internal_document
@@ -75,7 +109,7 @@ pub(super) async fn retry(
     cancel: Option<&CancellationToken>,
     primary: ExtractedDocument,
 ) -> crate::Result<ExtractedDocument> {
-    if !splits_value_column(&text_blocks(&primary)) {
+    if !should_reread(&text_blocks(&primary)) {
         return Ok(primary);
     }
     check_cancelled(cancel)?;
@@ -102,8 +136,14 @@ pub(super) async fn retry(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_amount, splits_value_column};
+    use super::{has_side_by_side_prose, improves, is_amount, retry, should_reread, splits_value_column};
+    use crate::cancellation::CancellationToken;
+    use crate::core::config::OcrConfig;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
     use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+    use std::sync::{Arc, Mutex};
 
     const LABELS: &str = "Anchor Bolts\nAdhesive Tube\nCalibration Fee";
     const AMOUNTS: &str = "99.75\n74.00\n25.24";
@@ -145,5 +185,157 @@ mod tests {
         let left = (block(210.0, 543.0, 900.0, 709.0), LABELS);
         let right = (block(1000.0, 543.0, 1900.0, 709.0), LABELS);
         assert!(!splits_value_column(&[left, right]));
+    }
+
+    const PROSE: &str =
+        "The committee reviewed the annual\nbudget and agreed that the new\nprogram should begin in spring";
+
+    fn document(content: &str, blocks: &[(BoundingBox, &str)]) -> ExtractedDocument {
+        let mut internal = InternalDocument::new("image");
+        for &(bounds, text) in blocks {
+            let mut element = InternalElement::text(ElementKind::Paragraph, text, 0);
+            element.bbox = Some(bounds);
+            internal.push_element(element);
+        }
+        ExtractedDocument {
+            content: content.into(),
+            ocr_internal_document: Some(internal),
+            ..Default::default()
+        }
+    }
+
+    fn split_table() -> [(BoundingBox, &'static str); 2] {
+        [
+            (block(210.0, 543.0, 1189.0, 709.0), LABELS),
+            (block(1834.0, 546.0, 1964.0, 709.0), AMOUNTS),
+        ]
+    }
+
+    fn words(count: usize) -> String {
+        vec!["word"; count].join(" ")
+    }
+
+    #[test]
+    fn should_not_reread_a_page_with_prose_columns_beside_a_split_amount_column() {
+        let [labels, amounts] = split_table();
+        let left = (block(200.0, 100.0, 900.0, 300.0), PROSE);
+        let right = (block(1100.0, 100.0, 1900.0, 300.0), PROSE);
+        assert!(should_reread(&[labels, amounts]));
+        assert!(!should_reread(&[left, right, labels, amounts]));
+    }
+
+    #[test]
+    fn should_treat_only_prose_over_the_same_height_as_side_by_side() {
+        let left = (block(200.0, 100.0, 900.0, 300.0), PROSE);
+        let below = (block(1100.0, 400.0, 1900.0, 600.0), PROSE);
+        let cells = (block(1100.0, 100.0, 1900.0, 300.0), LABELS);
+        assert!(!has_side_by_side_prose(&[left, below, cells]));
+    }
+
+    #[test]
+    fn should_accept_a_reread_only_within_the_token_bounds_and_without_a_split() {
+        let primary = document(&words(100), &split_table());
+        for (count, accepted) in [(89, false), (90, true), (115, true), (116, false)] {
+            assert_eq!(improves(&primary, &document(&words(count), &[])), accepted, "{count}");
+        }
+        assert!(!improves(&primary, &document(&words(100), &split_table())));
+    }
+
+    enum Reread {
+        Whole,
+        Short,
+        Failed,
+        Cancelled,
+    }
+
+    struct RereadBackend {
+        reread: Reread,
+        calls: Mutex<Vec<Option<i32>>>,
+    }
+
+    impl Plugin for RereadBackend {
+        fn name(&self) -> &str {
+            "value-column-reread"
+        }
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for RereadBackend {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let psm = config.tesseract_config.as_ref().and_then(|tesseract| tesseract.psm);
+            self.calls.lock().unwrap().push(psm);
+            match self.reread {
+                Reread::Whole => Ok(document("one two three four", &[])),
+                Reread::Short => Ok(document("one", &[])),
+                Reread::Failed => Err(crate::XbergError::Other("re-read failed".into())),
+                Reread::Cancelled => Err(crate::XbergError::Cancelled),
+            }
+        }
+    }
+
+    async fn run(
+        reread: Reread,
+        primary: ExtractedDocument,
+        cancel: Option<&CancellationToken>,
+    ) -> (crate::Result<String>, Vec<Option<i32>>) {
+        let backend = Arc::new(RereadBackend {
+            reread,
+            calls: Mutex::new(Vec::new()),
+        });
+        let erased: Arc<dyn OcrBackend> = backend.clone();
+        let outcome = retry(&erased, Arc::new(Vec::new()), &OcrConfig::default(), cancel, primary).await;
+        let calls = backend.calls.lock().unwrap().clone();
+        (outcome.map(|selected| selected.content), calls)
+    }
+
+    #[tokio::test]
+    async fn should_select_a_whole_reread_with_single_column_segmentation() {
+        let (content, calls) = run(Reread::Whole, document("a b c d", &split_table()), None).await;
+        assert_eq!(content.unwrap(), "one two three four");
+        assert_eq!(calls, [Some(4)]);
+    }
+
+    #[tokio::test]
+    async fn should_keep_the_primary_read_when_the_reread_is_rejected_or_fails() {
+        for reread in [Reread::Short, Reread::Failed] {
+            let (content, calls) = run(reread, document("a b c d", &split_table()), None).await;
+            assert_eq!(content.unwrap(), "a b c d");
+            assert_eq!(calls, [Some(4)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_propagate_cancellation_of_the_reread() {
+        let (content, calls) = run(Reread::Cancelled, document("a b c d", &split_table()), None).await;
+        assert!(matches!(content, Err(crate::XbergError::Cancelled)));
+        assert_eq!(calls, [Some(4)]);
+
+        let token = CancellationToken::new();
+        token.cancel();
+        let (content, calls) = run(Reread::Whole, document("a b c d", &split_table()), Some(&token)).await;
+        assert!(matches!(content, Err(crate::XbergError::Cancelled)));
+        assert!(calls.is_empty());
+    }
+
+    #[tokio::test]
+    async fn should_not_reread_a_page_without_a_split_amount_column() {
+        let (content, calls) = run(Reread::Whole, document("a b c d", &[]), None).await;
+        assert_eq!(content.unwrap(), "a b c d");
+        assert!(calls.is_empty());
     }
 }
