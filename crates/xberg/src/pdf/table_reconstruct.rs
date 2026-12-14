@@ -2409,6 +2409,9 @@ pub(crate) fn is_well_formed_borderless_table(
         );
         return false;
     }
+    if ruled {
+        return true;
+    }
     if !has_multi_cell_data_row(grid) {
         tracing::debug!(
             target: "xberg::table_reconstruct",
@@ -2417,9 +2420,6 @@ pub(crate) fn is_well_formed_borderless_table(
             "is_well_formed_table: rejected table"
         );
         return false;
-    }
-    if ruled {
-        return true;
     }
     let straddled = straddled_boundary_ratio(region, column_positions);
     if straddled >= MAX_STRADDLED_BOUNDARY_RATIO {
@@ -2435,9 +2435,10 @@ pub(crate) fn is_well_formed_borderless_table(
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
-/// Whether a data row fills two or more cells. A grid whose data rows each fill one cell relates
-/// nothing across its columns: a page number and running header over a centred title, a
-/// `Continued` line and a units line read as a two-column table once the title stayed whole. ~keep
+/// Whether a data row fills two or more cells. An unruled grid whose data rows each fill one cell
+/// relates nothing across its columns: a page number and running header over a centred title, a
+/// `Continued` line and a units line read as a two-column table once the title stayed whole. A
+/// ruled grid is exempt: its rules frame a `Debit | Credit` ledger that fills one cell a row. ~keep
 fn has_multi_cell_data_row(grid: &[Vec<String>]) -> bool {
     grid.iter()
         .skip(1)
@@ -8062,6 +8063,26 @@ mod tests {
 
         let ledger = grid_of(&[&["Item", "Amount"], &["Rent", "1,200"], &["Power", ""], &["Water", ""]]);
         assert!(has_multi_cell_data_row(&ledger));
+    }
+
+    /// A ruled `Debit | Credit` ledger fills one cell a row, and its rules still make it a table.
+    #[test]
+    fn ruled_ledger_filling_one_cell_a_row_is_a_table() {
+        let ledger = grid_of(&[
+            &["Debit", "Credit"],
+            &["1,200.00", ""],
+            &["", "350.00"],
+            &["80.50", ""],
+            &["", "1,000.00"],
+        ]);
+        let region = gh1760_clean_two_column_region(ledger.len());
+        assert!(!has_multi_cell_data_row(&ledger));
+        assert!(is_well_formed_borderless_table(
+            &ledger,
+            &region,
+            &[0, 200],
+            ledger.len() + 1
+        ));
     }
 
     /// 3562713: a nested list of association types with its qualifiers aligned in a
