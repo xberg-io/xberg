@@ -322,6 +322,18 @@ Detection cost grows steeply with page size. Measured on macOS arm64 (single run
 under tract. On tract targets, prefer the mobile detection tier and lower `det_limit_side_len` — around `640` — to keep
 per-page latency and memory in check. The ORT default is unchanged.
 
+### Large or skewed pages (PaddleOCR and Sceptre)
+
+Two settings can help on a large, skewed scan or photo. Both are off their defaults for a reason, so compare the output
+on your own documents.
+
+- `ocr.paddle_ocr_settings.det_limit_side_len` (default `1024`): PaddleOCR shrinks a page whose long side is larger
+  before detection. Raising it to the page's long side can recover small text, costs memory, and can also lose text on
+  some pages.
+- `ocr.backend_options = {"deskew": true}` (default off): PaddleOCR and Sceptre level a page skewed by 0.5 to 5 degrees
+  before recognition. The returned bounding boxes are then relative to the leveled image, which keeps the input's
+  dimensions. The Tesseract backend deskews through `tesseract_config.preprocessing` instead.
+
 ### Sceptre
 
 Sceptre is included in published native desktop/server packages and the CLI. These builds use ONNX Runtime and

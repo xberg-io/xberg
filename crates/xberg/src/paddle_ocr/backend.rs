@@ -230,6 +230,8 @@ struct PaddleOcrExecution {
     context: Arc<PaddleModelContext>,
     config: Arc<PaddleOcrConfig>,
     acceleration: Option<crate::core::config::acceleration::AccelerationConfig>,
+    /// Level a skewed raster before detection, see `crate::image::deskew`.
+    deskew: bool,
 }
 
 impl PaddleModelContext {
@@ -1386,6 +1388,7 @@ impl PaddleOcrBackend {
             context,
             config,
             acceleration,
+            deskew,
         } = execution;
         let family = language_to_script_family(language);
         let engine =
@@ -1395,7 +1398,7 @@ impl PaddleOcrBackend {
 
         let worker = crate::core::extractor::cacheability::blocking(move || {
             catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::perform_ocr(page, &engine, &config, &security_limits, ruled_repairs)
+                Self::perform_ocr(page, &engine, &config, &security_limits, deskew, ruled_repairs)
             }))
             .map_err(|_| crate::XbergError::Plugin {
                 message: "PaddleOCR inference panicked (ONNX Runtime error)".to_string(),
@@ -1687,6 +1690,7 @@ impl PaddleOcrBackend {
         ocr_engine: &Arc<PaddleOcrEngine>,
         config: &PaddleOcrConfig,
         security_limits: &crate::extractors::security::SecurityLimits,
+        deskew: bool,
         ruled_repairs: RuledRepairs,
     ) -> Result<PaddleRasterOcr> {
         let img = match page {
@@ -1700,6 +1704,7 @@ impl PaddleOcrBackend {
                     .into_rgb8()
             }
         };
+        let img = crate::image::deskew::deskew_if(deskew, img);
         let processed_width = img.width();
         let processed_height = img.height();
 
@@ -2175,6 +2180,7 @@ impl OcrBackend for PaddleOcrBackend {
                 context: model_context,
                 config: Arc::clone(&effective_config),
                 acceleration: effective_accel,
+                deskew: crate::image::deskew::requested(config),
             },
             residual_page_rotation_degrees,
             &security_limits,
