@@ -1,6 +1,7 @@
-//! Zipped shapefile bundles: every root-level `.shp` as a layer, and the other members
-//! extracted as the ZIP archive extractor does.
+//! Zipped shapefile bundles: every root-level `.shp` as a layer with the CRS its `.prj` names,
+//! and the other members extracted as the ZIP archive extractor does.
 
+use super::crs::{Crs, parse_prj};
 use super::{
     DbfSummary, ShpSummary, dbf_metadata, finish_document, parse_dbf, parse_error, parse_shp, push_dbf_section,
     push_shp_section, shp_metadata, warn,
@@ -20,12 +21,20 @@ const INDEX_EXTENSIONS: &[&str] = &[
     "shx", "sbn", "sbx", "qix", "fbn", "fbx", "ain", "aih", "atx", "ixs", "mxs",
 ];
 
-/// One root `.shp` of a bundle and the same-named `.dbf`, if any.
+/// The root members of one layer: the `.shp` and its same-named sidecars.
+struct LayerMembers {
+    shp: String,
+    dbf: Option<String>,
+    prj: Option<String>,
+}
+
+/// One root `.shp` of a bundle and the same-named `.dbf` and `.prj`, if any.
 struct Layer {
     shp_name: String,
     dbf_name: Option<String>,
     shp: ShpSummary,
     dbf: Option<DbfSummary>,
+    crs: Option<Crs>,
 }
 
 /// Each layer under its `.shp` name, then the text of the bundle's other members.
@@ -39,12 +48,15 @@ fn build_bundle_document(
     let mut summaries = Vec::with_capacity(layers.len());
     for layer in layers {
         builder.push_heading(2, &layer.shp_name, None, None);
-        push_shp_section(&mut builder, &layer.shp, 3, &mut warnings);
+        push_shp_section(&mut builder, &layer.shp, layer.crs.as_ref(), 3, &mut warnings);
         let mut summary = serde_json::json!({
             "shp": layer.shp_name,
             "dbf": layer.dbf_name,
             "geometry": shp_metadata(&layer.shp),
         });
+        if let Some(crs) = &layer.crs {
+            summary["crs"] = crs.metadata();
+        }
         if let Some(dbf) = &layer.dbf {
             push_dbf_section(&mut builder, dbf, 3, &mut warnings);
             summary["attributes"] = dbf_metadata(dbf);
@@ -94,31 +106,41 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-/// Each root `.shp`, paired with the root `.dbf` of the same stem, in archive order.
-fn layer_members(names: &[String]) -> Vec<(String, Option<String>)> {
+/// Each root `.shp` with the root `.dbf` and `.prj` of the same stem, in archive order.
+fn layer_members(names: &[String]) -> Vec<LayerMembers> {
+    let sidecar = |shp: &str, extension: &str| {
+        names
+            .iter()
+            .find(|name| is_root_member(name, extension) && stem(name).eq_ignore_ascii_case(stem(shp)))
+            .cloned()
+    };
     names
         .iter()
         .filter(|name| is_root_member(name, "shp"))
-        .map(|shp| {
-            let dbf = names
-                .iter()
-                .find(|name| is_root_member(name, "dbf") && stem(name).eq_ignore_ascii_case(stem(shp)));
-            (shp.clone(), dbf.cloned())
+        .map(|shp| LayerMembers {
+            shp: shp.clone(),
+            dbf: sidecar(shp, "dbf"),
+            prj: sidecar(shp, "prj"),
         })
         .collect()
 }
 
-/// Parse every layer. A layer whose `.shp` cannot be read or parsed, or a `.dbf` that cannot,
-/// is named in a warning while the rest is still reported; a security error fails the bundle.
+/// Parse every layer. A layer whose `.shp` cannot be read or parsed, or a `.dbf` or `.prj` that
+/// cannot, is named in a warning while the rest is still reported; a security error fails the bundle.
 fn parse_layers(
-    members: Vec<(String, Option<String>)>,
+    members: Vec<LayerMembers>,
     mut read: impl FnMut(&str) -> Result<Vec<u8>>,
     budget: &mut SecurityBudget,
     warnings: &mut Vec<ProcessingWarning>,
 ) -> Result<Vec<Layer>> {
     let mut layers = Vec::with_capacity(members.len());
     let mut first_error = None;
-    for (shp_name, dbf_name) in members {
+    for LayerMembers {
+        shp: shp_name,
+        dbf: dbf_name,
+        prj: prj_name,
+    } in members
+    {
         let shp = match read(&shp_name).and_then(|bytes| parse_shp(&bytes, budget)) {
             Ok(shp) => shp,
             Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
@@ -139,11 +161,23 @@ fn parse_layers(
                 }
             },
         };
+        let crs = match &prj_name {
+            None => None,
+            Some(name) => match read(name).and_then(|bytes| parse_prj(&bytes)) {
+                Ok(crs) => Some(crs),
+                Err(error @ crate::error::XbergError::Security { .. }) => return Err(error),
+                Err(error) => {
+                    warnings.push(warn(format!("Skipped projection file `{name}`: {error}")));
+                    None
+                }
+            },
+        };
         layers.push(Layer {
             shp_name,
             dbf_name,
             shp,
             dbf,
+            crs,
         });
     }
     if layers.is_empty() {
@@ -168,8 +202,20 @@ async fn extract_bundle(content: &[u8], config: &ExtractionConfig) -> Result<Int
         .collect();
     let members = layer_members(&names);
     let mut layer_bytes: ahash::AHashMap<String, Option<Vec<u8>>> = ahash::AHashMap::new();
-    for name in members.iter().flat_map(|(shp, dbf)| std::iter::once(shp).chain(dbf)) {
+    for name in members
+        .iter()
+        .flat_map(|layer| std::iter::once(&layer.shp).chain(&layer.dbf))
+    {
         let bytes = contents.remove(name);
+        layer_bytes.insert(name.clone(), bytes);
+    }
+    // A `.prj` is read for its layer and stays a member: its text is extracted like any other. ~keep
+    for name in members.iter().filter_map(|layer| layer.prj.as_ref()) {
+        let bytes = contents
+            .file_bytes
+            .get(name)
+            .cloned()
+            .or_else(|| contents.text_contents.get(name).map(|text| text.clone().into_bytes()));
         layer_bytes.insert(name.clone(), bytes);
     }
     for name in names.iter().filter(|name| is_index_file(name)) {
@@ -217,7 +263,7 @@ async fn extract_bundle(content: &[u8], config: &ExtractionConfig) -> Result<Int
     let members = layer_members(&names);
     let consumed: Vec<&String> = members
         .iter()
-        .flat_map(|(shp, dbf)| std::iter::once(shp).chain(dbf))
+        .flat_map(|layer| std::iter::once(&layer.shp).chain(&layer.dbf).chain(&layer.prj))
         .collect();
     let others: Vec<String> = names
         .iter()
