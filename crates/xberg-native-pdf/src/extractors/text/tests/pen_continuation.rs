@@ -877,12 +877,61 @@ fn h05_fallback_width_font_keeps_its_space_at_a_hair_of_overlap() {
     assert_eq!(words(&spans), "inter national", "{}", runs(&spans));
 }
 
-/// A hidden text layer (render mode 3) writes each word as its own show; two shows that overlap by a
-/// hair in a standard font are one word. ~keep
+/// A hidden text layer (render mode 3) writes each word as its own show at the box of the scan, in a
+/// stock font that is not the scan's: two words that the stock font sets a hair apart are still two
+/// words. The same two shows drawn visibly are one word. The render mode alone decides. ~keep
 #[test]
-fn h06_hidden_text_layer_joins_a_hair_of_overlap() {
-    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
-    assert_eq!(runs(&spans), "flowthrough");
+fn h06_hidden_text_layer_keeps_the_gap_of_two_words() {
+    let visible = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 0);
+    assert_eq!(runs(&visible), "flowthrough");
+    let hidden = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
+    assert_eq!(words(&hidden), "flow through", "{}", runs(&hidden));
+}
+
+/// A pair is a pair of the layer only when both shows are in it: a hidden show beside a visible one
+/// is not two words of one scan, so the standard metrics measure its gap. ~keep
+#[test]
+fn h06b_a_hidden_show_beside_a_visible_one_joins_a_hair_of_overlap() {
+    let font = std_font("Helvetica");
+    let second_x = 100.0 + units(&font, "flow") / 1000.0 * 12.0 - 0.34;
+    for (first_mode, second_mode) in [(3, 0), (0, 3)] {
+        let stream = format!(
+            "BT /F1 12 Tf {first_mode} Tr 1 0 0 1 100 {Y} Tm (flow) Tj ET \
+             BT /F1 12 Tf {second_mode} Tr 1 0 0 1 {second_x:.4} {Y} Tm (through) Tj ET"
+        );
+        let spans = extract(font.clone(), &stream);
+        assert_eq!(runs(&spans), "flowthrough", "{first_mode}+{second_mode}");
+    }
+}
+
+/// A hidden show that opens with a mark is the tail of the word before it: "21083" + "," overlap by a
+/// hair and stay one word, while a letter in the same place starts a word. ~keep
+#[test]
+fn h09b_hidden_show_opening_with_a_mark_joins_the_word_before_it() {
+    let mark = shows_a_hair_apart(std_font("Helvetica"), 12.0, "21083", ",", -0.2, 3);
+    assert_eq!(runs(&mark), "21083,");
+    let letter = shows_a_hair_apart(std_font("Helvetica"), 12.0, "21083", "Public", -0.2, 3);
+    assert_eq!(words(&letter), "21083 Public", "{}", runs(&letter));
+}
+
+/// The two gaps of a scanned page of a report: a hidden layer, each word set by a `TD` at the integer
+/// position of its box in Helvetica 12 pt. "flow" + "through" overlap by 0.34 point and "and" + "nearly"
+/// by 0.016 point, each pair in a text object of its own; each pair stays two words. ~keep
+#[test]
+fn h09_hidden_layer_words_set_by_td_stay_apart() {
+    for (stream, apart) in [
+        (
+            format!("BT /F1 12 Tf 3 Tr 69 {Y} TD (flow) Tj 21 0 TD (through) Tj ET"),
+            "flow through",
+        ),
+        (
+            format!("BT /F1 12 Tf 3 Tr 112 {Y} TD (and) Tj 20 0 TD (nearly) Tj ET"),
+            "and nearly",
+        ),
+    ] {
+        let spans = extract(std_font("Helvetica"), &stream);
+        assert_eq!(words(&spans), apart, "{}", runs(&spans));
+    }
 }
 
 /// Every seam but lower-case then upper-case joins at a hair of overlap, as `pdftotext` joins it: a

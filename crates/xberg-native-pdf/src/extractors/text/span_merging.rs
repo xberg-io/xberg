@@ -241,11 +241,21 @@ impl<'doc> TextExtractor<'doc> {
             // correction: a hair of overlap there still holds a space. ~keep
             let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
                 && span.text.chars().next().is_some_and(char::is_uppercase);
+            // The strings of an OCR text layer sit at the boxes of the scan and their glyphs are a stock
+            // font's, so the standard metrics do not measure the gap between two of them: two words of
+            // the scan that the stock font sets a hair apart are still two words. A show that opens with
+            // a mark ("," or ")") never starts a word, so it keeps the standard metrics. ~keep
+            let ocr_layer_pair = preceding_is_ocr_layer
+                && span_is_ocr_layer
+                && span.text.chars().next().is_some_and(char::is_alphanumeric);
             let reliable_widths = continues_pen
                 || self
                     .fonts
                     .get(current.font_name.as_str())
-                    .map(|f| f.has_explicit_widths() || (f.has_standard_font_metrics() && !starts_new_word))
+                    .map(|f| {
+                        f.has_explicit_widths()
+                            || (f.has_standard_font_metrics() && !starts_new_word && !ocr_layer_pair)
+                    })
                     .unwrap_or(true);
             let space_gap = corrected_space_gap(
                 gap,
