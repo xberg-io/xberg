@@ -4,9 +4,10 @@ The job is read as data. A small evaluator runs the `if:` of the job and of each
 `with:` value, from the workflow itself, so a gate, an output name or a variable that the shell reads cannot be
 dropped with every test green. Each step runs through the shell that the workflow gives it: `shell: bash` is
 `bash -eo pipefail`, and no shell is `bash -e`, as on the runner. The steps run in a scratch git repository. The stubs
-stand for `gh`, `cargo`, `ldd`, `git`, `cp`, `find` and the scripts of the job, and each can fail on request, so a
-step that hides the failure of a command (`|| true`, `continue-on-error`) turns a test red. The list of steps is a
-literal in this file: a step that the workflow loses or changes is a change here too.
+stand for `gh`, `cargo`, `ldd`, `git`, `cp`, `find`, `mkdir`, `chmod` and the scripts of the job. Each `uses:` step and
+each stub can fail on request, a tool on one line of a step alone, and the job must then end red at that step: a
+`continue-on-error` on any step or on the job, or a `|| true` on a stubbed command, turns a test red. The list of steps
+is a literal in this file: a step that the workflow loses or changes is a change here too.
 """
 
 from __future__ import annotations
@@ -94,15 +95,14 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (TESSDATA_STEP, None, "run"),
     (RUN_STEP, None, "run"),
 )
-# A command of the job that a stub can fail, and the step that must then fail the job: (stub key, step label).
+# A command of the job that a stub can fail, and the step that must then fail the job: (stub key, step label). A line
+# that calls a wrapped tool and each `uses:` step get their rows from the workflow (`failure_rows`).
 FAILURES: tuple[tuple[str, str], ...] = (
     ("map", MAP_STEP),
     ("gh-api", DOWNLOAD_STEP),
     ("gh-download", DOWNLOAD_STEP),
-    ("git", SELECT_STEP),
     ("select", SELECT_STEP),
     ("cargo", BUILD_STEP),
-    ("cp", STAGE_STEP),
     ("ldd", LIBRARIES_STEP),
     ("tessdata", TESSDATA_STEP),
     ("find", RUN_STEP),
@@ -170,9 +170,22 @@ class MapTest(unittest.TestCase):
 """
 TESSDATA_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = tessdata && exit 1\necho "$1"\n'
 CARGO_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = cargo && exit 1\necho "$@" >> cargo.log\n'
-# A real tool that a test can make fail: it ends 1 when `STUB_FAIL` names it, and runs the real tool otherwise.
-WRAPPER_STUB = '#!/bin/sh\ntest "$STUB_FAIL" = {name} && exit 1\nexec {real} "$@"\n'
-WRAPPED_TOOLS = ("git", "cp", "find")
+# A real tool that a test can make fail: it ends 1 when `STUB_FAIL` names it, or names it with a glob that its first
+# argument matches (`cp:ort-libs/*`), and runs the real tool otherwise.
+WRAPPER_STUB = """#!/bin/sh
+case "$STUB_FAIL" in
+{name}) exit 1 ;;
+{name}:*) pattern="${{STUB_FAIL#{name}:}}"; case "$1" in $pattern) exit 1 ;; esac ;;
+esac
+exec {real} "$@"
+"""
+WRAPPED_TOOLS = ("git", "cp", "find", "mkdir", "chmod")
+ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails that `uses:` step
+# A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument.
+TOOL_CALL = re.compile(r"(?<![\w./-])(" + "|".join(WRAPPED_TOOLS) + r")\s+(\S+)")
+# The calls whose failure the job handles on purpose, so no row fails them: `git cat-file` asks whether the
+# recorded commit exists.
+HANDLED_CALLS = frozenset({"git:cat-file"})
 LDD_STUB = """#!/bin/sh
 test "$STUB_FAIL" = ldd && exit 1
 echo "libc.so.6 => /lib/libc.so.6"
@@ -198,7 +211,7 @@ class Case:
     reference_commit: int = 0  # the index of the history commit that the reference records
     head: int = 2
     missing_library: bool = False
-    fail: str = ""  # the key of a command that ends 1, one of FAILURES
+    fail: str = ""  # the key of a command or a `uses:` step that ends 1, one of `failure_rows`
 
 
 @dataclass
@@ -260,6 +273,29 @@ def step_shell(job: dict, step: dict) -> list[str]:
     if shell not in flags:
         raise ValueError(f"the test does not know the shell {shell!r}")
     return ["bash", "--noprofile", "--norc", *flags[shell]]
+
+
+def failure_rows(job: dict) -> list[tuple[str, str, str]]:
+    """(stub key, step label, verdict) for each failure that must end the job red at that step.
+
+    The rows of FAILURES, one row for each call of a wrapped tool on a `run:` line, keyed by its first argument so
+    that each call fails alone, and one row for each `uses:` step. A call in HANDLED_CALLS gets no row. A step that
+    runs for the full verdict only is run with that verdict.
+    """
+    rows = list(FAILURES)
+    for step in job["steps"]:
+        label = step.get("name") or step.get("uses")
+        if "uses" in step:
+            rows.append((ACTION_FAIL + label, label))
+        for line in step.get("run", "").splitlines():
+            for tool, argument in TOOL_CALL.findall(line):
+                if f"{tool}:{argument}" not in HANDLED_CALLS:
+                    rows.append((f"{tool}:{argument}", label))
+    keys = [key for key, _ in rows]
+    if len(keys) != len(set(keys)):
+        raise ValueError(f"two failures share a key, so one cannot fail alone: {sorted(keys)}")
+    when = {label: when for label, _, when in STEPS}
+    return [(key, label, "full" if when.get(label) == "full" else "some") for key, label in rows]
 
 
 def job_problems(workflow: dict, files: list[str] | None = None) -> list[str]:
@@ -469,17 +505,18 @@ class Sandbox(unittest.TestCase):
             outcome.ran.append(label)
             if "uses" in step:
                 outcome.uses[label] = {k: render(v, context) for k, v in step.get("with", {}).items()}
-                continue
-            out = self.tmp / f"github-output-{number}"
-            out.write_text("", encoding="utf-8")
-            env = self.env(**runner, **self.step_env(step, context), GITHUB_OUTPUT=str(out))
-            for line in (self.tmp / "github-env").read_text(encoding="utf-8").splitlines():
-                key, _, value = line.partition("=")
-                env[key] = value
-            done = bash(step["run"], self.repo, env, step_shell(job, step))
-            if "id" in step:
-                context["steps"][step["id"]] = {"outputs": self.outputs(out)}
-            if done.returncode != 0 and render(step.get("continue-on-error", False), context) not in (True, "true"):
+                passed = case.fail != ACTION_FAIL + label
+            else:
+                out = self.tmp / f"github-output-{number}"
+                out.write_text("", encoding="utf-8")
+                env = self.env(**runner, **self.step_env(step, context), GITHUB_OUTPUT=str(out))
+                for line in (self.tmp / "github-env").read_text(encoding="utf-8").splitlines():
+                    key, _, value = line.partition("=")
+                    env[key] = value
+                passed = bash(step["run"], self.repo, env, step_shell(job, step)).returncode == 0
+                if "id" in step:
+                    context["steps"][step["id"]] = {"outputs": self.outputs(out)}
+            if not passed and render(step.get("continue-on-error", False), context) not in (True, "true"):
                 outcome.failed = label
         outcome.red = outcome.failed is not None and render(job.get("continue-on-error", False), context) not in (
             True,
@@ -764,10 +801,6 @@ class JobClauseTests(unittest.TestCase):
                 assert any("`shell: bash`" in problem for problem in job_problems(workflow))
 
 
-def scenario_labels(job: dict) -> list[str]:
-    return [step.get("name") or step.get("uses") for step in job["steps"]]
-
-
 def expected_steps(verdict: str | None, failed_at: str | None = None) -> list[str]:
     """The steps that run, from the pinned list STEPS: all before the gate, and all or none behind it."""
     checked = verdict in ("some", "full")
@@ -842,10 +875,10 @@ class WiringTests(Sandbox):
             expect("a missing library: the failed step", broken.failed, LIBRARIES_STEP)
             expect("a missing library: the steps", broken.ran, expected_steps("some", LIBRARIES_STEP))
             # A command that fails must end the job red at its own step, whatever a step or the job does about errors.
-            for key, label in FAILURES:
-                failing = self.simulate(Case(fail=key), workflow)
+            for key, label, verdict in failure_rows(workflow["jobs"][JOB]):
+                failing = self.simulate(Case(fail=key, verdict=verdict), workflow)
                 expect(f"the command {key} fails: the red step", (failing.failed, failing.red), (label, True))
-                expect(f"the command {key} fails: the steps", failing.ran, expected_steps("some", label))
+                expect(f"the command {key} fails: the steps", failing.ran, expected_steps(verdict, label))
         except StopIteration:
             pass
         except (ValueError, KeyError) as error:
@@ -855,20 +888,20 @@ class WiringTests(Sandbox):
     def test_should_run_each_step_that_the_job_names_and_no_other(self) -> None:
         assert self.wiring_problems(load_workflow()) == []
 
-    def test_should_fail_the_job_for_a_failing_command_in_each_shell_step(self) -> None:
-        """Each `run:` step of the job has a failing command in FAILURES, so no step can hide a failure."""
-        steps = [s.get("name") for s in load_workflow()["jobs"][JOB]["steps"] if "run" in s]
-        assert steps
-        assert {label for _, label in FAILURES} == set(steps)
-        for key, label in FAILURES:
+    def test_should_fail_the_job_for_a_failure_at_each_step(self) -> None:
+        """Each step of the job, `run:` or `uses:`, has a failure in `failure_rows`, so no step can hide a failure."""
+        rows = failure_rows(load_workflow()["jobs"][JOB])
+        assert {label for _, label, _ in rows} == {label for label, _, _ in STEPS}
+        lines = [key for key, _, _ in rows if key.split(":")[0] in WRAPPED_TOOLS]
+        assert len(lines) >= 5, f"too few lines of a wrapped tool: {lines}"
+        for key, label, verdict in rows:
             with self.subTest(key):
-                done = self.simulate(Case(fail=key))
+                done = self.simulate(Case(fail=key, verdict=verdict))
                 assert (done.failed, done.red) == (label, True)
 
     def test_should_report_each_wiring_clause_that_a_change_removes(self) -> None:
         base = load_workflow()
         names = [label for label, _, _ in STEPS]
-        run_steps = [s.get("name") for s in base["jobs"][JOB]["steps"] if "run" in s]
         changes: dict[str, Callable[[dict], None]] = {
             "the pinned Rust setup is another action": step_change(
                 SETUP_RUST, lambda s: s.update({"uses": "other/setup-rust@v1"})
@@ -916,7 +949,7 @@ class WiringTests(Sandbox):
         }
         for name in names:
             changes[f"the step {name} is gone"] = remove_step(name)
-        for name in run_steps:
+        for name in names:
             changes[f"the step {name} continues on error"] = step_change(
                 name, lambda s: s.update({"continue-on-error": True})
             )

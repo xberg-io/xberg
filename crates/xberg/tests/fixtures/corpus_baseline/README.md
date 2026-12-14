@@ -105,8 +105,9 @@ its source, never from the map.
 
 `scripts/ci/test_corpus_words_job.py` runs the job against stubs, with each condition, `env:` and `with:` of the
 workflow read as data: the range of commits, the reference download, the run flag, the `--only` list, and the steps
-that run for each event. A list of the steps is a literal in the test, and a stub of each command can fail: the job
-must end red at the step of that command, so `|| true` and `continue-on-error` fail a test. The job sets
+that run for each event. A list of the steps is a literal in the test. Each `uses:` step and each stubbed command can
+fail, a tool on one line of a step alone, and the job must end red at that step: a `continue-on-error` on any step or
+on the job, or a `|| true` on a stubbed command, fails a test. The job sets
 `shell: bash`, so every step stops on a failure inside a pipe, and the test runs each step in the shell that the
 workflow gives it.
 
