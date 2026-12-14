@@ -308,7 +308,7 @@ fn ends_with_sentence_terminator(para: &PdfParagraph) -> bool {
 }
 
 /// Whether `text` ends with sentence-terminating punctuation, ASCII or CJK.
-pub(super) fn text_ends_sentence(text: &str) -> bool {
+pub(crate) fn text_ends_sentence(text: &str) -> bool {
     matches!(
         text.trim_end().chars().last(),
         Some('.' | '?' | '!' | ':' | ';' | '\u{3002}' | '\u{FF1F}' | '\u{FF01}')
