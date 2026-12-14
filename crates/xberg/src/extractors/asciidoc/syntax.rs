@@ -139,11 +139,16 @@ pub(super) fn split_inline_admonition(line: &str) -> Option<(&'static str, &str)
 /// `2024. Then more text.` continues the paragraph, so the paragraph checks use
 /// [`list_marker`], which does not read numbers.
 pub(super) fn block_list_marker(line: &str) -> Option<(usize, bool)> {
-    numbered_list_marker(line).or_else(|| list_marker(line))
+    numbered_list_label(line)
+        .map(|_| (1, true))
+        .or_else(|| list_marker(line))
 }
 
-/// `(1, true)` for an explicitly numbered ordered item such as `1. first`.
-fn numbered_list_marker(line: &str) -> Option<(usize, bool)> {
+/// The marker as written (`14.`) of an explicitly numbered ordered item such as `14. text`.
+///
+/// Callers keep it as the item's source label: prose such as `14. März 2024` reads as an
+/// item too, and must not lose its number.
+pub(super) fn numbered_list_label(line: &str) -> Option<&str> {
     let digits = line.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return None;
@@ -151,7 +156,7 @@ fn numbered_list_marker(line: &str) -> Option<(usize, bool)> {
     line[digits..]
         .strip_prefix(". ")
         .filter(|rest| !rest.trim().is_empty())
-        .map(|_| (1, true))
+        .map(|_| &line[..=digits])
 }
 
 /// List marker depth (1-based) and orderedness for `* `, `** `, `- `, `. `, `.. `.

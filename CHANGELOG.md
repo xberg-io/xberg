@@ -223,7 +223,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **asciidoc:** explicitly numbered items (`1. first`, `2. second`) are read as an ordered list instead of a paragraph. A numbered line inside a running paragraph (`Founded in` / `2024. Then more text.`) still continues the paragraph (#4234).
+- **asciidoc:** explicitly numbered items (`1. first`, `2. second`) are read as an ordered list instead of a paragraph, and keep their source numbers in the output, so a list starting at `3.` or a line of prose such as `14. März 2024` loses nothing. A numbered line that wraps a running paragraph, or an item outside a numbered list (`* Founded in` / `2024. Then more text.`), continues its text (#4234).
 - **ocr:** Candle OCR backends no longer fail `backend_options` validation when caching is disabled (`--no-cache`, `use_cache = false`) (#4275).
 - **pdf:** a `gs` operator whose ExtGState has `/Font [fontRef size]` now sets the text font and size as `Tf` does, in rendering and in text extraction; text shown after it used to keep the previous font, or none, so a page that selects its font only through an ExtGState rendered and extracted blank (#4223).
 - **pdf:** a Type 3 glyph procedure is clipped by the clip in force where the text is shown, both a `W n` clip and the `/BBox` or caller clip of the form it is shown in, instead of painting past it; the procedure's own clip narrows that clip (#4222).
