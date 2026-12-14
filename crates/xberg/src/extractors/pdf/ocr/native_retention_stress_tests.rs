@@ -50,7 +50,7 @@ fn should_preserve_all_equal_key_distinct_geometry_ocr_rows_while_restoring_nati
     let mut jobs = 0;
     for count in [250usize, 2000] {
         for sample in 0..3 {
-            let start = std::time::Instant::now();
+            let start = web_time::Instant::now();
             let (mut document, first, unowned) = repeated_rows(count);
             assert_eq!(document.elements.len(), count + 1);
             assert_eq!(first.lines.lines().count(), count);
@@ -797,6 +797,7 @@ fn spanning_row_boxes(native: &[String], read: &[(String, usize)]) -> super::sup
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     };
     let segment = |text: &str, row: usize, x: f32, width: f32| tall_segment(text, row, x, width, 1);
@@ -1483,6 +1484,7 @@ fn should_print_a_row_once_when_its_ocr_misread_is_a_paragraph_on_a_page_with_a_
         PageLayers {
             lines: &layers,
             boxes: &ahash::AHashMap::default(),
+            band_kept: &[],
         },
         &[],
         0,
@@ -1529,8 +1531,10 @@ fn a_misread_ocr_row_leaves_the_structured_page_once_and_an_emptied_element_leav
         kind: RelationshipKind::InternalLink,
     });
     let first = LayerFirst {
+        band_rule: false,
         lines: "total 12 cm3".to_string(),
         lost_glyphs: 0,
+        source_layer: String::new(),
         misread_ocr_rows: vec![MisreadOcrRow {
             page: None,
             line: Some(0),
@@ -1580,8 +1584,10 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
             doc.push_element(element);
         }
         let first = LayerFirst {
+            band_rule: false,
             lines: "total 12 cm3".to_string(),
             lost_glyphs: 0,
+            source_layer: String::new(),
             misread_ocr_rows: vec![MisreadOcrRow {
                 page: Some(1),
                 line: Some(0),
@@ -1595,6 +1601,90 @@ fn an_ambiguous_misread_row_preserves_the_plain_paragraph_and_heading() {
         finish_mixed_layer_prepend(&mut flat, Some(&mut doc), &first);
         assert_eq!(flat, format!("total 12 cm3\n\n{misread}\n{misread}"));
         assert_eq!(doc.elements[1..], original);
+    }
+}
+
+/// Off the band rule, a misread OCR row whose text no element or table cell holds stays in the text,
+/// boxed or not: the structured page shows the row in another form (here a list item that lost its
+/// leading dash), so nothing was taken out of it, and the text keeps what the structured page keeps.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_misread_row_off_the_band_rule_stays_in_the_text_when_no_structured_line_holds_it() {
+    use super::super::document::{MisreadOcrRow, finish_mixed_layer_prepend};
+    let misread = "\u{2014} Database + \u{2014}";
+    for bbox in [None, Some(super::row_box(0))] {
+        let mut doc = InternalDocument::new("pdf");
+        for row in ["Database + \u{2014}", "alpha beta gamma"] {
+            doc.push_element(InternalElement::text(ElementKind::ListItem { ordered: false }, row, 0));
+        }
+        let original = doc.elements.clone();
+        let first = LayerFirst {
+            band_rule: false,
+            lines: "Database".to_string(),
+            lost_glyphs: 0,
+            source_layer: "Database".to_string(),
+            misread_ocr_rows: vec![MisreadOcrRow {
+                page: None,
+                line: Some(0),
+                bbox,
+                key: misread.to_lowercase(),
+                native_key: "database".into(),
+            }],
+        };
+        let mut text = format!("{misread}\nalpha beta gamma");
+        finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        assert_eq!(
+            text,
+            format!("Database\n\n{misread}\nalpha beta gamma"),
+            "boxed {}: the OCR row stays",
+            bbox.is_some()
+        );
+        assert_eq!(doc.elements[1..], original, "boxed {}", bbox.is_some());
+    }
+}
+
+/// On a page outside the band rule, two equal native rows that the OCR text misreads the same way
+/// keep every equal unboxed OCR row: no structured line can be told to stand for one of them, so
+/// each stays in the text and in the structured page, as before the band rule.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn two_equal_unboxed_misread_rows_off_the_band_rule_keep_every_ocr_row() {
+    use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
+    let misread = "total 12 cm\u{2019}";
+    for (copies, left) in [(2, 2), (3, 3)] {
+        let mut doc = InternalDocument::new("pdf");
+        for row in std::iter::repeat_n(misread, copies).chain(["alpha beta gamma"]) {
+            let mut element = InternalElement::text(ElementKind::Paragraph, row, 0);
+            element.page = Some(1);
+            doc.push_element(element);
+        }
+        let mut text = format!("{}\nalpha beta gamma", vec![misread; copies].join("\n"));
+        let first = layer_lines_to_put_first(
+            "total 12 cm3\ntotal 12 cm3",
+            &text,
+            true,
+            &crate::core::config::OcrQualityThresholds::default(),
+            None,
+            PlainOcrRows::of_page(Some(&doc), Some(1)),
+        )
+        .expect("the native rows go first");
+        assert_eq!(first.misread_ocr_rows.len(), 2, "each native row takes one misread row");
+        assert!(first.misread_ocr_rows.iter().all(|row| row.bbox.is_none()));
+        finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
+        let rows = |of: &str| of.lines().filter(|line| *line == misread).count();
+        assert_eq!(
+            text.lines().filter(|line| *line == "total 12 cm3").count(),
+            2,
+            "both native rows print: {text:?}"
+        );
+        assert_eq!(rows(&text), left, "{copies} OCR rows: {text:?}");
+        let in_doc: usize = doc.elements.iter().map(|element| rows(&element.text)).sum();
+        assert_eq!(
+            in_doc, left,
+            "{copies} OCR rows in the structured page: {:?}",
+            doc.elements
+        );
+        assert!(text.contains("alpha beta gamma"));
     }
 }
 
@@ -1637,6 +1727,7 @@ fn a_whole_document_run_drops_the_misread_row_on_a_plain_page_only() {
             PageLayers {
                 lines: &layers,
                 boxes: &ahash::AHashMap::default(),
+                band_kept: &[],
             },
             std::slice::from_ref(&verdict),
             0,
@@ -2596,6 +2687,49 @@ fn boxed_duplicate_misread_leaves_only_its_own_flat_and_structured_row() {
     }
 }
 
+/// The OCR text holds a boxed misread row twice and the structured page once, at the row's box: the
+/// box still finds the row's own line, so the row leaves the text and the structured page there.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_boxed_misread_row_the_ocr_text_holds_more_often_leaves_at_its_box() {
+    use super::super::document::{PlainOcrRows, finish_mixed_layer_prepend, layer_lines_to_put_first};
+    use crate::core::config::OcrQualityThresholds;
+
+    let (native, mut read) = measure_rows();
+    read.insert(0, read[3].clone());
+    let positions: Vec<_> = std::iter::once(native.len() + 1).chain(0..native.len()).collect();
+    let read = read.join("\n");
+    let rows = super::lines_at_rows(&read, &positions);
+    let native_refs: Vec<_> = native.iter().map(String::as_str).collect();
+    let boxes = super::page_boxes(&native_refs, &rows);
+
+    let mut doc = InternalDocument::new("pdf");
+    for (text, row) in read.lines().zip(&rows).skip(1) {
+        let mut element = InternalElement::text(ElementKind::Paragraph, text, 0);
+        element.bbox = Some(test_row_bbox(row.bbox));
+        doc.push_element(element);
+    }
+    let first = layer_lines_to_put_first(
+        &stored_layer(&native.join("\n")),
+        &read,
+        false,
+        &OcrQualityThresholds::default(),
+        Some(&boxes),
+        PlainOcrRows::of_page(Some(&doc), None),
+    )
+    .expect("the native measure row is restored");
+    assert_eq!(first.lines, native[3]);
+    assert!(first.misread_ocr_rows.iter().all(|row| row.bbox.is_some()));
+    let mut expected = doc.elements.clone();
+    expected.remove(3);
+    let mut expected_flat: Vec<_> = read.lines().collect();
+    expected_flat.remove(4);
+    let mut flat = read.clone();
+    finish_mixed_layer_prepend(&mut flat, Some(&mut doc), &first);
+    assert_eq!(flat, format!("{}\n\n{}", native[3], expected_flat.join("\n")));
+    assert_eq!(doc.elements[1..], expected);
+}
+
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn test_row_bbox(bbox: super::super::document::LineBox) -> crate::types::BoundingBox {
     crate::types::BoundingBox {
@@ -2604,4 +2738,159 @@ fn test_row_bbox(bbox: super::super::document::LineBox) -> crate::types::Boundin
         x1: f64::from(bbox.right),
         y1: f64::from(bbox.bottom),
     }
+}
+
+const DRAWN_LABELS: [&str; 6] = ["OAKLEAF", "MARLOW", "TERNWICK", "HOLLIS", "BRAMBLE", "SEDGE"];
+
+/// A page of invented labels drawn one letter at a time: every label reads as one-letter words,
+/// six labels to a row. Also the OCR rows that read the same labels as whole words. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn letter_by_letter_labels(count: usize) -> (String, Vec<&'static str>) {
+    let labels: Vec<&'static str> = (0..count)
+        .map(|n| DRAWN_LABELS[(n * 5 + n / 3) % DRAWN_LABELS.len()])
+        .collect();
+    let rows: Vec<String> = labels
+        .chunks(6)
+        .map(|row| {
+            row.iter()
+                .map(|label| label.chars().map(String::from).collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    (rows.join("\n"), labels)
+}
+
+/// The OCR text that reads whole labels until it holds `share` of the page's letters and digits. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn ocr_that_keeps(labels: &[&str], share: f64) -> (String, f64) {
+    let total: usize = labels.iter().map(|label| label.len()).sum();
+    let mut kept = 0;
+    let mut read = Vec::new();
+    for label in labels {
+        if kept as f64 >= share * total as f64 {
+            break;
+        }
+        kept += label.len();
+        read.push(*label);
+    }
+    (read.join(" "), kept as f64 / total as f64)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn accepted_for(native: &str, ocr: &str, judge_marked: bool) -> bool {
+    use super::super::document::accepted_ocr_page_replacements;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let read = [(1, ocr.to_string())].into_iter().collect();
+    accepted_ocr_page_replacements(native, &one_page(native), &read, &thresholds, move |_| judge_marked)
+        .contains_key(&1)
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_page_of_letter_by_letter_labels_fails_the_check_on_one_clause_only() {
+    use super::super::scoring::evaluate_native_text_for_ocr;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let (native, _) = letter_by_letter_labels(300);
+    let decision = evaluate_native_text_for_ocr(&native, Some(1), &thresholds);
+    assert!(decision.fallback, "fixture: the page fails the native-text check");
+    assert!(decision.stats.fragmented_word_ratio >= thresholds.critical_fragmented_word_ratio);
+    let without = crate::core::config::OcrQualityThresholds {
+        critical_fragmented_word_ratio: f64::INFINITY,
+        ..thresholds
+    };
+    assert!(
+        !evaluate_native_text_for_ocr(&native, Some(1), &without).fallback,
+        "fixture: no other clause fails the page"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn the_half_line_decides_for_a_letter_by_letter_page() {
+    let (native, labels) = letter_by_letter_labels(300);
+    let (under, under_share) = ocr_that_keeps(&labels, 0.49);
+    let (over, over_share) = ocr_that_keeps(&labels, 0.50);
+    assert!(
+        (0.49..0.5).contains(&under_share) && (0.5..0.51).contains(&over_share),
+        "fixture: {under_share} and {over_share} straddle 0.5 within a hundredth"
+    );
+    assert!(!accepted_for(&native, &under, true), "under half: native text stays");
+    assert!(
+        accepted_for(&native, &over, true),
+        "over half: OCR text replaces the page"
+    );
+}
+
+/// The letter-by-letter labels plus whole words, so that one-letter words make `share` of the page's
+/// words. Whole words never repeat in a row. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn labels_page_with_one_letter_share(share: f64) -> String {
+    const WHOLE_WORDS: [&str; 7] = ["bridge", "garden", "lantern", "meadow", "harbor", "quarry", "willow"];
+    let (labels_text, _) = letter_by_letter_labels(300);
+    let letters = labels_text.split_whitespace().count();
+    let whole = (letters as f64 * (1.0 - share) / share).round() as usize;
+    let words: Vec<&str> = (0..whole).map(|n| WHOLE_WORDS[n % WHOLE_WORDS.len()]).collect();
+    format!("{labels_text}\n{}", words.join(" "))
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn the_one_letter_share_limit_decides_when_a_page_fails_the_check() {
+    use super::super::scoring::evaluate_native_text_for_ocr;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let below = labels_page_with_one_letter_share(0.78);
+    let above = labels_page_with_one_letter_share(0.82);
+    let below_decision = evaluate_native_text_for_ocr(&below, Some(1), &thresholds);
+    let above_decision = evaluate_native_text_for_ocr(&above, Some(1), &thresholds);
+    assert!(
+        (0.77..0.79).contains(&below_decision.stats.fragmented_word_ratio)
+            && (0.81..0.83).contains(&above_decision.stats.fragmented_word_ratio),
+        "fixture: {} and {} straddle the limit",
+        below_decision.stats.fragmented_word_ratio,
+        above_decision.stats.fragmented_word_ratio
+    );
+    assert!(
+        !below_decision.fallback,
+        "a page just under the limit is readable text and stays native"
+    );
+    assert!(
+        above_decision.fallback,
+        "a page just over the limit fails the native-text check"
+    );
+    let without = crate::core::config::OcrQualityThresholds {
+        critical_fragmented_word_ratio: f64::INFINITY,
+        ..thresholds
+    };
+    assert!(
+        !evaluate_native_text_for_ocr(&above, Some(1), &without).fallback,
+        "fixture: the page over the limit fails on that clause only"
+    );
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+#[test]
+fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
+    use super::super::scoring::evaluate_native_text_for_ocr;
+    let thresholds = crate::core::config::OcrQualityThresholds::default();
+    let (labels_text, labels) = letter_by_letter_labels(300);
+    // Replacement characters count as garbage when the page is not judged on its readable text. ~keep
+    let native = format!(
+        "{labels_text}\n{}",
+        "\u{FFFD}".repeat(thresholds.min_garbage_chars + 10)
+    );
+    let without = crate::core::config::OcrQualityThresholds {
+        critical_fragmented_word_ratio: f64::INFINITY,
+        ..thresholds.clone()
+    };
+    assert!(
+        evaluate_native_text_for_ocr(&native, Some(1), &without).fallback,
+        "fixture: the page fails the garbage clause as well"
+    );
+    let (ocr, share) = ocr_that_keeps(&labels, 0.2);
+    assert!(share < 0.5, "fixture: OCR keeps a fifth: {share}");
+    assert!(
+        accepted_for(&native, &ocr, false),
+        "a page with a second failing clause has a broken layer: OCR text replaces it"
+    );
 }

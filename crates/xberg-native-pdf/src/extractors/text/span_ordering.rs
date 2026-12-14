@@ -85,8 +85,7 @@ impl<'doc> TextExtractor<'doc> {
                     } else {
                         Self::DEDUP_OVERLAP_CAP_PT
                     };
-                    let threshold = (ref_width * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT);
-                    ch.char == prev_ch && y_rounded == prev_y && (x - prev_x_val).abs() < threshold
+                    ch.char == prev_ch && y_rounded == prev_y && Self::overlaps_as_one_glyph(ref_width, x - prev_x_val)
                 } else {
                     false
                 };
@@ -134,7 +133,13 @@ impl<'doc> TextExtractor<'doc> {
     ///   (or below it by the same — covers subscript too), and
     /// - its X falls between the base's right edge and one base
     ///   font_size beyond (the position a superscript would
-    ///   appear when typeset directly after the base).
+    ///   appear when typeset directly after the base), and
+    /// - the span is upright. The test reads y as the line and x as
+    ///   the advance, which is false for a turned span: a mark on the
+    ///   baseline of a label turned 45 degrees sits half its size above
+    ///   and right of the glyph before it, so it would move onto that
+    ///   glyph's page y. A turned span is read in its own frame
+    ///   (`turned_runs`), not here. ~keep
     pub(super) fn snap_superscript_baselines(&mut self) {
         let snapshot: Vec<(f32, f32, f32, f32)> = self
             .spans
@@ -150,7 +155,7 @@ impl<'doc> TextExtractor<'doc> {
             .iter_mut()
             .zip(snapped_script_baselines(&snapshot, SnapReach::EXTRACTOR))
         {
-            if let Some(base_y) = base_y {
+            if let Some(base_y) = base_y.filter(|_| span.rotation_degrees == 0.0) {
                 if moves_marks {
                     self.raw_script_baselines
                         .push((span.bbox.x, span.font_size, base_y, span.bbox.y));
@@ -429,10 +434,9 @@ impl<'doc> TextExtractor<'doc> {
 
         let old_len = self.spans.len();
         let spans = std::mem::take(&mut self.spans);
-        let mut deduplicated = Vec::with_capacity(old_len);
+        let mut deduplicated: Vec<TextSpan> = Vec::with_capacity(old_len);
         let mut prev_y_rounded: Option<i32> = None;
         let mut prev_x: Option<f32> = None;
-        let mut prev_text: Option<String> = None;
         // The most recent positions a string was kept at: one slot misses an overprint. ~keep
         const MAX_TRACKED_POSITIONS: usize = 32;
         let mut seen_content: AHashMap<String, Vec<(f32, f32)>> = AHashMap::new();
@@ -444,8 +448,14 @@ impl<'doc> TextExtractor<'doc> {
             let y_rounded = span.bbox.y.round() as i32;
             let x = span.bbox.x;
 
-            let geometric_duplicate =
-                Self::is_geometric_duplicate_span(&span, y_rounded, x, prev_y_rounded, prev_x, prev_text.as_deref());
+            let geometric_duplicate = Self::is_geometric_duplicate_span(
+                &span,
+                y_rounded,
+                x,
+                prev_y_rounded,
+                prev_x,
+                deduplicated.last().map(|kept| kept.text.as_str()),
+            );
             let content_duplicate = Self::is_content_duplicate_span(&span, &seen_content);
 
             if geometric_duplicate {
@@ -455,8 +465,6 @@ impl<'doc> TextExtractor<'doc> {
             } else {
                 prev_y_rounded = Some(y_rounded);
                 prev_x = Some(x);
-                prev_text = Some(span.text.clone());
-
                 let at = seen_content.entry(span.text.clone()).or_default();
                 if at.len() == MAX_TRACKED_POSITIONS {
                     at.remove(0);

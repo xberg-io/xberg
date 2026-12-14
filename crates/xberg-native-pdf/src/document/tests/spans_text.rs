@@ -1009,3 +1009,71 @@ fn should_insert_space_falls_back_to_the_larger_font_when_a_size_is_missing() {
         PdfDocument::should_insert_space(&make_test_span("And", 100.0, 500.0, 20.0, 8.97), &current)
     );
 }
+
+/// Two Han or kana runs half an em apart get no space between them: those scripts write no space between words.
+/// Ideographs of Extensions C and D count as Han too. The Latin control at the same gap gets one. ~keep
+#[test]
+fn test_should_insert_space_han_and_kana_neighbours_stay_joined_at_a_word_sized_gap() {
+    let latin_prev = make_test_span("ab", 0.0, 100.0, 12.0, 12.0);
+    let latin_next = make_test_span("cd", 18.0, 100.0, 12.0, 12.0);
+    assert!(PdfDocument::should_insert_space(&latin_prev, &latin_next));
+    for (first, second) in [
+        ("\u{56E2}", "\u{96C6}"),
+        ("\u{3042}", "\u{3044}"),
+        ("\u{30A2}", "\u{30A4}"),
+        ("\u{2A700}", "\u{2B740}"),
+    ] {
+        let prev = make_test_span(first, 0.0, 100.0, 12.0, 12.0);
+        let current = make_test_span(second, 18.0, 100.0, 12.0, 12.0);
+        assert!(
+            !PdfDocument::should_insert_space(&prev, &current),
+            "{first} then {second}"
+        );
+    }
+}
+/// An ideograph of Extension C tight against a Latin run gets a space on either side of it, as an ideograph of
+/// the main block does. Two Latin runs that touch get none. ~keep
+#[test]
+fn test_should_insert_space_between_an_extension_c_ideograph_and_a_touching_latin_run() {
+    let latin = make_test_span("ab", 0.0, 100.0, 12.0, 12.0);
+    assert!(!PdfDocument::should_insert_space(
+        &latin,
+        &make_test_span("cd", 12.0, 100.0, 12.0, 12.0)
+    ));
+    for han in ["\u{56E2}", "\u{2A700}"] {
+        assert!(
+            PdfDocument::should_insert_space(&latin, &make_test_span(han, 12.0, 100.0, 12.0, 12.0)),
+            "Latin then {han}"
+        );
+        assert!(
+            PdfDocument::should_insert_space(
+                &make_test_span(han, 0.0, 100.0, 12.0, 12.0),
+                &make_test_span("cd", 12.0, 100.0, 12.0, 12.0)
+            ),
+            "{han} then Latin"
+        );
+    }
+}
+
+/// Ideographs of Extensions G, H and J are Han too: a touching Latin run gets a space, and two of them half an em
+/// apart get none. ~keep
+#[test]
+fn test_should_insert_space_reads_extensions_g_h_and_j_as_han() {
+    let latin = make_test_span("ab", 0.0, 100.0, 12.0, 12.0);
+    let mut got = Vec::new();
+    for han in ["\u{30000}", "\u{31350}", "\u{323B0}"] {
+        got.push((
+            han,
+            PdfDocument::should_insert_space(&latin, &make_test_span(han, 12.0, 100.0, 12.0, 12.0)),
+            PdfDocument::should_insert_space(
+                &make_test_span(han, 0.0, 100.0, 12.0, 12.0),
+                &make_test_span(han, 18.0, 100.0, 12.0, 12.0),
+            ),
+        ));
+    }
+    let want: Vec<(&str, bool, bool)> = ["\u{30000}", "\u{31350}", "\u{323B0}"]
+        .iter()
+        .map(|han| (*han, true, false))
+        .collect();
+    assert_eq!(got, want, "(ideograph, space after Latin, space between two)");
+}

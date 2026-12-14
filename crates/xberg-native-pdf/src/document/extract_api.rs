@@ -186,16 +186,6 @@ pub(super) fn estimated_span_bytes(spans: &Vec<crate::layout::TextSpan>) -> usiz
             .sum::<usize>()
 }
 
-/// Whether `span` keeps a part inside `(left, right, bottom, top)`, the test
-/// [`PdfDocument::drop_offpage_spans`] applies.
-fn span_overlaps(span: &crate::layout::TextSpan, (left, right, bottom, top): (f32, f32, f32, f32)) -> bool {
-    let sx1 = span.bbox.x;
-    let sx2 = span.bbox.x + span.bbox.width;
-    let sy1 = span.bbox.y;
-    let sy2 = span.bbox.y + span.bbox.height;
-    sx2 > left && sx1 < right && sy2 > bottom && sy1 < top
-}
-
 /// The page-pass cache bytes a paired preserved entry of `page_index` may bring the cache to:
 /// that page's pro-rata share of `budget`.
 fn paired_preserved_share(budget: usize, page_index: usize, paired_pages: usize) -> usize {
@@ -1017,6 +1007,7 @@ impl PdfDocument {
         // by default; Form XObject Do invocations push their own scope
         // on top of the stack inside the extractor. ~keep ~keep
         extractor.set_page_index(page_index as u32);
+        extractor.set_offpage_bounds(self.offpage_span_bounds(page_index));
         if !excluded_layers.is_empty() {
             extractor.set_excluded_layers(excluded_layers);
         }
@@ -1392,27 +1383,12 @@ impl PdfDocument {
                 .read
                 .spans
                 .iter()
-                .filter(|span| span_overlaps(span, bounds))
+                .filter(|span| span.overlaps(bounds))
                 .cloned()
                 .collect(),
             None => Vec::clone(&raw.read.spans),
         };
         self.order_onpage_spans(raw.page, reading_order, spans)
-    }
-
-    /// The bounds [`Self::drop_offpage_spans`] keeps a span within, `(left, right, bottom, top)`
-    /// with its edge tolerance applied, or `None` when the page has no visible box and every span
-    /// is kept. Mirrors that function so a borrowed slice is filtered without copying the spans
-    /// it drops.
-    fn offpage_span_bounds(&self, page_index: usize) -> Option<(f32, f32, f32, f32)> {
-        const EDGE_TOLERANCE_PT: f32 = 2.0;
-        let (llx, lly, urx, ury) = self.get_page_visible_box(page_index).ok()?;
-        Some((
-            llx.min(urx) - EDGE_TOLERANCE_PT,
-            llx.max(urx) + EDGE_TOLERANCE_PT,
-            lly.min(ury) - EDGE_TOLERANCE_PT,
-            lly.max(ury) + EDGE_TOLERANCE_PT,
-        ))
     }
 
     fn order_extracted_spans(
@@ -1841,6 +1817,7 @@ impl PdfDocument {
 
         let mut extractor = TextExtractor::new().with_merging_config(config);
         extractor.set_page_index(page_index as u32);
+        extractor.set_offpage_bounds(self.offpage_span_bounds(page_index));
 
         if let Some(resources) = page_dict.get("Resources") {
             extractor.set_resources(resources.clone());

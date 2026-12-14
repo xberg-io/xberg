@@ -1,0 +1,35 @@
+# 52066 Federal Register / Vol. 90, No. 221 / Wednesday, November 19, 2025 / Notices
+
+based on the new premium rate before any reductions under section 1839(f) of the Act are made. Section 1839 of the Act, as amended by section 601(a) of the Bipartisan Budget Act of 2015 (Pub. L. 114–74), specified that the 2016 actuarial rate for enrollees age 65 and older be determined as if the hold-harmless provision did not apply. The premium revenue that was lost by using the resulting lower premium (excluding the forgone income-related premium revenue) was replaced by a transfer of general revenue from the Treasury, which will be repaid over time to the general fund. Similarly, section 1839 of the Act, as amended by section 2401 of the Continuing Appropriations Act, 2021 and Other Extensions Act (Pub. L. 116– 159), specified that the 2021 actuarial rate for enrollees age 65 and older be determined as the sum of the 2020 actuarial rate for enrollees age 65 and older and one-fourth of the difference between the 2020 actuarial rate and the preliminary 2021 actuarial rate (as determined by the Secretary) for such enrollees. The premium revenue lost by using the resulting lower premium (excluding the forgone income-related premium revenue) was replaced by a transfer of general revenue from the Treasury, which will be repaid over time. Starting in 2016, in order to repay the balance due (which includes the transfer amounts and the forgone income-related premium revenue from the Bipartisan Budget Act of 2015 and the Continuing Appropriations Act, 2021 and Other Extensions Act), the Part B premium otherwise determined will be increased by $3.00. The 2026 repayment amount is $0.20 and will mark the final amounts collected to fully repay the balance due. The repayment amounts will be added to the Part B premium otherwise determined each year and will be paid back to the general fund of the Treasury. High-income enrollees pay the $0.20 repayment amount plus an additional $0.30, $0.40, $0.50, $0.60, or $0.70 in repayment as part of the income-related monthly adjustment amount (IRMAA) premium dollars, which reduce (dollar for dollar) the amount of general revenue received by Part B from the general fund of the Treasury. Because of this general revenue offset, the repayment IRMAA premium dollars are not included in the direct repayments made to the general fund of the Treasury from Part B in order to avoid a double repayment. (Only the $0.20 monthly repayment amounts are included in the direct repayments.) The repayment amounts (excluding those for high-income enrollees) are subject to the hold-harmless provision. The original balance due was $9,066,409,000, consisting of $1,625,761,000 in forgone income-related premium revenue plus a transfer amount of $7,440,648,000 from the provisions of the Bipartisan Budget Act of 2015. The increase in the balance due in 2021 was $8,799,829,000, consisting of $946,046,000 in forgone income-related premium income plus a transfer amount of $7,853,783,000 from the provisions of the Continuing Appropriations Act, 2021 and Other Extensions Act. The balance due is expected to be zero by the end of 2026.
+
+**II. Provisions of the Notice**
+
+- A. *Notice of Medicare Part B Monthly Actuarial Rates, Monthly Premium Rates, and Annual Deductible*
+
+The Medicare Part B monthly actuarial rates applicable for 2026 are $405.40 for enrollees age 65 and over and $548.60 for disabled enrollees under age 65. In section II.B. of this notice, we present the actuarial assumptions and bases from which these rates are derived. The Part B standard monthly premium rate for all enrollees for 2026 is $202.90. The Part B immunosuppressive drug premium is $121.60. The following are the 2026 Part B monthly premium rates to be paid by (or on behalf of) beneficiaries with full Part B coverage who file either individual tax returns (and are single individuals, heads of households, qualifying widows or widowers with dependent children, or married individuals filing separately who lived apart from their spouses for the entire taxable year) or joint tax returns.
+
+## FULL PART B COVERAGE
+
+| adjusted gross income: | adjusted gross income: | monthly adjustment amount |  | premium amount |
+| --- | --- | --- | --- | --- |
+| Beneficiaries who file individual tax returns with modified | Beneficiaries who file joint tax returns with modified | Income-related |  | Total monthly |
+| Less than or equal to $109,000 ............................................ | Less than or equal to $218,000 ............................................ |  | $0.00 | $202.90 |
+| Greater than $109,000 and less than or equal to $137,000 | Greater than $218,000 and less than or equal to $274,000 |  | 81.20 | 284.10 |
+| Greater than $137,000 and less than or equal to $171,000 | Greater than $274,000 and less than or equal to $342,000 |  | 202.90 | 405.80 |
+| Greater than $171,000 and less than or equal to $205,000 | Greater than $342,000 and less than or equal to $410,000 |  | 324.60 | 527.50 |
+| Greater than $205,000 and less than $500,000 ................... | Greater than $410,000 and less than $750,000 .................. |  | 446.30 | 649.20 |
+| Greater than or equal to $500,000 ........................................ | Greater than or equal to $750,000 ....................................... |  | 487.00 | 689.90 |
+
+For beneficiaries with immunosuppressive drug only Part B coverage who file either individual tax returns (and are single individuals, heads of households, qualifying widows or widowers with dependent children, or married individuals filing separately who lived apart from their spouses for the entire taxable year) or joint tax returns, the 2026 Part B monthly premium rates are as follows:
+
+## PART B IMMUNOSUPPRESSIVE DRUG COVERAGE ONLY
+
+| adjusted gross income: | adjusted gross income: | monthly adjustment amount |  | premium amount |
+| --- | --- | --- | --- | --- |
+| Beneficiaries who file individual tax returns with modified | Beneficiaries who file joint tax returns with modified | Income-related |  | Total monthly |
+| Less than or equal to $109,000 ............................................ | Less than or equal to $218,000 ............................................ |  | $0.00 | $121.60 |
+| Greater than $109,000 and less than or equal to $137,000 | Greater than $218,000 and less than or equal to $274,000 |  | 81.10 | 202.70 |
+| Greater than $137,000 and less than or equal to $171,000 | Greater than $274,000 and less than or equal to $342,000 |  | 202.70 | 324.30 |
+| Greater than $171,000 and less than or equal to $205,000 | Greater than $342,000 and less than or equal to $410,000 |  | 324.30 | 445.90 |
+| Greater than $205,000 and less than $500,000 ................... | Greater than $410,000 and less than $750,000 .................. |  | 445.90 | 567.50 |
+| Greater than or equal to $500,000 ........................................ | Greater than or equal to $750,000 ....................................... |  | 486.50 | 608.10 |

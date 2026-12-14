@@ -608,9 +608,9 @@ struct CountingCache {
 
 #[async_trait]
 impl CacheBackend for CountingCache {
-    async fn get(&self, _key: &str) -> Option<Vec<u8>> {
+    async fn get(&self, _key: &str) -> xberg::Result<Option<bytes::Bytes>> {
         self.gets.fetch_add(1, Ordering::SeqCst);
-        self.cached.clone()
+        Ok(self.cached.clone().map(bytes::Bytes::from))
     }
 
     async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<std::time::Duration>) {
@@ -625,8 +625,14 @@ struct MemoryCache {
 
 #[async_trait]
 impl CacheBackend for MemoryCache {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
-        self.values.lock().expect("memory cache lock").get(key).cloned()
+    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+        Ok(self
+            .values
+            .lock()
+            .expect("memory cache lock")
+            .get(key)
+            .cloned()
+            .map(bytes::Bytes::from))
     }
 
     async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {

@@ -1,0 +1,5 @@
+{
+  "dirs": ["scripts", "mise-tasks"],
+  "root_globs": ["*.md", "*.toml", "*.json", "*.lock"],
+  "globs": ["vendored/*/LICENSE"]
+}

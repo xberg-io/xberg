@@ -26,6 +26,28 @@ fn ocr_model_cache_override_for(
     Ok(environment.filter(|path| !path.is_empty()).map(PathBuf::from))
 }
 
+/// Environment variable naming the read-only model store: an ordered, platform-separated list of
+/// Hugging Face cache roots (the `models--<owner>--<name>/snapshots/...` layout) that are searched
+/// before the writable cache and never written to.
+#[cfg_attr(not(model_download), allow(dead_code))]
+pub(crate) const MODEL_PATH_ENV: &str = "XBERG_MODEL_PATH";
+
+/// The model store roots in search order; unset or empty yields none.
+#[cfg_attr(not(model_download), allow(dead_code))]
+pub(crate) fn model_store_roots() -> Vec<PathBuf> {
+    model_store_roots_for(std::env::var_os(MODEL_PATH_ENV).as_deref())
+}
+
+fn model_store_roots_for(environment: Option<&OsStr>) -> Vec<PathBuf> {
+    environment
+        .map(|value| {
+            std::env::split_paths(value)
+                .filter(|root| !root.as_os_str().is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Resolve the xberg cache base directory (without a module suffix).
 ///
 /// Uses the same resolution order as [`resolve_cache_dir`] but returns
@@ -81,6 +103,18 @@ pub(crate) fn resolve_cache_dir(module: &str) -> PathBuf {
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn model_store_roots_keep_order_and_drop_empty_entries() {
+        let joined = std::env::join_paths(["/store/a", "", "/store/b"]).unwrap();
+
+        assert_eq!(
+            model_store_roots_for(Some(&joined)),
+            vec![PathBuf::from("/store/a"), PathBuf::from("/store/b")]
+        );
+        assert!(model_store_roots_for(Some(OsStr::new(""))).is_empty());
+        assert!(model_store_roots_for(None).is_empty());
+    }
 
     #[test]
     fn explicit_ocr_model_cache_root_wins_over_environment() {
