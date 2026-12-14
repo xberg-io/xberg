@@ -1849,6 +1849,10 @@ name = "llm_response_byte_cap"
 required-features = ["structured"]
 
 [[test]]
+name = "sqlite_input_copy_peak"
+required-features = ["sqlite"]
+
+[[test]]
 name = "sqlite_geopackage_extraction"
 required-features = ["sqlite"]
 
