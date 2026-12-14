@@ -76,7 +76,8 @@ the commits of a cancelled run stay in the range of the newest run. A reference 
 commit alone. A loss shows on the commit that caused it or on a later one, not at the next nightly run.
 The reference must be of an ancestor of the pushed commit. When it is not, for example when the job of an older push
 runs again after a later nightly run, the job prints the commit of the reference, runs no check and ends green. The
-lists of that reference are of another commit, and the nightly run reads every document.
+lists of that reference are of another commit, and the nightly run reads every document. When git cannot answer the
+ancestor question, the job fails with the error of git.
 
 A push starts the job only when it changes a path of the `on.push.paths` filter of the workflow. A path outside the
 filter starts no check, and the next push that passes the filter checks it. `test_corpus_words_job.py` fails when a
@@ -84,8 +85,9 @@ file of the repository, at any depth, that `reach.json` lists under `everything`
 
 A change to one extractor does not need every document.
 `scripts/ci/corpus-reach.py select` reads the changed paths and the reference, and prints the documents that the
-change can reach. The reference is the newest live artifact, as for a full run. It chooses the documents from the
-changed paths:
+change can reach. The reference is the newest live artifact, as for a full run. The job passes the changed paths
+split by NUL, as `git diff -z` writes them, so each path arrives whole: a line end, a space or a quote is a part of
+the name. A path that is not UTF-8 gives the full check. It chooses the documents from the changed paths:
 
 - A path in no rule of `scripts/ci/corpus-baseline/reach.json`, a pinned path (the check itself, `.github/actions/`,
   `scripts/ci/install-system-deps/`, `mise.toml`) or a shared helper of the extractors gives the full check, the same

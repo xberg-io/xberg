@@ -374,8 +374,9 @@ jobs:
       # cancelled run; this range holds them, and the newest run is never cancelled. A reference commit that the
       # history lacks leaves the last commit alone. A reference commit that is not an ancestor of this commit,
       # because a later run wrote it or it is of another line of history, runs no check: its lists are of
-      # another commit. Git prints the paths split by NUL, so a name with a non-ASCII character or a quote
-      # arrives as it is. A renamed file counts under both names. ~keep
+      # another commit. Exit 1 of that question says no ancestor; any other status is an error of git and fails the
+      # step. Git writes the paths split by NUL and the selection splits them there, so each path arrives whole,
+      # whatever bytes it holds. A renamed file counts under both names. ~keep
       - name: Select the documents that the pushed commits reach
         id: select
         run: |
@@ -383,15 +384,20 @@ jobs:
           verdict=""
           if git cat-file -e "$(cat reference/commit.txt 2>/dev/null)^{commit}" 2>/dev/null; then
             base="$(cat reference/commit.txt)"
-            if ! git merge-base --is-ancestor "$base" HEAD; then
+            ancestor=0
+            git merge-base --is-ancestor "$base" HEAD || ancestor=$?
+            if [ "$ancestor" -eq 1 ]; then
               echo "The reference is of commit $base, which is not an ancestor of this commit. No check."
               verdict=none
+            elif [ "$ancestor" -ne 0 ]; then
+              echo "Git could not say whether commit $base is an ancestor of this commit: exit status $ancestor."
+              exit "$ancestor"
             fi
           fi
           if [ -z "$verdict" ]; then
             echo "changed paths in $base..HEAD"
-            git diff -z --name-only --no-renames "$base" HEAD | tr '\0' '\n' | tee changed.txt
-            args=(select --repo . --changed changed.txt --out selected.txt --include-out include.txt)
+            git diff -z --name-only --no-renames "$base" HEAD > changed.z
+            args=(select --repo . --changed-z changed.z --out selected.txt --include-out include.txt)
             if [ -s reference/manifest.tsv ]; then args+=(--reference reference); fi
             python3 scripts/ci/corpus-reach.py "${args[@]}" | tee select.log
             verdict="$(sed -n 's/^SELECT \([a-z]*\).*/\1/p' select.log)"

@@ -13,6 +13,7 @@ that the workflow loses or changes is a change here too.
 
 from __future__ import annotations
 
+import argparse
 import copy
 import functools
 import importlib.util
@@ -565,8 +566,21 @@ class Sandbox(unittest.TestCase):
 
 
 class JobShellTests(Sandbox):
+    def listed(self) -> list[bytes]:
+        """The list that the step wrote, read by the reader of the selection itself."""
+        return sorted(REACH.changed_names(argparse.Namespace(changed=None, changed_z=self.repo / "changed.z")))
+
     def changed(self) -> list[str]:
-        return sorted((self.repo / "changed.txt").read_text(encoding="utf-8").split())
+        return [name.decode("utf-8") for name in self.listed()]
+
+    def commit_names(self, name: str, *paths: bytes) -> str:
+        """A commit that adds a file at each path, through the index alone: no file system has to take the name."""
+        blob = self.git("rev-parse", "HEAD:f2").encode("ascii")
+        for path in paths:
+            entry = b"100644," + blob + b"," + path
+            subprocess.run([b"git", b"update-index", b"--add", b"--cacheinfo", entry], cwd=self.repo, check=True)
+        self.git("commit", "--quiet", "-m", name)
+        return self.git("rev-parse", "HEAD")
 
     def test_should_check_the_whole_pushed_range_of_commits(self) -> None:
         shas = self.history()
@@ -607,10 +621,25 @@ class JobShellTests(Sandbox):
                 said = f"The reference is of commit {commit}, which is not an ancestor of this commit."
                 assert said in done.stdout, done.stdout
                 assert (out["verdict"], out["run"], out["include"]) == ("none", "false", "")
-                assert not (self.repo / "changed.txt").exists()  # no range command
+                assert not (self.repo / "changed.z").exists()  # no range command
                 assert not (self.repo / "args.txt").exists()  # no selection
         done, out = self.select(shas[2], head=shas[2])  # control: a commit is an ancestor of itself
         assert (done.returncode, self.changed(), out["run"]) == (0, [], "true"), done.stderr
+
+    def test_should_fail_when_git_cannot_answer_the_ancestor_question(self) -> None:
+        """Exit 1 of `git merge-base --is-ancestor` says no ancestor. Any other status is an error, not an answer."""
+        shas = self.history()
+        real = shlex.quote(shutil.which("git") or "git")
+        for status in (128, 2):
+            with self.subTest(status):
+                broken = f'test "$1" = merge-base && {{ echo "fatal: stub {status}" >&2; exit {status}; }}'
+                self.stub("git", f'#!/bin/sh\n{broken}\nexec {real} "$@"\n')
+                done, out = self.select(shas[0], head=shas[2])
+                assert done.returncode == status, (done.returncode, done.stdout, done.stderr)
+                assert f"fatal: stub {status}" in done.stderr  # the error of git itself
+                assert f"exit status {status}." in done.stdout and "not an ancestor" not in done.stdout
+                assert out == {}  # no verdict and no run flag
+                assert not (self.repo / "changed.z").exists() and not (self.repo / "args.txt").exists()
 
     def test_should_pass_a_name_with_a_non_ascii_character_or_a_quote_as_it_is(self) -> None:
         """Git quotes such a name unless it splits the paths by NUL, and a quoted name matches no rule of the map."""
@@ -619,17 +648,40 @@ class JobShellTests(Sandbox):
         head = self.commit("c5", **dict.fromkeys(names, "x\n"))
         done, _ = self.select(shas[3], head=head)
         assert done.returncode == 0, done.stderr
-        listed = (self.repo / "changed.txt").read_text(encoding="utf-8").splitlines()
-        assert listed == names
+        assert self.changed() == names
         rules = REACH.load_map(WORKFLOW.parents[2])
-        assert [REACH.classify(name, rules, [])[0] for name in listed] == ["none", "none", "none"]
+        assert [kind for _, kind, _ in REACH.path_kinds(self.listed(), rules, [])] == ["none", "none", "none"]
+
+    def test_should_pass_each_changed_path_whole_whatever_bytes_it_holds(self) -> None:
+        """NUL is the one byte that no path holds. A list split at line ends gave each half of such a name a class."""
+        shas = self.history()
+        names = sorted(
+            [
+                b"README.md\nREADME.md",  # each half alone is a path that needs no check
+                b"crates/xberg/src/extractors/pdf.rs\nREADME.md",  # the first half alone is one extractor
+                b"crates/xberg/tests/fixtures/caf\xe9.md",  # not UTF-8
+                b"docs/a\ndocs/b.md",  # a file of docs/, whatever its name holds
+            ]
+        )
+        self.commit_names("c5", *names)
+        done, _ = self.select(shas[3])
+        assert done.returncode == 0, done.stderr
+        assert self.listed() == names  # each name arrives whole
+        assert names[2].decode("utf-8", "ignore").encode() != names[2]  # control: the third name is not UTF-8
+        rules = REACH.load_map(WORKFLOW.parents[2])
+        kinds = REACH.path_kinds(self.listed(), rules, [])
+        assert [kind for _, kind, _ in kinds] == ["all", "all", "all", "none"]
+        assert kinds[2][2].startswith("not UTF-8") and kinds[2][0].endswith("caf\\xe9.md")
+        assert [REACH.classify(half, rules, [])[0] for half in ("README.md", "docs/b.md")] == ["none", "none"]
+        assert REACH.classify("crates/xberg/src/extractors/pdf.rs", rules, []) == ("mods", "pdf")
+        assert all("\n" not in shown for shown, _, _ in kinds)
 
     def test_should_pass_the_changed_paths_and_the_reference_to_the_selection(self) -> None:
         shas = self.history()
         self.select(shas[0], head=shas[2])
         args = (self.repo / "args.txt").read_text(encoding="utf-8").split()
         assert args == [
-            "select", "--repo", ".", "--changed", "changed.txt", "--out", "selected.txt",
+            "select", "--repo", ".", "--changed-z", "changed.z", "--out", "selected.txt",
             "--include-out", "include.txt", "--reference", "reference",
         ]  # fmt: skip
         self.select(shas[0], reference=False)
@@ -912,7 +964,7 @@ class WiringTests(Sandbox):
             expect("a some verdict: the map test", some.read("map-test.ran"), "yes")
             expect(
                 "a some verdict: the commits since the reference",
-                sorted(some.read("changed.txt").split()),
+                sorted(name for name in some.read("changed.z").split("\0") if name),
                 ["f2", "f3"],
             )
             expect("a some verdict: the build", some.read("cargo.log").strip(), "build --locked --release -p xberg-cli")

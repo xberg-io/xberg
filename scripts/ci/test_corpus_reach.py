@@ -105,18 +105,20 @@ class ReachFixture(unittest.TestCase):
         (folder / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
         return folder
 
-    def select(self, *changed: str, reference: Path | str | None = "default") -> tuple[str, list[str]]:
-        listing = self.tmp / "changed.txt"
-        listing.write_text("\n".join(changed) + "\n", encoding="utf-8")
+    def select(self, *changed: str | bytes, reference: Path | str | None = "default") -> tuple[str, list[str]]:
+        """The verdict and the documents for a list split by NUL, as the job passes it."""
+        listing = self.tmp / "changed.z"
+        listing.write_bytes(b"".join((c if isinstance(c, bytes) else c.encode("utf-8")) + b"\0" for c in changed))
         self.out, self.include = self.tmp / "only.txt", self.tmp / "include.txt"
         ref = self.reference if reference == "default" else reference
         args = argparse.Namespace(
-            repo=self.repo, changed=listing, reference=ref, out=self.out, include_out=self.include
+            repo=self.repo, changed=None, changed_z=listing, reference=ref, out=self.out, include_out=self.include
         )
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             assert reach.cmd_select(args) == 0
-        lines = buffer.getvalue().splitlines()
+        self.printed = buffer.getvalue()
+        lines = self.printed.split("\n")
         verdict = next(ln[len("SELECT ") :] for ln in lines if ln.startswith("SELECT "))
         return verdict, [ln[4:] for ln in lines if ln.startswith("DOC ")]
 
@@ -329,6 +331,54 @@ class ReachTests(ReachFixture):
             0,
             "PATH crates/xberg/src/extractors/gamma.rs -> mods gamma\nSELECT none (no reference)\n",
         )
+
+    def test_should_read_each_path_of_a_list_split_by_nul_whole(self) -> None:
+        """A line end, a space and a quote are bytes of the name. Each half of such a name alone has another class."""
+        alpha = f"{EXTR}/alpha.rs"
+        assert self.select(alpha)[0] == "some 4" and self.select("docs/a.md")[0] == "none"  # the halves alone
+        for name, verdict in (
+            (f"{alpha}\ndocs/a.md", "full"),  # split at the line end: some 4
+            ("docs/a.md\ndocs/a.md", "none"),  # a file of docs/
+            ("Cargo.lock\ndocs/a.md", "full"),
+            ("docs/a.md\rb.md", "none"),  # split at the carriage return: b.md, which no rule names
+            (" docs/a.md", "full"),  # the space is the first byte of the name, and no rule names that folder
+            ("docs/a b.md", "none"),
+        ):
+            with self.subTest(name=name):
+                assert self.select(name)[0] == verdict
+        assert self.select("docs/a.md\ntools/check/run.py", "docs/b.md")[0] == "none"
+        assert self.select("docs/a.md", "tools/check/run.py")[0] == "full"  # control: two paths, two classes
+        assert self.select()[0] == "none"  # an empty list
+
+    def test_should_run_the_full_check_for_a_path_that_is_not_utf8(self) -> None:
+        name = b"docs/caf\xe9.md"
+        assert name.decode("utf-8", "ignore").encode() != name  # control: the name is not UTF-8
+        assert self.select(name)[0] == "full"
+        assert "PATH docs/caf\\xe9.md -> all not UTF-8" in self.printed
+        assert self.select(alpha := f"{EXTR}/alpha.rs", name)[0] == "full" and self.select(alpha)[0] == "some 4"
+        assert self.select("docs/café.md")[0] == "none"  # control: the same name in UTF-8 is a file of docs/
+        assert "PATH docs/café.md -> none docs/" in self.printed
+
+    def test_should_print_each_path_on_one_line(self) -> None:
+        """The job reads the verdict from the lines that start with SELECT, so no path may print such a line."""
+        assert self.select("docs/a\nSELECT full")[0] == "none"
+        assert self.printed == "PATH docs/a\\nSELECT full -> none docs/\nSELECT none\n"
+
+    def test_should_take_the_list_split_by_nul_or_the_list_of_lines_and_never_both(self) -> None:
+        by_nul, by_line = self.tmp / "listed.z", self.tmp / "listed.txt"
+        by_nul.write_bytes(f"{EXTR}/gamma.rs\0docs/a\nb.md\0".encode())
+        by_line.write_bytes(f"{EXTR}/gamma.rs\r\n\n  docs/a.md  \ndocs/caf".encode() + b"\xe9.md\n")
+        base = ["select", "--repo", str(self.repo)]
+        assert self.main(*base, "--changed-z", str(by_nul)) == (
+            0,
+            f"PATH {EXTR}/gamma.rs -> mods gamma\nPATH docs/a\\nb.md -> none docs/\nSELECT none (no reference)\n",
+        )
+        code, text = self.main(*base, "--changed", str(by_line))
+        lines = text.splitlines()
+        assert code == 0 and lines[:2] == [f"PATH {EXTR}/gamma.rs -> mods gamma", "PATH docs/a.md -> none docs/"]
+        assert lines[2].startswith("PATH docs/caf\\xe9.md -> all not UTF-8") and lines[3] == "SELECT full"
+        assert self.main(*base, "--changed-z", str(by_nul), "--changed", str(by_line))[0] == 2
+        assert self.main(*base)[0] == 2  # no list at all
 
     def test_should_take_the_map_test_as_a_command_and_exit_with_its_result(self) -> None:
         code, text = self.main("check-map", "--repo", str(self.repo))

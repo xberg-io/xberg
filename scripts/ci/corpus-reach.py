@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Choose the test documents that a push can change. Standard library only.
 
-  corpus-reach.py select --repo R --changed FILE [--reference DIR] [--out FILE] [--include-out FILE]
+  corpus-reach.py select --repo R (--changed-z FILE | --changed FILE) [--reference DIR] [--out FILE]
+                         [--include-out FILE]
   corpus-reach.py check-map --repo R
 
-`select` reads the changed paths (one for each line) and prints `SELECT full`, `SELECT none` or `SELECT some <n>`.
+`select` reads the changed paths and prints `SELECT full`, `SELECT none` or `SELECT some <n>`. `--changed-z` takes
+the paths split by NUL, as `git diff -z --name-only` writes them: NUL is the one byte that no path holds, so every
+path arrives whole. `--changed` takes a list written by hand, one path for each line. A path that is not UTF-8
+gives `full`.
 `full` means every document, `none` means no check and no build. With `some` it also prints one `DOC <path>` line for
 each document to check, writes the paths to `--out` and the same paths as glob patterns to `--include-out`.
 
@@ -285,12 +289,36 @@ def reached_formats(repo: Path, rules: dict, mods: set[str]) -> set[str]:
     return set().union(*(mimes.get(m, set()) for m in reach)) if reach else set()
 
 
+def changed_names(a: argparse.Namespace) -> list[bytes]:
+    """The changed paths as bytes: split by NUL and by nothing else, or one for each line of a list written by hand."""
+    if a.changed_z is not None:
+        return [name for name in a.changed_z.read_bytes().split(b"\0") if name]
+    return [line.strip() for line in a.changed.read_bytes().split(b"\n") if line.strip()]
+
+
+def on_one_line(name: bytes) -> str:
+    """The name as one printed line: a byte that is not UTF-8 and a character that does not print show as escapes."""
+    text = name.decode("utf-8", "backslashreplace")
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
+def path_kinds(names: list[bytes], rules: dict, outside: list[str]) -> list[tuple[str, str, str]]:
+    """(printed name, kind, detail) of each changed path. A name that is not UTF-8 reaches every format."""
+    kinds = []
+    for name in names:
+        try:
+            kind, detail = classify(name.decode("utf-8"), rules, outside)
+        except UnicodeDecodeError:
+            kind, detail = "all", "not UTF-8 (no rule can name this path, so it reaches every format)"
+        kinds.append((on_one_line(name), kind, detail))
+    return kinds
+
+
 def cmd_select(a: argparse.Namespace) -> int:
     repo = a.repo
     rules = load_map(repo)
-    changed = [ln.strip() for ln in a.changed.read_text().split("\n") if ln.strip()]
-    outside = outside_crates(repo)
-    kinds = [(p, *classify(p, rules, outside)) for p in changed]
+    kinds = path_kinds(changed_names(a), rules, outside_crates(repo))
+    # each name prints on one line, so a name that holds a line end cannot print a line that reads as a verdict ~keep
     for p, kind, detail in kinds:
         print(f"PATH {p} -> {kind} {detail}")
     ledger = any(k == "ledger" for _, k, _ in kinds)
@@ -355,7 +383,9 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("select")
     s.add_argument("--repo", type=Path, required=True)
-    s.add_argument("--changed", type=Path, required=True, help="a file with one changed path on each line")
+    listed = s.add_mutually_exclusive_group(required=True)
+    listed.add_argument("--changed-z", type=Path, help="a file with the changed paths split by NUL, as git -z writes")
+    listed.add_argument("--changed", type=Path, help="a file written by hand with one changed path on each line")
     s.add_argument("--reference", type=Path, help="the lists of the newest reference run")
     s.add_argument("--out", type=Path, help="receives the selected paths")
     s.add_argument("--include-out", type=Path, help="receives the selected paths as glob patterns")
