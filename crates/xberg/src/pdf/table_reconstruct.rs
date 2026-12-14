@@ -3731,7 +3731,6 @@ mod tests {
         assert_eq!(words[0].height, 12);
     }
 
-    #[cfg(feature = "pdf")]
     /// The geometric and layout table paths read their words through `segments_to_words`.
     #[cfg(feature = "pdf")]
     #[test]
@@ -3749,6 +3748,7 @@ mod tests {
         assert_eq!(segments_to_words(&[watermark], 800.0).len(), 1);
     }
 
+    #[cfg(feature = "pdf")]
     #[test]
     fn test_segments_to_words_multiple() {
         let segs = vec![
