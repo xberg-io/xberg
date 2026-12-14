@@ -85,14 +85,14 @@ on every pod restart without a persistent cache. `cache.enabled=true` (the defau
 mounts a PVC to keep them across restarts. With `ReadWriteOnce` storage, keep
 `replicaCount: 1` and `strategy.type: Recreate` to avoid Multi-Attach errors.
 
-The cache volume is mounted at `/app/.xberg`, where the full image ships its pre-downloaded
-PaddleOCR and layout models. `cache.seedFromImage=true` (the default) runs a `seed-cache` init
-container from the same image that copies those files into the volume, keeping files the volume
-already holds, so the models are not downloaded again and a PVC is only filled on its first
-start. Without a PVC (`cache.enabled=false`) the emptyDir starts empty on every pod, so each
-start copies the full image's ~1 GB of models and needs that much ephemeral storage on the node.
-Use the PVC (the default) with the full image; with the core image, which ships no models, set
-`cache.seedFromImage=false`.
+The full image keeps its pre-downloaded PaddleOCR and layout models in a read-only store,
+`/usr/share/xberg/models` (`XBERG_MODEL_PATH`), which the cache volume does not hide, so every
+pod on a node reads the same copy. The cache volume is mounted at `/app/.xberg`, where the image
+also ships its Tesseract language data (~350 MB). `cache.seedFromImage=true` (the default) runs a
+`seed-cache` init container from the same image that copies those files into the volume, keeping
+files the volume already holds. Without a PVC (`cache.enabled=false`) the copy repeats on every
+pod start and needs that much ephemeral storage on the node. With the core image, which ships
+nothing there, set `cache.seedFromImage=false`.
 
 ## Documentation
 
