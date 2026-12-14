@@ -640,7 +640,7 @@ struct ChunkedLayout {
 /// The one raster every pruned page shares. Pruning is recognised by this allocation, never by
 /// pixel size: a small real page can render at exactly the placeholder's dimensions.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
+pub(super) fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
     static PRUNED: std::sync::OnceLock<std::sync::Arc<image::RgbImage>> = std::sync::OnceLock::new();
     std::sync::Arc::clone(PRUNED.get_or_init(|| std::sync::Arc::new(render_failure_placeholder())))
 }
@@ -649,15 +649,9 @@ fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
 /// such a page's raster or detections.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
-pub(super) fn layout_rasters_pruned(
-    images: &[std::sync::Arc<image::RgbImage>],
-    detections: &[crate::layout::DetectionResult],
-) -> bool {
+pub(super) fn layout_rasters_pruned(images: &[std::sync::Arc<image::RgbImage>]) -> bool {
     let pruned = pruned_raster();
-    images
-        .iter()
-        .zip(detections)
-        .any(|(image, _)| std::sync::Arc::ptr_eq(image, &pruned))
+    images.iter().any(|image| std::sync::Arc::ptr_eq(image, &pruned))
 }
 
 /// What the layout pass kept of its page rasters, against what it rendered.
@@ -2269,47 +2263,101 @@ mod tests {
 
     #[test]
     fn a_pruned_raster_is_told_apart_from_a_detected_one_by_identity() {
-        use crate::layout::DetectionResult;
-
         let full = std::sync::Arc::new(image::RgbImage::new(100, 120));
-        let detected = DetectionResult::new(100, 120, Vec::new());
-        assert!(!super::layout_rasters_pruned(
-            std::slice::from_ref(&full),
-            std::slice::from_ref(&detected)
-        ));
+        assert!(!super::layout_rasters_pruned(std::slice::from_ref(&full)));
 
         let pruned = super::pruned_raster();
-        assert!(super::layout_rasters_pruned(
-            &[full, pruned],
-            &[detected.clone(), detected]
-        ));
+        assert!(super::layout_rasters_pruned(&[full, pruned]));
     }
 
     #[test]
     fn a_page_that_renders_at_the_placeholder_size_is_not_taken_for_a_pruned_one() {
-        use crate::layout::DetectionResult;
         use crate::pdf::structure::types::LayoutHintClass::Text;
 
         let side = FAILED_RENDER_PLACEHOLDER_SIDE;
-        let detected = DetectionResult::new(side, side, Vec::new());
 
         let mut kept = super::ChunkedLayout::with_capacity(1, true);
         let table_page = kept.retain_raster(
             image::RgbImage::new(side, side),
             &[hint(crate::pdf::structure::types::LayoutHintClass::Table)],
         );
-        assert!(!super::layout_rasters_pruned(
-            &[table_page],
-            std::slice::from_ref(&detected)
-        ));
+        assert!(!super::layout_rasters_pruned(&[table_page]));
 
         let mut pruned = super::ChunkedLayout::with_capacity(1, true);
         let text_page = pruned.retain_raster(image::RgbImage::new(side, side), &[hint(Text)]);
         assert_eq!(pruned.raster_stats.pruned_pages, 1);
-        assert!(super::layout_rasters_pruned(
-            &[text_page],
-            std::slice::from_ref(&detected)
-        ));
+        assert!(super::layout_rasters_pruned(&[text_page]));
+    }
+
+    /// Whether a markdown-pass page holding one region of `class_name` keeps its raster.
+    fn keeps_raster_for(class_name: crate::pdf::structure::types::LayoutHintClass) -> bool {
+        let mut layout = super::ChunkedLayout::with_capacity(1, true);
+        let kept = layout.retain_raster(image::RgbImage::new(100, 100), &[hint(class_name)]);
+        !super::layout_rasters_pruned(&[kept])
+    }
+
+    #[test]
+    fn a_picture_region_keeps_the_page_raster() {
+        assert!(keeps_raster_for(crate::pdf::structure::types::LayoutHintClass::Picture));
+    }
+
+    #[test]
+    fn a_formula_region_keeps_the_page_raster() {
+        assert!(keeps_raster_for(crate::pdf::structure::types::LayoutHintClass::Formula));
+    }
+
+    #[test]
+    fn an_other_region_keeps_the_page_raster() {
+        assert!(keeps_raster_for(crate::pdf::structure::types::LayoutHintClass::Other));
+    }
+
+    #[test]
+    fn regions_no_native_reader_reads_do_not_keep_the_page_raster() {
+        use crate::pdf::structure::types::LayoutHintClass::{
+            Caption, Code, DocumentIndex, Footnote, Form, KeyValueRegion, ListItem, PageFooter, PageHeader,
+            SectionHeader, Text, Title,
+        };
+
+        for class_name in [
+            Title,
+            SectionHeader,
+            Code,
+            ListItem,
+            Caption,
+            Footnote,
+            PageHeader,
+            PageFooter,
+            DocumentIndex,
+            Form,
+            KeyValueRegion,
+            Text,
+        ] {
+            assert!(!keeps_raster_for(class_name), "{}", class_name.label());
+        }
+    }
+
+    /// Loads the RT-DETR layout model.
+    #[test]
+    fn only_the_markdown_pass_prunes_unread_page_rasters() {
+        if std::env::var("XBERG_SKIP_LIVE_HF").ok().as_deref() == Some("1") {
+            eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
+            return;
+        }
+        let bytes = prose_pdf(20, "");
+        let config = LayoutDetectionConfig::default();
+
+        for (handling, pruned) in [
+            (GatedPageHandling::SkipRender, true),
+            (GatedPageHandling::RenderWithoutInference, false),
+        ] {
+            let (output, _) = super::run_layout_for_pdf_pages(&bytes, &config, 1, handling).expect("layout pass");
+            let (images, _, hints, _) = output.data.expect("layout data");
+            assert!(
+                !super::raster_has_native_reader(&hints[0]),
+                "the prose page must hold no region a native reader reads"
+            );
+            assert_eq!(super::layout_rasters_pruned(&images), pruned, "{handling:?}");
+        }
     }
 
     #[test]
