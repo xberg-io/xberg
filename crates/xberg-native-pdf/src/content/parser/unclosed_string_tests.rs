@@ -6,6 +6,10 @@
 
 use super::*;
 
+fn resync_len(data: &[u8]) -> usize {
+    StringEnds::new(data).resync_len(data)
+}
+
 fn at(data: &[u8], needle: &str) -> usize {
     data.windows(needle.len())
         .position(|w| w == needle.as_bytes())
@@ -241,7 +245,12 @@ fn scale_of_each_cm(ops: &[Operator]) -> Vec<f32> {
 #[test]
 fn replay_resumes_after_a_recovered_string() {
     let mut ops = Vec::new();
-    replay_deferred_operators(STRAY_BEFORE_CM, &STRAY_BEFORE_CM[at(STRAY_BEFORE_CM, "BT")..], &mut ops);
+    replay_deferred_operators(
+        &mut StringEnds::new(STRAY_BEFORE_CM),
+        STRAY_BEFORE_CM,
+        &STRAY_BEFORE_CM[at(STRAY_BEFORE_CM, "BT")..],
+        &mut ops,
+    );
     assert_eq!(scale_of_each_cm(&ops), vec![1.0]);
 }
 
@@ -250,6 +259,7 @@ fn replay_with_a_handler_resumes_after_a_recovered_string() {
     let mut ops = Vec::new();
     let mut count = 0;
     replay_deferred_operators_with(
+        &mut StringEnds::new(STRAY_BEFORE_CM),
         STRAY_BEFORE_CM,
         &STRAY_BEFORE_CM[at(STRAY_BEFORE_CM, "BT")..],
         &mut count,
@@ -271,6 +281,7 @@ fn replay_with_a_tracker_resumes_after_a_recovered_string() {
         Ok(())
     };
     replay_deferred_operators_tracked(
+        &mut StringEnds::new(STRAY_BEFORE_CM),
         STRAY_BEFORE_CM,
         &STRAY_BEFORE_CM[at(STRAY_BEFORE_CM, "BT")..],
         &mut count,
@@ -758,4 +769,89 @@ fn dictionary_recovery_reads_a_nested_opener_as_a_dictionary_not_a_hex_string() 
 fn dictionary_scan_reads_a_hex_string_whole_so_a_paren_in_it_opens_no_string() {
     let data = b"<< /K <(> >> x";
     assert_eq!(dict_end(data, 0), StringEnd::Closed(at(data, " x")));
+}
+
+/// A stream of `reps` copies of `piece` that has no stop line, and then a stop line and a text object, each
+/// farther from every opener than the recovery window.
+fn hostile_stream(piece: &[u8], reps: usize) -> Vec<u8> {
+    let mut data = piece.repeat(reps);
+    data.extend_from_slice(b"\n0.5 sc\nBT\n(x) Tj\nET\nQ\n");
+    data
+}
+
+/// Run `scan` on `data` and require a bounded number of string scan steps for each byte, and a run time far below
+/// the minutes that a stream of this size took when each opener read the rest of the data again. The step count is
+/// the bound of the scans in this module. The time limit is loose because the object parser reads the rest of the
+/// data for each `(` that never closes, and a debug build under load needs seconds for that. ~keep
+fn assert_scan_is_bounded(label: &str, data: &[u8], scan: impl FnOnce(&[u8])) {
+    let started = std::time::Instant::now();
+    let per_byte = scan_steps_per_byte(data, scan);
+    let elapsed = started.elapsed();
+    assert!(per_byte <= 16, "{label}: {per_byte} scan steps per byte");
+    assert!(elapsed < std::time::Duration::from_secs(30), "{label}: {elapsed:?}");
+}
+
+#[allow(deprecated)]
+#[test]
+fn every_scanner_reads_a_hostile_stream_of_unclosed_openers_in_bounded_time() {
+    // 60,000 bytes, so the window of 32,767 bytes covers about half of the stream from its first opener.
+    for piece in [&b"<<("[..], b"<(", b"<<", b"<", b"<<(<", b"<< /K ("] {
+        let reps = 60_000 / piece.len();
+        let data = hostile_stream(piece, reps);
+        let name = String::from_utf8_lossy(piece).into_owned();
+        let mut text = b"BT\n".to_vec();
+        text.extend_from_slice(&data);
+        assert_scan_is_bounded(&format!("{name} et search"), &text, |data| {
+            rest_after_et(data);
+        });
+        assert_scan_is_bounded(&format!("{name} ctm scan"), &data, |data| {
+            forward_scan_ctm(data, &[data.len() - 1]);
+        });
+        assert_scan_is_bounded(&format!("{name} restore check"), &data, |data| {
+            has_unbalanced_restore(data, 0, data.len());
+        });
+        assert_scan_is_bounded(&format!("{name} full parser"), &data, |data| {
+            let _ = parse_content_stream(data);
+        });
+        assert_scan_is_bounded(&format!("{name} text only parser"), &data, |data| {
+            let _ = parse_content_stream_text_only(data);
+        });
+        assert_scan_is_bounded(&format!("{name} text executor"), &data, |data| {
+            let _ = parse_and_execute_text_only(data, |_| Ok(()));
+        });
+        assert_scan_is_bounded(&format!("{name} paths parser"), &data, |data| {
+            let _ = parse_content_stream_paths_only(data);
+        });
+        assert_scan_is_bounded(&format!("{name} images parser"), &data, |data| {
+            let _ = parse_content_stream_images_only(data);
+        });
+    }
+}
+
+#[test]
+fn graphics_region_scan_reads_a_double_angle_bracket_as_a_dictionary_not_a_hex_string() {
+    // The `>` ends no dictionary, so the dictionary ends at the stop line. Read as a hex string, it would end at the
+    // `>` and keep the operand of the line before it.
+    let data = b"0.2 << /K 1 >\n0.5 sc\nBT";
+    let mut errors = 0usize;
+    match scan_graphics_region(&mut StringEnds::new(data), data, &mut errors) {
+        ScanResult::NeedFullParse { operand_start, .. } => assert_eq!(operand_start, b"0.5 sc\nBT"),
+        _ => panic!("the scan stops at the colour operator"),
+    }
+}
+
+#[test]
+fn et_search_reads_a_closed_dictionary_by_its_second_angle_bracket_as_a_hex_string() {
+    // The dictionary closes, so the search moves on by one byte and reads the second `<` as a hex string; the `>`
+    // after `/A` ends that hex string, and the `ET` after it ends the text, as before.
+    let data = b"BT\n<< /A > ET >> Tj\nET\nrest";
+    assert_eq!(rest_after_et(data), Some(data.len() - at(data, " >> Tj")));
+}
+
+#[test]
+fn a_dictionary_with_a_hex_string_that_never_closes_ends_at_the_first_stop_line() {
+    // No `>` is left, so the hex string never closes. The string that never closes after the stop line must not
+    // end the dictionary at its own stop line.
+    let data = b"<< /K <4142\n0.5 sc\n(x\n0.6 g\n";
+    assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.5 sc")));
 }
