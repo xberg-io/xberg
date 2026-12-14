@@ -1,6 +1,6 @@
-//! String and comment rules that every content stream scanner shares: where a literal string ends, even when it
-//! never closes, and where a `%` comment ends. Strict audit parsing and the object lexer do not use this module;
-//! they refuse an unclosed string.
+//! String and comment rules that every content stream scanner shares: where a literal string, a dictionary or a hex
+//! string ends, even when it never closes, and where a `%` comment ends. Strict audit parsing and the object lexer
+//! do not use this module; they refuse an unclosed string, dictionary or hex string.
 
 use super::parser::{fixed_arity, is_operator_start, parse_operator_name, strict_operands};
 use crate::lexer::skip_ws;
@@ -8,7 +8,8 @@ use crate::object::Object;
 use crate::parser::parse_strict_object;
 
 /// How far from its `(` a stop line may lie and still end an unclosed string: the PDF 1.7 limit for a string
-/// (Annex C). A stop line farther away leaves the string unclosed.
+/// (Annex C). A stop line farther away leaves the string unclosed. An unclosed dictionary or hex string uses the
+/// same distance from its opener, so that one judgement ends all three.
 const STRING_RECOVERY_LOOKAHEAD: usize = 32_767;
 
 /// Where the literal string that opens at `data[open]` ends.
@@ -32,20 +33,110 @@ pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
     closing_paren_end(data, open).map_or_else(|| recovery_end(data, open), StringEnd::Closed)
 }
 
-/// The ends of the literal strings of one stream, for a scanner that asks about each string it meets.
+/// The ends of the literal strings, dictionaries and hex strings of one stream, for a scanner that asks about each
+/// one it meets.
 ///
 /// Only a scan to the end of the data tells an unclosed string from one that closes. A scanner that resumes
 /// after a recovered string meets the next `(` before that end, so a new scan for each string costs the square
 /// of the stream length. The first unclosed string records which later `(` never close either; a later
-/// question about one of them scans only the recovery lookahead.
+/// question about one of them scans only the recovery lookahead. A dictionary and a hex string keep the same
+/// kind of record: the `<<` that never close, and the point after which no `>` is left.
 pub(super) struct StringEnds<'a> {
     data: &'a [u8],
     unclosed: Option<UnclosedParens>,
+    unclosed_dicts: Option<UnclosedDicts>,
+    no_gt_from: Option<usize>,
 }
 
 impl<'a> StringEnds<'a> {
     pub(super) fn new(data: &'a [u8]) -> Self {
-        Self { data, unclosed: None }
+        Self {
+            data,
+            unclosed: None,
+            unclosed_dicts: None,
+            no_gt_from: None,
+        }
+    }
+
+    /// Where the dictionary that opens with `<<` at `data[open]` ends.
+    ///
+    /// `Closed(end)`: the matching `>>`, however far it lies; a `>>` or `<<` inside a closed string, a hex string
+    /// or a `%` comment counts for nothing. `Recovered(end)`: the dictionary never closes and ends at the start of
+    /// the first later stop line that lies wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<` (the bytes
+    /// between are dropped). A string in the dictionary that never closes ends it at the stop line of that
+    /// string, as [`literal_string_end`] finds it, whatever lines come before the string. `Unclosed`: no `>>` and no
+    /// such line; callers keep their old handling.
+    pub(super) fn dict_end(&mut self, open: usize) -> StringEnd {
+        if !self.unclosed_dicts.as_ref().is_some_and(|record| record.holds(open)) {
+            match scan_dictionary(self.data, open) {
+                DictScan::Closed(end) => return StringEnd::Closed(end),
+                DictScan::Open(record) => self.unclosed_dicts = Some(record),
+            }
+        }
+        match self.unclosed_dicts.as_ref().and_then(|record| record.string) {
+            // A string that never closes ends the dictionary at its own stop line, whatever lines come before it.
+            Some(string) => match recovery_end(self.data, string) {
+                StringEnd::Recovered(end) => StringEnd::Recovered(end),
+                _ => StringEnd::Unclosed,
+            },
+            None => self.open_recovery_end(open, open + 2),
+        }
+    }
+
+    /// Where the hex string that opens with `<` at `data[open]` (not `<<`) ends.
+    ///
+    /// `Closed(end)`: after the next `>`, however far it lies. `Recovered(end)` and `Unclosed` as for
+    /// [`Self::dict_end`], with the window counted from the `<`.
+    pub(super) fn hex_string_end(&mut self, open: usize) -> StringEnd {
+        match self.closing_hex_end(open) {
+            Some(end) => StringEnd::Closed(end),
+            None => self.open_recovery_end(open, open + 1),
+        }
+    }
+
+    /// The index after the first `>` that follows the `<` at `data[open]`, or `None` when the data ends first.
+    /// The first failure records that no `>` is left from there on, so a later question costs nothing.
+    fn closing_hex_end(&mut self, open: usize) -> Option<usize> {
+        if self.no_gt_from.is_some_and(|from| open + 1 >= from) {
+            return None;
+        }
+        let end = closing_hex_end(self.data, open);
+        if end.is_none() {
+            self.no_gt_from = Some(open + 1);
+        }
+        end
+    }
+
+    /// Where a dictionary or hex string that never closes ends: `Recovered` at the first stop line that lies
+    /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the opener at `data[open]`, else `Unclosed`. The scan
+    /// starts at `from`, after the opener. It passes closed strings, hex strings and comments whole, so a line
+    /// inside one is never a stop line; the lines of a string that never closes are stop line candidates, as for
+    /// the string itself.
+    fn open_recovery_end(&mut self, open: usize, from: usize) -> StringEnd {
+        let data = self.data;
+        let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
+        let mut i = from;
+        while i < window_end {
+            count_scan_step();
+            match data[i] {
+                b'%' => i = skip_comment(data, i),
+                b'(' => i = closing_paren_end(data, i).unwrap_or(i + 1),
+                b'<' if data.get(i + 1) == Some(&b'<') => i += 2,
+                b'<' => i = self.closing_hex_end(i).unwrap_or(i + 1),
+                b'\r' | b'\n' => {
+                    i += if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
+                        2
+                    } else {
+                        1
+                    };
+                    if i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line_in_window(data, i, window_end) {
+                        return StringEnd::Recovered(i);
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        StringEnd::Unclosed
     }
 
     pub(super) fn data(&self) -> &'a [u8] {
@@ -203,6 +294,93 @@ fn count_scan_step() {
     SCAN_STEPS.with(|steps| steps.set(steps.get() + 1));
 }
 
+/// Where the dictionary that opens with `<<` at `data[open]` ends, as [`StringEnds::dict_end`] answers; for a
+/// scanner that keeps no [`StringEnds`] for its stream.
+pub(super) fn dict_end(data: &[u8], open: usize) -> StringEnd {
+    StringEnds::new(data).dict_end(open)
+}
+
+/// Where the hex string that opens with `<` at `data[open]` ends, as [`StringEnds::hex_string_end`] answers; for a
+/// scanner that keeps no [`StringEnds`] for its stream.
+pub(super) fn hex_string_end(data: &[u8], open: usize) -> StringEnd {
+    StringEnds::new(data).hex_string_end(open)
+}
+
+/// The index after the first `>` that follows the `<` at `data[open]`, or `None` when the data ends first.
+fn closing_hex_end(data: &[u8], open: usize) -> Option<usize> {
+    let mut i = open + 1;
+    while i < data.len() {
+        count_scan_step();
+        if data[i] == b'>' {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A dictionary at `from` that reaches the end of the data unclosed, and every `<<` after it that never closes
+/// either.
+///
+/// The scan from a `<<` reads each token after it the same way whatever came before, so the `<<` still open at
+/// the end of the scan from `from` are the ones that never close: a later question about one of them needs no
+/// scan to the end of the data.
+struct UnclosedDicts {
+    openers: Vec<usize>,
+    /// The first string of the scan that never closes, which ends every dictionary of `openers` at its stop line.
+    string: Option<usize>,
+}
+
+impl UnclosedDicts {
+    fn holds(&self, open: usize) -> bool {
+        self.openers.binary_search(&open).is_ok()
+    }
+}
+
+enum DictScan {
+    Closed(usize),
+    Open(UnclosedDicts),
+}
+
+/// Scan the dictionary that opens at `data[open]` to its `>>`, or to the end of the data. A string, a hex string
+/// or a comment inside the dictionary is skipped whole; a string or hex string that never closes holds the rest
+/// of the data, so every dictionary open at that point stays open.
+fn scan_dictionary(data: &[u8], open: usize) -> DictScan {
+    let mut openers = vec![open];
+    let mut string = None;
+    let mut pos = open + 2;
+    while pos < data.len() {
+        count_scan_step();
+        match data[pos] {
+            b'<' if data.get(pos + 1) == Some(&b'<') => {
+                openers.push(pos);
+                pos += 2;
+            }
+            b'>' if data.get(pos + 1) == Some(&b'>') => {
+                openers.pop();
+                pos += 2;
+                if openers.is_empty() {
+                    return DictScan::Closed(pos);
+                }
+            }
+            b'%' => pos = skip_comment(data, pos),
+            b'(' => match closing_paren_end(data, pos) {
+                Some(end) => pos = end,
+                None => {
+                    string = Some(pos);
+                    break;
+                }
+            },
+            b'<' => match closing_hex_end(data, pos) {
+                Some(end) => pos = end,
+                None => break,
+            },
+            _ => pos += 1,
+        }
+    }
+    DictScan::Open(UnclosedDicts { openers, string })
+}
+
 /// The end of the `%` comment that starts at `data[i]`: the index of its line break, or the end of the data.
 ///
 /// Outside a string every scanner reads a comment as white space, so a `(`, `)` or `]` in it opens or closes
@@ -214,14 +392,19 @@ pub(super) fn skip_comment(data: &[u8], i: usize) -> usize {
         .map_or(data.len(), |p| i + p)
 }
 
-/// The length to skip after a parse error at `input[0]`: to the end of a recovered string, else one byte.
+/// The length to skip after a parse error at `input[0]`: to the end of a recovered string, dictionary or hex
+/// string, else one byte.
 pub(super) fn resync_len(input: &[u8]) -> usize {
-    if input.first() == Some(&b'(')
-        && let StringEnd::Recovered(end) = literal_string_end(input, 0)
-    {
-        return end;
+    let end = match input.first() {
+        Some(b'(') => literal_string_end(input, 0),
+        Some(b'<') if input.get(1) == Some(&b'<') => dict_end(input, 0),
+        Some(b'<') => hex_string_end(input, 0),
+        _ => return 1,
+    };
+    match end {
+        StringEnd::Recovered(end) => end,
+        StringEnd::Closed(_) | StringEnd::Unclosed => 1,
     }
-    1
 }
 
 /// Whether `line` (one line, without its line break) holds a complete content operator: the content parser's own

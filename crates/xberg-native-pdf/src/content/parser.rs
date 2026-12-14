@@ -19,7 +19,9 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use crate::content::operators::{Operator, TextElement};
-use crate::content::skip::{StringEnd, StringEnds, literal_string_end, resync_len, skip_comment};
+use crate::content::skip::{
+    StringEnd, StringEnds, dict_end, hex_string_end, literal_string_end, resync_len, skip_comment,
+};
 use crate::error::Result;
 use crate::lexer::skip_ws;
 use crate::object::Object;
@@ -1094,12 +1096,30 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
             };
             continue;
         }
+        // A dictionary or hex string that never closes ends at a stop line like a string does, and the operands
+        // before it belong to no operator. A closed dictionary resets the operands; a closed hex string keeps
+        // them. ~keep
         if b == b'<' {
-            let (new_i, was_dict) = skip_dict_or_hex_string_scan(data, i);
-            i = new_i;
-            if was_dict {
-                num_count = 0;
-            }
+            let is_dict = data.get(i + 1) == Some(&b'<');
+            let end = if is_dict {
+                strings.dict_end(i)
+            } else {
+                strings.hex_string_end(i)
+            };
+            i = match end {
+                StringEnd::Closed(end) => {
+                    if is_dict {
+                        num_count = 0;
+                    }
+                    end
+                }
+                StringEnd::Recovered(end) => {
+                    num_count = 0;
+                    last_name = None;
+                    end
+                }
+                StringEnd::Unclosed => len,
+            };
             continue;
         }
 
@@ -1306,42 +1326,6 @@ fn apply_scan_fill_scn(
             components: num_buf[..num_count].to_vec(),
             name: last_name.take().map(Box::new),
         });
-    }
-}
-
-/// Skips a `<<...>>` dictionary or `<...>` hex string during the forward CTM
-/// scan, honoring nested dictionaries so a `>>` inside a nested dict doesn't
-/// terminate the outer one early. Returns the new scan position and whether a
-/// dictionary was skipped (which resets the pending numeric-operand buffer,
-/// same as the original inline logic). Pure code motion out of
-/// forward_scan_ctm. ~keep
-fn skip_dict_or_hex_string_scan(data: &[u8], start: usize) -> (usize, bool) {
-    let len = data.len();
-    let mut i = start;
-    if i + 1 < len && data[i + 1] == b'<' {
-        i += 2;
-        let mut depth = 1u32;
-        while i + 1 < len && depth > 0 {
-            if data[i] == b'<' && data[i + 1] == b'<' {
-                depth += 1;
-                i += 2;
-            } else if data[i] == b'>' && data[i + 1] == b'>' {
-                depth -= 1;
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        (i, true)
-    } else {
-        i += 1;
-        while i < len && data[i] != b'>' {
-            i += 1;
-        }
-        if i < len {
-            i += 1;
-        }
-        (i, false)
     }
 }
 
@@ -2604,8 +2588,8 @@ fn scan_to_et<'a>(strings: &mut StringEnds<'a>, from: usize) -> Option<&'a [u8]>
             i = skip_literal_string_for_et_scan(strings, i);
             continue;
         }
-        if data[i] == b'<' && (i + 1 >= data.len() || data[i + 1] != b'<') {
-            i = skip_hex_string_for_et_scan(data, i);
+        if data[i] == b'<' {
+            i = skip_angle_object_for_et_scan(strings, i);
             continue;
         }
         i += 1;
@@ -2623,17 +2607,21 @@ fn skip_literal_string_for_et_scan(strings: &mut StringEnds, start: usize) -> us
     }
 }
 
-/// Skips a hex string starting at `<` (not `<<`) in `scan_to_et`'s ET
-/// search. Pure code motion out of `scan_to_et`. ~keep
-fn skip_hex_string_for_et_scan(data: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    while i < data.len() && data[i] != b'>' {
-        i += 1;
+/// Skips the dictionary or hex string that opens at `data[start]` (a `<`) in `scan_to_et`'s ET search. One that
+/// never closes ends at a stop line, as a string does. A dictionary that closes or has no end moves on by one
+/// byte, so that its second `<` reads as a hex string, as before; a hex string with no end takes the rest of the
+/// data. ~keep
+fn skip_angle_object_for_et_scan(strings: &mut StringEnds, start: usize) -> usize {
+    if strings.data().get(start + 1) == Some(&b'<') {
+        return match strings.dict_end(start) {
+            StringEnd::Recovered(end) => end,
+            StringEnd::Closed(_) | StringEnd::Unclosed => start + 1,
+        };
     }
-    if i < data.len() {
-        i += 1;
+    match strings.hex_string_end(start) {
+        StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
+        StringEnd::Unclosed => strings.data().len(),
     }
-    i
 }
 
 /// Parse a single operator with its operands.
@@ -3877,48 +3865,9 @@ fn array_end(data: &[u8], i: usize) -> StringEnd {
     }
 }
 
-/// Where the dictionary that opens at `data[i]` ends: `Closed` after its `>>`, `Recovered` at the stop line of a
-/// string in it that never closes, `Unclosed` when the data ends first.
-fn dict_end(data: &[u8], i: usize) -> StringEnd {
-    let mut pos = i + 2;
-    let mut depth: u32 = 1;
-    while pos < data.len() && depth > 0 {
-        if pos + 1 < data.len() && data[pos] == b'<' && data[pos + 1] == b'<' {
-            depth += 1;
-            pos += 2;
-        } else if pos + 1 < data.len() && data[pos] == b'>' && data[pos + 1] == b'>' {
-            depth -= 1;
-            pos += 2;
-        } else if data[pos] == b'%' {
-            pos = skip_comment(data, pos);
-        } else if data[pos] == b'(' {
-            match literal_string_end(data, pos) {
-                StringEnd::Closed(end) => pos = end,
-                StringEnd::Recovered(end) => return StringEnd::Recovered(end),
-                StringEnd::Unclosed => pos = data.len(),
-            }
-        } else if data[pos] == b'<' {
-            pos += 1;
-            while pos < data.len() && data[pos] != b'>' {
-                pos += 1;
-            }
-            if pos < data.len() {
-                pos += 1;
-            }
-        } else {
-            pos += 1;
-        }
-    }
-    if depth == 0 {
-        StringEnd::Closed(pos)
-    } else {
-        StringEnd::Unclosed
-    }
-}
-
-/// Moves a byte scanner past the string, array or dictionary that opens at `*i` and ends as `end` says. When a
-/// string that never closes ends the object at a stop line, the operands before the object belong to no operator,
-/// so they are dropped; after a closed object they stay (a following `"` needs its numbers). ~keep
+/// Moves a byte scanner past the string, array, dictionary or hex string that opens at `*i` and ends as `end`
+/// says. When an object that never closes ends at a stop line, the operands before the object belong to no
+/// operator, so they are dropped; after a closed object they stay (a following `"` needs its numbers). ~keep
 fn skip_scanned_object(end: StringEnd, i: &mut usize, operand_start: &mut usize, consecutive_errors: &mut usize) {
     match end {
         StringEnd::Closed(end) => {
@@ -4980,20 +4929,12 @@ fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> S
             }
 
             SCAN_ANGLE => {
-                if i + 1 < len && data[i + 1] == b'<' {
-                    skip_scanned_object(dict_end(data, i), &mut i, &mut operand_start, consecutive_errors);
+                let end = if i + 1 < len && data[i + 1] == b'<' {
+                    dict_end(data, i)
                 } else {
-                    match skip_hex_string_raw(data, i) {
-                        Some(end) => {
-                            i = end;
-                            *consecutive_errors = 0;
-                        }
-                        None => {
-                            i += 1;
-                            *consecutive_errors += 1;
-                        }
-                    }
-                }
+                    hex_string_end(data, i)
+                };
+                skip_scanned_object(end, &mut i, &mut operand_start, consecutive_errors);
             }
 
             SCAN_BRACKET => {
