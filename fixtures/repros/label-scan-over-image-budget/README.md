@@ -42,7 +42,14 @@ uv run --no-project --with pillow==13.0.0 python generate.py label-scan-progress
 uv run --no-project --with pillow==13.0.0 python generate.py label-scan-mixed-progressive.pdf 12 8.5 300 --mixed --progressive
 uv run --no-project --with pillow==13.0.0 python generate.py label-scan-two-pages-progressive.pdf 12 8.5 300 --twice --progressive
 uv run --no-project --with pillow==13.0.0 python generate.py label-scan-downscaled-progressive.pdf 15 10 300 --progressive
+uv run --no-project --with pillow==13.0.0 python generate.py synthetic-low-confidence-retry-3667.pdf 13.5 9 300 --progressive --soft-focus
 ```
+
+`synthetic-low-confidence-retry-3667.pdf` is a 13.5 x 9 in progressive scan (4050 x 2700 px) made with
+`--soft-focus`, which blurs the page with a radius of 5 pixels instead of 1.2. Tesseract reads part of its
+notes with a mean confidence near 65, under the default floor of 75. The render is refused over the image
+budget, so the retry reads the embedded image, and the low-confidence read is kept. The PDF is a corpus
+binary of test_documents, used by the PDF regression-page tests.
 
 The real-Tesseract tests in `pdf_label_scan_over_image_budget.rs` read the progressive copies for
 every refusal: direct and explicit-pipeline retention and discard, a downscaled but legible read (scale 0.91, 273 dpi), the per-page warnings of a

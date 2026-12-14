@@ -1,13 +1,13 @@
-"""usage: generate.py OUT.pdf WIDTH_IN HEIGHT_IN DPI [--mixed | --twice] [--lettered] [--progressive] [--heavy-grain]
+"""usage: generate.py OUT.pdf WIDTH_IN HEIGHT_IN DPI [--mixed | --twice] [--lettered] [--progressive] [--soft-focus]
 
 Writes an image-only PDF of a site plan: mostly one or two character labels and a notes block,
 stored as one DeviceRGB JPEG covering the page. With --mixed, a native text page precedes the scan.
 With --twice, the document has two scan pages, each with its own copy of the image. With --lettered,
 each lot label is a two letter code, so a read of the sheet is mostly short words. With --progressive,
 the JPEG is progressive: the same quantized coefficients in several scans, so it decodes to the same
-pixels, but a renderer cannot decode it at a reduced size or row by row in place. With --heavy-grain,
-the seeded paper grain is blended at 30 percent instead of 2.5 percent, so Tesseract reads the page
-with a mean confidence near 18, far under the default floor of 75.
+pixels, but a renderer cannot decode it at a reduced size or row by row in place. With --soft-focus,
+the page is blurred with a radius of 5 pixels at 300 dpi instead of 1.2, so Tesseract reads the page
+with a mean confidence near 65, under the default floor of 75, and still reads some of its words.
 """
 
 import hashlib
@@ -35,7 +35,7 @@ NATIVE_TEXT = b"BT /F1 12 Tf 16 TL 72 720 Td " + b"(The native page remains unch
 
 
 def render(
-    w_in: float, h_in: float, dpi: int, lettered: bool = False, progressive: bool = False, grain_blend: float = 0.025
+    w_in: float, h_in: float, dpi: int, lettered: bool = False, progressive: bool = False, blur: float = 1.2
 ) -> bytes:
     if hashlib.sha256(FONT.read_bytes()).hexdigest() != FONT_SHA256:
         raise SystemExit(f"{FONT} does not match the pinned font")
@@ -69,9 +69,9 @@ def render(
     d.text((x0 + 60 * s, height - int(600 * s)), "SITE PLAN  SCALE 1 IN = 200 FT", font=font(90), fill=0)
 
     # Scan look: slight blur, seeded paper grain, gray cast, stored as RGB like a scanner writes it.
-    img = img.filter(ImageFilter.GaussianBlur(1.2 * s))
+    img = img.filter(ImageFilter.GaussianBlur(blur * s))
     grain = Image.frombytes("L", (width, height), random.Random(SEED).randbytes(width * height))
-    img = Image.blend(img, grain, grain_blend)
+    img = Image.blend(img, grain, 0.025)
     rgb = Image.merge("RGB", (img.point(lambda v: v * 0.96 + 6),) * 3)
     buf = io.BytesIO()
     rgb.save(buf, "JPEG", quality=80, dpi=(dpi, dpi), progressive=progressive)
@@ -131,15 +131,15 @@ def build(jpeg: bytes, w_in: float, h_in: float, dpi: int, mixed: bool, twice: b
 
 
 def main() -> None:
-    flags = ("--mixed", "--twice", "--lettered", "--progressive", "--heavy-grain")
+    flags = ("--mixed", "--twice", "--lettered", "--progressive", "--soft-focus")
     args = [arg for arg in sys.argv[1:] if arg not in flags]
     if len(args) != 4:
         raise SystemExit(__doc__)
     out, w_in, h_in, dpi = args[0], float(args[1]), float(args[2]), int(args[3])
     if "--mixed" in sys.argv and "--twice" in sys.argv:
         raise SystemExit(__doc__)
-    grain_blend = 0.30 if "--heavy-grain" in sys.argv else 0.025
-    jpeg = render(w_in, h_in, dpi, "--lettered" in sys.argv, "--progressive" in sys.argv, grain_blend)
+    blur = 5.0 if "--soft-focus" in sys.argv else 1.2
+    jpeg = render(w_in, h_in, dpi, "--lettered" in sys.argv, "--progressive" in sys.argv, blur)
     Path(out).write_bytes(build(jpeg, w_in, h_in, dpi, "--mixed" in sys.argv, "--twice" in sys.argv))
 
 
