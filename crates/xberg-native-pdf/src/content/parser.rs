@@ -2298,9 +2298,7 @@ where
 {
     let mut input = data;
     let mut strings = StringEnds::new(data);
-    let mut consecutive_errors: usize = 0;
-    let mut inside_text = false;
-    let mut op_count: usize = 0;
+    let mut progress = RegionProgress::default();
     let mut mc_depth: u32 = 0;
     let mut q_depth: u32 = 0;
     let mut call = |op: Operator, handler: &mut F| -> Result<()> {
@@ -2336,24 +2334,24 @@ where
             break;
         }
 
-        if op_count >= effective_max_operators() {
+        if progress.op_count >= effective_max_operators() {
             break;
         }
 
-        if inside_text {
+        if progress.inside_text {
             match parse_inside_text_operator(input) {
                 Ok((rest, op)) => {
                     if matches!(op, Operator::EndText) {
-                        inside_text = false;
+                        progress.inside_text = false;
                     }
                     call(op, handler)?;
-                    op_count += 1;
+                    progress.op_count += 1;
                     input = rest;
-                    consecutive_errors = 0;
+                    progress.consecutive_errors = 0;
                 }
                 Err(()) => {
-                    consecutive_errors += 1;
-                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
+                    progress.consecutive_errors += 1;
+                    if progress.consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
                         break;
                     }
                     if input.len() > 1 {
@@ -2364,15 +2362,8 @@ where
                 }
             }
         } else {
-            let should_continue = handle_graphics_region_step_tracked(
-                &mut strings,
-                &mut input,
-                &mut consecutive_errors,
-                &mut op_count,
-                &mut inside_text,
-                handler,
-                &mut call,
-            )?;
+            let should_continue =
+                handle_graphics_region_step_tracked(&mut strings, &mut input, &mut progress, handler, &mut call)?;
             if !should_continue {
                 break;
             }
@@ -2431,6 +2422,15 @@ where
     Ok(())
 }
 
+/// The counters of one `parse_region_text_only` loop, passed to the graphics
+/// step as one value. ~keep
+#[derive(Default)]
+struct RegionProgress {
+    consecutive_errors: usize,
+    op_count: usize,
+    inside_text: bool,
+}
+
 /// Handles one iteration of `parse_region_text_only`'s outer loop while
 /// outside a `BT`/`ET` text block: dispatches on `scan_graphics_region` and
 /// routes any operator it should emit through `call` (which tracks
@@ -2440,22 +2440,20 @@ where
 fn handle_graphics_region_step_tracked<F>(
     strings: &mut StringEnds,
     input: &mut &[u8],
-    consecutive_errors: &mut usize,
-    op_count: &mut usize,
-    inside_text: &mut bool,
+    progress: &mut RegionProgress,
     handler: &mut F,
     call: &mut impl FnMut(Operator, &mut F) -> Result<()>,
 ) -> Result<bool>
 where
     F: FnMut(Operator) -> Result<()>,
 {
-    match scan_graphics_region(strings, input, consecutive_errors) {
+    match scan_graphics_region(strings, input, &mut progress.consecutive_errors) {
         ScanResult::EndOfData => Ok(false),
         ScanResult::FoundBT { rest } => {
             call(Operator::BeginText, handler)?;
-            *op_count += 1;
+            progress.op_count += 1;
             *input = rest;
-            *inside_text = true;
+            progress.inside_text = true;
             Ok(true)
         }
         ScanResult::InlineImage { rest } => {
@@ -2472,7 +2470,7 @@ where
             match parse_operator_with_operands(operand_start) {
                 Ok((rest2, op)) => {
                     call(op, handler)?;
-                    *op_count += 1;
+                    progress.op_count += 1;
                     *input = rest2;
                 }
                 Err(_) => *input = after_op,
@@ -2483,14 +2481,21 @@ where
             deferred_start,
             trigger_start,
         } => {
-            replay_deferred_operators_tracked(strings, deferred_start, trigger_start, op_count, handler, call)?;
+            replay_deferred_operators_tracked(
+                strings,
+                deferred_start,
+                trigger_start,
+                &mut progress.op_count,
+                handler,
+                call,
+            )?;
             *input = trigger_start;
-            *consecutive_errors = 0;
+            progress.consecutive_errors = 0;
             Ok(true)
         }
         ScanResult::SimpleOp { op, rest } => {
             call(op, handler)?;
-            *op_count += 1;
+            progress.op_count += 1;
             *input = rest;
             Ok(true)
         }
