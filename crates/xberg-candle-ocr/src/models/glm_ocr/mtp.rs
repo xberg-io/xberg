@@ -88,7 +88,12 @@ mod imp {
         pub eos_token_ids: &'a [u32],
         /// Asked before each generated token; `true` fails with `CandleOcrError::Cancelled`.
         pub should_stop: &'a (dyn Fn() -> bool + Sync),
+        /// Whether the tokens generated so far are a loop the token-period guard cannot see.
+        pub is_runaway: &'a dyn Fn(&[u32]) -> bool,
     }
+
+    /// Generated tokens between two `is_runaway` checks, each of which decodes the whole output.
+    const RUNAWAY_CHECK_INTERVAL: usize = 8;
 
     /// Compute the next token from `logits`, applying the repetition penalty (if configured)
     /// over the trailing token window, then greedy or nucleus sampling. Split out of
@@ -149,6 +154,7 @@ mod imp {
             max_new_tokens,
             eos_token_ids,
             should_stop,
+            is_runaway,
         } = limits;
         decoder.clear_kv_cache();
         let mut output_ids = Vec::new();
@@ -177,6 +183,11 @@ mod imp {
                     step = output_ids.len(),
                     "GLM-OCR: degenerate repetition, stopping"
                 );
+                break;
+            }
+
+            if output_ids.len().is_multiple_of(RUNAWAY_CHECK_INTERVAL) && is_runaway(&output_ids) {
+                tracing::warn!(step = output_ids.len(), "GLM-OCR: runaway table cells, stopping");
                 break;
             }
 

@@ -34,6 +34,7 @@ pub mod connector;
 pub mod decoder;
 pub mod mtp;
 pub mod preprocess;
+mod table_loop;
 pub mod tokenizer;
 pub mod vision;
 
@@ -579,6 +580,10 @@ mod engine {
                 w_merged,
             )?;
 
+            let is_runaway = |ids: &[u32]| {
+                tokenizer::decode_output(&self.tokenizer, ids)
+                    .is_ok_and(|text| super::table_loop::runaway_cell_run(&text).is_some())
+            };
             let output_ids = {
                 let mut decoder = self.decoder.lock();
                 decoder.clear_kv_cache();
@@ -593,6 +598,7 @@ mod engine {
                         max_new_tokens: self.config.max_new_tokens,
                         eos_token_ids: &self.special.eos_token_ids,
                         should_stop,
+                        is_runaway: &is_runaway,
                     },
                 )
                 .map_err(|e| match e {
@@ -601,7 +607,13 @@ mod engine {
                 })?
             };
 
-            let output_text = tokenizer::decode_output(&self.tokenizer, &output_ids)?;
+            let mut output_text = tokenizer::decode_output(&self.tokenizer, &output_ids)?;
+            let ended = output_ids
+                .last()
+                .is_some_and(|id| self.special.eos_token_ids.contains(id));
+            if !ended {
+                output_text = super::table_loop::repair_truncated_output(&output_text);
+            }
 
             if output_text.trim().is_empty() {
                 tracing::warn!(num_output_tokens = output_ids.len(), "GLM-OCR: output is empty");

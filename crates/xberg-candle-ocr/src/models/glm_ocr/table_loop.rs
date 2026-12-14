@@ -1,0 +1,149 @@
+//! Table-cell loops and truncated HTML tables in GLM-OCR output.
+//!
+//! GLM-OCR answers tables in HTML and can loop on cells (`<td></td><td></td></tr>...`) with a
+//! row length that keeps changing, so the token tail is not periodic and
+//! [`crate::generation::stop_if_degenerate`] does not fire until much later, if at all. A
+//! generation that stops before EOS also leaves its table open, and an open table is not parsed
+//! as a table downstream.
+
+/// Consecutive cells with the same content, ignoring row boundaries, that count as a loop.
+///
+// ~keep: in line with the token-period guard, which already collapses a single-row run of empty
+// cells after about 128 tokens. A real table with this many identical cells in a row is cut too.
+const RUNAWAY_CELL_RUN: usize = 32;
+
+/// Closing tags after which a truncated table can be cut without leaving half a cell.
+const COMPLETE_TAGS: [&str; 5] = ["</td>", "</th>", "</tr>", "</thead>", "</tbody>"];
+
+/// The byte offset just past the first cell of the first run of [`RUNAWAY_CELL_RUN`] identical
+/// cells, or `None` when `text` holds no such run.
+pub(super) fn runaway_cell_run(text: &str) -> Option<usize> {
+    let mut content_start = None;
+    let mut previous = None;
+    let (mut run, mut first_end) = (0usize, 0usize);
+    for (start, _) in text.match_indices('<') {
+        let Some(length) = text[start..].find('>') else {
+            break;
+        };
+        let end = start + length + 1;
+        let tag = &text[start + 1..end - 1];
+        let (closing, tag) = tag.strip_prefix('/').map_or((false, tag), |rest| (true, rest));
+        match tag.split_ascii_whitespace().next() {
+            Some("td" | "th") if !closing => content_start = Some(end),
+            Some("td" | "th") => {
+                let Some(from) = content_start.take() else {
+                    continue;
+                };
+                let content = text[from..start].trim();
+                if previous == Some(content) {
+                    run += 1;
+                } else {
+                    previous = Some(content);
+                    run = 1;
+                    first_end = end;
+                }
+                if run >= RUNAWAY_CELL_RUN {
+                    return Some(first_end);
+                }
+            }
+            Some("tr") => content_start = None,
+            Some("table") => (content_start, previous) = (None, None),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Repair output of a generation that stopped before EOS: drop a runaway run of cells but for its
+/// first, then close a table left open after its last complete cell or row.
+pub(super) fn repair_truncated_output(text: &str) -> String {
+    let text = runaway_cell_run(text).map_or(text, |end| &text[..end]);
+    let open = text
+        .matches("<table")
+        .count()
+        .saturating_sub(text.matches("</table>").count());
+    let Some(table_start) = text.rfind("<table").filter(|_| open > 0) else {
+        return text.to_string();
+    };
+    let end = COMPLETE_TAGS
+        .iter()
+        .filter_map(|tag| text[table_start..].rfind(tag).map(|at| table_start + at + tag.len()))
+        .max()
+        .unwrap_or(text.len());
+    format!("{}{}", &text[..end], "</table>".repeat(open))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shape of the loop on a scanned receipt: empty cells in rows of changing length.
+    fn empty_rows(lengths: &[usize]) -> String {
+        lengths
+            .iter()
+            .map(|cells| format!("{}</tr>", "<td></td>".repeat(*cells)))
+            .collect()
+    }
+
+    const RECEIPT_HEAD: &str = "Bill To: Lone Star Civil Works\n\n<table><thead><tr><th>ITEM</th><th>QTY</th></tr></thead><tbody><tr><td>Bolts</td><td>7</td></tr>";
+
+    #[test]
+    fn should_detect_empty_cells_in_rows_of_changing_length() {
+        let text = format!("{RECEIPT_HEAD}{}", empty_rows(&[3, 2, 4, 5, 3, 4, 2, 3, 4, 3]));
+        let end = runaway_cell_run(&text).expect("33 empty cells are a loop");
+        assert_eq!(&text[..end], format!("{RECEIPT_HEAD}<td></td>"));
+    }
+
+    #[test]
+    fn should_not_flag_one_cell_short_of_the_run() {
+        let text = format!("{RECEIPT_HEAD}{}", empty_rows(&[RUNAWAY_CELL_RUN - 1]));
+        assert_eq!(runaway_cell_run(&text), None);
+    }
+
+    #[test]
+    fn should_count_th_and_attributed_cells_and_ignore_a_cell_left_open() {
+        let cells = "<th colspan=\"2\">Nº</th><td>Nº</th><td></tr><tr>".repeat(RUNAWAY_CELL_RUN / 2);
+        assert!(runaway_cell_run(&format!("<table><tr>{cells}")).is_some());
+    }
+
+    #[test]
+    fn should_not_flag_a_long_table_with_different_cells() {
+        let rows: String = (0..100)
+            .map(|row| format!("<tr><td>{row}</td><td></td></tr>"))
+            .collect();
+        assert_eq!(runaway_cell_run(&format!("<table>{rows}</table>")), None);
+    }
+
+    #[test]
+    fn should_restart_the_run_at_a_new_table() {
+        let table = format!("<table><tr>{}</tr></table>", "<td></td>".repeat(20));
+        assert_eq!(runaway_cell_run(&table.repeat(2)), None);
+    }
+
+    #[test]
+    fn should_cut_a_looping_table_to_one_cell_of_the_run_and_close_it() {
+        let text = format!(
+            "{RECEIPT_HEAD}{}<td></td><td",
+            empty_rows(&[3, 2, 4, 5, 3, 4, 2, 3, 4, 3])
+        );
+        assert_eq!(
+            repair_truncated_output(&text),
+            format!("{RECEIPT_HEAD}<td></td></table>")
+        );
+    }
+
+    #[test]
+    fn should_close_a_truncated_table_after_its_last_complete_cell() {
+        assert_eq!(
+            repair_truncated_output("<table><tr><th>Nº</th><th>CN</th><td>N"),
+            "<table><tr><th>Nº</th><th>CN</th></table>"
+        );
+    }
+
+    #[test]
+    fn should_leave_closed_tables_and_plain_text_alone() {
+        for text in ["<table><tr><td>a</td></tr></table>\n\ntail <td", "no table here"] {
+            assert_eq!(repair_truncated_output(text), text);
+        }
+    }
+}
