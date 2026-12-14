@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Counts the input copies the Python binding makes for bytes input, from peak RSS.
+
+usage: input-copy-rss.py FILE [FILE...] [--rounds 5] [--python PYTHON]
+
+For each file, extracts it from its path and from `bytes` with the `xberg` package installed for
+PYTHON, each in a fresh process, interleaved. `copies` is the difference of the median peaks
+divided by the file size. It counts the caller's own `bytes` object, so 1.0 is the floor: the
+binding added nothing. Use a large file; on a small one the difference is below the noise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import statistics
+import subprocess
+import sys
+from pathlib import Path
+
+CHILD = """
+import asyncio, mimetypes, pathlib, resource, sys
+import xberg
+
+mode, path = sys.argv[1], pathlib.Path(sys.argv[2])
+if mode == "bytes":
+    mime = mimetypes.guess_type(path.name)[0]
+    source = xberg.ExtractInput(kind="bytes", bytes=path.read_bytes(), mime_type=mime, filename=path.name)
+else:
+    source = xberg.ExtractInput(kind="uri", uri=str(path))
+
+
+async def main():
+    output = await xberg.extract(source, xberg.ExtractionConfig(use_cache=False))
+    if not output.results or not output.results[0].content:
+        sys.exit("extraction produced no content")
+
+
+asyncio.run(main())
+peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print(peak if sys.platform == "darwin" else peak * 1024)
+"""
+
+
+def peak_bytes(python: str, mode: str, path: Path) -> int:
+    run = subprocess.run([python, "-c", CHILD, mode, str(path)], capture_output=True, text=True, check=False)
+    if run.returncode != 0:
+        raise SystemExit(f"{mode} extraction of {path} failed:\n{run.stderr[-2000:]}")
+    return int(run.stdout.strip().splitlines()[-1])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("files", type=Path, nargs="+")
+    parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--python", default=sys.executable)
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
+    missing = [str(path) for path in args.files if not path.is_file() or path.stat().st_size == 0]
+    if missing:
+        parser.error(f"not a non-empty file: {', '.join(missing)}")
+
+    print("file\tbytes\tpath_peak_kib\tbytes_peak_kib\tcopies")
+    for path in args.files:
+        path = path.resolve()
+        peaks: dict[str, list[int]] = {"path": [], "bytes": []}
+        for round_index in range(args.rounds):
+            order = ("path", "bytes") if round_index % 2 == 0 else ("bytes", "path")
+            for mode in order:
+                peaks[mode].append(peak_bytes(args.python, mode, path))
+        by_path, by_bytes = statistics.median(peaks["path"]), statistics.median(peaks["bytes"])
+        size = path.stat().st_size
+        copies = (by_bytes - by_path) / size
+        print(f"{path}\t{size}\t{by_path / 1024:.0f}\t{by_bytes / 1024:.0f}\t{copies:.2f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
