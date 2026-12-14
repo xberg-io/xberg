@@ -76,6 +76,23 @@ fn a_stop_line_that_holds_the_stray_string_and_crosses_the_window_end_keeps_its_
 }
 
 #[test]
+fn a_line_with_the_stray_string_too_long_to_judge_leaves_the_dictionary_unclosed() {
+    // The `(` lies inside the window, but its line runs on for more than the lookahead from its own start, so the
+    // walk cannot judge it and drops nothing; the full parser keeps the text before the `(`.
+    let line = format!(
+        "BT /F1 10 Tf (word0) Tj ET {}(broken {}0.5 sc",
+        "0 ".repeat(15_990),
+        "0 ".repeat(500)
+    );
+    assert!(line.len() > 32_768, "{} bytes", line.len());
+    let data = format!("<< /K 1\n{line}\n0.6 g\nBT /F1 10 Tf (A) Tj ET\n").into_bytes();
+    assert!(at(&data, "(broken") < 32_768);
+    assert_eq!(dict_end(&data, 0), StringEnd::Unclosed);
+    let full = parse_content_stream(&data).expect("the stream parses");
+    assert_eq!(shown_strings(&full), ["word0"]);
+}
+
+#[test]
 fn a_stop_line_that_holds_the_stray_string_ends_the_dictionary() {
     // The line is judged whole, also the bytes past the `(`.
     let data = format!("<< /K 1\n{TEXT_LINE_WITH_STRAY}").into_bytes();
