@@ -34,6 +34,12 @@ use crate::geometry::Rect;
 /// units** (thousandths of a text-space unit), the PDF `/Widths`
 /// convention (ISO 32000-1 §9.2.4).
 pub trait FontMetrics {
+    /// The font name and size the `/Font` entry of the ExtGState `dict_name` selects, as `Tf`
+    /// would; `None` when the state selects no font. The default knows of no ExtGState.
+    fn ext_g_state_font(&self, _dict_name: &str) -> Option<(String, f32)> {
+        None
+    }
+
     /// Advance width of `code` in the current font, in /1000 units.
     fn width(&self, font: &str, code: u32) -> f32;
 
@@ -256,7 +262,23 @@ fn emit_runs(out: &mut Vec<Operator>, res: &TextPruneResult) {
     }
 }
 
-fn apply_graphics_state_operator(stack: &mut GraphicsStateStack, out: &mut Vec<Operator>, op: &Operator) -> bool {
+fn apply_graphics_state_operator(
+    stack: &mut GraphicsStateStack,
+    saved_text: &mut Vec<TextState>,
+    ts: &mut TextState,
+    out: &mut Vec<Operator>,
+    op: &Operator,
+) -> bool {
+    // The font and the other text parameters belong to the graphics state (§9.3). ~keep
+    match op {
+        Operator::SaveState => saved_text.push(ts.clone()),
+        Operator::RestoreState => {
+            if let Some(saved) = saved_text.pop() {
+                *ts = saved;
+            }
+        }
+        _ => {}
+    }
     match op {
         Operator::SaveState | Operator::RestoreState | Operator::Cm { .. } => {
             super::classify::apply_ctm(stack, op);
@@ -268,8 +290,20 @@ fn apply_graphics_state_operator(stack: &mut GraphicsStateStack, out: &mut Vec<O
 }
 
 /// Handle `BT`/`ET`/`Tf`/`Tc`/`Tw`/`Tz`/`TL`/`Ts`: update `ts` and pass the operator through unchanged.
-fn apply_text_state_operator(ts: &mut TextState, out: &mut Vec<Operator>, op: &Operator) -> bool {
+fn apply_text_state_operator(
+    ts: &mut TextState,
+    fonts: &dyn FontMetrics,
+    out: &mut Vec<Operator>,
+    op: &Operator,
+) -> bool {
     match op {
+        Operator::SetExtGState { dict_name } => {
+            if let Some((font, size)) = fonts.ext_g_state_font(dict_name) {
+                ts.font = font;
+                ts.tfs = size;
+            }
+            out.push(op.clone());
+        }
         Operator::BeginText => {
             ts.tm = Matrix::identity();
             ts.tlm = Matrix::identity();
@@ -542,6 +576,7 @@ pub fn redact_text_stream(
 ) -> TextEngineResult {
     let mut stack = GraphicsStateStack::new();
     let mut ts = TextState::default();
+    let mut saved_text = Vec::new();
     let mut out: Vec<Operator> = Vec::with_capacity(ops.len());
     let mut result = TextEngineResult::default();
     let params = RedactionParams {
@@ -551,10 +586,10 @@ pub fn redact_text_stream(
     };
 
     for op in ops {
-        if apply_graphics_state_operator(&mut stack, &mut out, op) {
+        if apply_graphics_state_operator(&mut stack, &mut saved_text, &mut ts, &mut out, op) {
             continue;
         }
-        if apply_text_state_operator(&mut ts, &mut out, op) {
+        if apply_text_state_operator(&mut ts, fonts, &mut out, op) {
             continue;
         }
         if apply_text_positioning_operator(&mut ts, &mut out, op) {

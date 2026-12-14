@@ -132,7 +132,6 @@ impl PageRenderer {
                         let form_resources = dict.get("Resources").unwrap_or(resources);
 
                         let old_fonts = self.fonts.clone();
-                        let old_ext_g_state_fonts = self.ext_g_state_fonts.clone();
                         let old_cs = self.color_spaces.clone();
                         self.load_resources(doc, form_resources)?;
 
@@ -160,7 +159,6 @@ impl PageRenderer {
                         }
 
                         self.fonts = old_fonts;
-                        self.ext_g_state_fonts = old_ext_g_state_fonts;
                         self.color_spaces = old_cs;
                     }
                     _ => {}

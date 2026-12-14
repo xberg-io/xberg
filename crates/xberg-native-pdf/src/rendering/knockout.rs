@@ -772,6 +772,11 @@ impl PageRenderer {
                 }
                 Operator::Tr { render } => state.mode = Some(*render),
                 Operator::Tf { font, .. } => state.font_paints = font_is_not_type3(doc, resources, font),
+                Operator::SetExtGState { dict_name } => {
+                    if let Some(type3) = ext_g_state_font_is_type3(doc, resources, dict_name) {
+                        state.font_paints = !type3;
+                    }
+                }
                 Operator::BeginMarkedContent { .. } => layers.push(false),
                 Operator::BeginMarkedContentDict { tag, .. } => layers.push(tag == "OC"),
                 Operator::EndMarkedContent => {

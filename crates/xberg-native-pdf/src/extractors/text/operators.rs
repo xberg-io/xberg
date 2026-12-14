@@ -6,39 +6,39 @@
 //! items unchanged. ~keep
 
 use super::*;
+use crate::document::PdfDocument;
+use crate::rendering::ext_gstate::ExtGStateFont;
+
+/// The `/Font` entry of the named ExtGState in `resources`, if it has a usable one.
+/// Containers are read in place; only an indirect one is loaded, and the state is parsed only
+/// when it has a `/Font`, so a page of thousands of states copies none of them.
+pub(super) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name: &str) -> Option<ExtGStateFont> {
+    let shared = |object: &Object| {
+        object
+            .as_reference()
+            .and_then(|reference| doc.load_object_shared(reference).ok())
+    };
+    let loaded_resources = shared(resources);
+    let resources = loaded_resources.as_deref().unwrap_or(resources);
+    let states = resources.as_dict()?.get("ExtGState")?;
+    let loaded_states = shared(states);
+    let states = loaded_states.as_deref().unwrap_or(states);
+    let state = states.as_dict()?.get(dict_name)?;
+    let loaded_state = shared(state);
+    let has_font = loaded_state
+        .as_deref()
+        .unwrap_or(state)
+        .as_dict()
+        .is_some_and(|state| state.contains_key("Font"));
+    if !has_font {
+        return None;
+    }
+    crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
+        .ok()?
+        .font
+}
 
 impl<'doc> TextExtractor<'doc> {
-    /// The `/Font` entry of the named ExtGState in the resources in force, if it has a usable one.
-    /// Containers are read in place; only an indirect one is loaded, and the state is parsed only
-    /// when it has a `/Font`, so a page of thousands of states copies none of them.
-    fn ext_g_state_font(&self, dict_name: &str) -> Option<crate::rendering::ext_gstate::ExtGStateFont> {
-        let doc = self.document?;
-        let shared = |object: &Object| {
-            object
-                .as_reference()
-                .and_then(|reference| doc.load_object_shared(reference).ok())
-        };
-        let resources = self.resources.as_deref()?;
-        let loaded_resources = shared(resources);
-        let resources = loaded_resources.as_deref().unwrap_or(resources);
-        let states = resources.as_dict()?.get("ExtGState")?;
-        let loaded_states = shared(states);
-        let states = loaded_states.as_deref().unwrap_or(states);
-        let state = states.as_dict()?.get(dict_name)?;
-        let loaded_state = shared(state);
-        let has_font = loaded_state
-            .as_deref()
-            .unwrap_or(state)
-            .as_dict()
-            .is_some_and(|state| state.contains_key("Font"));
-        if !has_font {
-            return None;
-        }
-        crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
-            .ok()?
-            .font
-    }
-
     /// Execute a single operator.
     ///
     /// Updates the graphics state and extracts text as appropriate.
@@ -749,7 +749,11 @@ impl<'doc> TextExtractor<'doc> {
             Operator::SetExtGState { dict_name } => {
                 // ISO 32000-1 §8.4.5: the only ExtGState entry that changes extracted text
                 // is `/Font`, which selects the font and size as `Tf` does (Table 58). ~keep
-                if let Some(font) = self.ext_g_state_font(&dict_name) {
+                let font = self
+                    .document
+                    .zip(self.resources.as_deref())
+                    .and_then(|(doc, resources)| ext_g_state_font(doc, resources, &dict_name));
+                if let Some(font) = font {
                     let loaded = self
                         .document
                         .map(|doc| doc.get_or_load_font_for_rendering(&font.reference));

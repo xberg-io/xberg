@@ -295,7 +295,7 @@ fn render_plates_for_inks(
         let mut ctx = SeparationContext {
             doc,
             text_rasterizer: &text_rasterizer,
-            fonts: &fonts,
+            fonts,
             excluded_layers: &excluded_layers,
             form_depth: 0,
         };
@@ -997,6 +997,13 @@ fn load_fonts(doc: &PdfDocument, resources: &Object) -> HashMap<String, Arc<Font
     fonts
 }
 
+/// Select `font`, a key of `fonts`, with its writing mode: the effect of `Tf`.
+fn select_separation_font(gs: &mut GraphicsState, fonts: &HashMap<String, Arc<FontInfo>>, font: &str, size: f32) {
+    gs.text_wmode = fonts.get(font).map(|f| f.wmode).unwrap_or(0);
+    gs.font_name = Some(font.to_owned());
+    gs.font_size = size;
+}
+
 /// Per-plate routing decision for a single paint operation, after applying
 /// the overprint rules of ISO 32000-1 §11.7.4.
 ///
@@ -1402,7 +1409,8 @@ fn dispatch_paint_side(
 struct SeparationContext<'a> {
     doc: &'a PdfDocument,
     text_rasterizer: &'a TextRasterizer,
-    fonts: &'a HashMap<String, Arc<FontInfo>>,
+    /// The page's `/Font` resources, plus the fonts ExtGStates selected.
+    fonts: HashMap<String, Arc<FontInfo>>,
     excluded_layers: &'a HashSet<String>,
     form_depth: u32,
 }
@@ -2078,11 +2086,7 @@ fn execute_separation_operators(
                 gs_stack.current_mut().render_mode = *render;
             }
             Operator::Tf { font, size } => {
-                let wmode = ctx.fonts.get(font).map(|f| f.wmode).unwrap_or(0);
-                let gs = gs_stack.current_mut();
-                gs.font_name = Some(font.clone());
-                gs.font_size = *size;
-                gs.text_wmode = wmode;
+                select_separation_font(gs_stack.current_mut(), &ctx.fonts, font, *size);
             }
 
             Operator::Td { tx, ty } => {
@@ -2230,6 +2234,20 @@ fn execute_separation_operators(
                     ParsedExtGState::default()
                 });
                 entry.apply(gs_stack.current_mut());
+                if let Some(font) = &entry.font {
+                    match ctx.doc.get_or_load_font_for_rendering(&font.reference) {
+                        Ok(info) => {
+                            if let Some(key) = font.register(&mut ctx.fonts, info) {
+                                select_separation_font(gs_stack.current_mut(), &ctx.fonts, &key, font.size);
+                            }
+                        }
+                        Err(error) => tracing::debug!(
+                            target: crate::LOG_TARGET_ROOT,
+                            error_code = error.telemetry_code(),
+                            "ignoring an ExtGState /Font that cannot be loaded"
+                        ),
+                    }
+                }
             }
 
             // XObject — Form XObjects recurse into their content stream;
@@ -2358,7 +2376,7 @@ fn render_text_to_plate(
     // WS1.5); text in a hidden optional-content scope is likewise not drawn
     // (§8.11.3). All advance the text matrix but skip painting. ~keep
     if hidden || gs.render_mode == 3 || gs.render_mode == 7 {
-        return measure_text_advance(text, gs, ctx.fonts);
+        return measure_text_advance(text, gs, &ctx.fonts);
     }
 
     let transform = combine_transforms(base_transform, &gs.ctm);
@@ -2394,7 +2412,7 @@ fn render_text_to_plate(
             resources,
             ctx.doc,
             clip,
-            ctx.fonts,
+            &ctx.fonts,
         )?;
         painted_advance = Some(advance);
     }
@@ -2403,7 +2421,7 @@ fn render_text_to_plate(
         Some(a) => Ok(a),
         // No plate was touched by this text — still advance the matrix so
         // subsequent glyphs land at the correct position. ~keep
-        None => measure_text_advance(text, gs, ctx.fonts),
+        None => measure_text_advance(text, gs, &ctx.fonts),
     }
 }
 

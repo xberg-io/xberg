@@ -806,8 +806,8 @@ impl Default for PrescanTextState {
 struct PrescanState {
     /// Accumulated CTM components (a, b, c, d, e, f).
     ctm: (f32, f32, f32, f32, f32, f32),
-    /// Current font name and size from the most recent `Tf` operator, if any.
-    font: Option<(String, f32)>,
+    /// The most recent operator that selected the font, if any.
+    font: Option<ScanFont>,
     /// Persistent text-state parameters at this position.
     text: PrescanTextState,
     /// Fill color space set by `cs`, if any. Replayed before `fill_op` so the
@@ -819,9 +819,18 @@ struct PrescanState {
     fill_op: Option<Operator>,
 }
 
+/// How [`forward_scan_ctm`] saw the font selected, replayed before a region.
+#[derive(Debug, Clone)]
+enum ScanFont {
+    /// `Tf`: font name and size.
+    Tf(String, f32),
+    /// A `gs` whose ExtGState has a usable `/Font`.
+    ExtGState(String),
+}
+
 /// Lightweight forward scan that tracks graphics state across the full content stream.
 ///
-/// Scans the stream recognizing only `q`, `Q`, `cm`, `Tf`, the persistent
+/// Scans the stream recognizing only `q`, `Q`, `cm`, `Tf`, `gs`, the persistent
 /// text-state operators (`Tc`, `Tw`, `Tz`, `TL`, `Ts`, `Tr`, plus `TD`'s
 /// implicit leading and `"`'s implicit `Tw`/`Tc`), and the fill-color
 /// operators (`rg`, `g`, `k`, `cs`, `sc`, `scn`), skipping all path and
@@ -837,21 +846,28 @@ struct PrescanState {
 ///
 /// * `data` - Raw content stream bytes
 /// * `text_positions` - Byte offsets of BT/Do operators to record state at
+/// * `gs_selects_font` - Whether `gs` with the named ExtGState selects a font
 ///
 /// # Returns
 ///
 /// One [`PrescanState`] per entry in `text_positions` (same order).
 /// Returns `None` if the scan encounters unrecoverable problems.
-fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<PrescanState>> {
+fn forward_scan_ctm(
+    data: &[u8],
+    text_positions: &[usize],
+    gs_selects_font: &mut dyn FnMut(&str) -> bool,
+) -> Option<Vec<PrescanState>> {
     use crate::content::graphics_state::Matrix;
 
     if text_positions.is_empty() {
         return Some(Vec::new());
     }
 
-    // Font tracking: store (name, size) pairs in a table, reference by index
+    let mut font_states: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+
+    // Font tracking: store the selections in a table, reference by index
     // in ctm_stack to avoid String cloning on every q/Q. ~keep
-    let mut font_table: Vec<(String, f32)> = Vec::new();
+    let mut font_table: Vec<ScanFont> = Vec::new();
     let mut current_font_idx: Option<usize> = None;
     let mut ctm_stack: Vec<(
         Matrix,
@@ -984,6 +1000,19 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
                 }
                 b"Tf" => {
                     record_scan_font(&num_buf, num_count, &last_name, &mut font_table, &mut current_font_idx);
+                    num_count = 0;
+                }
+                b"gs" => {
+                    if let Some(raw) = &last_name {
+                        let name = crate::lexer::decode_name_escapes(raw.as_bytes());
+                        let selects = *font_states
+                            .entry(name.clone())
+                            .or_insert_with(|| gs_selects_font(&name));
+                        if selects {
+                            current_font_idx = Some(font_table.len());
+                            font_table.push(ScanFont::ExtGState(name));
+                        }
+                    }
                     num_count = 0;
                 }
                 b"Tc" => {
@@ -1172,7 +1201,7 @@ fn record_scan_font(
     num_buf: &[f32; 6],
     num_count: usize,
     last_name: &Option<String>,
-    font_table: &mut Vec<(String, f32)>,
+    font_table: &mut Vec<ScanFont>,
     current_font_idx: &mut Option<usize>,
 ) {
     if num_count < 1 {
@@ -1183,7 +1212,7 @@ fn record_scan_font(
         return;
     };
     let idx = font_table.len();
-    font_table.push((name.clone(), size));
+    font_table.push(ScanFont::Tf(name.clone(), size));
     *current_font_idx = Some(idx);
 }
 
@@ -1388,7 +1417,7 @@ impl PrescanResult {
 ///
 /// Returns `None` if the forward scan fails, signaling the caller to fall back
 /// to full stream parsing.
-fn prescan_text_regions(data: &[u8]) -> Option<PrescanResult> {
+fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bool) -> Option<PrescanResult> {
     let len = data.len();
     let mut text_positions: Vec<usize> = Vec::new();
     let mut offset = 0;
@@ -1460,7 +1489,7 @@ fn prescan_text_regions(data: &[u8]) -> Option<PrescanResult> {
     }
 
     if needs_forward_ctm {
-        return build_ctm_regions(data, &text_positions);
+        return build_ctm_regions(data, &text_positions, gs_selects_font);
     }
 
     regions.sort_unstable_by_key(|r| r.0);
@@ -1517,7 +1546,11 @@ fn is_bounded_two_byte_operator(data: &[u8], pos: usize, second_byte: u8) -> boo
 /// preceding BDC/BMC and following EMC so that marked-content operators are
 /// preserved in tagged PDFs, then merges overlapping regions (keeping the
 /// state of the first). Pure code motion out of prescan_text_regions. ~keep
-fn build_ctm_regions(data: &[u8], text_positions: &[usize]) -> Option<PrescanResult> {
+fn build_ctm_regions(
+    data: &[u8],
+    text_positions: &[usize],
+    gs_selects_font: &mut dyn FnMut(&str) -> bool,
+) -> Option<PrescanResult> {
     let len = data.len();
     // The state must be the one in force at the region start, not at the BT:
     // anything between the two is replayed when the region is parsed. A start
@@ -1536,7 +1569,7 @@ fn build_ctm_regions(data: &[u8], text_positions: &[usize]) -> Option<PrescanRes
             }
         })
         .collect();
-    let states = forward_scan_ctm(data, &region_starts)?;
+    let states = forward_scan_ctm(data, &region_starts, gs_selects_font)?;
 
     let mut ctm_regions: Vec<(usize, usize)> = Vec::new();
     for (&tp, &region_start) in text_positions.iter().zip(&region_starts) {
@@ -2023,11 +2056,15 @@ where
         // Inject font state if the forward scan tracked one.
         // This handles BT blocks that inherit Tf from a prior
         // scope instead of setting their own. ~keep
-        if let Some((ref font_name, font_size)) = state.font {
-            handler(Operator::Tf {
-                font: font_name.clone(),
-                size: font_size,
-            })?;
+        match &state.font {
+            Some(ScanFont::Tf(font, size)) => handler(Operator::Tf {
+                font: font.clone(),
+                size: *size,
+            })?,
+            Some(ScanFont::ExtGState(dict_name)) => handler(Operator::SetExtGState {
+                dict_name: dict_name.clone(),
+            })?,
+            None => {}
         }
         // Re-inject inherited text state the same way. These
         // parameters persist across BT/ET, so a region may rely
@@ -2079,14 +2116,28 @@ where
 /// they truncate differently on hostile bytes between text regions. Extraction
 /// must route every mode through this parser (see
 /// `TextExtractor::run_content_stream`).
-pub fn parse_and_execute_text_only<F>(data: &[u8], mut handler: F) -> Result<()>
+pub fn parse_and_execute_text_only<F>(data: &[u8], handler: F) -> Result<()>
+where
+    F: FnMut(Operator) -> Result<()>,
+{
+    parse_and_execute_text_only_with_fonts(data, &mut |_| false, handler)
+}
+
+/// [`parse_and_execute_text_only`] for a caller that knows the stream's resources:
+/// `gs_selects_font` says whether a `gs` selects a font, so the prescan of a large stream carries
+/// that font into later text objects as it carries a `Tf`.
+pub(crate) fn parse_and_execute_text_only_with_fonts<F>(
+    data: &[u8],
+    gs_selects_font: &mut dyn FnMut(&str) -> bool,
+    mut handler: F,
+) -> Result<()>
 where
     F: FnMut(Operator) -> Result<()>,
 {
     // For large streams (>256KB), use SIMD pre-scan to identify text regions. ~keep
     // This avoids byte-by-byte scanning of megabytes of path/color operators.
     if data.len() > 256 * 1024
-        && let Some(result) = prescan_text_regions(data)
+        && let Some(result) = prescan_text_regions(data, gs_selects_font)
     {
         match result {
             PrescanResult::Empty => return Ok(()),
@@ -5433,7 +5484,7 @@ mod tests {
     #[test]
     fn test_prescan_single_bt_et() {
         let stream = b"BT /F1 12 Tf (Hello) Tj ET";
-        let result = prescan_text_regions(stream);
+        let result = prescan_text_regions(stream, &mut |_| false);
         assert!(result.is_some(), "Should return Some for valid stream");
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty(), "Should find at least 1 region");
@@ -5445,7 +5496,7 @@ mod tests {
     #[test]
     fn test_prescan_multiple_bt_et() {
         let stream = b"BT (A) Tj ET BT (B) Tj ET BT (C) Tj ET";
-        let result = prescan_text_regions(stream);
+        let result = prescan_text_regions(stream, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty(), "Should find regions for 3 BT/ET blocks");
@@ -5454,7 +5505,7 @@ mod tests {
     #[test]
     fn test_prescan_do_operator() {
         let stream = b"/Im1 Do";
-        let result = prescan_text_regions(stream);
+        let result = prescan_text_regions(stream, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty(), "Should find region for Do operator");
@@ -5463,7 +5514,7 @@ mod tests {
     #[test]
     fn test_prescan_no_text_ops() {
         let stream = b"100 200 m 300 400 l S 0 0 100 100 re f";
-        let result = prescan_text_regions(stream);
+        let result = prescan_text_regions(stream, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(
@@ -5476,14 +5527,14 @@ mod tests {
     #[test]
     fn test_prescan_bt_in_string_literal() {
         let stream = b"(text BT here) Tj";
-        let result = prescan_text_regions(stream);
+        let result = prescan_text_regions(stream, &mut |_| false);
         assert!(result.is_some(), "Should not return None for string containing BT");
     }
 
     #[test]
     fn test_prescan_merges_overlapping_regions() {
         let stream = b"q BT (A) Tj ET Q q BT (B) Tj ET Q";
-        let result = prescan_text_regions(stream);
+        let result = prescan_text_regions(stream, &mut |_| false);
         assert!(result.is_some());
         let regions = result.unwrap().regions().to_vec();
         assert!(!regions.is_empty());
@@ -6760,6 +6811,29 @@ mod tests {
         })
         .unwrap();
         ops
+    }
+
+    /// ISO 32000-1 §7.3.5: `#xx` in a name is the byte, also for the names the fast operator
+    /// reader takes inside a text object.
+    #[test]
+    fn names_inside_a_text_object_have_their_hex_escapes_decoded() {
+        let stream = b"BT /F#201 12 Tf /GS#230 gs (x) Tj ET";
+        for ops in [
+            parse_content_stream(stream).unwrap(),
+            parse_content_stream_text_only(stream).unwrap(),
+            prescan_ops(stream),
+        ] {
+            assert!(
+                ops.iter()
+                    .any(|op| matches!(op, Operator::Tf { font, .. } if font == "F 1")),
+                "{ops:?}"
+            );
+            assert!(
+                ops.iter()
+                    .any(|op| matches!(op, Operator::SetExtGState { dict_name } if dict_name == "GS#0")),
+                "{ops:?}"
+            );
+        }
     }
 
     #[test]

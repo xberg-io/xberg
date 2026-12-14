@@ -12,6 +12,7 @@ use crate::content::graphics_state::{GraphicsStateStack, Matrix};
 use crate::content::operators::{Operator, TextElement};
 use crate::content::parse_and_execute_text_only;
 use crate::content::parse_content_stream;
+use crate::content::parser::parse_and_execute_text_only_with_fonts;
 use crate::error::Result;
 use crate::extract_log_debug;
 use crate::fonts::FontInfo;

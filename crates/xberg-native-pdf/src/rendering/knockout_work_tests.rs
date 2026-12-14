@@ -784,6 +784,36 @@ fn text_shows(content: &str, initial: Option<u8>) -> usize {
 }
 
 #[test]
+fn an_ext_g_state_font_raises_the_floor_as_the_equivalent_tf_does() {
+    let resources = "/Font << /F1 4 0 R /F3 5 0 R >> \
+        /ExtGState << /Type1 << /Font [4 0 R 8] >> /Type3 << /Font [5 0 R 8] >> >>";
+    let doc = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << {resources} >> >>"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] /CharProcs << >> \
+         /Encoding << /Type /Encoding /Differences [] >> /FirstChar 0 /LastChar 0 /Widths [0] >>"
+            .to_string(),
+    ]);
+    let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let resources = doc.get_page_resources(0).expect("page resources");
+    for (content, expected) in [
+        ("BT /Type1 gs (M) Tj ET", 1),
+        ("BT /F1 8 Tf /Type3 gs (M) Tj ET", 0),
+        ("BT /F3 8 Tf /Type1 gs (M) Tj ET", 1),
+        ("BT /F1 8 Tf /Missing gs (M) Tj ET", 1),
+    ] {
+        let operators = crate::content::parse_content_stream(content.as_bytes()).expect("operators");
+        assert_eq!(
+            renderer.painting_text_shows(&operators, &doc, &resources, Some(0)),
+            expected,
+            "{content}"
+        );
+    }
+}
+
+#[test]
 fn only_text_that_certainly_paints_a_side_raises_the_floor() {
     let show = "(M) Tj (M) Tj";
     let cases: [(&str, Option<u8>, usize); 14] = [
