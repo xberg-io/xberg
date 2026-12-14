@@ -188,6 +188,13 @@ fn large_stream_extracts_the_same_text_as_a_small_one_under_ext_g_state_fonts() 
         ("/GS0 gs BT /F1 12 Tf ET | BT 20 100 Td (ABC) Tj ET", "PQR"),
         ("/F1 12 Tf q /GS0 gs Q | BT 20 100 Td (ABC) Tj ET", "PQR"),
         ("/F1 12 Tf q /GS0 gs | BT 20 100 Td (ABC) Tj ET Q", "XYZ"),
+        ("BT /F1 12 Tf ET /GS0 gs BT 20 100 Td (ABC) Tj ET |", "XYZ"),
+        ("/GS0 gs BT 20 100 Td (ABC) Tj ET |", "XYZ"),
+        ("/GS#30 gs BT 20 100 Td (ABC) Tj ET |", "XYZ"),
+        ("/F1 12 Tf /GS0 gs BT 20 100 Td (ABC) Tj ET |", "XYZ"),
+        ("/F1 12 Tf BT 20 100 Td (ABC) Tj ET |", "PQR"),
+        ("/F#31 12 Tf BT 20 100 Td (ABC) Tj ET |", "PQR"),
+        ("BT /F#31 12 Tf ET | BT 20 100 Td (ABC) Tj ET", "PQR"),
     ] {
         let (small, large) = padded(content);
         assert_eq!(words(two_font_page(&small, 12)), expected, "small: {content}");

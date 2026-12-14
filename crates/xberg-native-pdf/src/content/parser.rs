@@ -863,8 +863,6 @@ fn forward_scan_ctm(
         return Some(Vec::new());
     }
 
-    let mut font_states: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-
     // Font tracking: store the selections in a table, reference by index
     // in ctm_stack to avoid String cloning on every q/Q. ~keep
     let mut font_table: Vec<ScanFont> = Vec::new();
@@ -1005,10 +1003,7 @@ fn forward_scan_ctm(
                 b"gs" => {
                     if let Some(raw) = &last_name {
                         let name = crate::lexer::decode_name_escapes(raw.as_bytes());
-                        let selects = *font_states
-                            .entry(name.clone())
-                            .or_insert_with(|| gs_selects_font(&name));
-                        if selects {
+                        if gs_selects_font(&name) {
                             current_font_idx = Some(font_table.len());
                             font_table.push(ScanFont::ExtGState(name));
                         }
@@ -1212,7 +1207,7 @@ fn record_scan_font(
         return;
     };
     let idx = font_table.len();
-    font_table.push(ScanFont::Tf(name.clone(), size));
+    font_table.push(ScanFont::Tf(crate::lexer::decode_name_escapes(name.as_bytes()), size));
     *current_font_idx = Some(idx);
 }
 
@@ -1421,6 +1416,12 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
     let len = data.len();
     let mut text_positions: Vec<usize> = Vec::new();
     let mut offset = 0;
+    let mut font_states: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut gs_selects_font = |name: &str| {
+        *font_states
+            .entry(name.to_owned())
+            .or_insert_with(|| gs_selects_font(name))
+    };
 
     loop {
         match memchr::memchr2(b'B', b'D', &data[offset..]) {
@@ -1489,7 +1490,7 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
     }
 
     if needs_forward_ctm {
-        return build_ctm_regions(data, &text_positions, gs_selects_font);
+        return build_ctm_regions(data, &text_positions, &mut gs_selects_font);
     }
 
     regions.sort_unstable_by_key(|r| r.0);
@@ -1504,7 +1505,46 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
         merged.push(r);
     }
 
+    if selects_font_outside(data, &merged, &mut gs_selects_font) {
+        return build_ctm_regions(data, &text_positions, &mut gs_selects_font);
+    }
+
     Some(PrescanResult::Regions(merged))
+}
+
+/// Whether a `Tf`, or a `gs` that selects a font, stands before or between `regions` (sorted and
+/// disjoint). Parsing the regions alone would skip it, so their text would lose its font.
+fn selects_font_outside(
+    data: &[u8],
+    regions: &[(usize, usize)],
+    gs_selects_font: &mut dyn FnMut(&str) -> bool,
+) -> bool {
+    let mut gap_start = 0;
+    regions.iter().any(|&(start, end)| {
+        let gap = gap_start..start;
+        gap_start = end;
+        memchr::memchr2_iter(b'T', b'g', &data[gap.clone()]).any(|found| {
+            let pos = gap.start + found;
+            if data[pos] == b'T' {
+                is_bounded_two_byte_operator(data, pos, b'f')
+            } else {
+                is_bounded_two_byte_operator(data, pos, b's')
+                    && gs_operand(data, pos).is_some_and(|name| gs_selects_font(&name))
+            }
+        })
+    })
+}
+
+/// The decoded name operand of the `gs` at `pos`.
+fn gs_operand(data: &[u8], pos: usize) -> Option<String> {
+    let start = do_operand_start(data, pos);
+    if start == pos {
+        return None;
+    }
+    let name = data[start + 1..pos].split(|&b| is_whitespace_or_delimiter(b)).next()?;
+    std::str::from_utf8(name)
+        .ok()
+        .map(|name| crate::lexer::decode_name_escapes(name.as_bytes()))
 }
 
 /// Whether `b` delimits a token boundary (whitespace or a PDF delimiter
@@ -1627,7 +1667,7 @@ fn build_ctm_regions(
 /// 4KB scan window didn't reach the beginning of the data. When `hit_limit`
 /// is true, there may be additional enclosing `q`/`cm` operators beyond
 /// the window that affect the CTM.
-/// Start of the XObject name immediately preceding a `Do` at `pos`.
+/// Start of the name operand immediately preceding the operator at `pos`, a `Do` or a `gs`.
 ///
 /// A prescan region that begins at the operator leaves the `/Name` behind, so
 /// the region parses as a bare `Do` with no operand, the Form XObject is never

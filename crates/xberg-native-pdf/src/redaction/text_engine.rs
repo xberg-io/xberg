@@ -269,7 +269,9 @@ fn apply_graphics_state_operator(
     out: &mut Vec<Operator>,
     op: &Operator,
 ) -> bool {
-    // The font and the other text parameters belong to the graphics state (§9.3). ~keep
+    // The font and the other text parameters belong to the graphics state (§9.3). The whole text
+    // state is restored, text and line matrices included, as the text extractor does; that differs
+    // only for a `q`/`Q` inside a text object. ~keep
     match op {
         Operator::SaveState => saved_text.push(ts.clone()),
         Operator::RestoreState => {
