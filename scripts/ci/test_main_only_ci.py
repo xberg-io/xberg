@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,11 +45,32 @@ NIGHTLY_REPORT_JOB = "report"
 GITHUB_ENV_NAME = "GH_TOKEN"
 PERSONAL_ACCESS = "${{ secrets.REPORT_TOKEN }}"
 REPORT_PERMISSIONS = {"contents": "read", "issues": "write"}
-# Two reports queue behind one another and never cancel: a cancelled report leaves the issues out of step.
-REPORT_CONCURRENCY = {"group": "corpus-regression-report", "cancel-in-progress": False}
+# Two reports queue behind one another and never cancel: a cancelled report leaves the issues out of step. With the
+# default queue of one, a third report replaces the one that waits; `queue: max` keeps up to 100 waiting. ~keep
+REPORT_CONCURRENCY = {"group": "corpus-regression-report", "cancel-in-progress": False, "queue": "max"}
+# The shard upload that the report downloads: the file of one shard, and no error when a shard wrote none.
+REPORT_TIMEOUT = 15
+FINDINGS_UPLOAD = {"path": "${{ runner.temp }}/words/findings.json", "retention-days": 1, "if-no-files-found": "ignore"}
+NIGHTLY_UPLOAD = "corpus-findings-part-${{ strategy.job-index }}"
+MISE_CORPUS_TASKS = Path(__file__).parents[2] / "mise-tasks" / "corpus.toml"
+# The test files of the report: the nightly test job and the mise task both run them. ~keep
+REPORT_TEST_FILES = {"scripts/ci/test_corpus_report.py", "scripts/ci/test_corpus_report_flow.py"}
 
 
-def report_job_violations(name: str, job: dict | None, *, needs: str, event: str) -> list[str]:
+def findings_upload_violations(name: str, job: dict | None, artifact: str) -> list[str]:
+    """Keep the one upload of the findings of a shard to the name, the file and the missing-file setting."""
+    if job is None:
+        return [f"{name}: the job is missing"]
+    uploads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    uploads = [s for s in uploads if str(s["with"]["name"]).startswith("corpus-findings")]
+    if len(uploads) != 1 or uploads[0]["with"] != {"name": artifact, **FINDINGS_UPLOAD}:
+        return [f"{name}: one upload sends findings.json of the shard as {artifact} and ignores a missing file"]
+    return []
+
+
+def report_job_violations(
+    name: str, job: dict | None, *, needs: str, event: str, shards: int, gate: str | None = None
+) -> list[str]:
     """Keep the report job to its permissions, its one trigger on main, its queue and the token of the workflow."""
     if job is None:
         return [f"{name}: the report job is missing"]
@@ -67,11 +89,20 @@ def report_job_violations(name: str, job: dict | None, *, needs: str, event: str
     runs = [s for s in job["steps"] if "corpus-baseline.py report" in s.get("run", "")]
     if len(runs) != 1 or runs[0].get("env", {}).get("GH_TOKEN") != "${{ github.token }}":
         violations.append(f"{name}: one step runs the report with the token of the workflow")
+    elif re.findall(r"--expect (\d+) ", runs[0]["run"]) != [str(shards)]:
+        violations.append(f"{name}: the report expects the {shards} shard(s) that upload findings")
+    if gate and gate not in condition:
+        violations.append(f"{name}: the report runs only when the word check selected documents")
     downloads = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
     if len(downloads) != 1 or downloads[0].get("with", {}).get("pattern") != "corpus-findings-part-*":
         violations.append(f"{name}: the report downloads the findings that the shards upload")
     if "secrets." in yaml.safe_dump(job):
         violations.append(f"{name}: the report uses no secret")
+    checkouts = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
+    if any(s.get("with", {}).get("persist-credentials") is not False for s in checkouts):
+        violations.append(f"{name}: the checkout of the report must not keep the credentials")
+    if job.get("timeout-minutes") != REPORT_TIMEOUT:
+        violations.append(f"{name}: a stuck report stops after {REPORT_TIMEOUT} minutes")
     return violations
 
 
@@ -165,7 +196,14 @@ def focused_pr_violations(workflow: dict) -> list[str]:
                 violations.append(f"{name}: checkout must not persist credentials")
     violations.extend(corpus_words_violations(workflow["jobs"].get(CORPUS_WORDS_JOB)))
     report = workflow["jobs"].get(CORPUS_REPORT_JOB)
-    violations.extend(report_job_violations(CORPUS_REPORT_JOB, report, needs=CORPUS_WORDS_JOB, event="push"))
+    gate = f"needs.{CORPUS_WORDS_JOB}.outputs.run == 'true'"
+    violations.extend(
+        report_job_violations(CORPUS_REPORT_JOB, report, needs=CORPUS_WORDS_JOB, event="push", shards=1, gate=gate)
+    )
+    words = workflow["jobs"].get(CORPUS_WORDS_JOB)
+    violations.extend(findings_upload_violations(CORPUS_WORDS_JOB, words, "corpus-findings-part-0"))
+    if words is not None and words.get("outputs") != {"run": "${{ steps.select.outputs.run }}"}:
+        violations.append(f"{CORPUS_WORDS_JOB}: the job hands the verdict of its select step to the report job")
     violations.extend(
         f"{name}: only the report job holds issues: write"
         for name, job in workflow["jobs"].items()
@@ -266,6 +304,24 @@ def drop_the_report_job(workflow: dict) -> None:
     del workflow["jobs"]["corpus-report"]
 
 
+def edit_step(job: str, match: str, edit: Callable[[dict], None]) -> Callable[[dict], None]:
+    """A change of the workflow that edits the one step of `job` whose text holds `match`."""
+
+    def change(workflow: dict) -> None:
+        edit(next(s for s in workflow["jobs"][job]["steps"] if match in str(s)))
+
+    return change
+
+
+def drop_the_word_check_outputs(workflow: dict) -> None:
+    del workflow["jobs"]["corpus-words"]["outputs"]
+
+
+def report_without_the_selection_gate(workflow: dict) -> None:
+    job = workflow["jobs"]["corpus-report"]
+    job["if"] = job["if"].replace(" && needs.corpus-words.outputs.run == 'true'", "")
+
+
 def upload_findings_only_after_a_green_check(workflow: dict) -> None:
     step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "upload-artifact" in s.get("uses", ""))
     step["if"] = "${{ steps.select.outputs.run == 'true' }}"
@@ -280,6 +336,13 @@ CORPUS_WORDS_MUTATIONS = (
     report_with_a_personal_token,
     drop_the_report_job,
     upload_findings_only_after_a_green_check,
+    drop_the_word_check_outputs,
+    report_without_the_selection_gate,
+    edit_step("corpus-report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 1 ", "--expect 2 "))),
+    lambda workflow: workflow["jobs"]["corpus-report"]["concurrency"].pop("queue"),
+    edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update(name="corpus-findings-0")),
+    edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update(path="${{ runner.temp }}/words")),
+    edit_step("corpus-words", "upload-artifact", lambda s: s["with"].update({"if-no-files-found": "error"})),
     grant_job_write,
     drop_job_permissions,
     run_on_smoke_dispatch,
@@ -319,7 +382,10 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
     if workflow.get("concurrency", {}).get("queue") != "max":
         violations.append("a later manual run must not cancel a waiting nightly run: the queue must be max")
     report = workflow["jobs"].get(NIGHTLY_REPORT_JOB)
-    violations.extend(report_job_violations(NIGHTLY_REPORT_JOB, report, needs="check", event="schedule"))
+    check = workflow["jobs"].get("check") or {}
+    shards = len(check.get("strategy", {}).get("matrix", {}).get("shard", []))
+    violations.extend(report_job_violations(NIGHTLY_REPORT_JOB, report, needs="check", event="schedule", shards=shards))
+    violations.extend(findings_upload_violations("check", check or None, NIGHTLY_UPLOAD))
     for name, job in workflow["jobs"].items():
         if "permissions" in job and name != NIGHTLY_REPORT_JOB:
             violations.append(f"{name}: a job must not widen the permissions")
@@ -342,7 +408,29 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
     return violations
 
 
+def nightly_test_violations(workflow: dict, mise_tasks: str) -> list[str]:
+    """Keep the test job of the nightly workflow on the files that the mise task runs, the report tests included."""
+    steps = [s["run"] for s in workflow["jobs"]["test"]["steps"] if "unittest" in s.get("run", "")]
+    task = tomllib.loads(mise_tasks)["corpus:baseline:test"]["run"]
+    files = [set(re.findall(r"scripts/ci/test_corpus_\w+\.py", text)) for text in (*steps, task)]
+    if len(steps) != 1 or files[0] != files[1] or not REPORT_TEST_FILES <= files[1]:
+        return ["the test job and the mise task run the same files, the tests of the report included"]
+    return []
+
+
 class CorpusBaselineWorkflowTests(unittest.TestCase):
+    def test_the_test_job_runs_the_tests_of_the_report_like_the_mise_task(self) -> None:
+        text = (WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text()
+        tasks = MISE_CORPUS_TASKS.read_text()
+        assert nightly_test_violations(yaml.safe_load(text), tasks) == []
+        workflow = yaml.safe_load(text)
+        step = next(s for s in workflow["jobs"]["test"]["steps"] if "unittest" in s.get("run", ""))
+        step["run"] = step["run"].replace(" scripts/ci/test_corpus_report_flow.py", "")
+        assert nightly_test_violations(workflow, tasks)
+        fewer = tasks.replace(" scripts/ci/test_corpus_report.py", "")
+        assert fewer != tasks
+        assert nightly_test_violations(yaml.safe_load(text), fewer)
+
     def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         assert corpus_baseline_violations(workflow) == []
@@ -625,6 +713,12 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             report_after_a_manual_run,
             report_only_after_a_green_check,
             cancel_a_running_report,
+            lambda workflow: workflow["jobs"]["report"]["concurrency"].pop("queue"),
+            edit_step("report", "--expect", lambda s: s.update(run=s["run"].replace("--expect 2 ", "--expect 1 "))),
+            lambda workflow: workflow["jobs"]["check"]["strategy"]["matrix"]["shard"].append("2/3"),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(name=NIGHTLY_UPLOAD.replace("-part", ""))),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update(path="${{ runner.temp }}/words")),
+            edit_step("check", "corpus-findings", lambda s: s["with"].update({"if-no-files-found": "error"})),
             report_with_a_secret,
             upload_findings_from_a_manual_run,
             require_a_reference,

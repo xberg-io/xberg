@@ -53,7 +53,7 @@ jobs:
       - name: Test the baseline script
         run: >-
           python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
-          scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py
+          scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -242,6 +242,7 @@ jobs:
     concurrency:
       group: corpus-regression-report
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v7
         with:
