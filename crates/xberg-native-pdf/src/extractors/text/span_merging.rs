@@ -648,6 +648,8 @@ impl<'doc> TextExtractor<'doc> {
                 // A merged span is logical-draw RTL if any of its glyph runs was
                 // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
                 current.rtl_draw_logical |= span.rtl_draw_logical;
+                // A merged run is sheared if any of its glyph runs was. ~keep
+                current.sheared |= span.sheared;
                 // The merged run is no longer one glyph. ~keep
                 current.ligature_glyph = false;
                 let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;
