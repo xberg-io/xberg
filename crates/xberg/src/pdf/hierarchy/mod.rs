@@ -9,4 +9,4 @@ mod types;
 
 pub use bounding_box::BoundingBox;
 pub(crate) use clustering::{assign_heading_levels_smart, cluster_font_sizes};
-pub(crate) use types::{SegmentData, TextBlock};
+pub(crate) use types::{SegmentData, TextBlock, has_oblique_overlay};

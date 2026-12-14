@@ -53,7 +53,7 @@ const FOOTER_MIN_ALPHA_PERCENT: usize = 70;
 const NUMERIC_COLUMN_MIN_NUMERIC_PERCENT: usize = 60;
 
 #[cfg(feature = "pdf")]
-use super::hierarchy::SegmentData;
+use super::hierarchy::{SegmentData, has_oblique_overlay};
 #[cfg(feature = "pdf")]
 use super::structure::lines::{leading_opener_touches, segments_are_touching, trailing_marker_touches};
 
@@ -211,8 +211,9 @@ struct RotationLift {
 #[cfg(feature = "pdf")]
 fn rotation_lifts_for_page(segments: &[SegmentData], page_height: f32) -> Vec<RotationLift> {
     let mut lifts: Vec<RotationLift> = Vec::new();
+    let overlay = has_oblique_overlay(segments);
     for seg in segments {
-        if seg.is_unrotated() {
+        if seg.is_unrotated() || (overlay && seg.is_oblique()) {
             continue;
         }
         let (advance, cross) = seg.upright_origin();
@@ -274,6 +275,9 @@ pub(crate) fn page_has_lifted_rotation_frame(segments: &[SegmentData], page_heig
 /// Splits multi-word segments into individual words with proportional bounding
 /// boxes, ensuring each word can be independently matched to table cells.
 ///
+/// The oblique segments of a page whose other text outweighs them give no words (see
+/// [`has_oblique_overlay`]).
+///
 /// GH#1358: before per-segment conversion, computes each rotation's page-wide
 /// lift (see [`rotation_lifts_for_page`]) so a rotated table's columns/rows
 /// survive into `HocrWord`'s unsigned fields instead of collapsing onto a
@@ -290,9 +294,15 @@ pub(crate) fn project_segment_words(
     sources: Option<&mut Vec<Option<usize>>>,
 ) -> Vec<HocrWord> {
     let lifts = rotation_lifts_for_page(segments, page_height);
+    let overlay = has_oblique_overlay(segments);
     let per_segment_words: Vec<Vec<HocrWord>> = segments
         .iter()
         .map(|seg| {
+            // An overlaid watermark is never a table cell. Its empty group keeps the
+            // segment indices `sources` reports. ~keep
+            if overlay && seg.is_oblique() {
+                return Vec::new();
+            }
             let (advance_offset, top_offset) = lift_for_rotation(&lifts, seg.rotation_degrees);
             split_segment_to_words_lifted(seg, page_height, advance_offset, top_offset)
         })
@@ -3722,6 +3732,23 @@ mod tests {
     }
 
     #[cfg(feature = "pdf")]
+    /// The geometric and layout table paths read their words through `segments_to_words`.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_diagonal_watermark_gives_no_table_words_and_lifts_no_frame() {
+        let body = make_seg("Upright ledger body text", 100.0, 700.0, 140.0, 10.0);
+        let mut watermark = make_seg("SPECIMEN", 300.0, 400.0, 200.0, 30.0);
+        watermark.rotation_degrees = 135.0;
+        let segments = [body.clone(), watermark.clone()];
+
+        let words = segments_to_words(&segments, 800.0);
+
+        let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["Upright", "ledger", "body", "text"]);
+        assert!(!page_has_lifted_rotation_frame(&segments, 800.0));
+        assert_eq!(segments_to_words(&[watermark], 800.0).len(), 1);
+    }
+
     #[test]
     fn test_segments_to_words_multiple() {
         let segs = vec![

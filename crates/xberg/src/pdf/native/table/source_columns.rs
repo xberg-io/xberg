@@ -19,8 +19,13 @@ struct RuleWork {
     visits: usize,
 }
 
+/// Whether the words the table analysis reads are all in page space: every segment is unrotated,
+/// apart from an oblique overlay, which gives no words.
 pub(super) fn supports_page_frame(segments: &[crate::pdf::hierarchy::SegmentData]) -> bool {
-    segments.iter().all(crate::pdf::hierarchy::SegmentData::is_unrotated)
+    let overlay = crate::pdf::hierarchy::has_oblique_overlay(segments);
+    segments
+        .iter()
+        .all(|segment| segment.is_unrotated() || (overlay && segment.is_oblique()))
 }
 
 impl RuleWork {
