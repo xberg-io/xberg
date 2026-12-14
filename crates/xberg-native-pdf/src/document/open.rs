@@ -54,12 +54,6 @@ impl PdfDocument {
         }
     }
 
-    /// Deprecated alias for `from_bytes`.
-    #[deprecated(since = "0.3.15", note = "Use `from_bytes` instead")]
-    pub fn open_from_bytes(data: Vec<u8>) -> Result<Self> {
-        Self::from_bytes(data)
-    }
-
     /// Open a PDF document from a file path.
     ///
     /// Reads the entire file into memory, then parses the PDF structure.
