@@ -1482,6 +1482,11 @@ const MAX_REDIRECT_DISTANCE_FRACTION: f32 = 0.25;
 // run through, i.e. one that demonstrably sits inside a column. ~keep
 const MAX_GUTTER_CROSSING_LINES: usize = 1;
 
+// The step, in points, between the starting points of the gutter recovery on a page with a sheared
+// span. It is the resolution of the scan: a start inside the gap that the lines share slides to the
+// same stretch, so a step below the width of that gap finds it. ~keep
+const RECOVERY_START_STEP_PTS: f32 = 2.0;
+
 /// The largest share of the lines *outside* the band the corridor search is scoped to that may
 /// disagree with the incoming split and still leave it read as the page's own gutter.
 ///
@@ -2027,6 +2032,62 @@ fn slide_split_along_its_gutter(
     }
 }
 
+/// Recover the gutter on a page that holds a sheared span, when the split sits inside a column.
+///
+/// The width of a sheared span follows its advance, and a vote for the split can shift by a few
+/// points as a result. A split that `MIN_DENSE_COLUMN_SPLIT_LINES` lines or more cross is then inside
+/// a column, and `slide_split_along_its_gutter` moves it only when enough lines hold a gap around the
+/// split itself. This pass starts the same slide from every point within the redirect reach and takes
+/// the stretch that the fewest lines cross, nearest to the split first. It accepts that stretch only
+/// when at most `MAX_GUTTER_CROSSING_LINES` lines cross it and both sides read as columns, so a page
+/// with no real gutter keeps the split it had. A page with no sheared span keeps it too. ~keep
+fn recover_split_crossed_by_many_lines(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    lines: &[SpanLine],
+    furniture_width: f32,
+    min_gutter: f32,
+    page_width: f32,
+    split_x: f32,
+) -> f32 {
+    if !spans.iter().any(|span| span.sheared) {
+        return split_x;
+    }
+    let body_lines: Vec<&SpanLine> = lines
+        .iter()
+        .filter(|line| !line_has_width_furniture(spans, line, furniture_width))
+        .collect();
+    let crossing = |x: f32| body_lines.iter().filter(|line| line_crosses(spans, line, x)).count();
+    let crossing_now = crossing(split_x);
+    if crossing_now < MIN_DENSE_COLUMN_SPLIT_LINES {
+        return split_x;
+    }
+    let reach = page_width * MAX_REDIRECT_DISTANCE_FRACTION;
+    let mut best: Option<(usize, f32, f32)> = None;
+    let mut start = split_x - reach;
+    while start <= split_x + reach {
+        let slid = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, start);
+        if slid != start && (slid - split_x).abs() <= reach {
+            let (count, distance) = (crossing(slid), (slid - split_x).abs());
+            if count < crossing_now
+                && best.is_none_or(|(best_count, best_distance, _)| {
+                    count < best_count || (count == best_count && distance < best_distance)
+                })
+            {
+                best = Some((count, distance, slid));
+            }
+        }
+        start += RECOVERY_START_STEP_PTS;
+    }
+    match best {
+        Some((count, _, x))
+            if count <= MAX_GUTTER_CROSSING_LINES && both_sides_are_columns(spans, lines, furniture_width, x) =>
+        {
+            x
+        }
+        _ => split_x,
+    }
+}
+
 /// The internal gap of `line`, at least `min_gutter` wide, that holds `x`.
 fn gap_around(
     spans: &[xberg_native_pdf::layout::TextSpan],
@@ -2109,6 +2170,7 @@ fn redirect_split_out_of_content(
     let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
     let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
     let split_x = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, split_x);
+    let split_x = recover_split_crossed_by_many_lines(spans, lines, furniture_width, min_gutter, page_width, split_x);
     let cuts_a_span = spans
         .iter()
         .any(|span| span.bbox.left() < split_x && span.bbox.right() > split_x);
@@ -3905,6 +3967,10 @@ mod span_carrier_tests;
 #[cfg(test)]
 #[path = "text/script_break_tests.rs"]
 mod script_break_tests;
+
+#[cfg(test)]
+#[path = "text/sheared_gutter_tests.rs"]
+mod sheared_gutter_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]
