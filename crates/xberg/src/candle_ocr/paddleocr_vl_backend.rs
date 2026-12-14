@@ -258,7 +258,7 @@ impl PaddleOcrVlBackend {
             let decode = PreparedCandleImageDecode::new(&image_bytes, &limits, true).map_err(decode_error)?;
             let model_path = match options.model_path {
                 Some(p) => p,
-                None => super::model_stager::ensure_paddleocr_vl_16(
+                None => super::model_stager::ensure_paddleocr_vl(
                     &options.model_id,
                     options.hf_revision.as_deref(),
                     options.cache_dir.as_deref(),

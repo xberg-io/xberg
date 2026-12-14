@@ -50,6 +50,26 @@ const PADDLEOCR_VL_16: HfModel = HfModel {
     manifest: PADDLEOCR_VL_16_SHA256_MANIFEST,
 };
 
+/// SHA-256 manifest pinning every PaddleOCR-VL 1.8 file the engine reads.
+#[cfg(feature = "candle-paddleocr-vl")]
+pub(crate) const PADDLEOCR_VL_18_SHA256_MANIFEST: &str = include_str!("paddleocr-vl-1.8.sha256");
+
+/// PaddleOCR-VL 1.8, fetched from the official repository. It is not the default.
+#[cfg(feature = "candle-paddleocr-vl")]
+const PADDLEOCR_VL_18: HfModel = HfModel {
+    repo: "PaddlePaddle/PaddleOCR-VL-1.8",
+    revision: "104b2c073daf3dd0fa96d2f1eca46c5002f0e6f5",
+    manifest: PADDLEOCR_VL_18_SHA256_MANIFEST,
+};
+
+/// The checksum-pinned PaddleOCR-VL release that `repo_id` names, if any.
+#[cfg(feature = "candle-paddleocr-vl")]
+fn pinned_paddleocr_vl(repo_id: &str) -> Option<&'static HfModel> {
+    [&PADDLEOCR_VL_16, &PADDLEOCR_VL_18]
+        .into_iter()
+        .find(|model| model.repo == repo_id)
+}
+
 /// Parse the model manifest into an ordered `(filename, sha256)` list, requiring at
 /// least one entry. Format/validation live in [`parse_sha256_manifest`], shared with
 /// the other checksum-manifest consumers.
@@ -61,33 +81,32 @@ fn manifest_files(content: &str) -> Result<Vec<(String, String)>, String> {
     Ok(files)
 }
 
-/// Ensure PaddleOCR-VL 1.6 weights are present locally and return the model directory.
+/// Ensure PaddleOCR-VL weights are present locally and return the model directory.
 ///
-/// `repo_id` is normally the backend's default `xberg-io/paddleocr-vl-1.6` — in that
-/// case every manifest file is fetched from an immutable revision through `hf-hub`
+/// `repo_id` is normally the backend's default `xberg-io/paddleocr-vl-1.6` or the
+/// official `PaddlePaddle/PaddleOCR-VL-1.8` — for both, every manifest file is fetched from an immutable revision through `hf-hub`
 /// (warm cache hits skip the
 /// network) and verified against the checked-in sha256 manifest before use, so a
 /// tampered or corrupted download fails staging instead of silently feeding wrong
 /// weights into inference.
 ///
-/// A caller-supplied `repo_id` (via `backend_options.model_id`) that does not match the
-/// pinned mirror has no corresponding checksum manifest, so it is fetched via plain
+/// A caller-supplied `repo_id` (via `backend_options.model_id`) that names neither
+/// pinned release has no corresponding checksum manifest, so it is fetched via plain
 /// `hf-hub` without checksum verification — the same trust level as pointing
 /// `model_path` at arbitrary local weights.
 #[cfg(feature = "candle-paddleocr-vl")]
-pub(crate) fn ensure_paddleocr_vl_16(
+pub(crate) fn ensure_paddleocr_vl(
     repo_id: &str,
     revision: Option<&str>,
     cache_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    if repo_id == PADDLEOCR_VL_16.repo {
-        return ensure_model(&PADDLEOCR_VL_16, revision, cache_dir);
+    if let Some(model) = pinned_paddleocr_vl(repo_id) {
+        return ensure_model(model, revision, cache_dir);
     }
 
     tracing::warn!(
         repo = repo_id,
-        pinned_repo = PADDLEOCR_VL_16.repo,
-        "PaddleOCR-VL model_id does not match the checksum-pinned mirror; downloading without \
+        "PaddleOCR-VL model_id names no checksum-pinned release; downloading without \
          checksum verification"
     );
     let revision = revision.ok_or_else(|| {
@@ -95,7 +114,7 @@ pub(crate) fn ensure_paddleocr_vl_16(
             "custom PaddleOCR-VL model '{repo_id}' requires an explicit immutable `hf_revision`; refusing to resolve a mutable default branch"
         )
     })?;
-    ensure_model_unverified(repo_id, revision, cache_dir, PADDLEOCR_VL_16_FILES)
+    ensure_model_unverified(repo_id, revision, cache_dir, PADDLEOCR_VL_FILES)
 }
 
 /// Fetch every file in `files` from `repo_id` via `hf-hub` without checksum
@@ -121,7 +140,7 @@ fn ensure_model_unverified(
 /// Filenames the PaddleOCR-VL engine and processor read, used to fetch a
 /// non-default `model_id` that has no checksum manifest of its own.
 #[cfg(feature = "candle-paddleocr-vl")]
-const PADDLEOCR_VL_16_FILES: &[&str] = &[
+const PADDLEOCR_VL_FILES: &[&str] = &[
     "config.json",
     "preprocessor_config.json",
     "tokenizer.json",
@@ -277,6 +296,64 @@ mod tests {
         assert_eq!(PADDLEOCR_VL_16.repo, "xberg-io/paddleocr-vl-1.6");
         assert_eq!(PADDLEOCR_VL_16.revision.len(), 40);
         assert!(PADDLEOCR_VL_16.revision.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    #[cfg(feature = "candle-paddleocr-vl")]
+    #[test]
+    fn paddleocr_vl_18_repo_id_resolves_to_the_pinned_official_release() {
+        let model = pinned_paddleocr_vl("PaddlePaddle/PaddleOCR-VL-1.8").expect("1.8 must be pinned");
+        assert_eq!(model.revision, "104b2c073daf3dd0fa96d2f1eca46c5002f0e6f5");
+
+        let files = manifest_files(model.manifest).expect("bundled manifest must parse");
+        let weights = files.iter().find(|(name, _)| name == "model.safetensors");
+        assert_eq!(
+            weights.map(|(_, sha256)| sha256.as_str()),
+            Some("f81de9c1db9fa5efcc0e7b330ae139303293706c071bbaeea2b0e8cd21c66b61")
+        );
+        for required in ["config.json", "preprocessor_config.json", "tokenizer.json"] {
+            assert!(
+                files.iter().any(|(name, _)| name == required),
+                "manifest missing {required}"
+            );
+        }
+    }
+
+    #[cfg(feature = "candle-paddleocr-vl")]
+    #[test]
+    fn default_paddleocr_vl_repo_id_still_resolves_to_the_16_mirror() {
+        let model = pinned_paddleocr_vl("xberg-io/paddleocr-vl-1.6").expect("1.6 must stay pinned");
+        assert_eq!(model.revision, PADDLEOCR_VL_16.revision);
+        assert_eq!(model.manifest, PADDLEOCR_VL_16_SHA256_MANIFEST);
+    }
+
+    #[cfg(feature = "candle-paddleocr-vl")]
+    #[test]
+    fn unpinned_paddleocr_vl_repo_id_is_refused_without_a_revision() {
+        let error = ensure_paddleocr_vl("some-org/custom-paddleocr-vl", None, None)
+            .expect_err("a mutable default branch must not be resolved");
+        assert!(error.contains("hf_revision"), "{error}");
+    }
+
+    /// Stages the small 1.8 files from the official repository and verifies them
+    /// against the bundled manifest.
+    #[cfg(feature = "candle-paddleocr-vl")]
+    #[test]
+    #[ignore = "hits the HuggingFace Hub; run with --ignored"]
+    fn stages_paddleocr_vl_18_config_files_from_hf() {
+        for (name, sha256) in manifest_files(PADDLEOCR_VL_18.manifest).unwrap() {
+            if name == "model.safetensors" {
+                continue;
+            }
+            let path = crate::model_download::hf_resolve_file(
+                PADDLEOCR_VL_18.repo,
+                &name,
+                Some(PADDLEOCR_VL_18.revision),
+                None,
+                Some(&sha256),
+            )
+            .expect("staging must succeed");
+            verify_sha256(&path, &sha256, &name).expect("staged file must match manifest checksum");
+        }
     }
 
     #[test]
