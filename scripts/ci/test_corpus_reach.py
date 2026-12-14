@@ -10,6 +10,7 @@ import json
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -249,6 +250,103 @@ class ReachTests(unittest.TestCase):
         assert "kappa" not in edges["gamma"]  # one super out of kappa/inner.rs names the gamma of kappa itself
         assert "mu" not in edges["gamma"]  # a name in a comment is no call
 
+    def edges(self) -> dict[str, set[str]]:
+        return reach.import_edges(self.repo, {reach.top_of(self.repo, p) for p in reach.source_files(self.repo)})
+
+    def test_should_read_each_way_that_a_file_names_another_extractor(self) -> None:
+        # none of the named modules is re-exported by mod.rs, except iota, theta and omega
+        self.write(
+            f"{EXTR}/mod.rs",
+            "pub use alpha::AlphaExtractor;\npub use iota::{IotaOne, IotaTwo};\npub use theta::Single;\n"
+            "pub use omega::{inner::Deep};\n",
+        )
+        for module in ("epsilon", "eta", "zeta", "iota", "theta", "omega", "plain"):
+            self.write(f"{EXTR}/{module}.rs", mime_fn(f'"text/{module}"'))
+        self.write(f"{EXTR}/by_path.rs", "use crate::extractors::epsilon::helper;\n")
+        self.write(f"{EXTR}/by_group.rs", "use crate::extractors::{eta::One, zeta};\n")
+        self.write(f"{EXTR}/by_type.rs", "fn f(a: IotaTwo, b: Single, c: Deep) {}\n")
+        edges = self.edges()
+        assert edges["epsilon"] == {"by_path"}
+        assert edges["eta"] == edges["zeta"] == {"by_group"}
+        for module in ("iota", "theta", "omega"):
+            assert "by_type" in edges[module]  # mod.rs names them too, in the lines that re-export them
+        assert "plain" not in edges  # a module that nobody names has no edge
+
+    def test_should_end_the_body_of_a_function_at_its_closing_brace(self) -> None:
+        text = "fn a() { { inner } } fn b() { OTHER }"
+        assert reach.body_of(text, 0) == "{ { inner } }"
+        assert reach.body_of("fn x() { open", 0) == "{ open"
+        self.write(
+            f"{EXTR}/alpha.rs", mime_fn('"text/alpha"') + 'fn other() {\n    let x = "image/png"; SOME_NAME;\n}\n'
+        )
+        mimes, unresolved = reach.mimes_by_extractor(self.repo)
+        assert mimes["alpha"] == {"text/alpha"}  # the next function is no part of the list
+        assert unresolved == []
+
+    def test_should_pick_the_rule_by_length_and_then_by_reach_whatever_the_order_of_the_map(self) -> None:
+        longer_nothing = {"everything": ["docs/"], "nothing": ["docs/x/y/"]}
+        assert reach.classify("docs/x/y/a.md", longer_nothing, [])[0] == "none"
+        tie = {"nothing": [f"{EXTR}/foo/"], "extractors": {f"{EXTR}/foo": "own"}}
+        assert reach.classify(f"{EXTR}/foo/a.rs", tie, []) == ("mods", "foo")
+        real = reach.load_map(REPO)
+        assert reach.classify(real["ledger"], real, [])[0] == "ledger"  # crates/*/tests/ names it too, and is shorter
+
+    def main(self, *argv: str) -> tuple[object, str]:
+        """The command line of the script, in this process: its exit code and what it printed."""
+        buffer = io.StringIO()
+        code: object = None
+        with (
+            mock.patch.object(sys, "argv", ["corpus-reach.py", *argv]),
+            contextlib.redirect_stdout(buffer),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            try:
+                reach.main()
+            except SystemExit as stop:
+                code = stop.code
+        return code, buffer.getvalue()
+
+    def test_should_take_every_flag_of_the_select_command(self) -> None:
+        changed = self.tmp / "listed.txt"
+        changed.write_text(f"{EXTR}/gamma.rs\n", encoding="utf-8")
+        only, include = self.tmp / "o.txt", self.tmp / "i.txt"
+        base = ["select", "--repo", str(self.repo), "--changed", str(changed)]
+        code, text = self.main(
+            *base, "--reference", str(self.reference), "--out", str(only), "--include-out", str(include)
+        )
+        assert code == 0 and "SELECT some 3" in text
+        assert only.read_text(encoding="utf-8").split() == ["g1.png", "odd[1]*.png", "z1.zip"]
+        assert "odd\\[1\\]\\*.png" in include.read_text(encoding="utf-8").splitlines()
+        only.unlink()
+        include.unlink()
+        code, text = self.main(*base, "--reference", str(self.reference))
+        assert code == 0 and "SELECT some 3" in text and not only.exists() and not include.exists()
+        assert self.main(*base) == (
+            0,
+            "PATH crates/xberg/src/extractors/gamma.rs -> mods gamma\nSELECT none (no reference)\n",
+        )
+
+    def test_should_take_the_map_test_as_a_command_and_exit_with_its_result(self) -> None:
+        code, text = self.main("check-map", "--repo", str(self.repo))
+        assert code == 0 and text.startswith("CHECKED 5 extractors, 5 entries, 0 problems")
+        self.rules["extractors"][f"{EXTR}/ghost"] = "own"
+        self.save_rules()
+        code, text = self.main("check-map", "--repo", str(self.repo))
+        assert code == 1 and "STALE" in text
+
+    def test_should_refuse_a_command_line_that_lacks_a_command_or_a_required_flag(self) -> None:
+        repo = str(self.repo)
+        for argv in (
+            [],
+            ["select", "--changed", "c.txt"],
+            ["select", "--repo", repo],
+            ["check-map"],
+            ["select", "--repo", repo, "--changed", "c.txt", "--include-out"],
+            ["unknown", "--repo", repo],
+        ):
+            with self.subTest(argv=argv):
+                assert self.main(*argv)[0] == 2
+
     def test_should_widen_the_reach_when_a_new_call_appears(self) -> None:
         assert "g1.png" not in self.select(f"{EXTR}/alpha.rs")[1]
         self.write(f"{EXTR}/gamma.rs", "use crate::extractors::alpha::AlphaExtractor;\n" + mime_fn('"image/*"'))
@@ -340,6 +438,18 @@ class RealTreeTests(unittest.TestCase):
             code = reach.cmd_check_map(argparse.Namespace(repo=REPO))
         assert code == 0, buffer.getvalue()
         assert "CHECKED" in buffer.getvalue() and " 0 problems" in buffer.getvalue()
+
+    def test_should_pass_the_map_test_when_the_script_runs_as_a_program(self) -> None:
+        done = subprocess.run(
+            [sys.executable, str(SCRIPT), "check-map", "--repo", str(REPO)],
+            capture_output=True,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert done.stdout.startswith("CHECKED ") and " 0 problems" in done.stdout
 
     def test_should_read_the_mime_types_of_the_extractors_from_their_sources(self) -> None:
         mimes, unresolved = reach.mimes_by_extractor(REPO)

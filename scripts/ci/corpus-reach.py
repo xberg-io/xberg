@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Choose the test documents that a pull request can change. Standard library only.
+"""Choose the test documents that a push can change. Standard library only.
 
   corpus-reach.py select --repo R --changed FILE [--reference DIR] [--out FILE] [--include-out FILE]
   corpus-reach.py check-map --repo R
