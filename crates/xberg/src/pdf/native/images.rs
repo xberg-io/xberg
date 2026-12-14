@@ -77,7 +77,7 @@ fn capped_outcomes_from_page_handles(
                 let alt_text = page_alt_texts
                     .and_then(|alts| alts.get(outcomes.len()))
                     .and_then(|alt| alt.clone());
-                outcomes.push(image_outcome_from_decoded(img, page_number, alt_text));
+                outcomes.push(image_outcome_from_decoded(img, page_number, alt_text, handle.is_mask()));
             }
             Err(error) => {
                 tracing::debug!(page = page_idx, "image decompression failed: {error}");
@@ -574,7 +574,7 @@ fn skipped_image_outcome(
         height: Some(handle.height),
         colorspace: Some(format!("{:?}", handle.color_space)),
         bits_per_component: Some(handle.bits_per_component as u32),
-        is_mask: false,
+        is_mask: handle.is_mask(),
         description: alt_text,
         ocr_result: None,
         bounding_box: Some(crate::types::BoundingBox {
@@ -601,6 +601,7 @@ fn image_outcome_from_decoded(
     native_img: xberg_native_pdf::extractors::PdfImage,
     page_number: u32,
     alt_text: Option<String>,
+    is_mask: bool,
 ) -> PageImageOutcome {
     let width = native_img.width();
     let height = native_img.height();
@@ -630,7 +631,7 @@ fn image_outcome_from_decoded(
         height: Some(height),
         colorspace: Some(colorspace),
         bits_per_component: Some(bits_per_component),
-        is_mask: false,
+        is_mask,
         description: alt_text,
         ocr_result: None,
         bounding_box,
@@ -900,7 +901,12 @@ fn outcomes_from_uncapped_page(
             continue;
         }
         match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
-            Ok(native_img) => outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text)),
+            Ok(native_img) => outcomes.push(image_outcome_from_decoded(
+                native_img,
+                page_number,
+                alt_text,
+                handle.is_mask(),
+            )),
             Err(error) => {
                 tracing::debug!(page = page_idx, "image decompression failed: {error}");
             }
@@ -922,7 +928,7 @@ fn decoded_images_to_outcomes(
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
             .and_then(|alt| alt.clone());
-        outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text));
+        outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text, false));
     }
     outcomes
 }

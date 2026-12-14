@@ -524,6 +524,105 @@ fn test_extract_images_with_data_reads_tagged_pdf_alt_text() {
     );
 }
 
+/// Build a minimal valid PDF with one 2x2 RGB image XObject referencing a 2x2
+/// DeviceGray `/SMask` image XObject.
+fn build_pdf_with_smask() -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+
+    let mut offsets = vec![0usize];
+
+    let mut push_obj = |body: &[u8]| {
+        offsets.push(pdf.len());
+        let id = offsets.len() - 1;
+        pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    };
+
+    // 1: Catalog
+    push_obj(b"<< /Type /Catalog /Pages 2 0 R >>");
+    // 2: Pages
+    push_obj(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    // 3: Page
+    push_obj(
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>",
+    );
+    // 4: Content stream painting Im0
+    let content = b"q 100 0 0 100 0 0 cm /Im0 Do Q";
+    push_obj(
+        format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            content.len(),
+            std::str::from_utf8(content).unwrap()
+        )
+        .as_bytes(),
+    );
+    // 5: Base RGB image (2x2 = 12 bytes) with /SMask 6 0 R
+    let mut img5 = Vec::new();
+    img5.extend_from_slice(
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 6 0 R /Length 12 >>\nstream\n",
+    );
+    img5.extend_from_slice(&[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]);
+    img5.extend_from_slice(b"\nendstream");
+    push_obj(&img5);
+    // 6: Soft mask DeviceGray image (2x2 = 4 bytes)
+    let mut img6 = Vec::new();
+    img6.extend_from_slice(
+        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 8 /Length 4 >>\nstream\n",
+    );
+    img6.extend_from_slice(&[255, 128, 64, 0]);
+    img6.extend_from_slice(b"\nendstream");
+    push_obj(&img6);
+
+    let xref_offset = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+    pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for &off in &offsets[1..] {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+/// Issue #4344: soft masks referenced via `/SMask` must be flagged with
+/// `is_mask: true` in both uncapped and capped extraction paths, while the base
+/// image keeps `is_mask: false`.
+#[test]
+fn test_extract_images_with_data_flags_smask_as_is_mask() {
+    let bytes = build_pdf_with_smask();
+
+    // Uncapped path
+    let mut doc = crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open synthetic SMask PDF");
+    let (uncapped, _warnings) =
+        extract_images_with_data(&mut doc, false, None, None, &std::collections::HashMap::new())
+            .expect("uncapped extraction must not error");
+    assert_eq!(uncapped.len(), 2, "expected base image + SMask");
+    assert!(!uncapped[0].is_mask, "base image must have is_mask == false");
+    assert!(uncapped[1].is_mask, "SMask image must have is_mask == true");
+
+    // Capped path
+    let mut doc_capped =
+        crate::pdf::native::NativeDocument::open_bytes(&bytes).expect("failed to open synthetic SMask PDF");
+    let (capped, _warnings) = extract_images_with_data(
+        &mut doc_capped,
+        false,
+        Some(10),
+        None,
+        &std::collections::HashMap::new(),
+    )
+    .expect("capped extraction must not error");
+    assert_eq!(capped.len(), 2, "expected base image + SMask");
+    assert!(!capped[0].is_mask, "base image must have is_mask == false");
+    assert!(capped[1].is_mask, "SMask image must have is_mask == true");
+}
+
 /// A one-page PDF painting a 16 x 8 `/Separation /Black` image over DeviceCMYK, as a black-only
 /// scan is stored: samples 0 (no ink) on the left half and 255 (full ink) on the right, raw or
 /// DCT-coded.

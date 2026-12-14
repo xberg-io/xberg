@@ -4607,6 +4607,13 @@ impl<'doc> PdfImageHandle<'doc> {
             })
     }
 
+    /// `true` if this image was collected from another image's `/Mask` or `/SMask`
+    /// dictionary entry rather than painted directly as a standalone image.
+    #[must_use]
+    pub fn is_mask(&self) -> bool {
+        self.referenced_mask
+    }
+
     /// Identity of an image XObject in this document.
     #[doc(hidden)]
     pub fn painted_object_reference(&self) -> Option<ObjectRef> {
