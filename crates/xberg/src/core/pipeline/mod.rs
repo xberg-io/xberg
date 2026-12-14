@@ -1690,7 +1690,7 @@ fn mark_embedded_image_rows(doc: &mut InternalDocument, positions: &[usize], rep
 /// Which pictures put their OCR text into the prebuilt page content of an extractor, so that page
 /// content has the words exactly when `content` of the same output format has them (#4231).
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PagePictureText {
     /// Every picture: the plain rendering writes them, and so does a renderer of markup.
     Every,
@@ -1719,19 +1719,45 @@ struct RendererKeeps {
     picture_text: bool,
 }
 
-/// What the output of the renderer `name` keeps, found by rendering a document of one paragraph
-/// and one picture with OCR text: what a renderer writes is not known from its name or from its
-/// being registered, since a registered renderer that keeps the default `render_result` returns
-/// the plain rendering, the built-in `djot` renderer writes paragraphs and a renderer may write
-/// paragraphs and leave out the text of a picture. A renderer that fails on the probe is taken to
-/// keep both, as every format did before (#4231).
+/// What the output of the renderer `name` keeps, found by rendering a document of one page with
+/// one paragraph and one picture with OCR text: what a renderer writes is not known from its name
+/// or from its being registered, since a registered renderer that keeps the default
+/// `render_result` returns the plain rendering, the built-in `djot` renderer writes paragraphs and a renderer may write
+/// paragraphs and leave out the text of a picture. The probe has the content of its page too, with
+/// both texts, since a renderer may write the pages and nothing else (#4290). A renderer that
+/// fails on the probe, or a name with no renderer, is taken to keep both, as every format did
+/// before (#4231).
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn renderer_keeps(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> RendererKeeps {
     use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
     let mut probe = InternalDocument::new("probe");
-    probe.push_element(InternalElement::text(ElementKind::Paragraph, PARAGRAPH_TEXT_PROBE, 0));
-    probe.push_element(InternalElement::text(ElementKind::Image { image_index: 0 }, "", 0));
+    // The Markdown renderers write the text of a picture only when the document asks for it. ~keep
+    probe.append_ocr_text = true;
+    for mut element in [
+        InternalElement::text(ElementKind::Paragraph, PARAGRAPH_TEXT_PROBE, 0),
+        InternalElement::text(ElementKind::Image { image_index: 0 }, "", 0),
+    ] {
+        element.page = Some(1);
+        probe.push_element(element);
+    }
+    probe.prebuilt_pages = Some(vec![crate::types::PageContent {
+        page_number: 1,
+        content: format!("{PARAGRAPH_TEXT_PROBE}\n\n{PICTURE_TEXT_PROBE}"),
+        tables: Vec::new(),
+        image_indices: Vec::new(),
+        image_preprocessing: None,
+        hierarchy: None,
+        is_blank: None,
+        layout_regions: None,
+        speaker_notes: None,
+        section_name: None,
+        sheet_name: None,
+        ocr_confidence: None,
+        native_content: None,
+        geometry: None,
+        viewports: None,
+    }]);
     probe.images = vec![crate::types::ExtractedImage {
         ocr_result: Some(Box::new(crate::types::ExtractedDocument {
             content: PICTURE_TEXT_PROBE.to_string(),
@@ -1751,6 +1777,17 @@ fn renderer_keeps(registry: &crate::plugins::registry::RendererRegistry, name: &
     }
 }
 
+/// [`page_picture_text`] of a custom format name, by the renderer `registry` has under it.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn custom_page_picture_text(registry: &crate::plugins::registry::RendererRegistry, name: &str) -> PagePictureText {
+    let keeps = renderer_keeps(registry, name);
+    match (keeps.paragraph_text, keeps.picture_text) {
+        (true, true) => PagePictureText::Every,
+        (true, false) => PagePictureText::AnchoredOnly,
+        (false, _) => PagePictureText::None,
+    }
+}
+
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PagePictureText {
     use crate::core::config::OutputFormat;
@@ -1760,20 +1797,7 @@ fn page_picture_text(output_format: &crate::core::config::OutputFormat) -> PageP
         OutputFormat::Custom(name) => {
             crate::plugins::ensure_renderers_initialized();
             let registry = crate::plugins::registry::get_renderer_registry();
-            let registry = registry.read();
-            if name == "plain"
-                || registry.renders_markdown(name)
-                || registry.renders_html(name)
-                || !registry.is_registered(name)
-            {
-                return PagePictureText::Every;
-            }
-            let keeps = renderer_keeps(&registry, name);
-            match (keeps.paragraph_text, keeps.picture_text) {
-                (true, true) => PagePictureText::Every,
-                (true, false) => PagePictureText::AnchoredOnly,
-                (false, _) => PagePictureText::None,
-            }
+            custom_page_picture_text(&registry.read(), name)
         }
         _ => PagePictureText::Every,
     }

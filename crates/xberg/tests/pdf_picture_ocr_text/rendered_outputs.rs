@@ -1,5 +1,5 @@
 use super::*;
-use crate::helpers::FixedLineRenderer;
+use crate::helpers::{FixedLineRenderer, PageWritingRenderer};
 use xberg::plugins::register_renderer;
 
 /// The name of the registered custom renderer, whose output is one line without the words.
@@ -369,4 +369,88 @@ fn page_content_has_no_picture_words_when_a_custom_renderer_keeps_paragraphs_onl
             run.document.content
         );
     }
+}
+
+/// A registered custom renderer that writes only the text of the pages writes the picture words
+/// into `content`, so page content keeps them (#4290).
+#[test]
+fn a_page_writing_renderer_keeps_the_picture_words_in_content() {
+    register_renderer(Arc::new(PageWritingRenderer {
+        name: "pdf-picture-text-page-writing",
+    }))
+    .expect("the renderer registers");
+    let backends = [
+        "picture-text-page-writing-append-on",
+        "picture-text-page-writing-append-off",
+    ];
+    for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
+        let run = extract_with_page_content_built_from_elements(
+            backend,
+            OutputFormat::Custom("pdf-picture-text-page-writing".to_string()),
+            append_ocr_text,
+        );
+        assert_eq!(
+            words_in(&run.document.content),
+            1,
+            "{setting}: {:?}",
+            run.document.content
+        );
+        assert_eq!(
+            words_in(run.page_content(1)),
+            1,
+            "{setting}, page 1: {:?}",
+            run.page_content(1)
+        );
+    }
+}
+
+/// A custom format name that resolves to the built-in Markdown, HTML or plain renderer has the
+/// picture words in page content as `content` has them.
+#[test]
+fn custom_names_of_built_in_renderers_have_the_picture_words_in_page_content() {
+    let cases = [
+        ("markdown", "picture-text-custom-name-markdown"),
+        ("html", "picture-text-custom-name-html"),
+        ("plain", "picture-text-custom-name-plain"),
+    ];
+    for (name, backend) in cases {
+        let run = extract_with_page_content_built_from_elements(backend, OutputFormat::Custom(name.to_string()), true);
+        assert_eq!(words_in(&run.document.content), 1, "{name}: {:?}", run.document.content);
+        assert_eq!(
+            words_in(run.page_content(1)),
+            1,
+            "{name}, page 1: {:?}",
+            run.page_content(1)
+        );
+    }
+}
+
+/// A registered custom renderer whose render call fails.
+struct FailingRenderer;
+
+impl xberg::plugins::Plugin for FailingRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-failing"
+    }
+}
+
+impl xberg::plugins::Renderer for FailingRenderer {
+    fn render_result(&self, _result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        Err(xberg::XbergError::Other("the renderer fails".to_string()))
+    }
+}
+
+/// `content` falls back to the plain rendering when a renderer fails, so page content keeps the
+/// picture words.
+#[test]
+fn a_failing_renderer_keeps_the_picture_words_in_page_content() {
+    register_renderer(Arc::new(FailingRenderer)).expect("the renderer registers");
+    let run = extract_with_page_content_built_from_elements(
+        "picture-text-failing-renderer",
+        OutputFormat::Custom("pdf-picture-text-failing".to_string()),
+        true,
+    );
+
+    assert_eq!(words_in(&run.document.content), 1, "{:?}", run.document.content);
+    assert_eq!(words_in(run.page_content(1)), 1, "page 1: {:?}", run.page_content(1));
 }

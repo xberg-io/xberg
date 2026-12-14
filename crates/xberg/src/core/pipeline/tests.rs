@@ -3444,7 +3444,9 @@ fn embedded_image_ocr_gate_has_no_second_copy() {
 /// and the prebuilt page content before any renderer runs.
 #[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
 mod embedded_image_ocr_text_fold_tests {
-    use super::{fold_embedded_image_ocr_text, fold_embedded_image_ocr_text_with_gap};
+    use super::{
+        PagePictureText, custom_page_picture_text, fold_embedded_image_ocr_text, fold_embedded_image_ocr_text_with_gap,
+    };
     use crate::types::internal::{
         ElementKind, InternalDocument, InternalElement, Relationship, RelationshipKind, RelationshipTarget,
     };
@@ -3879,6 +3881,100 @@ mod embedded_image_ocr_text_fold_tests {
             "{:?}",
             pages[0].content
         );
+    }
+
+    /// The setting chooses what page content takes. The elements, which `content` is rendered
+    /// from, are the same under every setting.
+    #[test]
+    fn the_page_picture_text_setting_changes_page_content_and_not_the_elements() {
+        let with_words = format!("{NATIVE_TEXT}\n\n{PICTURE_WORDS}");
+        let with_words = with_words.as_str();
+        let pictures = [
+            (
+                "anchored",
+                text_only_anchor(0, 1),
+                [with_words, with_words, NATIVE_TEXT],
+            ),
+            (
+                "image element",
+                image_element(0, 1),
+                [with_words, NATIVE_TEXT, NATIVE_TEXT],
+            ),
+        ];
+        let settings = [
+            PagePictureText::Every,
+            PagePictureText::AnchoredOnly,
+            PagePictureText::None,
+        ];
+
+        for (picture_kind, anchor, expected_pages) in pictures {
+            let mut every = one_page_document(anchor.clone(), Some(PICTURE_WORDS));
+            fold_embedded_image_ocr_text(&mut every);
+
+            for (setting, expected_page) in settings.into_iter().zip(expected_pages) {
+                let mut document = one_page_document(anchor.clone(), Some(PICTURE_WORDS));
+                fold_embedded_image_ocr_text_with_gap(
+                    &mut document,
+                    setting,
+                    #[cfg(not(target_arch = "wasm32"))]
+                    None,
+                );
+
+                assert_eq!(
+                    page_contents(&document),
+                    vec![expected_page],
+                    "{picture_kind}, {setting:?}"
+                );
+                assert_eq!(
+                    kinds_and_texts(&document),
+                    kinds_and_texts(&every),
+                    "{picture_kind}, {setting:?}"
+                );
+            }
+        }
+    }
+
+    /// The renderer under a name decides, whatever the name is.
+    #[test]
+    fn a_custom_format_takes_the_setting_of_the_renderer_under_its_name() {
+        let mut registry = crate::plugins::registry::RendererRegistry::new();
+        for name in [
+            "plain",
+            "markdown",
+            "html",
+            "djot",
+            #[cfg(feature = "office")]
+            "docx",
+            "pdf",
+            "no-such-renderer",
+        ] {
+            assert_eq!(
+                custom_page_picture_text(&registry, name),
+                PagePictureText::Every,
+                "{name}"
+            );
+        }
+        assert_eq!(custom_page_picture_text(&registry, "dot"), PagePictureText::None);
+
+        registry
+            .register(std::sync::Arc::new(FixedOutputRenderer("plain")))
+            .expect("the renderer registers");
+        assert_eq!(custom_page_picture_text(&registry, "plain"), PagePictureText::None);
+    }
+
+    /// A registered renderer that writes the same line for every document.
+    struct FixedOutputRenderer(&'static str);
+
+    impl crate::plugins::Plugin for FixedOutputRenderer {
+        fn name(&self) -> &str {
+            self.0
+        }
+    }
+
+    impl crate::plugins::Renderer for FixedOutputRenderer {
+        fn render_result(&self, _result: &ExtractedDocument) -> crate::Result<String> {
+            Ok("A fixed line.".to_string())
+        }
     }
 }
 
