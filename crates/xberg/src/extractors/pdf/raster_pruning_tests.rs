@@ -13,16 +13,52 @@ use crate::pdf::layout_gate::{GateReason, PageGateDecision};
 use crate::plugins::InternalDocumentExtractor;
 
 thread_local! {
-    static RETAINED_AFTER_ROUTING: Cell<Option<usize>> = const { Cell::new(None) };
+    static RASTERS_AROUND_RELEASE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
-/// Called by the native path once routing is over, with the number of page rasters it still holds.
-pub(super) fn record_rasters_after_routing(pages: usize) {
-    RETAINED_AFTER_ROUTING.set(Some(pages));
+/// How many of `images` are page rasters rather than the placeholder of a pruned page.
+pub(super) fn real_rasters(images: Option<&[Arc<image::RgbImage>]>) -> usize {
+    let pruned = pruned_raster();
+    images.map_or(0, |images| {
+        images.iter().filter(|image| !Arc::ptr_eq(image, &pruned)).count()
+    })
+}
+
+/// Called by the native path once routing is over, with the rasters it held before the release
+/// and the ones it still holds.
+pub(super) fn record_rasters_after_routing(held_before_release: usize, images: Option<&[Arc<image::RgbImage>]>) {
+    RASTERS_AROUND_RELEASE.set(Some((held_before_release, real_rasters(images))));
 }
 
 /// A one-page Letter PDF with one line of text.
 fn one_page_pdf() -> Vec<u8> {
+    letter_pdf("BT /F1 10 Tf 72 720 Td (One line of plain prose on the page.) Tj ET".to_string())
+}
+
+/// A one-page Letter PDF holding a ruled table, which the layout model reports as a region a
+/// native reader reads, so the page keeps its raster.
+fn ruled_table_pdf() -> Vec<u8> {
+    let mut content = "BT /F1 14 Tf 72 730 Td (Table 1. Quarterly results by region) Tj ET\n".to_string();
+    for row in 0..=8 {
+        let y = 700 - row * 30;
+        content.push_str(&format!("72 {y} m 540 {y} l S\n"));
+    }
+    for column in 0..=4 {
+        let x = 72 + column * 117;
+        content.push_str(&format!("{x} 700 m {x} 460 l S\n"));
+    }
+    for row in 0..8 {
+        for column in 0..4 {
+            let (x, y) = (80 + column * 117, 680 - row * 30);
+            let value = (row + 1) * 137 + column * 41;
+            content.push_str(&format!("BT /F1 11 Tf {x} {y} Td ({value}) Tj ET\n"));
+        }
+    }
+    letter_pdf(content)
+}
+
+/// A one-page Letter PDF drawing `content` with Helvetica as `F1`.
+fn letter_pdf(content: String) -> Vec<u8> {
     use lopdf::{Document, Object, Stream, dictionary};
 
     let mut document = Document::with_version("1.5");
@@ -32,8 +68,7 @@ fn one_page_pdf() -> Vec<u8> {
         "Subtype" => "Type1",
         "BaseFont" => "Helvetica",
     });
-    let text = b"BT /F1 10 Tf 72 720 Td (One line of plain prose on the page.) Tj ET".to_vec();
-    let content_id = document.add_object(Stream::new(dictionary! {}, text));
+    let content_id = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
     let page_id = document.add_object(dictionary! {
         "Type" => "Page",
         "Parent" => pages_id,
@@ -229,20 +264,21 @@ async fn ocr_renders_its_own_page_when_the_gate_skipped_it() {
     assert_ne!(sizes[0], REUSED_SIZE, "OCR reused layout inputs the gate made unusable");
 }
 
-/// Extracts through the markdown layout pass and returns how many page rasters outlived routing.
-/// Loads the RT-DETR layout model.
-async fn rasters_retained_after_routing(mut config: ExtractionConfig) -> usize {
+/// Extracts a ruled-table page through the markdown layout pass and returns how many page
+/// rasters were held before and after the release that follows routing. Loads the RT-DETR layout
+/// model.
+async fn rasters_around_release(mut config: ExtractionConfig) -> (usize, usize) {
     config.use_layout_for_markdown = true;
     config.disable_ocr = true;
     config.use_cache = false;
-    RETAINED_AFTER_ROUTING.set(None);
+    RASTERS_AROUND_RELEASE.set(None);
 
     PdfExtractor::new()
-        .extract_content(&one_page_pdf(), "application/pdf", &config)
+        .extract_content(&ruled_table_pdf(), "application/pdf", &config)
         .await
         .expect("extraction must succeed");
 
-    RETAINED_AFTER_ROUTING
+    RASTERS_AROUND_RELEASE
         .get()
         .expect("the native path must reach the end of routing")
 }
@@ -254,13 +290,14 @@ async fn page_rasters_are_released_after_routing_without_a_configured_reader() {
         eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
         return;
     }
-    let retained = rasters_retained_after_routing(ExtractionConfig {
+    let (before, after) = rasters_around_release(ExtractionConfig {
         layout: Some(LayoutDetectionConfig::default()),
         ..Default::default()
     })
     .await;
 
-    assert_eq!(retained, 0);
+    assert_eq!(before, 1, "the table page's raster must reach the release");
+    assert_eq!(after, 0);
 }
 
 #[cfg(feature = "liter-llm")]
@@ -271,8 +308,9 @@ async fn page_rasters_are_kept_after_routing_for_a_region_reader() {
         eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
         return;
     }
-    // The page holds one line of prose, so the reader finds no region and calls no model.
-    let retained = rasters_retained_after_routing(ExtractionConfig {
+    // Nothing listens on the discard port, so the reader's call for the table region fails and
+    // the extraction keeps the native table.
+    let (before, after) = rasters_around_release(ExtractionConfig {
         layout: Some(LayoutDetectionConfig {
             vlm_regions: Some(Default::default()),
             ..Default::default()
@@ -280,6 +318,9 @@ async fn page_rasters_are_kept_after_routing_for_a_region_reader() {
         ocr: Some(OcrConfig {
             vlm_config: Some(crate::core::config::LlmConfig {
                 model: "openai/unused".to_string(),
+                api_key: Some("unused".to_string()),
+                base_url: Some("http://127.0.0.1:9/v1".to_string()),
+                max_retries: Some(0),
                 ..Default::default()
             }),
             ..Default::default()
@@ -288,5 +329,5 @@ async fn page_rasters_are_kept_after_routing_for_a_region_reader() {
     })
     .await;
 
-    assert_eq!(retained, 1);
+    assert_eq!((before, after), (1, 1));
 }

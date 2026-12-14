@@ -4156,6 +4156,14 @@ impl PdfExtractor {
             markdown_layout_detections = detections;
         }
 
+        #[cfg(all(
+            test,
+            feature = "layout-detection",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        let held_before_release = raster_pruning_tests::real_rasters(markdown_layout_images.as_deref());
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
         if !layout_rasters_read_after_routing(config) {
             markdown_layout_images.take();
@@ -4167,7 +4175,7 @@ impl PdfExtractor {
             feature = "tokio-runtime",
             not(target_arch = "wasm32")
         ))]
-        raster_pruning_tests::record_rasters_after_routing(markdown_layout_images.as_ref().map_or(0, Vec::len));
+        raster_pruning_tests::record_rasters_after_routing(held_before_release, markdown_layout_images.as_deref());
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         // Full-document OCR is authoritative for tables when it produced
