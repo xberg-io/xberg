@@ -7,7 +7,8 @@
 //! - **Document header**: `= Title`, the implicit author line, and `:attribute: value`
 //!   entries (attributes are also substituted into body text as `{name}` references).
 //! - **Sections**: `== `, `=== ` … `====== ` become real headings at the matching level.
-//! - **Lists**: `*`/`-` unordered and `.` ordered items, including nesting depth.
+//! - **Lists**: `*`/`-` unordered and `.` ordered items, including nesting depth, and
+//!   explicitly numbered ordered items (`1.`).
 //! - **Delimited blocks**: `----` listing blocks (with the language from a preceding
 //!   `[source,lang]` attribute line), `....` literal blocks, `____` quote blocks and
 //!   `====` example blocks.
