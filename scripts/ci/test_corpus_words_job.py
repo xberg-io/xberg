@@ -6,8 +6,9 @@ dropped with every test green. Each step runs through the shell that the workflo
 `bash -eo pipefail`, and no shell is `bash -e`, as on the runner. The steps run in a scratch git repository. The stubs
 stand for `gh`, `cargo`, `ldd`, `git`, `cp`, `find`, `mkdir`, `chmod` and the scripts of the job. Each `uses:` step and
 each stub can fail on request, a tool on one line of a step alone, and the job must then end red at that step: a
-`continue-on-error` on any step or on the job, or a `|| true` on a stubbed command, turns a test red. The list of steps
-is a literal in this file: a step that the workflow loses or changes is a change here too.
+`continue-on-error` on any step or on the job turns a test red. A `|| true` on a stubbed command turns a test red when
+no other line of the same step ends the job red for that failure. The list of steps is a literal in this file: a step
+that the workflow loses or changes is a change here too.
 """
 
 from __future__ import annotations
@@ -181,8 +182,9 @@ exec {real} "$@"
 """
 WRAPPED_TOOLS = ("git", "cp", "find", "mkdir", "chmod")
 ACTION_FAIL = "action:"  # a `STUB_FAIL` of this prefix and a step label fails that `uses:` step
-# A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument.
-TOOL_CALL = re.compile(r"(?<![\w./-])(" + "|".join(WRAPPED_TOOLS) + r")\s+(\S+)")
+# A call of a wrapped tool on a `run:` line, wherever it sits on the line: the tool and its first argument. A tool
+# called by a path is found by the last part of the path. No stub stands before such a call, so its row is red.
+TOOL_CALL = re.compile(r"(?<![\w.-])(" + "|".join(WRAPPED_TOOLS) + r")\s+(\S+)")
 # The calls whose failure the job handles on purpose, so no row fails them: `git cat-file` asks whether the
 # recorded commit exists.
 HANDLED_CALLS = frozenset({"git:cat-file"})
@@ -800,6 +802,13 @@ class JobClauseTests(unittest.TestCase):
                 change(workflow["jobs"][JOB])
                 assert any("`shell: bash`" in problem for problem in job_problems(workflow))
 
+    def test_should_find_a_call_by_the_last_part_of_its_path_and_by_no_longer_name(self) -> None:
+        assert TOOL_CALL.findall("/usr/bin/git diff --name-only | tee changed.txt") == [("git", "diff")]
+        assert TOOL_CALL.findall("./cp a b && mkdir -p c") == [("cp", "a"), ("mkdir", "-p")]
+        for line in ("repo.git status", "my-cp a b", "xfind . -type f"):
+            with self.subTest(line):
+                assert TOOL_CALL.findall(line) == []
+
 
 def expected_steps(verdict: str | None, failed_at: str | None = None) -> list[str]:
     """The steps that run, from the pinned list STEPS: all before the gate, and all or none behind it."""
@@ -945,6 +954,9 @@ class WiringTests(Sandbox):
             "the include output holds the selected list": replace_in_run("cat include.txt", "cat selected.txt"),
             "the range ignores the commit of the reference": replace_in_run(
                 'base="$(cat reference/commit.txt)"', 'base="HEAD^1"'
+            ),
+            "the range command is called by its path, past its stub": replace_in_run(
+                "git diff --name-only", f"{shutil.which('git')} diff --name-only"
             ),
         }
         for name in names:
