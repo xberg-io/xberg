@@ -130,6 +130,7 @@ type PixelRect = (u32, u32, u32, u32);
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 struct AssembledLayoutPage {
     image: image::RgbImage,
+    render_failed: bool,
     result: PageLayoutResult,
     hints: Vec<LayoutHint>,
     detection: crate::layout::DetectionResult,
@@ -717,10 +718,16 @@ impl ChunkedLayout {
     }
 
     /// The raster the page keeps: itself when a native reader may read it, else the placeholder.
-    fn retain_raster(&mut self, image: image::RgbImage, hints: &[LayoutHint]) -> std::sync::Arc<image::RgbImage> {
+    /// A failed render is always the shared placeholder, so OCR never reuses its blank substitute.
+    fn retain_raster(
+        &mut self,
+        image: image::RgbImage,
+        hints: &[LayoutHint],
+        render_failed: bool,
+    ) -> std::sync::Arc<image::RgbImage> {
         let bytes = image.as_raw().len();
         self.raster_stats.rendered_bytes += bytes;
-        if self.prune_unread_rasters && !raster_has_native_reader(hints) {
+        if render_failed || (self.prune_unread_rasters && !raster_has_native_reader(hints)) {
             self.raster_stats.pruned_pages += 1;
             let placeholder = pruned_raster();
             self.raster_stats.retained_bytes += placeholder.as_raw().len();
@@ -745,7 +752,7 @@ impl ChunkedLayout {
         );
         let detections = detect_layout_chunk(engine, &pages, security_limits)?;
         for page in assemble_layout_chunk(pages, detections)? {
-            let image = self.retain_raster(page.image, &page.hints);
+            let image = self.retain_raster(page.image, &page.hints, page.render_failed);
             self.images.push(image);
             self.layout_results.push(page.result);
             self.hints.push(page.hints);
@@ -1324,6 +1331,7 @@ fn assemble_layout_page(
     page: RenderedLayoutPage,
     detection: Option<crate::layout::DetectionResult>,
 ) -> AssembledLayoutPage {
+    let render_failed = page.render_failure.is_some();
     let image = page.image.unwrap_or_else(render_failure_placeholder);
     let detection = detection.unwrap_or_else(|| crate::layout::DetectionResult {
         page_width: image.width(),
@@ -1352,6 +1360,7 @@ fn assemble_layout_page(
 
     AssembledLayoutPage {
         image,
+        render_failed,
         result: PageLayoutResult {
             page_width_pts: page.page_width_pts,
             page_height_pts: page.page_height_pts,
@@ -2258,7 +2267,7 @@ mod tests {
         ];
         let kept: Vec<_> = pages
             .iter()
-            .map(|hints| layout.retain_raster(image::RgbImage::new(1275, 1650), hints))
+            .map(|hints| layout.retain_raster(image::RgbImage::new(1275, 1650), hints, false))
             .collect();
 
         let page_bytes = 1275 * 1650 * 3;
@@ -2287,12 +2296,15 @@ mod tests {
             let mut layout =
                 super::ChunkedLayout::with_capacity(1, super::markdown_gated_handling(config).prunes_unread_rasters());
             layout
-                .retain_raster(image::RgbImage::new(100, 120), &[hint(Text)])
+                .retain_raster(image::RgbImage::new(100, 120), &[hint(Text)], false)
                 .dimensions()
         };
 
-        let ocr_on = crate::core::config::ExtractionConfig::default();
-        assert_eq!(raster_after(&ocr_on), (100, 120));
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        {
+            let ocr_on = crate::core::config::ExtractionConfig::default();
+            assert_eq!(raster_after(&ocr_on), (100, 120));
+        }
 
         let ocr_off = crate::core::config::ExtractionConfig {
             disable_ocr: true,
@@ -2310,11 +2322,22 @@ mod tests {
 
         let mut layout = super::ChunkedLayout::with_capacity(2, false);
         for _ in 0..2 {
-            layout.retain_raster(image::RgbImage::new(100, 100), &[hint(Text)]);
+            layout.retain_raster(image::RgbImage::new(100, 100), &[hint(Text)], false);
         }
 
         assert_eq!(layout.raster_stats.retained_bytes, layout.raster_stats.rendered_bytes);
         assert_eq!(layout.raster_stats.pruned_pages, 0);
+    }
+
+    #[test]
+    fn a_failed_render_is_never_kept_as_a_reusable_raster() {
+        let side = FAILED_RENDER_PLACEHOLDER_SIDE;
+        let detected = crate::layout::DetectionResult::new(side, side, Vec::new());
+
+        let mut layout = super::ChunkedLayout::with_capacity(1, false);
+        let page = layout.retain_raster(super::render_failure_placeholder(), &[], true);
+
+        assert!(super::layout_rasters_pruned(&[page], std::slice::from_ref(&detected)));
     }
 
     #[test]
@@ -2347,6 +2370,7 @@ mod tests {
         let table_page = kept.retain_raster(
             image::RgbImage::new(side, side),
             &[hint(crate::pdf::structure::types::LayoutHintClass::Table)],
+            false,
         );
         assert!(!super::layout_rasters_pruned(
             &[table_page],
@@ -2354,7 +2378,7 @@ mod tests {
         ));
 
         let mut pruned = super::ChunkedLayout::with_capacity(1, true);
-        let text_page = pruned.retain_raster(image::RgbImage::new(side, side), &[hint(Text)]);
+        let text_page = pruned.retain_raster(image::RgbImage::new(side, side), &[hint(Text)], false);
         assert_eq!(pruned.raster_stats.pruned_pages, 1);
         assert!(super::layout_rasters_pruned(
             &[text_page],
