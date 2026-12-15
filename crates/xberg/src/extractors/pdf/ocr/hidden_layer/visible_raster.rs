@@ -91,14 +91,14 @@ impl VisibleRasterProof {
         let in_margin =
             |bbox: &Rect| bbox.y + bbox.height <= frame.y + margin || bbox.y >= frame.y + frame.height - margin;
         let mut pictures = handles.iter().filter(|handle| handle.bbox == paint);
-        let (Some(image), None) = (pictures.next(), pictures.next()) else {
+        let (Some(_), None) = (pictures.next(), pictures.next()) else {
             return None;
         };
         let others_in_margin = handles
             .iter()
             .filter(|handle| handle.bbox != paint)
             .all(|handle| !handle.is_inline && handle.rotation_degrees == 0.0 && in_margin(&handle.bbox));
-        if !others_in_margin || image.is_inline || image.bbox != paint {
+        if !others_in_margin {
             return None;
         }
         let boxes = painted_boxes(doc.extract_painting_spans(index))?;
@@ -864,5 +864,169 @@ mod tests {
         assert!(!picture_proof(&prose_with(
             "BT /F1 0 Tf 1 0 0 1 300 400 Tm (Flat) Tj ET"
         )));
+    }
+
+    fn zlib(bytes: &[u8]) -> Vec<u8> {
+        use std::io::Write;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn ascii85(bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in bytes.chunks(4) {
+            let mut group = [0_u8; 4];
+            group[..chunk.len()].copy_from_slice(chunk);
+            let mut value = u32::from_be_bytes(group);
+            if chunk.len() == 4 && value == 0 {
+                out.push(b'z');
+                continue;
+            }
+            let mut digits = [0_u8; 5];
+            for digit in digits.iter_mut().rev() {
+                *digit = b'!' + u8::try_from(value % 85).unwrap();
+                value /= 85;
+            }
+            out.extend_from_slice(&digits[..chunk.len() + 1]);
+        }
+        out.extend_from_slice(b"~>");
+        out
+    }
+
+    /// The prose page with its picture stored by `encode`, which gets the samples and the image dictionary.
+    fn prose_picture_stored(encode: impl FnOnce(&[u8], &mut lopdf::Dictionary) -> Vec<u8>) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
+        let image = pdf.get_object_mut((6, 0)).unwrap().as_stream_mut().unwrap();
+        let samples = image.decompressed_content().unwrap();
+        let mut dict = image.dict.clone();
+        let data = encode(&samples, &mut dict);
+        image.dict = dict;
+        image.set_content(data);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    /// The prose page with its page content stored by `encode`, which gets the content and an empty dictionary.
+    fn prose_content_stored(encode: impl FnOnce(&[u8], &mut lopdf::Dictionary) -> Vec<u8>) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(PROSE).unwrap();
+        let page = pdf.get_pages()[&1];
+        let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
+        let content = pdf.get_page_content(page);
+        let mut dict = lopdf::Dictionary::new();
+        let data = encode(&content, &mut dict);
+        let stream = pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap();
+        stream.dict = dict;
+        stream.set_content(data);
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn picture_proof_reads_a_plain_flate_picture_and_not_a_predictor_picture() {
+        let width = 1224;
+        assert!(picture_proof(&prose_picture_stored(|samples, _| zlib(samples))));
+        let predicted = prose_picture_stored(|samples, dict| {
+            let mut rows = Vec::with_capacity(samples.len() + samples.len() / width);
+            for row in samples.chunks(width) {
+                rows.push(0);
+                rows.extend_from_slice(row);
+            }
+            let mut params = lopdf::Dictionary::new();
+            params.set("Predictor", 15);
+            params.set("Columns", i64::try_from(width).unwrap());
+            params.set("Colors", 1);
+            params.set("BitsPerComponent", 8);
+            dict.set("DecodeParms", lopdf::Object::Dictionary(params));
+            zlib(&rows)
+        });
+        assert!(
+            !picture_proof(&predicted),
+            "a picture with a predictor keeps the native route"
+        );
+    }
+
+    #[test]
+    fn picture_proof_leaves_an_unfiltered_picture_to_the_native_route() {
+        let unfiltered = prose_picture_stored(|samples, dict| {
+            dict.remove(b"Filter");
+            samples.to_vec()
+        });
+        assert!(
+            !picture_proof(&unfiltered),
+            "an unfiltered picture keeps the native route"
+        );
+    }
+
+    #[test]
+    fn picture_proof_leaves_a_jpeg_picture_to_the_native_route() {
+        let jpeg = prose_picture_stored(|samples, dict| {
+            let image = image::GrayImage::from_raw(1224, 1584, samples.to_vec()).unwrap();
+            let mut encoded = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut encoded, 90)
+                .encode_image(&image)
+                .unwrap();
+            dict.set("Filter", lopdf::Object::Name(b"DCTDecode".to_vec()));
+            encoded
+        });
+        assert!(!picture_proof(&jpeg), "a JPEG picture keeps the native route");
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_small_inline_picture_in_a_margin() {
+        let inline = "q 40 0 0 14 430 750 cm BI /W 2 /H 2 /CS /G /BPC 8 ID abcd EI Q";
+        assert!(!picture_proof(&prose_after(header_by_td, Some(inline))));
+    }
+
+    #[test]
+    fn picture_proof_refuses_a_small_turned_picture_in_a_margin() {
+        assert!(picture_proof(&prose_after(
+            header_by_td,
+            Some("q 40 0 0 14 430 750 cm /Lg Do Q")
+        )));
+        assert!(!picture_proof(&prose_after(
+            header_by_td,
+            Some("q 0 14 -40 0 470 750 cm /Lg Do Q")
+        )));
+    }
+
+    #[test]
+    fn picture_proof_refuses_an_inline_picture_drawn_on_the_scan() {
+        let inline = "q 612 0 0 792 0 0 cm BI /W 2 /H 2 /CS /G /BPC 8 ID abcd EI Q";
+        assert!(!picture_proof(&prose_after(|c| c, Some(inline))));
+    }
+
+    #[test]
+    fn picture_proof_reads_plain_flate_page_content_and_not_ascii85_content() {
+        let flate = prose_content_stored(|content, dict| {
+            dict.set("Filter", lopdf::Object::Name(b"FlateDecode".to_vec()));
+            zlib(content)
+        });
+        assert!(picture_proof(&flate), "Flate page content is read");
+        let wrapped = prose_content_stored(|content, dict| {
+            dict.set(
+                "Filter",
+                lopdf::Object::Array(vec![
+                    lopdf::Object::Name(b"ASCII85Decode".to_vec()),
+                    lopdf::Object::Name(b"FlateDecode".to_vec()),
+                ]),
+            );
+            ascii85(&zlib(content))
+        });
+        assert!(!picture_proof(&wrapped), "ASCII85 page content keeps the native route");
+    }
+
+    #[test]
+    fn picture_proof_leaves_page_content_with_decode_parameters_to_the_native_route() {
+        let with_parameters = prose_content_stored(|content, dict| {
+            dict.set("Filter", lopdf::Object::Name(b"FlateDecode".to_vec()));
+            let mut params = lopdf::Dictionary::new();
+            params.set("Predictor", 1);
+            dict.set("DecodeParms", lopdf::Object::Dictionary(params));
+            zlib(content)
+        });
+        assert!(!picture_proof(&with_parameters));
     }
 }
