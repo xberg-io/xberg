@@ -44,9 +44,11 @@ struct AutoGate {
 /// How much of the automatic route a run takes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GateScope {
-    /// The per-page quality gate, the script probes and the picture reads.
+    /// The per-page quality gate, the flagged pages, the script probes and the picture reads.
     Full,
-    /// Only the pages that are one picture of prose under a thin text layer.
+    /// Only the flagged pages of a text layer that holds words. The gate then has no failing page, so a
+    /// script probe has nothing to judge, and the flagged pages make it ask for a read, so it never
+    /// stops at native text. ~keep
     ProsePictures,
 }
 
@@ -86,11 +88,7 @@ pub(super) async fn route_auto_fallback(
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        ocr::OcrGateOutcome::UseNative if scope == GateScope::Full => {
-            probe_hidden_layers(route, routing, native_text).await?
-        }
-        #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
+        ocr::OcrGateOutcome::UseNative => probe_hidden_layers(route, routing, native_text).await?,
     };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let routed = read_picture_pages(route, routing, routed, &gate).await?;
@@ -136,15 +134,7 @@ async fn evaluate_auto_gate(
         }
     };
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    let mut script = if scope == GateScope::Full {
-        probe_native_script(route, routing, native_text, &mut decision).await?
-    } else {
-        ScriptProbe {
-            native_script_pages: Vec::new(),
-            probe_reads: None,
-            picture_candidates: Vec::new(),
-        }
-    };
+    let mut script = probe_native_script(route, routing, native_text, &mut decision).await?;
     #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
     let mut script = ScriptProbe {
         native_script_pages: Vec::new(),

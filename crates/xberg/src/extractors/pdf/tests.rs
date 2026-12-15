@@ -5191,7 +5191,7 @@ fn png_height(bytes: &[u8]) -> Option<u32> {
         not(target_arch = "wasm32")
     )
 ))]
-fn two_page_native_text_pdf() -> Vec<u8> {
+pub(super) fn two_page_native_text_pdf() -> Vec<u8> {
     native_text_pdf_with_optional_annotation(false)
 }
 

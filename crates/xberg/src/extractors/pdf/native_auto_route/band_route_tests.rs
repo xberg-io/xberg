@@ -7,6 +7,7 @@ use crate::extractors::pdf::extraction::OutlinedPages;
 use crate::pdf::metadata::{PdfExtractionMetadata, PdfMetadata};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BACKEND: &str = "band-route-backend";
 const PAGE: &[u8] = include_bytes!("../../../../tests/fixtures/ocr/detached_heading_frame_2497/heading-table-0.pdf");
@@ -16,11 +17,14 @@ const BODY: &str = "The committee met on Tuesday to discuss the budget for the c
                     Members agreed that the library needs new shelving before the spring.";
 const TWIN: &str = "- Quarterly - Review - 2025 -";
 
-struct RouteBackend;
+/// The images the stand-in backend has read.
+static READS: AtomicUsize = AtomicUsize::new(0);
+
+struct RouteBackend(String);
 
 impl Plugin for RouteBackend {
     fn name(&self) -> &str {
-        BACKEND
+        &self.0
     }
     fn version(&self) -> String {
         "1.0.0".to_owned()
@@ -42,6 +46,7 @@ impl OcrBackend for RouteBackend {
         true
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+        READS.fetch_add(1, Ordering::SeqCst);
         Ok(crate::ExtractedDocument {
             content: format!("{TWIN}\n{BODY}"),
             ..Default::default()
@@ -107,7 +112,7 @@ fn boundaries() -> Vec<crate::types::PageBoundary> {
 /// Run `read` on a route whose margin-only pages that keep their band are `band_kept`.
 macro_rules! on_route {
     ($band_kept:expr, |$route:ident| $read:expr) => {{
-        register_ocr_backend(Arc::new(RouteBackend)).unwrap();
+        register_ocr_backend(Arc::new(RouteBackend(BACKEND.to_owned()))).unwrap();
         let _guard = BackendGuard;
         let (config, metadata, boundaries) = (config(), metadata(), boundaries());
         let mut outlined = OutlinedPages {
@@ -250,4 +255,137 @@ fn the_route_keeps_the_script_rule_on_a_garbled_margin_only_page_in_a_native_scr
     });
     assert_eq!(band_kept, vec![2], "page 2 fails on size alone and takes the band rule");
     assert_eq!(native_script, vec![1], "the garbled page 1 keeps the script rule");
+}
+
+/// Three pages: a garbled page 1 that fails the quality gate, a page 2 that the provenance check flags, and
+/// a page 3 that the detector flags as one picture of prose. The full gate takes the first two as well; the
+/// prose-picture scope takes the detector's page alone and runs neither the page gate, the flagged-page union
+/// nor the script probe.
+async fn gate_of_three_pages(scope: GateScope) -> AutoGate {
+    let garbled = "កា ".repeat(50);
+    let prose = "The committee met on Tuesday to discuss the budget for the coming year and agreed on it.";
+    let text = format!("{garbled}{prose}{prose}");
+    let (end1, end2) = (garbled.len(), garbled.len() + prose.len());
+    let pages = [
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: end1,
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: end1,
+            byte_end: end2,
+            page_number: 2,
+        },
+        crate::types::PageBoundary {
+            byte_start: end2,
+            byte_end: text.len(),
+            page_number: 3,
+        },
+    ];
+    let mut flagged = metadata();
+    flagged.pdf_specific.page_count = Some(3);
+    flagged.pdf_specific.fabricated_text_pages = Some(vec![2]);
+    on_route!(&[] as &[u32], |route| {
+        route.pdf_metadata = &flagged;
+        route.boundaries = Some(&pages[..]);
+        route.outlined_ocr_pages.margin_only = vec![3];
+        let mut routing = OcrRoutingState::default();
+        evaluate_auto_gate(&mut route, &mut routing, &text, scope)
+            .await
+            .expect("the gate evaluates")
+            .1
+    })
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn the_prose_picture_scope_takes_the_detectors_page_and_no_page_of_the_quality_gate() {
+    let full = gate_of_three_pages(GateScope::Full).await;
+    let mut failing = full.failing_pages.clone();
+    failing.sort_unstable();
+    assert_eq!(
+        failing,
+        vec![1, 2, 3],
+        "the full gate takes the garbled, the flagged and the detector page"
+    );
+
+    let prose = gate_of_three_pages(GateScope::ProsePictures).await;
+    assert_eq!(prose.failing_pages, vec![3], "only the detector's page");
+    assert!(
+        prose.native_script_pages.is_empty(),
+        "no script probe: {:?}",
+        prose.native_script_pages
+    );
+    assert!(prose.probe_reads.is_none());
+}
+
+/// A default config has no OCR block, and the text layer holds words, so only the flagged page is read. The
+/// read keeps the native band lines of that page. The full gate would fail the thin page and replace it whole.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_default_config_reads_the_flagged_page_and_keeps_its_native_band_lines() {
+    let automatic = crate::core::config::OcrConfig::default().backend;
+    let _stand_in =
+        super::super::outline_ocr::default_backend::Swapped::replace(Some(Arc::new(RouteBackend(automatic))));
+    let default_config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let (text, _) = on_route!(&[] as &[u32], |route| {
+        route.config = &default_config;
+        route.outlined_ocr_pages.margin_only = vec![1];
+        let mut routing = OcrRoutingState::default();
+        super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
+            .await
+            .expect("the route reads the flagged page")
+    });
+    assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
+    assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
+}
+
+/// The default config reads the flagged page and nothing else: a garbled page 2 that the quality gate would
+/// read stays as the text layer holds it, and the backend sees one image.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_default_config_leaves_a_garbled_page_to_the_text_layer() {
+    let automatic = crate::core::config::OcrConfig::default().backend;
+    let _stand_in =
+        super::super::outline_ocr::default_backend::Swapped::replace(Some(Arc::new(RouteBackend(automatic))));
+    let default_config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    let garbled = "កា ".repeat(50);
+    let text = format!("{BAND}{garbled}");
+    let pages = [
+        crate::types::PageBoundary {
+            byte_start: 0,
+            byte_end: BAND.len(),
+            page_number: 1,
+        },
+        crate::types::PageBoundary {
+            byte_start: BAND.len(),
+            byte_end: text.len(),
+            page_number: 2,
+        },
+    ];
+    let mut two_pages = metadata();
+    two_pages.pdf_specific.page_count = Some(2);
+    let document = bytes::Bytes::from(super::super::tests::two_page_native_text_pdf());
+    READS.store(0, Ordering::SeqCst);
+    let (read, _) = on_route!(&[] as &[u32], |route| {
+        route.content = &document;
+        route.config = &default_config;
+        route.pdf_metadata = &two_pages;
+        route.boundaries = Some(&pages[..]);
+        route.outlined_ocr_pages.margin_only = vec![1];
+        let mut routing = OcrRoutingState::default();
+        super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
+            .await
+            .expect("the route reads the flagged page")
+    });
+    assert!(read.contains(&garbled), "the garbled page is not read: {read:?}");
+    assert_eq!(READS.load(Ordering::SeqCst), 1, "one page image is read");
+    assert!(read.contains(HEADER), "{read:?}");
 }

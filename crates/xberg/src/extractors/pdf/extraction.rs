@@ -56,6 +56,7 @@ pub(crate) struct OutlinedPages {
 #[cfg(feature = "pdf")]
 impl OutlinedPages {
     /// Whether the detector flagged any page.
+    #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
     pub(crate) fn has_pages(&self) -> bool {
         !(self.sparse_body.is_empty() && self.margin_only.is_empty())
     }

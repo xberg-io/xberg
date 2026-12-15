@@ -72,7 +72,7 @@ pub(super) fn candidates(
             // Hidden text that no OCR read can hold goes to the band rule, which puts each such line
             // before the read once, so the layer words and the picture words both reach the output. ~keep
             let scan = !outlined && raster.has_prose_picture(doc, index);
-            (outlined || scan || raster.has_prose(doc, index)).then(|| {
+            (outlined || scan).then(|| {
                 (
                     page,
                     margin_only || (scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index)),
@@ -257,6 +257,60 @@ fn aligned_rows(mut contours: Vec<Rect>) -> Vec<(Rect, usize)> {
         }
     }
     rows
+}
+
+#[cfg(test)]
+pub(super) mod default_backend {
+    //! Test control of the automatic OCR backend, the backend that the default `OcrConfig` names.
+    use crate::plugins::OcrBackend;
+    use std::sync::Arc;
+
+    /// Holds the registry without the automatic backend, and with `stand_in` in its place if one is given. The
+    /// registry gets its backend back when the guard drops, so a test that holds it runs serially.
+    pub(in crate::extractors::pdf) struct Swapped {
+        name: String,
+        prior: Option<Arc<dyn OcrBackend>>,
+        stand_in: bool,
+    }
+
+    impl Swapped {
+        pub(in crate::extractors::pdf) fn replace(stand_in: Option<Arc<dyn OcrBackend>>) -> Self {
+            crate::plugins::ensure_ocr_backends_initialized();
+            let name = crate::core::config::OcrConfig::default().backend;
+            let prior = crate::plugins::registry::get_ocr_backend_registry()
+                .read()
+                .get(&name)
+                .ok();
+            if prior.is_some() {
+                crate::plugins::unregister_ocr_backend(&name).unwrap();
+            }
+            let holds_stand_in = stand_in.is_some();
+            if let Some(backend) = stand_in {
+                assert_eq!(
+                    backend.name(),
+                    name,
+                    "the stand-in takes the name of the automatic backend"
+                );
+                crate::plugins::register_ocr_backend(backend).unwrap();
+            }
+            Self {
+                name,
+                prior,
+                stand_in: holds_stand_in,
+            }
+        }
+    }
+
+    impl Drop for Swapped {
+        fn drop(&mut self) {
+            if self.stand_in {
+                let _ = crate::plugins::unregister_ocr_backend(&self.name);
+            }
+            if let Some(prior) = self.prior.take() {
+                let _ = crate::plugins::register_ocr_backend(prior);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -578,10 +632,16 @@ mod tests {
     /// The one-picture page of prose, with its header and page number positioned by `Td`, which the stub audit
     /// of the raster proof refuses, and `extra` drawn after them.
     fn scanned_page(extra: &str) -> PdfDocument {
+        scanned_page_edited(|content| content, extra)
+    }
+
+    /// The page of [`scanned_page`] with its content stream changed by `edit` before the header and page number
+    /// are positioned.
+    fn scanned_page_edited(edit: impl FnOnce(String) -> String, extra: &str) -> PdfDocument {
         let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
         let page = pdf.get_pages()[&1];
         let [stream] = <[_; 1]>::try_from(pdf.get_page_contents(page)).unwrap();
-        let content = String::from_utf8(pdf.get_page_content(page)).unwrap();
+        let content = edit(String::from_utf8(pdf.get_page_content(page)).unwrap());
         let content = content
             .replace("1 0 0 1 72 740 Tm", "72 740 Td")
             .replace("1 0 0 1 280 40 Tm", "280 40 Td");
@@ -780,6 +840,7 @@ mod tests {
         assert!(with_block(|_| {}));
         assert!(!with_block(|config| config.ocr_near_empty_fallback = Some(false)));
         assert!(!with_block(|config| config.force_ocr = true));
+        assert!(!with_block(|config| config.force_ocr_pages = Some(vec![1])));
         assert!(!with_block(|config| config.disable_ocr = true));
         assert!(!with_block(
             |config| config.ocr_strategy = OcrStrategy::ScannedPages { min_confidence: 0.5 }
@@ -792,5 +853,55 @@ mod tests {
         let pages = pages_of(&scanned_page(hidden), "Hidden body line of the page");
         assert!(pages.margin_only.is_empty());
         assert_eq!(pages.sparse_body, vec![1]);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn a_config_without_an_ocr_block_needs_an_automatic_backend_for_the_search() {
+        crate::plugins::ensure_ocr_backends_initialized();
+        let without_block = ExtractionConfig::default();
+        let with_block = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        assert!(crate::plugins::registry::automatic_ocr_backend_is_registered());
+        assert!(requested(&without_block), "an automatic backend is registered");
+
+        let _without_backend = default_backend::Swapped::replace(None);
+        assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
+        assert!(!requested(&without_block), "no OCR block and no automatic backend");
+        assert!(requested(&with_block), "an OCR block names its own backend");
+    }
+
+    #[test]
+    fn a_page_that_paints_no_text_is_found_whatever_text_it_holds_that_does_not_paint() {
+        use crate::extractors::pdf::ocr::VisibleRasterProof;
+        let paints_no_text = |content: &str| VisibleRasterProof::paints_no_text(&page_with_content(content), 0);
+        assert!(paints_no_text("q Q"), "no text at all");
+        assert!(paints_no_text("BT /F1 12 Tf 72 400 Td (   ) Tj ET\n"), "blank text");
+        assert!(
+            paints_no_text("BT /F1 12 Tf 3 Tr 72 400 Td (Hidden) Tj ET\n"),
+            "render mode 3"
+        );
+        assert!(!paints_no_text("BT /F1 12 Tf 72 400 Td (Shown) Tj ET\n"));
+        let unreadable = VisibleRasterProof::paints_no_text(&page_with_content("q Q"), 5);
+        assert!(!unreadable, "a page that cannot be read counts as painting");
+    }
+
+    #[test]
+    fn a_picture_of_prose_whose_text_layer_paints_nothing_takes_the_band_rule() {
+        let hidden = |content: String| content.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr");
+        let pages = pages_of(&scanned_page_edited(hidden, ""), SCAN_TEXT);
+        assert_eq!(pages.margin_only, vec![1], "{:?}", pages.sparse_body);
+        assert!(pages.sparse_body.is_empty());
+    }
+
+    #[test]
+    fn an_outlined_page_with_hidden_body_text_keeps_the_native_line_check() {
+        let hidden = "BT /F1 12 Tf 3 Tr 72 500 Td (Hidden body line of the page) Tj ET\n";
+        let page = page_with_content(&(hidden.to_owned() + &outlined_rows_ops()));
+        let pages = pages_of(&page, "Hidden body line of the page");
+        assert_eq!(pages.sparse_body, vec![1], "{:?}", pages.margin_only);
+        assert!(pages.margin_only.is_empty());
     }
 }

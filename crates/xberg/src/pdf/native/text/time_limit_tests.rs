@@ -228,3 +228,46 @@ async fn native_pdf_cut_short_skips_chunk_embeddings() {
         result.processing_warnings
     );
 }
+
+/// The outline-OCR search runs after the text loop, so a cut-short run reports it as skipped when the
+/// default config would have run it: an automatic OCR backend is registered and the near-empty
+/// fallback is not off. The layer of the cut-short document holds text, so only a search that does not
+/// wait for an empty layer lists it.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[tokio::test(flavor = "multi_thread")]
+async fn native_pdf_cut_short_reports_the_skipped_outline_search_on_a_text_layer() {
+    let skipped_stages = |result: &ExtractedDocument| {
+        result
+            .processing_warnings
+            .iter()
+            .filter(|warning| warning.source == "pdf_time_limit")
+            .map(|warning| warning.message.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    let result = extract_held(1, &timed_config()).await;
+    assert!(
+        crate::plugins::registry::automatic_ocr_backend_is_registered(),
+        "the run needs an automatic OCR backend"
+    );
+    assert!(
+        skipped_stages(&result)
+            .iter()
+            .any(|message| message.contains("outline OCR candidates")),
+        "the skipped search must be reported: {:?}",
+        result.processing_warnings
+    );
+
+    let refused = ExtractionConfig {
+        ocr_near_empty_fallback: Some(false),
+        ..timed_config()
+    };
+    let result = extract_held(1, &refused).await;
+    assert!(
+        skipped_stages(&result)
+            .iter()
+            .all(|message| !message.contains("outline OCR candidates")),
+        "a run that refuses the automatic route has no search to skip: {:?}",
+        result.processing_warnings
+    );
+}
