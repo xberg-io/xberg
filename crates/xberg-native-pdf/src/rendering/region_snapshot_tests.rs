@@ -239,39 +239,62 @@ fn region_snapshot_restores_only_its_rectangle() {
     assert_eq!(RgbaSnapshot::region(&pixmap, None).rows().count(), 0);
 }
 
-#[test]
-fn knockout_group_showing_type3_glyphs_past_its_clip_matches_the_whole_page_snapshot() {
-    // A Type 3 glyph procedure ignores the group's clip, so these two overlapping translucent
-    // glyphs paint well outside the 10-point /BBox, where they must still knock each other out.
-    let content = "BT /T3 20 Tf 25 25 Td (a) Tj 6 6 Td (a) Tj ET";
-    let doc = group_document("/ca 1", "/I false /K true", "[30 30 40 40]", content);
-    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
-    assert!(
-        narrowed == full,
-        "Type 3 glyphs must knock out as with whole-page snapshots"
-    );
-    assert!(full_bytes > 0, "the control must take a knockout snapshot");
-    assert_eq!(
-        narrowed_bytes, full_bytes,
-        "a group showing Type 3 text keeps the whole page"
-    );
+/// The group clip of the Type 3 knockout cases: the 10-point square at (30, 30).
+const TYPE3_GROUP_BBOX: &str = "[30 30 40 40]";
+
+/// The page pixel at device (`x`, `y`).
+fn pixel(data: &[u8], x: u32, y: u32) -> &[u8] {
+    let start = ((y * SIZE + x) * 4) as usize;
+    &data[start..start + 4]
+}
+
+/// Renders a knockout group showing Type 3 glyphs that reach past its `/BBox`: the snapshot is
+/// narrowed to the clip, renders as the whole-page one does, and nothing is painted outside it.
+fn assert_type3_knockout_is_confined(content: &str, case: &str) -> Vec<u8> {
+    let doc = group_document("/ca 1", "/I false /K true", TYPE3_GROUP_BBOX, content);
+    assert_narrowed_matches_full(&doc, case);
+    let ((image, _), _) = render_both(&doc);
+    let backdrop = pixel(&image, 0, 0);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            // The /BBox in device space, plus the pixel its anti-aliased edge may reach.
+            if !((29..41).contains(&x) && (23..35).contains(&y)) {
+                assert_eq!(pixel(&image, x, y), backdrop, "{case}: pixel ({x}, {y})");
+            }
+        }
+    }
+    image
 }
 
 #[test]
-fn knockout_group_showing_type3_glyphs_selected_by_ext_g_state_keeps_the_whole_page() {
-    // `/F1` is not Type 3; the font in force is not either until the `gs` selects one by reference (#4223).
+fn knockout_group_showing_type3_glyphs_past_its_clip_narrows_to_the_clip() {
+    let content = "BT /T3 20 Tf 25 25 Td (a) Tj 6 6 Td (a) Tj ET";
+    let image = assert_type3_knockout_is_confined(content, "Tf");
+    assert_ne!(pixel(&image, 35, 29), pixel(&image, 0, 0), "the glyphs paint");
+}
+
+#[test]
+fn knockout_group_showing_type3_glyphs_selected_by_ext_g_state_narrows_to_the_clip() {
+    // `/F1` is not Type 3; the `gs` selects a Type 3 font by reference (#4223).
     let content = "BT /F1 20 Tf 25 25 Td /T3Font gs (a) Tj 6 6 Td (a) Tj ET";
-    let doc = group_document("/ca 1", "/I false /K true", "[30 30 40 40]", content);
-    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
-    assert!(
-        narrowed == full,
-        "Type 3 glyphs must knock out as with whole-page snapshots"
-    );
-    assert!(full_bytes > 0, "the control must take a knockout snapshot");
-    assert_eq!(
-        narrowed_bytes, full_bytes,
-        "a group showing Type 3 text keeps the whole page"
-    );
+    let image = assert_type3_knockout_is_confined(content, "gs font");
+    assert_ne!(pixel(&image, 35, 29), pixel(&image, 0, 0), "the glyphs paint");
+}
+
+#[test]
+fn knockout_group_showing_type3_glyphs_in_text_clip_modes_narrows_to_the_clip() {
+    for mode in 4..=7 {
+        // A paint after ET runs under whatever clip the text object left behind.
+        let content = format!("BT {mode} Tr /T3 20 Tf 25 25 Td (a) Tj 6 6 Td (a) Tj ET 0 0.5 0 rg 34 24 20 20 re f");
+        let image = assert_type3_knockout_is_confined(&content, &format!("Tr {mode}"));
+        let backdrop = pixel(&image, 0, 0);
+        assert_eq!(
+            pixel(&image, 31, 32) != backdrop,
+            mode != 7,
+            "Tr {mode}: glyphs paint in modes 4 to 6 only"
+        );
+        assert_ne!(pixel(&image, 37, 29), backdrop, "Tr {mode}: the paint after ET lands");
+    }
 }
 
 #[test]
