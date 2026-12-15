@@ -18,8 +18,8 @@ fn configured_preprocessing_raises_only_the_unconfigured_render_target() {
         (300, 300)
     );
     let images = crate::core::config::ImageExtractionConfig {
-        target_dpi: 150,
-        auto_adjust_dpi: false,
+        target_dpi: Some(150),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     assert_eq!(
@@ -261,48 +261,76 @@ fn every_dpi_setting_of_an_images_block_decides_the_scan_render() {
         0,
     ))
     .unwrap();
-    let defaults = ImageExtractionConfig::default;
+    // A field written with its default value is still set: this 200 dpi scan renders at 300 once
+    // `target_dpi: 300` is given, and at 200 without any DPI field (see the test above).
     for (images, expected) in [
         (
             ImageExtractionConfig {
-                target_dpi: 400,
-                ..defaults()
+                target_dpi: Some(400),
+                ..Default::default()
             },
             400,
         ),
         (
             ImageExtractionConfig {
-                auto_adjust_dpi: false,
-                ..defaults()
+                target_dpi: Some(300),
+                ..Default::default()
             },
             300,
         ),
         (
             ImageExtractionConfig {
-                min_dpi: 250,
-                ..defaults()
-            },
-            300,
-        ),
-        // The CLI marks a passed `--target-dpi 300` this way. ~keep
-        (
-            ImageExtractionConfig {
-                max_dpi: 601,
-                ..defaults()
+                auto_adjust_dpi: Some(true),
+                ..Default::default()
             },
             300,
         ),
         (
             ImageExtractionConfig {
-                max_dpi: 250,
-                ..defaults()
+                auto_adjust_dpi: Some(false),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                min_dpi: Some(72),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                min_dpi: Some(250),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_dpi: Some(600),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_dpi: Some(250),
+                ..Default::default()
             },
             250,
         ),
         (
             ImageExtractionConfig {
-                max_image_dimension: 300,
-                ..defaults()
+                max_image_dimension: Some(4096),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_image_dimension: Some(300),
+                ..Default::default()
             },
             150,
         ),
@@ -312,5 +340,29 @@ fn every_dpi_setting_of_an_images_block_decides_the_scan_render() {
             (expected, expected),
             "{images:?}"
         );
+    }
+}
+
+#[test]
+fn images_block_is_set_only_when_a_field_differs_from_the_unset_default() {
+    use crate::core::config::ImageExtractionConfig;
+
+    assert!(!images_block_is_set(None));
+    assert!(!images_block_is_set(Some(&ImageExtractionConfig::default())));
+    for images in [
+        ImageExtractionConfig {
+            target_dpi: Some(300),
+            ..Default::default()
+        },
+        ImageExtractionConfig {
+            include_page_rasters: true,
+            ..Default::default()
+        },
+        ImageExtractionConfig {
+            inject_placeholders: false,
+            ..Default::default()
+        },
+    ] {
+        assert!(images_block_is_set(Some(&images)), "{images:?}");
     }
 }

@@ -23,7 +23,7 @@ fn prepare_contrast_downscale(limit: usize) -> crate::Result<super::PreparedOcrI
             ..Default::default()
         },
         Some(&crate::core::config::ImageExtractionConfig {
-            auto_adjust_dpi: false,
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         }),
         false,

@@ -429,7 +429,7 @@ impl Preparation<'_> {
         target_dpi: i32,
     ) -> crate::Result<PreparedOcrImage> {
         let images = ImageExtractionConfig {
-            auto_adjust_dpi: false,
+            auto_adjust_dpi: Some(false),
             ..self.images.cloned().unwrap_or_default()
         };
         let bounded_policy = ImagePreprocessingConfig {
@@ -723,7 +723,7 @@ mod tests {
                 ..Default::default()
             },
             Some(&ImageExtractionConfig {
-                auto_adjust_dpi: false,
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }),
             false,
@@ -903,7 +903,7 @@ mod tests {
             ..Default::default()
         };
         let images = ImageExtractionConfig {
-            auto_adjust_dpi: false,
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
         prepare_encoded_ocr_image(

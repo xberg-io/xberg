@@ -27,7 +27,7 @@ fn configured_density_requires_builtin_forced_ocr() {
     assert_eq!(configured_preprocessing_render_dpi(&automatic, ocr, true), None);
     let explicit = ExtractionConfig {
         images: Some(crate::core::config::ImageExtractionConfig {
-            target_dpi: 200,
+            target_dpi: Some(200),
             ..Default::default()
         }),
         ..config.clone()
@@ -282,8 +282,8 @@ fn prepared_layout_inputs(pdf: &[u8]) -> PreparedLayoutInputs {
     let limits = crate::extractors::security::SecurityLimits::default();
     let document = xberg_native_pdf::PdfDocument::from_bytes(pdf.to_vec()).unwrap();
     let images = crate::core::config::ImageExtractionConfig {
-        target_dpi: crate::image::dpi::DEFAULT_PDF_RENDER_DPI,
-        auto_adjust_dpi: false,
+        target_dpi: Some(crate::image::dpi::DEFAULT_PDF_RENDER_DPI),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     let (rendered, _) = crate::pdf::render::render_pdf_ocr_page_with_dpi(&document, 0, Some(&images), &limits).unwrap();

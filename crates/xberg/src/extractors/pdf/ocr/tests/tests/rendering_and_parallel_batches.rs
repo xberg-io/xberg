@@ -877,10 +877,10 @@ fn estimate_png_encode_page_peak_bytes_matches_hand_computed_accounting() {
 #[test]
 fn batch_width_shrinks_for_pages_that_cost_more_to_render() {
     let images_config = crate::core::config::ImageExtractionConfig {
-        target_dpi: 600,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 600,
+        target_dpi: Some(600),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         ..Default::default()
     };
     let letter_at_default_dpi = ocr_page_working_set_bytes(612.0, 792.0, None);
@@ -1265,10 +1265,10 @@ fn batch_width_follows_the_recognition_sessions_that_read_it() {
 #[test]
 fn page_working_set_counts_the_rgba_render_bitmap() {
     let images_config = crate::core::config::ImageExtractionConfig {
-        target_dpi: 300,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 300,
+        target_dpi: Some(300),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(300),
         ..Default::default()
     };
     // Letter at 300 DPI is 2550x3300.

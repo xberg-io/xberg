@@ -138,37 +138,53 @@ pub(crate) fn effective_pdf_render_dpi(
     let Some(images_config) = images_config else {
         return DEFAULT_PDF_RENDER_DPI;
     };
-    let clamped_target = images_config
-        .target_dpi
-        .clamp(images_config.min_dpi, images_config.max_dpi);
-    if !images_config.auto_adjust_dpi {
+    let dpi = crate::types::ImageDpiConfig::from(images_config);
+    let clamped_target = dpi.target_dpi.clamp(dpi.min_dpi, dpi.max_dpi);
+    if !dpi.auto_adjust_dpi {
         return clamped_target;
     }
     let dimension_constrained = calculate_dimension_constrained_dpi(
         page_width_pt / PDF_POINTS_PER_INCH,
         page_height_pt / PDF_POINTS_PER_INCH,
         clamped_target,
-        images_config.max_image_dimension,
+        dpi.max_image_dimension,
     );
-    dimension_constrained.clamp(images_config.min_dpi, images_config.max_dpi)
+    dimension_constrained.clamp(dpi.min_dpi, dpi.max_dpi)
 }
 
-/// The `images` block, only if it sets a render DPI: some DPI field differs from its default.
-///
-/// The fields are not optional, so a field written with its default value reads as unset. A block
-/// set for another reason, such as `inject_placeholders`, leaves the OCR render alone (#4346). ~keep
+/// The `images` block, only if it sets a render DPI field. A block that sets none, such as one
+/// written only for `inject_placeholders`, counts as absent and leaves the OCR render alone
+/// (#4346). A field set to its default value still counts as set.
 #[cfg(feature = "pdf")]
 pub(crate) fn render_dpi_settings(
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> Option<&crate::core::config::ImageExtractionConfig> {
-    let defaults = crate::core::config::ImageExtractionConfig::default();
     images_config.filter(|images| {
-        images.target_dpi != defaults.target_dpi
-            || images.min_dpi != defaults.min_dpi
-            || images.max_dpi != defaults.max_dpi
-            || images.max_image_dimension != defaults.max_image_dimension
-            || images.auto_adjust_dpi != defaults.auto_adjust_dpi
+        images.target_dpi.is_some()
+            || images.min_dpi.is_some()
+            || images.max_dpi.is_some()
+            || images.max_image_dimension.is_some()
+            || images.auto_adjust_dpi.is_some()
     })
+}
+
+/// Whether the `images` block differs from `ImageExtractionConfig::default()` in any field.
+///
+/// The OCR fast paths that decline when `images` is set ask this instead of `is_some()`: a block
+/// with every field unset is the same request as no block (#4346). Any other field, such as
+/// `include_page_rasters`, still counts, and so does a block that cannot be compared.
+#[cfg(feature = "pdf")]
+pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::ImageExtractionConfig>) -> bool {
+    let Some(images) = images_config else {
+        return false;
+    };
+    match (
+        serde_json::to_value(images),
+        serde_json::to_value(crate::core::config::ImageExtractionConfig::default()),
+    ) {
+        (Ok(actual), Ok(default)) => actual != default,
+        _ => true,
+    }
 }
 
 /// The DPI to render `page_idx` of `doc` at for OCR.
@@ -428,10 +444,10 @@ mod tests {
     #[test]
     fn effective_pdf_render_dpi_honours_target_dpi_without_auto_adjust() {
         let images_config = crate::core::config::ImageExtractionConfig {
-            target_dpi: 600,
-            auto_adjust_dpi: false,
-            min_dpi: 72,
-            max_dpi: 600,
+            target_dpi: Some(600),
+            auto_adjust_dpi: Some(false),
+            min_dpi: Some(72),
+            max_dpi: Some(600),
             ..Default::default()
         };
         assert_eq!(effective_pdf_render_dpi(Some(&images_config), 612.0, 792.0), 600);
@@ -443,19 +459,19 @@ mod tests {
     #[test]
     fn effective_pdf_render_dpi_clamps_target_dpi_to_min_max() {
         let over_max = crate::core::config::ImageExtractionConfig {
-            target_dpi: 1200,
-            auto_adjust_dpi: false,
-            min_dpi: 72,
-            max_dpi: 600,
+            target_dpi: Some(1200),
+            auto_adjust_dpi: Some(false),
+            min_dpi: Some(72),
+            max_dpi: Some(600),
             ..Default::default()
         };
         assert_eq!(effective_pdf_render_dpi(Some(&over_max), 612.0, 792.0), 600);
 
         let under_min = crate::core::config::ImageExtractionConfig {
-            target_dpi: 50,
-            auto_adjust_dpi: false,
-            min_dpi: 72,
-            max_dpi: 600,
+            target_dpi: Some(50),
+            auto_adjust_dpi: Some(false),
+            min_dpi: Some(72),
+            max_dpi: Some(600),
             ..Default::default()
         };
         assert_eq!(effective_pdf_render_dpi(Some(&under_min), 612.0, 792.0), 72);
@@ -469,11 +485,11 @@ mod tests {
     #[test]
     fn effective_pdf_render_dpi_auto_adjusts_for_max_image_dimension() {
         let images_config = crate::core::config::ImageExtractionConfig {
-            target_dpi: 600,
-            auto_adjust_dpi: true,
-            max_image_dimension: 2000,
-            min_dpi: 72,
-            max_dpi: 600,
+            target_dpi: Some(600),
+            auto_adjust_dpi: Some(true),
+            max_image_dimension: Some(2000),
+            min_dpi: Some(72),
+            max_dpi: Some(600),
             ..Default::default()
         };
         // An 8.5x11in Letter page at 600 DPI is 5100x6600px, well past a 2000px cap; the

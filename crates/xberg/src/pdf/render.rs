@@ -1038,7 +1038,9 @@ pub(crate) fn render_pdf_layout_page(
         return render_page_with_options(doc, page_index, &options, Some(max_working_bytes)).map(LayoutRaster::Png);
     }
     let minimum_dpi = images_config
-        .map_or(POINT_DPI, |images| (images.min_dpi.max(1) as u32).max(POINT_DPI))
+        .map_or(POINT_DPI, |images| {
+            (crate::types::ImageDpiConfig::from(images).min_dpi.max(1) as u32).max(POINT_DPI)
+        })
         .min(options.dpi);
     // RGB8 straight from the canvas: the PNG this used to encode was decoded right back to RGB8,
     // and the bridge reproduces those exact pixels under the same render budget. ~keep

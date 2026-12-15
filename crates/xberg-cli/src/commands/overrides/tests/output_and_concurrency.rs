@@ -39,22 +39,21 @@ fn test_extract_images_applied() {
     overrides.apply(&mut config);
     let images = config.images.unwrap();
     assert!(images.extract_images);
-    assert_eq!(images.target_dpi, 150);
+    assert_eq!(images.target_dpi, Some(150));
 }
 
-/// #4346: `--target-dpi 300` equals the default, and must still read as a set render DPI. ~keep
+/// #4346: `--target-dpi 300` equals the default and still counts as a set render DPI. ~keep
 #[test]
 fn test_target_dpi_flag_at_the_default_value_is_still_a_dpi_setting() {
-    let defaults = xberg::ImageExtractionConfig::default();
     let mut config = ExtractionConfig::default();
     let overrides = ExtractionOverrides {
-        target_dpi: Some(defaults.target_dpi),
+        target_dpi: Some(300),
         ..default_overrides()
     };
     overrides.apply(&mut config);
     let images = config.images.unwrap();
-    assert_eq!(images.target_dpi, defaults.target_dpi);
-    assert_eq!(images.max_dpi, defaults.max_dpi + 1);
+    assert_eq!(images.target_dpi, Some(300));
+    assert_eq!(images.max_dpi, None);
 }
 
 #[cfg(feature = "analysis")]
