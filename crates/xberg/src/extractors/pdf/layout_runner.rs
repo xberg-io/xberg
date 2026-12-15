@@ -59,6 +59,9 @@ pub(super) enum GatedPageHandling {
     /// for gated pages (see [`render_failure_placeholder`]); downstream
     /// markdown consumers never read it because gated pages have no hints.
     SkipRender,
+    /// [`Self::SkipRender`] for gated pages, but every rendered raster is kept, because OCR may
+    /// reuse them: a pruned page makes OCR render its own, which changes the OCR text.
+    SkipRenderKeepRasters,
     /// Render the page raster but skip model inference for gated pages.
     ///
     /// Only the OCR entry point constructs this, so builds without an OCR
@@ -532,7 +535,11 @@ fn render_layout_slot(
         displayed_page_dimensions(media_width, media_height, rotation)
     };
     let run_inference = gate_selects_page(gate_decisions, page_index);
-    let skip_render = !run_inference && gated_handling == GatedPageHandling::SkipRender;
+    let skip_render = !run_inference
+        && matches!(
+            gated_handling,
+            GatedPageHandling::SkipRender | GatedPageHandling::SkipRenderKeepRasters
+        );
     let (image, render_failure, raster_dpi) = if skip_render {
         (None, None, None)
     } else {
@@ -748,6 +755,13 @@ impl ChunkedLayout {
     }
 }
 
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+impl GatedPageHandling {
+    fn prunes_unread_rasters(self) -> bool {
+        self == Self::SkipRender
+    }
+}
+
 /// Render, detect and assemble every page, in chunks of at most [`LAYOUT_BATCH_CHUNK_SIZE`] pages
 /// that [`ChunkFootprint::fits`] admits. See [`for_each_layout_chunk`] for how chunks form.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
@@ -763,7 +777,7 @@ fn detect_layout_pages(
     render_ahead: usize,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
-    let mut output = ChunkedLayout::with_capacity(page_count, gated_handling == GatedPageHandling::SkipRender);
+    let mut output = ChunkedLayout::with_capacity(page_count, gated_handling.prunes_unread_rasters());
     for_each_layout_chunk(
         LayoutPages {
             doc,
@@ -1552,6 +1566,17 @@ pub(super) fn layout_failure_warning(error: &crate::XbergError) -> crate::types:
     }
 }
 
+/// The markdown layout pass runs before OCR routing, so it cannot tell which pages OCR will
+/// take; it keeps every raster unless OCR is off.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn markdown_gated_handling(config: &ExtractionConfig) -> GatedPageHandling {
+    if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && !config.effective_disable_ocr() {
+        GatedPageHandling::SkipRenderKeepRasters
+    } else {
+        GatedPageHandling::SkipRender
+    }
+}
+
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     content: bytes::Bytes,
@@ -1574,7 +1599,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         content,
         layout_config.as_ref(),
         thread_budget,
-        GatedPageHandling::SkipRender,
+        markdown_gated_handling(config),
         RenderBudget {
             security_limits,
             images_config: config.images.as_ref(),
@@ -2250,6 +2275,31 @@ mod tests {
         assert_eq!(kept[1].dimensions(), (1275, 1650));
         assert_eq!(
             kept[0].dimensions(),
+            (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE)
+        );
+    }
+
+    #[test]
+    fn a_page_ocr_may_route_keeps_its_raster_and_a_page_no_ocr_reads_is_pruned() {
+        use crate::pdf::structure::types::LayoutHintClass::Text;
+
+        let raster_after = |config: &crate::core::config::ExtractionConfig| {
+            let mut layout =
+                super::ChunkedLayout::with_capacity(1, super::markdown_gated_handling(config).prunes_unread_rasters());
+            layout
+                .retain_raster(image::RgbImage::new(100, 120), &[hint(Text)])
+                .dimensions()
+        };
+
+        let ocr_on = crate::core::config::ExtractionConfig::default();
+        assert_eq!(raster_after(&ocr_on), (100, 120));
+
+        let ocr_off = crate::core::config::ExtractionConfig {
+            disable_ocr: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            raster_after(&ocr_off),
             (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE)
         );
     }
