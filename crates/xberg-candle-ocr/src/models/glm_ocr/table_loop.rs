@@ -12,8 +12,9 @@
 // cells after about 128 tokens. A real table with this many identical cells in a row is cut too.
 const RUNAWAY_CELL_RUN: usize = 32;
 
-/// Closing tags after which a truncated table can be cut without leaving half a cell.
-const COMPLETE_TAGS: [&str; 5] = ["</td>", "</th>", "</tr>", "</thead>", "</tbody>"];
+/// Closing tags after which a truncated table can be cut without leaving half a cell. `</table>`
+/// keeps a closed nested table closed, so the appended closers reach the tables around it.
+const COMPLETE_TAGS: [&str; 6] = ["</td>", "</th>", "</tr>", "</thead>", "</tbody>", "</table>"];
 
 /// The byte offset just past the first cell of the first run of [`RUNAWAY_CELL_RUN`] identical
 /// cells, or `None` when `text` holds no such run.
@@ -31,10 +32,13 @@ pub(super) fn runaway_cell_run(text: &str) -> Option<usize> {
         match tag.split_ascii_whitespace().next() {
             Some("td" | "th") if !closing => content_start = Some(end),
             Some("td" | "th") => {
-                let Some(from) = content_start.take() else {
+                // ~keep: the content starts after this `<` when this "closing tag" lies inside
+                // the opening tag (`<td </td>`, or `</td>` in an attribute value).
+                let Some(content) = content_start.and_then(|from| text.get(from..start)) else {
                     continue;
                 };
-                let content = text[from..start].trim();
+                content_start = None;
+                let content = content.trim();
                 if previous == Some(content) {
                     run += 1;
                 } else {
@@ -145,5 +149,29 @@ mod tests {
         for text in ["<table><tr><td>a</td></tr></table>\n\ntail <td", "no table here"] {
             assert_eq!(repair_truncated_output(text), text);
         }
+    }
+
+    #[test]
+    fn should_not_panic_on_a_closing_tag_inside_an_opening_tag() {
+        for text in [
+            "<td </td>",
+            "<th </th>",
+            "<td title=\"</td>\">x</td>",
+            "<th title=\"</th>\">x</th>",
+        ] {
+            assert_eq!(runaway_cell_run(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn should_still_count_cells_whose_attribute_holds_a_closing_tag() {
+        let cells = "<td title=\"</td>\">x</td>".repeat(RUNAWAY_CELL_RUN);
+        assert!(runaway_cell_run(&cells).is_some());
+    }
+
+    #[test]
+    fn should_close_the_outer_table_after_a_closed_nested_table() {
+        let text = "<table><tr><td><table><tr><td>x</td></tr></table>";
+        assert_eq!(repair_truncated_output(text), format!("{text}</table>"));
     }
 }
