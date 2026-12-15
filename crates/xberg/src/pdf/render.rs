@@ -1351,18 +1351,14 @@ pub(crate) fn render_open_pdf_page_to_png(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     dpi: Option<i32>,
-    security_limits: Option<&crate::extractors::security::SecurityLimits>,
+    max_raster_working_bytes: Option<usize>,
 ) -> Result<Vec<u8>> {
     let render_dpi = dpi.unwrap_or(150).max(1) as u32;
-    let rendered = render_page_with_safeguards(
-        doc,
-        page_index,
-        render_dpi,
-        security_limits.map(|limits| limits.max_content_size),
-    )
-    .map_err(|e| XbergError::Parsing {
-        message: format!("Failed to render page {page_index}: {e}"),
-        source: None,
+    let rendered = render_page_with_safeguards(doc, page_index, render_dpi, max_raster_working_bytes).map_err(|e| {
+        XbergError::Parsing {
+            message: format!("Failed to render page {page_index}: {e}"),
+            source: None,
+        }
     })?;
 
     Ok(rendered.data)
@@ -1406,6 +1402,11 @@ impl PdfRenderSession {
     /// Returns `XbergError::Parsing` if `page_index` is out of range or the page
     /// cannot be rendered.
     pub fn render_page_to_png(&self, page_index: usize, dpi: Option<i32>) -> Result<Vec<u8>> {
+        self.check_page_index(page_index)?;
+        render_open_pdf_page_to_png(&self.document, page_index, dpi, None)
+    }
+
+    fn check_page_index(&self, page_index: usize) -> Result<()> {
         if page_index >= self.page_count {
             return Err(XbergError::Parsing {
                 message: format!(
@@ -1416,7 +1417,7 @@ impl PdfRenderSession {
             });
         }
 
-        render_open_pdf_page_to_png(&self.document, page_index, dpi, None)
+        Ok(())
     }
 }
 
@@ -1447,6 +1448,66 @@ pub fn render_pdf_page_to_png(
     password: Option<&str>,
 ) -> Result<Vec<u8>> {
     PdfRenderSession::open(pdf_bytes, password)?.render_page_to_png(page_index, dpi)
+}
+
+/// Explicit byte limits for rendering one PDF page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(alef, alef(skip))]
+pub struct PdfPageRenderLimits {
+    /// Maximum number of source bytes admitted before the PDF is copied or parsed.
+    pub max_input_bytes: std::num::NonZeroUsize,
+    /// Working byte allowance for the native page canvas, sidecar planes and estimated PNG work.
+    pub max_raster_working_bytes: std::num::NonZeroUsize,
+    /// Maximum length of the actual encoded PNG returned to the caller.
+    pub max_output_bytes: std::num::NonZeroUsize,
+}
+
+/// Render a single zero-based PDF page as a PNG with explicit byte limits.
+///
+/// This synchronous worker entry point checks input length before parsing, validates the requested
+/// page before raster work, and uses the native checked raster allowance. It checks the PNG length
+/// after encoding, before returning bytes. The raster allowance covers the native render allocations
+/// it accounts for. It does not bound total process memory or PDF parser work.
+///
+/// For untrusted inputs, the caller must run this function in an isolated, killable process with a
+/// memory limit and a wall-clock deadline, and cap the input before reading it into memory. A timeout
+/// on an awaiting thread does not stop synchronous PDF work.
+///
+/// # Errors
+///
+/// Returns a validation error when the input is empty or over its limit, or the encoded PNG exceeds
+/// its limit. Invalid PDFs, out-of-range pages and failures under the raster allowance return errors.
+#[cfg_attr(alef, alef(skip))]
+pub fn render_pdf_page_to_png_with_limits(
+    pdf_bytes: &[u8],
+    page_index: usize,
+    dpi: Option<i32>,
+    password: Option<&str>,
+    limits: PdfPageRenderLimits,
+) -> Result<Vec<u8>> {
+    if pdf_bytes.is_empty() || pdf_bytes.len() > limits.max_input_bytes.get() {
+        return Err(XbergError::Validation {
+            message: "PDF input is empty or exceeds the page render input limit".into(),
+            source: None,
+        });
+    }
+
+    let session = PdfRenderSession::open(pdf_bytes, password)?;
+    session.check_page_index(page_index)?;
+    let png = render_open_pdf_page_to_png(
+        &session.document,
+        page_index,
+        dpi,
+        Some(limits.max_raster_working_bytes.get()),
+    )?;
+
+    if png.len() > limits.max_output_bytes.get() {
+        return Err(XbergError::Validation {
+            message: "PDF page PNG exceeds the page render output limit".into(),
+            source: None,
+        });
+    }
+    Ok(png)
 }
 
 /// Count the pages in a PDF without rendering any of them.
@@ -1780,6 +1841,72 @@ mod tests {
             .render_page_to_png(1, Some(72))
             .expect_err("out-of-range page must fail");
         assert!(error.to_string().contains("document has 1 pages"));
+    }
+
+    #[test]
+    fn bounded_single_page_render_enforces_each_byte_limit_and_page_index() {
+        use std::num::NonZeroUsize;
+
+        let pdf = build_minimal_pdf_with_mediabox(612.0, 792.0);
+        let limits = PdfPageRenderLimits {
+            max_input_bytes: NonZeroUsize::new(pdf.len()).unwrap(),
+            max_raster_working_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
+            max_output_bytes: NonZeroUsize::new(1024 * 1024).unwrap(),
+        };
+        let png =
+            render_pdf_page_to_png_with_limits(&pdf, 0, Some(72), None, limits).expect("a single page fits all limits");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(
+            png,
+            render_pdf_page_to_png_with_limits(
+                &pdf,
+                0,
+                Some(72),
+                None,
+                PdfPageRenderLimits {
+                    max_output_bytes: NonZeroUsize::new(png.len()).unwrap(),
+                    ..limits
+                },
+            )
+            .expect("an exact PNG limit is inclusive")
+        );
+
+        let source_refused = render_pdf_page_to_png_with_limits(
+            &pdf,
+            0,
+            Some(72),
+            None,
+            PdfPageRenderLimits {
+                max_input_bytes: NonZeroUsize::new(pdf.len() - 1).unwrap(),
+                ..limits
+            },
+        )
+        .expect_err("the same valid PDF exceeds the source cap");
+        assert!(source_refused.to_string().contains("input limit"));
+
+        let raster_limited = PdfPageRenderLimits {
+            max_raster_working_bytes: NonZeroUsize::MIN,
+            ..limits
+        };
+        let raster_refused = render_pdf_page_to_png_with_limits(&pdf, 0, Some(72), None, raster_limited)
+            .expect_err("the native raster budget must be passed to the renderer");
+        assert!(raster_refused.to_string().contains("Failed to render page"));
+        let page_refused = render_pdf_page_to_png_with_limits(&pdf, 1, Some(72), None, raster_limited)
+            .expect_err("out-of-range pages fail before raster admission");
+        assert!(page_refused.to_string().contains("out of range"));
+
+        let output_refused = render_pdf_page_to_png_with_limits(
+            &pdf,
+            0,
+            Some(72),
+            None,
+            PdfPageRenderLimits {
+                max_output_bytes: NonZeroUsize::new(png.len() - 1).unwrap(),
+                ..limits
+            },
+        )
+        .expect_err("the same page exceeds the actual encoded output cap");
+        assert!(output_refused.to_string().contains("output limit"));
     }
 
     #[test]
