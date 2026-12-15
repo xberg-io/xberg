@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Choose the test documents that a push can change. Standard library only.
 
-  corpus-reach.py select --repo R --changed FILE [--reference DIR] [--out FILE] [--include-out FILE]
+  corpus-reach.py select --repo R (--changed-z FILE | --changed FILE) [--reference DIR] [--base-rev REV]
+                         [--out FILE] [--include-out FILE]
   corpus-reach.py check-map --repo R
 
-`select` reads the changed paths (one for each line) and prints `SELECT full`, `SELECT none` or `SELECT some <n>`.
+`select` reads the changed paths and prints `SELECT full`, `SELECT none` or `SELECT some <n>`. `--changed-z` takes
+the paths split by NUL, as `git diff -z --name-only` writes them: NUL is the one byte that no path holds, so every
+path arrives whole. `--changed` takes a list written by hand, one path for each line. A path that is not UTF-8
+gives `full`.
 `full` means every document, `none` means no check and no build. With `some` it also prints one `DOC <path>` line for
 each document to check, writes the paths to `--out` and the same paths as glob patterns to `--include-out`.
 
@@ -14,6 +18,13 @@ with no `mime` cell, written before that cell existed, gives `full`. No referenc
 change, because the check would compare nothing, and `full` for a path that any format can reach. When the
 ledger of intended losses is among the changed paths, `select` reads it with the parser of corpus-baseline.py:
 a malformed line ends the command with an error and no verdict.
+
+The reference documents were read with the extractors of the revision where the changed paths start. With
+`--base-rev` the reach joins the MIME types that the extractors list at that revision to the types they list now, so a
+format that a push removes from a list after that revision still selects its documents. A revision whose sources git
+cannot read gives `full`. Without `--base-rev` the reach comes from the checkout alone. The job passes the reference
+commit. When a reference exists and the history lacks its commit, the job runs the full check and does not call
+`select`: no range says which documents the push reached since that commit.
 
 The map `corpus-baseline/reach.json` holds the decisions that no source file states. The MIME types of an extractor
 come from its own `supported_mime_types`, never from the map. `check-map` fails when an extractor has no entry in the
@@ -29,6 +40,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -273,7 +285,20 @@ def glob_literal(path: str) -> str:
     return GLOB_MARKS.sub(r"\\\1", path)
 
 
-def reached_formats(repo: Path, rules: dict, mods: set[str]) -> set[str]:
+def export_revision(repo: Path, rev: str, dest: Path) -> bool:
+    """Write the extractor sources and the MIME table of a revision under `dest`; false when git cannot read them."""
+    archive = subprocess.run(
+        ["git", "-C", str(repo), "archive", "--format=tar", rev, "--", EXTRACTORS, MIME_TABLE],
+        capture_output=True,
+        check=False,
+    )
+    if archive.returncode != 0:
+        return False
+    unpack = subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, capture_output=True, check=False)
+    return unpack.returncode == 0
+
+
+def formats_in(repo: Path, rules: dict, mods: set[str]) -> set[str]:
     """The MIME types of the changed extractors, of the modules that name them and of the container formats."""
     mimes, _ = mimes_by_extractor(repo)
     edges = import_edges(repo, {top_of(repo, p) for p in source_files(repo)})
@@ -285,12 +310,46 @@ def reached_formats(repo: Path, rules: dict, mods: set[str]) -> set[str]:
     return set().union(*(mimes.get(m, set()) for m in reach)) if reach else set()
 
 
+def reached_formats(repo: Path, rules: dict, mods: set[str], earlier: Path | None = None) -> set[str]:
+    """The formats of `formats_in` at the checkout, and at the earlier tree when one is given.
+
+    The reference documents were read with the earlier sources. A format that the push removes from a list is in the
+    earlier tree only, and its documents are the ones that can change, so the two sets join.
+    """
+    now = formats_in(repo, rules, mods)
+    return now | formats_in(earlier, rules, mods) if earlier is not None else now
+
+
+def changed_names(a: argparse.Namespace) -> list[bytes]:
+    """The changed paths as bytes: split by NUL and by nothing else, or one for each line of a list written by hand."""
+    if a.changed_z is not None:
+        return [name for name in a.changed_z.read_bytes().split(b"\0") if name]
+    return [line.strip() for line in a.changed.read_bytes().split(b"\n") if line.strip()]
+
+
+def on_one_line(name: bytes) -> str:
+    """The name as one printed line: a byte that is not UTF-8 and a character that does not print show as escapes."""
+    text = name.decode("utf-8", "backslashreplace")
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode("ascii") for c in text)
+
+
+def path_kinds(names: list[bytes], rules: dict, outside: list[str]) -> list[tuple[str, str, str]]:
+    """(printed name, kind, detail) of each changed path. A name that is not UTF-8 reaches every format."""
+    kinds = []
+    for name in names:
+        try:
+            kind, detail = classify(name.decode("utf-8"), rules, outside)
+        except UnicodeDecodeError:
+            kind, detail = "all", "not UTF-8 (no rule can name this path, so it reaches every format)"
+        kinds.append((on_one_line(name), kind, detail))
+    return kinds
+
+
 def cmd_select(a: argparse.Namespace) -> int:
     repo = a.repo
     rules = load_map(repo)
-    changed = [ln.strip() for ln in a.changed.read_text().split("\n") if ln.strip()]
-    outside = outside_crates(repo)
-    kinds = [(p, *classify(p, rules, outside)) for p in changed]
+    kinds = path_kinds(changed_names(a), rules, outside_crates(repo))
+    # each name prints on one line, so a name that holds a line end cannot print a line that reads as a verdict ~keep
     for p, kind, detail in kinds:
         print(f"PATH {p} -> {kind} {detail}")
     ledger = any(k == "ledger" for _, k, _ in kinds)
@@ -307,7 +366,14 @@ def cmd_select(a: argparse.Namespace) -> int:
     if docs is None:
         print("SELECT none" if why == "no reference" else "SELECT full", f"({why})")
         return 0
-    wanted = reached_formats(repo, rules, mods)
+    earlier: Path | None = None
+    with tempfile.TemporaryDirectory() as folder:
+        if mods and a.base_rev is not None:
+            if not export_revision(repo, a.base_rev, Path(folder)):
+                print(f"SELECT full (the extractor sources at {a.base_rev} cannot be read)")
+                return 0
+            earlier = Path(folder)
+        wanted = reached_formats(repo, rules, mods, earlier)
     chosen = {d for d, mime in docs.items() if mime_hit(mime, wanted)}
     if ledger:
         chosen |= named & set(docs)
@@ -355,8 +421,11 @@ def main() -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("select")
     s.add_argument("--repo", type=Path, required=True)
-    s.add_argument("--changed", type=Path, required=True, help="a file with one changed path on each line")
+    listed = s.add_mutually_exclusive_group(required=True)
+    listed.add_argument("--changed-z", type=Path, help="a file with the changed paths split by NUL, as git -z writes")
+    listed.add_argument("--changed", type=Path, help="a file written by hand with one changed path on each line")
     s.add_argument("--reference", type=Path, help="the lists of the newest reference run")
+    s.add_argument("--base-rev", help="the revision that the changed paths start at; its MIME lists join the reach")
     s.add_argument("--out", type=Path, help="receives the selected paths")
     s.add_argument("--include-out", type=Path, help="receives the selected paths as glob patterns")
     c = sub.add_parser("check-map")

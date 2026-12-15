@@ -105,18 +105,47 @@ class ReachFixture(unittest.TestCase):
         (folder / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
         return folder
 
-    def select(self, *changed: str, reference: Path | str | None = "default") -> tuple[str, list[str]]:
-        listing = self.tmp / "changed.txt"
-        listing.write_text("\n".join(changed) + "\n", encoding="utf-8")
+    def git(self, *args: str) -> str:
+        """One git command in the fixture repository, which it creates on first use."""
+        if not (self.repo / ".git").exists():
+            subprocess.run(["git", "init", "--quiet"], cwd=self.repo, check=True)
+        done = subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=self.repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return done.stdout.strip()
+
+    def commit_sources(self) -> str:
+        """Commit the present state of the fixture and return its commit: the start of a range of pushed commits."""
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "--allow-empty", "-m", "sources")
+        return self.git("rev-parse", "HEAD")
+
+    def select(
+        self, *changed: str | bytes, reference: Path | str | None = "default", base_rev: str | None = None
+    ) -> tuple[str, list[str]]:
+        """The verdict and the documents for a list split by NUL, as the job passes it."""
+        listing = self.tmp / "changed.z"
+        listing.write_bytes(b"".join((c if isinstance(c, bytes) else c.encode("utf-8")) + b"\0" for c in changed))
         self.out, self.include = self.tmp / "only.txt", self.tmp / "include.txt"
         ref = self.reference if reference == "default" else reference
         args = argparse.Namespace(
-            repo=self.repo, changed=listing, reference=ref, out=self.out, include_out=self.include
+            repo=self.repo,
+            changed=None,
+            changed_z=listing,
+            reference=ref,
+            base_rev=base_rev,
+            out=self.out,
+            include_out=self.include,
         )
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             assert reach.cmd_select(args) == 0
-        lines = buffer.getvalue().splitlines()
+        self.printed = buffer.getvalue()
+        lines = self.printed.split("\n")
         verdict = next(ln[len("SELECT ") :] for ln in lines if ln.startswith("SELECT "))
         return verdict, [ln[4:] for ln in lines if ln.startswith("DOC ")]
 
@@ -148,6 +177,16 @@ class ReachTests(ReachFixture):
     def test_should_take_the_union_of_two_changed_extractors_and_ignore_the_docs_path(self) -> None:
         _, docs = self.select(f"{EXTR}/gamma.rs", f"{EXTR}/alpha.rs", "docs/a.md")
         assert docs == ["a1.alpha", "b1.beta", "c1.chain", "g1.png", "odd[1]*.png", "z1.zip"]
+
+    def test_should_take_the_base_revision_from_the_command_line(self) -> None:
+        start = self.commit_sources()
+        self.write(f"{EXTR}/alpha.rs", mime_fn('"text/alpha-v2"'))
+        changed = self.tmp / "listed.txt"
+        changed.write_text(f"{EXTR}/alpha.rs\n", encoding="utf-8")
+        base = ["select", "--repo", str(self.repo), "--changed", str(changed), "--reference", str(self.reference)]
+        assert "DOC a1.alpha" not in self.main(*base)[1]
+        code, text = self.main(*base, "--base-rev", start)
+        assert code == 0 and "SELECT some 4" in text and "DOC a1.alpha" in text
 
     def test_should_write_the_include_patterns_so_that_a_glob_character_matches_itself(self) -> None:
         self.select(f"{EXTR}/gamma.rs")
@@ -330,6 +369,54 @@ class ReachTests(ReachFixture):
             "PATH crates/xberg/src/extractors/gamma.rs -> mods gamma\nSELECT none (no reference)\n",
         )
 
+    def test_should_read_each_path_of_a_list_split_by_nul_whole(self) -> None:
+        """A line end, a space and a quote are bytes of the name. Each half of such a name alone has another class."""
+        alpha = f"{EXTR}/alpha.rs"
+        assert self.select(alpha)[0] == "some 4" and self.select("docs/a.md")[0] == "none"  # the halves alone
+        for name, verdict in (
+            (f"{alpha}\ndocs/a.md", "full"),  # split at the line end: some 4
+            ("docs/a.md\ndocs/a.md", "none"),  # a file of docs/
+            ("Cargo.lock\ndocs/a.md", "full"),
+            ("docs/a.md\rb.md", "none"),  # split at the carriage return: b.md, which no rule names
+            (" docs/a.md", "full"),  # the space is the first byte of the name, and no rule names that folder
+            ("docs/a b.md", "none"),
+        ):
+            with self.subTest(name=name):
+                assert self.select(name)[0] == verdict
+        assert self.select("docs/a.md\ntools/check/run.py", "docs/b.md")[0] == "none"
+        assert self.select("docs/a.md", "tools/check/run.py")[0] == "full"  # control: two paths, two classes
+        assert self.select()[0] == "none"  # an empty list
+
+    def test_should_run_the_full_check_for_a_path_that_is_not_utf8(self) -> None:
+        name = b"docs/caf\xe9.md"
+        assert name.decode("utf-8", "ignore").encode() != name  # control: the name is not UTF-8
+        assert self.select(name)[0] == "full"
+        assert "PATH docs/caf\\xe9.md -> all not UTF-8" in self.printed
+        assert self.select(alpha := f"{EXTR}/alpha.rs", name)[0] == "full" and self.select(alpha)[0] == "some 4"
+        assert self.select("docs/café.md")[0] == "none"  # control: the same name in UTF-8 is a file of docs/
+        assert "PATH docs/café.md -> none docs/" in self.printed
+
+    def test_should_print_each_path_on_one_line(self) -> None:
+        """The job reads the verdict from the lines that start with SELECT, so no path may print such a line."""
+        assert self.select("docs/a\nSELECT full")[0] == "none"
+        assert self.printed == "PATH docs/a\\nSELECT full -> none docs/\nSELECT none\n"
+
+    def test_should_take_the_list_split_by_nul_or_the_list_of_lines_and_never_both(self) -> None:
+        by_nul, by_line = self.tmp / "listed.z", self.tmp / "listed.txt"
+        by_nul.write_bytes(f"{EXTR}/gamma.rs\0docs/a\nb.md\0".encode())
+        by_line.write_bytes(f"{EXTR}/gamma.rs\r\n\n  docs/a.md  \ndocs/caf".encode() + b"\xe9.md\n")
+        base = ["select", "--repo", str(self.repo)]
+        assert self.main(*base, "--changed-z", str(by_nul)) == (
+            0,
+            f"PATH {EXTR}/gamma.rs -> mods gamma\nPATH docs/a\\nb.md -> none docs/\nSELECT none (no reference)\n",
+        )
+        code, text = self.main(*base, "--changed", str(by_line))
+        lines = text.splitlines()
+        assert code == 0 and lines[:2] == [f"PATH {EXTR}/gamma.rs -> mods gamma", "PATH docs/a.md -> none docs/"]
+        assert lines[2].startswith("PATH docs/caf\\xe9.md -> all not UTF-8") and lines[3] == "SELECT full"
+        assert self.main(*base, "--changed-z", str(by_nul), "--changed", str(by_line))[0] == 2
+        assert self.main(*base)[0] == 2  # no list at all
+
     def test_should_take_the_map_test_as_a_command_and_exit_with_its_result(self) -> None:
         code, text = self.main("check-map", "--repo", str(self.repo))
         assert code == 0 and text.startswith("CHECKED 5 extractors, 5 entries, 0 problems")
@@ -371,6 +458,90 @@ def deadline(seconds: int) -> Iterator[None]:
     finally:
         signal.alarm(0)
         signal.signal(signal.SIGALRM, old)
+
+
+class BaseRevisionTests(ReachFixture):
+    """A push that removes a format from a list still checks the documents that the reference read as that format."""
+
+    def test_should_keep_the_documents_of_a_format_that_the_push_removes_from_a_list(self) -> None:
+        start = self.commit_sources()
+        self.write(f"{EXTR}/alpha.rs", mime_fn('"text/alpha-v2"'))  # alpha stops listing text/alpha
+        # control: the checkout alone drops a1.alpha, which the reference read as text/alpha
+        assert self.select(f"{EXTR}/alpha.rs")[1] == ["b1.beta", "c1.chain", "z1.zip"]
+        verdict, docs = self.select(f"{EXTR}/alpha.rs", base_rev=start)
+        assert (verdict, docs) == ("some 4", ["a1.alpha", "b1.beta", "c1.chain", "z1.zip"])
+
+    def test_should_read_a_removed_format_that_the_earlier_list_names_by_a_constant_of_the_mime_table(self) -> None:
+        self.write(reach.MIME_TABLE, 'pub const OLD_MIME: &str = "text/alpha";\n')
+        self.write(f"{EXTR}/alpha.rs", mime_fn("OLD_MIME"))
+        start = self.commit_sources()
+        self.write(reach.MIME_TABLE, "")
+        self.write(f"{EXTR}/alpha.rs", mime_fn('"text/alpha-v2"'))
+        assert "a1.alpha" not in self.select(f"{EXTR}/alpha.rs")[1]
+        assert "a1.alpha" in self.select(f"{EXTR}/alpha.rs", base_rev=start)[1]
+
+    def test_should_keep_the_documents_of_a_format_that_leaves_with_a_removed_extractor(self) -> None:
+        start = self.commit_sources()
+        (self.repo / EXTR / "chain.rs").unlink()
+        assert "c1.chain" not in self.select(f"{EXTR}/chain.rs")[1]  # control: the checkout lists no chain format
+        assert self.select(f"{EXTR}/chain.rs", base_rev=start)[1] == ["c1.chain", "z1.zip"]
+
+    def test_should_select_the_same_documents_with_a_base_revision_when_no_format_leaves(self) -> None:
+        start = self.commit_sources()
+        self.write(f"{EXTR}/alpha.rs", mime_fn('"text/alpha"') + "// a new comment\n")
+        for path in (f"{EXTR}/alpha.rs", f"{EXTR}/beta/mod.rs", f"{EXTR}/gamma.rs", "docs/a.md"):
+            with self.subTest(path=path):
+                assert self.select(path, base_rev=start) == self.select(path)
+
+    def test_should_run_the_full_check_when_the_sources_of_the_base_revision_cannot_be_read(self) -> None:
+        start = self.commit_sources()
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0] == "some 4"  # control: a readable revision
+        assert self.select(f"{EXTR}/alpha.rs", base_rev="no-such-revision")[0].startswith("full (")
+        assert "no-such-revision" in self.printed
+        assert self.select(LEDGER, base_rev="no-such-revision") == ("some 1", ["z1.zip"])  # the ledger alone: no read
+        self.git("rm", "--quiet", "-r", "--", EXTR)
+        self.git("commit", "--quiet", "-m", "no extractors")
+        gone = self.git("rev-parse", "HEAD")
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=gone)[0].startswith("full (")  # a revision with no sources
+        assert self.select("docs/a.md", base_rev="no-such-revision") == ("none", [])  # no extractor changed: no read
+
+    def test_should_run_the_full_check_when_the_sources_of_the_base_revision_do_not_unpack(self) -> None:
+        start = self.commit_sources()
+        real = subprocess.run
+
+        def tar_fails(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            if command[0] == "tar":
+                if kwargs.get("check"):  # a run that asks for the raise must not escape the verdict
+                    raise subprocess.CalledProcessError(2, command)
+                return subprocess.CompletedProcess(command, 2, b"", b"")
+            return real(command, **kwargs)
+
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0] == "some 4"  # control: the same revision unpacks
+        with mock.patch.object(reach.subprocess, "run", side_effect=tar_fails):
+            assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0].startswith("full (")
+
+    def test_should_run_the_full_check_when_git_archive_fails_after_it_wrote_an_archive(self) -> None:
+        start = self.commit_sources()
+        real = subprocess.run
+
+        def archive_fails(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            done = real(command, **kwargs)
+            if "archive" in command:  # the archive is whole, the status is 128
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(128, command)
+                return subprocess.CompletedProcess(command, 128, done.stdout, done.stderr)
+            return done
+
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0] == "some 4"  # control: the same archive, status 0
+        with mock.patch.object(reach.subprocess, "run", side_effect=archive_fails):
+            assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0].startswith("full (")
+
+    def test_should_keep_the_documents_of_a_format_that_the_push_adds_to_a_list(self) -> None:
+        start = self.commit_sources()
+        self.write(f"{EXTR}/alpha.rs", mime_fn('"text/alpha"', '"image/png"'))  # alpha adds a format
+        everything = ["a1.alpha", "b1.beta", "c1.chain", "g1.png", "odd[1]*.png", "z1.zip"]
+        assert self.select(f"{EXTR}/alpha.rs") == ("some 6", everything)  # control: the checkout lists the new format
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=start) == ("some 6", everything)  # the earlier list lacks it
 
 
 class LedgerTests(ReachFixture):
