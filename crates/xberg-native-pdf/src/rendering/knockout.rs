@@ -26,7 +26,7 @@ pub(super) fn group_is_knockout(group: &Object) -> bool {
 
 pub(super) fn page_is_knockout(doc: &PdfDocument, page_num: usize) -> bool {
     let resolved = (|| {
-        let page = doc.get_page(page_num)?;
+        let page = doc.get_page_shared(page_num)?;
         page.as_dict()
             .and_then(|dict| dict.get("Group"))
             .map(|group| doc.resolve_object(group))
