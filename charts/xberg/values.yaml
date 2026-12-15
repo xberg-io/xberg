@@ -161,10 +161,10 @@ ocr:
 
 cache:
   # -- Enable a persistent cache (PVC) for embedding models and downloaded assets.
-  # Models range from 90 MB to 1.2 GB and are re-downloaded on every pod restart
-  # without a PVC. When disabled, an ephemeral emptyDir is mounted at the cache
-  # directory instead, so the cache path is always writable under a read-only
-  # root filesystem (models are simply re-fetched per pod).
+  # Models range from 90 MB to 1.2 GB. Those the image does not ship are
+  # re-downloaded on every pod restart without a PVC. When disabled, an ephemeral
+  # emptyDir is mounted at the cache directory instead, so the cache path is always
+  # writable under a read-only root filesystem.
   enabled: true
   # -- Storage size for the cache PVC
   size: 2Gi

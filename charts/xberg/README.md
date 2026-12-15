@@ -80,12 +80,12 @@ it, so the default `fast` deployment uses the same `tessdata_fast` models as bef
 
 ## Cache
 
-Embedding, OCR, and layout models range from 90 MB to 1.2 GB and are re-downloaded
-on every pod restart without a persistent cache. `cache.enabled=true` (the default)
-mounts a PVC to keep them across restarts. With `ReadWriteOnce` storage, keep
+Embedding, OCR, and layout models range from 90 MB to 1.2 GB. Those the image does not ship
+are re-downloaded on every pod restart without a persistent cache. `cache.enabled=true` (the
+default) mounts a PVC to keep them across restarts. With `ReadWriteOnce` storage, keep
 `replicaCount: 1` and `strategy.type: Recreate` to avoid Multi-Attach errors.
 
-The full image keeps its pre-downloaded PaddleOCR and layout models in a read-only store,
+The full image keeps its pre-downloaded PaddleOCR and default layout models in a read-only store,
 `/usr/share/xberg/models` (`XBERG_MODEL_PATH`), which the cache volume does not hide, so every
 pod on a node reads the same copy. The cache volume is mounted at `/app/.xberg`, where the image
 also ships its Tesseract language data (~350 MB). `cache.seedFromImage=true` (the default) runs a
