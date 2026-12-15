@@ -232,10 +232,21 @@ async fn native_pdf_cut_short_skips_chunk_embeddings() {
 /// The outline-OCR search runs after the text loop, so a cut-short run reports it as skipped when the
 /// default config would have run it: an automatic OCR backend is registered and the near-empty
 /// fallback is not off. The layer of the cut-short document holds text, so only a search that does not
-/// wait for an empty layer lists it.
+/// wait for an empty layer lists it. The run holds the automatic backend in a registry of its own, so a test
+/// that changes the registry of the process cannot take it away.
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 #[tokio::test(flavor = "multi_thread")]
 async fn native_pdf_cut_short_reports_the_skipped_outline_search_on_a_text_layer() {
+    crate::plugins::ensure_ocr_backends_initialized();
+    let automatic = crate::plugins::registry::get_ocr_backend_registry()
+        .read()
+        .get(&crate::core::config::OcrConfig::default().backend)
+        .expect("the process registry holds the automatic backend");
+    crate::plugins::registry::with_test_ocr_backend(automatic, outline_search_is_reported_when_cut_short()).await;
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+async fn outline_search_is_reported_when_cut_short() {
     let skipped_stages = |result: &ExtractedDocument| {
         result
             .processing_warnings

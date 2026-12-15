@@ -1,4 +1,4 @@
-//! End-to-end reads of a scanned page under a thin text layer.
+//! End-to-end reads of a scanned page under a thin text layer, and the OCR registry the native phase sees.
 
 use crate::core::config::{ExtractionConfig, OcrConfig, PdfConfig};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -98,6 +98,32 @@ fn native_page_then_scan() -> Vec<u8> {
     let mut bytes = Vec::new();
     pdf.save_to(&mut bytes).unwrap();
     bytes
+}
+
+/// The native phase runs on the blocking pool. A test that scopes its own OCR registry must reach the
+/// automatic-backend check made there, or that check reads the registry of the whole process.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_native_pdf_phase_sees_the_ocr_registry_of_its_test_task() {
+    crate::plugins::ensure_ocr_backends_initialized();
+    assert!(
+        crate::plugins::registry::automatic_ocr_backend_is_registered(),
+        "the process registry holds the automatic backend"
+    );
+    let elsewhere = StandIn::named("not-the-automatic-backend");
+    let (in_task, in_phase) = crate::plugins::registry::with_test_ocr_backend(elsewhere, async {
+        let in_task = crate::plugins::registry::automatic_ocr_backend_is_registered();
+        let in_phase =
+            super::spawn_pdf_blocking(|| Ok(crate::plugins::registry::automatic_ocr_backend_is_registered()))
+                .await
+                .unwrap();
+        (in_task, in_phase)
+    })
+    .await;
+    assert!(!in_task, "the test task sees its own registry");
+    assert!(
+        !in_phase,
+        "the native phase sees the registry of the task that started it"
+    );
 }
 
 async fn read_mixed(extract_annotations: Option<bool>, extract_pages: bool) -> (crate::ExtractedDocument, usize) {

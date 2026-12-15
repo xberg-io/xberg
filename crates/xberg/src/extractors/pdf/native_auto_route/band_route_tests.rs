@@ -54,6 +54,12 @@ impl OcrBackend for RouteBackend {
     }
 }
 
+/// Runs `future` with a stand-in under the name of the automatic backend, in this task's registry only.
+async fn with_automatic_stand_in<F: std::future::Future>(future: F) -> F::Output {
+    let automatic = OcrConfig::default().backend;
+    crate::plugins::registry::with_test_ocr_backend(Arc::new(RouteBackend(automatic)), future).await
+}
+
 struct BackendGuard;
 impl Drop for BackendGuard {
     fn drop(&mut self) {
@@ -325,21 +331,21 @@ async fn the_prose_picture_scope_takes_the_detectors_page_and_no_page_of_the_qua
 #[tokio::test]
 #[serial_test::serial]
 async fn a_default_config_reads_the_flagged_page_and_keeps_its_native_band_lines() {
-    let automatic = crate::core::config::OcrConfig::default().backend;
-    let _stand_in =
-        super::super::outline_ocr::default_backend::Swapped::replace(Some(Arc::new(RouteBackend(automatic))));
     let default_config = ExtractionConfig {
         use_cache: false,
         ..Default::default()
     };
-    let (text, _) = on_route!(&[] as &[u32], |route| {
-        route.config = &default_config;
-        route.outlined_ocr_pages.margin_only = vec![1];
-        let mut routing = OcrRoutingState::default();
-        super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
-            .await
-            .expect("the route reads the flagged page")
-    });
+    let (text, _) = with_automatic_stand_in(async {
+        on_route!(&[] as &[u32], |route| {
+            route.config = &default_config;
+            route.outlined_ocr_pages.margin_only = vec![1];
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
+                .await
+                .expect("the route reads the flagged page")
+        })
+    })
+    .await;
     assert!(text.contains(HEADER), "the native band line is kept: {text:?}");
     assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
 }
@@ -348,22 +354,22 @@ async fn a_default_config_reads_the_flagged_page_and_keeps_its_native_band_lines
 #[tokio::test]
 #[serial_test::serial]
 async fn a_default_config_reads_a_flagged_page_that_holds_body_text() {
-    let automatic = crate::core::config::OcrConfig::default().backend;
-    let _stand_in =
-        super::super::outline_ocr::default_backend::Swapped::replace(Some(Arc::new(RouteBackend(automatic))));
     let default_config = ExtractionConfig {
         use_cache: false,
         ..Default::default()
     };
     READS.store(0, Ordering::SeqCst);
-    let (text, _) = on_route!(&[] as &[u32], |route| {
-        route.config = &default_config;
-        route.outlined_ocr_pages.sparse_body = vec![1];
-        let mut routing = OcrRoutingState::default();
-        super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
-            .await
-            .expect("the route reads the flagged page")
-    });
+    let (text, _) = with_automatic_stand_in(async {
+        on_route!(&[] as &[u32], |route| {
+            route.config = &default_config;
+            route.outlined_ocr_pages.sparse_body = vec![1];
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
+                .await
+                .expect("the route reads the flagged page")
+        })
+    })
+    .await;
     assert_ne!(READS.load(Ordering::SeqCst), 0, "the flagged page is read");
     assert!(!text.is_empty(), "the route returns the page text");
 }
@@ -373,9 +379,6 @@ async fn a_default_config_reads_a_flagged_page_that_holds_body_text() {
 #[tokio::test]
 #[serial_test::serial]
 async fn a_default_config_leaves_a_garbled_page_to_the_text_layer() {
-    let automatic = crate::core::config::OcrConfig::default().backend;
-    let _stand_in =
-        super::super::outline_ocr::default_backend::Swapped::replace(Some(Arc::new(RouteBackend(automatic))));
     let default_config = ExtractionConfig {
         use_cache: false,
         ..Default::default()
@@ -398,17 +401,20 @@ async fn a_default_config_leaves_a_garbled_page_to_the_text_layer() {
     two_pages.pdf_specific.page_count = Some(2);
     let document = bytes::Bytes::from(super::super::tests::two_page_native_text_pdf());
     READS.store(0, Ordering::SeqCst);
-    let (read, _) = on_route!(&[] as &[u32], |route| {
-        route.content = &document;
-        route.config = &default_config;
-        route.pdf_metadata = &two_pages;
-        route.boundaries = Some(&pages[..]);
-        route.outlined_ocr_pages.margin_only = vec![1];
-        let mut routing = OcrRoutingState::default();
-        super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
-            .await
-            .expect("the route reads the flagged page")
-    });
+    let (read, _) = with_automatic_stand_in(async {
+        on_route!(&[] as &[u32], |route| {
+            route.content = &document;
+            route.config = &default_config;
+            route.pdf_metadata = &two_pages;
+            route.boundaries = Some(&pages[..]);
+            route.outlined_ocr_pages.margin_only = vec![1];
+            let mut routing = OcrRoutingState::default();
+            super::super::native_routing::route_native_text(&mut route, &mut routing, text.clone())
+                .await
+                .expect("the route reads the flagged page")
+        })
+    })
+    .await;
     assert!(read.contains(&garbled), "the garbled page is not read: {read:?}");
     assert_eq!(READS.load(Ordering::SeqCst), 1, "one page image is read");
     assert!(read.contains(HEADER), "{read:?}");

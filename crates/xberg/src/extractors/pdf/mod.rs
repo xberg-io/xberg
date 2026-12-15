@@ -462,6 +462,8 @@ where
     T: Send + 'static,
 {
     let context = crate::core::worker_context::WorkerContext::capture();
+    #[cfg(all(test, feature = "ocr-pipeline"))]
+    let work = crate::plugins::registry::carry_test_ocr_backend(work);
     tokio::task::spawn_blocking(move || context.run(work))
         .await
         .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?

@@ -260,60 +260,6 @@ fn aligned_rows(mut contours: Vec<Rect>) -> Vec<(Rect, usize)> {
 }
 
 #[cfg(test)]
-pub(super) mod default_backend {
-    //! Test control of the automatic OCR backend, the backend that the default `OcrConfig` names.
-    use crate::plugins::OcrBackend;
-    use std::sync::Arc;
-
-    /// Holds the registry without the automatic backend, and with `stand_in` in its place if one is given. The
-    /// registry gets its backend back when the guard drops, so a test that holds it runs serially.
-    pub(in crate::extractors::pdf) struct Swapped {
-        name: String,
-        prior: Option<Arc<dyn OcrBackend>>,
-        stand_in: bool,
-    }
-
-    impl Swapped {
-        pub(in crate::extractors::pdf) fn replace(stand_in: Option<Arc<dyn OcrBackend>>) -> Self {
-            crate::plugins::ensure_ocr_backends_initialized();
-            let name = crate::core::config::OcrConfig::default().backend;
-            let prior = crate::plugins::registry::get_ocr_backend_registry()
-                .read()
-                .get(&name)
-                .ok();
-            if prior.is_some() {
-                crate::plugins::unregister_ocr_backend(&name).unwrap();
-            }
-            let holds_stand_in = stand_in.is_some();
-            if let Some(backend) = stand_in {
-                assert_eq!(
-                    backend.name(),
-                    name,
-                    "the stand-in takes the name of the automatic backend"
-                );
-                crate::plugins::register_ocr_backend(backend).unwrap();
-            }
-            Self {
-                name,
-                prior,
-                stand_in: holds_stand_in,
-            }
-        }
-    }
-
-    impl Drop for Swapped {
-        fn drop(&mut self) {
-            if self.stand_in {
-                let _ = crate::plugins::unregister_ocr_backend(&self.name);
-            }
-            if let Some(prior) = self.prior.take() {
-                let _ = crate::plugins::register_ocr_backend(prior);
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -856,7 +802,6 @@ mod tests {
     }
 
     #[test]
-    #[serial_test::serial]
     fn a_config_without_an_ocr_block_needs_an_automatic_backend_for_the_search() {
         crate::plugins::ensure_ocr_backends_initialized();
         let without_block = ExtractionConfig::default();
@@ -867,10 +812,11 @@ mod tests {
         assert!(crate::plugins::registry::automatic_ocr_backend_is_registered());
         assert!(requested(&without_block), "an automatic backend is registered");
 
-        let _without_backend = default_backend::Swapped::replace(None);
-        assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
-        assert!(!requested(&without_block), "no OCR block and no automatic backend");
-        assert!(requested(&with_block), "an OCR block names its own backend");
+        crate::plugins::registry::without_test_ocr_backends(|| {
+            assert!(!crate::plugins::registry::automatic_ocr_backend_is_registered());
+            assert!(!requested(&without_block), "no OCR block and no automatic backend");
+            assert!(requested(&with_block), "an OCR block names its own backend");
+        });
     }
 
     #[test]
