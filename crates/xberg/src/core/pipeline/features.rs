@@ -2256,6 +2256,37 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[test]
+    fn failing_tokenizer_backend_is_reported_for_code_chunks() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer {
+            name: "failing-code-tokenizer",
+            fail_on: Some("fn"),
+        }))
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "failing-code-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = make_code_result();
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("code chunks must be produced");
+        assert_eq!(chunks[0].metadata.token_count, None);
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+        assert!(result.processing_warnings[0].message.contains("failing-code-tokenizer"));
+    }
+
     /// Run chunking twice, as the provisional and final pipeline passes do (#4353).
     #[cfg(feature = "chunking-tokenizers")]
     fn chunk_twice_with_tokenizer(
