@@ -19,7 +19,7 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use crate::content::operators::{Operator, TextElement};
-use crate::content::skip::{StringEnd, StringEnds, literal_string_end, skip_comment};
+use crate::content::skip::{BaseRead, StringEnd, StringEnds, literal_string_end, skip_comment};
 #[cfg(test)]
 use crate::content::skip::{dict_end, hex_string_end};
 use crate::error::Result;
@@ -1106,7 +1106,7 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
         if b == b'<' {
             let is_dict = data.get(i + 1) == Some(&b'<');
             let end = if is_dict {
-                strings.dict_end(i)
+                strings.dict_end_as(i, BaseRead::ToClose)
             } else {
                 strings.hex_string_end(i)
             };
@@ -4962,7 +4962,7 @@ fn scan_graphics_region<'a>(
 
             SCAN_ANGLE => {
                 let end = if i + 1 < len && data[i + 1] == b'<' {
-                    strings.dict_end_in(data, i)
+                    strings.dict_end_in(data, i, BaseRead::ToCloseAndString)
                 } else {
                     strings.hex_string_end_in(data, i)
                 };
