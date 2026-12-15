@@ -1066,15 +1066,27 @@ impl PdfDocument {
     /// advance the text position but contribute no text to the returned page. ~keep
     #[doc(hidden)]
     pub fn extract_text_without_nonpainting_glyphs(&self, page_index: usize) -> Result<String> {
-        self.extract_painting_text_and_spans(page_index).map(|(text, _)| text)
+        let spans = self.extract_painting_and_white_spans(page_index)?;
+        self.assemble_painting_text(page_index, spans)
     }
 
     /// Return the painting transcript and the positioned spans from the same extraction. ~keep
     #[doc(hidden)]
     pub fn extract_painting_text_and_spans(&self, page_index: usize) -> Result<(String, Vec<crate::layout::TextSpan>)> {
-        let spans = self.painting_spans(page_index, TextVisibility::PaintingAndWhite)?;
-        let text = self.assemble_text_from_spans(page_index, spans.clone(), &Default::default())?;
-        Ok((Self::apply_mixed_rtl_line_pass(text), spans))
+        let spans = self.extract_painting_and_white_spans(page_index)?;
+        let text = self.assemble_painting_text(page_index, spans.clone())?;
+        Ok((text, spans))
+    }
+
+    /// The spans of [`Self::extract_painting_text_and_spans`] without assembling the transcript. ~keep
+    #[doc(hidden)]
+    pub fn extract_painting_and_white_spans(&self, page_index: usize) -> Result<Vec<crate::layout::TextSpan>> {
+        self.painting_spans(page_index, TextVisibility::PaintingAndWhite)
+    }
+
+    fn assemble_painting_text(&self, page_index: usize, spans: Vec<crate::layout::TextSpan>) -> Result<String> {
+        let text = self.assemble_text_from_spans(page_index, spans, &Default::default())?;
+        Ok(Self::apply_mixed_rtl_line_pass(text))
     }
 
     /// The spans of [`Self::extract_spans`] less the text in render modes 3 and 7. White text
