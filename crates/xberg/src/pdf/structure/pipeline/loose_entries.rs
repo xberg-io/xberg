@@ -106,8 +106,9 @@ fn reads_as_a_sentence(stack: &[LineBand], segments: &[SegmentData]) -> bool {
 }
 
 /// The text of `line` from left to right: a font change can set its closing punctuation or its
-/// last word in a segment of its own. ~keep
-fn line_text(line: &LineBand, segments: &[SegmentData]) -> String {
+/// last word in a segment of its own. Spacing is judged as for plain text: the extra space that
+/// keeps Markdown emphasis flanking would turn `Inc` + italic `.` into `Inc .`. ~keep
+pub(super) fn line_text(line: &LineBand, segments: &[SegmentData]) -> String {
     let mut members: Vec<&SegmentData> = line.members.iter().map(|&index| &segments[index]).collect();
     members.sort_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0));
     let mut text = String::new();
@@ -117,7 +118,14 @@ fn line_text(line: &LineBand, segments: &[SegmentData]) -> String {
         if word.is_empty() {
             continue;
         }
-        if previous.is_some_and(|previous| segments_need_space(previous, previous.text.trim(), segment, word)) {
+        if previous.is_some_and(|previous| {
+            let plain = |segment: &SegmentData| SegmentData {
+                is_bold: false,
+                is_italic: false,
+                ..segment.clone()
+            };
+            segments_need_space(&plain(previous), previous.text.trim(), &plain(segment), word)
+        }) {
             text.push(' ');
         }
         text.push_str(word);

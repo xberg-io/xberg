@@ -255,6 +255,12 @@ fn a_stack_whose_last_line_alone_ends_a_sentence_is_prose() {
 }
 
 #[test]
+fn a_full_stop_on_an_earlier_line_does_not_make_the_last_line_a_sentence() {
+    let lines = texts(["Alice walked.", "Then Carol", "Later Dave", "Some cheese"]);
+    assert_eq!(stack(&lines), [false, true, true, true]);
+}
+
+#[test]
 fn entries_that_all_end_with_a_full_stop_stay_a_stack() {
     let lines = texts(["Open Monday.", "Open Tuesday.", "Open Friday.", "Open Sunday."]);
     assert_eq!(stack(&lines), [false, true, true, true]);
@@ -301,6 +307,45 @@ fn an_abbreviation_split_from_its_full_stop_does_not_end_a_sentence() {
 }
 
 #[test]
+fn an_italic_full_stop_touching_an_abbreviation_does_not_end_a_sentence() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli Inc"]);
+    lines[4].width = 40.0;
+    let mut tail = segment(&after_forty_points(".", 0.0));
+    tail.is_italic = true;
+    let segments: Vec<SegmentData> = lines.iter().map(segment).chain([tail]).collect();
+    let line = LineBand {
+        top: 0.0,
+        bottom: 0.0,
+        height: 10.0,
+        monospace: false,
+        anchor_y: 0.0,
+        first: 4,
+        last: 5,
+        members: vec![4, 5],
+    };
+    assert_eq!(super::super::loose_entries::line_text(&line, &segments), "Hooli Inc.");
+}
+
+#[test]
+fn a_last_line_set_in_two_runs_is_read_whole_from_the_page_segments() {
+    let run = |text: &str, x: f32, y: f32, size: f32, width: f32| {
+        let mut segment = seg_at(text, x, y, size, false);
+        segment.width = width;
+        segment
+    };
+    let mut segments = vec![run("Opening hours", 72.0, 760.0, 16.0, 100.0)];
+    for (index, text) in ["Acme", "Globex", "Initech"].into_iter().enumerate() {
+        segments.push(run(text, 72.0, 730.0 - 23.0 * index as f32, 10.0, 70.0));
+    }
+    segments.push(run("Hooli Inc", 72.0, 661.0, 10.0, 40.0));
+    segments.push(run(".", 112.0, 661.0, 10.0, 3.0));
+    let entries = compute_paragraph_gap_ys(&segments).len();
+    segments[4].text = "Some cheese".into();
+    let sentence = compute_paragraph_gap_ys(&segments).len();
+    assert_eq!((entries, sentence), (4, 1));
+}
+
+#[test]
 fn an_abbreviation_in_its_own_segment_after_a_word_gap_does_not_end_a_sentence() {
     let mut lines = texts(["Acme", "Globex", "Initech", "Hooli"]);
     lines[4].width = 40.0;
@@ -323,6 +368,6 @@ fn an_abbreviation_inside_an_opening_wrapper_does_not_end_a_sentence() {
 
 #[test]
 fn a_sentence_inside_a_wrapper_still_ends_a_sentence() {
-    let lines = texts(["Alice walked", "Then Carol", "Later Dave", "(cheese.)"]);
+    let lines = texts(["Alice walked", "Then Carol", "Later Dave", "Some cheese (really.)"]);
     assert_eq!(stack(&lines), [false; 4]);
 }
