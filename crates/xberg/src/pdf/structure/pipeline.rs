@@ -6291,6 +6291,14 @@ fn build_document_structure_with_native(
         words: collect_word_witnesses(&all_page_segments),
         ocr_text,
     };
+    let page_frames: Vec<Option<Option<f32>>> = all_page_segments
+        .iter()
+        .map(|segments| {
+            (!segments.is_empty()).then(|| {
+                crate::pdf::hierarchy::majority_rotation(segments.iter().map(|segment| segment.rotation_degrees))
+            })
+        })
+        .collect();
     let page_inputs: Vec<PageInput> = (0..page_count)
         .map(|i| {
             let heuristic_segments = std::mem::take(&mut all_page_segments[i]);
@@ -6606,6 +6614,7 @@ fn build_document_structure_with_native(
         effective_image_positions,
         &witnesses.hyphens,
         !ocr_text,
+        &page_frames,
     );
     #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
     mark_native_math_formulas(&mut doc);

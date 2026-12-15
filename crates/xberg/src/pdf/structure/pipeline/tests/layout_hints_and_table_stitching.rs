@@ -1878,3 +1878,45 @@ fn should_stitch_fragments_of_a_turned_table_in_its_reading_order() {
         }
     }
 }
+
+#[test]
+fn should_keep_the_box_of_an_unmerged_table_on_diagonally_turned_text() {
+    let (tables, pages) = turned_fragments(45.0);
+
+    let stitched = stitch_fragmented_tables(&tables[..1], &pages, 0, &[false]);
+
+    assert_eq!(stitched.len(), 1);
+    assert_eq!(stitched[0].bounding_box, tables[0].bounding_box);
+}
+
+/// Table text leaves no paragraph behind, so the page's segments are the only witness that it is
+/// turned.
+#[cfg(feature = "layout-detection")]
+#[test]
+fn should_order_the_tables_of_a_table_only_turned_page_in_reading_order() {
+    let first = cell_table(1, (300.0, 280.0, 500.0, 300.0), &[&["first", "table"]]);
+    let second = cell_table(1, (300.0, 680.0, 500.0, 700.0), &[&["second", "table", "here"]]);
+    let segments = [("first table", 450.0, 295.0), ("second table here", 450.0, 695.0)]
+        .map(|(text, x, y)| {
+            let mut segment = seg_heuristic(text, 5.0, y);
+            segment.x = x;
+            segment.width = 100.0;
+            segment.height = 5.0;
+            segment.rotation_degrees = 180.0;
+            segment
+        })
+        .to_vec();
+    let tables = [first, second];
+    let mut config = issue_3650_config(false, false);
+    config.tables = &tables;
+
+    let document = build_document_structure(vec![segments], config, NO_TABLE_MODELS).unwrap();
+
+    assert!(
+        document.elements.iter().all(|element| element.text.is_empty()),
+        "got {:?}",
+        document.elements
+    );
+    let emitted: Vec<&str> = document.tables.iter().map(|table| table.cells[0][0].as_str()).collect();
+    assert_eq!(emitted, ["first", "second"]);
+}

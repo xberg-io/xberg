@@ -119,7 +119,9 @@ fn stitch_by_reading_frame(
     output
 }
 
-/// The rotation of the text a fragment holds, with its page box, when that text is mostly turned.
+/// The rotation of the text a fragment holds, with its page box, when that text is mostly turned
+/// by quarter turns. At any other angle each turn takes the box of the rotated corners, so the
+/// round trip would leave the table a larger box than it has. ~keep
 fn turned_fragment(
     table: &crate::types::Table,
     all_page_segments: &[Vec<SegmentData>],
@@ -135,7 +137,7 @@ fn turned_fragment(
             .filter(|segment| covered_fraction(segment, &bbox) >= 0.5)
             .map(|segment| segment.rotation_degrees),
     )?;
-    Some((degrees, bbox))
+    (degrees % 90.0 == 0.0).then_some((degrees, bbox))
 }
 
 /// Assign a stable, deterministic `table_id` to every table in `tables`, in the given order.

@@ -47,7 +47,8 @@ pub(crate) fn assemble_internal_document_ref(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
 ) -> InternalDocument {
-    let mut document = assemble_pages_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false);
+    let mut document =
+        assemble_pages_with_inline_math(pages, tables, images, image_positions, hyphen_witnesses, false, &[]);
     // The native route finalizes hyphens in `normalize_element_text`; OCR has no such pass.
     for element in &mut document.elements {
         super::pipeline::finalize_element_hyphens(element);
@@ -79,6 +80,9 @@ pub(crate) fn assemble_single_page_document(
 /// OCR text is excluded: recognition output is checked against the native ink it
 /// replaces (`did not recover the N glyphs`), and rewriting it would break that
 /// accounting.
+///
+/// `page_frames` holds, per page, the rotation of the text extracted from it, or `None` where no
+/// text was: table suppression can leave a turned page without a paragraph to read it from. ~keep
 pub(crate) fn assemble_internal_document_with_inline_math(
     pages: Vec<Vec<PdfParagraph>>,
     tables: &[crate::types::Table],
@@ -86,8 +90,17 @@ pub(crate) fn assemble_internal_document_with_inline_math(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
+    page_frames: &[Option<Option<f32>>],
 ) -> InternalDocument {
-    assemble_pages_with_inline_math(&pages, tables, images, image_positions, hyphen_witnesses, inline_math)
+    assemble_pages_with_inline_math(
+        &pages,
+        tables,
+        images,
+        image_positions,
+        hyphen_witnesses,
+        inline_math,
+        page_frames,
+    )
 }
 
 fn assemble_pages_with_inline_math(
@@ -97,6 +110,7 @@ fn assemble_pages_with_inline_math(
     image_positions: &[(u32, u32)],
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     inline_math: bool,
+    page_frames: &[Option<Option<f32>>],
 ) -> InternalDocument {
     tracing::debug!(
         page_count = pages.len(),
@@ -154,6 +168,11 @@ fn assemble_pages_with_inline_math(
             })
             .collect();
         let (paragraph_elem_map, page_end_transition_index) = if let Some(page_tables) = page_tables {
+            let turned = page_frames
+                .get(page_idx)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| turned_reading_frame(paragraphs));
             assemble_page_elements_with_tables(
                 &mut builder,
                 paragraphs,
@@ -161,6 +180,7 @@ fn assemble_pages_with_inline_math(
                 page_num,
                 hyphen_witnesses,
                 &page_image_boxes,
+                turned,
             )
         } else {
             assemble_page_elements(&mut builder, paragraphs, page_num, hyphen_witnesses, &page_image_boxes)
@@ -1245,6 +1265,9 @@ fn reading_box(table: &crate::types::Table, turned: Option<f32>) -> Option<crate
 }
 
 /// Where a paragraph starts in the frame its page is read in.
+///
+/// Text that does not share that frame keeps its own: the upright running head of a turned page
+/// stays ahead of the page's table, which its position in the table's frame would not. ~keep
 fn reading_anchor(paragraph: &PdfParagraph, turned: Option<f32>) -> Option<f32> {
     if turned.is_none() {
         return paragraph_vertical_anchor(paragraph);
@@ -1272,14 +1295,13 @@ fn assemble_page_elements_with_tables(
     page: Option<u32>,
     hyphen_witnesses: &super::pipeline::HyphenWitnesses,
     image_boxes: &[crate::types::BoundingBox],
+    turned: Option<f32>,
 ) -> (Vec<ParagraphElementPosition>, u32) {
     let mut positioned: Vec<(f32, &crate::types::Table)> = Vec::new();
     let mut unpositioned: Vec<&crate::types::Table> = Vec::new();
 
     // A table's box is on the page, but turned text is read in its own frame, where the page's
-    // `y` orders nothing: there, tables and paragraphs are compared in that frame. ~keep
-    let turned = turned_reading_frame(paragraphs);
-
+    // `y` orders nothing: there, `turned` is that frame and both are compared in it. ~keep
     for table in tables {
         let md = table.markdown.trim();
         if md.is_empty() {
@@ -6975,7 +6997,15 @@ mod tests {
 
     fn assembled_texts(paragraphs: &[PdfParagraph], tables: &[&crate::types::Table]) -> Vec<String> {
         let mut builder = InternalDocumentBuilder::new("test");
-        assemble_page_elements_with_tables(&mut builder, paragraphs, tables, Some(1), &Default::default(), &[]);
+        assemble_page_elements_with_tables(
+            &mut builder,
+            paragraphs,
+            tables,
+            Some(1),
+            &Default::default(),
+            &[],
+            turned_reading_frame(paragraphs),
+        );
         let document = builder.build();
         let mut tables = document.tables.iter();
         document
@@ -7008,6 +7038,24 @@ mod tests {
         assert_eq!(
             assembled_texts(&paragraphs, &[&band, &outer]),
             ["band", "outer", "body"]
+        );
+    }
+
+    #[test]
+    fn should_keep_an_upright_running_head_ahead_of_the_table_on_a_turned_page() {
+        let mut head = make_paragraph_at("running head", None, 741.0);
+        head.lines[0].segments[0].x = 500.0;
+        head.lines[0].segments[0].y = 741.0;
+        let paragraphs = [
+            head,
+            quarter_turned_paragraph("caption", 48.0, -60.0, None),
+            quarter_turned_paragraph("body", 170.0, -180.0, None),
+        ];
+        let table = quarter_turned_table("table", 52.0, -147.0, 535.0, -125.0);
+
+        assert_eq!(
+            assembled_texts(&paragraphs, &[&table]),
+            ["running head", "caption", "table", "body"]
         );
     }
 }
