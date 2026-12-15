@@ -663,6 +663,23 @@ trailer << /Root 1 0 R >>
         Ok(())
     }
 
+    #[test]
+    fn inside_rect_keeps_a_trailing_supplementary_plane_character() -> Result<(), PdfiumError> {
+        // The same page with the glyphs swapped, so the surrogate pair ends the region. ~keep
+        let mut bytes = SUPPLEMENTARY_PLANE_PDF.to_vec();
+        let shown = bytes.windows(4).position(|window| window == b"(AB)").unwrap();
+        bytes[shown..shown + 4].copy_from_slice(b"(BA)");
+
+        let pdfium = test_bind_to_pdfium();
+        let document = pdfium.load_pdf_from_byte_slice(&bytes, None)?;
+        let page = document.pages().get(0)?;
+        let region = PdfRect::new_from_values(690.0, 40.0, 730.0, 200.0);
+
+        assert_eq!(page.text()?.inside_rect(region), "B\u{20000}");
+
+        Ok(())
+    }
+
     fn test_one_overlapping_text_object_results(
         object: &PdfPageObject,
         page_text: &PdfPageText,

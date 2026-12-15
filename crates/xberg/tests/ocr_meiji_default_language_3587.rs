@@ -57,6 +57,13 @@ const ISSUE_PAGES: [u32; 9] = [1, 5, 7, 8, 10, 11, 13, 14, 17];
 /// around 1.0-2.6) fails.
 const EXPLICIT_PAGES: [(u32, f64); 2] = [(13, 0.05), (17, 0.22)];
 
+/// Pages where the default read must recover, in order, nearly as much of the ground truth as the
+/// explicit `jpn_vert` read does, each with how much less it may recover. The error rate cannot bind
+/// page 6 on Linux: Latin noise around the text puts a good read at 0.940, while a read holding only
+/// the first 2 percent of the ground truth rates 0.981. Measured default/explicit recovery: 0.33/0.42
+/// on macOS arm64, 0.42/0.46 on Linux x86-64. The bound is the larger difference plus 0.10.
+const RECOVERY_PAGES: [(u32, f64); 1] = [(6, 0.20)];
+
 fn installed_vertical_japanese() -> Option<std::path::PathBuf> {
     std::env::var_os("TESSDATA_PREFIX")
         .map(std::path::PathBuf::from)
@@ -85,6 +92,34 @@ fn is_japanese(c: char) -> bool {
 
 fn character_error_rate(read: &str, expected: &str) -> f64 {
     strsim::levenshtein(read, expected) as f64 / expected.chars().count() as f64
+}
+
+/// Share of `expected`'s characters that `read` holds in the same order (longest common
+/// subsequence over the expected length). Noise between those characters does not lower it.
+fn recovered_fraction(read: &str, expected: &str) -> f64 {
+    let expected: Vec<char> = expected.chars().collect();
+    let mut row = vec![0_usize; expected.len() + 1];
+    for read_char in read.chars() {
+        let mut diagonal = 0;
+        for (index, expected_char) in expected.iter().enumerate() {
+            let above = row[index + 1];
+            row[index + 1] = if read_char == *expected_char {
+                diagonal + 1
+            } else {
+                above.max(row[index])
+            };
+            diagonal = above;
+        }
+    }
+    row[expected.len()] as f64 / expected.len() as f64
+}
+
+#[test]
+fn recovered_fraction_counts_only_characters_read_in_order() {
+    assert_eq!(recovered_fraction("xxaxxbxx", "abcd"), 0.5);
+    assert_eq!(recovered_fraction("dcba", "abcd"), 0.25);
+    assert_eq!(recovered_fraction("aaaa", "abcd"), 0.25);
+    assert_eq!(recovered_fraction("", "abcd"), 0.0);
 }
 
 #[test]
@@ -141,20 +176,34 @@ fn meiji_vertical_pages_read_japanese_with_the_default_language() {
                 read.chars().take(60).collect::<String>()
             );
         }
-        if let Some((_, margin)) = EXPLICIT_PAGES.iter().find(|(explicit_page, _)| *explicit_page == page) {
+        let margin = EXPLICIT_PAGES.iter().find(|(explicit_page, _)| *explicit_page == page);
+        let recovery = RECOVERY_PAGES.iter().find(|(recovery_page, _)| *recovery_page == page);
+        if margin.is_some() || recovery.is_some() {
             let explicit_read = stripped(
                 &extract_bytes_document_blocking(&bytes, "image/jpeg", &explicit)
                     .unwrap_or_else(|error| panic!("{image}: {error}"))
                     .content,
             );
-            let explicit_rate = character_error_rate(&explicit_read, &expected);
-            let above = rate - explicit_rate;
-            eprintln!("{image}: explicit jpn_vert CER {explicit_rate:.3}, default {above:+.3} above it");
-            assert!(
-                above <= *margin,
-                "{image}: default CER {rate:.3} is {above:.3} above explicit jpn_vert {explicit_rate:.3}, \
-                 bound {margin:.2} (measured 0.549/0.604 on 13, 0.821/0.701 on 17)"
-            );
+            if let Some((_, margin)) = margin {
+                let explicit_rate = character_error_rate(&explicit_read, &expected);
+                let above = rate - explicit_rate;
+                eprintln!("{image}: explicit jpn_vert CER {explicit_rate:.3}, default {above:+.3} above it");
+                assert!(
+                    above <= *margin,
+                    "{image}: default CER {rate:.3} is {above:.3} above explicit jpn_vert {explicit_rate:.3}, \
+                     bound {margin:.2} (measured 0.549/0.604 on 13, 0.821/0.701 on 17)"
+                );
+            }
+            if let Some((_, margin)) = recovery {
+                let recovered = recovered_fraction(&read, &expected);
+                let explicit_recovered = recovered_fraction(&explicit_read, &expected);
+                eprintln!("{image}: recovered {recovered:.3}, explicit jpn_vert {explicit_recovered:.3}");
+                assert!(
+                    explicit_recovered - recovered <= *margin,
+                    "{image}: default read recovers {recovered:.3} of the ground truth, more than {margin:.2} \
+                     below the {explicit_recovered:.3} of explicit jpn_vert"
+                );
+            }
         }
         read_pages += 1;
     }
