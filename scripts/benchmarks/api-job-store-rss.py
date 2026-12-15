@@ -57,6 +57,9 @@ def request_json(port: int, path: str, data: bytes | None = None, content_type: 
         connection.close()
 
 
+JOB_RETENTION_BUDGET_SECONDS = 240
+
+
 def submit(port: int, path: Path) -> str:
     body, content_type = multipart(path)
     while True:
@@ -114,9 +117,17 @@ def main() -> int:
 
         before = rss_kib(server.pid)
         job_ids = [submit(args.port, args.images[index % len(args.images)]) for index in range(args.jobs)]
-        failed = [job_id for job_id in job_ids if wait_for(args.port, job_id) != "completed"]
+        first_finished = None
+        failed = []
+        for job_id in job_ids:
+            if wait_for(args.port, job_id) != "completed":
+                failed.append(job_id)
+            first_finished = first_finished or time.monotonic()
         if failed:
             print(f"{len(failed)} of {len(job_ids)} jobs did not complete", file=sys.stderr)
+            return 1
+        if time.monotonic() - first_finished > JOB_RETENTION_BUDGET_SECONDS:
+            print("the first job may have expired (finished jobs are kept 300 s); use fewer --jobs", file=sys.stderr)
             return 1
         after_jobs = rss_kib(server.pid)
 

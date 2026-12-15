@@ -111,3 +111,32 @@ fn filter_array_member_behind_a_reference_is_applied() {
 fn form_xobject_filter_behind_a_reference_is_applied() {
     assert_eq!(page_text(pdf_with_form_filter()), "Indirect filter");
 }
+
+fn extraction_result(pdf: Vec<u8>) -> Result<String, String> {
+    let document = PdfDocument::from_bytes(pdf).map_err(|error| error.to_string())?;
+    document
+        .extract_text(0)
+        .map(|text| text.trim().to_string())
+        .map_err(|error| error.to_string())
+}
+
+#[test]
+fn filter_member_resolving_to_an_array_is_rejected_without_expansion() {
+    let inner = format!("[{}]", "/ASCIIHexDecode ".repeat(1000));
+    let outer = format!("[{}]", "6 0 R ".repeat(1000));
+    assert_eq!(extraction_result(pdf_with_filter(&outer, &inner)), Ok(String::new()));
+}
+
+#[test]
+fn filter_array_within_the_cap_is_applied_and_over_it_is_rejected() {
+    let within = format!("[6 0 R {}]", "/Crypt ".repeat(31));
+    assert_eq!(
+        extraction_result(pdf_with_filter(&within, "/ASCIIHexDecode")),
+        Ok("Indirect filter".to_string())
+    );
+    let over = format!("[6 0 R {}]", "/Crypt ".repeat(32));
+    assert_eq!(
+        extraction_result(pdf_with_filter(&over, "/ASCIIHexDecode")),
+        Ok(String::new())
+    );
+}

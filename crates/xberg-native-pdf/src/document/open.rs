@@ -20,6 +20,8 @@ const PAGE_CONTENT_CACHE_ENTRIES: usize = 64;
 /// Bytes of decoded content streams kept by `page_content_cache`. Vector-heavy
 /// pages decode to tens of megabytes each, so 64 of them alone could hold
 /// gigabytes; a page that misses decodes again to the same bytes. ~keep
+/// Upper bound on the filters one stream may name; real PDFs chain two or three.
+const MAX_STREAM_FILTERS: usize = 32;
 pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 
 impl PdfDocument {
@@ -571,10 +573,24 @@ impl PdfDocument {
             Object::Reference(_) => self.resolve_object(filter)?,
             other => other.clone(),
         };
-        if let Object::Array(filters) = &mut filter {
-            for member in filters.iter_mut().filter(|member| member.as_reference().is_some()) {
-                *member = self.resolve_object(member)?;
+        match &mut filter {
+            Object::Name(_) => {}
+            Object::Array(filters) => {
+                if filters.len() > MAX_STREAM_FILTERS {
+                    return Err(Error::Decode(format!(
+                        "stream names {} filters, more than the {MAX_STREAM_FILTERS} allowed",
+                        filters.len()
+                    )));
+                }
+                for member in filters.iter_mut().filter(|member| member.as_reference().is_some()) {
+                    let resolved = self.resolve_object(member)?;
+                    if resolved.as_name().is_none() {
+                        return Err(Error::Decode("invalid indirect filter entry".into()));
+                    }
+                    *member = resolved;
+                }
             }
+            _ => return Err(Error::Decode("invalid indirect filter entry".into())),
         }
         let mut dict = dict.clone();
         dict.insert("Filter".into(), filter);

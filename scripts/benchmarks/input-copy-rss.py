@@ -20,13 +20,12 @@ import sys
 from pathlib import Path
 
 CHILD = """
-import asyncio, mimetypes, pathlib, resource, sys
+import asyncio, pathlib, resource, sys
 import xberg
 
 mode, path = sys.argv[1], pathlib.Path(sys.argv[2])
 if mode == "bytes":
-    mime = mimetypes.guess_type(path.name)[0]
-    source = xberg.ExtractInput(kind="bytes", bytes=path.read_bytes(), mime_type=mime, filename=path.name)
+    source = xberg.ExtractInput(kind="bytes", bytes=path.read_bytes(), filename=path.name)
 else:
     source = xberg.ExtractInput(kind="uri", uri=str(path))
 
