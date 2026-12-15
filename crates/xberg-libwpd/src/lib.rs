@@ -60,14 +60,38 @@ mod imp {
     }
 
     /// Owns a buffer allocated by the shim and frees it exactly once on drop.
-    struct ShimBuffer(*mut c_char);
+    struct ShimBuffer {
+        ptr: *mut c_char,
+        free: unsafe extern "C" fn(*mut c_char),
+    }
 
     impl Drop for ShimBuffer {
         fn drop(&mut self) {
-            // SAFETY: the pointer is the non-null malloc'd buffer the shim handed
-            // us and this guard is its only owner. ~keep
-            unsafe { xberg_wpd_free_string(self.0) };
+            // SAFETY: `decode_shim_buffer`'s caller guarantees `free` is the
+            // deallocator of `ptr` and hands over its only ownership. ~keep
+            unsafe { (self.free)(self.ptr) };
         }
+    }
+
+    /// Decodes the `len` bytes at `ptr`, then frees `ptr` with `free`, also on unwind.
+    ///
+    /// The deallocator is a parameter so tests can observe the free.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be non-null, valid for reads of `len` bytes, solely owned by
+    /// the caller, and releasable by `free`.
+    unsafe fn decode_shim_buffer<T>(
+        ptr: *mut c_char,
+        len: usize,
+        free: unsafe extern "C" fn(*mut c_char),
+        decode: impl FnOnce(&[u8]) -> T,
+    ) -> T {
+        let _buffer = ShimBuffer { ptr, free };
+        // SAFETY: the caller guarantees `ptr` is valid for `len` bytes; the slice
+        // cannot escape `decode` and `_buffer` outlives the call. ~keep
+        let bytes = unsafe { slice::from_raw_parts(ptr as *const u8, len) };
+        decode(bytes)
     }
 
     /// Returns true if `data` looks like a WordPerfect document libwpd can parse.
@@ -132,20 +156,59 @@ mod imp {
         }
 
         // SAFETY: `out` is the non-null buffer the shim allocated, exactly
-        // `out_len` bytes long. We decode straight from it (the decoded
-        // document owns all its data and keeps no borrow) and the guard frees
-        // it exactly once through the matching deallocator, also on unwind.
-        // Using the explicit length (rather than scanning for a NUL
-        // terminator) means the binary blob's embedded length-prefixed strings
-        // can't be silently truncated at an embedded NUL. ~keep
-        let _blob = ShimBuffer(out);
-        let bytes = unsafe { slice::from_raw_parts(out as *const u8, out_len as usize) };
-        dto::decode(bytes)
+        // `out_len` bytes long, and `xberg_wpd_free_string` is its deallocator.
+        // The decoded document owns all its data and keeps no borrow. Using the
+        // explicit length (rather than scanning for a NUL terminator) means the
+        // binary blob's embedded length-prefixed strings can't be silently
+        // truncated at an embedded NUL. ~keep
+        unsafe { decode_shim_buffer(out, out_len as usize, xberg_wpd_free_string, dto::decode) }
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::cell::RefCell;
+
+        thread_local! {
+            static FREED: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+        }
+
+        /// Records the pointer instead of releasing it; the test owns the storage.
+        unsafe extern "C" fn record_free(ptr: *mut c_char) {
+            FREED.with_borrow_mut(|freed| freed.push(ptr as usize));
+        }
+
+        #[test]
+        fn shim_buffer_is_decoded_at_the_reported_length_then_freed_once() {
+            // Longer than the reported length, so an oversized slice stays in bounds. ~keep
+            let mut storage = *b"blob\0tail";
+            let ptr = storage.as_mut_ptr().cast::<c_char>();
+
+            // SAFETY: `storage` is valid for 5 bytes and `record_free` releases nothing. ~keep
+            let decoded = unsafe {
+                decode_shim_buffer(ptr, 5, record_free, |bytes| {
+                    assert!(FREED.with_borrow(Vec::is_empty), "freed before the decode");
+                    bytes.to_vec()
+                })
+            };
+
+            assert_eq!(decoded, b"blob\0");
+            assert_eq!(FREED.take(), [ptr as usize]);
+        }
+
+        #[test]
+        fn shim_buffer_is_freed_once_when_the_decode_panics() {
+            let mut storage = *b"blob";
+            let ptr = storage.as_mut_ptr().cast::<c_char>();
+
+            let outcome = std::panic::catch_unwind(|| {
+                // SAFETY: `ptr` is valid for 4 bytes and `record_free` releases nothing. ~keep
+                unsafe { decode_shim_buffer(ptr, 4, record_free, |_| panic!("decode failed")) }
+            });
+
+            assert!(outcome.is_err());
+            assert_eq!(FREED.take(), [ptr as usize]);
+        }
 
         #[test]
         fn collector_separates_asides_from_body() {
