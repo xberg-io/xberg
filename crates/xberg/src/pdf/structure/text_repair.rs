@@ -604,7 +604,11 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
                 let welds_a_witnessed_word =
                     is_witnessed_word(left_word, word_witnesses) || is_witnessed_word(right_word, word_witnesses);
 
-                if !welds_a_witnessed_word && !is_function_word_before_i_or_l(left_word, right_word) {
+                let joined = format!("{left_word}{right_word}");
+                if !welds_a_witnessed_word
+                    && (!is_function_word_before_i_or_l(left_word, right_word)
+                        || is_witnessed_word(&joined, word_witnesses))
+                {
                     result.push(ch);
                     chars.next();
                     continue;
@@ -1222,6 +1226,21 @@ mod tests {
         assert_eq!(
             repair_ligature_spaces("relief for the victims", &witnesses),
             "relieffor the victims"
+        );
+    }
+
+    /// A decomposed `fi` splits Spanish `oficina` into `of icina`; the joined word attested
+    /// elsewhere in the document tells it from the English boundary in `of inbound`.
+    #[test]
+    fn test_repair_ligature_spaces_welds_of_before_i_when_the_joined_word_is_attested() {
+        let witnesses: WordWitnesses = ["oficina"].into_iter().map(str::to_string).collect();
+        assert_eq!(
+            repair_ligature_spaces("la of icina abre", &witnesses),
+            "la oficina abre"
+        );
+        assert_eq!(
+            repair_ligature_spaces("the of inbound call", &witnesses),
+            "the of inbound call"
         );
     }
 

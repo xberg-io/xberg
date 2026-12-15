@@ -126,21 +126,35 @@ pub(crate) fn joins_letter_spaced(gap: Option<(f64, f64)>, pitch: Option<f64>) -
 ///
 /// `line` yields the line's words as `(left, right, glyphs)`. A page set mostly letter-spaced can
 /// hold a line of ordinary text (`Total due`), whose word gaps fall under the page's pitch; such a
-/// line keeps its spaces. A line with no word long enough to measure takes the page's pitch: its
-/// short pieces are what a split inside a letter-spaced word leaves (`16.` and `42`). ~keep
+/// line keeps its spaces. A line with no word long enough to measure takes the page's pitch only
+/// when its two-glyph words, if any, are set at it too: a split inside a letter-spaced word leaves
+/// pieces as wide per glyph as the page (`42`), where ordinary short words (`of it`) are narrower. ~keep
 #[cfg_attr(not(feature = "ocr"), allow(dead_code))]
 pub(crate) fn line_letter_spaced_pitch(
     line: impl IntoIterator<Item = (f64, f64, usize)>,
     pitch: Option<f64>,
 ) -> Option<f64> {
     let pitch = pitch?;
+    let line: Vec<(f64, f64, usize)> = line.into_iter().collect();
+    let line_short: Vec<(f64, f64, usize)> = line
+        .iter()
+        .copied()
+        .filter(|(left, right, glyphs)| *glyphs == 2 && right > left)
+        .collect();
     let mut widths: Vec<f64> = line
         .into_iter()
         .filter(|(left, right, glyphs)| *glyphs >= MIN_PITCH_GLYPHS && right > left)
         .map(|(left, right, glyphs)| (right - left) / glyphs as f64)
         .collect();
     let Some(line_pitch) = quantile(&mut widths, 2) else {
-        return Some(pitch);
+        let mut short: Vec<f64> = line_short
+            .into_iter()
+            .map(|(left, right, glyphs)| (right - left) / glyphs as f64)
+            .collect();
+        return match quantile(&mut short, 2) {
+            Some(short_pitch) => ((short_pitch - pitch).abs() <= pitch * PITCH_TOLERANCE).then_some(pitch),
+            None => Some(pitch),
+        };
     };
     ((line_pitch - pitch).abs() <= pitch * PITCH_TOLERANCE).then_some(pitch)
 }
@@ -290,7 +304,9 @@ mod tests {
         assert_eq!(line_letter_spaced_pitch(long(20.0), page), page);
         assert_eq!(line_letter_spaced_pitch(long(29.0), page), None);
         assert_eq!(line_letter_spaced_pitch(long(19.0), page), None);
-        assert_eq!(line_letter_spaced_pitch(line(12.0, &[(2, 5.0), (2, 0.0)]), page), page);
+        assert_eq!(line_letter_spaced_pitch(line(24.0, &[(2, 5.0), (2, 0.0)]), page), page);
+        assert_eq!(line_letter_spaced_pitch(line(12.0, &[(2, 5.0), (2, 0.0)]), page), None);
+        assert_eq!(line_letter_spaced_pitch(line(24.0, &[(1, 5.0), (1, 0.0)]), page), page);
         assert_eq!(line_letter_spaced_pitch(long(24.0), None), None);
     }
 

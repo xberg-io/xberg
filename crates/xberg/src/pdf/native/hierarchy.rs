@@ -1580,7 +1580,8 @@ const WATERMARK_MIN_FONT_RATIO: f32 = 1.5;
 /// page of a statement carries no `/Artifact` tag, and was read as a heading on each page. A page
 /// whose oblique text, of any size, outweighs its upright text, counted in characters, keeps
 /// everything: its oblique text is the page (a rotated body and its larger title), and the upright
-/// text beside it is furniture such as a folio. ~keep
+/// text beside it is furniture such as a folio. A segment the structure tree gave a role keeps
+/// it: a tagged diagonal heading is no watermark. ~keep
 pub(crate) fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<SegmentData> {
     let mut upright_sizes: Vec<f32> = segments
         .iter()
@@ -1592,8 +1593,11 @@ pub(crate) fn without_oblique_watermarks(segments: Vec<SegmentData>) -> Vec<Segm
     }
     upright_sizes.sort_by(f32::total_cmp);
     let body_size = upright_sizes[upright_sizes.len() / 2];
-    let is_watermark =
-        |segment: &SegmentData| segment.is_oblique() && segment.font_size >= body_size * WATERMARK_MIN_FONT_RATIO;
+    let is_watermark = |segment: &SegmentData| {
+        segment.assigned_role.is_none()
+            && segment.is_oblique()
+            && segment.font_size >= body_size * WATERMARK_MIN_FONT_RATIO
+    };
     let chars = |segment: &SegmentData| segment.text.chars().filter(|c| !c.is_whitespace()).count();
     let oblique_chars: usize = segments.iter().filter(|segment| segment.is_oblique()).map(chars).sum();
     let upright_chars: usize = segments.iter().filter(|segment| !segment.is_oblique()).map(chars).sum();
@@ -3233,6 +3237,22 @@ mod tests {
     fn rotated(mut segment: SegmentData, rotation_degrees: f32) -> SegmentData {
         segment.rotation_degrees = rotation_degrees;
         segment
+    }
+
+    #[test]
+    fn a_diagonal_segment_with_a_structure_role_is_not_a_watermark() {
+        let mut heading = rotated(seg("Appendix heading", 64.0, 187.0, 16.0, true), 45.0);
+        heading.assigned_role = Some(2);
+        let segments = vec![
+            seg("ATM WDL 62144121 CARD PAYMENT", 36.0, 748.0, 8.0, false),
+            seg("CARD PAYMENT PALM MART LAGOS NG", 36.0, 730.0, 8.0, false),
+            heading,
+        ];
+        let kept = super::without_oblique_watermarks(segments);
+        assert_eq!(kept.len(), 3);
+        let mut untagged = kept;
+        untagged[2].assigned_role = None;
+        assert_eq!(super::without_oblique_watermarks(untagged).len(), 2);
     }
 
     #[test]
