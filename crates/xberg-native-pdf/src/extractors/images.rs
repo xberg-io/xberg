@@ -4652,6 +4652,8 @@ pub struct PdfImageHandle<'doc> {
     /// in content-stream paint order.
     pub paint_order: usize,
     pub(crate) referenced_mask: bool,
+    /// Listed because the image before it names it as its `/SMask`.
+    pub(crate) referenced_soft_mask: bool,
     /// Axis-aligned bounding box of this image in PDF user space, computed
     /// during Phase 1 by applying the current transformation matrix to the
     /// unit rectangle `[0,0,1,1]`.
@@ -4705,6 +4707,19 @@ impl<'doc> PdfImageHandle<'doc> {
             .map_or(true, |(space, _)| {
                 super::devicen_tints::space_paints_through_tints(self.doc, &space)
             })
+    }
+
+    /// Whether this entry is listed because another image names it as its `/Mask` or `/SMask`,
+    /// not because the page paints it.
+    #[must_use]
+    pub fn is_mask(&self) -> bool {
+        self.referenced_mask
+    }
+
+    /// Whether this entry is the `/SMask` of the image listed before it.
+    #[must_use]
+    pub fn is_soft_mask(&self) -> bool {
+        self.referenced_soft_mask
     }
 
     /// Identity of an image XObject in this document.
@@ -4928,6 +4943,10 @@ impl<'doc> PdfImageHandle<'doc> {
         self.indexed_base
     }
 }
+
+#[path = "soft_mask.rs"]
+mod soft_mask;
+pub use soft_mask::SoftMaskedImage;
 
 #[cfg(test)]
 #[path = "image_raw_bytes_limit_tests.rs"]
@@ -5179,6 +5198,7 @@ pub(crate) fn image_handle_from_xobject<'doc>(
         is_inline: false,
         paint_order,
         referenced_mask: false,
+        referenced_soft_mask: false,
         bbox,
         rotation_degrees,
         ctm,
@@ -5286,6 +5306,7 @@ pub(crate) fn image_handle_from_inline<'doc>(
         is_inline: true,
         paint_order,
         referenced_mask: false,
+        referenced_soft_mask: false,
         bbox,
         rotation_degrees,
         ctm,

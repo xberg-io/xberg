@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-use crate::document::PdfDocument;
+use crate::document::{PdfDocument, ResolvedObject};
 use crate::geometry::Rect;
 use crate::object::{Object, ObjectRef};
 
@@ -45,11 +45,8 @@ pub struct ArticleThread {
 const MAX_BEADS_PER_THREAD: usize = 4096;
 
 /// Resolve `obj` to a concrete object, following a single indirect reference.
-fn resolve(doc: &PdfDocument, obj: &Object) -> Option<Object> {
-    match obj.as_reference() {
-        Some(r) => doc.load_object(r).ok(),
-        None => Some(obj.clone()),
-    }
+fn resolve<'a>(doc: &PdfDocument, obj: &'a Object) -> Option<ResolvedObject<'a>> {
+    doc.resolve_borrowed(obj).ok()
 }
 
 /// Parse a `/R` rectangle array `[llx lly urx ury]` into a [`Rect`] in user space.
@@ -73,7 +70,7 @@ fn parse_rect(arr: &[Object]) -> Option<Rect> {
 /// `MAX_BEADS_PER_THREAD`. Returns an empty vector when the document declares
 /// no threads.
 pub fn parse_article_threads(doc: &PdfDocument) -> Vec<ArticleThread> {
-    let Ok(catalog) = doc.catalog() else {
+    let Ok(catalog) = doc.catalog_shared() else {
         return Vec::new();
     };
     let Some(catalog_dict) = catalog.as_dict() else {
@@ -132,7 +129,7 @@ fn parse_one_thread(
         if !seen.insert(bead_ref) || beads.len() >= MAX_BEADS_PER_THREAD {
             break; // circular wrap (normal terminator) or runaway chain ~keep
         }
-        let Ok(bead_obj) = doc.load_object(bead_ref) else {
+        let Ok(bead_obj) = doc.load_object_shared(bead_ref) else {
             break;
         };
         let Some(bead_dict) = bead_obj.as_dict() else {
