@@ -684,3 +684,47 @@ fn a_scan_that_runs_out_of_budget_spends_what_it_read() {
         );
     }
 }
+
+/// Twenty dictionaries that never close, one per line, then `rest`; the data and the offsets of the `<<`.
+fn openers_then(rest: &[u8]) -> (Vec<u8>, Vec<usize>) {
+    let mut data = b"<<\n".repeat(20);
+    data.extend_from_slice(rest);
+    (data, (0..20).map(|n| 3 * n).collect())
+}
+
+/// A line with a dictionary that closes; the junk operands before the operator keep it from being a stop line.
+const CLOSED_LINE: &[u8] = b"/N 1 /N 2 /P << /MCID 0 >> BDC BT /F1 10 Tf (C) Tj ET EMC";
+
+#[test]
+fn a_walk_that_stops_at_a_stray_string_too_long_to_judge_reads_none_of_it() {
+    // The line of the stray `(` runs on past the lookahead, so no walk can judge it, and none hands the `(` to
+    // the string rule: that scan would read the lookahead for each dictionary and spend the budget.
+    let mut rest = b"(".to_vec();
+    rest.extend(std::iter::repeat_n(b'x', 33_000));
+    rest.push(b'\n');
+    rest.extend_from_slice(CLOSED_LINE);
+    rest.push(b'\n');
+    let (data, openers) = openers_then(&rest);
+    let mut ends = StringEnds::new(&data);
+    for open in openers {
+        assert_eq!(ends.dict_end(open), StringEnd::Unclosed, "offset {open}");
+    }
+    assert!(!ends.recovery_budget_spent());
+    let closed = at(&data, "<< /MCID");
+    assert_eq!(ends.dict_end(closed), StringEnd::Closed(at(&data, " BDC")));
+}
+
+#[test]
+fn a_walk_reads_a_last_line_with_no_line_break_against_the_budget() {
+    // The last line ends at the end of the data, so each walk reads it like any line, and its bytes count
+    // against the budget: after the twenty walks it is spent, and the dictionary that closes answers `Unclosed`.
+    let mut rest = vec![b' '; 30_000];
+    rest.extend_from_slice(CLOSED_LINE);
+    let (data, openers) = openers_then(&rest);
+    let mut ends = StringEnds::new(&data);
+    for open in openers {
+        assert_eq!(ends.dict_end(open), StringEnd::Unclosed, "offset {open}");
+    }
+    assert!(ends.recovery_budget_spent());
+    assert_eq!(ends.dict_end(at(&data, "<< /MCID")), StringEnd::Unclosed);
+}
