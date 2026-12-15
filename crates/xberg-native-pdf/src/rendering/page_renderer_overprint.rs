@@ -1769,8 +1769,12 @@ impl PageRenderer {
         }
         let (c, m, y, k) = source.unwrap_or_else(|| self.resolve_rgb_paint_to_cmyk(gs, doc, fill_side));
         let workspace = self.knockout_resources.reserve(Some(pixmap.data().len() / 4))?;
+        let alpha = RegionSnapshot::alpha(pixmap, self.snapshot_bounds(pixmap.width(), pixmap.height(), bounds));
+        #[cfg(test)]
+        self.group_alpha_snapshot_bytes
+            .fetch_add(alpha.byte_len(), std::sync::atomic::Ordering::Relaxed);
         Ok(Some(GroupPathSnapshot {
-            alpha: RegionSnapshot::alpha(pixmap, self.snapshot_bounds(pixmap.width(), pixmap.height(), bounds)),
+            alpha,
             source: [c, m, y, k],
             _workspace: workspace,
         }))

@@ -386,6 +386,8 @@ pub struct PageRenderer {
     #[cfg(test)]
     rgba_snapshot_bytes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    group_alpha_snapshot_bytes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     smask_form_renders: usize,
     /// Take whole-page group snapshots, the control the narrowed ones are compared against.
     #[cfg(test)]

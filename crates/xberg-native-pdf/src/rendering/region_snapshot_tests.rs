@@ -430,7 +430,8 @@ fn paint_document_with_mask(
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIZE} {SIZE}] /Contents 4 0 R \
              /Resources << /ExtGState << /GS << {ext_g_state} >> >> /ColorSpace << {color_spaces} >> \
-             /XObject << /Im 8 0 R /St 9 0 R >> /Shading << /Sh 10 0 R >> >> >>"
+             /XObject << /Im 8 0 R /St 9 0 R >> /Shading << /Sh 10 0 R >> /Pattern << /P 11 0 R >> \
+             /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
         )
         .into_bytes(),
         stream("", content).into_bytes(),
@@ -458,6 +459,7 @@ fn paint_document_with_mask(
         b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 64 64] /Extend [true true] \
           /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
             .to_vec(),
+        b"<< /PatternType 2 /Shading 10 0 R >>".to_vec(),
     ];
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -1031,4 +1033,152 @@ fn soft_masked_shadings_under_a_clip_match_the_whole_page_snapshot() {
             assert_every_paint_snapshot_is_narrowed(&doc, &format!("shading {blend} clip {clip}"));
         }
     }
+}
+
+/// Snapshot bytes of one render of `doc` with the sidecar forced on: RGBA and group backdrop alpha.
+fn snapshot_bytes_of(doc: &PdfDocument) -> (usize, usize) {
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.force_cmyk_sidecar = true;
+    renderer.render_page(doc, 0).expect("synthetic page renders");
+    (
+        renderer.rgba_snapshot_bytes.load(Ordering::Relaxed),
+        renderer.group_alpha_snapshot_bytes.load(Ordering::Relaxed),
+    )
+}
+
+#[test]
+fn a_small_fill_under_overprint_snapshots_far_less_than_the_page() {
+    let doc = paint_document("/GS gs 0 0 0 1 k 20 20 8 8 re f", OVERPRINT, "", true);
+    let (bytes, _) = snapshot_bytes_of(&doc);
+    assert!(bytes > 0, "the fill must take a snapshot");
+    assert!(bytes < FULL_BYTES / 2, "a fill of 8 by 8 points took {bytes} snapshot bytes");
+}
+
+#[test]
+fn a_small_fill_and_stroke_under_overprint_snapshot_far_less_than_the_page() {
+    let doc = paint_document("/GS gs 0 0 0 1 k 0 0 0 1 K 1 M 2 w 20 20 8 8 re B", OVERPRINT, "", true);
+    let (bytes, _) = snapshot_bytes_of(&doc);
+    assert!(bytes > 0, "the paint must take snapshots");
+    assert!(
+        bytes < FULL_BYTES / 2,
+        "a fill and stroke of 8 by 8 points took {bytes} snapshot bytes"
+    );
+}
+
+#[test]
+fn a_small_stroke_under_overprint_snapshots_far_less_than_the_page() {
+    let doc = paint_document("/GS gs 0 0 0 1 K 1 M 2 w 20 20 8 8 re S", OVERPRINT, "", true);
+    let (bytes, _) = snapshot_bytes_of(&doc);
+    assert!(bytes > 0, "the stroke must take a snapshot");
+    assert!(bytes < FULL_BYTES / 2, "a stroke of 8 by 8 points took {bytes} snapshot bytes");
+}
+
+#[test]
+fn a_group_fill_and_stroke_take_the_backdrop_alpha_of_their_bounds_only() {
+    let content = "0.2 0.7 0 0.1 k 0 0 1 0 K 1 M 2 w 20 20 8 8 re B";
+    let doc = group_document("/ca 1", "/I true /K true", "[0 0 64 64]", content);
+    let (_, alpha) = snapshot_bytes_of(&doc);
+    assert!(alpha > 0, "the group paint must take a backdrop alpha");
+    // One whole-page alpha plane is 64 * 64 bytes; both sides together reach about 12 by 12 pixels.
+    assert!(
+        alpha < (SIZE * SIZE) as usize / 2,
+        "the fill and the stroke took {alpha} alpha bytes"
+    );
+}
+
+/// The farthest `stroke_path` colours from `path`'s own device bounds, by rasterising it.
+fn stroke_extent_is_covered(path: &tiny_skia::Path, gs: &crate::content::graphics_state::GraphicsState) {
+    let mut pixmap = Pixmap::new(256, 256).expect("pixmap");
+    let transform = tiny_skia::Transform::from_translate(100.0, 100.0);
+    let stroke = tiny_skia::Stroke {
+        width: gs.line_width,
+        line_cap: tiny_skia::LineCap::Square,
+        miter_limit: gs.miter_limit,
+        ..Default::default()
+    };
+    let paint = tiny_skia::Paint::default();
+    pixmap.stroke_path(path, &paint, &stroke, transform, None);
+    let bounds = path_paint_bounds(&pixmap, path, transform, Some(gs)).expect("stroke bounds");
+    for (index, pixel) in pixmap.pixels().iter().enumerate() {
+        if pixel.alpha() != 0 {
+            let (x, y) = (index % 256, index / 256);
+            assert!(
+                (bounds.left..bounds.right).contains(&x) && (bounds.top..bounds.bottom).contains(&y),
+                "pixel ({x}, {y}) is stroked outside {bounds:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn paint_bounds_hold_the_corner_of_a_square_cap_on_a_diagonal_stroke() {
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(0.0, 0.0);
+    builder.line_to(30.0, 30.0);
+    let path = builder.finish().expect("path");
+    let gs = crate::content::graphics_state::GraphicsState {
+        line_width: 40.0,
+        miter_limit: 1.0,
+        ..Default::default()
+    };
+    stroke_extent_is_covered(&path, &gs);
+}
+
+#[test]
+fn an_alpha_snapshot_holds_the_alpha_byte_of_each_pixel() {
+    let mut pixmap = Pixmap::new(3, 2).expect("pixmap");
+    for (index, pixel) in pixmap.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let n = index as u8;
+        *pixel = [10 + n, 20 + n, 30 + n, 40 + n];
+    }
+    let rect = PixelRect {
+        left: 1,
+        top: 0,
+        right: 3,
+        bottom: 2,
+    };
+    let snapshot = RegionSnapshot::alpha(&pixmap, Some(rect));
+    let held: Vec<u8> = snapshot.pixels().map(|pixel| snapshot.pixel(pixel)[0]).collect();
+    assert_eq!(held, vec![41, 42, 44, 45]);
+}
+
+#[test]
+fn text_under_a_fill_pattern_is_attenuated_by_its_soft_mask() {
+    let content = "/Pattern cs /P scn BT /F1 40 Tf 2 12 Td (HHH) Tj ET";
+    let render = |ext: &str| {
+        let doc = paint_document(&format!("/GS gs {content}"), ext, "", false);
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.render_page(&doc, 0).expect("synthetic page renders").data
+    };
+    let plain = render("/ca 1");
+    let masked = render("/SMask << /Type /Mask /S /Luminosity /G 6 0 R /BC [0.5] >>");
+    assert!(plain != vec![0; FULL_BYTES], "the pattern text paints something");
+    assert!(plain != masked, "the soft mask must change the pattern text");
+}
+
+#[test]
+fn a_soft_masked_paint_keeps_the_whole_process_plane_for_a_write_to_it() {
+    let pixmap = Pixmap::new(SIZE, SIZE).expect("pixmap");
+    let mut renderer = renderer_with_spot_sidecar();
+    let gs = crate::content::graphics_state::GraphicsState {
+        smask: Some(crate::content::graphics_state::SoftMaskForm {
+            form_ref: crate::object::ObjectRef::new(1, 0),
+            subtype: crate::content::graphics_state::SoftMaskSubtype::Alpha,
+            backdrop: None,
+            transfer: None,
+        }),
+        ..Default::default()
+    };
+    let mut mask = renderer
+        .paint_mask_snapshots(&pixmap, &gs, Some(PAINT_RECT))
+        .expect("reservation");
+    assert!(
+        mask.as_ref().is_some_and(|mask| mask.process.is_none()),
+        "outside a group the mask keeps no process plane of its own"
+    );
+    renderer.keep_process_for_mask(&mut mask, false);
+    assert!(mask.as_ref().is_some_and(|mask| mask.process.is_none()), "no write, no plane");
+    renderer.keep_process_for_mask(&mut mask, true);
+    let process = mask.and_then(|mask| mask.process).expect("a process write keeps the plane");
+    assert_eq!(process.byte_len(), FULL_BYTES);
 }
