@@ -131,8 +131,6 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
-            #[cfg(feature = "pdf")]
-            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -1154,8 +1152,6 @@ impl PageOcrContext<'_> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
-                #[cfg(feature = "pdf")]
-                half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,

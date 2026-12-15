@@ -152,8 +152,6 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
-            #[cfg(feature = "pdf")]
-            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -578,10 +576,6 @@ impl PageOcrContext<'_> {
                 && !ocr_result.tables.is_empty()
                 && super::document::resolved_ocr_correction_degrees(&ocr_result.metadata)
                     .is_some_and(|angle| angle != 0);
-            half_turned_pages[page_idx] = super::half_turn::reads_turned(
-                correction_degrees,
-                super::document::resolved_ocr_correction_degrees(&ocr_result.metadata),
-            );
             undo_upright_raster_correction(&mut ocr_result, correction_degrees, upright_width, upright_height);
             #[cfg(all(paddle_ocr, feature = "ocr", not(target_arch = "wasm32")))]
             if let Some(scan) = stored_scan {
@@ -1277,41 +1271,22 @@ impl PageOcrContext<'_> {
                     ordered_early = true;
                     Some(order)
                 };
-                let mut assemble = |doc: &crate::types::internal::InternalDocument| {
-                    assemble_ocr_page_paragraphs(
-                        doc,
-                        ocr_layout_height,
-                        ocr_scaled_detection.as_ref(),
-                        points_per_pixel,
-                        page_rotation_degrees,
-                        #[cfg(all(
-                            feature = "ocr",
-                            feature = "layout-detection",
-                            feature = "tokio-runtime",
-                            not(target_arch = "wasm32")
-                        ))]
-                        Some(&mut order_lines),
-                        #[cfg(all(feature = "ocr", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
-                        None,
-                    )
-                };
-                // Layout regions and column orders are placed in the page raster, so a page with
-                // either keeps it. ~keep
-                #[cfg(feature = "pdf")]
-                let turned_frame = (half_turned_pages[page_idx] && ocr_scaled_detection.is_none())
-                    .then_some((ocr_layout_width, ocr_layout_height));
-                #[cfg(all(
-                    feature = "pdf",
-                    feature = "ocr",
-                    feature = "layout-detection",
-                    feature = "tokio-runtime",
-                    not(target_arch = "wasm32")
-                ))]
-                let turned_frame = turned_frame.filter(|_| column_order.is_none());
-                #[cfg(feature = "pdf")]
-                let mut paragraphs = super::half_turn::paragraphs_read_upright(ocr_doc, turned_frame, assemble);
-                #[cfg(not(feature = "pdf"))]
-                let mut paragraphs = assemble(ocr_doc);
+                let mut paragraphs = assemble_ocr_page_paragraphs(
+                    ocr_doc,
+                    ocr_layout_height,
+                    ocr_scaled_detection.as_ref(),
+                    points_per_pixel,
+                    page_rotation_degrees,
+                    #[cfg(all(
+                        feature = "ocr",
+                        feature = "layout-detection",
+                        feature = "tokio-runtime",
+                        not(target_arch = "wasm32")
+                    ))]
+                    Some(&mut order_lines),
+                    #[cfg(all(feature = "ocr", any(not(feature = "tokio-runtime"), target_arch = "wasm32")))]
+                    None,
+                );
                 #[cfg(all(
                     feature = "ocr",
                     feature = "layout-detection",
@@ -1619,8 +1594,6 @@ impl PageOcrContext<'_> {
                 detached_page_scales,
                 #[cfg(feature = "pdf")]
                 paragraph_rasters,
-                #[cfg(feature = "pdf")]
-                half_turned_pages,
                 public_ocr_pages,
                 ocr_page_heights,
                 pages_text_claimed_by_tables,
@@ -1732,17 +1705,8 @@ impl PageOcrContext<'_> {
             // `ocr_doc`'s bbox AND ocr_geometry are both still raw OCR raster pixels here
             // (same pure-OCR-route reasoning as `assemble_ocr_page_paragraphs` above).
             let font_size_scale = crate::pdf::structure::adapters::OcrFontSizeScale::uniform(points_per_pixel);
-            let assemble = |doc: &crate::types::internal::InternalDocument| {
-                crate::pdf::structure::adapters::ocr_doc_to_paragraphs(doc, ocr_layout_height, font_size_scale)
-            };
-            #[cfg(feature = "pdf")]
-            let mut paragraphs = super::half_turn::paragraphs_read_upright(
-                ocr_doc,
-                half_turned_pages[page_idx].then_some(raster_px),
-                assemble,
-            );
-            #[cfg(not(feature = "pdf"))]
-            let mut paragraphs = assemble(ocr_doc);
+            let mut paragraphs =
+                crate::pdf::structure::adapters::ocr_doc_to_paragraphs(ocr_doc, ocr_layout_height, font_size_scale);
             apply_ocr_layout_content_filter(&mut paragraphs, config);
             #[cfg(feature = "pdf")]
             {
@@ -1956,8 +1920,6 @@ impl PageOcrContext<'_> {
             detached_page_scales,
             #[cfg(feature = "pdf")]
             paragraph_rasters,
-            #[cfg(feature = "pdf")]
-            half_turned_pages,
             public_ocr_pages,
             ocr_page_heights,
             pages_text_claimed_by_tables,
