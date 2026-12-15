@@ -41,7 +41,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 /// A 600 pt page painting one image at its own size, so a 72 dpi render resamples nothing.
-fn image_page(color_space: &str, samples: &[u8]) -> Vec<u8> {
+fn image_page(color_space: &str, image_entries: &str, extra_objects: Vec<Vec<u8>>, samples: &[u8]) -> Vec<u8> {
     let stream = |dict: &str, data: &[u8]| {
         let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
         body.extend_from_slice(data);
@@ -58,11 +58,13 @@ fn image_page(color_space: &str, samples: &[u8]) -> Vec<u8> {
         stream(
             &format!(
                 "/Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} \
-                 /BitsPerComponent 8 /ColorSpace /{color_space}"
+                 /BitsPerComponent 8 /ColorSpace {color_space} {image_entries}"
             ),
             samples,
         ),
     ];
+    let mut objects = objects;
+    objects.extend(extra_objects);
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
     for (index, body) in objects.iter().enumerate() {
@@ -89,7 +91,7 @@ fn image_page(color_space: &str, samples: &[u8]) -> Vec<u8> {
 fn raster_sized_allocations(color_space: &str, channels: u32) -> usize {
     let len = (WIDTH * HEIGHT * channels) as usize;
     let samples: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
-    let doc = PdfDocument::from_bytes(image_page(color_space, &samples)).expect("open");
+    let doc = PdfDocument::from_bytes(image_page(&format!("/{color_space}"), "", Vec::new(), &samples)).expect("open");
     let options = RenderOptions::with_dpi(72).as_raw();
 
     RASTER_SIZE.with(|size| size.set(len));
@@ -115,4 +117,57 @@ fn rendering_an_rgb_image_does_not_copy_its_raster() {
 #[test]
 fn rendering_a_gray_image_does_not_copy_its_raster() {
     assert_eq!(raster_sized_allocations("DeviceGray", 1), 1);
+}
+
+fn render_pixel(pdf: Vec<u8>, x: u32, y: u32) -> [u8; 3] {
+    let doc = PdfDocument::from_bytes(pdf).expect("open");
+    let rendered = render_page(&doc, 0, &RenderOptions::with_dpi(72).as_raw()).expect("render");
+    let at = ((y * rendered.width + x) * 4) as usize;
+    [rendered.data[at], rendered.data[at + 1], rendered.data[at + 2]]
+}
+
+/// A stencil `/Mask` whose every sample is 1, which hides the whole image.
+#[test]
+fn a_masked_image_is_not_painted_through_the_moved_raster() {
+    let samples = vec![0u8; (WIDTH * HEIGHT * 3) as usize];
+    let stencil = vec![0xFFu8; (WIDTH.div_ceil(8) * HEIGHT) as usize];
+    let mut mask = format!(
+        "<< /Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} /ImageMask true \
+         /BitsPerComponent 1 /Length {} >>\nstream\n",
+        stencil.len()
+    )
+    .into_bytes();
+    mask.extend_from_slice(&stencil);
+    mask.extend_from_slice(b"\nendstream");
+    let pdf = image_page("/DeviceRGB", "/Mask 6 0 R", vec![mask], &samples);
+    assert_eq!(
+        render_pixel(pdf, 10, 550),
+        [255, 255, 255],
+        "the masked image left the page blank"
+    );
+}
+
+/// A Separation image paints its tint, not the raw ink samples read as gray.
+#[test]
+fn a_tinted_image_paints_its_tint_through_the_moved_raster() {
+    let samples = vec![255u8; (WIDTH * HEIGHT) as usize];
+    let space = "[/Separation /Spot /DeviceRGB << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [1 0 0] /N 1 >>]";
+    let pdf = image_page(space, "", Vec::new(), &samples);
+    assert_eq!(
+        render_pixel(pdf, 10, 599 - 10),
+        [255, 0, 0],
+        "full ink paints the spot color"
+    );
+}
+
+/// A color-key `/Mask` reads the source samples after decoding, so they must still be there.
+#[test]
+fn a_color_keyed_image_is_not_painted_through_the_moved_raster() {
+    let samples = vec![0u8; (WIDTH * HEIGHT * 3) as usize];
+    let pdf = image_page("/DeviceRGB", "/Mask [0 0 0 0 0 0]", Vec::new(), &samples);
+    assert_eq!(
+        render_pixel(pdf, 10, 550),
+        [255, 255, 255],
+        "every keyed sample left the page blank"
+    );
 }
