@@ -545,17 +545,16 @@ pub struct ExtractionConfig {
 
     /// Cooperative cancellation handle (`None` = no caller-initiated cancellation).
     ///
-    /// Rust callers may supply a [`crate::cancellation::CancellationToken`], retain a
-    /// clone, and call [`crate::cancellation::CancellationToken::cancel`] to request
-    /// that extraction stop at its next cancellation checkpoint. Cancellation is
-    /// cooperative rather than immediate, so latency depends on the extractor and
-    /// operation currently in progress.
-    ///
-    /// Xberg also installs and uses cancellation tokens internally for extraction
-    /// timeouts and REST async jobs. This field remains excluded from serialization
-    /// and Alef-generated language bindings.
+    /// Deprecated for callers: pass the token per call through
+    /// [`ExtractOptions::with_cancel`](crate::cancellation::ExtractOptions::with_cancel). The engine
+    /// still carries the token here inside one call, for per-call tokens and extraction timeouts.
+    /// This field remains excluded from serialization and Alef-generated language bindings.
     #[serde(skip)]
     #[cfg_attr(alef, alef(skip))]
+    #[deprecated(
+        since = "2.0.0",
+        note = "pass the token per call through `ExtractOptions::with_cancel`; the field is removed in 3.0"
+    )]
     pub cancel_token: Option<crate::cancellation::CancellationToken>,
 
     #[doc(hidden)]

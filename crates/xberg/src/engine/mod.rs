@@ -114,7 +114,7 @@ impl Engine {
         config: &ExtractionConfig,
         options: &ExtractOptions,
     ) -> Result<ExtractionResult> {
-        self.extract_with_input_options_and_options(ExtractInputWithOptions::new(input), config, options)
+        self.extract_with_input_options_and_call_options(ExtractInputWithOptions::new(input), config, options)
             .await
     }
 
@@ -123,11 +123,11 @@ impl Engine {
         input: ExtractInputWithOptions,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
-        self.extract_with_input_options_and_options(input, config, &ExtractOptions::default())
+        self.extract_with_input_options_and_call_options(input, config, &ExtractOptions::default())
             .await
     }
 
-    pub(crate) async fn extract_with_input_options_and_options(
+    pub(crate) async fn extract_with_input_options_and_call_options(
         &self,
         input: ExtractInputWithOptions,
         config: &ExtractionConfig,
@@ -183,8 +183,23 @@ impl Engine {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<ExtractionResult> {
+        self.extract_with_layout_pages_and_call_options(input, config, pages, &ExtractOptions::default())
+            .await
+    }
+
+    /// [`Engine::extract_with_layout_pages`] with per-call [`ExtractOptions`].
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_layout_pages_and_call_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        pages: Vec<u32>,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
         let selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
-        self.extract_with_layout_selection(input, config, &selection).await
+        self.extract_with_layout_selection(input, &options.apply(config), &selection)
+            .await
     }
 
     /// Extract one PDF bytes input and collect source-proven text for explicitly selected layout pages.
@@ -199,10 +214,26 @@ impl Engine {
         config: &ExtractionConfig,
         pages: Vec<u32>,
     ) -> Result<LayoutRegionTextExtraction> {
+        self.extract_with_layout_region_text_and_call_options(input, config, pages, &ExtractOptions::default())
+            .await
+    }
+
+    /// [`Engine::extract_with_layout_region_text`] with per-call [`ExtractOptions`].
+    #[cfg(all(feature = "pdf", feature = "layout-detection"))]
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_layout_region_text_and_call_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        pages: Vec<u32>,
+        options: &ExtractOptions,
+    ) -> Result<LayoutRegionTextExtraction> {
         let mut selection = crate::core::layout_pages::LayoutPageSelection::new(pages);
         let pending: layout_region_text::RegionTextCollector = Default::default();
         selection.region_text = Some(Arc::clone(&pending));
-        let extraction = self.extract_with_layout_selection(input, config, &selection).await?;
+        let extraction = self
+            .extract_with_layout_selection(input, &options.apply(config), &selection)
+            .await?;
         let pending = std::mem::take(&mut *pending.lock());
         Ok(layout_region_text::finish(extraction, pending))
     }
@@ -275,9 +306,32 @@ impl Engine {
         offset_encoding: RedactionOffsetEncoding,
         max_findings: Option<u32>,
     ) -> Result<ExtractionResult> {
+        self.extract_with_external_redaction_and_call_options(
+            input,
+            config,
+            findings,
+            offset_encoding,
+            max_findings,
+            &ExtractOptions::default(),
+        )
+        .await
+    }
+
+    /// [`Engine::extract_with_external_redaction`] with per-call [`ExtractOptions`].
+    #[cfg(feature = "redaction")]
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_with_external_redaction_and_call_options(
+        &self,
+        input: ExtractInput,
+        config: &ExtractionConfig,
+        findings: Vec<ExternalRedactionFinding>,
+        offset_encoding: RedactionOffsetEncoding,
+        max_findings: Option<u32>,
+        options: &ExtractOptions,
+    ) -> Result<ExtractionResult> {
         #[cfg(not(feature = "tokio-runtime"))]
         {
-            let _ = (input, config, findings, offset_encoding, max_findings);
+            let _ = (input, config, findings, offset_encoding, max_findings, options);
             Err(crate::XbergError::validation(
                 "external redaction extraction requires the tokio-runtime feature".to_string(),
             ))
@@ -317,7 +371,7 @@ impl Engine {
                 max_findings,
                 include_configured_sources,
             );
-            let mut uncached_config = config.clone();
+            let mut uncached_config = options.apply(config).into_owned();
             uncached_config.use_cache = false;
             let engine = self.clone();
             let work = async move {
@@ -379,12 +433,13 @@ impl Engine {
         inputs: Vec<ExtractInputWithOptions>,
         config: &ExtractionConfig,
     ) -> Result<ExtractionResult> {
-        self.extract_batch_inputs(inputs, config, &ExtractOptions::default())
+        self.extract_batch_with_input_options_and_call_options(inputs, config, &ExtractOptions::default())
             .await
     }
 
-    #[cfg(any(feature = "api", feature = "mcp"))]
-    pub(crate) async fn extract_batch_with_input_options_and_options(
+    /// [`Engine::extract_batch_with_input_options`] with per-call [`ExtractOptions`].
+    #[cfg_attr(alef, alef(skip))]
+    pub async fn extract_batch_with_input_options_and_call_options(
         &self,
         inputs: Vec<ExtractInputWithOptions>,
         config: &ExtractionConfig,

@@ -335,16 +335,22 @@ pub use extraction::office_metadata::{CoreProperties, DocxAppProperties};
 
 #[cfg(feature = "redaction")]
 pub use core::extract::extract_with_external_redaction;
+#[cfg(feature = "redaction")]
+pub use core::extract::extract_with_external_redaction_and_call_options;
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub use core::extract::extract_with_layout_pages;
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+pub use core::extract::extract_with_layout_pages_and_call_options;
 #[cfg(feature = "url-ingestion")]
 pub use core::extract::map_url;
 pub use core::extract::{
-    extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_json,
-    extract_batch_with_options, extract_with_input_options, extract_with_options,
+    extract, extract_batch, extract_batch_with_input_options, extract_batch_with_input_options_and_call_options,
+    extract_batch_with_input_options_json, extract_batch_with_input_options_json_and_call_options,
+    extract_batch_with_options, extract_with_input_options, extract_with_input_options_and_call_options,
+    extract_with_options,
 };
 #[cfg(feature = "pdf")]
-pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract};
+pub use core::split::{SplitConfig, SplitSegment, SplitStrategy, split_and_extract, split_and_extract_with_options};
 #[cfg(feature = "redaction")]
 pub use text::redaction::redact_external;
 

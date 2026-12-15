@@ -890,7 +890,7 @@ async fn extract_unified_inputs(
         .into_iter()
         .map(ResolvedApiExtractInput::into_core_input)
         .collect();
-    let mut result = crate::core::extract::extract_batch_with_input_options_and_options(inputs, &config, options)
+    let mut result = crate::extract_batch_with_input_options_and_call_options(inputs, &config, options)
         .await
         .map_err(ApiError::from)?;
     crate::core::config::remote_errors::redact_error_items(&mut result.errors);
@@ -3321,6 +3321,62 @@ mod tests {
         let status: JobStatus = serde_json::from_slice(&delete_bytes).expect("response is JobStatus");
         assert_eq!(status.job_id, job_id);
         assert_eq!(status.state, JobState::Cancelled);
+    }
+
+    /// A multipart upload of the probe's content, posted to `uri`.
+    fn probe_request(uri: &str, probe: &crate::cancellation::probe::Probe) -> Request<Body> {
+        let mut request = multipart_file_request(
+            "probeboundary",
+            "probe.txt",
+            "text/plain",
+            probe.content().as_bytes(),
+            None,
+        );
+        *request.uri_mut() = uri.parse().expect("valid uri");
+        request
+    }
+
+    #[cfg(feature = "api")]
+    #[tokio::test]
+    async fn dropping_a_sync_request_cancels_its_extraction() {
+        let mut probe = crate::cancellation::probe::Probe::register("api-sync");
+        let router = Router::new()
+            .route("/extract", post(extract_handler))
+            .with_state(test_api_state(Arc::new(crate::api::jobs::JobStore::new())));
+        let request = tokio::spawn(router.oneshot(probe_request("/extract", &probe)));
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        request.abort();
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
+    }
+
+    #[cfg(feature = "api")]
+    #[tokio::test]
+    async fn deleting_an_async_job_cancels_its_extraction() {
+        let mut probe = crate::cancellation::probe::Probe::register("api-job");
+        let router = test_router();
+        let response = router
+            .clone()
+            .oneshot(probe_request("/extract-async", &probe))
+            .await
+            .expect("POST handler responded");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("POST body bytes readable");
+        let job: AsyncJobResponse = serde_json::from_slice(&bytes).expect("POST response parses");
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        let delete = Request::builder()
+            .method("DELETE")
+            .uri(format!("/jobs/{}", job.job_id))
+            .body(Body::empty())
+            .expect("valid request");
+        router.oneshot(delete).await.expect("DELETE handler responded");
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
     }
 
     #[cfg(feature = "api")]

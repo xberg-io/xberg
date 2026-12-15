@@ -231,6 +231,7 @@ fn custom_backend_reads_do_not_survive_an_extraction() {
     }
 }
 
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 #[serial_test::serial]
 fn cancellation_after_the_probe_does_not_publish_its_accepted_read() {

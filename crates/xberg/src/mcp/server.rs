@@ -399,12 +399,8 @@ impl XbergMcp {
         }
 
         let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-        let output = crate::core::extract::extract_batch_with_input_options_and_options(
-            inputs,
-            &config,
-            &cancel_on_drop.options(),
-        )
-        .await;
+        let output =
+            crate::extract_batch_with_input_options_and_call_options(inputs, &config, &cancel_on_drop.options()).await;
         cancel_on_drop.disarm();
         let mut output = output.map_err(|error| self.xberg_error(error))?;
         self.redact_result_errors(&mut output);
@@ -2848,5 +2844,38 @@ mod tests {
             TaskStatus::Failed,
             "extraction from a nonexistent path should settle as a failed task, not hang"
         );
+    }
+
+    fn probe_input(probe: &crate::cancellation::probe::Probe) -> serde_json::Value {
+        serde_json::json!({"kind": "bytes", "bytes": probe.content().as_bytes(), "mime_type": "text/plain"})
+    }
+
+    #[tokio::test]
+    async fn dropping_an_mcp_extract_call_cancels_its_extraction() {
+        let mut probe = crate::cancellation::probe::Probe::register("mcp-extract");
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let params = serde_json::from_value(serde_json::json!({"input": probe_input(&probe)})).expect("valid params");
+        let call = tokio::spawn(async move { server.extract(Parameters(params)).await });
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        call.abort();
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
+    }
+
+    #[tokio::test]
+    async fn dropping_an_mcp_batch_call_cancels_its_extraction() {
+        let mut probe = crate::cancellation::probe::Probe::register("mcp-batch");
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let params =
+            serde_json::from_value(serde_json::json!({"inputs": [probe_input(&probe)]})).expect("valid params");
+        let call = tokio::spawn(async move { server.extract_batch(Parameters(params)).await });
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        call.abort();
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
     }
 }

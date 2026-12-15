@@ -116,8 +116,7 @@ pub(crate) async fn openweb_external_handler(
 
     let (data, mime_type) = resolve_openweb_bytes(body.to_vec(), mime_type, filename_hint, &config).await?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-    config.cancel_token = cancel_on_drop.options().cancel;
-    let request = ExtractionRequest::bytes(data, mime_type, config);
+    let request = ExtractionRequest::bytes(data, mime_type, config).with_cancel(cancel_on_drop.token());
     let mut svc = state
         .extraction_service
         .lock()
@@ -181,8 +180,7 @@ pub(crate) async fn openweb_docling_handler(
 
     let (data, mime_type) = resolve_openweb_bytes(data, mime_type, filename, &config).await?;
     let cancel_on_drop = crate::cancellation::CancelOnDrop::new();
-    config.cancel_token = cancel_on_drop.options().cancel;
-    let request = ExtractionRequest::bytes(data, mime_type, config);
+    let request = ExtractionRequest::bytes(data, mime_type, config).with_cancel(cancel_on_drop.token());
     let mut svc = state
         .extraction_service
         .lock()
@@ -991,5 +989,61 @@ mod tests {
         let markdown = page_content(None).await;
         let json = page_content(Some(r#"{"output_format":"json"}"#)).await;
         assert_ne!(markdown, json, "X-Config output_format should change rendered content");
+    }
+
+    async fn assert_drop_cancels(request: Request<Body>, mut probe: crate::cancellation::probe::Probe) {
+        let extraction_service = crate::service::ExtractionServiceBuilder::new()
+            .build()
+            .expect("default extraction service configuration should be valid");
+        let state = ApiState {
+            default_config: std::sync::Arc::new(crate::ExtractionConfig::default()),
+            extraction_service: std::sync::Arc::new(std::sync::Mutex::new(extraction_service)),
+            job_store: std::sync::Arc::new(crate::api::jobs::JobStore::new()),
+            job_timeout_secs: crate::core::ServerConfig::default().job_timeout_secs,
+            #[cfg(feature = "prometheus")]
+            prometheus_registry: crate::telemetry::init_prometheus(),
+        };
+        let router = Router::new()
+            .route("/process", put(openweb_external_handler))
+            .route("/v1/convert/file", post(openweb_docling_handler))
+            .with_state(state);
+        let pending = tokio::spawn(router.oneshot(request));
+        let token = probe.token().await;
+        assert!(!token.is_cancelled());
+
+        pending.abort();
+
+        crate::cancellation::probe::assert_cancelled(&token).await;
+    }
+
+    #[tokio::test]
+    async fn dropping_an_openweb_external_request_cancels_its_extraction() {
+        let probe = crate::cancellation::probe::Probe::register("openweb-external");
+        let request = Request::builder()
+            .method("PUT")
+            .uri("/process")
+            .header("content-type", "text/plain")
+            .body(Body::from(probe.content().to_owned()))
+            .expect("valid request");
+
+        assert_drop_cancels(request, probe).await;
+    }
+
+    #[tokio::test]
+    async fn dropping_a_docling_request_cancels_its_extraction() {
+        let probe = crate::cancellation::probe::Probe::register("openweb-docling");
+        let body = format!(
+            "--b\r\nContent-Disposition: form-data; name=\"files\"; filename=\"probe.txt\"\r\n\
+             Content-Type: text/plain\r\n\r\n{}\r\n--b--\r\n",
+            probe.content()
+        );
+        let request = Request::builder()
+            .method("POST")
+            .uri("/v1/convert/file")
+            .header("content-type", "multipart/form-data; boundary=b")
+            .body(Body::from(body))
+            .expect("valid request");
+
+        assert_drop_cancels(request, probe).await;
     }
 }

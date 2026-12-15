@@ -54,6 +54,7 @@ impl Drop for Guard {
     }
 }
 
+#[allow(deprecated)] // sets the token through the config field, as 1.x callers do
 #[test]
 fn a_run_cancelled_during_the_ink_probe_is_returned_as_cancelled() {
     let _guard = Guard;
