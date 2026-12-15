@@ -3145,18 +3145,22 @@ const LINE_NUMBERED_LISTING_MIN_ROWS: usize = 3;
 /// the rows must also read as code: at least half carry a code token, and one a token no
 /// prose or figure carries (`::`, `=>`, a `:symbol`, a `snake_case` name, `def`, a comment).
 fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
-    // A wrapped line has no number: its gutter cell is empty. ~keep
-    let printed_rows = || {
-        table_cells
-            .iter()
-            .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
-    };
-    let wrapped_rows = printed_rows()
-        .skip(1)
-        .filter(|row| row.first().is_some_and(|cell| cell.trim().is_empty()))
-        .count();
-    let rows: Vec<(u32, String)> = table_cells
+    let printed_rows: Vec<&Vec<String>> = table_cells
         .iter()
+        .filter(|row| row.iter().any(|cell| !cell.trim().is_empty()))
+        .collect();
+    let Some(gutter) = printed_rows
+        .first()
+        .and_then(|row| row.iter().position(|cell| !cell.trim().is_empty()))
+    else {
+        return false;
+    };
+    // A wrapped line has no number: its gutter cell is empty, though its code can be digits. ~keep
+    let numbered = |row: &&&Vec<String>| row.get(gutter).is_some_and(|cell| !cell.trim().is_empty());
+    let wrapped_rows = printed_rows.iter().filter(|row| !numbered(row)).count();
+    let rows: Vec<(u32, String)> = printed_rows
+        .iter()
+        .filter(numbered)
         .filter_map(|row| {
             let text = row
                 .iter()
@@ -3170,7 +3174,7 @@ fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
         })
         .collect();
     if rows.len() < LINE_NUMBERED_LISTING_MIN_ROWS
-        || rows.len() + wrapped_rows != printed_rows().count()
+        || rows.len() + wrapped_rows != printed_rows.len()
         || rows.windows(2).any(|pair| pair[0].0.checked_add(1) != Some(pair[1].0))
     {
         return false;
@@ -6018,6 +6022,13 @@ mod tests {
             &["25", "OAuth2.Client.get_token!(client(), params)", ""],
         ]);
         assert!(looks_like_code_listing(&wrapped), "a wrapped line carries no number");
+        let digits = grid_of(&[
+            &["1", "def options, do: [port:", ""],
+            &["", "", "8080"],
+            &["2", "]", ""],
+            &["3", "end", ""],
+        ]);
+        assert!(looks_like_code_listing(&digits), "a wrapped line of digits is not a line number");
     }
 
     #[test]

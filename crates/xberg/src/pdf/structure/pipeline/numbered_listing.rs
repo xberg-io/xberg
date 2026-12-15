@@ -89,6 +89,12 @@ fn follows(above: &SegmentData, line: &SegmentData) -> bool {
     gap >= 0.0 && gap <= line.font_size * WRAP_GAP_IN_EM
 }
 
+/// The line number of `row`, when it ends in the same column as the `first` one. A wrapped line
+/// can itself be digits only, right of that column. ~keep
+fn numbered_at(row: &[SegmentData], first: &Gutter) -> Option<Gutter> {
+    gutter(row).filter(|next| (next.right - first.right).abs() <= GUTTER_TOLERANCE)
+}
+
 /// The end of the listing that starts at `rows[start]`, and how many numbered lines it holds.
 /// A line without a number belongs to it when it is a wrapped line: code right of the gutter,
 /// directly under the line above.
@@ -99,11 +105,8 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
     let mut end = start + 1;
     for (index, row) in rows.iter().enumerate().skip(start + 1) {
         let line = &segments[row.start..row.end];
-        match gutter(line) {
-            Some(next)
-                if number.checked_add(1) == Some(next.number)
-                    && (next.right - first.right).abs() <= GUTTER_TOLERANCE =>
-            {
+        match numbered_at(line, &first) {
+            Some(next) if number.checked_add(1) == Some(next.number) => {
                 number = next.number;
                 numbered += 1;
             }
@@ -121,11 +124,14 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
 /// Whether the numbered rows hold code, not bare numbers (axis labels) or line-numbered prose
 /// set in a monospace face (a legislative bill).
 fn reads_as_code(segments: &[SegmentData], rows: &[Row], first_number: u32, numbered: usize) -> bool {
+    let Some(first) = gutter(&segments[rows[0].start..rows[0].end]) else {
+        return false;
+    };
     let lines: Vec<String> = rows
         .iter()
         .filter_map(|row| {
             let line = &segments[row.start..row.end];
-            gutter(line)?;
+            numbered_at(line, &first)?;
             let code = line[1..]
                 .iter()
                 .map(|segment| segment.text.as_str())
@@ -230,11 +236,12 @@ fn listing_text(lines: &[(Option<String>, &[SegmentData])]) -> String {
 
 fn listing_paragraph(segments: Vec<SegmentData>, rows: &[Row]) -> PdfParagraph {
     let offset = rows[0].start;
+    let first = gutter(&segments[..rows[0].end - offset]);
     let split: Vec<(Option<String>, &[SegmentData])> = rows
         .iter()
         .map(|row| {
             let line = &segments[row.start - offset..row.end - offset];
-            match gutter(line) {
+            match first.as_ref().and_then(|first| numbered_at(line, first)) {
                 Some(_) => (Some(line[0].text.trim().to_string()), &line[1..]),
                 None => (None, line),
             }
@@ -379,6 +386,21 @@ mod tests {
         assert_eq!(
             listings(segments),
             vec!["1 defmodule GitHub do\n2\n3   # pass options to the\n      parameter\n4 end".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_wrapped_line_of_digits_is_code_not_a_line_number() {
+        let segments = vec![
+            number(1, 700.0),
+            code("config :app, port:", 0, 700.0),
+            code("8080", 4, 688.0),
+            number(2, 676.0),
+            code("end", 0, 676.0),
+        ];
+        assert_eq!(
+            listings(segments),
+            vec!["1 config :app, port:\n      8080\n2 end".to_string()]
         );
     }
 
