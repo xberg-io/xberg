@@ -768,6 +768,19 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
                         let rest = shared_items.split_off(SHARED_URL_STREAM_WINDOW.min(shared_items.len()));
                         let window = std::mem::replace(&mut shared_items, rest);
                         let indices: Vec<usize> = window.iter().map(|shared| shared.index).collect();
+                        if check_cancelled(base_config.cancel_token.as_ref()).is_err() {
+                            for shared in window {
+                                deliver_to_sink(
+                                    sink,
+                                    BatchItemResult {
+                                        index: shared.index,
+                                        source: shared.source,
+                                        result: Err(XbergError::Cancelled),
+                                    },
+                                );
+                            }
+                            continue;
+                        }
                         run_shared_url_group(inner, &base_config, window, &budget, &mut url_items).await;
                         for item in indices.into_iter().filter_map(|index| url_items[index].take()) {
                             deliver_to_sink(sink, item);

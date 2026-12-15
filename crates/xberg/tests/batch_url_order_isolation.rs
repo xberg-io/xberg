@@ -286,3 +286,46 @@ async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes(
         arrivals[FAST]
     );
 }
+
+/// Cancelling from the sink after the first window stops later windows from being fetched; the
+/// unfetched inputs still each yield one `Cancelled` error.
+#[tokio::test]
+async fn streamed_shared_urls_stop_fetching_after_cancellation() {
+    use std::sync::{Arc, Mutex};
+    use xberg::ExtractInputWithOptions;
+
+    const WINDOW: usize = 16;
+    const TOTAL: usize = WINDOW + 4;
+
+    let server = MockServer::start().await;
+    let mut inputs = Vec::new();
+    for n in 0..TOTAL {
+        mount_html(&server, &format!("/page{n}.html"), &format!("PAGE{n}")).await;
+        inputs.push(ExtractInputWithOptions::new(ExtractInput::from_uri(format!(
+            "{}/page{n}.html",
+            server.uri()
+        ))));
+    }
+
+    let token = xberg::cancellation::CancellationToken::new();
+    let mut config = url_config(UrlExtractionMode::Document);
+    config.cancel_token = Some(token.clone());
+    let delivered: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_delivered = Arc::clone(&delivered);
+    let _ = Engine::new_default()
+        .extract_batch_streaming(inputs, &config, move |item| {
+            token.cancel();
+            sink_delivered.lock().unwrap().push(item);
+        })
+        .await;
+
+    let fetched = server.received_requests().await.unwrap().len();
+    assert_eq!(fetched, WINDOW, "only the first window may be fetched");
+    let delivered = delivered.lock().unwrap();
+    let cancelled = delivered
+        .iter()
+        .flat_map(|item| item.errors.iter())
+        .filter(|error| error.message.to_lowercase().contains("cancel"))
+        .count();
+    assert_eq!(cancelled, TOTAL - WINDOW, "each unfetched input reports cancellation");
+}
