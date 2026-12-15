@@ -224,25 +224,26 @@ impl PdfDocument {
         );
         let _entered = span.enter();
         let page_ref = self.get_page_ref(page_index)?;
-        let page_obj = self.load_object(page_ref)?;
+        let page_obj = self.load_object_shared(page_ref)?;
 
-        let annots = match page_obj.as_dict() {
-            Some(dict) => match dict.get("Annots") {
-                Some(Object::Array(arr)) => arr.clone(),
-                Some(Object::Reference(annot_ref)) => match self.load_object(*annot_ref)? {
-                    Object::Array(arr) => arr,
-                    _ => return Ok(Vec::new()),
-                },
-                _ => return Ok(Vec::new()),
-            },
-            None => return Ok(Vec::new()),
+        let annots_holder;
+        let annots: &[Object] = match page_obj.as_dict().and_then(|dict| dict.get("Annots")) {
+            Some(Object::Array(arr)) => arr,
+            Some(Object::Reference(annot_ref)) => {
+                annots_holder = self.load_object_shared(*annot_ref)?;
+                match annots_holder.as_array() {
+                    Some(arr) => arr,
+                    None => return Ok(Vec::new()),
+                }
+            }
+            _ => return Ok(Vec::new()),
         };
 
         let mut result = Vec::new();
 
         for annot_obj in annots {
             let annot_ref = match annot_obj {
-                Object::Reference(r) => r,
+                Object::Reference(r) => *r,
                 _ => continue,
             };
 
