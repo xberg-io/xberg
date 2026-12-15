@@ -40,7 +40,11 @@ fn measure_default_otsu() {
     let options = prepared.preprocessing.as_ref().expect("actual default policy");
     assert_eq!(
         serde_json::to_value(options).unwrap(),
-        serde_json::to_value(crate::types::ImagePreprocessingConfig::default()).unwrap()
+        serde_json::to_value(crate::types::ImagePreprocessingConfig {
+            deskew: false,
+            ..Default::default()
+        })
+        .unwrap()
     );
     let pix = Pix::from_raw_rgb(&prepared.data, prepared.width, prepared.height).expect("source32");
     let output = super::super::preprocess_pix(pix, options).expect("actual default preprocessing");

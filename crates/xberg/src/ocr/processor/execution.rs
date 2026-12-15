@@ -1581,33 +1581,23 @@ fn page_preprocessing(tessdata_model: crate::core::config::TessdataModel) -> cra
     }
 }
 
-/// Whether a known full-page scan read with the fast model and no caller-selected preprocessing is
-/// binarized; the best model takes [`page_preprocessing`].
+/// The preprocessing a known full-page scan gets when the caller selected none; the best model
+/// takes [`page_preprocessing`].
 ///
-/// Measured with build 1ffe8f20c8 on the 12 English OCR benchmark PDFs, explicit Otsu against
-/// explicit no binarization (deskew off in both; deskew changed no score): TF1 rose on 8
-/// (docling_scanned .667 -> .745, nougat_009 .857 -> .909, nougat_005 .925 -> .953, nougat_012
-/// .987 -> .995), fell on nougat_001 (.960 -> .953), and SF1 fell on 6 (docling .156 -> .092,
-/// multi_page .079 -> .026). No page property measured (source ppi, paper level, mid-tone
-/// share, colour) separates nougat_001 from the gains. Flipping this also needs a native
-/// workspace model for unbinarized, uncontrasted preprocessing (`native_image_budget` has
-/// none, so such a policy cannot qualify a reduced JPEG or a budgeted upscale) and a
-/// `TESSERACT_RESULT_SCHEMA_VERSION` bump. ~keep
-const KNOWN_FULL_PAGE_SCAN_BINARIZES: bool = true;
-
-/// The preprocessing a known full-page scan gets when the caller selected none.
+/// The fast model keeps global Otsu binarization and drops deskew: deskew resamples the page a
+/// second time and cost words on real scans (#4043). Measured with build 1ffe8f20c8 on the 12
+/// English OCR benchmark PDFs, explicit Otsu against explicit no binarization: TF1 rose on 8
+/// (docling_scanned .667 -> .745, nougat_009 .857 -> .909), fell on nougat_001 (.960 -> .953), and
+/// no page property measured separates that page from the gains, so binarization stays. Dropping it
+/// would also need a native workspace model for unbinarized, uncontrasted preprocessing
+/// (`native_image_budget` has none). ~keep
 fn known_full_page_scan_preprocessing(
     tessdata_model: crate::core::config::TessdataModel,
 ) -> crate::types::ImagePreprocessingConfig {
     if tessdata_model == crate::core::config::TessdataModel::Best {
         return page_preprocessing(tessdata_model);
     }
-    if KNOWN_FULL_PAGE_SCAN_BINARIZES {
-        return Default::default();
-    }
-    // Configuration validation rejects deskew without binarization.
     crate::types::ImagePreprocessingConfig {
-        binarization_method: "none".into(),
         deskew: false,
         ..Default::default()
     }
@@ -4537,7 +4527,7 @@ mod tests {
 
     /// The best model reads the contrast-enhanced grayscale page; the fast model keeps Otsu. ~keep
     #[test]
-    fn default_page_preprocessing_binarizes_only_for_the_fast_model() {
+    fn default_page_preprocessing_binarizes_only_for_the_fast_model_and_known_scans_skip_deskew() {
         use crate::core::config::TessdataModel;
         let mut page = vec![u8::MAX; 80 * 20 * RGB_CHANNEL_COUNT];
         for row in page.as_chunks_mut::<{ 80 * RGB_CHANNEL_COUNT }>().0 {
@@ -4557,9 +4547,10 @@ mod tests {
             )
         };
         let otsu = ("otsu".to_string(), true, false, 300);
+        let otsu_without_deskew = ("otsu".to_string(), false, false, 300);
         let grayscale = ("none".to_string(), false, true, 300);
         assert_eq!(policy(TessdataModel::Fast, false), otsu);
-        assert_eq!(policy(TessdataModel::Fast, true), otsu);
+        assert_eq!(policy(TessdataModel::Fast, true), otsu_without_deskew);
         assert_eq!(policy(TessdataModel::Best, false), grayscale);
         assert_eq!(policy(TessdataModel::Best, true), grayscale);
     }
