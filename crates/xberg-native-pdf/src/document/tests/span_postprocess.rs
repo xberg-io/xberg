@@ -23,6 +23,11 @@ fn normalize_unicode_spaces_covers_the_whole_typographic_range() {
 }
 
 #[test]
+fn normalize_unicode_spaces_converts_a_lone_medium_mathematical_space() {
+    assert_eq!(normalize_unicode_spaces("a\u{205F}b"), "a b");
+}
+
+#[test]
 fn normalize_unicode_spaces_borrows_text_without_typographic_spaces() {
     assert!(matches!(
         normalize_unicode_spaces("plain text \u{00A0}"),
