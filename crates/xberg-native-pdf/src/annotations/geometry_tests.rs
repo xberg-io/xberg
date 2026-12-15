@@ -506,3 +506,39 @@ fn a_stale_trailer_size_does_not_overwrite_an_existing_object() {
     assert!(appended.contains("/Size 7"), "{appended}");
     assert_eq!(contents_by_page(written), [vec!["existing", "new"], vec![]]);
 }
+
+#[test]
+fn pages_sharing_an_object_number_across_generations_are_rejected() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // Generation 0 of object 3 precedes the live generation-1 body and is only found by scanning. ~keep
+    pdf.extend_from_slice(b"3 0 obj\n<< /Type /Page /Parent 2 0 R >>\nendobj\n");
+    let mut offsets = Vec::new();
+    for (id, generation, body) in [
+        (1, 0, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            0,
+            "<< /Type /Pages /Kids [3 0 R 3 1 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        ),
+        (3, 1, "<< /Type /Page /Parent 2 0 R >>"),
+    ] {
+        offsets.push((pdf.len(), generation));
+        pdf.extend_from_slice(format!("{id} {generation} obj\n{body}\nendobj\n").as_bytes());
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for (offset, generation) in offsets {
+        pdf.extend_from_slice(format!("{offset:010} {generation:05} n \n").as_bytes());
+    }
+    pdf.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    let document = PdfDocument::from_bytes(pdf).expect("the document opens");
+    let annotation = labelled_triangle("new");
+
+    document
+        .append_polygon_annotations(&[(0, &annotation), (0, &annotation)])
+        .expect("one page reference takes several annotations");
+    let error = document
+        .append_polygon_annotations(&[(0, &annotation), (1, &annotation)])
+        .expect_err("the two page references cannot share one xref section");
+    assert!(error.to_string().contains("two generations"), "{error}");
+}

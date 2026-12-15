@@ -46,8 +46,9 @@ impl PdfDocument {
     /// # Errors
     ///
     /// The errors of [`Self::append_polygon_annotation`], plus
-    /// [`Error::InvalidPdf`] when the object numbers would overflow. Nothing is
-    /// written unless every entry is valid.
+    /// [`Error::InvalidPdf`] when the object numbers would overflow or two
+    /// annotated pages share an object number under different generations.
+    /// Nothing is written unless every entry is valid.
     pub fn append_polygon_annotations(&self, annotations: &[(usize, &PolygonAnnotation)]) -> Result<Vec<u8>> {
         use crate::object::ObjectRef;
         use crate::redaction::serialize::serialize_object;
@@ -125,6 +126,17 @@ impl PdfDocument {
                 .entry((page_ref.id, page_ref.generation))
                 .or_default()
                 .push(annotation);
+        }
+        // One xref section holds one entry per object number, so two generations of a number
+        // cannot both be rewritten. ~keep
+        if pages
+            .keys()
+            .zip(pages.keys().skip(1))
+            .any(|(left, right)| left.0 == right.0)
+        {
+            return Err(crate::error::Error::InvalidPdf(
+                "the annotated pages use two generations of one object number".to_string(),
+            ));
         }
         Ok(pages)
     }
