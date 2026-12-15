@@ -3,7 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::pdf::hierarchy::SegmentData;
-use crate::pdf::native::hierarchy::script_evidence::{NativePageSegments, ScriptOwner, SegmentKey};
+use crate::pdf::native::hierarchy::script_evidence::{
+    NativePageSegments, ScriptOwner, SegmentIdentity, SegmentKey, SegmentKeyRef,
+};
 use crate::pdf::structure::types::{LayoutHintClass, PdfLine, PdfParagraph};
 
 pub(super) fn associate_surviving_suffixes(paragraphs: &mut Vec<PdfParagraph>, page: &NativePageSegments) -> bool {
@@ -40,7 +42,7 @@ fn associate_matching_suffixes(
                 .lines
                 .iter()
                 .flat_map(|line| &line.segments)
-                .map(move |segment| (SegmentKey::from(segment), index))
+                .map(move |segment| (segment.identity(), index))
         })
         .collect();
     let owners: Vec<_> = page
@@ -93,8 +95,8 @@ fn preserves_existing_scripts(
         let mut after = Vec::new();
         let mut original_positions = Vec::new();
         for (index, segment) in before.iter().enumerate() {
-            let key = SegmentKey::from(*segment);
-            if moved.contains(&key) {
+            let key: &dyn SegmentIdentity = *segment;
+            if moved.contains(key) {
                 if super::super::assembly::segment_script_kind(&before, index).is_some()
                     && !already_follows_its_base(&before, index, &base_of_script, insertions, moved)
                 {
@@ -104,7 +106,7 @@ fn preserves_existing_scripts(
             }
             original_positions.push((index, after.len()));
             after.push(*segment);
-            if let Some(children) = insertions.get(&key) {
+            if let Some(children) = insertions.get(key) {
                 after.extend(children.iter().map(|owner| owner.script.as_ref()));
             }
         }
@@ -144,7 +146,7 @@ fn already_follows_its_base(
     insertions: &HashMap<SegmentKey, Vec<ScriptOwner>>,
     moved: &HashSet<SegmentKey>,
 ) -> bool {
-    let Some(&(base, rank)) = base_of_script.get(&SegmentKey::from(before[index])) else {
+    let Some(&(base, rank)) = base_of_script.get(before[index] as &dyn SegmentIdentity) else {
         return false;
     };
     let Some(start) = index.checked_sub(rank + 1) else {
@@ -162,23 +164,22 @@ fn already_follows_its_base(
 fn run_context_survives(
     owner: &ScriptOwner,
     paragraphs: &[PdfParagraph],
-    positions: &HashMap<SegmentKey, usize>,
+    positions: &HashMap<SegmentKeyRef<'_>, usize>,
 ) -> bool {
-    let base_key = SegmentKey::from(owner.base.as_ref());
-    let Some(&base) = positions.get(&base_key) else {
+    let Some(&base) = positions.get(&owner.base.identity()) else {
         return false;
     };
     if let Some(right) = owner.literal_prime_right()
         && !paragraphs[base].lines.iter().any(|line| {
             line.segments
                 .windows(2)
-                .any(|pair| base_key.matches(&pair[0]) && right.matches(&pair[1]))
+                .any(|pair| SegmentKey::same_segment(&owner.base, &pair[0]) && right.matches(&pair[1]))
         })
     {
         return false;
     }
     owner.run_members().iter().all(|key| {
-        positions.get(key).is_some_and(|&script| {
+        positions.get(&key.identity()).is_some_and(|&script| {
             let base = &paragraphs[base];
             let script = &paragraphs[script];
             base.layout_region_path == script.layout_region_path
@@ -203,8 +204,8 @@ fn move_paragraph_suffixes(
     insertions: &mut HashMap<SegmentKey, Vec<ScriptOwner>>,
 ) {
     let touched = paragraph.lines.iter().flat_map(|line| &line.segments).any(|segment| {
-        let key = SegmentKey::from(segment);
-        moved.contains(&key) || insertions.contains_key(&key)
+        let key: &dyn SegmentIdentity = segment;
+        moved.contains(key) || insertions.contains_key(key)
     });
     if !touched {
         return;
@@ -231,13 +232,13 @@ fn move_line_suffixes(
 ) {
     let mut records = Vec::new();
     line.native_scripts
-        .retain(|owner| !moved.contains(&SegmentKey::from(owner.script.as_ref())));
+        .retain(|owner| !moved.contains(owner.script.as_ref() as &dyn SegmentIdentity));
     for segment in std::mem::take(&mut line.segments) {
-        let key = SegmentKey::from(&segment);
-        if moved.contains(&key) {
+        let key: &dyn SegmentIdentity = &segment;
+        if moved.contains(key) {
             continue;
         }
-        let children = insertions.remove(&key).unwrap_or_default();
+        let children = insertions.remove(key).unwrap_or_default();
         records.push(segment);
         records.extend(children.iter().map(|owner| owner.script.as_ref().clone()));
         line.native_scripts.extend(children);
