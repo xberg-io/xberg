@@ -937,3 +937,54 @@ fn a_dictionary_with_a_hex_string_that_never_closes_ends_at_the_first_stop_line(
     let data = b"<< /K <4142\n0.5 sc\n(x\n0.6 g\n";
     assert_eq!(dict_end(data, 0), StringEnd::Recovered(at(data, "0.5 sc")));
 }
+
+/// Twenty-four dictionaries that never close, 36,000 bytes of comment lines, `tail`, then one text object: the scan
+/// budget of the stream is spent before `tail`.
+fn spent_then(tail: &[u8]) -> Vec<u8> {
+    let mut data = b"<<>\n".repeat(24);
+    data.extend([&b"%"[..], &[b'x'; 58], b"\n"].concat().repeat(600));
+    data.extend_from_slice(tail);
+    data.extend_from_slice(b"1 0 0 1 50 60 cm\nBT\n/F1 10 Tf\n(hello) Tj\nET\nEMC\n");
+    data
+}
+
+/// The operators of the full parser, the text-only parser and the text executor.
+#[allow(deprecated)]
+fn ops_of_every_text_pass(data: &[u8]) -> [Vec<Operator>; 3] {
+    let mut executed = Vec::new();
+    parse_and_execute_text_only(data, |op| {
+        executed.push(op);
+        Ok(())
+    })
+    .expect("the stream executes");
+    [
+        parse_content_stream(data).expect("the stream parses"),
+        parse_content_stream_text_only(data).expect("the stream parses"),
+        executed,
+    ]
+}
+
+#[test]
+fn every_text_pass_skips_a_closing_dictionary_whole_after_the_budget_is_spent() {
+    // The string value holds a `>`, so a scanner that reads the second `<` as a hex string ends it there and reads
+    // the lines inside the string as operators. ~keep
+    let data = spent_then(b"/Span << /A (a > b\nBT\n/F1 10 Tf\n(ghost) Tj\nET\n) >> BDC\n");
+    let shown = ops_of_every_text_pass(&data).map(|ops| shown_strings(&ops));
+    let hello = vec!["hello".to_string()];
+    assert_eq!(shown, [hello.clone(), hello.clone(), hello]);
+}
+
+#[test]
+fn a_dictionary_whose_string_never_closes_ends_at_its_stop_line_after_the_budget_is_spent() {
+    // The `(` comes before any stop line of the dictionary, so the string ends it at `0.5 sc`, as before this
+    // change; the show line inside the string is dropped and the fill is set. ~keep
+    let data = spent_then(b"/Span << /K 1 (broken (ghost) Tj\n0.5 sc\n");
+    let fill = Operator::SetFillColor { components: vec![0.5] };
+    for (pass, ops) in ["full", "text-only", "text executor"]
+        .iter()
+        .zip(ops_of_every_text_pass(&data))
+    {
+        assert_eq!(shown_strings(&ops), ["hello"], "{pass}");
+        assert!(ops.contains(&fill), "{pass}: no fill in {ops:?}");
+    }
+}

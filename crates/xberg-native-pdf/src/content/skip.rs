@@ -6,6 +6,7 @@ use super::parser::{fixed_arity, is_operator_start, parse_operator_name, strict_
 use crate::lexer::skip_ws;
 use crate::object::Object;
 use crate::parser::parse_strict_object;
+use std::collections::BTreeMap;
 
 /// How far from its `(` a stop line may lie and still end an unclosed string: the PDF 1.7 limit for a string
 /// (Annex C). A stop line farther away leaves the string unclosed. An unclosed dictionary or hex string uses the
@@ -44,16 +45,18 @@ pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
 ///
 /// A dictionary or hex string that never closes reads up to the recovery lookahead for its stop line, and the
 /// next one that never closes reads most of the same bytes again; a run of `<<` read from both parities has no
-/// single record. The recovery scans of strings, dictionaries and hex strings, and the scans of dictionaries,
-/// share a budget of `RECOVERY_SCAN_BUDGET_PER_BYTE` bytes for each byte of the stream; a scan after that answers
-/// `Unclosed`, as a stream with no stop line does. A stream that recovers its openers at nearby stop lines and
-/// closes its dictionaries never reaches it.
+/// single record. The walks to a stop line and the scans of dictionaries share a budget of
+/// `RECOVERY_SCAN_BUDGET_PER_BYTE` bytes for each byte of the stream; where a caller read no dictionary before
+/// this module, a scan after that answers `Unclosed`, as a stream with no stop line does. A string that never
+/// closes ends at its stop line at any budget, except in the walk of a dictionary at such a caller; the stop
+/// line comes from one index of the stream's stop lines, so a run of such strings reads each line once.
 pub(super) struct StringEnds<'a> {
     data: &'a [u8],
     unclosed: Option<UnclosedParens>,
-    unclosed_dicts: Option<UnclosedDicts>,
+    unclosed_dicts: Vec<UnclosedDicts>,
     no_gt_from: Option<usize>,
     recovery_scanned: usize,
+    stop_lines: StopLines,
 }
 
 /// The bytes the recovery scans of a dictionary or hex string may read for each byte of the stream, together.
@@ -64,9 +67,10 @@ impl<'a> StringEnds<'a> {
         Self {
             data,
             unclosed: None,
-            unclosed_dicts: None,
+            unclosed_dicts: Vec::new(),
             no_gt_from: None,
             recovery_scanned: 0,
+            stop_lines: StopLines::default(),
         }
     }
 
@@ -87,18 +91,34 @@ impl<'a> StringEnds<'a> {
     /// stop line ends past that distance (a line too long to judge within it counts as one), or neither comes
     /// within it, the answer is `Unclosed`, and callers keep their old handling.
     pub(super) fn dict_end(&mut self, open: usize) -> StringEnd {
-        if !self.unclosed_dicts.as_ref().is_some_and(|record| record.holds(open)) {
-            match self.scan_dictionary(open) {
+        self.dict_end_as(open, BaseRead::Nothing)
+    }
+
+    /// [`Self::dict_end`] at a call site that read what `base` names before this module: the budget never refuses
+    /// that read, and a walk that the budget ends answers as that read did.
+    pub(super) fn dict_end_as(&mut self, open: usize, base: BaseRead) -> StringEnd {
+        if !self.unclosed_dicts.iter().any(|record| record.holds(open)) {
+            match self.scan_dictionary(open, base == BaseRead::Nothing) {
                 DictScan::Closed(end) => return StringEnd::Closed(end),
-                DictScan::Open(record) => self.unclosed_dicts = Some(record),
-                DictScan::OutOfBudget => return StringEnd::Unclosed,
+                // Every record is kept: a run of `<<` read from both parities has one record for each. ~keep
+                DictScan::Open(record) => self.unclosed_dicts.push(record),
+                // The refused scan spent what was left, so the walk below reads nothing and answers
+                // `OutOfBudget`. ~keep
+                DictScan::OutOfBudget => {}
             }
         }
-        let string = self.unclosed_dicts.as_ref().and_then(|record| record.string);
+        let string = self
+            .unclosed_dicts
+            .iter()
+            .find(|record| record.holds(open))
+            .and_then(|record| record.string);
         match self.open_recovery_end(open, open + 2, string.unwrap_or(usize::MAX)) {
             Walk::StopLine(end) => StringEnd::Recovered(end),
-            Walk::Paren(string) => self.end(string),
-            Walk::Nothing => StringEnd::Unclosed,
+            Walk::Paren(string) => self.string_end(string, base != BaseRead::ToCloseAndString),
+            Walk::OutOfBudget if base == BaseRead::ToCloseAndString => {
+                string.map_or(StringEnd::Unclosed, |string| self.string_end(string, false))
+            }
+            Walk::OutOfBudget | Walk::Nothing => StringEnd::Unclosed,
         }
     }
 
@@ -111,7 +131,7 @@ impl<'a> StringEnds<'a> {
             Some(end) => StringEnd::Closed(end),
             None => match self.open_recovery_end(open, open + 1, usize::MAX) {
                 Walk::StopLine(end) => StringEnd::Recovered(end),
-                Walk::Paren(_) | Walk::Nothing => StringEnd::Unclosed,
+                Walk::Paren(_) | Walk::Nothing | Walk::OutOfBudget => StringEnd::Unclosed,
             },
         }
     }
@@ -135,8 +155,8 @@ impl<'a> StringEnds<'a> {
     /// stop line, judged as a whole line even when it holds the `(` at `stop_before`: `StopLine` when the line ends
     /// inside the window, `Nothing` when it ends past it. A line that runs past the window and does not end within
     /// the lookahead from its own start cannot be judged, and also gives `Nothing`. It ends at `Paren` when it
-    /// reaches `stop_before` first, inside the window, and at `Nothing` when the window or the scan budget ends
-    /// first.
+    /// reaches `stop_before` first, inside the window, at `Nothing` when the window ends first, and at
+    /// `OutOfBudget` when the scan budget ends first.
     fn open_recovery_end(&mut self, open: usize, from: usize, stop_before: usize) -> Walk {
         let data = self.data;
         let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
@@ -172,6 +192,9 @@ impl<'a> StringEnds<'a> {
             }
         }
         self.recovery_scanned += i - from;
+        if matches!(end, Walk::Nothing) && !crossing && i < window_end.min(stop_before) {
+            end = Walk::OutOfBudget;
+        }
         if !crossing && stop_before < window_end && i >= stop_before {
             end = Walk::Paren(stop_before);
         }
@@ -181,15 +204,16 @@ impl<'a> StringEnds<'a> {
     /// Scan the dictionary that opens at `data[open]` to its `>>`, or to the end of the data. A string, a hex
     /// string or a comment inside the dictionary is skipped whole; a string or hex string that never closes holds
     /// the rest of the data, so every dictionary open at that point stays open.
-    fn scan_dictionary(&mut self, open: usize) -> DictScan {
-        let scan = self.scan_dictionary_within_budget(open);
+    /// When `budgeted`, a scan that would read past the budget answers `OutOfBudget`.
+    fn scan_dictionary(&mut self, open: usize, budgeted: bool) -> DictScan {
+        let scan = self.scan_dictionary_within_budget(open, budgeted);
         scan.unwrap_or(DictScan::OutOfBudget)
     }
 
-    /// [`Self::scan_dictionary`], or `None` when the scan reads more than the budget that is left. The bytes it
-    /// reads count against the budget, so a run of openers that no single record covers (`<<<<<<`, read from
-    /// either parity) costs a bounded number of bytes for each byte of the stream.
-    fn scan_dictionary_within_budget(&mut self, open: usize) -> Option<DictScan> {
+    /// [`Self::scan_dictionary`], or `None` when `budgeted` and the scan reads more than the budget that is left.
+    /// The bytes it reads count against the budget, so a run of openers that no single record covers (`<<<<<<`,
+    /// read from either parity) costs a bounded number of bytes for each byte of the stream.
+    fn scan_dictionary_within_budget(&mut self, open: usize, budgeted: bool) -> Option<DictScan> {
         let data = self.data;
         let allowed = RECOVERY_SCAN_BUDGET_PER_BYTE
             .saturating_mul(data.len())
@@ -198,7 +222,7 @@ impl<'a> StringEnds<'a> {
         let mut string = None;
         let mut pos = open + 2;
         while pos < data.len() {
-            if pos - open > allowed {
+            if budgeted && pos - open > allowed {
                 self.recovery_scanned += pos - open;
                 return None;
             }
@@ -254,14 +278,19 @@ impl<'a> StringEnds<'a> {
         self.data
     }
 
-    /// Where the literal string that opens at `data[open]` ends; the same answer as [`literal_string_end`], except
-    /// that after the recovery budget is spent a string that never closes answers `Unclosed` unread.
+    /// Where the literal string that opens at `data[open]` ends; the same answer as [`literal_string_end`].
     pub(super) fn end(&mut self, open: usize) -> StringEnd {
+        self.string_end(open, false)
+    }
+
+    /// [`Self::end`]; when `budgeted`, a string that never closes answers `Unclosed` unread once the budget is
+    /// spent. The window it reads counts against the budget either way.
+    fn string_end(&mut self, open: usize, budgeted: bool) -> StringEnd {
         match self.closing_paren_end(open) {
             Some(end) => StringEnd::Closed(end),
-            None if self.recovery_budget_spent() => StringEnd::Unclosed,
+            None if budgeted && self.recovery_budget_spent() => StringEnd::Unclosed,
             None => {
-                let (end, scanned) = recovery_scan(self.data, open);
+                let (end, scanned) = self.stop_lines.recovery_scan(self.data, open);
                 self.recovery_scanned += scanned;
                 end
             }
@@ -286,10 +315,10 @@ impl<'a> StringEnds<'a> {
         shifted_back(self.end(base + open), base)
     }
 
-    /// [`Self::dict_end`] for the `<<` at `suffix[open]`, with the answer counted from the start of `suffix`.
-    pub(super) fn dict_end_in(&mut self, suffix: &[u8], open: usize) -> StringEnd {
+    /// [`Self::dict_end_as`] for the `<<` at `suffix[open]`, with the answer counted from the start of `suffix`.
+    pub(super) fn dict_end_in(&mut self, suffix: &[u8], open: usize, read: BaseRead) -> StringEnd {
         let base = self.offset_of(suffix);
-        shifted_back(self.dict_end(base + open), base)
+        shifted_back(self.dict_end_as(base + open, read), base)
     }
 
     /// [`Self::hex_string_end`] for the `<` at `suffix[open]`, with the answer counted from the start of `suffix`.
@@ -303,7 +332,7 @@ impl<'a> StringEnds<'a> {
     pub(super) fn resync_len(&mut self, input: &[u8]) -> usize {
         let end = match input.first() {
             Some(b'(') => self.end_in(input, 0),
-            Some(b'<') if input.get(1) == Some(&b'<') => self.dict_end_in(input, 0),
+            Some(b'<') if input.get(1) == Some(&b'<') => self.dict_end_in(input, 0, BaseRead::Nothing),
             Some(b'<') => self.hex_string_end_in(input, 0),
             _ => return 1,
         };
@@ -431,6 +460,91 @@ fn recovery_scan(data: &[u8], open: usize) -> (StringEnd, usize) {
     (StringEnd::Unclosed, i - open)
 }
 
+/// The stop lines of one stream that follow a line break, for its strings that never close, read once from the
+/// first such string on. A walk from the byte after a `(` meets each later escape and line break as a walk from an
+/// earlier `(` meets it, since no escape starts at a `(`; so one index answers every string of the stream.
+#[derive(Default)]
+struct StopLines {
+    /// The bytes the index has read, from a byte after a `(` to the end of the last walk.
+    read: Option<(usize, usize)>,
+    /// The start of each stop line at most `STRING_RECOVERY_LOOKAHEAD` bytes long, and where it ends.
+    lines: BTreeMap<usize, usize>,
+}
+
+impl StopLines {
+    /// [`recovery_scan`] for the string that opens at `data[open]`, from the index. The count of bytes is the one
+    /// that scan reads, up to the two bytes of an escape at the end of the window.
+    fn recovery_scan(&mut self, data: &[u8], open: usize) -> (StringEnd, usize) {
+        let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
+        self.read_to(data, open + 1, window_end);
+        match self.lines.range(open + 1..).next() {
+            Some((&start, &end))
+                if start - open <= STRING_RECOVERY_LOOKAHEAD
+                    && (end < window_end || (end == window_end && window_end == data.len())) =>
+            {
+                (StringEnd::Recovered(start), start - open)
+            }
+            _ => (StringEnd::Unclosed, window_end - open),
+        }
+    }
+
+    /// Read the lines from `from`, the byte after a `(`, to `to` into the index, each byte once.
+    fn read_to(&mut self, data: &[u8], from: usize, to: usize) {
+        let (start, end) = self.read.unwrap_or((from, from));
+        if from < start {
+            let landed = index_stop_lines(data, from, start, &mut self.lines);
+            debug_assert_eq!(
+                landed, start,
+                "a walk from a byte after a `(` lands on the byte after the next one"
+            );
+        }
+        let end = if to > end {
+            index_stop_lines(data, end, to, &mut self.lines)
+        } else {
+            end
+        };
+        self.read = Some((start.min(from), end));
+    }
+}
+
+/// Walk from `from` to `to` as [`recovery_scan`] walks, and add each stop line after a line break to `lines`. The
+/// index where the walk ends, at or just past `to`.
+fn index_stop_lines(data: &[u8], from: usize, to: usize, lines: &mut BTreeMap<usize, usize>) -> usize {
+    let mut i = from;
+    while i < to {
+        count_scan_step();
+        match data[i] {
+            b'\\' if i + 1 < data.len() => i += escape_len(data, i),
+            b'\r' | b'\n' => {
+                i += if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                if let Some(end) = stop_line_end(data, i) {
+                    lines.insert(i, end);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Where the line that starts at `data[start]` ends, when it is a stop line of at most `STRING_RECOVERY_LOOKAHEAD`
+/// bytes: a longer line cannot lie inside the window of a string before it.
+fn stop_line_end(data: &[u8], start: usize) -> Option<usize> {
+    let limit = data.len().min(start + STRING_RECOVERY_LOOKAHEAD + 1);
+    let found = data[start..limit].iter().position(|&b| b == b'\n' || b == b'\r');
+    count_scan_steps(found.map_or(limit - start, |len| len + 1));
+    let end = match found {
+        Some(len) => start + len,
+        None if limit == data.len() => limit,
+        None => return None,
+    };
+    is_stop_line(&data[start..end]).then_some(end)
+}
+
 /// Whether the line that starts at `data[start]` is a stop line that ends before `window_end`: at a line break,
 /// or at the end of the data. The check reads no byte at or past `window_end`, so the operands it holds have a
 /// fixed bound whatever the line holds.
@@ -466,6 +580,13 @@ thread_local! {
 fn count_scan_step() {
     #[cfg(test)]
     SCAN_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
+fn count_scan_steps(count: usize) {
+    #[cfg(test)]
+    SCAN_STEPS.with(|steps| steps.set(steps.get() + count));
+    #[cfg(not(test))]
+    let _ = count;
 }
 
 /// Where the dictionary that opens with `<<` at `data[open]` ends, as [`StringEnds::dict_end`] answers; for a
@@ -519,9 +640,22 @@ enum Walk {
     StopLine(usize),
     /// At the `(` of the first string that never closes, inside the window, with no stop line before it.
     Paren(usize),
-    /// At a stop line that ends past the window, at a line past the window too long to judge, at the end of the
-    /// window, or at the end of the scan budget.
+    /// At a stop line that ends past the window, at a line past the window too long to judge, or at the end of the
+    /// window.
     Nothing,
+    /// At the end of the scan budget, inside the window.
+    OutOfBudget,
+}
+
+/// What a call site of a dictionary end read before this module; the budget never refuses that read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BaseRead {
+    /// No dictionary: every read is budgeted, and a refused read answers `Unclosed`.
+    Nothing,
+    /// The dictionary to its `>>`.
+    ToClose,
+    /// The dictionary to its `>>`, and the stop line of its first string that never closes.
+    ToCloseAndString,
 }
 
 enum DictScan {

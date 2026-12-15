@@ -787,3 +787,116 @@ fn a_hex_string_that_closes_is_closed_whatever_the_budget() {
     let open = at(&data, "<4142");
     assert_eq!(ends.hex_string_end(open), StringEnd::Closed(at(&data, " Tj")));
 }
+
+#[test]
+fn an_unclosed_string_ends_at_its_stop_line_whatever_the_budget() {
+    let mut body = filler_lines(560);
+    body.extend_from_slice(b"(broken\n0.5 sc\nBT\n(x) Tj\nET\n");
+    let (data, openers) = openers_then(&body);
+    let mut ends = StringEnds::new(&data);
+    for open in openers {
+        ends.dict_end(open);
+    }
+    assert!(ends.recovery_budget_spent());
+    let open = at(&data, "(broken");
+    assert_eq!(
+        ends.end(open),
+        literal_string_end(&data, open),
+        "the answer with no budget"
+    );
+    assert_eq!(ends.end(open), StringEnd::Recovered(at(&data, "0.5 sc")));
+}
+
+#[test]
+fn the_ctm_scan_reads_a_dictionary_to_its_end_after_the_budget_is_spent() {
+    let far = closing_after_gap("<< /K 2", 40_000, ">> BDC");
+    let mut body = filler_lines(560);
+    body.extend_from_slice(&far);
+    let (data, openers) = openers_then(&body);
+    let mut ends = StringEnds::new(&data);
+    for open in openers {
+        ends.dict_end(open);
+    }
+    assert!(ends.recovery_budget_spent());
+    let open = at(&data, "<< /K 2");
+    assert_eq!(
+        ends.dict_end_as(open, BaseRead::ToClose),
+        StringEnd::Closed(at(&data, " BDC"))
+    );
+    assert_eq!(
+        ends.dict_end(open),
+        StringEnd::Unclosed,
+        "the ET search keeps the budget"
+    );
+}
+
+#[test]
+fn a_run_of_openers_read_from_both_parities_is_read_once_by_the_graphics_region_scan() {
+    // The scan of this call site has no budget, so only the record of each parity keeps it from reading the
+    // rest of the data again for each `<<`. ~keep
+    let mut data = b"<<".repeat(1_000);
+    data.push(b'>');
+    data.extend(std::iter::repeat_n(b'x', 600_000));
+    let mut ends = StringEnds::new(&data);
+    let steps = steps_of(|| {
+        for open in 0..1_999 {
+            assert_eq!(
+                ends.dict_end_as(open, BaseRead::ToCloseAndString),
+                StringEnd::Unclosed,
+                "offset {open}"
+            );
+        }
+    });
+    assert!(steps <= 24 * data.len(), "{} steps for {} bytes", steps, data.len());
+}
+
+#[test]
+fn the_stop_line_index_answers_every_string_as_the_one_string_rule_does() {
+    // Long lines put stop lines on both sides of the window of many strings; escapes and line breaks of every
+    // form test that one walk serves every `(`. The strings are asked forward, and backward of a second record,
+    // whose index grows toward the start of the data. ~keep
+    let long_line = [&[b'x'; 3_000][..], b"\n"].concat();
+    let pieces: [&[u8]; 10] = [
+        b"(",
+        b"\\(",
+        b"\\\\",
+        b"\\\r\n",
+        b"\n0 0 m\n",
+        b"\r0.5 g\r",
+        b"\r\n",
+        &[b'y'; 6_000],
+        &long_line,
+        b")",
+    ];
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut recovered = 0;
+    let mut unclosed = 0;
+    for _ in 0..24 {
+        let mut data = Vec::new();
+        while data.len() < 40_000 {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            data.extend_from_slice(pieces[(seed >> 33) as usize % pieces.len()]);
+        }
+        let opens: Vec<usize> = (0..data.len()).filter(|&i| data[i] == b'(').collect();
+        let (mut forward, mut backward) = (StringEnds::new(&data), StringEnds::new(&data));
+        for &open in &opens {
+            let want = literal_string_end(&data, open);
+            recovered += usize::from(matches!(want, StringEnd::Recovered(_)));
+            unclosed += usize::from(want == StringEnd::Unclosed);
+            assert_eq!(forward.end(open), want, "forward, at {open}");
+        }
+        for &open in opens.iter().rev() {
+            assert_eq!(
+                backward.end(open),
+                literal_string_end(&data, open),
+                "backward, at {open}"
+            );
+        }
+    }
+    assert!(
+        recovered > 0 && unclosed > 0,
+        "{recovered} recovered, {unclosed} unclosed"
+    );
+}
