@@ -131,9 +131,6 @@ impl<'doc> TextExtractor<'doc> {
         // Detect RTL glyph DRAW DIRECTION on the raw stream order, BEFORE the
         // reading-order sort destroys it (ISO 32000-1 §14.8.2.3.3 method 1). ~keep
         self.detect_rtl_draw_direction();
-
-        // Before the sort, the dedup and the merge, all of which read a span's baseline and size. ~keep
-        self.level_ocr_layer_rows();
         Ok(())
     }
 
