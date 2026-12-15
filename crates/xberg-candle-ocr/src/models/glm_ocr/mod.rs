@@ -581,8 +581,7 @@ mod engine {
             )?;
 
             let is_runaway = |ids: &[u32]| {
-                tokenizer::decode_output(&self.tokenizer, ids)
-                    .is_ok_and(|text| super::table_loop::runaway_cell_run(&text).is_some())
+                tokenizer::decode_output(&self.tokenizer, ids).is_ok_and(|text| super::table_loop::is_runaway(&text))
             };
             let output_ids = {
                 let mut decoder = self.decoder.lock();
@@ -607,13 +606,11 @@ mod engine {
                 })?
             };
 
-            let mut output_text = tokenizer::decode_output(&self.tokenizer, &output_ids)?;
-            let ended = output_ids
-                .last()
-                .is_some_and(|id| self.special.eos_token_ids.contains(id));
-            if !ended {
-                output_text = super::table_loop::repair_truncated_output(&output_text);
-            }
+            let output_text = super::table_loop::finish_output(
+                tokenizer::decode_output(&self.tokenizer, &output_ids)?,
+                &output_ids,
+                &self.special.eos_token_ids,
+            );
 
             if output_text.trim().is_empty() {
                 tracing::warn!(num_output_tokens = output_ids.len(), "GLM-OCR: output is empty");

@@ -58,6 +58,18 @@ pub(super) fn runaway_cell_run(text: &str) -> Option<usize> {
     None
 }
 
+/// Whether decoded output is a table-cell loop that [`crate::generation::stop_if_degenerate`] misses.
+pub(super) fn is_runaway(text: &str) -> bool {
+    runaway_cell_run(text).is_some()
+}
+
+/// The output of a generation, repaired when it stopped before an EOS token: a cut-off table is
+/// closed and a finished one is left as the model wrote it.
+pub(super) fn finish_output(text: String, output_ids: &[u32], eos_token_ids: &[u32]) -> String {
+    let ended = output_ids.last().is_some_and(|id| eos_token_ids.contains(id));
+    if ended { text } else { repair_truncated_output(&text) }
+}
+
 /// Repair output of a generation that stopped before EOS: drop a runaway run of cells but for its
 /// first, then close a table left open after its last complete cell or row.
 pub(super) fn repair_truncated_output(text: &str) -> String {
@@ -89,7 +101,11 @@ mod tests {
             .collect()
     }
 
-    const RECEIPT_HEAD: &str = "Bill To: Lone Star Civil Works\n\n<table><thead><tr><th>ITEM</th><th>QTY</th></tr></thead><tbody><tr><td>Bolts</td><td>7</td></tr>";
+    const RECEIPT_HEAD: &str = concat!(
+        "Bill To: Lone Star Civil Works\n\n",
+        "<table><thead><tr><th>ITEM</th><th>QTY</th></tr></thead>",
+        "<tbody><tr><td>Bolts</td><td>7</td></tr>"
+    );
 
     #[test]
     fn should_detect_empty_cells_in_rows_of_changing_length() {
@@ -173,5 +189,75 @@ mod tests {
     fn should_close_the_outer_table_after_a_closed_nested_table() {
         let text = "<table><tr><td><table><tr><td>x</td></tr></table>";
         assert_eq!(repair_truncated_output(text), format!("{text}</table>"));
+    }
+
+    #[test]
+    fn should_count_cells_that_differ_only_in_surrounding_whitespace_as_equal() {
+        let cells: String = (0..RUNAWAY_CELL_RUN)
+            .map(|at| if at % 2 == 0 { "<td> x </td>" } else { "<td>x</td>" })
+            .collect();
+        assert!(runaway_cell_run(&format!("<table><tr>{cells}")).is_some());
+    }
+
+    #[test]
+    fn should_close_every_table_open_at_the_cut() {
+        let text = "<table><tr><td><table><tr><td>x</td></tr><tr><td>y";
+        assert_eq!(
+            repair_truncated_output(text),
+            "<table><tr><td><table><tr><td>x</td></tr></table></table>"
+        );
+    }
+
+    #[test]
+    fn should_cut_after_a_closed_thead_or_tbody() {
+        assert_eq!(
+            repair_truncated_output("<table><thead><tr><th>a</th></tr></thead><tbody><tr><td>b"),
+            "<table><thead><tr><th>a</th></tr></thead></table>"
+        );
+        assert_eq!(
+            repair_truncated_output("<table><tbody></tbody><tfoot><td>b"),
+            "<table><tbody></tbody></table>"
+        );
+    }
+
+    #[test]
+    fn should_cut_the_last_table_of_a_page_and_keep_the_closed_ones() {
+        let first = "<table><tr><td>a</td></tr></table>\n\n";
+        assert_eq!(
+            repair_truncated_output(&format!("{first}<table><tr><td>b</td><td>c")),
+            format!("{first}<table><tr><td>b</td></table>")
+        );
+    }
+
+    #[test]
+    fn should_start_the_cut_at_the_last_open_table_even_before_its_first_complete_tag() {
+        let first = "<table><tr><td>a</td></tr></table>\n\n";
+        assert_eq!(
+            repair_truncated_output(&format!("{first}<table><tr><td>b")),
+            format!("{first}<table><tr><td>b</table>")
+        );
+    }
+
+    #[test]
+    fn should_report_a_runaway_run_and_nothing_else() {
+        assert!(is_runaway(&format!(
+            "<table><tr>{}",
+            "<td></td>".repeat(RUNAWAY_CELL_RUN)
+        )));
+        assert!(!is_runaway("<table><tr><td>a</td></tr></table>"));
+    }
+
+    #[test]
+    fn should_repair_output_only_when_the_last_token_is_not_eos() {
+        let cut = "<table><tr><td>a</td><td>b".to_string();
+        assert_eq!(
+            finish_output(cut.clone(), &[5, 6], &[0, 7]),
+            "<table><tr><td>a</td></table>"
+        );
+        assert_eq!(finish_output(cut.clone(), &[5, 7], &[0, 7]), cut);
+        assert_eq!(
+            finish_output(cut.clone(), &[], &[0, 7]),
+            "<table><tr><td>a</td></table>"
+        );
     }
 }

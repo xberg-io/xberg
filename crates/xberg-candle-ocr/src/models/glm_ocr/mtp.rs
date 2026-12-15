@@ -558,4 +558,65 @@ mod tests {
         assert!(result < 4);
         Ok(())
     }
+
+    /// Token 0 (the argmax of the all-zero logits) repeats; nothing in it is an EOS.
+    fn run_mrope(max_new_tokens: usize, is_runaway: &dyn Fn(&[u32]) -> bool) -> Vec<u32> {
+        use super::imp::{GenerationLimits, generate_mrope};
+        use crate::models::glm_ocr::decoder::{DecoderConfig, Glm4Decoder, RopeParameters};
+        use candle_core::DType;
+        use candle_nn::VarBuilder;
+
+        const WIDTH: usize = 8;
+        let device = Device::Cpu;
+        let weights = VarBuilder::zeros(DType::F32, &device);
+        let config = DecoderConfig {
+            hidden_size: WIDTH,
+            intermediate_size: WIDTH,
+            num_attention_heads: 1,
+            num_key_value_heads: 1,
+            num_hidden_layers: 0,
+            vocab_size: WIDTH,
+            max_position_embeddings: 64,
+            head_dim: WIDTH,
+            rope_parameters: RopeParameters {
+                mrope_section: Vec::new(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut decoder = Glm4Decoder::new(&config, weights.clone(), weights).unwrap();
+        let embeds = Tensor::zeros((1, 2, WIDTH), DType::F32, &device).unwrap();
+        let positions = Tensor::zeros((3, 1, 2), DType::U32, &device).unwrap();
+        generate_mrope(
+            &mut decoder,
+            &embeds,
+            &positions,
+            &super::MtpConfig::default(),
+            GenerationLimits {
+                next_text_pos_start: 2,
+                max_new_tokens,
+                eos_token_ids: &[WIDTH as u32 + 1],
+                should_stop: &|| false,
+                is_runaway,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn mrope_loop_stops_where_is_runaway_first_returns_true() {
+        let ids = run_mrope(40, &|ids| ids.len() >= 16);
+        assert_eq!(ids.len(), 16);
+    }
+
+    #[test]
+    fn mrope_loop_asks_is_runaway_every_eighth_token_and_runs_on_when_it_says_no() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ids = run_mrope(24, &|ids| {
+            asked.borrow_mut().push(ids.len());
+            false
+        });
+        assert_eq!(ids.len(), 24);
+        assert_eq!(*asked.borrow(), [8, 16, 24]);
+    }
 }
