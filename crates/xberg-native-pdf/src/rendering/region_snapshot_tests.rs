@@ -311,6 +311,9 @@ fn soft_mask_transfer_yielding_nan_matches_the_whole_page_snapshot() {
     assert_narrowed_matches_full(&doc, "NaN transfer");
 }
 
+/// The 2x2 RGB samples of image `/Im` and of the inline images, in ASCII hex.
+const IMAGE_SAMPLES: &str = "FF0000 00FF00 0000FF 808080 >";
+
 /// A one-page document painting `content` under ExtGState `/GS` (entries `ext_g_state`) with the
 /// colour spaces `color_spaces`; `/SM` is the luminosity form of [`SOFT_MASK`] and `intent` adds a
 /// CMYK OutputIntent so the compose-first and overprint corrections run through an ICC profile.
@@ -336,7 +339,8 @@ fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: 
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {SIZE} {SIZE}] /Contents 4 0 R \
-             /Resources << /ExtGState << /GS << {ext_g_state} >> >> /ColorSpace << {color_spaces} >> >> >>"
+             /Resources << /ExtGState << /GS << {ext_g_state} >> >> /ColorSpace << {color_spaces} >> \
+             /XObject << /Im 8 0 R /St 9 0 R >> /Shading << /Sh 10 0 R >> >> >>"
         )
         .into_bytes(),
         stream("", content).into_bytes(),
@@ -350,6 +354,20 @@ fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: 
         )
         .into_bytes(),
         profile,
+        stream(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 \
+             /Filter /ASCIIHexDecode",
+            IMAGE_SAMPLES,
+        )
+        .into_bytes(),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 8 /Height 4 /ImageMask true /Filter /ASCIIHexDecode",
+            "0F 55 AA F0 >",
+        )
+        .into_bytes(),
+        b"<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 64 64] /Extend [true true] \
+          /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >>"
+            .to_vec(),
     ];
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -526,4 +544,70 @@ fn paint_bounds_reach_a_wide_stroke_under_a_tiny_transform() {
         stroke.left <= 32 - 5 && stroke.right >= 32 + 5 && stroke.top <= 32 - 5 && stroke.bottom >= 32 + 5,
         "a stroke reaching 5 device pixels is covered, got {stroke:?}"
     );
+}
+
+/// `op` placed upright, skewed, off the raster edge, and shrunk far enough to be pre-resized.
+fn placements(op: &str) -> [String; 4] {
+    [
+        "30.3 0 0 20.7 10.4 12.2",
+        "20 12 -9 18 40 30",
+        "30 0 0 30 50.5 -9.5",
+        "1.6 0 0 1.4 3.3 55.1",
+    ]
+    .map(|matrix| format!("q {matrix} cm {op} Q"))
+}
+
+/// [`assert_paint_matches_full`] for a page of small paints, none of which may take a snapshot of
+/// the whole page: all their snapshots together stay below one.
+fn assert_every_paint_snapshot_is_narrowed(doc: &PdfDocument, case: &str) {
+    let ((narrowed, narrowed_bytes), (full, _)) = render_paint_both(doc);
+    assert!(
+        narrowed == full,
+        "{case}: a paint snapshot of the paint's bounds must render the same bytes as a whole-page one"
+    );
+    assert!(
+        narrowed_bytes > 0 && narrowed_bytes < FULL_BYTES,
+        "{case}: the paint must take only bounded snapshots, took {narrowed_bytes} bytes"
+    );
+}
+
+#[test]
+fn soft_masked_images_match_the_whole_page_snapshot() {
+    let inline = format!("BI /W 2 /H 2 /CS /RGB /BPC 8 /F /AHx ID {IMAGE_SAMPLES} EI");
+    for (name, op) in [("XObject", "/Im Do"), ("inline", inline.as_str())] {
+        for blend in ["Normal", "Multiply", "Hue"] {
+            for placed in placements(op) {
+                let content = format!("/GS gs {placed}");
+                let doc = paint_document(&content, &format!("{SOFT_MASK_SM} /BM /{blend}"), "", false);
+                assert_every_paint_snapshot_is_narrowed(&doc, &format!("soft-masked {name} {blend} {placed}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn overprinted_and_spot_stencils_match_the_whole_page_snapshot() {
+    let inline = "BI /W 8 /H 4 /IM true /F /AHx ID 0F55AAF0 > EI";
+    for (name, op) in [("XObject", "/St Do"), ("inline", inline)] {
+        for (colour, spaces) in [("1 0 0 0 k", ""), ("/Spot cs 0.8 scn", SEPARATION)] {
+            for ext in [OVERPRINT, "/ca 0.5"] {
+                for placed in placements(op) {
+                    let content = format!("0 1 0 0 k 10 10 20 20 re f /GS gs {colour} {placed}");
+                    let doc = paint_document(&content, ext, spaces, true);
+                    assert_every_paint_snapshot_is_narrowed(&doc, &format!("{name} {colour} {ext} {placed}"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn soft_masked_shadings_under_a_clip_match_the_whole_page_snapshot() {
+    for blend in ["Normal", "Difference"] {
+        for clip in ["10.3 10.6 30 25 re W n", "45 5 m 63 30 l 35 45 l h W n"] {
+            let content = format!("/GS gs q {clip} /Sh sh Q");
+            let doc = paint_document(&content, &format!("{SOFT_MASK_SM} /BM /{blend}"), "", false);
+            assert_every_paint_snapshot_is_narrowed(&doc, &format!("shading {blend} clip {clip}"));
+        }
+    }
 }
