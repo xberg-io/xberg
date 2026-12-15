@@ -11041,6 +11041,43 @@ mod inline_vlm_tables {
     }
 }
 
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+mod inline_image_alpha {
+    use super::*;
+    use crate::core::config::OcrConfig;
+    use crate::extraction::image_ocr::test_support::{
+        PIXELS_BACKEND_NAME, PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png,
+    };
+
+    /// The inline-image route hands the backend a transparent image composited onto a
+    /// background, not the raw RGBA a backend reads without its alpha.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_reaches_ocr_composited_onto_a_background() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        crate::plugins::register_ocr_backend(backend.clone()).expect("register pixels OCR backend");
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: PIXELS_BACKEND_NAME.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage {
+            data: bytes::Bytes::from(shaped_png()),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let outcome = apply_inline_image_ocr(&mut images, &config).await;
+        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
+        outcome.expect("inline image OCR");
+
+        let read = images[0].ocr_result.as_ref().expect("ocr result");
+        assert_eq!(read.content, SHAPED_PIXELS_FLATTENED);
+    }
+}
+
 /// #3969: pages 3 5 6 under a root `/Count 4`, with page 13 outside the tree when `orphan`.
 #[cfg(feature = "pdf")]
 fn overstated_count_pdf(orphan: bool) -> Vec<u8> {

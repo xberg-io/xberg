@@ -616,3 +616,40 @@ fn flatten_alpha_picks_the_background_that_contrasts_with_the_ink() {
     let opaque = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 255])));
     assert!(super::flatten_alpha(&opaque).is_none());
 }
+
+/// 10x10 with an opaque white 6x6 interior and opaque black marks in a transparent margin, as a
+/// notebook plot whose tick labels sit outside its white axes. The light interior dominates the
+/// image's mean ink, but the ink bordering the transparency is the dark marks.
+#[cfg(feature = "image-encode")]
+fn dark_marks_in_transparent_margin() -> image::RgbaImage {
+    let mut plot = image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 0]));
+    for y in 2..8 {
+        for x in 2..8 {
+            plot.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+        }
+    }
+    for (x, y) in [(0, 0), (0, 2), (0, 4), (0, 6), (9, 1), (9, 3), (9, 5), (9, 7)] {
+        plot.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+    }
+    plot
+}
+
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_keeps_dark_marks_in_a_transparent_margin_on_white() {
+    let plot = image::DynamicImage::ImageRgba8(dark_marks_in_transparent_margin());
+    let flattened = super::flatten_alpha(&plot)
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 0).0, [0, 0, 0], "the dark mark is kept");
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [255, 255, 255],
+        "the margin is white, not black"
+    );
+    assert_eq!(
+        flattened.get_pixel(5, 5).0,
+        [255, 255, 255],
+        "the opaque interior is unchanged"
+    );
+}

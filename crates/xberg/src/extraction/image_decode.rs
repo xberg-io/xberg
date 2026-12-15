@@ -609,9 +609,16 @@ const LIGHT_INK_LUMA: u64 = 192;
 #[cfg(feature = "image-encode")]
 pub(crate) const FLATTEN_ALPHA_BYTES_PER_PIXEL: u64 = 4 + 3;
 
+/// Share, in tenths, of the ink bordering transparent pixels that must be dark for the
+/// background to stay white.
+#[cfg(feature = "image-encode")]
+const DARK_BORDER_INK_TENTHS: u64 = 1;
+
 /// Composite a transparent image onto a background for a consumer that ignores alpha: white, or
-/// black when the visible ink is light. Dropping alpha instead loses a shape that only the alpha
-/// channel carries, such as a flat color layer under a soft mask. `None` when every pixel is opaque.
+/// black when the ink bordering the transparent area is light. The background is judged from that
+/// border, not the whole image, so dark ink in a transparent margin around an opaque light
+/// interior stays on white. Dropping alpha instead loses a shape that only the alpha channel
+/// carries, such as a flat color layer under a soft mask. `None` when every pixel is opaque.
 #[cfg(feature = "image-encode")]
 pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::DynamicImage> {
     if !image.color().has_alpha() {
@@ -621,11 +628,27 @@ pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::Dynami
     if rgba.pixels().all(|pixel| pixel[3] == u8::MAX) {
         return None;
     }
-    let (ink, coverage) = rgba.pixels().fold((0u64, 0u64), |(ink, coverage), pixel| {
+    let (width, height) = rgba.dimensions();
+    let is_transparent = |x: u32, y: u32| rgba.get_pixel(x, y)[3] != u8::MAX;
+    let (mut dark, mut border) = (0u64, 0u64);
+    for (x, y, pixel) in rgba.enumerate_pixels() {
         let [r, g, b, a] = pixel.0.map(u64::from);
-        (ink + (299 * r + 587 * g + 114 * b) / 1000 * a, coverage + a)
-    });
-    let background: u16 = if coverage > 0 && ink / coverage >= LIGHT_INK_LUMA {
+        if a == 0 {
+            continue;
+        }
+        let touches_transparency = is_transparent(x, y)
+            || (x > 0 && is_transparent(x - 1, y))
+            || (y > 0 && is_transparent(x, y - 1))
+            || (x + 1 < width && is_transparent(x + 1, y))
+            || (y + 1 < height && is_transparent(x, y + 1));
+        if touches_transparency {
+            border += a;
+            if (299 * r + 587 * g + 114 * b) / 1000 < LIGHT_INK_LUMA {
+                dark += a;
+            }
+        }
+    }
+    let background: u16 = if border > 0 && dark * 10 < border * DARK_BORDER_INK_TENTHS {
         0
     } else {
         255
