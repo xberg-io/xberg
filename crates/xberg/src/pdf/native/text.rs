@@ -2068,11 +2068,9 @@ fn recover_split_crossed_by_many_lines(
         let slid = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, start);
         if slid != start && (slid - split_x).abs() <= reach {
             let (count, distance) = (crossing(slid), (slid - split_x).abs());
-            if count < crossing_now
-                && best.is_none_or(|(best_count, best_distance, _)| {
-                    count < best_count || (count == best_count && distance < best_distance)
-                })
-            {
+            if best.is_none_or(|(best_count, best_distance, _)| {
+                count < best_count || (count == best_count && distance < best_distance)
+            }) {
                 best = Some((count, distance, slid));
             }
         }

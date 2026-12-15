@@ -936,6 +936,46 @@ mod tests {
             f: 0.0,
         };
         assert!(!Matrix::shears_upright_run(&turned, &identity), "turned run");
+        // The same turn set by the CTM, under a text matrix that shears.
+        let quarter_turn = Matrix {
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!(
+            !Matrix::shears_upright_run(&probe(0.0, 1.0), &quarter_turn),
+            "turn set by the CTM"
+        );
+    }
+
+    #[test]
+    fn the_shear_of_a_run_is_read_on_the_text_matrix_first() {
+        // The text matrix shears by 1; the CTM scales x by 3 and shears by -2, so Tm x CTM shears by 1
+        // (3 - 2) and CTM x Tm by 0 (-2 + 2).
+        let tm = Matrix {
+            a: 1.0,
+            b: 0.0,
+            c: 1.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let ctm = Matrix {
+            a: 3.0,
+            b: 0.0,
+            c: -2.0,
+            d: 2.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!(Matrix::shears_upright_run(&tm, &ctm), "text matrix first");
+        assert!(
+            !Matrix::shears_upright_run(&ctm, &tm),
+            "the other order is not the rendering matrix"
+        );
     }
 
     #[test]

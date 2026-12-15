@@ -67,3 +67,65 @@ fn a_run_with_a_horizontal_shear_marks_its_span_as_sheared() {
         assert_eq!(spans[0].sheared, sheared, "shear {shear}");
     }
 }
+
+fn spans_of(content: &str) -> Vec<xberg_native_pdf::layout::TextSpan> {
+    let doc = PdfDocument::from_bytes(build_minimal_pdf_raw(content.as_bytes(), MEDIA)).expect("parse");
+    doc.extract_spans(0).expect("spans")
+}
+
+/// The spans that hold a word, not the spaces that a text offset adds between words.
+fn inked(spans: Vec<xberg_native_pdf::layout::TextSpan>) -> Vec<xberg_native_pdf::layout::TextSpan> {
+    spans.into_iter().filter(|span| !span.text.trim().is_empty()).collect()
+}
+
+#[test]
+fn the_shear_of_a_run_is_read_on_the_text_matrix_first_where_the_page_draws_it() {
+    // Tm x CTM shears by 1 (3 - 2) and CTM x Tm by 0 (-2 + 2): only the first is the rendering matrix.
+    let first = inked(spans_of(
+        "3 0 -2 2 300 0 cm BT /F1 10 Tf 1 0 1 1 10 100 Tm (snoremouse) Tj ET",
+    ));
+    assert_eq!(first.len(), 1);
+    assert!(first[0].sheared, "the rendering matrix shears this run");
+    // The same two matrices the other way round: Tm x CTM shears by 0 (2 - 2) and CTM x Tm by 4.
+    let second = inked(spans_of(
+        "1 0 -2 3 300 0 cm BT /F1 10 Tf 1 0 2 1 10 100 Tm (snoremouse) Tj ET",
+    ));
+    assert_eq!(second.len(), 1);
+    assert!(!second[0].sheared, "the rendering matrix does not shear this run");
+}
+
+#[test]
+fn a_turned_page_does_not_make_sheared_text_count_as_sheared() {
+    let spans = inked(spans_of(
+        "0 1 -1 0 500 0 cm BT /F1 10 Tf 10 0 3 12 10 100 Tm (snoremouse) Tj ET",
+    ));
+    assert_eq!(spans.len(), 1);
+    assert!(
+        !spans[0].sheared,
+        "a run that the page turns is not an upright sheared run"
+    );
+}
+
+#[test]
+fn a_word_array_on_a_sheared_upright_baseline_marks_its_spans_as_sheared() {
+    let spans = inked(spans_of(
+        "BT /F1 1 Tf 10 0 3 12 40 400 Tm [(snore) -2000 (mouse)] TJ ET",
+    ));
+    assert!(spans.len() >= 2, "one span for each word of the array: {}", spans.len());
+    assert!(spans.iter().all(|span| span.sheared));
+}
+
+#[test]
+fn runs_that_merge_into_one_span_keep_the_shear_of_the_second() {
+    // The first word is drawn with no shear, the second beside it with a shear of 3: the merged span holds both.
+    let spans = inked(spans_of(
+        "BT /F1 1 Tf 10 0 0 12 40 400 Tm (snore) Tj 10 0 3 12 65.01 400 Tm (mouse) Tj ET",
+    ));
+    assert_eq!(
+        spans.len(),
+        1,
+        "the two runs merge: {:?}",
+        spans.iter().map(|s| &s.text).collect::<Vec<_>>()
+    );
+    assert!(spans[0].sheared);
+}
