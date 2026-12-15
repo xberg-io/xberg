@@ -11,7 +11,7 @@ part 'lib.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `alef_dart_runtime`, `try_convert_annotation_kind_from_core`, `try_convert_asset_category_from_core`, `try_convert_auth_config_from_core`, `try_convert_block_type_from_core`, `try_convert_boundary_reason_from_core`, `try_convert_browser_backend_from_core`, `try_convert_browser_mode_from_core`, `try_convert_browser_wait_from_core`, `try_convert_call_mode_from_core`, `try_convert_candle_deepseek_ocr_dtype_from_core`, `try_convert_candle_device_preference_from_core`, `try_convert_candle_trocr_variant_from_core`, `try_convert_caption_alt_text_mode_from_core`, `try_convert_chunk_sizing_from_core`, `try_convert_chunk_type_from_core`, `try_convert_chunker_type_from_core`, `try_convert_chunking_reason_from_core`, `try_convert_code_content_mode_from_core`, `try_convert_code_data_node_kind_from_core`, `try_convert_confidence_semantics_from_core`, `try_convert_content_filter_kind_from_core`, `try_convert_content_layer_from_core`, `try_convert_crawl_strategy_kind_from_core`, `try_convert_credential_provider_config_from_core`, `try_convert_diff_line_from_core`, `try_convert_document_content_encoding_from_core`, `try_convert_element_type_from_core`, `try_convert_embedding_model_type_from_core`, `try_convert_embeddings_embedding_backend_from_core`, `try_convert_entity_category_from_core`, `try_convert_execution_provider_type_from_core`, `try_convert_extract_input_kind_from_core`, `try_convert_extraction_method_from_core`, `try_convert_form_field_type_from_core`, `try_convert_format_metadata_from_core`, `try_convert_formula_model_from_core`, `try_convert_glm_ocr_layout_mode_from_core`, `try_convert_glm_ocr_task_kind_from_core`, `try_convert_host_matcher_from_core`, `try_convert_html_theme_from_core`, `try_convert_image_kind_from_core`, `try_convert_image_output_format_from_core`, `try_convert_image_type_from_core`, `try_convert_inline_type_from_core`, `try_convert_jupyter_cell_rendering_from_core`, `try_convert_keyword_algorithm_from_core`, `try_convert_late_interaction_model_type_from_core`, `try_convert_layout_class_from_core`, `try_convert_layout_detection_model_from_core`, `try_convert_layout_strategy_from_core`, `try_convert_link_type_from_core`, `try_convert_merge_mode_from_core`, `try_convert_mime_detection_policy_from_core`, `try_convert_ner_backend_kind_from_core`, `try_convert_no_chunking_reason_from_core`, `try_convert_node_content_from_core`, `try_convert_ocr_backend_type_from_core`, `try_convert_ocr_bounding_geometry_from_core`, `try_convert_ocr_element_level_from_core`, `try_convert_ocr_strategy_from_core`, `try_convert_output_format_from_core`, `try_convert_paddle_inference_backend_from_core`, `try_convert_paddle_language_from_core`, `try_convert_paddle_ocr_vl_task_kind_from_core`, `try_convert_page_orientation_handling_from_core`, `try_convert_page_unit_type_from_core`, `try_convert_pdf_annotation_type_from_core`, `try_convert_pdf_backend_from_core`, `try_convert_pii_category_from_core`, `try_convert_preset_category_from_core`, `try_convert_probe_status_from_core`, `try_convert_processing_stage_from_core`, `try_convert_psm_mode_from_core`, `try_convert_redaction_offset_encoding_from_core`, `try_convert_redaction_strategy_from_core`, `try_convert_reduction_level_from_core`, `try_convert_region_kind_from_core`, `try_convert_relationship_kind_from_core`, `try_convert_reranker_head_from_core`, `try_convert_reranker_model_type_from_core`, `try_convert_result_format_from_core`, `try_convert_revision_anchor_from_core`, `try_convert_revision_kind_from_core`, `try_convert_schema_compliance_from_core`, `try_convert_sparse_embedding_model_type_from_core`, `try_convert_structured_data_type_from_core`, `try_convert_summary_strategy_from_core`, `try_convert_table_chunking_mode_from_core`, `try_convert_table_model_from_core`, `try_convert_table_overlap_preference_from_core`, `try_convert_tessdata_model_from_core`, `try_convert_text_direction_from_core`, `try_convert_tier_strategy_from_core`, `try_convert_uri_kind_from_core`, `try_convert_url_extraction_mode_from_core`, `try_convert_vector_line_cap_from_core`, `try_convert_vector_line_join_from_core`, `try_convert_vector_segment_from_core`, `try_convert_vlm_fallback_policy_from_core`, `try_convert_whisper_model_from_core`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DocumentExtractorDartCallbacks`, `EmbeddingBackendDartCallbacks`, `OcrBackendDartCallbacks`, `ParsedDimension`, `PostProcessorDartCallbacks`, `RendererDartCallbacks`, `RerankerBackendDartCallbacks`, `TokenizerBackendDartCallbacks`, `ValidatorDartCallbacks`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `backend_type`, `can_handle`, `capabilities`, `confidence_semantics`, `count_tokens`, `dimensions`, `embed`, `emits_structured_markdown`, `estimated_duration_ms`, `extract`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `initialize`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `name`, `page_orientation_handling`, `priority`, `priority`, `priority`, `process_document`, `process_image_file`, `process_image`, `process`, `processing_stage`, `render_result`, `rerank`, `should_process`, `should_validate`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `shutdown`, `supported_languages_for`, `supported_languages`, `supported_mime_types`, `supports_document_processing`, `supports_language_for`, `supports_language`, `supports_table_detection`, `try_from`, `try_from`, `try_from`, `try_from`, `validate`, `version`, `version`, `version`, `version`, `version`, `version`, `version`, `version`
 
 /// Extract content from a single bytes or URI input.
 Future<ExtractionResult> extract({
@@ -662,6 +662,9 @@ Future<CoreProperties> createCorePropertiesFromJson({required String json}) =>
 
 Future<SecurityLimits> createSecurityLimitsFromJson({required String json}) =>
     RustLib.instance.api.crateCreateSecurityLimitsFromJson(json: json);
+
+Future<OcrCapabilities> createOcrCapabilitiesFromJson({required String json}) =>
+    RustLib.instance.api.crateCreateOcrCapabilitiesFromJson(json: json);
 
 Future<OcrBackendCapabilities> createOcrBackendCapabilitiesFromJson({
   required String json,
@@ -1674,6 +1677,7 @@ Future<OcrBackendDartImpl> createOcrBackendDartImpl({
   required FutureOr<List<String>> Function() supportedLanguages,
   required FutureOr<List<String>> Function(OcrConfig) supportedLanguagesFor,
   required FutureOr<bool> Function(OcrConfig, String) supportsLanguageFor,
+  required FutureOr<OcrCapabilities> Function() capabilities,
   required FutureOr<bool> Function() supportsTableDetection,
   required FutureOr<bool> Function() supportsDocumentProcessing,
   required FutureOr<bool> Function() emitsStructuredMarkdown,
@@ -1691,6 +1695,7 @@ Future<OcrBackendDartImpl> createOcrBackendDartImpl({
   supportedLanguages: supportedLanguages,
   supportedLanguagesFor: supportedLanguagesFor,
   supportsLanguageFor: supportsLanguageFor,
+  capabilities: capabilities,
   supportsTableDetection: supportsTableDetection,
   supportsDocumentProcessing: supportsDocumentProcessing,
   emitsStructuredMarkdown: emitsStructuredMarkdown,
@@ -13997,6 +14002,67 @@ sealed class OcrBoundingGeometry with _$OcrBoundingGeometry {
   }) = OcrBoundingGeometry_Quadrilateral;
 }
 
+/// What an [`OcrBackend`] can do beyond plain text recognition, returned by
+/// [`OcrBackend::capabilities`].
+///
+/// Every field defaults to the least capable and least trusting value: a backend that declares
+/// nothing is treated as one that detects no tables, has no document-level path, emits plain
+/// text, reports an [`ConfidenceSemantics::Uncalibrated`] confidence and needs an upright raster
+/// ([`PageOrientationHandling::RequiresUpright`]).
+class OcrCapabilities {
+  /// The backend detects and extracts tables.
+  final bool tableDetection;
+
+  /// The backend has an optimized document-level path ([`OcrBackend::process_document`]).
+  ///
+  /// PDF extraction uses it only when both effective page margins are zero; nonzero margins
+  /// require per-page image processing so geometry can be filtered correctly.
+  final bool documentProcessing;
+
+  /// The backend emits structured markdown (tables, headings, lists) in one pass, so downstream
+  /// layout reconstruction is skipped. Classical OCR backends return plain text per detected
+  /// region; end-to-end VLM backends (PaddleOCR-VL, GOT-OCR 2.0) set this.
+  final bool emitsStructuredMarkdown;
+
+  /// How the backend's page-level confidence must be interpreted. The default is deliberately
+  /// not [`ConfidenceSemantics::Legibility`]: a backend that reports *some* number is not
+  /// thereby safe to gate on, and a threshold calibrated for one backend's scale must not be
+  /// inherited silently. Override only after validating that the number tracks legibility.
+  final ConfidenceSemantics confidenceSemantics;
+
+  /// How the backend copes with a page raster whose text is not upright. The default is
+  /// deliberately the least capable option; override only after validating the backend on a
+  /// rotated page. See [`PageOrientationHandling`].
+  final PageOrientationHandling pageOrientationHandling;
+
+  const OcrCapabilities({
+    required this.tableDetection,
+    required this.documentProcessing,
+    required this.emitsStructuredMarkdown,
+    required this.confidenceSemantics,
+    required this.pageOrientationHandling,
+  });
+
+  @override
+  int get hashCode =>
+      tableDetection.hashCode ^
+      documentProcessing.hashCode ^
+      emitsStructuredMarkdown.hashCode ^
+      confidenceSemantics.hashCode ^
+      pageOrientationHandling.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OcrCapabilities &&
+          runtimeType == other.runtimeType &&
+          tableDetection == other.tableDetection &&
+          documentProcessing == other.documentProcessing &&
+          emitsStructuredMarkdown == other.emitsStructuredMarkdown &&
+          confidenceSemantics == other.confidenceSemantics &&
+          pageOrientationHandling == other.pageOrientationHandling;
+}
+
 /// Confidence scores for an OCR element.
 ///
 /// Separates detection confidence (how confident that text exists at this location)
@@ -14063,12 +14129,6 @@ class OcrConfig {
 
   /// Output format for OCR results (optional, for format conversion)
   final OutputFormat? outputFormat;
-
-  /// Legacy PaddleOCR configuration JSON.
-  ///
-  /// Deprecated since 1.3.2 and planned for removal in 2.0. Use
-  /// [`Self::paddle_ocr_settings`] for typed access.
-  final String? paddleOcrConfig;
 
   /// Typed PaddleOCR-specific configuration (optional).
   ///
@@ -14279,7 +14339,7 @@ class OcrConfig {
   /// page at a scan resolution (PNG, BMP, GIF and TIFF images, and HEIC, which reaches OCR as
   /// PNG, never qualify). The request must use `backend = "tesseract"` and leave every other
   /// OCR choice unset: no `tesseract_config` (even a default one), `element_config`,
-  /// `paddle_ocr_settings`, `paddle_ocr_config`, `tessdata_path`, `tessdata_bytes`,
+  /// `paddle_ocr_settings`, `tessdata_path`, `tessdata_bytes`,
   /// `numeric_repair`, backend tuning, `pipeline`, `vlm_fallback`, layout detection or
   /// `include_document_structure`, and one Latin-script language. Tesseract must have read
   /// between 1 and 80 words with word confidences that fail the sparse-text robustness check.
@@ -14296,7 +14356,6 @@ class OcrConfig {
     required this.language,
     this.tesseractConfig,
     this.outputFormat,
-    this.paddleOcrConfig,
     this.paddleOcrSettings,
     this.backendOptions,
     this.elementConfig,
@@ -14323,7 +14382,6 @@ class OcrConfig {
       language.hashCode ^
       tesseractConfig.hashCode ^
       outputFormat.hashCode ^
-      paddleOcrConfig.hashCode ^
       paddleOcrSettings.hashCode ^
       backendOptions.hashCode ^
       elementConfig.hashCode ^
@@ -14352,7 +14410,6 @@ class OcrConfig {
           language == other.language &&
           tesseractConfig == other.tesseractConfig &&
           outputFormat == other.outputFormat &&
-          paddleOcrConfig == other.paddleOcrConfig &&
           paddleOcrSettings == other.paddleOcrSettings &&
           backendOptions == other.backendOptions &&
           elementConfig == other.elementConfig &&
@@ -14708,12 +14765,6 @@ class OcrPipelineStage {
   /// Tesseract-specific config override for this stage.
   final TesseractConfig? tesseractConfig;
 
-  /// Legacy PaddleOCR config JSON for this stage.
-  ///
-  /// Deprecated since 1.3.2 and planned for removal in 2.0. Use
-  /// [`Self::paddle_ocr_settings`] for typed access.
-  final String? paddleOcrConfig;
-
   /// Typed PaddleOCR config for this stage.
   ///
   /// When both PaddleOCR fields are set, this typed field takes precedence.
@@ -14741,7 +14792,6 @@ class OcrPipelineStage {
     required this.priority,
     this.language,
     this.tesseractConfig,
-    this.paddleOcrConfig,
     this.paddleOcrSettings,
     this.vlmConfig,
     this.backendOptions,
@@ -14753,7 +14803,6 @@ class OcrPipelineStage {
       priority.hashCode ^
       language.hashCode ^
       tesseractConfig.hashCode ^
-      paddleOcrConfig.hashCode ^
       paddleOcrSettings.hashCode ^
       vlmConfig.hashCode ^
       backendOptions.hashCode;
@@ -14767,7 +14816,6 @@ class OcrPipelineStage {
           priority == other.priority &&
           language == other.language &&
           tesseractConfig == other.tesseractConfig &&
-          paddleOcrConfig == other.paddleOcrConfig &&
           paddleOcrSettings == other.paddleOcrSettings &&
           vlmConfig == other.vlmConfig &&
           backendOptions == other.backendOptions;
@@ -16175,7 +16223,7 @@ class PageOcrConfidence {
 ///
 /// # PDF-route-only
 ///
-/// Only the PDF OCR routes call `OcrBackend::page_orientation_handling` (the `--force-ocr`
+/// Only the PDF OCR routes read `OcrCapabilities::page_orientation_handling` (the `--force-ocr`
 /// route via `extract_with_ocr` and the scanned-pages route via `extract_mixed_ocr_native`).
 /// The raw-image route (`crate::extractors::image`) never calls it: there is no `/Rotate` to
 /// consult, and orientation there is handled by the PP-LCNet document-orientation classifier
@@ -16184,7 +16232,7 @@ class PageOcrConfidence {
 /// # Cost of the default
 ///
 /// The trait default is `RequiresUpright` (deliberately the least capable option, see
-/// [`OcrBackend::page_orientation_handling`]). A backend that does not declare therefore pays,
+/// [`OcrCapabilities::page_orientation_handling`]). A backend that does not declare therefore pays,
 /// on every page with `/Rotate != 0`, a re-encode plus rotation of the raster in
 /// `upright_raster_for_backend` and a bounding-box round-trip back through
 /// `undo_upright_raster_correction`. That is the safe direction to be wrong in, but it is not
