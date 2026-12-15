@@ -230,7 +230,7 @@ fn warm_family(family: WarmFamily, config: &ExtractionConfig) -> Result<()> {
 /// gate closed, so the orchestrator keeps the pod out of rotation instead of serving cold.
 pub(crate) fn spawn_warming(families: Vec<WarmFamily>, config: Arc<ExtractionConfig>, readiness: Readiness) {
     tokio::task::spawn_blocking(move || {
-        let started = std::time::Instant::now();
+        let started = web_time::Instant::now();
         for family in &families {
             if let Err(e) = warm_family(*family, &config) {
                 tracing::error!(family = ?family, error = %e, "startup warm-up failed; /ready stays 503");
