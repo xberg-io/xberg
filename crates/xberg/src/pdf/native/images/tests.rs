@@ -677,3 +677,161 @@ fn an_identity_process_ink_devicen_jpeg_passes_through() {
     assert_eq!(images[0].format, "jpeg");
     assert_eq!(images[0].data.as_ref(), jpeg.as_slice());
 }
+
+/// A one-page PDF painting `/Im0` once. Object 5 is `/Im0`; the rest of `images` follow from 6.
+fn painted_images_pdf(images: &[(&str, &[u8])]) -> Vec<u8> {
+    let content = b"q 100 0 0 100 0 0 cm /Im0 Do Q";
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
+    ];
+    for (dict, data) in std::iter::once(&("", &content[..])).chain(images) {
+        let mut object = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+        object.extend_from_slice(data);
+        object.extend_from_slice(b"\nendstream");
+        objects.push(object);
+    }
+
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        pdf.extend_from_slice(object);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for offset in &offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    let size = offsets.len() + 1;
+    pdf.extend_from_slice(format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+fn image_dict(width: u32, height: u32, color_space: &str, extra: &str) -> String {
+    format!(
+        "/Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /{color_space} \
+         /BitsPerComponent 8 {extra}"
+    )
+}
+
+/// The images extracted with no per-page limit and with one, which take different paths.
+fn extract_both_paths(pdf: &[u8], limit: u32) -> [Vec<crate::types::ExtractedImage>; 2] {
+    [None, Some(limit)].map(|max_images_per_page| {
+        let mut doc = NativeDocument::open_bytes(pdf).expect("open synthetic PDF");
+        extract_images_with_data(&mut doc, false, max_images_per_page, None, &Default::default())
+            .expect("extract images")
+            .0
+    })
+}
+
+const RGB_2X2: [u8; 12] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 8, 7];
+
+#[test]
+fn soft_mask_becomes_the_alpha_of_its_image_and_is_not_returned_on_its_own() {
+    let base = image_dict(2, 2, "DeviceRGB", "/SMask 6 0 R");
+    let mask = image_dict(2, 2, "DeviceGray", "");
+    let pdf = painted_images_pdf(&[(&base, &RGB_2X2), (&mask, &[255, 128, 64, 0])]);
+
+    for images in extract_both_paths(&pdf, 1) {
+        assert_eq!(images.len(), 1);
+        assert!(!images[0].is_mask);
+        let pixels = image::load_from_memory(&images[0].data).unwrap();
+        assert_eq!(pixels.color(), image::ColorType::Rgba8);
+        assert_eq!(
+            pixels.into_rgba8().into_raw(),
+            [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 64, 9, 8, 7, 0]
+        );
+    }
+}
+
+#[test]
+fn soft_mask_decode_array_is_applied_to_the_alpha() {
+    let base = image_dict(2, 1, "DeviceGray", "/SMask 6 0 R");
+    let mask = image_dict(2, 1, "DeviceGray", "/Decode [1 0]");
+    let pdf = painted_images_pdf(&[(&base, &[10, 20]), (&mask, &[0, 200])]);
+
+    for images in extract_both_paths(&pdf, 5) {
+        assert_eq!(images.len(), 1);
+        let pixels = image::load_from_memory(&images[0].data).unwrap();
+        assert_eq!(pixels.color(), image::ColorType::La8);
+        assert_eq!(pixels.into_luma_alpha8().into_raw(), [10, 255, 20, 55]);
+    }
+}
+
+fn gray_jpeg(width: u32, height: u32, value: u8) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    image::GrayImage::from_pixel(width, height, image::Luma([value]))
+        .write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg)
+        .unwrap();
+    jpeg
+}
+
+#[test]
+fn jpeg_soft_mask_decode_array_is_applied_to_the_alpha() {
+    let base = image_dict(8, 8, "DeviceGray", "/SMask 6 0 R");
+    let mask = image_dict(8, 8, "DeviceGray", "/Decode [1 0] /Filter /DCTDecode");
+    let pdf = painted_images_pdf(&[(&base, &[10; 64]), (&mask, &gray_jpeg(8, 8, 255))]);
+
+    for images in extract_both_paths(&pdf, 5) {
+        assert_eq!(images.len(), 1);
+        let pixels = image::load_from_memory(&images[0].data).unwrap().into_luma_alpha8();
+        assert_eq!(pixels.get_pixel(3, 3).0, [10, 0]);
+    }
+}
+
+#[test]
+fn opaque_soft_mask_leaves_the_image_stream_as_stored() {
+    let jpeg = gray_jpeg(8, 8, 90);
+    let base = image_dict(8, 8, "DeviceGray", "/Filter /DCTDecode /SMask 6 0 R");
+    let mask = image_dict(8, 8, "DeviceGray", "/Decode [1 0] /Filter /DCTDecode");
+    let pdf = painted_images_pdf(&[(&base, &jpeg), (&mask, &gray_jpeg(8, 8, 0))]);
+
+    for images in extract_both_paths(&pdf, 5) {
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].format, "jpeg");
+        assert_eq!(images[0].data.as_ref(), jpeg.as_slice());
+    }
+}
+
+#[test]
+fn soft_mask_larger_than_its_image_keeps_its_resolution() {
+    let base = image_dict(1, 1, "DeviceRGB", "/SMask 6 0 R");
+    let mask = image_dict(2, 2, "DeviceGray", "");
+    let pdf = painted_images_pdf(&[(&base, &[1, 2, 3]), (&mask, &[0, 255, 255, 0])]);
+
+    for images in extract_both_paths(&pdf, 5) {
+        assert_eq!(images.len(), 1);
+        assert_eq!((images[0].width, images[0].height), (Some(2), Some(2)));
+        let pixels = image::load_from_memory(&images[0].data).unwrap().into_rgba8();
+        assert_eq!(pixels.into_raw(), [1, 2, 3, 0, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 0]);
+    }
+}
+
+#[test]
+fn stencil_mask_is_returned_flagged_beside_an_image_that_absorbs_its_soft_mask() {
+    let base = image_dict(2, 2, "DeviceRGB", "/Mask 6 0 R /SMask 7 0 R");
+    let stencil = "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true /BitsPerComponent 1";
+    let mask = image_dict(2, 2, "DeviceGray", "");
+    let pdf = painted_images_pdf(&[(&base, &RGB_2X2), (stencil, &[0x40, 0x80]), (&mask, &[255, 128, 64, 0])]);
+
+    for images in extract_both_paths(&pdf, 2) {
+        let flags: Vec<bool> = images.iter().map(|image| image.is_mask).collect();
+        assert_eq!(flags, [false, true]);
+    }
+}
+
+#[test]
+fn soft_mask_of_an_image_that_cannot_be_composited_is_returned_flagged_as_a_mask() {
+    let base = image_dict(2, 2, "DeviceRGB", "/SMask 6 0 R");
+    let mask = image_dict(2, 2, "DeviceGray", "");
+    // Five bytes are too few for a 2x2 RGB raster.
+    let pdf = painted_images_pdf(&[(&base, &RGB_2X2[..5]), (&mask, &[255, 128, 64, 0])]);
+
+    for images in extract_both_paths(&pdf, 5) {
+        assert_eq!(images.iter().map(|image| image.is_mask).collect::<Vec<_>>(), [true]);
+    }
+}

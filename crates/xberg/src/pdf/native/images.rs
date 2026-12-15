@@ -10,12 +10,14 @@ mod decode_skip_tests;
 mod fallback_budget_tests;
 #[cfg(test)]
 mod parallel_tests;
+mod soft_mask;
 
 use super::NativeDocument;
 use crate::cancellation::CancellationToken;
 use crate::pdf::error::{PdfError, Result};
 use bytes::Bytes;
 use image::{DynamicImage, ImageFormat};
+use soft_mask::decode_handle;
 use std::borrow::Cow;
 use std::io::Cursor;
 
@@ -71,17 +73,24 @@ fn capped_outcomes_from_page_handles(
         ))
     })?;
     let mut outcomes = Vec::new();
-    for handle in handles.into_iter().take(limit) {
-        match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
-            Ok(img) => {
-                let alt_text = page_alt_texts
-                    .and_then(|alts| alts.get(outcomes.len()))
-                    .and_then(|alt| alt.clone());
-                outcomes.push(image_outcome_from_decoded(img, page_number, alt_text));
-            }
-            Err(error) => {
-                tracing::debug!(page = page_idx, "image decompression failed: {error}");
-            }
+    let mut attempted = 0;
+    let mut soft_mask_applied = false;
+    for handle in handles {
+        if soft_mask_applied && handle.is_soft_mask() {
+            continue;
+        }
+        if attempted == limit {
+            break;
+        }
+        attempted += 1;
+        // A /Mask entry sits between an image and its /SMask entry, so it keeps the flag.
+        soft_mask_applied &= handle.is_mask();
+        let alt_text = page_alt_texts
+            .and_then(|alts| alts.get(outcomes.len()))
+            .and_then(|alt| alt.clone());
+        if let Some(decoded) = decode_handle(&handle, page_idx, page_number, alt_text) {
+            soft_mask_applied |= decoded.soft_mask_applied;
+            outcomes.push(decoded.outcome);
         }
     }
 
@@ -143,8 +152,12 @@ fn raw_pixels_to_png(
             DynamicImage::ImageRgb8(buf)
         }
     };
+    dynamic_to_png(&dynamic)
+}
+
+fn dynamic_to_png(image: &DynamicImage) -> Result<Bytes> {
     let mut png_bytes = Vec::new();
-    dynamic
+    image
         .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
         .map_err(|e| PdfError::ExtractionFailed(format!("PNG re-encode of raw PDF image failed: {e}")))?;
     Ok(Bytes::from(png_bytes))
@@ -574,7 +587,7 @@ fn skipped_image_outcome(
         height: Some(handle.height),
         colorspace: Some(format!("{:?}", handle.color_space)),
         bits_per_component: Some(handle.bits_per_component as u32),
-        is_mask: false,
+        is_mask: handle.is_mask(),
         description: alt_text,
         ocr_result: None,
         bounding_box: Some(crate::types::BoundingBox {
@@ -599,11 +612,12 @@ fn skipped_image_outcome(
 /// uncapped extraction paths so the conversion logic exists once.
 fn image_outcome_from_decoded(
     native_img: xberg_native_pdf::extractors::PdfImage,
+    soft_mask: Option<xberg_native_pdf::SoftMaskedImage>,
     page_number: u32,
     alt_text: Option<String>,
 ) -> PageImageOutcome {
-    let width = native_img.width();
-    let height = native_img.height();
+    let mut width = native_img.width();
+    let mut height = native_img.height();
     let colorspace = format!("{:?}", native_img.color_space());
     let bits_per_component = native_img.bits_per_component() as u32;
     let bounding_box = native_img.bbox().map(|r| crate::types::BoundingBox {
@@ -612,7 +626,14 @@ fn image_outcome_from_decoded(
         x1: (r.x + r.width) as f64,
         y1: (r.y + r.height) as f64,
     });
-    let (data, format) = match encode_decoded_image(native_img)? {
+    let encoded = match soft_mask {
+        Some(xberg_native_pdf::SoftMaskedImage::Composited(composited)) => {
+            (width, height) = (composited.width(), composited.height());
+            EncodedImage::Png(dynamic_to_png(&composited)?)
+        }
+        Some(xberg_native_pdf::SoftMaskedImage::Opaque) | None => encode_decoded_image(native_img)?,
+    };
+    let (data, format) = match encoded {
         EncodedImage::Jpeg(data_bytes) => {
             let actual_format = detect_image_format_from_bytes(data_bytes.as_ref());
             (data_bytes, Cow::Borrowed(actual_format))
@@ -891,19 +912,24 @@ fn outcomes_from_uncapped_page(
 
     let page_dimensions = ocr_skip_candidate_pages.get(&page_number).copied();
     let mut outcomes = Vec::with_capacity(handles.len());
-    for (page_image_position, handle) in handles.iter().enumerate() {
+    let mut page_image_position = 0;
+    let mut soft_mask_applied = false;
+    for handle in &handles {
+        if soft_mask_applied && handle.is_soft_mask() {
+            continue;
+        }
+        soft_mask_applied &= handle.is_mask();
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
             .and_then(|alt| alt.clone());
+        page_image_position += 1;
         if page_dimensions.is_some_and(|(width, height)| covers_full_page(&handle.bbox, width, height)) {
             outcomes.push(skipped_image_outcome(handle, page_number, alt_text));
             continue;
         }
-        match crate::core::config::concurrency::run_parallel(|| handle.decode()) {
-            Ok(native_img) => outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text)),
-            Err(error) => {
-                tracing::debug!(page = page_idx, "image decompression failed: {error}");
-            }
+        if let Some(decoded) = decode_handle(handle, page_idx, page_number, alt_text) {
+            soft_mask_applied |= decoded.soft_mask_applied;
+            outcomes.push(decoded.outcome);
         }
     }
     outcomes
@@ -922,7 +948,7 @@ fn decoded_images_to_outcomes(
         let alt_text = page_alt_texts
             .and_then(|alts| alts.get(page_image_position))
             .and_then(|alt| alt.clone());
-        outcomes.push(image_outcome_from_decoded(native_img, page_number, alt_text));
+        outcomes.push(image_outcome_from_decoded(native_img, None, page_number, alt_text));
     }
     outcomes
 }
