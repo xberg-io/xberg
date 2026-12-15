@@ -48,6 +48,21 @@ fn heading_emits_level_classes() {
 }
 
 #[test]
+fn heading_writes_its_source_label_before_the_text() {
+    let mut element = InternalElement::text(ElementKind::Heading { level: 2 }, "Prices", 0);
+    element.set_list_item_source_label("1.1");
+    let mut doc = InternalDocument::new("text/plain");
+    doc.push_element(element);
+
+    let out = render(HtmlOutputConfig::default(), &doc);
+
+    assert!(
+        out.contains(r#"<span class="kb-list-marker">1.1</span> Prices</h2>"#),
+        "label missing: {out}"
+    );
+}
+
+#[test]
 fn wrapper_always_present() {
     let doc = InternalDocument::new("text/plain");
     let out = render(HtmlOutputConfig::default(), &doc);

@@ -1734,6 +1734,11 @@ fn build_comrak_ast_with_table_mode<'a>(
                     arena,
                     NodeValue::Heading(NodeHeading::new(level.clamp(MIN_HEADING_LEVEL, MAX_HEADING_LEVEL))),
                 );
+                if let Some(label) =
+                    list_item_source_label_from_attributes(elem_attributes).filter(|label| !label.is_empty())
+                {
+                    heading.append(mk_text(arena, &format!("{label} ")));
+                }
                 build_inlines(arena, heading, elem_text, elem_annotations);
                 parent.append(heading);
             }

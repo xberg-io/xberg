@@ -57,7 +57,10 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
             }
             ElementKind::Heading { level } => {
                 let hashes = "#".repeat(level as usize);
-                let text = render_djot_heading_text(&elem.text, &elem.annotations);
+                let mut text = render_djot_heading_text(&elem.text, &elem.annotations);
+                if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
+                    text = format!("{label} {text}");
+                }
                 let block = format!("{} {}\n\n", hashes, text);
                 push_with_bq(&mut out, &block, bq_depth);
             }

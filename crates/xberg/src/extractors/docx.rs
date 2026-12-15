@@ -9,7 +9,7 @@ use crate::extraction::office_metadata;
 use crate::extractors::security::SecurityBudget;
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ExtractedImage;
-use crate::types::internal::{InternalDocument, STYLE_NAME_ATTRIBUTE};
+use crate::types::internal::{InternalDocument, SOURCE_HEADING_LEVEL_ATTRIBUTE, STYLE_NAME_ATTRIBUTE};
 use crate::types::internal_builder::InternalDocumentBuilder;
 use crate::types::{
     DocxMetadata, FormatMetadata, Metadata, PageBoundary, PageContent, PageInfo, PageStructure, PageUnitType, Table,
@@ -174,11 +174,27 @@ fn build_internal_document(
                         open_list_count = 0;
                     }
                     let heading_idx = (!text.trim().is_empty()).then(|| {
-                        let idx = builder.push_heading(level, &text, Some(current_page), None);
+                        let heading = builder.push_heading(level, &text, Some(current_page), None);
                         if !annotations.is_empty() {
-                            builder.set_annotations(idx, annotations.clone());
+                            builder.set_annotations(heading, annotations.clone());
                         }
-                        idx
+                        if let Some(label) = doc.list_labels.get(idx) {
+                            builder.set_list_item_source_label(heading, label.as_str());
+                        }
+                        // `level` stops at 6; Word goes to 9.
+                        if let Some(source_level) = paragraph
+                            .style
+                            .as_deref()
+                            .and_then(|s| doc.resolve_outline_level(s))
+                            .filter(|outline| (6..=8).contains(outline))
+                        {
+                            builder.merge_attribute(
+                                heading,
+                                SOURCE_HEADING_LEVEL_ATTRIBUTE,
+                                (source_level + 1).to_string(),
+                            );
+                        }
+                        heading
                     });
                     heading_idx.or_else(|| push_formulas(&mut builder, &math_formulas, current_page))
                 } else if is_quote_style {

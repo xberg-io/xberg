@@ -157,7 +157,13 @@ fn render_non_list_element(
         ElementKind::Title => push_labelled(out, elem.layer, loc, "title", &normalize_inline_text(&elem.text)),
         ElementKind::Heading { level } => {
             let tag = format!("section_header_level_{}", level.max(1));
-            push_labelled(out, elem.layer, loc, &tag, &normalize_inline_text(&elem.text));
+            push_labelled(
+                out,
+                elem.layer,
+                loc,
+                &tag,
+                &normalize_inline_text(&elem.text_with_source_label()),
+            );
         }
         ElementKind::FootnoteDefinition => {
             push_element(out, "footnote", loc, &normalize_inline_text(&elem.text), None);
