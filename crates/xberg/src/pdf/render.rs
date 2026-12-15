@@ -1007,7 +1007,15 @@ pub(crate) fn render_page_with_safeguards(
     max_png_working_bytes: Option<usize>,
 ) -> std::result::Result<xberg_native_pdf::rendering::RenderedImage, xberg_native_pdf::Error> {
     let options = safeguarded_render_options(page_index, base_dpi, get_page_dimensions_pt(doc, page_index));
-    render_page_with_options(doc, page_index, &options, max_png_working_bytes)
+    render_page_with_options(
+        doc,
+        page_index,
+        &options,
+        max_png_working_bytes.map(|working_bytes| PngBudget {
+            working_bytes,
+            canvas: None,
+        }),
+    )
 }
 
 /// A layout raster: RGB8 from the budgeted render, or PNG from the fixed-DPI fallback.
@@ -1035,7 +1043,16 @@ pub(crate) fn render_pdf_layout_page(
     // The layout point frame also depends on a valid MediaBox. Keep the fixed-DPI
     // behavior when layout would project into fallback dimensions. ~keep
     if !layout_media_matches_renderer(doc, page_index, media) {
-        return render_page_with_options(doc, page_index, &options, Some(max_working_bytes)).map(LayoutRaster::Png);
+        return render_page_with_options(
+            doc,
+            page_index,
+            &options,
+            Some(PngBudget {
+                working_bytes: max_working_bytes,
+                canvas: None,
+            }),
+        )
+        .map(LayoutRaster::Png);
     }
     let minimum_dpi = images_config
         .map_or(POINT_DPI, |images| (images.min_dpi.max(1) as u32).max(POINT_DPI))
@@ -1268,22 +1285,38 @@ fn safeguarded_render_options(
     xberg_native_pdf::rendering::RenderOptions::with_dpi(safe_dpi)
 }
 
+struct PngBudget {
+    working_bytes: usize,
+    canvas: Option<(u32, u64)>,
+}
+
 fn render_page_with_options(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
     options: &xberg_native_pdf::rendering::RenderOptions,
-    max_png_working_bytes: Option<usize>,
+    budget: Option<PngBudget>,
 ) -> std::result::Result<xberg_native_pdf::rendering::RenderedImage, xberg_native_pdf::Error> {
     // The panic guard sits inside the capture wrapper, not around it, so a
     // panicking page still lets the wrapper take its thread-local buffer back
     // instead of leaving it armed on a pooled thread.
     render_page_capturing_glyph_drops(page_index, || {
-        guard_render_panic(page_index, || {
-            if let Some(limit) = max_png_working_bytes {
-                xberg_native_pdf::rendering::render_png_page_with_budget(doc, page_index, options.dpi, limit)
-            } else {
-                xberg_native_pdf::rendering::render_page(doc, page_index, options)
-            }
+        guard_render_panic(page_index, || match budget {
+            Some(PngBudget {
+                working_bytes,
+                canvas: Some((edge, pixels)),
+            }) => xberg_native_pdf::rendering::render_png_page_with_canvas_limits(
+                doc,
+                page_index,
+                options,
+                working_bytes,
+                edge,
+                pixels,
+            ),
+            Some(PngBudget {
+                working_bytes,
+                canvas: None,
+            }) => xberg_native_pdf::rendering::render_png_page_with_budget(doc, page_index, options.dpi, working_bytes),
+            None => xberg_native_pdf::rendering::render_page(doc, page_index, options),
         })
     })
 }
@@ -1485,22 +1518,116 @@ pub fn render_pdf_page_to_png_with_limits(
     password: Option<&str>,
     limits: PdfPageRenderLimits,
 ) -> Result<Vec<u8>> {
-    if pdf_bytes.is_empty() || pdf_bytes.len() > limits.max_input_bytes.get() {
+    validate_bounded_render_input(pdf_bytes, limits.max_input_bytes)?;
+    let session = PdfRenderSession::open(pdf_bytes, password)?;
+    render_bounded_page(&session, page_index, dpi, limits, None)
+}
+
+/// Admission limits for an open-once PDF render and its per-page PNG output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(alef, alef(skip))]
+pub struct PdfRenderSessionLimits {
+    /// Existing input, native working-set, and return-byte limits.
+    pub page: PdfPageRenderLimits,
+    /// Maximum number of physical pages admitted before any raster work.
+    pub max_pages: std::num::NonZeroUsize,
+    /// Maximum width or height of the allocated canvas in pixels.
+    pub max_raster_edge: std::num::NonZeroU32,
+    /// Maximum area of the allocated canvas in pixels.
+    pub max_raster_pixels: std::num::NonZeroU64,
+}
+
+/// One parsed PDF with immutable input, page census and per-page PNG budgets.
+///
+/// This Rust-only session renders pages independently so callers can stage each PNG
+/// before requesting another. For untrusted inputs, cap reads before opening and use
+/// an isolated, killable process with memory and wall-clock limits. This API does not
+/// enforce process memory, cancellation, a deadline or an aggregate output limit.
+#[cfg_attr(alef, alef(skip))]
+pub struct BoundedPdfRenderSession {
+    session: PdfRenderSession,
+    limits: PdfRenderSessionLimits,
+}
+
+#[cfg_attr(alef, alef(skip))]
+impl BoundedPdfRenderSession {
+    /// Check the input limit, parse the PDF once, and admit its physical page count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid PDF, an empty or oversized input, or a zero or
+    /// oversized page count.
+    pub fn open(pdf_bytes: &[u8], password: Option<&str>, limits: PdfRenderSessionLimits) -> Result<Self> {
+        validate_bounded_render_input(pdf_bytes, limits.page.max_input_bytes)?;
+        let document = open_pdf_document(pdf_bytes, password)?;
+        let page_count = document
+            .render_page_census(limits.max_pages.get())
+            .map_err(|error| XbergError::Parsing {
+                message: format!("Failed to read render session page count: {error}"),
+                source: None,
+            })?;
+        if page_count == 0 || page_count > limits.max_pages.get() {
+            return Err(XbergError::Validation {
+                message: "PDF page count is zero or exceeds the render session page limit".into(),
+                source: None,
+            });
+        }
+        Ok(Self {
+            session: PdfRenderSession { document, page_count },
+            limits,
+        })
+    }
+
+    /// Return the admitted physical page count.
+    #[must_use]
+    pub fn page_count(&self) -> usize {
+        self.session.page_count()
+    }
+
+    /// Render a zero-based page, honoring its crop box and rotation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid page index, a render outside the native geometry
+    /// or working-set limits, or a PNG larger than the encoded-output limit.
+    pub fn render_page_to_png(&self, page_index: usize, dpi: Option<i32>) -> Result<Vec<u8>> {
+        let canvas = (self.limits.max_raster_edge.get(), self.limits.max_raster_pixels.get());
+        render_bounded_page(&self.session, page_index, dpi, self.limits.page, Some(canvas))
+    }
+}
+
+fn validate_bounded_render_input(pdf_bytes: &[u8], max_input_bytes: std::num::NonZeroUsize) -> Result<()> {
+    if pdf_bytes.is_empty() || pdf_bytes.len() > max_input_bytes.get() {
         return Err(XbergError::Validation {
             message: "PDF input is empty or exceeds the page render input limit".into(),
             source: None,
         });
     }
+    Ok(())
+}
 
-    let session = PdfRenderSession::open(pdf_bytes, password)?;
+fn render_bounded_page(
+    session: &PdfRenderSession,
+    page_index: usize,
+    dpi: Option<i32>,
+    limits: PdfPageRenderLimits,
+    canvas: Option<(u32, u64)>,
+) -> Result<Vec<u8>> {
     session.check_page_index(page_index)?;
-    let png = render_open_pdf_page_to_png(
-        &session.document,
-        page_index,
-        dpi,
-        Some(limits.max_raster_working_bytes.get()),
-    )?;
-
+    let doc = &session.document;
+    let render_dpi = dpi.unwrap_or(150).max(1) as u32;
+    let mut options = safeguarded_render_options(page_index, render_dpi, get_page_dimensions_pt(doc, page_index));
+    options.honor_crop_box = canvas.is_some();
+    let budget = PngBudget {
+        working_bytes: limits.max_raster_working_bytes.get(),
+        canvas,
+    };
+    let png = render_page_with_options(doc, page_index, &options, Some(budget))
+        .map_err(|error| XbergError::Parsing {
+            message: format!("Failed to render page {page_index}: {error}"),
+            source: None,
+        })?
+        .data;
     if png.len() > limits.max_output_bytes.get() {
         return Err(XbergError::Validation {
             message: "PDF page PNG exceeds the page render output limit".into(),
@@ -1907,6 +2034,127 @@ mod tests {
         )
         .expect_err("the same page exceeds the actual encoded output cap");
         assert!(output_refused.to_string().contains("output limit"));
+    }
+
+    fn bounded_session_fixture(understated: bool) -> Vec<u8> {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let content_id = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let first = document.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 160.into()],
+            "CropBox" => vec![20.into(), 30.into(), 120.into(), 70.into()],
+            "Rotate" => -90,
+        });
+        let branch = document.new_object_id();
+        let last_pages: i64 = if understated { 2 } else { 1 };
+        let leaves: Vec<Object> = (0..last_pages)
+            .map(|_| {
+                document
+                    .add_object(dictionary! {
+                        "Type" => "Page", "Parent" => branch, "Contents" => content_id,
+                        "MediaBox" => vec![0.into(), 0.into(), 60.into(), 40.into()],
+                    })
+                    .into()
+            })
+            .collect();
+        document.objects.insert(
+            branch,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => leaves, "Count" => last_pages, "Parent" => pages_id,
+            }),
+        );
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![first.into(), branch.into()],
+                "Count" => 2, "Resources" => dictionary! {},
+            }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        document.trailer.set("Root", catalog);
+        let mut pdf = Vec::new();
+        document.save_to(&mut pdf).expect("serialize multi-page PDF");
+        pdf
+    }
+
+    #[test]
+    fn bounded_pdf_session_checks_page_count_and_actual_canvas() {
+        use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+
+        let pdf = bounded_session_fixture(false);
+        let limits = PdfRenderSessionLimits {
+            page: PdfPageRenderLimits {
+                max_input_bytes: NonZeroUsize::new(pdf.len()).unwrap(),
+                max_raster_working_bytes: NonZeroUsize::new(32 * 1024 * 1024).unwrap(),
+                max_output_bytes: NonZeroUsize::new(1024 * 1024).unwrap(),
+            },
+            max_pages: NonZeroUsize::new(2).unwrap(),
+            max_raster_edge: NonZeroU32::new(100).unwrap(),
+            max_raster_pixels: NonZeroU64::new(4_000).unwrap(),
+        };
+        let session = BoundedPdfRenderSession::open(&pdf, None, limits).expect("exact page count is inclusive");
+        assert_eq!(session.page_count(), 2);
+        for (page, (width, height)) in [(40_u32, 100_u32), (60, 40)].into_iter().enumerate() {
+            let png = session
+                .render_page_to_png(page, Some(72))
+                .expect("render a page from the same parsed PDF");
+            assert_eq!(png.get(..8), Some(b"\x89PNG\r\n\x1a\n".as_slice()));
+            assert_eq!(&png[16..20], width.to_be_bytes().as_slice());
+            assert_eq!(&png[20..24], height.to_be_bytes().as_slice());
+        }
+        assert!(
+            session
+                .render_page_to_png(2, Some(72))
+                .unwrap_err()
+                .to_string()
+                .contains("out of range")
+        );
+        let refused = BoundedPdfRenderSession::open(
+            &pdf,
+            None,
+            PdfRenderSessionLimits {
+                max_pages: NonZeroUsize::MIN,
+                ..limits
+            },
+        );
+        assert!(refused.err().unwrap().to_string().contains("session page limit"));
+        let understated = bounded_session_fixture(true);
+        assert_eq!(pdf_page_count(&understated, None).unwrap(), 2);
+        let refused = BoundedPdfRenderSession::open(
+            &understated,
+            None,
+            PdfRenderSessionLimits {
+                page: PdfPageRenderLimits {
+                    max_input_bytes: NonZeroUsize::new(understated.len()).unwrap(),
+                    ..limits.page
+                },
+                ..limits
+            },
+        );
+        assert!(refused.err().unwrap().to_string().contains("session page limit"));
+        let malformed = BoundedPdfRenderSession::open(b"not a PDF", None, limits);
+        assert!(matches!(malformed, Err(XbergError::Parsing { .. })));
+
+        for strict in [
+            PdfRenderSessionLimits {
+                max_raster_edge: NonZeroU32::new(99).unwrap(),
+                ..limits
+            },
+            PdfRenderSessionLimits {
+                max_raster_pixels: NonZeroU64::new(3_999).unwrap(),
+                ..limits
+            },
+        ] {
+            let session = BoundedPdfRenderSession::open(&pdf, None, strict).expect("parse before geometry admission");
+            let refused = session
+                .render_page_to_png(0, Some(72))
+                .expect_err("actual canvas exceeds a limit");
+            assert!(refused.to_string().contains("canvas geometry limits"));
+            assert!(session.render_page_to_png(1, Some(72)).is_ok());
+        }
     }
 
     #[test]

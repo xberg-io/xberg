@@ -929,6 +929,23 @@ impl PdfDocument {
     /// per-page walks do, and whether any branch was skipped. Silent: the walk that triggered
     /// recovery has already reported the faults.
     fn tree_page_refs(&self) -> (Vec<ObjectRef>, bool) {
+        self.tree_page_refs_up_to(usize::MAX)
+    }
+
+    /// Internal Core bridge for bounded rendering. Walk actual leaves rather than trust `/Count`.
+    /// A count above the limit represents a truncated walk. A damaged tree fails admission.
+    #[doc(hidden)]
+    pub fn render_page_census(&self, max_pages: usize) -> Result<usize> {
+        let (pages, damaged) = self.tree_page_refs_up_to(max_pages.saturating_add(1));
+        if damaged {
+            return Err(Error::InvalidPageTree(
+                "Cannot census every PDF page for bounded rendering".into(),
+            ));
+        }
+        Ok(pages.len())
+    }
+
+    fn tree_page_refs_up_to(&self, leaf_limit: usize) -> (Vec<ObjectRef>, bool) {
         let generation = self.page_cache_generation();
         let mut pages = Vec::new();
         let mut damaged = true;
@@ -939,6 +956,7 @@ impl PdfDocument {
                 .and_then(Object::as_reference)
         {
             let mut walk = LeafRefWalk {
+                leaf_limit,
                 visited: HashSet::new(),
                 damaged: false,
                 generation,
@@ -977,10 +995,16 @@ impl PdfDocument {
                 };
                 let first_leaf = pages.len();
                 for kid in kids {
+                    if pages.len() >= walk.leaf_limit {
+                        return;
+                    }
                     match kid.as_reference() {
                         Some(kid_ref) => self.collect_tree_page_refs(kid_ref, pages, walk, depth + 1),
                         None => walk.damaged = true,
                     }
+                }
+                if pages.len() >= walk.leaf_limit {
+                    return;
                 }
                 self.verify_subtree_count(node_dict, pages.len() - first_leaf, walk.generation);
                 walk.damaged |= depth == 0 && overstates(node_dict, pages.len());
@@ -1803,6 +1827,7 @@ struct BulkWalk {
 
 /// The state the walk listing every leaf reference carries down the tree.
 struct LeafRefWalk {
+    leaf_limit: usize,
     visited: HashSet<ObjectRef>,
     /// Whether a branch failed and was skipped.
     damaged: bool,
