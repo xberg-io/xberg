@@ -728,3 +728,62 @@ fn a_walk_reads_a_last_line_with_no_line_break_against_the_budget() {
     assert!(ends.recovery_budget_spent());
     assert_eq!(ends.dict_end(at(&data, "<< /MCID")), StringEnd::Unclosed);
 }
+
+/// A line that is no stop line, 59 bytes of filler.
+fn filler_lines(count: usize) -> Vec<u8> {
+    [&[b'x'; 59][..], b"\n"].concat().repeat(count)
+}
+
+/// `opener`, a stop line, `gap` bytes of filler lines, then `closer` and a line that follows it.
+fn closing_after_gap(opener: &str, gap: usize, closer: &str) -> Vec<u8> {
+    let mut data = format!("{opener}\n0.5 sc\n").into_bytes();
+    data.extend(filler_lines(gap / 60));
+    data.extend_from_slice(format!("{closer}\nBT\n(x) Tj\nET\n").as_bytes());
+    data
+}
+
+#[test]
+fn a_dictionary_that_closes_is_closed_or_unclosed_by_the_budget_left_and_never_cut() {
+    // The `>>` lies past the lookahead, so the stop line (`0.5 sc`) inside the dictionary is the only thing that
+    // could cut it. A dictionary of 75 bytes and one of 40,000 follow twenty openers that spend most of the budget.
+    let far = closing_after_gap("<< /K 2", 40_000, ">> BDC");
+    let fresh = StringEnds::new(&far).dict_end(0);
+    assert_eq!(fresh, StringEnd::Closed(at(&far, " BDC")), "budget untouched");
+    let mut body = filler_lines(560);
+    body.extend_from_slice(b"<< /K 1\n0.5 sc\n>> BDC\n");
+    body.extend_from_slice(&far);
+    let (data, openers) = openers_then(&body);
+    let budget = RECOVERY_SCAN_BUDGET_PER_BYTE * data.len();
+    let mut ends = StringEnds::new(&data);
+    for open in openers {
+        ends.dict_end(open);
+        if budget.saturating_sub(ends.recovery_scanned) < 40_000 {
+            break;
+        }
+    }
+    let left = budget.saturating_sub(ends.recovery_scanned);
+    assert!((100..40_000).contains(&left), "{left} bytes left");
+    let (near_at, far_at) = (at(&data, "<< /K 1"), at(&data, "<< /K 2"));
+    assert_eq!(
+        ends.dict_end(near_at),
+        StringEnd::Closed(at(&data, " BDC")),
+        "{left} left"
+    );
+    assert_eq!(ends.dict_end(far_at), StringEnd::Unclosed, "{left} left, not Recovered");
+    assert!(ends.recovery_budget_spent(), "the refused scan spends what is left");
+}
+
+#[test]
+fn a_hex_string_that_closes_is_closed_whatever_the_budget() {
+    let tail = closing_after_gap("<4142", 40_000, "> Tj");
+    let mut body = filler_lines(560);
+    body.extend_from_slice(&tail);
+    let (data, openers) = openers_then(&body);
+    let mut ends = StringEnds::new(&data);
+    for open in openers {
+        ends.dict_end(open);
+    }
+    assert!(ends.recovery_budget_spent());
+    let open = at(&data, "<4142");
+    assert_eq!(ends.hex_string_end(open), StringEnd::Closed(at(&data, " Tj")));
+}

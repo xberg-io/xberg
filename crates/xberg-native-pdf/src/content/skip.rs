@@ -77,8 +77,10 @@ impl<'a> StringEnds<'a> {
 
     /// Where the dictionary that opens with `<<` at `data[open]` ends.
     ///
-    /// `Closed(end)`: the matching `>>`, however far it lies; a `>>` or `<<` inside a closed string, a hex string
-    /// or a `%` comment counts for nothing. A dictionary that never closes ends at the first stop line that lies
+    /// `Closed(end)`: the matching `>>`, when it lies within the bytes that the recovery budget has left after the
+    /// `<<`, however far past the lookahead that is; a `>>` or `<<` inside a closed string, a hex string or a `%`
+    /// comment counts for nothing. Past that budget the answer is `Unclosed` without a read, even for a dictionary
+    /// that closes, and nothing is cut. A dictionary that never closes ends at the first stop line that lies
     /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<`: `Recovered` at its start, and the bytes between
     /// are dropped. If a string that never closes comes first, inside that distance, the string ends the dictionary
     /// at its own stop line, as [`literal_string_end`] finds it, with the window counted from the `(`. If the first
