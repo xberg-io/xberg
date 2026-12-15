@@ -338,4 +338,99 @@ mod tests {
         assert_eq!(content.unwrap(), "a b c d");
         assert!(calls.is_empty());
     }
+
+    /// Real tesseract on the rasters of the evalmatch monospace PDFs, committed as PNGs. The PDFs
+    /// name the unembedded font Courier, so rendering them depends on the fonts of the host.
+    #[cfg(feature = "ocr")]
+    mod tesseract_pages {
+        use super::super::super::{
+            SparseRetryPolicy, enable_image_ocr_elements, process_whole_image_ocr_with_sparse_retry,
+        };
+        use crate::core::config::OcrConfig;
+        use crate::plugins::OcrBackend;
+        use std::sync::Arc;
+
+        const STATEMENT: &[u8] = include_bytes!("../../tests/fixtures/ocr/monospace_bank_statement_page.png");
+        const INVOICE: &[u8] = include_bytes!("../../tests/fixtures/ocr/monospace_invoice_page.png");
+        const RENT_ROLL: &[u8] = include_bytes!("../../tests/fixtures/ocr/monospace_rent_roll_page.png");
+
+        const STATEMENT_ROWS: &[&str] = &[
+            "Beginning Balance (11/01/2026): 42,815.50",
+            "Ending Balance (11/30/2026): 49,344.95",
+            "11/04 ACH Deposit - Stripe Settlement +9,250.25",
+            "11/18 ACH Debit - AWS & Cloud Compute -4,120.80",
+        ];
+        const INVOICE_ROWS: &[&str] = &[
+            "3/4 in Galvanized Anchor Bolts (Box) 7 14.25 99.75",
+            "Epoxy Structural Adhesive Tube 4 18.50 74.00",
+            "Laser Grade Rod Calibration Fee 3 8.41 25.24",
+            "GRAND TOTAL DUE (USD): 215.41",
+        ];
+        const RENT_ROLL_ROWS: &[&str] = &["Brazos Coffee Roasters LLC 1,850 4,625.00"];
+
+        /// Whether one output line holds the whole row. Only the spacing within the line is normalized.
+        fn contains_row(text: &str, row: &str) -> bool {
+            text.lines()
+                .any(|line| line.split_whitespace().collect::<Vec<_>>().join(" ").contains(row))
+        }
+
+        #[test]
+        fn should_match_a_row_only_within_one_output_line() {
+            let row = "Stripe Settlement +9,250.25";
+            assert!(contains_row("11/04 Stripe   Settlement    +9,250.25\n", row));
+            assert!(!contains_row("11/04 Stripe Settlement\n+9,250.25", row));
+        }
+
+        async fn read(page: &[u8], whole_page_raster: bool) -> String {
+            let backend: Arc<dyn OcrBackend> = Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new());
+            let original = OcrConfig {
+                language: vec!["eng".to_string()],
+                tesseract_config: Some(crate::types::TesseractConfig {
+                    language: vec!["eng".to_string()],
+                    use_cache: false,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let mut effective = original.clone();
+            enable_image_ocr_elements(&mut effective, true);
+            process_whole_image_ocr_with_sparse_retry(
+                &backend,
+                Arc::new(page.to_vec()),
+                &original,
+                &effective,
+                SparseRetryPolicy {
+                    whole_page_raster,
+                    allow_standard_retry: false,
+                },
+                None,
+            )
+            .await
+            .expect("OCR of a monospace table page must succeed")
+            .content
+        }
+
+        #[tokio::test]
+        async fn should_keep_table_rows_whole_on_a_page_read_with_automatic_layout() {
+            for (page, rows) in [
+                (STATEMENT, STATEMENT_ROWS),
+                (INVOICE, INVOICE_ROWS),
+                (RENT_ROLL, RENT_ROLL_ROWS),
+            ] {
+                let content = read(page, false).await;
+                for row in rows {
+                    assert!(
+                        contains_row(&content, row),
+                        "the row `{row}` must be read whole:\n{content}"
+                    );
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn should_leave_a_whole_page_raster_with_its_automatic_read() {
+            let content = read(STATEMENT, true).await;
+            assert!(!contains_row(&content, STATEMENT_ROWS[0]), "{content}");
+        }
+    }
 }
