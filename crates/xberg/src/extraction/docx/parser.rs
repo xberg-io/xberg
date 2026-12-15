@@ -5821,6 +5821,12 @@ mod tests {
             style("BodyNote", None, Some(9)),
             style("Heading1Body", Some("Heading1Base"), Some(9)),
             style("Level9Heading", None, Some(8)),
+            // Values above 9 are also "no outline level"; 255 is the u8 maximum.
+            style("BodyTen", None, Some(10)),
+            style("BodyMax", None, Some(255)),
+            // A style without its own level inherits the 9 from its parent.
+            style("ChildOfBody", Some("BodyNote"), None),
+            style("ChildOfHeadingBody", Some("Heading1Body"), None),
         ] {
             catalog.styles.insert(def.id.clone(), def);
         }
@@ -5828,6 +5834,10 @@ mod tests {
 
         assert_eq!(doc.resolve_heading_level("BodyNote"), None);
         assert_eq!(doc.resolve_heading_level("Heading1Body"), None);
+        assert_eq!(doc.resolve_heading_level("BodyTen"), None);
+        assert_eq!(doc.resolve_heading_level("BodyMax"), None);
+        assert_eq!(doc.resolve_heading_level("ChildOfBody"), None);
+        assert_eq!(doc.resolve_heading_level("ChildOfHeadingBody"), None);
         assert_eq!(doc.resolve_heading_level("Heading1Base"), Some(1));
         // Word levels 7-9 stay clamped to the markdown maximum of 6.
         assert_eq!(doc.resolve_heading_level("Level9Heading"), Some(6));
