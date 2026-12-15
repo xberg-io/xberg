@@ -181,7 +181,9 @@
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
 /// Invalidate cached PDFs for the golden-output set gaining the `cm`-wrapped marked-content page (#3697). ~keep
 /// Invalidate cached results whose chunks lost headings from `heading_path` at a DOCX page break (#4357) or, with a registered renderer, at the heading that opens a page, PDFs included (#4359). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 78;
+/// Invalidate cached PDF images whose `/SMask` was returned as a second image and left out of the image it masks (#4344). ~keep
+/// Invalidate cached PDFs with no text layer whose document node boxes were left in OCR raster pixels (#4347). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 80;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

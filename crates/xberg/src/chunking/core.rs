@@ -67,6 +67,7 @@ pub fn chunk_text(
         None,
         HeadingScope::Page,
         &|| false,
+        &Default::default(),
     )
 }
 
@@ -93,6 +94,7 @@ pub(crate) fn chunk_text_with_heading_source(
     heading_source: Option<&str>,
     heading_scope: HeadingScope,
     stop: &dyn Fn() -> bool,
+    memo: &super::vectors::EmbeddingMemo,
 ) -> Result<ChunkingResult> {
     if text.is_empty() {
         return Ok(ChunkingResult {
@@ -110,7 +112,7 @@ pub(crate) fn chunk_text_with_heading_source(
     }
 
     if config.chunker_type == ChunkerType::Semantic {
-        return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop);
+        return super::semantic::chunk_semantic_until(text, config, page_boundaries, heading_scope, stop, memo);
     }
 
     let (text_chunks, measured_sizes) = split_text_by_sizing(text, config)?;
