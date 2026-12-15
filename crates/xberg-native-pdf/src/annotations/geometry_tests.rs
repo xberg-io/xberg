@@ -542,3 +542,39 @@ fn pages_sharing_an_object_number_across_generations_are_rejected() {
         .expect_err("the two page references cannot share one xref section");
     assert!(error.to_string().contains("two generations"), "{error}");
 }
+
+#[test]
+fn annotation_objects_missing_from_the_xref_are_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // The array (6) and one of its entries (7) are left out of the xref and only found by scanning. ~keep
+    pdf.extend_from_slice(b"6 0 obj\n[5 0 R 7 0 R]\nendobj\n");
+    pdf.extend_from_slice(
+        b"7 0 obj\n<< /Type /Annot /Subtype /Text /Rect [0 0 1 1] /Contents (unindexed) >>\nendobj\n",
+    );
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [0 0 612 792] >>",
+        ),
+        (3, "<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>"),
+        (4, "<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>"),
+        (
+            5,
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (existing) >>",
+        ),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let document = PdfDocument::from_bytes(finish_pdf(pdf, offsets)).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    assert_eq!(
+        contents_by_page(written),
+        [vec!["existing", "unindexed", "new"], vec!["existing", "unindexed"]]
+    );
+}

@@ -67,8 +67,20 @@ impl PdfDocument {
             .trailer
             .as_dict()
             .ok_or_else(|| crate::error::Error::InvalidPdf("the trailer is not a dictionary".to_string()))?;
-        // `/Size` can be stale, so the known object numbers bound the new ones too. ~keep
-        let highest_id = self.all_object_ids().last().copied().unwrap_or(0).max(highest_page_id);
+        // Every page is resolved before any number is allocated: `/Size` can be stale and the xref
+        // can omit an `/Annots` array or entry, so what the pages reference bounds the new numbers
+        // too. ~keep
+        let updates = pages
+            .into_iter()
+            .map(|((page_id, generation), additions)| {
+                self.load_page_update(ObjectRef::new(page_id, generation), additions)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let highest_id = updates
+            .iter()
+            .map(PageUpdate::highest_referenced_id)
+            .chain(self.all_object_ids().last().copied())
+            .fold(highest_page_id, u32::max);
         let (first_annotation_id, next_size) = new_object_numbers(trailer_dict, highest_id, annotations.len())?;
 
         // The new xref must chain to the previous one. Without `/Prev` the
@@ -92,11 +104,10 @@ impl PdfDocument {
         }
         // Each entry carries its real generation: a page whose object has a
         // non-zero generation must read back as in use under that generation. ~keep
-        let mut entries: Vec<(u32, u16, u64)> = Vec::with_capacity(annotations.len() + pages.len());
+        let mut entries: Vec<(u32, u16, u64)> = Vec::with_capacity(annotations.len() + updates.len());
         let mut annotation_id = first_annotation_id;
-        for ((page_id, generation), additions) in pages {
-            let page_ref = ObjectRef::new(page_id, generation);
-            self.write_page_update(&mut output, &mut entries, page_ref, &additions, &mut annotation_id)?;
+        for update in updates {
+            write_page_update(&mut output, &mut entries, update, &mut annotation_id);
         }
 
         entries.sort_by_key(|(id, _, _)| *id);
@@ -141,41 +152,24 @@ impl PdfDocument {
         Ok(pages)
     }
 
-    /// Append one page's new annotation objects and its rewritten dictionary, recording their xref entries.
-    fn write_page_update(
+    /// Resolve one touched page's dictionary and `/Annots` entries.
+    fn load_page_update<'a>(
         &self,
-        output: &mut Vec<u8>,
-        entries: &mut Vec<(u32, u16, u64)>,
         page_ref: crate::object::ObjectRef,
-        additions: &[&PolygonAnnotation],
-        annotation_id: &mut u32,
-    ) -> Result<()> {
-        use crate::object::{Object, ObjectRef};
-        use crate::redaction::serialize::serialize_object;
-
+        additions: Vec<&'a PolygonAnnotation>,
+    ) -> Result<PageUpdate<'a>> {
         let page_obj = self.load_object_shared(page_ref)?;
-        let mut page_dict = page_obj
+        let dict = page_obj
             .as_dict()
             .ok_or_else(|| crate::error::Error::InvalidPdf("page object is not a dictionary".to_string()))?
             .clone();
-        let mut annots = self.existing_annots(&page_dict)?;
-        for annotation in additions {
-            let dictionary = Object::Dictionary(polygon_dictionary(annotation, page_ref));
-            let offset = write_indirect_object(output, *annotation_id, 0, &dictionary, &serialize_object);
-            entries.push((*annotation_id, 0, offset));
-            annots.push(Object::Reference(ObjectRef::new(*annotation_id, 0)));
-            *annotation_id += 1;
-        }
-        page_dict.insert("Annots".to_string(), Object::Array(annots));
-        let offset = write_indirect_object(
-            output,
-            page_ref.id,
-            page_ref.generation,
-            &Object::Dictionary(page_dict),
-            &serialize_object,
-        );
-        entries.push((page_ref.id, page_ref.generation, offset));
-        Ok(())
+        let annots = self.existing_annots(&dict)?;
+        Ok(PageUpdate {
+            page_ref,
+            dict,
+            annots,
+            additions,
+        })
     }
 
     /// The page's current `/Annots` entries, resolved when the array is indirect.
@@ -199,6 +193,61 @@ impl PdfDocument {
             )),
         }
     }
+}
+
+/// One page to rewrite and the annotations it takes.
+struct PageUpdate<'a> {
+    page_ref: crate::object::ObjectRef,
+    dict: std::collections::HashMap<String, crate::object::Object>,
+    annots: Vec<crate::object::Object>,
+    additions: Vec<&'a PolygonAnnotation>,
+}
+
+impl PageUpdate<'_> {
+    /// The highest object number the page's `/Annots` array or one of its entries uses.
+    fn highest_referenced_id(&self) -> u32 {
+        self.annots
+            .iter()
+            .chain(self.dict.get("Annots"))
+            .filter_map(crate::object::Object::as_reference)
+            .map(|reference| reference.id)
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+/// Append one page's new annotation objects and its rewritten dictionary, recording their xref entries.
+fn write_page_update(
+    output: &mut Vec<u8>,
+    entries: &mut Vec<(u32, u16, u64)>,
+    update: PageUpdate<'_>,
+    annotation_id: &mut u32,
+) {
+    use crate::object::{Object, ObjectRef};
+    use crate::redaction::serialize::serialize_object;
+
+    let PageUpdate {
+        page_ref,
+        mut dict,
+        mut annots,
+        additions,
+    } = update;
+    for annotation in additions {
+        let dictionary = Object::Dictionary(polygon_dictionary(annotation, page_ref));
+        let offset = write_indirect_object(output, *annotation_id, 0, &dictionary, &serialize_object);
+        entries.push((*annotation_id, 0, offset));
+        annots.push(Object::Reference(ObjectRef::new(*annotation_id, 0)));
+        *annotation_id += 1;
+    }
+    dict.insert("Annots".to_string(), Object::Array(annots));
+    let offset = write_indirect_object(
+        output,
+        page_ref.id,
+        page_ref.generation,
+        &Object::Dictionary(dict),
+        &serialize_object,
+    );
+    entries.push((page_ref.id, page_ref.generation, offset));
 }
 
 /// The first free object number for `count` new annotations, and the trailer `/Size` that follows them.
