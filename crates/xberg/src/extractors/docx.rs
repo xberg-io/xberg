@@ -606,9 +606,24 @@ fn push_docx_table(
     page: Option<u32>,
     markdown: Option<String>,
 ) -> u32 {
-    let grid = table
-        .merged_cell_spans()
-        .map(|spans| merged_table_grid(&spans, cells, cell_styles, columns.as_deref()));
+    let spans = table.merged_cell_spans();
+    // A retained grid is used only when every row has its width, and a source row can be shorter.
+    let padded;
+    let cells = if spans.is_some() {
+        let width = cells.iter().map(Vec::len).max().unwrap_or(0);
+        padded = cells
+            .iter()
+            .map(|row| {
+                let mut row = row.clone();
+                row.resize(width, String::new());
+                row
+            })
+            .collect::<Vec<_>>();
+        padded.as_slice()
+    } else {
+        cells
+    };
+    let grid = spans.map(|spans| merged_table_grid(&spans, cells, cell_styles, columns.as_deref()));
     let element_index = builder.push_annotated_table(cells, annotations, cell_styles, columns, page, markdown);
     if cells.iter().flatten().any(|cell| cell.contains('\n')) {
         builder.merge_attribute(
@@ -657,7 +672,7 @@ fn merged_table_grid(
         .collect();
     TableGrid {
         rows: cells.len() as u32,
-        cols: cells.iter().map(Vec::len).max().unwrap_or(0) as u32,
+        cols: cells.first().map_or(0, Vec::len) as u32,
         cells: grid_cells,
     }
 }

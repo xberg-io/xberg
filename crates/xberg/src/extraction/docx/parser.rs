@@ -244,6 +244,9 @@ pub struct TableCell {
     pub paragraphs: Vec<Paragraph>,
     /// Cell-level properties from `<w:tcPr>`.
     pub properties: Option<super::table::CellProperties>,
+    /// The cell is not in the source: it stands for grid columns its row leaves empty.
+    #[serde(default)]
+    pub is_grid_padding: bool,
 }
 
 #[cfg_attr(alef, alef(skip))]
@@ -1470,6 +1473,12 @@ impl Paragraph {
         self.join_runs(true)
     }
 
+    /// Whether the paragraph holds text or an equation. Asked of the runs, not of their Markdown,
+    /// which wraps formatted whitespace in markers.
+    fn has_text(&self) -> bool {
+        !self.to_text().trim().is_empty()
+    }
+
     fn join_runs(&self, delimit_math: bool) -> String {
         let mut text = String::new();
         // Only the preceding equation's own LaTeX is checked, never plain run text. ~keep
@@ -1860,10 +1869,10 @@ impl TableCell {
         let mut math = Vec::new();
         let mut scripts = Vec::new();
         for paragraph in &self.paragraphs {
-            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
-            if paragraph_text.trim().is_empty() {
+            if !paragraph.has_text() {
                 continue;
             }
+            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
             if !text.is_empty() {
                 text.push('\n');
             }
@@ -1906,6 +1915,7 @@ impl TableCell {
                 grid_span: Some(columns),
                 ..Default::default()
             }),
+            is_grid_padding: true,
         }
     }
 }
@@ -1966,8 +1976,8 @@ impl Table {
                         next_open.insert(col, spans.len());
                         spans.push(single(col, col_span));
                     }
-                    // `grid_padding` stands for separate empty columns, not for one merged cell. ~keep
-                    None if cell.paragraphs.is_empty() => {
+                    // Padding stands for separate empty columns, not for one merged cell. ~keep
+                    None if cell.is_grid_padding => {
                         spans.extend((col..col + col_span).map(|col| single(col, 1)));
                     }
                     None => spans.push(single(col, col_span)),
@@ -1994,8 +2004,8 @@ impl Table {
         self.layout_cells(|cell| {
             cell.paragraphs
                 .iter()
+                .filter(|paragraph| paragraph.has_text())
                 .map(&render)
-                .filter(|text| !text.trim().is_empty())
                 .collect::<Vec<_>>()
                 .join("\n")
                 .trim()

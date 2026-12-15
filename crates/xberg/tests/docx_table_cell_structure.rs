@@ -276,3 +276,51 @@ fn should_keep_a_script_in_place_after_a_cell_line_break() {
         result.content
     );
 }
+
+#[test]
+fn should_add_no_line_for_a_paragraph_of_formatted_whitespace() {
+    let spaced = r#"<w:tc><w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">  </w:t></w:r></w:p><w:p><w:r><w:t>Two</w:t></w:r></w:p></w:tc>"#;
+    let body = table(&[vec![cell("", &["Head"])], vec![spaced.to_string()]]);
+    for format in [OutputFormat::Markdown, OutputFormat::Plain] {
+        let result = extract(&build_docx(&body, None), format.clone());
+
+        assert_eq!(result.tables[0].cells[1][0], "One\nTwo", "{format:?}");
+    }
+}
+
+/// `<w:p/>` leaves the cell with no paragraph, as padding does, but the source merged it.
+#[test]
+fn should_keep_the_span_of_an_authored_empty_cell() {
+    let empty = format!("<w:tc><w:tcPr>{TWO_COLUMNS}</w:tcPr><w:p/></w:tc>");
+    let body = table(&[vec![cell("", &["a"]), cell("", &["b"])], vec![empty]]);
+    let result = extract(&build_docx(&body, None), OutputFormat::Plain);
+
+    assert_eq!(
+        spans(grids(&result)[0]),
+        vec![(0, 0, 1, 1, "a"), (0, 1, 1, 1, "b"), (1, 0, 1, 2, "")]
+    );
+}
+
+#[test]
+fn should_not_split_an_equation_at_a_newline_in_its_text() {
+    let equation = r#"<w:tc><w:p><m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>a&#10;b</m:t></m:r></m:oMath></w:p></w:tc>"#;
+    let body = table(&[vec![cell("", &["Head"])], vec![equation.to_string()]]);
+    let result = extract(&build_docx(&body, None), OutputFormat::Markdown);
+
+    assert_eq!(result.tables[0].cells[1][0], "$a b$");
+    assert!(result.content.contains("| $a b$ |"), "{}", result.content);
+}
+
+#[test]
+fn should_keep_the_spans_of_a_table_whose_rows_differ_in_width() {
+    let body = table(&[vec![cell(TWO_COLUMNS, &["A"])], vec![cell("", &["B"])]]);
+    let result = extract(&build_docx(&body, None), OutputFormat::Html);
+
+    assert_eq!(result.tables[0].cells, vec![vec!["A", ""], vec!["B", ""]]);
+    assert_eq!(spans(grids(&result)[0]), vec![(0, 0, 1, 2, "A"), (1, 0, 1, 1, "B")]);
+    assert!(
+        result.content.contains(r#"<td colspan="2">A</td>"#),
+        "{}",
+        result.content
+    );
+}
