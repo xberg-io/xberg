@@ -18,8 +18,13 @@ pub(crate) fn extract_braced_raw(text: &str, command: &str) -> Option<String> {
         let mut depth = 1;
         let mut content = String::new();
 
-        for ch in after.chars() {
+        let mut chars = after.chars();
+        while let Some(ch) = chars.next() {
             match ch {
+                '\\' => {
+                    content.push(ch);
+                    content.extend(chars.next());
+                }
                 '{' => {
                     depth += 1;
                     content.push(ch);

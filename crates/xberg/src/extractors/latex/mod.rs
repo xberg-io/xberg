@@ -376,6 +376,14 @@ impl LatexExtractor {
             let ch = input[pos..].chars().next()?;
             let ch_len = ch.len_utf8();
             match ch {
+                '\\' => {
+                    content.push(ch);
+                    let escaped = input[pos + ch_len..].chars().next();
+                    if let Some(escaped) = escaped {
+                        content.push(escaped);
+                        pos += escaped.len_utf8();
+                    }
+                }
                 '{' => {
                     depth += 1;
                     content.push(ch);

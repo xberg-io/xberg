@@ -697,3 +697,27 @@ Body.
         result.content
     );
 }
+
+#[tokio::test]
+async fn test_latex_escaped_brace_in_thanks_note_does_not_end_it() {
+    let latex = br"\documentclass{article}
+\title{a\\}
+\author{Ann\thanks {note \} secret} \and Bo}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann, Bo"));
+    assert_eq!(result.metadata.title.as_deref(), Some("a"));
+    assert!(!result.content.contains("secret"), "{}", result.content);
+}
