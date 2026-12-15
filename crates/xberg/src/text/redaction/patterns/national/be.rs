@@ -33,6 +33,9 @@ const NATIONAL_NUMBER_KEYWORDS: &[&str] = &[
     "rijksregisternr",
     "numéro de registre national",
     "numéro national",
+    // Keyword matching folds ASCII case only, so `É` needs its own spelling. ~keep
+    "numÉro de registre national",
+    "numÉro national",
     "registre national",
     "Nationalregisternummer",
     "NISS",
@@ -119,5 +122,18 @@ mod tests {
         assert_eq!(texts("NISS 85073003329"), none());
         assert_eq!(texts("NISS 850730033280"), none());
         assert_eq!(texts("42.01.22-051-81"), none());
+    }
+
+    #[test]
+    fn plain_national_number_matches_after_an_upper_case_accented_keyword() {
+        assert_eq!(texts("NUMÉRO NATIONAL 85073003328"), vec!["85073003328"]);
+        assert_eq!(texts("NUMÉRO DE REGISTRE NATIONAL: 85073003328"), vec!["85073003328"]);
+        assert_eq!(texts("Numéro national 85073003328"), vec!["85073003328"]);
+    }
+
+    #[test]
+    fn national_number_with_an_unknown_birth_date_day_matches_in_both_forms() {
+        assert_eq!(texts("40.00.32-001.73"), vec!["40.00.32-001.73"]);
+        assert_eq!(texts("NISS 40003200173"), vec!["40003200173"]);
     }
 }
