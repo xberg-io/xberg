@@ -43,6 +43,11 @@ impl PdfDocument {
     /// # Ok::<(), xberg_native_pdf::error::Error>(())
     /// ```
     pub fn catalog(&self) -> Result<Object> {
+        self.catalog_shared().map(Arc::unwrap_or_clone)
+    }
+
+    /// Like [`Self::catalog`] but shares the cached catalog, which every page lookup reads.
+    pub(crate) fn catalog_shared(&self) -> Result<Arc<Object>> {
         let trailer_dict = self
             .trailer
             .as_dict()
@@ -52,14 +57,14 @@ impl PdfDocument {
             let root_ref = root_obj
                 .as_reference()
                 .ok_or_else(|| Error::InvalidPdf("/Root is not a reference".to_string()))?;
-            return self.load_object(root_ref);
+            return self.load_object_shared(root_ref);
         }
 
         // The trailer omits /Root. A Linearized file's sparse end-of-file
         // trailer legitimately does this; discover the Catalog
         // by scanning indirect objects for /Type /Catalog, as Poppler /
         // PDFium do. ~keep
-        self.find_catalog_by_scan().ok_or_else(|| {
+        self.find_catalog_by_scan().map(Arc::new).ok_or_else(|| {
             Error::InvalidPdf("Trailer omits /Root and no /Type /Catalog object could be found by scanning".to_string())
         })
     }
