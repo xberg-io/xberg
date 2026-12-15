@@ -1157,11 +1157,11 @@ mod tests {
 
     #[test]
     fn type3_scan_past_the_nesting_limit_assumes_type3_text() {
-        let show = "BT /F1 12 Tf (a) Tj ET";
         let limit = TYPE3_SCAN_DEPTH as usize;
         let within = form_chain(limit, 1, "q Q", "Type1");
         assert!(!scan_chain(&within, TYPE3_SCAN_FORM_BUDGET, false).0);
-        let past = form_chain(limit + 1, 1, show, "Type3");
+        // The leaf shows no text, so only the depth limit can make the longer chain count.
+        let past = form_chain(limit + 1, 1, "q Q", "Type1");
         assert!(scan_chain(&past, TYPE3_SCAN_FORM_BUDGET, false).0);
     }
 
