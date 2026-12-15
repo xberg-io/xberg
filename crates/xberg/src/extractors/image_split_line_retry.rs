@@ -492,6 +492,103 @@ mod tests {
         ));
     }
 
+    /// Rows of two pieces cut at a word gap, then `whole_rows` rows read whole. The first piece of
+    /// each cut row is a word longer than the one before, so the cuts do not line up in a column.
+    fn cut_rows(split_rows: usize, whole_rows: usize) -> ExtractedDocument {
+        let gap = SPACE + SPACE / 4;
+        let lefts: Vec<String> = (0..split_rows)
+            .map(|row| ["abcd"; 4].join(" ") + &" efgh".repeat(row))
+            .collect();
+        let mut rows: Vec<Vec<(u32, &str)>> = lefts
+            .iter()
+            .map(|left| vec![(100, left.as_str()), (after(100, left, gap), "epsilon zeta eta theta")])
+            .collect();
+        rows.extend((0..whole_rows).map(|_| vec![(100, "alpha beta gamma delta epsilon zeta eta theta")]));
+        let rows: Vec<&[(u32, &str)]> = rows.iter().map(Vec::as_slice).collect();
+        read(&rows, 0.85)
+    }
+
+    /// Three cut rows are the fewest that count as a split read: two, however clean, are not.
+    #[test]
+    fn two_cut_rows_are_not_a_split_read() {
+        assert!(!splits_lines(&cut_rows(2, 0)));
+        assert!(splits_lines(&cut_rows(3, 0)));
+    }
+
+    /// Cuts must reach five eighths of the rows: three cut rows among four pass (3 * 8 >= 4 * 5),
+    /// among five they do not (24 < 25).
+    #[test]
+    fn cuts_in_fewer_than_five_eighths_of_the_rows_are_not_a_split_read() {
+        assert!(splits_lines(&cut_rows(3, 1)));
+        assert!(!splits_lines(&cut_rows(3, 2)));
+    }
+
+    fn whole_words(count: usize, confidence: f64) -> ExtractedDocument {
+        let text = (0..count)
+            .map(|index| format!("w{index}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        whole(&[text.as_str()], confidence)
+    }
+
+    /// The single-column read keeps 85 to 115 percent of the sparse read's confident words, both
+    /// ends included.
+    #[test]
+    fn the_single_column_read_keeps_between_85_and_115_percent_of_the_words() {
+        let primary = whole_words(20, 0.85);
+        for (kept, expected) in [(16, false), (17, true), (23, true), (24, false)] {
+            assert_eq!(improves(&primary, &whole_words(kept, 0.93)), expected, "{kept} of 20");
+        }
+    }
+
+    /// A read with more than 30 percent of its words under 0.3 in confidence is not kept though it
+    /// keeps 85 percent of the confident words at a higher mean: 17 words at 0.99 and 8 at 0.1.
+    #[test]
+    fn a_single_column_read_without_a_robust_confidence_distribution_is_not_kept() {
+        let primary = whole_words(20, 0.60);
+        let mut candidate = whole_words(25, 0.99);
+        for element in candidate
+            .ocr_elements
+            .as_mut()
+            .unwrap()
+            .iter_mut()
+            .filter(|element| element.level == OcrElementLevel::Word)
+            .skip(17)
+        {
+            element.confidence.recognition = 0.1;
+        }
+        assert!(!has_robust_word_confidence_distribution(&candidate));
+        assert!(!improves(&primary, &candidate));
+        assert!(improves(&primary, &whole_words(17, 0.99)));
+    }
+
+    /// Only a sparse read xberg chose itself is re-read: not one the caller gave a page mode, and
+    /// not one a page route read in another mode.
+    #[test]
+    fn only_an_implicit_whole_image_sparse_read_is_re_read() {
+        use super::super::{WHOLE_IMAGE_TESSERACT_PSM, is_implicit_whole_image_psm};
+        let tesseract = |psm: Option<i32>| OcrConfig {
+            backend: "tesseract".into(),
+            tesseract_config: psm.map(|psm| crate::types::TesseractConfig {
+                psm: Some(psm),
+                ..Default::default()
+            }),
+            ..OcrConfig::default()
+        };
+        assert!(is_implicit_whole_image_psm(
+            &tesseract(None),
+            &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM))
+        ));
+        assert!(!is_implicit_whole_image_psm(
+            &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM)),
+            &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM))
+        ));
+        assert!(!is_implicit_whole_image_psm(
+            &tesseract(None),
+            &tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM + 1))
+        ));
+    }
+
     #[tokio::test]
     async fn a_split_read_is_replaced_by_a_better_single_column_read() {
         let gap = SPACE + SPACE / 4;

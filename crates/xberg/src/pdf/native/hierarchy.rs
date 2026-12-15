@@ -3300,6 +3300,90 @@ mod tests {
         assert_eq!(kept.len(), segments.len());
     }
 
+    /// The watermark gate sits at 1.5 times the body size, at 10 degrees from every quarter turn, and
+    /// at equal oblique and upright characters.
+    #[test]
+    fn watermark_gate_holds_at_its_ratio_angle_and_character_boundaries() {
+        let body = || {
+            vec![
+                seg("Narration of the statement", 36.0, 766.0, 8.0, false),
+                seg("Closing balance carried", 36.0, 748.0, 8.0, false),
+            ]
+        };
+        let kept = |mark: SegmentData| {
+            let mut segments = body();
+            segments.push(mark);
+            super::without_oblique_watermarks(segments).len()
+        };
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 11.9, false), 45.0)), 3);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 12.0, false), 45.0)), 2);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 9.0)), 3);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 10.0)), 2);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 80.0)), 2);
+        assert_eq!(kept(rotated(seg("DRAFT COPY", 64.0, 187.0, 30.0, false), 81.0)), 3);
+
+        let upright = ["abcde", "fghij"];
+        let page = |oblique_text: &str| {
+            let mut segments: Vec<SegmentData> =
+                upright.iter().map(|text| seg(text, 36.0, 700.0, 8.0, false)).collect();
+            segments.push(rotated(seg(oblique_text, 64.0, 187.0, 30.0, false), 45.0));
+            super::without_oblique_watermarks(segments).len()
+        };
+        assert_eq!(
+            page("abcdefghij"),
+            3,
+            "as many oblique characters as upright keeps the page"
+        );
+        assert_eq!(
+            page("abcdefghi"),
+            2,
+            "fewer oblique characters than upright drops the watermark"
+        );
+    }
+
+    /// The text hierarchy's span path drops an untagged diagonal watermark, and keeps it when the
+    /// content filter includes watermarks.
+    #[test]
+    fn final_spans_drop_an_untagged_diagonal_watermark_unless_watermarks_are_kept() {
+        let spans = || {
+            let mut watermark = text_span("SYNTHETIC - NOT A REAL BANK STATEMENT", 64.0, 187.0, 600.0);
+            watermark.font_size = 30.0;
+            watermark.rotation_degrees = 45.0;
+            let body = |text: &str, y: f32| {
+                let mut span = text_span(text, 36.0, y, 140.0);
+                span.font_size = 8.0;
+                span
+            };
+            vec![
+                body("Narration", 766.0),
+                body("ATM WDL 62144121", 748.0),
+                body("CARD PAYMENT PALM MART LAGOS NG", 730.0),
+                watermark,
+            ]
+        };
+        let texts = |artifacts: ArtifactRetention| -> Vec<String> {
+            super::project_final_spans(
+                spans(),
+                &std::collections::HashMap::new(),
+                artifacts,
+                super::ScriptGeometry::Flatten,
+            )
+            .into_iter()
+            .map(|segment| segment.text)
+            .collect()
+        };
+
+        assert_eq!(
+            texts(ArtifactRetention::default()),
+            ["Narration", "ATM WDL 62144121", "CARD PAYMENT PALM MART LAGOS NG"]
+        );
+        let keep = ArtifactRetention::from_content_filter(Some(&crate::core::config::ContentFilterConfig {
+            include_watermarks: true,
+            ..Default::default()
+        }));
+        assert_eq!(texts(keep).len(), 4);
+    }
+
     #[test]
     fn page_of_only_oblique_text_keeps_it() {
         let segments = vec![rotated(seg("Rotated poster title", 100.0, 100.0, 30.0, true), 30.0)];

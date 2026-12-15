@@ -629,7 +629,7 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
 /// has no witness for it. A decomposed ligature never leaves either before a word starting with `i`
 /// or `l` ("of inbound", "if line"); a split `ffi`/`ffl` ligature continues with `f` ("of fice").
 fn is_function_word_before_i_or_l(left_word: &str, right_word: &str) -> bool {
-    matches!(left_word.to_ascii_lowercase().as_str(), "of" | "if") && right_word.starts_with(['i', 'l', 'I', 'L'])
+    matches!(left_word.to_ascii_lowercase().as_str(), "of" | "if") && right_word.starts_with(['i', 'l'])
 }
 
 /// Whether `word` is long enough to count as evidence, and is attested in the
@@ -1272,6 +1272,10 @@ mod tests {
             "60% of inbound PDFs if late"
         );
         assert_eq!(repair_ligature_spaces("the of fice", &witnesses), "the office");
+        for kept in ["of lines", "If inbound", "Of line", "if inbound"] {
+            assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
+        }
+        assert_eq!(repair_ligature_spaces("the if fy", &witnesses), "the iffy");
     }
 
     /// GH#1591: a witness shorter than `MIN_LIGATURE_WITNESS_WORD_LEN` cannot itself

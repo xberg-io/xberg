@@ -279,6 +279,21 @@ mod tests {
         assert!(!joins_letter_spaced(None, Some(24.0)));
     }
 
+    /// A line keeps the page's pitch when its own long words are set at it, within a fifth, or when
+    /// it has no word long enough to measure; a line of ordinary text keeps its spaces.
+    #[test]
+    fn a_line_takes_the_page_pitch_only_when_it_is_set_at_it() {
+        let page = Some(24.0);
+        let long = |pitch: f64| line(pitch, &[(5, 30.0), (6, 0.0)]);
+        assert_eq!(line_letter_spaced_pitch(long(24.0), page), page);
+        assert_eq!(line_letter_spaced_pitch(long(28.0), page), page);
+        assert_eq!(line_letter_spaced_pitch(long(20.0), page), page);
+        assert_eq!(line_letter_spaced_pitch(long(29.0), page), None);
+        assert_eq!(line_letter_spaced_pitch(long(19.0), page), None);
+        assert_eq!(line_letter_spaced_pitch(line(12.0, &[(2, 5.0), (2, 0.0)]), page), page);
+        assert_eq!(line_letter_spaced_pitch(long(24.0), None), None);
+    }
+
     #[test]
     fn box_gap_measures_from_the_right_edge_to_the_next_left_edge() {
         assert_eq!(box_gap((100, 10, 40, 30), (150, 12, 20, 45)), (10.0, 45.0));

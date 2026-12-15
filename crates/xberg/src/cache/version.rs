@@ -391,6 +391,7 @@ mod tests {
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
         (77, "13459af6d083ed98a7430abe81517833ba0b5dde6436ce92683fe6f7b50dee26"),
+        (78, "91296655617886b2f464df29a358c40bd76bce29f4600ba107a20ac7a8b1363c"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
