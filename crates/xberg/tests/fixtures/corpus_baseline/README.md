@@ -98,7 +98,9 @@ the name. A path that is not UTF-8 gives the full check. It chooses the document
   the documents of each extractor that names it in code, directly or through other extractors. A name is
   `extractors::<name>`, `super::<name>` or a type that `extractors/mod.rs` re-exports. A name in a comment is no
   call. The `archive`, `email` and `ppt` extractors read their members with the whole registry, so any extractor
-  change selects their documents too.
+  change selects their documents too. The job also reads the extractor sources at the start of the pushed range
+  (`--base-rev`), because the reference was read with those sources. A format that the push removes from a list keeps
+  its documents in the check. If git cannot read those sources, the job runs the full check.
 - A change of the ledger selects the documents that it names. The selection reads the ledger with the parser of the
   check, so a malformed line fails the job before any verdict.
 

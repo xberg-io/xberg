@@ -602,6 +602,8 @@ class JobShellTests(Sandbox):
                 done, _ = self.select(commit, head=shas[2])
                 assert done.returncode == 0, done.stderr
                 assert self.changed() == ["f3"]
+                args = (self.repo / "args.txt").read_text(encoding="utf-8").split()
+                assert args[args.index("--base-rev") + 1] == "HEAD^1"  # the sources of the range start
 
     def test_should_count_a_renamed_file_under_both_names(self) -> None:
         shas = self.history()
@@ -682,7 +684,7 @@ class JobShellTests(Sandbox):
         args = (self.repo / "args.txt").read_text(encoding="utf-8").split()
         assert args == [
             "select", "--repo", ".", "--changed-z", "changed.z", "--out", "selected.txt",
-            "--include-out", "include.txt", "--reference", "reference",
+            "--include-out", "include.txt", "--base-rev", shas[0], "--reference", "reference",
         ]  # fmt: skip
         self.select(shas[0], reference=False)
         assert "--reference" not in (self.repo / "args.txt").read_text(encoding="utf-8")

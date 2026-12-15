@@ -376,7 +376,8 @@ jobs:
       # because a later run wrote it or it is of another line of history, runs no check: its lists are of
       # another commit. Exit 1 of that question says no ancestor; any other status is an error of git and fails the
       # step. Git writes the paths split by NUL and the selection splits them there, so each path arrives whole,
-      # whatever bytes it holds. A renamed file counts under both names. ~keep
+      # whatever bytes it holds. A renamed file counts under both names. The selection also reads the extractor
+      # sources at the start of the range, so a format that a push removes from a list keeps its documents. ~keep
       - name: Select the documents that the pushed commits reach
         id: select
         run: |
@@ -397,7 +398,7 @@ jobs:
           if [ -z "$verdict" ]; then
             echo "changed paths in $base..HEAD"
             git diff -z --name-only --no-renames "$base" HEAD > changed.z
-            args=(select --repo . --changed-z changed.z --out selected.txt --include-out include.txt)
+            args=(select --repo . --changed-z changed.z --out selected.txt --include-out include.txt --base-rev "$base")
             if [ -s reference/manifest.tsv ]; then args+=(--reference reference); fi
             python3 scripts/ci/corpus-reach.py "${args[@]}" | tee select.log
             verdict="$(sed -n 's/^SELECT \([a-z]*\).*/\1/p' select.log)"
