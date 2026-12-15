@@ -506,6 +506,77 @@ mod tests {
         );
     }
 
+    /// The 1.6 and 1.8 weights share tensor names, shapes and dtypes, so loading the wrong
+    /// release fails nowhere: only what was staged tells them apart.
+    #[tokio::test]
+    async fn requested_model_id_decides_which_weights_are_staged() {
+        use super::super::model_stager::{PADDLEOCR_VL_16_SHA256_MANIFEST, PADDLEOCR_VL_18_SHA256_MANIFEST, fake_hub};
+
+        const MIRROR_16: (&str, &str, &str, &str) = (
+            "xberg-io/paddleocr-vl-1.6",
+            "2ce18e126792e5e5e806553ff4fa84f3684c2c34",
+            "85a479d506a11e724e7285d395c551be69f41dbc16b6342d3cacfb189aed71db",
+            PADDLEOCR_VL_16_SHA256_MANIFEST,
+        );
+        const OFFICIAL_18: (&str, &str, &str, &str) = (
+            "PaddlePaddle/PaddleOCR-VL-1.8",
+            "104b2c073daf3dd0fa96d2f1eca46c5002f0e6f5",
+            "f81de9c1db9fa5efcc0e7b330ae139303293706c071bbaeea2b0e8cd21c66b61",
+            PADDLEOCR_VL_18_SHA256_MANIFEST,
+        );
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+
+        for (model_id, (repo, revision, weights_sha256, manifest)) in [
+            (None, MIRROR_16),
+            (Some(MIRROR_16.0), MIRROR_16),
+            (Some(OFFICIAL_18.0), OFFICIAL_18),
+        ] {
+            let cache = tempfile::tempdir().unwrap();
+            fake_hub::register(cache.path());
+            let mut backend_options = serde_json::json!({ "cache_dir": cache.path(), "device": "cpu" });
+            if let Some(model_id) = model_id {
+                backend_options["model_id"] = model_id.into();
+            }
+            let config = OcrConfig {
+                backend_options: Some(backend_options),
+                ..Default::default()
+            };
+
+            let error = PaddleOcrVlBackend::default_task()
+                .process_image(png.get_ref(), &config)
+                .await
+                .expect_err("placeholder weights cannot initialise an engine");
+            assert!(
+                matches!(&error, crate::XbergError::Ocr { message, .. }
+                if message.contains("engine initialisation failed")),
+                "{error}"
+            );
+
+            let fetched = fake_hub::take(cache.path());
+            let expected: Vec<fake_hub::Fetch> = crate::model_download::parse_sha256_manifest(manifest)
+                .unwrap()
+                .into_iter()
+                .map(|(file, sha256)| fake_hub::Fetch {
+                    repo: repo.to_string(),
+                    file,
+                    revision: revision.to_string(),
+                    sha256,
+                })
+                .collect();
+            assert_eq!(fetched, expected, "model_id {model_id:?}");
+            assert!(
+                fetched
+                    .iter()
+                    .any(|fetch| fetch.file == "model.safetensors" && fetch.sha256 == weights_sha256),
+                "model_id {model_id:?} staged other weights: {fetched:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn oversized_image_file_is_rejected_by_encoded_size() {
         let temp = tempfile::tempdir().unwrap();

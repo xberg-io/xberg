@@ -272,13 +272,79 @@ fn index_shard_files(index_json: &str) -> Result<Vec<String>, String> {
     Ok(files.into_iter().collect())
 }
 
+/// Fetch one manifest-pinned file and verify it against `sha256`.
+fn fetch_pinned(
+    repo_id: &str,
+    name: &str,
+    revision: &str,
+    cache_dir: Option<&Path>,
+    sha256: &str,
+) -> Result<PathBuf, String> {
+    #[cfg(all(test, feature = "candle-paddleocr-vl"))]
+    if let Some(path) = fake_hub::fetch(repo_id, name, revision, cache_dir, sha256) {
+        return path;
+    }
+    crate::model_download::hf_resolve_file(repo_id, name, Some(revision), cache_dir, Some(sha256))
+}
+
+/// Stands in for the Hub in tests: a pinned fetch into a registered `cache_dir` is
+/// recorded and answered with a placeholder file, so the real staging path runs offline.
+/// Registration is per directory, so it also holds on the blocking pool.
+#[cfg(all(test, feature = "candle-paddleocr-vl"))]
+pub(crate) mod fake_hub {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::LazyLock;
+
+    use parking_lot::Mutex;
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(crate) struct Fetch {
+        pub(crate) repo: String,
+        pub(crate) file: String,
+        pub(crate) revision: String,
+        pub(crate) sha256: String,
+    }
+
+    static HUBS: LazyLock<Mutex<HashMap<PathBuf, Vec<Fetch>>>> = LazyLock::new(Mutex::default);
+
+    pub(crate) fn register(cache_dir: &Path) {
+        HUBS.lock().insert(cache_dir.to_path_buf(), Vec::new());
+    }
+
+    pub(crate) fn take(cache_dir: &Path) -> Vec<Fetch> {
+        HUBS.lock().remove(cache_dir).unwrap_or_default()
+    }
+
+    pub(super) fn fetch(
+        repo: &str,
+        file: &str,
+        revision: &str,
+        cache_dir: Option<&Path>,
+        sha256: &str,
+    ) -> Option<Result<PathBuf, String>> {
+        let cache_dir = cache_dir?;
+        HUBS.lock().get_mut(cache_dir)?.push(Fetch {
+            repo: repo.to_string(),
+            file: file.to_string(),
+            revision: revision.to_string(),
+            sha256: sha256.to_string(),
+        });
+        let path = cache_dir.join(file);
+        Some(match std::fs::write(&path, "placeholder") {
+            Ok(()) => Ok(path),
+            Err(error) => Err(error.to_string()),
+        })
+    }
+}
+
 fn ensure_model(model: &HfModel, revision: Option<&str>, cache_dir: Option<&Path>) -> Result<PathBuf, String> {
     let files = manifest_files(model.manifest)?;
     let revision = revision.unwrap_or(model.revision);
 
     let mut dir: Option<PathBuf> = None;
     for (name, sha256) in &files {
-        let path = crate::model_download::hf_resolve_file(model.repo, name, Some(revision), cache_dir, Some(sha256))?;
+        let path = fetch_pinned(model.repo, name, revision, cache_dir, sha256)?;
         if dir.is_none() {
             dir = path.parent().map(Path::to_path_buf);
         }
