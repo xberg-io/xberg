@@ -342,20 +342,52 @@ fn ensure_model(model: &HfModel, revision: Option<&str>, cache_dir: Option<&Path
     let files = manifest_files(model.manifest)?;
     let revision = revision.unwrap_or(model.revision);
 
-    let mut dir: Option<PathBuf> = None;
+    let mut paths = Vec::with_capacity(files.len());
     for (name, sha256) in &files {
-        let path = fetch_pinned(model.repo, name, revision, cache_dir, sha256)?;
-        if dir.is_none() {
-            dir = path.parent().map(Path::to_path_buf);
+        paths.push(fetch_pinned(model.repo, name, revision, cache_dir, sha256)?);
+    }
+    shared_dir(&paths).map_err(|error| format!("{}: {error}", model.repo))
+}
+
+/// The one directory holding every verified file. The engine loads the model by directory, so
+/// files resolved from different roots (a model store file plus a writable-cache replacement for
+/// a rejected one) must fail staging rather than let the engine open an unverified sibling.
+fn shared_dir(paths: &[PathBuf]) -> Result<PathBuf, String> {
+    let mut dir: Option<&Path> = None;
+    for path in paths {
+        let parent = path
+            .parent()
+            .ok_or_else(|| format!("verified file {} has no parent directory", path.display()))?;
+        match dir {
+            None => dir = Some(parent),
+            Some(first) if first != parent => {
+                return Err(format!(
+                    "verified files resolve to different directories ({} and {}); refusing to load a mixed set",
+                    first.display(),
+                    parent.display()
+                ));
+            }
+            Some(_) => {}
         }
     }
-
-    dir.ok_or_else(|| format!("Fetched no files for {}", model.repo))
+    dir.map(Path::to_path_buf).ok_or_else(|| "fetched no files".to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_dir_rejects_files_resolved_from_different_directories() {
+        let same = [PathBuf::from("/a/config.json"), PathBuf::from("/a/model.safetensors")];
+        assert_eq!(shared_dir(&same).unwrap(), PathBuf::from("/a"));
+        let mixed = [
+            PathBuf::from("/store/config.json"),
+            PathBuf::from("/cache/model.safetensors"),
+        ];
+        assert!(shared_dir(&mixed).unwrap_err().contains("different directories"));
+        assert!(shared_dir(&[]).is_err());
+    }
 
     #[cfg(feature = "candle-paddleocr-vl")]
     #[test]
