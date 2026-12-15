@@ -185,6 +185,7 @@ pub use extractor::{
     DocumentExtractor, InternalDocumentExtractor, clear_document_extractors, list_document_extractors,
     register_document_extractor, unregister_document_extractor,
 };
+pub(crate) use ocr::shared_image_bytes;
 pub use ocr::{
     ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, PageOrientationHandling,
     clear_ocr_backends, list_ocr_backend_capabilities, list_ocr_backend_capabilities_for, list_ocr_backends,

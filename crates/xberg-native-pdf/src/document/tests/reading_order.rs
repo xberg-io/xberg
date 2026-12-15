@@ -788,3 +788,24 @@ fn shared_page_spans_return_the_cached_allocation_and_match_extract_spans() {
     let texts = |spans: &[crate::layout::TextSpan]| spans.iter().map(|span| span.text.clone()).collect::<Vec<_>>();
     assert_eq!(texts(&doc.extract_spans(0).unwrap()), texts(&first.0));
 }
+
+#[test]
+fn extract_spans_shared_returns_the_cached_allocation_and_extract_spans_stays_a_copy() {
+    let doc = PdfDocument::from_bytes(build_minimal_pdf_with_font(
+        b"BT /F1 12 Tf 72 700 Td (shared spans) Tj ET",
+    ))
+    .unwrap();
+
+    let first = doc.extract_spans_shared(0).unwrap();
+    let second = doc.extract_spans_shared(0).unwrap();
+    let mut copy = doc.extract_spans(0).unwrap();
+
+    assert!(!first.is_empty(), "the fixture page has text");
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(first.len(), copy.len());
+    copy[0].text.push_str(" edited");
+    assert!(
+        !doc.extract_spans_shared(0).unwrap()[0].text.ends_with(" edited"),
+        "editing the extract_spans copy must not reach the shared spans"
+    );
+}

@@ -826,7 +826,6 @@ traineddata = "traineddata"
 "crates/xberg-cli/src/main.rs" = ["file-too-long", "function-too-long", "type-too-long"]
 "crates/xberg-native-pdf/src/content/operators.rs" = ["file-too-long", "type-too-long"]
 "crates/xberg-native-pdf/src/content/parser.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
-"crates/xberg-native-pdf/src/converters/text_post_processor.rs" = ["function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/document/annotations.rs" = [
   "cyclomatic-complexity",
   "function-too-long",

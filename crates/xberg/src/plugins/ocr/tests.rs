@@ -70,7 +70,7 @@ async fn test_ocr_backend_process_image_owned_default_impl_is_object_safe() {
     });
 
     let result = backend
-        .process_image_owned(Arc::new(b"fake image data".to_vec()), &OcrConfig::default())
+        .process_image_owned(bytes::Bytes::from_static(b"fake image data"), &OcrConfig::default())
         .await
         .unwrap();
 
@@ -531,4 +531,59 @@ fn global_registry_capabilities_are_sorted_with_non_empty_names() {
             "a registered backend must report a non-empty name"
         );
     }
+}
+
+#[test]
+fn shared_image_bytes_shares_the_allocation_instead_of_copying() {
+    let raster = Arc::new(vec![7_u8; 4096]);
+
+    let shared = shared_image_bytes(&raster);
+
+    assert_eq!(shared.as_ptr(), raster.as_ptr(), "the Bytes must view the Arc's buffer");
+    assert_eq!(Arc::strong_count(&raster), 2, "the Bytes owns one reference");
+    drop(shared);
+    assert_eq!(Arc::strong_count(&raster), 1, "dropping the Bytes releases it");
+}
+
+#[tokio::test]
+async fn default_process_image_owned_hands_the_buffer_to_process_image_uncopied() {
+    struct PointerBackend(std::sync::Mutex<Option<(usize, usize)>>);
+    impl Plugin for PointerBackend {
+        fn name(&self) -> &str {
+            "pointer-ocr"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+    #[async_trait]
+    impl OcrBackend for PointerBackend {
+        async fn process_image(&self, image_bytes: &[u8], _config: &OcrConfig) -> Result<ExtractedDocument> {
+            *self.0.lock().unwrap() = Some((image_bytes.as_ptr() as usize, image_bytes.len()));
+            Ok(ExtractedDocument::default())
+        }
+        fn supports_language(&self, _lang: &str) -> bool {
+            true
+        }
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supported_languages(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    let backend = PointerBackend(std::sync::Mutex::new(None));
+    let image = Bytes::from(vec![1_u8, 2, 3, 4]);
+    let expected = (image.as_ptr() as usize, image.len());
+
+    backend.process_image_owned(image, &OcrConfig::default()).await.unwrap();
+
+    assert_eq!(*backend.0.lock().unwrap(), Some(expected));
 }

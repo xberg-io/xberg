@@ -271,12 +271,14 @@ impl OrientationRetry {
             CAPTURE
                 .scope(
                     Capture::TwoTableCandidate,
-                    backend.process_image_owned(raster, &rotated_config),
+                    backend.process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config),
                 )
                 .await
         };
         #[cfg(not(feature = "pdf"))]
-        let retry = backend.process_image_owned(raster, &rotated_config).await;
+        let retry = backend
+            .process_image_owned(crate::plugins::shared_image_bytes(&raster), &rotated_config)
+            .await;
         check_cancelled(cancel)?;
         // A mixed page needs OSD for prose, but still uses the existing classifier table proof. ~keep
         if tables_only && retry.as_ref().is_ok_and(|candidate| candidate.tables.is_empty()) {
@@ -375,7 +377,10 @@ impl OrientationRetry {
         let mut retry_config = recognition::capture_words(config);
         retry_config.tessdata_path = Some(directory.into());
         retry_config.tesseract_config.get_or_insert_default().psm = Some(1);
-        let candidate = requesting_page_down(backend.process_image_owned(Arc::clone(&raster), &retry_config)).await;
+        let candidate = requesting_page_down(
+            backend.process_image_owned(crate::plugins::shared_image_bytes(&raster), &retry_config),
+        )
+        .await;
         check_cancelled(cancel)?;
         match candidate {
             Ok(mut candidate) => {
@@ -447,7 +452,7 @@ impl OrientationRetry {
         // segmentation and tessdata, not the recognition read's forced PSM 1 and OSD directory (PSM 1
         // would run orientation detection again). Eligible configs never set a PSM. ~keep
         let candidate = backend
-            .process_image_owned(Arc::new(half_turned), &recognition::capture_words(config))
+            .process_image_owned(bytes::Bytes::from(half_turned), &recognition::capture_words(config))
             .await;
         check_cancelled(cancel)?;
         match candidate {

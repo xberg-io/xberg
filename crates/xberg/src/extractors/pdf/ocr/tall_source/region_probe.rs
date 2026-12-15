@@ -1218,7 +1218,10 @@ async fn read_crop_pair(
             reservation.unused -= 1;
             tracing::trace!(page = attempt.page + 1, psm, "optional region OCR backend call");
         }
-        let read = match backend.process_image_owned(Arc::clone(&png), &probe).await {
+        let read = match backend
+            .process_image_owned(crate::plugins::shared_image_bytes(&png), &probe)
+            .await
+        {
             Ok(read) => read,
             Err(error @ crate::XbergError::Cancelled) => return Err(error),
             Err(error) => {

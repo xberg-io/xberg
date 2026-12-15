@@ -981,7 +981,7 @@ impl PdfDocument {
             return Ok(InterpretedPage::skipped());
         }
 
-        let content_data = match self.cached_page_content(page_index) {
+        let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
                 tracing::warn!(
@@ -1831,7 +1831,7 @@ impl PdfDocument {
         }
 
         // Get content stream data — skip page on decode failure (Annex I) ~keep
-        let content_data = match self.cached_page_content(page_index) {
+        let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
                 tracing::warn!(
@@ -2031,7 +2031,7 @@ impl PdfDocument {
     pub fn get_page_inks_deep(&self, page_index: usize) -> Result<Vec<String>> {
         let _warnings = self.warning_scope();
         let resources = self.get_page_resources_shared(page_index)?;
-        let content_data = self.cached_page_content(page_index)?;
+        let content_data = self.get_page_content_shared(page_index)?;
         let operators = crate::content::parser::parse_content_stream(&content_data)?;
 
         let mut ink_names: Vec<String> = Vec::new();
@@ -2258,7 +2258,7 @@ impl PdfDocument {
             reason: "Page is not a dictionary".to_string(),
         })?;
 
-        let content_data = match self.cached_page_content(page_index) {
+        let content_data = match self.get_page_content_shared(page_index) {
             Ok(data) => data,
             Err(error) => {
                 tracing::warn!(
@@ -3036,68 +3036,6 @@ impl PdfDocument {
         Ok(lines.into_iter().map(TextLine::new).collect())
     }
 
-    /// Apply intelligent text post-processing to extracted text spans.
-    ///
-    /// This method applies several text quality improvements:
-    /// - Ligature expansion (fi, fl, ffi, ffl → component characters)
-    /// - Hyphenation reconstruction (rejoins words split across lines)
-    /// - Whitespace normalization (removes excess spaces within words)
-    /// - Special character spacing (Greek letters, math symbols)
-    /// - OCR text cleanup (when font_name == "OCR" or from known OCR engines)
-    ///
-    /// # Arguments
-    ///
-    /// * `spans` - Vector of TextSpan extracted from pages
-    ///
-    /// # Returns
-    ///
-    /// Processed spans with improved text quality
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// # use xberg_native_pdf::PdfDocument;
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let mut doc = PdfDocument::open("example.pdf")?;
-    ///
-    /// // Extract spans from page
-    /// let spans = doc.extract_spans(0)?;
-    ///
-    /// // Apply intelligent processing
-    /// let processed = doc.apply_intelligent_text_processing(spans);
-    ///
-    /// for span in &processed {
-    ///     println!("{}", span.text); // Ligatures expanded, hyphenation fixed
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn apply_intelligent_text_processing(&self, mut spans: Vec<TextSpan>) -> Vec<TextSpan> {
-        use crate::converters::text_post_processor::TextPostProcessor;
-
-        for span in &mut spans {
-            let is_ocr = span.font_name == "OCR"
-                || span.font_name.to_lowercase().contains("tesseract")
-                || span.font_name.to_lowercase().contains("abbyy");
-
-            // Step 2: Apply text post-processing pipeline
-            // (hyphenation, whitespace, special char spacing).
-            // Ligature characters from the font's ToUnicode map are preserved as-is. ~keep
-            span.text = TextPostProcessor::process(&span.text);
-
-            if is_ocr {
-                span.text = span
-                    .text
-                    .replace("ﬁ", "fi")
-                    .replace("ﬂ", "fl")
-                    .replace("ﬀ", "ff")
-                    .replace("  ", " ");
-            }
-        }
-
-        spans
-    }
-
     /// Extract hierarchical content structure from a page.
     ///
     /// Returns the page's hierarchical content structure with all children populated.
@@ -3144,7 +3082,7 @@ impl PdfDocument {
     /// This returns the decoded content stream bytes for the specified page.
     /// The content stream contains PDF operators that define the page's appearance.
     pub fn get_page_content_data(&self, page_index: usize) -> Result<Vec<u8>> {
-        Ok((*self.cached_page_content(page_index)?).clone())
+        Ok((*self.get_page_content_shared(page_index)?).clone())
     }
 
     /// Shared, cached content-stream bytes for a page — the same data
@@ -3152,7 +3090,10 @@ impl PdfDocument {
     /// only ever reads the bytes, and a single `extract_words` page touches
     /// this twice (once for spans, once for chars), so handing back the `Arc`
     /// avoids copying the decompressed stream on every call.
-    pub(crate) fn cached_page_content(&self, page_index: usize) -> Result<std::sync::Arc<Vec<u8>>> {
+    ///
+    /// # Errors
+    /// Returns an error when the page or its content stream cannot be decoded.
+    pub fn get_page_content_shared(&self, page_index: usize) -> Result<std::sync::Arc<Vec<u8>>> {
         // The generation is captured with the miss: the decode below runs unlocked, and a clear
         // that lands meanwhile (`authenticate`) retires the settings those bytes were read under.
         let (generation, cached) = {

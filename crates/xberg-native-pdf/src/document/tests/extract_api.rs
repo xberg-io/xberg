@@ -78,31 +78,6 @@ fn test_extract_chars_blank_page() {
 }
 
 #[test]
-fn test_apply_intelligent_text_processing_empty() {
-    let pdf = build_minimal_pdf(b"");
-    let doc = PdfDocument::from_bytes(pdf).unwrap();
-    let spans: Vec<TextSpan> = vec![];
-    let result = doc.apply_intelligent_text_processing(spans);
-    assert!(result.is_empty());
-}
-
-#[test]
-fn test_apply_intelligent_text_processing_ligature_preserved() {
-    // This stage leaves a ligature code point in a span alone (U+FB01 = ﬁ). The glyph stage
-    // already returns letters for a font glyph (GH#2322), so such a span comes from another source. ~keep
-    let pdf = build_minimal_pdf(b"");
-    let doc = PdfDocument::from_bytes(pdf).unwrap();
-    let spans = vec![make_test_span("\u{FB01}nd", 0.0, 0.0, 50.0, 12.0)];
-    let result = doc.apply_intelligent_text_processing(spans);
-    assert_eq!(result.len(), 1);
-    assert!(
-        result[0].text.contains('\u{FB01}'),
-        "ﬁ must be preserved, got: {:?}",
-        result[0].text
-    );
-}
-
-#[test]
 fn test_page_with_array_contents() {
     let mut pdf = b"%PDF-1.4\n".to_vec();
 
@@ -238,30 +213,6 @@ fn test_get_page_content_data_null_contents() {
     pdf.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", xref_off).as_bytes());
     let doc = PdfDocument::from_bytes(pdf).unwrap();
     assert!(doc.get_page_content_data(0).unwrap().is_empty());
-}
-
-#[test]
-fn test_apply_intelligent_text_processing_fl_ligature_preserved() {
-    // Same as ﬁ: this stage leaves ﬂ (U+FB02) alone. ~keep
-    let pdf = build_minimal_pdf(b"");
-    let doc = PdfDocument::from_bytes(pdf).unwrap();
-    let spans = vec![make_test_span("\u{FB02}oor", 0.0, 0.0, 50.0, 12.0)];
-    let result = doc.apply_intelligent_text_processing(spans);
-    assert!(
-        result[0].text.contains('\u{FB02}'),
-        "ﬂ must be preserved, got: {:?}",
-        result[0].text
-    );
-}
-
-#[test]
-fn test_apply_intelligent_text_processing_ocr_font() {
-    let pdf = build_minimal_pdf(b"");
-    let doc = PdfDocument::from_bytes(pdf).unwrap();
-    let mut span = make_test_span("Test  Text", 0.0, 0.0, 100.0, 12.0);
-    span.font_name = "OCR".into();
-    let result = doc.apply_intelligent_text_processing(vec![span]);
-    assert!(!result[0].text.contains("  "));
 }
 
 #[test]
@@ -577,7 +528,7 @@ fn repeated_contents_refs_cannot_exceed_the_per_page_decoded_budget() {
     let stream = vec![b' '; 5 * 1024 * 1024];
     let doc = PdfDocument::from_bytes(build_pdf_with_repeated_contents_ref(&stream, 64)).unwrap();
 
-    let result = doc.cached_page_content(0);
+    let result = doc.get_page_content_shared(0);
 
     assert!(result.is_err(), "64 x 5 MiB of page content was concatenated");
 }
@@ -586,7 +537,7 @@ fn repeated_contents_refs_cannot_exceed_the_per_page_decoded_budget() {
 fn repeated_contents_refs_within_budget_are_still_concatenated() {
     let doc = PdfDocument::from_bytes(build_pdf_with_repeated_contents_ref(b"q Q", 3)).unwrap();
 
-    let content = doc.cached_page_content(0).unwrap();
+    let content = doc.get_page_content_shared(0).unwrap();
 
     assert_eq!(content.as_slice(), b"q Q\nq Q\nq Q\n");
 }
@@ -605,5 +556,22 @@ fn estimated_span_bytes_does_not_charge_the_shared_font_name() {
     assert_eq!(
         super::super::extract_api::estimated_span_bytes(&short),
         super::super::extract_api::estimated_span_bytes(&long)
+    );
+}
+
+#[test]
+fn get_page_content_shared_returns_the_cached_stream_and_data_getter_copies_it() {
+    let doc = PdfDocument::from_bytes(build_pdf_with_repeated_contents_ref(b"q Q", 3)).unwrap();
+
+    let first = doc.get_page_content_shared(0).unwrap();
+    let second = doc.get_page_content_shared(0).unwrap();
+    let data = doc.get_page_content_data(0).unwrap();
+
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert_eq!(data, first.as_slice());
+    assert_ne!(
+        data.as_ptr(),
+        first.as_ptr(),
+        "get_page_content_data returns its own copy"
     );
 }

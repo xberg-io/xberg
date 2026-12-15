@@ -88,7 +88,7 @@ fn native_allowance(body: Option<usize>, nonspace: usize) -> (usize, bool) {
 /// when the page cannot be read or has no spans.
 fn body_nonspace(doc: &PdfDocument, index: usize) -> Option<usize> {
     let (_, bottom, _, top) = doc.get_page_media_box(index).ok()?;
-    let spans = doc.extract_spans(index).ok()?;
+    let spans = doc.extract_spans_shared(index).ok()?;
     if spans.is_empty() {
         return None;
     }

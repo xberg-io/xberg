@@ -331,7 +331,7 @@ impl SceptreOcrBackend {
         Ok((sceptre_config, languages))
     }
 
-    async fn process_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         if image_bytes.is_empty() {
             return Err(XbergError::validation("Cannot run Sceptre OCR on empty image data"));
         }
@@ -350,7 +350,7 @@ impl SceptreOcrBackend {
 
         let output = tokio::task::spawn_blocking(move || {
             let _execution_permit = execution_permit;
-            run_blocking(image_bytes.as_slice(), sceptre_config, reader_cell, rotation)
+            run_blocking(&image_bytes[..], sceptre_config, reader_cell, rotation)
         })
         .await
         .map_err(|error| XbergError::Plugin {
@@ -381,16 +381,17 @@ impl Plugin for SceptreOcrBackend {
 #[async_trait]
 impl OcrBackend for SceptreOcrBackend {
     async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> Result<ExtractedDocument> {
-        self.process_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_owned(image_bytes, config).await
     }
 
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let bytes = crate::core::io::read_file_async(path).await?;
-        self.process_owned(Arc::new(bytes), config).await
+        self.process_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, language: &str) -> bool {

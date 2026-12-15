@@ -55,12 +55,13 @@ impl OcrBackend for Observer {
         self.backend.page_orientation_handling()
     }
     async fn process_image(&self, bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
-        self.process_image_owned(Arc::new(bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(bytes), config)
+            .await
     }
     async fn process_image_file(&self, path: &std::path::Path, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         self.backend.process_image_file(path, config).await
     }
-    async fn process_image_owned(&self, bytes: Arc<Vec<u8>>, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+    async fn process_image_owned(&self, bytes: bytes::Bytes, config: &OcrConfig) -> crate::Result<ExtractedDocument> {
         let input_sha = super::fixture::sha(&bytes);
         let input_len = bytes.len();
         let result = self.backend.process_image_owned(bytes, config).await;

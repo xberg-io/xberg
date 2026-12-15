@@ -686,7 +686,7 @@ impl PdfDocument {
         {
             return Ok(Vec::new());
         }
-        let spans = self.extract_spans(page_index)?;
+        let spans = self.extract_spans_shared(page_index)?;
         let mut tables =
             self.structure_tree_page_tables(page_index, &struct_tree, &spans, |elem| !contains_nested_table(elem));
         tables.retain(is_tagged_data_table);

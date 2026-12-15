@@ -128,7 +128,7 @@ impl PdfDocument {
                 PageArea::Footer => height * 0.15,
             };
 
-            let spans = self.extract_spans(page_idx)?;
+            let spans = self.extract_spans_shared(page_idx)?;
             for span in spans.iter() {
                 let is_in_zone = match area {
                     PageArea::Header => span.bbox.y > zone,

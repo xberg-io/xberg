@@ -232,7 +232,7 @@ impl Plugin for PaddleOcrVlBackend {
 }
 
 impl PaddleOcrVlBackend {
-    async fn process_image_inner(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_inner(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         let options = self.parse_options(config)?;
         // A non-OCR task (table/formula/chart) is expected to emit markup, so the
         // bare-LaTeX rule in `filter_implausible_lines` must not apply to it (GH#1676).
@@ -349,10 +349,11 @@ impl OcrBackend for PaddleOcrVlBackend {
             1,
             u64::try_from(image_bytes.len()).unwrap_or(u64::MAX),
         )?;
-        self.process_image_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image_inner(image_bytes, config).await
     }
 
@@ -364,7 +365,7 @@ impl OcrBackend for PaddleOcrVlBackend {
     async fn process_image_file(&self, path: &Path, config: &OcrConfig) -> Result<ExtractedDocument> {
         let limits = config.security_limits.clone().unwrap_or_default();
         let bytes = super::read_image_file(path, &limits).await?;
-        self.process_image_owned(Arc::new(bytes), config).await
+        self.process_image_owned(bytes::Bytes::from(bytes), config).await
     }
 
     fn supports_language(&self, _lang: &str) -> bool {
@@ -539,7 +540,7 @@ mod tests {
         image::DynamicImage::new_rgb8(1, 1)
             .write_to(&mut jpeg, image::ImageFormat::Jpeg)
             .unwrap();
-        let jpeg = Arc::new(jpeg.into_inner());
+        let jpeg = bytes::Bytes::from(jpeg.into_inner());
         let temp = tempfile::tempdir().unwrap();
         let config = OcrConfig {
             backend_options: Some(serde_json::json!({

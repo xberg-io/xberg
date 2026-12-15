@@ -763,7 +763,7 @@ async fn configured_glm_encoded_budget_rejects_the_file_before_decoding() {
 async fn should_reject_invalid_paired_image_before_loading_models() {
     let cache = tempfile::tempdir().expect("create model cache directory");
     let error = process_paired(
-        Arc::new(Vec::new()),
+        bytes::Bytes::new(),
         DevicePreference::Cpu,
         DType::F32,
         false,

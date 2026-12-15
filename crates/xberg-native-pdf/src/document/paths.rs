@@ -80,7 +80,7 @@ impl PdfDocument {
         use crate::content::Operator;
         use crate::content::parser::visit_complete_content_stream;
 
-        let content = self.cached_page_content(page_index)?;
+        let content = self.get_page_content_shared(page_index)?;
         if content.len() > byte_limit {
             return Ok(false);
         }
@@ -264,7 +264,7 @@ impl PdfDocument {
         page_index: usize,
         byte_limit: usize,
     ) -> Result<Vec<crate::elements::PathContent>> {
-        if self.cached_page_content(page_index)?.len() > byte_limit {
+        if self.get_page_content_shared(page_index)?.len() > byte_limit {
             return Ok(Vec::new());
         }
         self.walk_page_paths_kept(
@@ -308,7 +308,7 @@ impl PdfDocument {
             };
             (Some(operators), None)
         } else {
-            match self.cached_page_content(page_index) {
+            match self.get_page_content_shared(page_index) {
                 Ok(data) => (None, Some(data)),
                 Err(error) => {
                     tracing::warn!(

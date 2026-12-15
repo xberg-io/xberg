@@ -622,7 +622,7 @@ impl TesseractBackend {
 
     pub(crate) async fn process_image_with_dpi_policy(
         &self,
-        image_bytes: Arc<Vec<u8>>,
+        image_bytes: bytes::Bytes,
         config: &OcrConfig,
         allow_bounded_inferred_upscale: bool,
     ) -> Result<ExtractedDocument> {
@@ -637,7 +637,7 @@ impl TesseractBackend {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) async fn process_standalone_table_image(
         &self,
-        image_bytes: Arc<Vec<u8>>,
+        image_bytes: bytes::Bytes,
         config: &OcrConfig,
     ) -> Result<ExtractedDocument> {
         let policy = if config.tesseract_config.as_ref().and_then(|config| config.psm)
@@ -653,7 +653,7 @@ impl TesseractBackend {
     #[cfg(all(feature = "pdf", not(target_arch = "wasm32")))]
     pub(crate) async fn process_standalone_sparse_image(
         &self,
-        image_bytes: Arc<Vec<u8>>,
+        image_bytes: bytes::Bytes,
         config: &OcrConfig,
         implicit_psm: bool,
     ) -> Result<ExtractedDocument> {
@@ -671,13 +671,18 @@ impl TesseractBackend {
         image_bytes: &[u8],
         config: &OcrConfig,
     ) -> Result<ExtractedDocument> {
-        self.process_image_with_policy(Arc::new(image_bytes.to_vec()), config, ImageOcrPolicy::Default, true)
-            .await
+        self.process_image_with_policy(
+            bytes::Bytes::copy_from_slice(image_bytes),
+            config,
+            ImageOcrPolicy::Default,
+            true,
+        )
+        .await
     }
 
     async fn process_image_with_policy(
         &self,
-        image_bytes: Arc<Vec<u8>>,
+        image_bytes: bytes::Bytes,
         config: &OcrConfig,
         policy: ImageOcrPolicy,
         defer_element_selection: bool,
@@ -717,7 +722,7 @@ impl TesseractBackend {
                     MIXED_PDF_KHMER_RETRY.sync_scope(khmer_retry, || {
                         super::processor::CAPTURE_REGION_HOCR.sync_scope(capture_region_hocr, || {
                             processor.process_image_with_retry(
-                                image_bytes.as_slice(),
+                                &image_bytes[..],
                                 &tess_config_clone,
                                 output_format,
                                 policy,
@@ -839,10 +844,11 @@ impl TesseractBackend {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
 impl OcrBackend for TesseractBackend {
     async fn process_image(&self, image_bytes: &[u8], config: &OcrConfig) -> Result<ExtractedDocument> {
-        self.process_image_owned(Arc::new(image_bytes.to_vec()), config).await
+        self.process_image_owned(bytes::Bytes::copy_from_slice(image_bytes), config)
+            .await
     }
 
-    async fn process_image_owned(&self, image_bytes: Arc<Vec<u8>>, config: &OcrConfig) -> Result<ExtractedDocument> {
+    async fn process_image_owned(&self, image_bytes: bytes::Bytes, config: &OcrConfig) -> Result<ExtractedDocument> {
         self.process_image_with_dpi_policy(image_bytes, config, false).await
     }
 
