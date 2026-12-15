@@ -731,11 +731,10 @@ fn test_ocr_only_config_returns_no_images() {
     );
 }
 
-/// GH#4348: `pdf_options.extract_images` asks for the images in the result, so running OCR on
-/// the embedded images (`ocr_embedded_images`) must not drop them afterwards. ~keep
+/// Extracts `embedded_images_tables.pdf` with embedded-image OCR on, `images` unset and
+/// `pdf_options.extract_images` as given; returns the number of images in the result.
 #[cfg(feature = "ocr")]
-#[test]
-fn test_pdf_extract_images_survives_embedded_image_ocr() {
+fn images_after_embedded_image_ocr(pdf_extract_images: bool) -> Option<usize> {
     use async_trait::async_trait;
     use xberg::PdfConfig;
     use xberg::core::config::OcrConfig;
@@ -795,7 +794,7 @@ fn test_pdf_extract_images_survives_embedded_image_ocr() {
         ocr_embedded_images: Some(true),
         images: None,
         pdf_options: Some(PdfConfig {
-            extract_images: true,
+            extract_images: pdf_extract_images,
             ..Default::default()
         }),
         use_cache: false,
@@ -804,10 +803,30 @@ fn test_pdf_extract_images_survives_embedded_image_ocr() {
 
     let result = extract_uri_document_blocking(&path, None, &config).expect("extraction must succeed");
 
+    result.images.as_ref().map(Vec::len)
+}
+
+/// GH#4348: `pdf_options.extract_images` asks for the images in the result, so running OCR on
+/// the embedded images (`ocr_embedded_images`) must not drop them afterwards. ~keep
+#[cfg(feature = "ocr")]
+#[test]
+fn test_pdf_extract_images_survives_embedded_image_ocr() {
     assert_eq!(
-        result.images.as_ref().map(Vec::len),
+        images_after_embedded_image_ocr(true),
         Some(1),
         "pdf_options.extract_images must keep the embedded image after it is OCR'd"
+    );
+}
+
+/// GH#4348 counterpart: `pdf_options` set with `extract_images = false` asks for no images, so
+/// embedded-image OCR must still return none. ~keep
+#[cfg(feature = "ocr")]
+#[test]
+fn test_pdf_options_without_extract_images_returns_no_images_after_ocr() {
+    assert_eq!(
+        images_after_embedded_image_ocr(false),
+        None,
+        "pdf_options without extract_images must not retain OCR-only images"
     );
 }
 
