@@ -22555,6 +22555,10 @@ extension PdfConfigRef {
     public func keepWhiteText() -> Bool {
         __swift_bridge__$PdfConfig$keep_white_text(ptr)
     }
+
+    public func annotationsInContent() -> Bool {
+        __swift_bridge__$PdfConfig$annotations_in_content(ptr)
+    }
 }
 extension PdfConfig: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {

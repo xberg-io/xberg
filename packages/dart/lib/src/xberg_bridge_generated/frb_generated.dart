@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1076767645; // alef:dart-schema-salt original=2142136632
+  int get rustContentHash => -2096557495; // alef:dart-schema-salt original=2142136632
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -25707,8 +25707,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PdfConfig dco_decode_pdf_config(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 17)
+      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
     return PdfConfig(
       extractImages: dco_decode_bool(arr[0]),
       extractTables: dco_decode_bool(arr[1]),
@@ -25726,6 +25726,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       extractVectorGeometry: dco_decode_bool(arr[13]),
       planRegions: dco_decode_opt_box_autoadd_plan_region_config(arr[14]),
       keepWhiteText: dco_decode_bool(arr[15]),
+      annotationsInContent: dco_decode_bool(arr[16]),
     );
   }
 
@@ -37786,6 +37787,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_keepWhiteText = sse_decode_bool(deserializer);
+    var var_annotationsInContent = sse_decode_bool(deserializer);
     return PdfConfig(
       extractImages: var_extractImages,
       extractTables: var_extractTables,
@@ -37803,6 +37805,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       extractVectorGeometry: var_extractVectorGeometry,
       planRegions: var_planRegions,
       keepWhiteText: var_keepWhiteText,
+      annotationsInContent: var_annotationsInContent,
     );
   }
 
@@ -49173,6 +49176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.extractVectorGeometry, serializer);
     sse_encode_opt_box_autoadd_plan_region_config(self.planRegions, serializer);
     sse_encode_bool(self.keepWhiteText, serializer);
+    sse_encode_bool(self.annotationsInContent, serializer);
   }
 
   @protected

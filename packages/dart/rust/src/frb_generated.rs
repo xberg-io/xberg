@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1076767645; // alef:dart-schema-salt original=2142136632
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2096557495; // alef:dart-schema-salt original=2142136632
 
 // Section: executor
 
@@ -15601,6 +15601,7 @@ const _: fn() = || {
         let _: bool = PdfConfig.extract_vector_geometry;
         let _: Option<crate::PlanRegionConfig> = PdfConfig.plan_regions;
         let _: bool = PdfConfig.keep_white_text;
+        let _: bool = PdfConfig.annotations_in_content;
     }
     {
         let PdfFormField = None::<crate::PdfFormField>.unwrap();
@@ -26131,6 +26132,7 @@ impl SseDecode for crate::PdfConfig {
         let mut var_extractVectorGeometry = <bool>::sse_decode(deserializer);
         let mut var_planRegions = <Option<crate::PlanRegionConfig>>::sse_decode(deserializer);
         let mut var_keepWhiteText = <bool>::sse_decode(deserializer);
+        let mut var_annotationsInContent = <bool>::sse_decode(deserializer);
         return crate::PdfConfig {
             extract_images: var_extractImages,
             extract_tables: var_extractTables,
@@ -26148,6 +26150,7 @@ impl SseDecode for crate::PdfConfig {
             extract_vector_geometry: var_extractVectorGeometry,
             plan_regions: var_planRegions,
             keep_white_text: var_keepWhiteText,
+            annotations_in_content: var_annotationsInContent,
         };
     }
 }
@@ -34943,6 +34946,7 @@ impl flutter_rust_bridge::IntoDart for FrbWrapper<crate::PdfConfig> {
             self.0.extract_vector_geometry.into_into_dart().into_dart(),
             self.0.plan_regions.into_into_dart().into_dart(),
             self.0.keep_white_text.into_into_dart().into_dart(),
+            self.0.annotations_in_content.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -44541,6 +44545,7 @@ impl SseEncode for crate::PdfConfig {
         <bool>::sse_encode(self.extract_vector_geometry, serializer);
         <Option<crate::PlanRegionConfig>>::sse_encode(self.plan_regions, serializer);
         <bool>::sse_encode(self.keep_white_text, serializer);
+        <bool>::sse_encode(self.annotations_in_content, serializer);
     }
 }
 

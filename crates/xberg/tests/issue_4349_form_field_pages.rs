@@ -1,5 +1,5 @@
-//! Issue #4349: `form_fields[].page` must name the page of the field's widget, from `/P` where
-//! present, otherwise from the page whose `/Annots` holds the widget.
+//! Issue #4349: `form_fields[].page` must name the page of the field's widget, from the page whose
+//! `/Annots` holds the widget, otherwise from `/P`.
 
 #![cfg(feature = "pdf")]
 
@@ -37,17 +37,19 @@ fn widget(extra: &str, y: u32) -> String {
 fn make_form_pdf() -> Vec<u8> {
     let with_p = widget("/T (with_p) /P 4 0 R", 650);
     let without_p = widget("/T (without_p)", 700);
-    // `/P` wins over the `/Annots` that holds the widget.
-    let p_over_annots = widget("/T (p_over_annots) /P 5 0 R", 600);
-    // `/P` that names no page falls back to `/Annots`.
+    // The page whose `/Annots` holds the widget wins over a `/P` naming another page.
+    let annots_over_p = widget("/T (annots_over_p) /P 5 0 R", 600);
+    // `/P` that names no page is ignored.
     let stale_p = widget("/T (stale_p) /P 2 0 R", 550);
     let unplaced = widget("/T (unplaced)", 500);
+    // No page's `/Annots` holds it, so `/P` places it.
+    let p_only = widget("/T (p_only) /P 5 0 R", 450);
     let kid_page_1 = "<< /Type /Annot /Subtype /Widget /Parent 11 0 R /Rect [20 700 40 720] >>";
     let kid_page_2 = "<< /Type /Annot /Subtype /Widget /Parent 11 0 R /Rect [20 650 40 670] >>";
     let same_kid = "<< /Type /Annot /Subtype /Widget /Parent 14 0 R /Rect [20 600 40 620] >>";
 
     assemble_pdf(&[
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 14 0 R] >> >>",
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 14 0 R 17 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [12 0 R] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
@@ -55,7 +57,7 @@ fn make_form_pdf() -> Vec<u8> {
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
         &with_p,
         &without_p,
-        &p_over_annots,
+        &annots_over_p,
         &stale_p,
         &unplaced,
         "<< /FT /Tx /T (across_pages) /Kids [12 0 R 13 0 R] >>",
@@ -64,6 +66,7 @@ fn make_form_pdf() -> Vec<u8> {
         "<< /FT /Tx /T (one_page) /Kids [15 0 R 16 0 R] >>",
         same_kid,
         same_kid,
+        &p_only,
     ])
 }
 
@@ -87,10 +90,11 @@ fn form_fields_report_the_page_of_their_widget() {
         ("across_pages", None),
         ("across_pages", Some(1)),
         ("across_pages", Some(2)),
+        ("annots_over_p", Some(2)),
         ("one_page", Some(2)),
         ("one_page", Some(2)),
         ("one_page", Some(2)),
-        ("p_over_annots", Some(3)),
+        ("p_only", Some(3)),
         ("stale_p", Some(2)),
         ("unplaced", None),
         ("with_p", Some(2)),

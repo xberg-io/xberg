@@ -16801,6 +16801,16 @@ class PdfConfig {
   /// Native backend only. Default: `false`.
   final bool keepWhiteText;
 
+  /// Append a list of the extracted annotations to `content`.
+  ///
+  /// Applies when [`Self::extract_annotations`] is set. Plain text, Markdown,
+  /// Djot and HTML `content` end with the list, and JSON `content` carries the
+  /// annotations. Set to `false` to return them in
+  /// `ExtractedDocument.annotations` only, so that `content`, and the chunks
+  /// made from it, do not hold them.
+  /// Default: `true`.
+  final bool annotationsInContent;
+
   const PdfConfig({
     required this.extractImages,
     required this.extractTables,
@@ -16818,6 +16828,7 @@ class PdfConfig {
     required this.extractVectorGeometry,
     this.planRegions,
     required this.keepWhiteText,
+    required this.annotationsInContent,
   });
 
   @override
@@ -16837,7 +16848,8 @@ class PdfConfig {
       backend.hashCode ^
       extractVectorGeometry.hashCode ^
       planRegions.hashCode ^
-      keepWhiteText.hashCode;
+      keepWhiteText.hashCode ^
+      annotationsInContent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -16859,7 +16871,8 @@ class PdfConfig {
           backend == other.backend &&
           extractVectorGeometry == other.extractVectorGeometry &&
           planRegions == other.planRegions &&
-          keepWhiteText == other.keepWhiteText;
+          keepWhiteText == other.keepWhiteText &&
+          annotationsInContent == other.annotationsInContent;
 }
 
 /// A form field extracted from a PDF's AcroForm or XFA structure.
@@ -16888,9 +16901,9 @@ class PdfFormField {
   /// Raw field-flags bitmask (read-only, required, multiline, …).
   final PlatformInt64 flags;
 
-  /// 1-indexed page the field's widget appears on. Currently always `None` for
-  /// AcroForm fields; page assignment is a deferred enhancement requiring spatial
-  /// analysis of widget annotations per page.
+  /// 1-indexed page of the field's widget, from its `/P` entry or else from the page whose
+  /// `/Annots` holds it. `None` for a widget on no page, for a field whose widgets are on
+  /// different pages, and for XFA-only fields.
   final PlatformInt64? page;
 
   /// Widget bounding box on its page, if known.

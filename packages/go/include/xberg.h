@@ -23021,6 +23021,15 @@ int32_t xberg_pdf_config_keep_white_text(XBERGAlefHandle handle);
 
 #if defined(XBERG_FEATURE_PDF)
 /**
+ * Get the `annotations_in_content` field from a `PdfConfig`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_pdf_config_annotations_in_content(XBERGAlefHandle handle);
+#endif
+
+#if defined(XBERG_FEATURE_PDF)
+/**
  * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
  * be freed with the appropriate free function.
  */

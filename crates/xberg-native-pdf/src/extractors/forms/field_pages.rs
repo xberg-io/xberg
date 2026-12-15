@@ -27,7 +27,7 @@ impl Placement {
 struct PageLookup<'a> {
     doc: &'a PdfDocument,
     pages: HashMap<ObjectRef, usize>,
-    /// Built on the first widget without a usable `/P`.
+    /// Built on the first widget placed.
     annotated: Option<HashMap<ObjectRef, usize>>,
     /// Also ends a `/Kids` cycle: a field reads as `Nowhere` while its subtree is walked.
     placements: HashMap<ObjectRef, Placement>,
@@ -65,12 +65,13 @@ impl PageLookup<'_> {
                     placement.merge(self.place(kid, depth + 1))
                 });
         }
-        let named = dict
-            .get("P")
-            .and_then(Object::as_reference)
-            .and_then(|page| self.pages.get(&page).copied());
-        named
-            .or_else(|| self.annotated_page(field))
+        // `/P` is optional and some writers set it to the wrong page, so it only backs up `/Annots`.
+        self.annotated_page(field)
+            .or_else(|| {
+                dict.get("P")
+                    .and_then(Object::as_reference)
+                    .and_then(|page| self.pages.get(&page).copied())
+            })
             .map_or(Placement::Nowhere, Placement::Page)
     }
 
@@ -106,7 +107,7 @@ fn annotation_pages(doc: &PdfDocument) -> HashMap<ObjectRef, usize> {
 impl FormExtractor {
     /// The 0-based page of each field in `fields`, in the same order.
     ///
-    /// A widget is on the page its `/P` names, otherwise on the page whose `/Annots` holds it. A
+    /// A widget is on the page whose `/Annots` holds it, otherwise on the page its `/P` names. A
     /// field with several widgets has a page only when they all share it.
     pub fn field_page_indices(doc: &PdfDocument, fields: &[FormField]) -> Vec<Option<usize>> {
         if fields.is_empty() {
