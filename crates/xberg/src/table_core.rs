@@ -885,8 +885,7 @@ const COLUMN_EDGE_MIN_ROWS: usize = 8;
 
 /// Words that start a column the cell merge must not swallow: the non-leading word's left edge
 /// (all within a fifth of the median height of the leftmost) repeats across at least [`COLUMN_EDGE_MIN_ROWS`] rows,
-/// and both the word and its left neighbour vary from row to row in at least half of those rows,
-/// and text crosses that edge in fewer rows than half of those ([`rows_crossing_edge`]).
+/// and both the word and its left neighbour vary from row to row in at least half of those rows.
 /// Without this, a column sitting closer than the merge gap to its neighbour (`ROW0004` then
 /// `21`, 10-16px apart in 32 rows) vanishes into one token and its cells come out empty.
 /// Requiring variation on both sides keeps repeated phrases ("Item 1", "12 Jan") merged. ~keep
@@ -922,13 +921,10 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
         let window_len = end - start;
         let is_column_edge = rows_seen.distinct() >= COLUMN_EDGE_MIN_ROWS
             && words_seen.distinct() * 2 >= window_len
-            && neighbours_seen.distinct() * 2 >= window_len
-            && rows_crossing_edge(rows, candidates[start].0, candidates[end - 1].0, tolerance) * 2
-                < rows_seen.distinct();
+            && neighbours_seen.distinct() * 2 >= window_len;
         // Slide to the next distinct edge rather than jumping past a failed window: a stray edge
         // just left of a column would otherwise take the window start and split the column below
-        // the row floor. Each candidate enters and leaves the counts once; only a window that
-        // passes the counting tests walks its rows for crossings.
+        // the row floor. Each candidate enters and leaves the counts once, so the scan is O(n).
         let next_start = if is_column_edge {
             blocked.extend(candidates[start..end].iter().map(|c| std::ptr::from_ref(c.3)));
             end
@@ -944,32 +940,6 @@ fn repeated_column_edge_words(rows: &[Vec<&HocrWord>], median_height: u32) -> Ha
         start = next_start;
     }
     blocked
-}
-
-/// How many rows hold a word, other than a value or a glyph, that runs across the edge spanning
-/// `low..=high`.
-///
-/// Words of a free-text column start wherever the text before them ends, so in a long ledger the
-/// same few lefts recur, with varied words on both sides, and pass every other test of
-/// [`repeated_column_edge_words`]. A bank statement's `INWARD TRANSFER FUNMI | DANJUMA` then split
-/// its description column in two. Text in the other rows of such a column runs across that edge;
-/// only values (a wider amount in a right-aligned column) cross a real column's edge. A word with
-/// no letter or digit is a marker, not text: a chart legend's `•` glyph box can reach past the
-/// left of the label beside it. A row of one word is a section label
-/// spanning the table, not a cell of the column the edge splits; the last word of a longer row is
-/// still a cell (`ID | Description`). ~keep
-fn rows_crossing_edge(rows: &[Vec<&HocrWord>], low: u32, high: u32, tolerance: u32) -> usize {
-    rows.iter()
-        .filter(|row_words| {
-            row_words.iter().any(|word| {
-                word.left + tolerance < low
-                    && word.right() > high + tolerance
-                    && word.text.chars().any(char::is_alphanumeric)
-                    && !text_is_value(&word.text)
-                    && row_words.len() > 1
-            })
-        })
-        .count()
 }
 
 /// Occurrence counts over the candidates in the column-edge scan window. A key leaves the map
@@ -4890,118 +4860,6 @@ mod tests {
         let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
 
         assert!(repeated_column_edge_words(&rows, 32).is_empty());
-    }
-
-    /// A description column whose second words start at one left in ten rows, with varied words on
-    /// both sides, while the descriptions of twelve other rows run across that left. The edge is
-    /// inside free text, so nothing is blocked; the amount column at 600 still is.
-    #[test]
-    fn edge_inside_a_free_text_column_is_not_a_column_edge() {
-        let mut row_words: Vec<Vec<HocrWord>> = (0..10u32)
-            .map(|i| {
-                let top = 100 + i * 60;
-                vec![
-                    word(&format!("LEAD{i}"), 100, top, 90, 32),
-                    word(&format!("NAME{i}"), 200, top, 120, 32),
-                    word(&format!("{},000.00", 10 + i), 600, top, 80, 32),
-                ]
-            })
-            .collect();
-        row_words.extend((10..22u32).map(|i| {
-            let top = 100 + i * 60;
-            vec![
-                word(&format!("TRANSFER{i}"), 100, top, 160, 32),
-                word(&format!("{},000.00", 10 + i), 600, top, 80, 32),
-            ]
-        }));
-        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
-
-        let blocked = repeated_column_edge_words(&rows, 32);
-
-        let amounts: HashSet<*const HocrWord> = row_words
-            .iter()
-            .map(|row| std::ptr::from_ref(row.last().expect("an amount")))
-            .collect();
-        assert_eq!(blocked, amounts);
-    }
-
-    /// Eight rows set an identifier, a number and an amount in three columns, and four section
-    /// labels span the first two. A section label has nothing after it on its row, so it does not
-    /// cross the number column's edge, which stays blocked.
-    #[test]
-    fn section_labels_spanning_a_column_edge_do_not_cross_it() {
-        let mut row_words: Vec<Vec<HocrWord>> = (0..8u32)
-            .map(|i| {
-                let top = 100 + i * 60;
-                vec![
-                    word(&format!("ID{i:03}"), 100, top, 230, 32),
-                    word(&format!("{}", 1000 + i * 37), 340, top, 80, 32),
-                    word(&format!("{},000.00", 10 + i), 900, top, 80, 32),
-                ]
-            })
-            .collect();
-        row_words.extend((8..12u32).map(|i| vec![word(&format!("SECTION{i}"), 100, 100 + i * 60, 400, 32)]));
-        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
-
-        let blocked = repeated_column_edge_words(&rows, 32);
-
-        let numbers: HashSet<*const HocrWord> = row_words[..8].iter().map(|row| std::ptr::from_ref(&row[1])).collect();
-        assert!(
-            numbers.is_subset(&blocked),
-            "{} of 8 numbers blocked",
-            numbers.intersection(&blocked).count()
-        );
-    }
-
-    /// The last cell of an `ID | Description` row runs across an edge as text does, though nothing
-    /// follows it: twelve one-word descriptions cross the edge where ten two-word ones start their
-    /// second word, so that edge splits no column.
-    #[test]
-    fn trailing_description_cells_still_cross_an_edge() {
-        let mut row_words: Vec<Vec<HocrWord>> = (0..10u32)
-            .map(|i| {
-                let top = 100 + i * 60;
-                vec![
-                    word(&format!("ID{i:03}"), 0, top, 60, 32),
-                    word(&format!("first{i}"), 100, top, 90, 32),
-                    word(&format!("second{i}"), 200, top, 120, 32),
-                ]
-            })
-            .collect();
-        row_words.extend((10..22u32).map(|i| {
-            let top = 100 + i * 60;
-            vec![
-                word(&format!("ID{i:03}"), 0, top, 60, 32),
-                word(&format!("description{i}"), 100, top, 160, 32),
-            ]
-        }));
-        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
-
-        assert_eq!(rows_crossing_edge(&rows, 200, 200, 6), 12);
-    }
-
-    /// A chart legend: a marker glyph, then its label, whose left edge repeats in ten rows. The
-    /// `•` markers' boxes reach past that edge in six rows, but a glyph is not text running across
-    /// a column, so the label edge stays blocked.
-    #[test]
-    fn marker_glyphs_reaching_past_an_edge_do_not_cross_it() {
-        let row_words: Vec<Vec<HocrWord>> = (0..10u32)
-            .map(|i| {
-                let top = 100 + i * 60;
-                let marker = if i < 6 {
-                    word("•", 400, top, 60, 32)
-                } else {
-                    word(&format!("m{i}"), 400, top, 12, 32)
-                };
-                vec![marker, word(&format!("{i}, label{i}"), 440, top, 120, 32)]
-            })
-            .collect();
-        let rows: Vec<Vec<&HocrWord>> = row_words.iter().map(|row| row.iter().collect()).collect();
-
-        assert_eq!(rows_crossing_edge(&rows, 440, 440, 6), 0);
-        let blocked = repeated_column_edge_words(&rows, 32);
-        let labels: HashSet<*const HocrWord> = row_words.iter().map(|row| std::ptr::from_ref(&row[1])).collect();
-        assert_eq!(blocked, labels);
     }
 
     /// Runs the column-edge scan over `row_words` with a tolerance spanning every edge, returning

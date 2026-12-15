@@ -120,31 +120,6 @@ pub(crate) fn split_segment_to_words(seg: &SegmentData, page_height: f32) -> Vec
     split_segment_to_words_lifted(seg, page_height, 0.0, 0.0)
 }
 
-/// Share of the whitespace byte after a word that the word's box takes.
-///
-/// Byte-proportional geometry gives that space the advance of an average glyph, but a space glyph
-/// is about half as wide. In a capitalised 8pt run the average glyph (about 5pt) exceeds the
-/// cell-merge gap (`CELL_MERGE_GAP_HEIGHT_RATIO` of the 8pt height, 4.8pt), so every word of a
-/// bank statement's `INWARD TRANSFER FUNMI DANJUMA` description became its own cell token and the
-/// description split across columns. Only the right edge moves: word lefts, which column
-/// detection reads, keep their byte-proportional positions.
-///
-/// Only a capitalised word takes it ([`takes_space_share`]), the case where a byte's advance
-/// exceeds the gap. Every right edge also feeds column detection and the column-straddle test, so
-/// widening mixed-case words regrouped the columns of budget, tax and rate tables, and an amount or
-/// a dotted leader ending near the next column reached into it. ~keep
-#[cfg(feature = "pdf")]
-const INTER_WORD_SPACE_SHARE: f32 = 0.5;
-
-/// Whether `word` takes [`INTER_WORD_SPACE_SHARE`]: it holds a capital letter and no lowercase
-/// letter, no digit, and no leader run of two or more dots.
-#[cfg(feature = "pdf")]
-fn takes_space_share(word: &str) -> bool {
-    word.chars().any(char::is_uppercase)
-        && !word.chars().any(|c| c.is_lowercase() || c.is_ascii_digit())
-        && !word.contains("..")
-}
-
 /// Like [`split_segment_to_words`], with the same `advance_offset`/
 /// `top_offset` lift documented on [`segment_to_hocr_word_lifted`].
 #[cfg(feature = "pdf")]
@@ -192,14 +167,8 @@ fn split_segment_to_words_lifted(
         };
         search_start = offset + word.len();
 
-        let followed_by_space = text[search_start..].starts_with(char::is_whitespace);
-        let space_share = if followed_by_space && takes_space_share(word) {
-            INTER_WORD_SPACE_SHARE
-        } else {
-            0.0
-        };
         let frac_start = offset as f32 / total_bytes;
-        let frac_width = (word.len() as f32 + space_share) / total_bytes;
+        let frac_width = word.len() as f32 / total_bytes;
 
         words.push(HocrWord {
             text: word.to_string(),
@@ -925,7 +894,6 @@ fn post_process_table_inner(
         return None;
     }
 
-    fold_detached_punctuation_columns_left(&mut processed, column_positions.as_deref_mut());
     prune_spurious_interior_column(&mut processed, layout_guided, column_positions.as_deref_mut());
 
     if layout_guided {
@@ -1451,9 +1419,6 @@ fn find_data_start(table: &[Vec<String>], layout_guided: bool) -> usize {
     if first_numeric_row > MAX_MERGED_HEADER_ROWS && starts_with_complete_label_row(table) {
         return 1;
     }
-    if first_numeric_row >= MAX_MERGED_HEADER_ROWS && starts_with_label_row(table) && second_row_is_body_shaped(table) {
-        return 1;
-    }
     let first_numeric_row = earliest_data_row_before(table, first_numeric_row);
     if !layout_guided
         && first_numeric_row > 0
@@ -1520,59 +1485,6 @@ fn earliest_data_row_before(table: &[Vec<String>], first_numeric_row: usize) -> 
         .unwrap_or(first_numeric_row)
 }
 
-/// Fewest later rows that must share the second row's filled cells for it to read as a body row.
-const BODY_SHAPE_MIN_REPEATS: usize = 3;
-
-/// Whether the row under a label header is a body row the digit count misses: it holds a
-/// digit, leaves blank a column the header labels, is no parenthesized unit line, and at least [`BODY_SHAPE_MIN_REPEATS`] later rows fill
-/// exactly its cells. A ledger opens a page with a date group row (`02 Jan 2026` alone in the first
-/// column) or with a transaction whose description has no digit (`CARD PAYMENT | 59,887.81 | |
-/// 7,135,500.74`); both fall short of [`DEFAULT_MIN_DATA_ROW_DIGIT_CELLS`] and were merged into the
-/// header, though the same shapes recur down the table. A second header line fills every labelled
-/// column (`Account | Note | 2025 | 2024` under `| | Group | Group`), or labels its columns with
-/// years alone (`name | 2025 | | 2026` under `Account | Opening | Movement | Closing`). ~keep
-fn second_row_is_body_shaped(table: &[Vec<String>]) -> bool {
-    let filled = |row: &[String]| row.iter().map(|cell| !cell.trim().is_empty()).collect::<Vec<bool>>();
-    let Some(second) = table.get(1) else {
-        return false;
-    };
-    let shape = filled(second);
-    let leaves_a_labelled_cell_blank = table[0]
-        .iter()
-        .zip(second)
-        .any(|(label, cell)| !label.trim().is_empty() && cell.trim().is_empty());
-    digit_cell_count(second) > 0
-        && leaves_a_labelled_cell_blank
-        && !digit_cells_are_bare_years(second)
-        && !looks_like_multiline_numeric_header(&table[0], &table[1..2])
-        && table
-            .iter()
-            .skip(2)
-            .filter(|row| filled(row) == shape)
-            .take(BODY_SHAPE_MIN_REPEATS)
-            .count()
-            == BODY_SHAPE_MIN_REPEATS
-}
-
-/// Whether the cells of `row` with a digit are two or more four-digit years that repeat or run
-/// one year apart, as header lines label their columns `2025 | 2026` or `Actual 2025 | Budget 2025`
-/// with the years alone. A ledger row of whole amounts (`Rent | 2000 | | 2005`) can look like years
-/// one by one, but rarely like a run of adjacent years. ~keep
-fn digit_cells_are_bare_years(row: &[String]) -> bool {
-    let mut years = Vec::new();
-    for cell in row.iter().map(|cell| cell.trim()).filter(|cell| cell_has_digit(cell)) {
-        let is_year = cell.len() == 4
-            && cell.bytes().all(|byte| byte.is_ascii_digit())
-            && (cell.starts_with("19") || cell.starts_with("20"));
-        match cell.parse::<u16>() {
-            Ok(year) if is_year => years.push(year),
-            _ => return false,
-        }
-    }
-    years.sort_unstable();
-    years.len() >= 2 && years.windows(2).all(|pair| pair[1] - pair[0] <= 1)
-}
-
 /// Whether the first row labels every column and holds no digit, as a column header row does.
 ///
 /// When the first row with enough digit cells sits deeper than the header can reach, the rows in
@@ -1583,17 +1495,6 @@ fn starts_with_complete_label_row(table: &[Vec<String>]) -> bool {
     table.first().is_some_and(|row| {
         !row.is_empty() && row.iter().all(|cell| !cell.trim().is_empty()) && digit_cell_count(row) == 0
     })
-}
-
-/// Whether the first row holds two or more labels and no digit. Unlike
-/// [`starts_with_complete_label_row`] it may leave a cell blank: over a description split across
-/// columns by a long reference number (`REVERSAL | 7893490581 TRANSACTION | UNSUCCESSFUL`) the
-/// header has nothing above the split-off part, and the row under it is still judged by its own
-/// shape ([`second_row_is_body_shaped`]). ~keep
-fn starts_with_label_row(table: &[Vec<String>]) -> bool {
-    table
-        .first()
-        .is_some_and(|row| row.iter().filter(|cell| !cell.trim().is_empty()).count() >= 2 && digit_cell_count(row) == 0)
 }
 
 fn cell_has_digit(cell: &str) -> bool {
@@ -1952,45 +1853,6 @@ fn fold_column_into_left_neighbor(table: &mut [Vec<String>], column: usize) {
         } else {
             format!("{left} {trimmed}")
         };
-    }
-}
-
-/// Whether `cell` is clause punctuation set off from the text before it: French typography puts a
-/// space before `:`, `;`, `!` and `?`.
-fn is_detached_clause_punctuation(cell: &str) -> bool {
-    matches!(cell.trim(), ":" | ";" | "!" | "?")
-}
-
-/// Fold each column whose filled cells, header included, are all detached clause punctuation
-/// into its left neighbour.
-///
-/// A `:` set off by a space wider than the cell-merge gap is its own cell token, and its left
-/// edge can mint a column. When the same mark sits closer in another row it joins its words
-/// there, so the column is left holding one or two bare marks; its blank rows then push the grid
-/// past the empty-cell limit and the whole table is refused. A column of nothing but such marks
-/// is never data: the mark ends the cell to its left. A lone `-` is not one of them, since it is
-/// a nil amount in a value column. ~keep
-fn fold_detached_punctuation_columns_left(table: &mut [Vec<String>], mut column_positions: Option<&mut Vec<u32>>) {
-    let mut column = 1;
-    while table
-        .first()
-        .is_some_and(|header| column < header.len() && header.len() > 2)
-    {
-        let cells: Vec<&str> = table
-            .iter()
-            .filter_map(|row| row.get(column))
-            .map(|cell| cell.trim())
-            .collect();
-        let punctuation_only = cells.iter().any(|cell| !cell.is_empty())
-            && cells
-                .iter()
-                .all(|cell| cell.is_empty() || is_detached_clause_punctuation(cell));
-        if punctuation_only {
-            fold_column_into_left_neighbor(table, column);
-            drop_column_position(column_positions.as_deref_mut(), column);
-        } else {
-            column += 1;
-        }
     }
 }
 
@@ -2412,15 +2274,6 @@ pub(crate) fn is_well_formed_borderless_table(
     if ruled {
         return true;
     }
-    if !has_multi_cell_data_row(grid) {
-        tracing::debug!(
-            target: "xberg::table_reconstruct",
-            reason = "no_multi_cell_data_row",
-            rows = grid.len(),
-            "is_well_formed_table: rejected table"
-        );
-        return false;
-    }
     let straddled = straddled_boundary_ratio(region, column_positions);
     if straddled >= MAX_STRADDLED_BOUNDARY_RATIO {
         tracing::debug!(
@@ -2433,16 +2286,6 @@ pub(crate) fn is_well_formed_borderless_table(
         );
     }
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
-}
-
-/// Whether a data row fills two or more cells. An unruled grid whose data rows each fill one cell
-/// relates nothing across its columns: a page number and running header over a centred title, a
-/// `Continued` line and a units line read as a two-column table once the title stayed whole. A
-/// ruled grid is exempt: its rules frame a `Debit | Credit` ledger that fills one cell a row. ~keep
-fn has_multi_cell_data_row(grid: &[Vec<String>]) -> bool {
-    grid.iter()
-        .skip(1)
-        .any(|row| row.iter().filter(|cell| !cell.trim().is_empty()).count() >= 2)
 }
 
 /// Fewest rows a candidate must open with a bullet before it reads as a list.
@@ -2632,51 +2475,6 @@ pub(crate) fn is_well_formed_definition_grid(
     straddled < MAX_STRADDLED_BOUNDARY_RATIO
 }
 
-/// Fewest values each column of an exclusive value pair must hold.
-const EXCLUSIVE_VALUE_PAIR_MIN_VALUES: usize = 2;
-
-/// How many data rows fill exactly one column of an exclusive value pair.
-///
-/// A ledger sets each amount under `Debit` or under `Credit`, never both, so every transaction row
-/// leaves one of the two blank; with its date group rows that share alone can pass the empty-cell
-/// limit. Two adjacent columns after the first whose cells are all values, each holding at least
-/// [`EXCLUSIVE_VALUE_PAIR_MIN_VALUES`], never both filled in one row, and headed by two different
-/// labels, are one amount split by its sign: the blank beside each amount is not a missing cell.
-/// One amount column split by its values' widths leaves a header cell blank. ~keep
-fn exclusive_value_pair_fills(header: &[String], data_rows: &[Vec<String>], columns: usize) -> usize {
-    let mut fills = 0;
-    let mut column = 1;
-    while column + 1 < columns {
-        let cells = |index: usize| {
-            data_rows
-                .iter()
-                .map(move |row| row.get(index).map_or("", |cell| cell.trim()))
-        };
-        let values = |index: usize| cells(index).filter(|cell| !cell.is_empty()).count();
-        let exclusive = cells(column)
-            .zip(cells(column + 1))
-            .all(|(left, right)| left.is_empty() || right.is_empty());
-        let all_values = [column, column + 1]
-            .iter()
-            .all(|&index| cells(index).all(|cell| cell.is_empty() || crate::table_core::text_is_value(cell)));
-        let label = |index: usize| header.get(index).map_or("", |cell| cell.trim());
-        let labelled_apart =
-            !label(column).is_empty() && !label(column + 1).is_empty() && label(column) != label(column + 1);
-        if exclusive
-            && all_values
-            && labelled_apart
-            && values(column) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
-            && values(column + 1) >= EXCLUSIVE_VALUE_PAIR_MIN_VALUES
-        {
-            fills += values(column) + values(column + 1);
-            column += 2;
-        } else {
-            column += 1;
-        }
-    }
-    fills
-}
-
 fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: bool, definition_grid: bool) -> bool {
     if grid.len() < 2 {
         tracing::debug!(
@@ -2714,20 +2512,17 @@ fn is_well_formed_table_inner(grid: &[Vec<String>], skip_columnar_prose_guard: b
     let max_cols = grid.iter().map(|r| r.len()).max().unwrap_or(0);
     let total_cells = grid.len() * max_cols;
     if total_cells > 0 {
-        let paired_fills = exclusive_value_pair_fills(&grid[0], data_rows, max_cols);
-        let empty_cells = (grid.len() * max_cols
+        let empty_cells = grid.len() * max_cols
             - grid
                 .iter()
                 .flat_map(|row| row.iter())
                 .filter(|cell| !cell.trim().is_empty())
-                .count())
-        .saturating_sub(paired_fills);
+                .count();
         if !record_table && empty_cells * 100 > total_cells * max_empty_cell_percent {
             tracing::debug!(
                 target: "xberg::table_reconstruct",
                 reason = "empty_cell_share",
                 empty_cells,
-                paired_fills,
                 total_cells,
                 limit_percent = max_empty_cell_percent,
                 rows = grid.len(),
@@ -3894,27 +3689,6 @@ mod tests {
         assert_eq!(words[1].left, 180);
     }
 
-    /// Ten points per byte: a capitalised word takes half the space after it, while a code with a
-    /// digit, a capital before a dotted leader and a mixed-case word keep their byte-proportional
-    /// width and stop short of the next column. The last word has no space after it.
-    #[cfg(feature = "pdf")]
-    #[test]
-    fn only_a_capitalised_word_takes_a_share_of_the_following_space() {
-        let seg = make_seg("ABC A12 C.. Cde XYZ", 0.0, 500.0, 190.0, 12.0);
-        let words = split_segment_to_words(&seg, 800.0);
-        let widths: Vec<(&str, u32, u32)> = words.iter().map(|w| (w.text.as_str(), w.left, w.width)).collect();
-        assert_eq!(
-            widths,
-            [
-                ("ABC", 0, 35),
-                ("A12", 40, 30),
-                ("C..", 80, 30),
-                ("Cde", 120, 30),
-                ("XYZ", 160, 30)
-            ]
-        );
-    }
-
     #[cfg(feature = "pdf")]
     #[test]
     fn test_split_empty_segment() {
@@ -4409,192 +4183,6 @@ mod tests {
 
         assert_eq!(find_data_start(&table, true), 2);
         assert_eq!(find_data_start(&table, false), 2);
-    }
-
-    fn string_rows(rows: &[[&str; 4]]) -> Vec<Vec<String>> {
-        rows.iter()
-            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
-            .collect()
-    }
-
-    #[test]
-    fn ledger_group_row_under_the_header_is_body() {
-        let table = string_rows(&[
-            ["Narration", "Debit", "Credit", "Balance"],
-            ["02 Jan 2026", "", "", ""],
-            ["NIP CR/KEMI AJALA/PAYMENT/1082988018", "", "191,199.00", "574,232.00"],
-            ["03 Jan 2026", "", "", ""],
-            ["NIP CR/KEMI MBA/PAYMENT/2040572773", "", "61,008.00", "635,240.00"],
-            ["04 Jan 2026", "", "", ""],
-            ["ATM WDL 62144121", "35,789.00", "", "599,451.00"],
-            ["05 Jan 2026", "", "", ""],
-        ]);
-        assert_eq!(find_data_start(&table, true), 1);
-    }
-
-    /// A ledger page that opens with transactions whose descriptions hold no digit, so the first row
-    /// with three digit cells sits four rows down, under a header with a blank over a split-off
-    /// description column. The transaction under the header recurs in shape and is body.
-    #[test]
-    fn ledger_page_whose_first_numeric_row_is_deep_keeps_a_one_row_header() {
-        let table: Vec<Vec<String>> = [
-            ["Narration", "", "Debit", "Credit", "Balance"],
-            ["SMS ALERT CHARGE JANUARY", "", "150.00", "", "1,361,420.28"],
-            ["01 Feb 2026", "", "", "", ""],
-            [
-                "CREDIT ALERT FROM NGOZI NWOSU FOR GOODS",
-                "",
-                "",
-                "111,169.00",
-                "1,472,589.28",
-            ],
-            [
-                "NIP CR/KEMI IDOWU/PAYMENT/2352845121",
-                "",
-                "",
-                "83,831.00",
-                "1,556,420.28",
-            ],
-            [
-                "CARD PAYMENT ORBIT ELECTRONICS LAGOS NG",
-                "",
-                "38,767.00",
-                "",
-                "1,477,793.28",
-            ],
-            ["WEB PURCHASE KITE SUPERSTORE", "", "12,000.00", "", "1,465,793.28"],
-            ["ATM CASH WITHDRAWAL", "", "20,000.00", "", "1,445,793.28"],
-        ]
-        .iter()
-        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
-        .collect();
-        assert_eq!(find_data_start(&table, true), 1);
-    }
-
-    /// A two-line header whose second line holds a note number column and year labels fills every
-    /// column the first line labels, and stays in the header though the body repeats its shape.
-    #[test]
-    fn second_header_line_of_years_filling_every_labelled_column_joins_the_header() {
-        let table = string_grid(&[
-            &["", "", "Group", "Group"],
-            &["Account", "Note", "2025", "2024"],
-            &["Revenue", "5", "1,200", "1,100"],
-            &["Cost of sales", "6", "(700)", "(650)"],
-            &["Admin expenses", "7", "(210)", "(190)"],
-            &["Finance costs", "8", "(40)", "(35)"],
-        ]);
-        assert_eq!(find_data_start(&table, true), 2);
-        assert_eq!(find_data_start(&table, false), 2);
-    }
-
-    /// A second header line whose digits are years alone stays in the header though it leaves the
-    /// `Movement` column blank and the body repeats its shape.
-    #[test]
-    fn second_header_line_of_bare_years_joins_the_header() {
-        let table = string_grid(&[
-            &["Account", "Opening", "Movement", "Closing"],
-            &["name", "2025", "", "2026"],
-            &["Cash 1001", "1200", "", "1500"],
-            &["Receivables 1100", "4000", "", "3750"],
-            &["Inventory 1200", "2100", "", "2200"],
-        ]);
-        assert_eq!(find_data_start(&table, true), 2);
-    }
-
-    /// Whole amounts are four-digit numbers in the year range, but `2000 | 2050` and `2000 | 2005`
-    /// are no run of column years, so the row is data.
-    #[test]
-    fn ledger_row_of_whole_amounts_is_not_a_year_header() {
-        for balance in ["2050", "2005"] {
-            let table = string_grid(&[
-                &["Narration", "Debit", "Credit", "Balance"],
-                &["Rent", "2000", "", balance],
-                &["Invoice 123", "100", "", "1950"],
-                &["Power", "150", "", "1800"],
-                &["Water", "100", "", "1700"],
-                &["Refund", "", "300", "2000"],
-            ]);
-            assert_eq!(find_data_start(&table, true), 1, "{balance}");
-        }
-    }
-
-    /// An actual and a budget column labelled with the same year stay in the header.
-    #[test]
-    fn second_header_line_of_one_repeated_year_joins_the_header() {
-        let table = string_grid(&[
-            &["Account", "Actual", "Movement", "Budget"],
-            &["name", "2025", "", "2025"],
-            &["Cash 1001", "1200", "", "1500"],
-            &["Receivables 1100", "4000", "", "3750"],
-            &["Inventory 1200", "2100", "", "2200"],
-        ]);
-        assert_eq!(find_data_start(&table, true), 2);
-    }
-
-    /// The same ledger with its descriptions split across three columns: the header has nothing
-    /// above the two split-off ones, and the date row is still body.
-    #[test]
-    fn ledger_group_row_under_a_header_with_blank_cells_is_body() {
-        let table: Vec<Vec<String>> = [
-            ["Narration", "", "", "Debit", "Credit", "Balance"],
-            ["21 Jan 2026", "", "", "", "", ""],
-            [
-                "POS PURCHASE",
-                "ORBIT ELECTRONICS TERM",
-                "26504731",
-                "31,409.00",
-                "",
-                "1,029,223.05",
-            ],
-            ["22 Jan 2026", "", "", "", "", ""],
-            [
-                "MOBILE TRF FROM CHIDI EZE 4637384743",
-                "",
-                "",
-                "",
-                "143,019.00",
-                "1,172,242.05",
-            ],
-            ["23 Jan 2026", "", "", "", "", ""],
-            [
-                "CARD PAYMENT BAOBAB FUELS LAGOS NG",
-                "",
-                "",
-                "4,280.00",
-                "",
-                "853,537.30",
-            ],
-            ["24 Jan 2026", "", "", "", "", ""],
-        ]
-        .iter()
-        .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
-        .collect();
-        assert_eq!(find_data_start(&table, true), 1);
-    }
-
-    #[test]
-    fn ledger_transaction_without_digits_in_its_description_is_body() {
-        let table = string_rows(&[
-            ["Narration", "Debit", "Credit", "Balance"],
-            ["CARD PAYMENT PALM MART LAGOS NG", "59,887.81", "", "7,135,500.74"],
-            ["WEB PURCHASE BAOBAB FUELS 0260702369", "14,465.71", "", "7,121,035.03"],
-            ["CARD PAYMENT SUNRISE PHARMACY", "52,753.00", "", "7,068,282.03"],
-            ["INWARD TRANSFER", "", "65,797.91", "7,134,079.94"],
-            ["POS PURCHASE GINGER KITCHEN", "20,000.00", "", "7,114,079.94"],
-        ]);
-        assert_eq!(find_data_start(&table, true), 1);
-    }
-
-    #[test]
-    fn unique_second_header_line_still_joins_the_header() {
-        let table = string_rows(&[
-            ["Account", "Opening", "Movement", "Closing"],
-            ["name", "2025", "", "2026"],
-            ["Cash at bank 1001", "1,200", "300", "1,500"],
-            ["Receivables 1100", "4,000", "-250", "3,750"],
-            ["Inventory 1200", "2,100", "100", "2,200"],
-        ]);
-        assert_eq!(find_data_start(&table, true), 2);
     }
 
     #[test]
@@ -5698,59 +5286,6 @@ mod tests {
     fn test_well_formed_rejects_single_column() {
         let grid = vec![vec!["Header".into()], vec!["Row 1".into()], vec!["Row 2".into()]];
         assert!(!is_well_formed_table(&grid), "Single-column grid should be rejected");
-    }
-
-    fn ledger_rows(rows: &[[&str; 4]]) -> Vec<Vec<String>> {
-        rows.iter()
-            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
-            .collect()
-    }
-
-    #[test]
-    fn debit_credit_pair_fills_count_the_amount_beside_each_blank() {
-        let data = ledger_rows(&[
-            ["02 Jan 2026", "", "", ""],
-            ["NIP CR/KEMI AJALA", "", "191,199.00", "574,232.00"],
-            ["POS/ORBIT ELECTRONICS", "41,934.65", "", "532,297.35"],
-            ["ATM WDL 62144121", "35,789.00", "", "496,508.35"],
-            ["03 Jan 2026", "", "", ""],
-            ["TRANSFER FROM BOLA LAWAL", "", "105,329.82", "601,838.17"],
-        ]);
-        let header = ledger_rows(&[["Narration", "Debit", "Credit", "Balance"]]).remove(0);
-        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 4);
-    }
-
-    /// One amount column split in two by the widths of its values leaves the second half without a
-    /// header, so its blanks still count against the grid.
-    #[test]
-    fn amount_column_split_under_one_label_is_not_a_value_pair() {
-        let data = ledger_rows(&[
-            ["Postage", "", "35.00", ""],
-            ["Rent", "191,199.00", "", ""],
-            ["Stationery", "", "12.40", ""],
-            ["Equipment", "41,934.65", "", ""],
-        ]);
-        let header = ledger_rows(&[["Item", "Amount", "", "Note"]]).remove(0);
-        assert_eq!(exclusive_value_pair_fills(&header, &data, 4), 0);
-    }
-
-    #[test]
-    fn value_pair_filled_together_or_holding_words_is_not_exclusive() {
-        let both = ledger_rows(&[
-            ["Widget", "4", "2.50", "10.00"],
-            ["Gadget", "", "3.00", "3.00"],
-            ["Sprocket", "2", "", "8.00"],
-            ["Bolt", "6", "", "1.20"],
-        ]);
-        let header = ledger_rows(&[["Item", "Qty", "Price", "Total"]]).remove(0);
-        assert_eq!(exclusive_value_pair_fills(&header, &both, 4), 0);
-        let words = ledger_rows(&[
-            ["Alpha", "12", "", "x"],
-            ["Beta", "", "see note", "y"],
-            ["Gamma", "7", "", "z"],
-            ["Delta", "", "14", "w"],
-        ]);
-        assert_eq!(exclusive_value_pair_fills(&header, &words, 4), 0);
     }
 
     #[test]
@@ -7283,49 +6818,6 @@ mod tests {
         );
     }
 
-    fn string_grid(rows: &[&[&str]]) -> Vec<Vec<String>> {
-        rows.iter()
-            .map(|row| row.iter().map(|cell| (*cell).to_string()).collect())
-            .collect()
-    }
-
-    /// Side-by-side French bullet lists: the `:` after `Déficit gradient` sits past the merge gap
-    /// and mints a column of its own, empty in every other row. It ends the cell to its left.
-    #[test]
-    fn a_column_of_detached_colons_folds_into_its_left_neighbour() {
-        let mut table = string_grid(&[
-            &["• Myélome", "• Défaut sécrétion :", "", "• Uropathie obstructive"],
-            &["• Cystinose", "– – Sjögren, Lupus", "", "• Hyporéninisme et"],
-            &["", "Déficit gradient", ":", "• Anticalcineurines"],
-            &["", "– – Amphotéricine B", "", "• Triméthoprime"],
-        ]);
-        let mut positions = vec![10, 300, 371, 400];
-
-        fold_detached_punctuation_columns_left(&mut table, Some(&mut positions));
-
-        assert_eq!(
-            table,
-            string_grid(&[
-                &["• Myélome", "• Défaut sécrétion :", "• Uropathie obstructive"],
-                &["• Cystinose", "– – Sjögren, Lupus", "• Hyporéninisme et"],
-                &["", "Déficit gradient :", "• Anticalcineurines"],
-                &["", "– – Amphotéricine B", "• Triméthoprime"],
-            ])
-        );
-        assert_eq!(positions, vec![10, 300, 400]);
-    }
-
-    /// A `-` is a nil amount, so a column of dashes and amounts is data and stays.
-    #[test]
-    fn a_column_of_dashes_is_not_folded_as_punctuation() {
-        let original = string_grid(&[&["Item", "", "Q2"], &["Rent", "-", "1,200.00"], &["Power", "-", "-"]]);
-        let mut table = original.clone();
-
-        fold_detached_punctuation_columns_left(&mut table, None);
-
-        assert_eq!(table, original);
-    }
-
     /// xberg-io/xberg#1649 read an unnamed, mostly-empty column as the noise the
     /// `content_asymmetry_sparse_column` gate exists to catch, and rejected the whole table over
     /// it. Since xberg-io/xberg#1797 a column that gate would reject the table on is folded into
@@ -8042,47 +7534,6 @@ mod tests {
                 "rows opening `[n] Author` entries are a bibliography, not a table (rules={rules})"
             );
         }
-    }
-
-    /// A budget page's top band: page number and running header, then a title, `Continued` and a
-    /// units line, each alone on its row. No data row fills two cells, so it is not a table.
-    #[test]
-    fn page_furniture_whose_data_rows_fill_one_cell_each_is_not_a_table() {
-        let band = grid_of(&[
-            &["212", "THE BUDGET FOR FISCAL YEAR 1997, HISTORICAL TABLES"],
-            &[
-                "Table 12.3\u{2014} TOTAL OUTLAYS FOR GRANTS TO STATE AND LOCAL GOVERNMENTS",
-                "",
-            ],
-            &["", "Continued"],
-            &["", "(in millions of dollars)"],
-        ]);
-        let region = gh1760_clean_two_column_region(band.len());
-        assert!(!is_well_formed_borderless_table(&band, &region, &[0, 200], 1));
-        assert!(!has_multi_cell_data_row(&band));
-
-        let ledger = grid_of(&[&["Item", "Amount"], &["Rent", "1,200"], &["Power", ""], &["Water", ""]]);
-        assert!(has_multi_cell_data_row(&ledger));
-    }
-
-    /// A ruled `Debit | Credit` ledger fills one cell a row, and its rules still make it a table.
-    #[test]
-    fn ruled_ledger_filling_one_cell_a_row_is_a_table() {
-        let ledger = grid_of(&[
-            &["Debit", "Credit"],
-            &["1,200.00", ""],
-            &["", "350.00"],
-            &["80.50", ""],
-            &["", "1,000.00"],
-        ]);
-        let region = gh1760_clean_two_column_region(ledger.len());
-        assert!(!has_multi_cell_data_row(&ledger));
-        assert!(is_well_formed_borderless_table(
-            &ledger,
-            &region,
-            &[0, 200],
-            ledger.len() + 1
-        ));
     }
 
     /// 3562713: a nested list of association types with its qualifiers aligned in a

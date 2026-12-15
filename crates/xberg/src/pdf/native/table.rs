@@ -1083,9 +1083,6 @@ pub(crate) fn extract_tables_heuristic(
             .fold(0.0_f32, f32::max)
             .max(792.0);
 
-        let table_segments = without_oblique_segments(segments);
-        let segments: &[crate::pdf::hierarchy::SegmentData] = &table_segments;
-
         let source_frame = source_columns::supports_page_frame(segments);
         let mut sources = Vec::new();
         let words = crate::pdf::table_reconstruct::project_segment_words(
@@ -1181,25 +1178,6 @@ pub(crate) fn extract_tables_heuristic(
             used_structure_tree,
         },
     })
-}
-
-/// The page's segments without its oblique watermark, judged as the text hierarchy judges it
-/// ([`crate::pdf::native::hierarchy::without_oblique_watermarks`]).
-///
-/// An oblique run (a diagonal `SYNTHETIC - NOT A REAL BANK STATEMENT` watermark) projects into its
-/// own upright frame, so its words land as one row across the table's columns at coordinates no
-/// page-space word shares, and their cells absorb its words. It also turns the page frame off, so
-/// the rule under a header row is never attributed and the header is left above the table. The
-/// table pass drops it even when watermarks are kept as text: it is never a table cell. ~keep
-fn without_oblique_segments(
-    segments: &[crate::pdf::hierarchy::SegmentData],
-) -> std::borrow::Cow<'_, [crate::pdf::hierarchy::SegmentData]> {
-    if !segments.iter().any(crate::pdf::hierarchy::SegmentData::is_oblique) {
-        return std::borrow::Cow::Borrowed(segments);
-    }
-    std::borrow::Cow::Owned(crate::pdf::native::hierarchy::without_oblique_watermarks(
-        segments.to_vec(),
-    ))
 }
 
 /// The regions with each leading title line taken out of its table, or `None` when no region
