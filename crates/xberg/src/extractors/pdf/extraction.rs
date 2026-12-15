@@ -691,7 +691,13 @@ pub(crate) fn extract_all_from_native_document(
         .pdf_options
         .as_ref()
         .is_some_and(|options| options.extract_annotations);
-    let force_annotation_page_tracking = annotation_fallback_requested && config.pages.is_none();
+    // The outline OCR search reads each page's text by its boundaries, so it needs them tracked too. ~keep
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    let outline_search_requested = super::outline_ocr::requested(config);
+    #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
+    let outline_search_requested = false;
+    let force_boundary_page_tracking =
+        (annotation_fallback_requested || outline_search_requested) && config.pages.is_none();
     let hierarchy_enabled = config
         .pdf_options
         .as_ref()
@@ -724,8 +730,7 @@ pub(crate) fn extract_all_from_native_document(
     let force_geometry_page_tracking =
         geometry_enabled && !config.pages.as_ref().is_some_and(|pages| pages.extract_pages);
     let mut tracked_config;
-    let text_config = if force_annotation_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking
-    {
+    let text_config = if force_boundary_page_tracking || force_hierarchy_page_tracking || force_geometry_page_tracking {
         tracked_config = config.clone();
         let mut page_config = tracked_config.pages.take().unwrap_or_default();
         if force_hierarchy_page_tracking || force_geometry_page_tracking {
@@ -737,7 +742,7 @@ pub(crate) fn extract_all_from_native_document(
         config
     };
     let page_structure_was_implicitly_tracked =
-        force_annotation_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
+        force_boundary_page_tracking && !crate::pdf::native::text::page_boundaries_required(config);
 
     let ocr_inline_images = super::inline_image_ocr_enabled(config);
     let needs_structured = needs_structured_extraction(

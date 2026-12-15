@@ -4555,6 +4555,8 @@ impl PdfExtractor {
 mod source_mapping_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod thin_layer_scan_tests;
 
 #[cfg(all(test, feature = "pdf", feature = "tokio-runtime"))]
 #[test]
