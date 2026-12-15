@@ -743,9 +743,14 @@ fn render_djot_annotated(text: &str, annotations: &[crate::types::document_struc
 /// A source label as literal text: a `*%1*` numbering format is not emphasis.
 fn escape_djot_label(label: &str) -> String {
     let mut escaped = String::with_capacity(label.len());
+    let mut dot_run = 0usize;
     for ch in label.chars() {
-        if matches!(ch, '\\' | '`' | '*' | '_' | '~' | '^' | '[' | ']' | '{' | '}' | '<') {
+        // Three literal dots read as an ellipsis, so every third dot of a run is escaped.
+        let dot = ch == '.';
+        dot_run = if dot { dot_run + 1 } else { 0 };
+        if matches!(ch, '\\' | '`' | '*' | '_' | '~' | '^' | '[' | ']' | '{' | '}' | '<') || (dot && dot_run == 3) {
             escaped.push('\\');
+            dot_run = 0;
         }
         escaped.push(ch);
     }

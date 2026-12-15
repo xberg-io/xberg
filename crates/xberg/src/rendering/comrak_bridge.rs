@@ -99,6 +99,20 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
     }
 }
 
+/// A heading's source label followed by a space. `finish_markdown` strips a backslash before `*`, so
+/// a `*` of a `*%1*` numbering format is written as a character reference to stay literal.
+fn append_label<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, label: &str) {
+    let mut parts = label.split('*');
+    if let Some(first) = parts.next() {
+        append_text(arena, parent, first);
+    }
+    for part in parts {
+        parent.append(mk(arena, NodeValue::Raw("&#42;".to_string())));
+        append_text(arena, parent, part);
+    }
+    append_text(arena, parent, " ");
+}
+
 /// Write the first underscore run of a paragraph line as `&#95;` when the line holds only underscores beside what a
 /// list or block quote marker could take: CommonMark reads such a line back as a thematic break and drops its text.
 /// A blank beside other text (`Name: ____`) stays literal. Run after the arXiv stamp is cut, which can leave such a line.
@@ -1737,7 +1751,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 if let Some(label) =
                     list_item_source_label_from_attributes(elem_attributes).filter(|label| !label.is_empty())
                 {
-                    append_text(arena, heading, &format!("{label} "));
+                    append_label(arena, heading, label);
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
                 parent.append(heading);

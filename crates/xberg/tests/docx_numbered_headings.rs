@@ -29,9 +29,13 @@ const NUMBERING_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
   <w:abstractNum w:abstractNumId="2">
     <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="*%1*"/></w:lvl>
   </w:abstractNum>
+  <w:abstractNum w:abstractNumId="3">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1..."/></w:lvl>
+  </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
   <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
   <w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>
+  <w:num w:numId="4"><w:abstractNumId w:val="3"/></w:num>
 </w:numbering>"#;
 
 /// `Sec1` and `Sec2` are heading styles numbered through their own `w:numPr`; `Level6` to `Level9`
@@ -54,7 +58,7 @@ fn styles_xml() -> String {
             )
         })
         .collect();
-    let marked: String = [("Under", 2), ("Star", 3)]
+    let marked: String = [("Under", 2), ("Star", 3), ("Dots", 4)]
         .map(|(id, num)| {
             format!(
                 r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num}"/></w:numPr><w:outlineLvl w:val="0"/></w:pPr></w:style>"#
@@ -230,6 +234,8 @@ fn a_label_with_markup_punctuation_is_written_as_text() {
         ("Under", OutputFormat::Markdown, "# &#95;1_ Prices"),
         ("Under", OutputFormat::Djot, r"# \_1\_ Prices"),
         ("Star", OutputFormat::Djot, r"# \*1\* Prices"),
+        ("Star", OutputFormat::Markdown, "# &#42;1&#42; Prices"),
+        ("Dots", OutputFormat::Djot, r"# 1..\. Prices"),
     ] {
         let doc = extract(&paragraph(style, "Prices"), format.clone());
 
