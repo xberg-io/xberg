@@ -1149,13 +1149,8 @@ fn render_layout_page(
         crate::pdf::render::render_pdf_ocr_page_with_dpi(doc, page_index, budget.images_config, budget.security_limits)
             .map(|(image, dpi)| (crate::pdf::render::LayoutRaster::Png(image), Some(dpi)))
     } else {
-        crate::pdf::render::render_pdf_layout_page(
-            doc,
-            page_index,
-            budget.images_config,
-            budget.security_limits.max_content_size,
-        )
-        .map(|image| (image, None))
+        crate::pdf::render::render_pdf_layout_page(doc, page_index, budget.security_limits.max_content_size)
+            .map(|image| (image, None))
     }
     .map_err(|error| {
         tracing::warn!(
@@ -3165,8 +3160,10 @@ mod tests {
         assert!((hint.bottom - 540.0).abs() < 0.001 && (hint.top - 810.0).abs() < 0.001);
     }
 
+    /// #4300: `images.min_dpi` controls image extraction, so it must not turn a reduced
+    /// structure render into a refusal, which would leave the page without detections. ~keep
     #[test]
-    fn layout_budget_honors_the_callers_minimum_dpi() {
+    fn layout_budget_ignores_the_images_minimum_dpi_gh4300() {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 1920, 1080]))
             .expect("landscape fixture must open");
         let images = crate::core::config::ImageExtractionConfig {
@@ -3187,12 +3184,9 @@ mod tests {
                 images_config: Some(&images),
             },
         );
-        assert!(pages[0].image.is_none());
-        let failure = pages[0].render_failure.as_deref().expect("refusal is reported");
-        assert!(
-            failure.contains("PDF raster 3974x2235 exceeds security_limits.max_content_size"),
-            "{failure}"
-        );
+        assert!(pages[0].render_failure.is_none(), "{:?}", pages[0].render_failure);
+        let image = pages[0].image.as_ref().expect("page must render at a reduced DPI");
+        assert_eq!(image.dimensions(), (3921, 2205));
     }
 
     #[test]
