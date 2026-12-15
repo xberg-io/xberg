@@ -260,6 +260,18 @@ pub(crate) fn clamp_boundaries_to_text(boundaries: &[PageBoundary], text: &str) 
         .collect()
 }
 
+/// A DOCX page break, rendered or explicit, falls inside one document, so headings reach past it.
+#[cfg(feature = "chunking")]
+fn heading_scope(result: &ExtractedDocument) -> crate::chunking::HeadingScope {
+    #[cfg(feature = "office")]
+    if matches!(result.metadata.format, Some(crate::types::FormatMetadata::Docx(_))) {
+        return crate::chunking::HeadingScope::Document;
+    }
+    #[cfg(not(feature = "office"))]
+    let _ = result;
+    crate::chunking::HeadingScope::Page
+}
+
 /// Classify a tree-sitter code chunk's structural role from its node types.
 ///
 /// Inspects the top-level tree-sitter node kinds captured for the chunk and maps
@@ -660,6 +672,7 @@ pub(super) fn execute_chunking(
             chunking_config,
             effective_page_boundaries,
             heading_source,
+            heading_scope(result),
             &|| time_limit_reached(config),
         ) {
             Ok(chunking_result) => {
