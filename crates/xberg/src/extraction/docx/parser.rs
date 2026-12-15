@@ -1859,12 +1859,15 @@ impl TableCell {
         let mut text = String::new();
         let mut math = Vec::new();
         let mut scripts = Vec::new();
-        for (index, paragraph) in self.paragraphs.iter().enumerate() {
-            if index > 0 {
-                text.push(' ');
+        for paragraph in &self.paragraphs {
+            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
+            if paragraph_text.trim().is_empty() {
+                continue;
+            }
+            if !text.is_empty() {
+                text.push('\n');
             }
             let offset = text.len();
-            let (paragraph_text, spans, paragraph_scripts) = paragraph.runs_to_markdown_with_annotations();
             text.push_str(&paragraph_text);
             math.extend(
                 spans
@@ -1907,6 +1910,15 @@ impl TableCell {
     }
 }
 
+/// One cell of a table and the grid rectangle it covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CellSpan {
+    pub(crate) row: u32,
+    pub(crate) col: u32,
+    pub(crate) row_span: u32,
+    pub(crate) col_span: u32,
+}
+
 impl Table {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -1918,6 +1930,56 @@ impl Table {
             .first()
             .and_then(|row| row.properties.as_ref())
             .is_some_and(|props| props.is_header)
+    }
+
+    /// The cells of this table by the grid rectangle each covers, or `None` when no `gridSpan` or
+    /// `vMerge` merges any. A covered position has no entry. A `vMerge` run ends at the first row
+    /// with no continuation cell of the same width in its column.
+    pub(crate) fn merged_cell_spans(&self) -> Option<Vec<CellSpan>> {
+        let mut spans: Vec<CellSpan> = Vec::new();
+        // The `vMerge` cells the next row can continue, by first grid column.
+        let mut open: AHashMap<u32, usize> = AHashMap::new();
+        for (row, table_row) in (0u32..).zip(&self.rows) {
+            let mut next_open = AHashMap::new();
+            let mut col = 0u32;
+            for cell in &table_row.cells {
+                let properties = cell.properties.as_ref();
+                let col_span = properties.and_then(|p| p.grid_span).unwrap_or(1).max(1);
+                let v_merge = properties.and_then(|p| p.v_merge.as_ref());
+                let single = |col, col_span| CellSpan {
+                    row,
+                    col,
+                    row_span: 1,
+                    col_span,
+                };
+                match v_merge {
+                    Some(super::table::VerticalMerge::Continue) => {
+                        match open.get(&col).copied().filter(|&at| spans[at].col_span == col_span) {
+                            Some(at) => {
+                                spans[at].row_span += 1;
+                                next_open.insert(col, at);
+                            }
+                            None => spans.push(single(col, col_span)),
+                        }
+                    }
+                    Some(super::table::VerticalMerge::Restart) => {
+                        next_open.insert(col, spans.len());
+                        spans.push(single(col, col_span));
+                    }
+                    // `grid_padding` stands for separate empty columns, not for one merged cell. ~keep
+                    None if cell.paragraphs.is_empty() => {
+                        spans.extend((col..col + col_span).map(|col| single(col, 1)));
+                    }
+                    None => spans.push(single(col, col_span)),
+                }
+                col += col_span;
+            }
+            open = next_open;
+        }
+        spans
+            .iter()
+            .any(|span| span.row_span > 1 || span.col_span > 1)
+            .then_some(spans)
     }
 
     /// Build this table's cell grid, writing each `gridSpan`/`vMerge`-spanned cell once at
@@ -1933,8 +1995,9 @@ impl Table {
             cell.paragraphs
                 .iter()
                 .map(&render)
+                .filter(|text| !text.trim().is_empty())
                 .collect::<Vec<_>>()
-                .join(" ")
+                .join("\n")
                 .trim()
                 .to_string()
         })
@@ -2021,7 +2084,11 @@ impl Table {
             return String::new();
         }
 
-        let cells = self.to_cell_grid(Paragraph::runs_to_markdown);
+        // A raw newline would end the pipe row. ~keep
+        let mut cells = self.to_cell_grid(Paragraph::runs_to_markdown);
+        for cell in cells.iter_mut().flatten().filter(|cell| cell.contains('\n')) {
+            *cell = cell.replace('\n', "<br>");
+        }
 
         if cells.is_empty() {
             return String::new();

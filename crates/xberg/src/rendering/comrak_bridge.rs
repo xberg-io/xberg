@@ -1872,8 +1872,9 @@ fn build_comrak_ast_with_table_mode<'a>(
                     // A retained grid records the source's per-cell role, so where it exists and
                     // still describes this table it decides the header row; `columns` is only the
                     // dense projection of the same fact, and a producer may fill it without marking
-                    // any header role.
-                    let retained_header_row = (table_mode == TableRenderMode::Markdown)
+                    // any header role. A DOCX grid is retained for its merges: the source declares no
+                    // table headerless, so its first row stays the Markdown header. ~keep
+                    let retained_header_row = (table_mode == TableRenderMode::Markdown && doc.source_format != "docx")
                         .then(|| crate::types::document_structure::decode_retained_grid(elem_attributes))
                         .flatten()
                         .filter(|grid| {

@@ -66,7 +66,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "c565a928cb2562f5ac0ee92defd451c80074e63cdc7aaddb08853c2c8fbb162e",
+        digest: "aebfd0ae934185abd08235020c56a97bdfac8015df3ac71a95420f15859c575d",
     },
     Case {
         fixture: "docx/docx_tables.docx",
@@ -76,7 +76,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "c565a928cb2562f5ac0ee92defd451c80074e63cdc7aaddb08853c2c8fbb162e",
+        digest: "aebfd0ae934185abd08235020c56a97bdfac8015df3ac71a95420f15859c575d",
     },
     Case {
         fixture: "docx/docx_tables.docx",
@@ -86,7 +86,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "9bb4e5d33a0a59ddeb0e6a64070517774e6fde26a40151eb675a31a35c3c8324",
+        digest: "dc14d86cbb7ea8db525b7b1b32b3a70a45a2ca191f0aa09d6fb0f25a44074a69",
     },
     Case {
         fixture: "docx/docx_tables.docx",
@@ -96,7 +96,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 3,
         pages: 1,
-        digest: "c565a928cb2562f5ac0ee92defd451c80074e63cdc7aaddb08853c2c8fbb162e",
+        digest: "aebfd0ae934185abd08235020c56a97bdfac8015df3ac71a95420f15859c575d",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -106,7 +106,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "6ff78cbb83700be32e6ae663005a7beb2606a19ee8da07c740aa73f175c18eb8",
+        digest: "e432270a0421cbac3f379211b4f41c65920eacfce58e630ce71bdcc11119d2ea",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -116,7 +116,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "6ff78cbb83700be32e6ae663005a7beb2606a19ee8da07c740aa73f175c18eb8",
+        digest: "e432270a0421cbac3f379211b4f41c65920eacfce58e630ce71bdcc11119d2ea",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -126,7 +126,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "576ab2248e250e53ebf68fe0a0dbb34ba9ae884501a0d04f946c81a5bb22be5b",
+        digest: "069c1feb485172181cabd19c4f1ba44489eac2cf4af9c5e9fb07657d28a56c48",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -136,7 +136,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "6ff78cbb83700be32e6ae663005a7beb2606a19ee8da07c740aa73f175c18eb8",
+        digest: "e432270a0421cbac3f379211b4f41c65920eacfce58e630ce71bdcc11119d2ea",
     },
     Case {
         fixture: "docx/quarterly_operations_report.docx",
