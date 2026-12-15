@@ -520,4 +520,28 @@ mod tests {
         let fill = glyph_rect(&canvas, &path, singular, singular, &gs).expect("fill-only device bounds");
         assert_eq!((fill.width(), fill.height()), (2, 16));
     }
+
+    #[test]
+    fn stroked_glyph_bounds_reach_a_miter_tip_past_one_line_width() {
+        let canvas = Pixmap::new(64, 64).expect("canvas");
+        let mut path = tiny_skia::PathBuilder::new();
+        path.move_to(32.0, 40.0);
+        path.line_to(35.53, 60.0);
+        path.line_to(28.47, 60.0);
+        path.close();
+        let path = path.finish().expect("glyph outline");
+        let gs = GraphicsState {
+            render_mode: 1,
+            line_width: 2.0,
+            miter_limit: 10.0,
+            ..Default::default()
+        };
+        let bounds = glyph_rect(&canvas, &path, Transform::identity(), Transform::identity(), &gs).expect("bounds");
+        // A 20 degree apex under a 2 wide stroke miters 1 / sin(10 degrees) = 5.76 past the apex. ~keep
+        assert!(
+            bounds.y() <= 34,
+            "the miter tip at y 34.24 is inside the bounds, got top {}",
+            bounds.y()
+        );
+    }
 }
