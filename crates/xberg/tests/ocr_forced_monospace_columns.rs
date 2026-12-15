@@ -9,6 +9,19 @@ mod helpers;
 use helpers::{extract_uri_document_blocking, get_test_file_path, skip_if_missing};
 use xberg::core::config::{ExtractionConfig, OcrConfig, OutputFormat};
 
+/// Whether one output line holds the whole row. Only the spacing within the line is normalized.
+fn contains_row(text: &str, row: &str) -> bool {
+    text.lines()
+        .any(|line| line.split_whitespace().collect::<Vec<_>>().join(" ").contains(row))
+}
+
+#[test]
+fn should_match_a_row_only_within_one_output_line() {
+    let row = "Stripe Settlement +9,250.25";
+    assert!(contains_row("11/04 Stripe   Settlement    +9,250.25\n", row));
+    assert!(!contains_row("11/04 Stripe Settlement\n+9,250.25", row));
+}
+
 fn assert_rows_stay_whole(fixture: &str, output_format: OutputFormat, rows: &[&str]) {
     if skip_if_missing(fixture) {
         return;
@@ -27,10 +40,9 @@ fn assert_rows_stay_whole(fixture: &str, output_format: OutputFormat, rows: &[&s
     let document = extract_uri_document_blocking(get_test_file_path(fixture), Some("application/pdf"), &config)
         .expect("forced OCR of a monospace table page must succeed");
 
-    let text = document.content.split_whitespace().collect::<Vec<_>>().join(" ");
     for row in rows {
         assert!(
-            text.contains(row),
+            contains_row(&document.content, row),
             "{fixture}: the row `{row}` must be read whole:\n{}",
             document.content
         );
