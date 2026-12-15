@@ -862,6 +862,9 @@ pub struct PdfDocument {
     /// single-colour projections, keyed by stream reference and declared `/N`. A failed build is
     /// cached as `None` so a bad profile is not inflated again per colour. Bounded at 64 entries. ~keep
     icc_projection_cache: Mutex<BoundedEntryCache<(ObjectRef, i64), Option<Arc<crate::color::Transform>>>>,
+    /// Embedded profiles and their transforms, shared by the renderer and the images it and the
+    /// extractor decode. Behind an `Arc` so an image can keep it after the call that built it.
+    pub(crate) icc_cache: Arc<crate::color::DocumentIccCache>,
     /// Donated companions to `font_set_cache` and `font_fingerprint_cache`,
     /// keyed identically. Holds the SAME dictionary's font set after TrueType cmap donation
     /// has run only among fonts that dictionary itself resolves — never against fonts a

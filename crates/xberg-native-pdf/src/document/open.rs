@@ -308,6 +308,7 @@ impl PdfDocument {
             font_fingerprint_cache: Mutex::new(BoundedEntryCache::new(256)),
             font_name_set_cache: Mutex::new(BoundedEntryCache::new(256)),
             icc_projection_cache: Mutex::new(BoundedEntryCache::new(64)),
+            icc_cache: Arc::new(crate::color::DocumentIccCache::new()),
             font_set_donated_cache: Mutex::new(BoundedEntryCache::new(256)),
             font_fingerprint_donated_cache: Mutex::new(BoundedEntryCache::new(256)),
             #[cfg(test)]
@@ -743,6 +744,7 @@ impl PdfDocument {
                 cache.clear();
             }
             self.page_content_cache.lock_or_recover().clear();
+            self.icc_cache.clear();
             // The page tree may decrypt to something else: drop every page read from it. The count
             // is cleared after the generation moves on, so a count read before either stored first
             // and is cleared here or fails the generation check in `cache_page_count`. ~keep
