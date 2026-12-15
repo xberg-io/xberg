@@ -1,5 +1,5 @@
-//! The outline, structure-tree, form, optional-content and article-thread readers share the cached
-//! catalog and objects instead of deep-copying them on each read (#3840).
+//! The outline, structure-tree, form, optional-content, article-thread and page-tree readers share the
+//! cached catalog and objects instead of deep-copying them on each read (#3840).
 
 use crate::document::PdfDocument;
 use crate::extractors::forms::FormExtractor;
@@ -176,6 +176,17 @@ fn should_copy_no_cached_object_when_reading_form_fields() {
                 .expect("visible")
                 .is_empty()
         );
+    });
+
+    assert_eq!(copied, (0, Vec::new()));
+}
+
+#[test]
+fn should_copy_no_cached_object_when_walking_the_page_tree() {
+    let doc = indirect_everything();
+
+    let copied = copies(&doc, || {
+        assert_eq!(doc.all_page_refs().expect("page refs"), [ObjectRef::new(3, 0)]);
     });
 
     assert_eq!(copied, (0, Vec::new()));
