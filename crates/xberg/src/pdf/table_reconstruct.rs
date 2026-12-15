@@ -3748,6 +3748,31 @@ mod tests {
         assert_eq!(segments_to_words(&[watermark], 800.0).len(), 1);
     }
 
+    /// A watermark whose upright origin is negative would lift the page's frame; the overlay must not.
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_watermark_with_a_negative_origin_lifts_no_frame_only_while_the_body_outweighs_it() {
+        let body = make_seg("Upright ledger body text", 100.0, 700.0, 140.0, 10.0);
+        let mut watermark = make_seg("SPECIMEN", 500.0, 100.0, 200.0, 30.0);
+        watermark.rotation_degrees = 135.0;
+
+        assert!(
+            rotation_lifts_for_page(std::slice::from_ref(&watermark), 800.0)
+                .iter()
+                .any(|lift| lift.advance_offset > 0.0),
+            "the fixture must lift when it stands alone"
+        );
+        assert!(page_has_lifted_rotation_frame(std::slice::from_ref(&watermark), 800.0));
+        assert!(!page_has_lifted_rotation_frame(
+            &[body.clone(), watermark.clone()],
+            800.0
+        ));
+
+        let mut heavy = watermark.clone();
+        heavy.text = "SPECIMEN COPY DO NOT USE OR COPY".to_string();
+        assert!(page_has_lifted_rotation_frame(&[body, heavy], 800.0));
+    }
+
     #[cfg(feature = "pdf")]
     #[test]
     fn test_segments_to_words_multiple() {
