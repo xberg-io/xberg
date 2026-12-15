@@ -578,3 +578,66 @@ fn annotation_objects_missing_from_the_xref_are_not_overwritten() {
         [vec!["existing", "unindexed", "new"], vec!["existing", "unindexed"]]
     );
 }
+
+#[test]
+fn an_indirect_annots_array_above_its_entries_is_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    // The array (6) is the highest object and is missing from the xref; its only entry (5) is indexed. ~keep
+    pdf.extend_from_slice(b"6 0 obj\n[5 0 R]\nendobj\n");
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, "<< /Type /Page /Parent 2 0 R /Annots 6 0 R >>"),
+        (4, "<< /Length 0 >>\nstream\n\nendstream"),
+        (
+            5,
+            "<< /Type /Annot /Subtype /Text /Rect [0 0 10 10] /Contents (existing) >>",
+        ),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let document = PdfDocument::from_bytes(finish_pdf(pdf, offsets)).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let document = PdfDocument::from_bytes(written).expect("the written document opens");
+    let contents: Vec<_> = document
+        .get_annotations(0)
+        .expect("annotations are read")
+        .into_iter()
+        .filter_map(|annotation| annotation.contents)
+        .collect();
+    assert_eq!(contents, ["existing", "new"]);
+}
+
+#[test]
+fn an_unreferenced_object_above_a_stale_trailer_size_is_not_overwritten() {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (id, body) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>"),
+        (3, "<< /Type /Page /Parent 2 0 R >>"),
+        (4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ] {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let mut source = finish_pdf(pdf, offsets);
+    let size = source
+        .windows(7)
+        .position(|window| window == b"/Size 5")
+        .expect("the trailer declares /Size");
+    source[size..size + 7].copy_from_slice(b"/Size 4");
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert!(!appended.contains("\n4 0 obj\n"), "{appended}");
+    assert!(appended.contains("5 0 obj\n"), "{appended}");
+}

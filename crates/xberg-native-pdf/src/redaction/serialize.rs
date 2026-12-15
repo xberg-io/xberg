@@ -469,6 +469,19 @@ mod tests {
     }
 
     #[test]
+    fn a_font_name_in_tf_is_escaped() {
+        let mut out = Vec::new();
+        serialize_operator(
+            &mut out,
+            &Operator::Tf {
+                font: "F 1".to_string(),
+                size: 12.0,
+            },
+        );
+        assert_eq!(s(&out), "/F#201 12.000000 Tf\n");
+    }
+
+    #[test]
     fn printable_string_is_literal_with_three_escapes() {
         let mut out = Vec::new();
         write_pdf_string(&mut out, b"Hello (World) \\ test");

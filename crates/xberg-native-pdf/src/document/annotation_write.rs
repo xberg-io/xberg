@@ -508,4 +508,19 @@ mod tests {
         let source = b"%PDF-1.6\nstartxref\n10\n%%EOF\n1 0 obj\n<< >>\nendobj\nstartxref\n42\n%%EOF\n";
         assert_eq!(last_startxref_offset(source), Some(42));
     }
+
+    #[test]
+    fn the_annots_array_reference_bounds_the_highest_number_alongside_its_entries() {
+        use crate::object::{Object, ObjectRef};
+
+        let mut dict = std::collections::HashMap::new();
+        dict.insert("Annots".to_string(), Object::Reference(ObjectRef::new(9, 0)));
+        let update = PageUpdate {
+            page_ref: ObjectRef::new(3, 0),
+            dict,
+            annots: vec![Object::Reference(ObjectRef::new(5, 0))],
+            additions: Vec::new(),
+        };
+        assert_eq!(update.highest_referenced_id(), 9);
+    }
 }
