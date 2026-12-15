@@ -41,7 +41,8 @@ pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
 /// after a recovered string meets the next `(` before that end, so a new scan for each string costs the square
 /// of the stream length. The first unclosed string records which later `(` never close either; a later
 /// question about one of them scans only the recovery lookahead. A dictionary and a hex string keep the same
-/// kind of record: the `<<` that never close, and the point after which no `>` is left.
+/// kind of record: the `<<` that never close, and the point after which no `>` is left. The `<<` are kept by
+/// offset, so a question about one costs a lookup however many of them the stream holds.
 ///
 /// A dictionary or hex string that never closes reads up to the recovery lookahead for its stop line, and the
 /// next one that never closes reads most of the same bytes again; a run of `<<` read from both parities has no
@@ -53,7 +54,8 @@ pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
 pub(super) struct StringEnds<'a> {
     data: &'a [u8],
     unclosed: Option<UnclosedParens>,
-    unclosed_dicts: Vec<UnclosedDicts>,
+    /// Each `<<` that a scan found never to close, with the first string of that scan that never closes.
+    unclosed_dicts: BTreeMap<usize, Option<usize>>,
     no_gt_from: Option<usize>,
     recovery_scanned: usize,
     stop_lines: StopLines,
@@ -67,7 +69,7 @@ impl<'a> StringEnds<'a> {
         Self {
             data,
             unclosed: None,
-            unclosed_dicts: Vec::new(),
+            unclosed_dicts: BTreeMap::new(),
             no_gt_from: None,
             recovery_scanned: 0,
             stop_lines: StopLines::default(),
@@ -97,21 +99,22 @@ impl<'a> StringEnds<'a> {
     /// [`Self::dict_end`] at a call site that read what `base` names before this module: the budget never refuses
     /// that read, and a walk that the budget ends answers as that read did.
     pub(super) fn dict_end_as(&mut self, open: usize, base: BaseRead) -> StringEnd {
-        if !self.unclosed_dicts.iter().any(|record| record.holds(open)) {
+        count_scan_step();
+        if !self.unclosed_dicts.contains_key(&open) {
             match self.scan_dictionary(open, base == BaseRead::Nothing) {
                 DictScan::Closed(end) => return StringEnd::Closed(end),
-                // Every record is kept: a run of `<<` read from both parities has one record for each. ~keep
-                DictScan::Open(record) => self.unclosed_dicts.push(record),
+                // The `<<` of every scan are kept: a run of `<<` read from both parities has one scan for each.
+                // Two scans that hold the same `<<` read alike from it on, so both name the same string. ~keep
+                DictScan::Open { openers, string } => {
+                    self.unclosed_dicts
+                        .extend(openers.into_iter().map(|opener| (opener, string)));
+                }
                 // The refused scan spent what was left, so the walk below reads nothing and answers
                 // `OutOfBudget`. ~keep
                 DictScan::OutOfBudget => {}
             }
         }
-        let string = self
-            .unclosed_dicts
-            .iter()
-            .find(|record| record.holds(open))
-            .and_then(|record| record.string);
+        let string = self.unclosed_dicts.get(&open).copied().flatten();
         match self.open_recovery_end(open, open + 2, string.unwrap_or(usize::MAX)) {
             Walk::StopLine(end) => StringEnd::Recovered(end),
             Walk::Paren(string) => self.string_end(string, base != BaseRead::ToCloseAndString),
@@ -256,7 +259,7 @@ impl<'a> StringEnds<'a> {
             }
         }
         self.recovery_scanned += pos - open;
-        Some(DictScan::Open(UnclosedDicts { openers, string }))
+        Some(DictScan::Open { openers, string })
     }
 
     /// The index after the `)` that closes the string that opens at `data[open]`, or `None` when the data ends
@@ -573,7 +576,8 @@ fn escape_len(data: &[u8], i: usize) -> usize {
 
 #[cfg(test)]
 thread_local! {
-    /// Bytes the string scans of this module have stepped over on this thread; tests bound the work of a scanner.
+    /// Bytes the string scans of this module have stepped over on this thread, and one step for each question
+    /// about a dictionary; tests bound the work of a scanner.
     pub(super) static SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -616,24 +620,6 @@ fn closing_hex_end(data: &[u8], open: usize) -> Option<usize> {
     None
 }
 
-/// A dictionary at `from` that reaches the end of the data unclosed, and every `<<` after it that never closes
-/// either.
-///
-/// The scan from a `<<` reads each token after it the same way whatever came before, so the `<<` still open at
-/// the end of the scan from `from` are the ones that never close: a later question about one of them needs no
-/// scan to the end of the data.
-struct UnclosedDicts {
-    openers: Vec<usize>,
-    /// The first string of the scan that never closes, which ends every dictionary of `openers` at its stop line.
-    string: Option<usize>,
-}
-
-impl UnclosedDicts {
-    fn holds(&self, open: usize) -> bool {
-        self.openers.binary_search(&open).is_ok()
-    }
-}
-
 /// How the walk from an opener that never closes ends.
 enum Walk {
     /// At the start of a stop line that lies wholly inside the window of the opener.
@@ -660,7 +646,14 @@ pub(super) enum BaseRead {
 
 enum DictScan {
     Closed(usize),
-    Open(UnclosedDicts),
+    /// The dictionary reaches the end of the data unclosed, and so does every `<<` of `openers`, the ones still
+    /// open at the end of the scan: the scan from a `<<` reads each token after it the same way whatever came
+    /// before, so a later question about one of them needs no scan to the end of the data. `string` is the
+    /// first string of the scan that never closes, which ends each of them at its stop line.
+    Open {
+        openers: Vec<usize>,
+        string: Option<usize>,
+    },
     /// The scan used up the budget of the stream before it found an end.
     OutOfBudget,
 }
