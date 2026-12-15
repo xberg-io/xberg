@@ -7,6 +7,7 @@ impl PageRenderer {
     pub fn new(options: RenderOptions) -> Self {
         Self {
             options,
+            canvas_limits: None,
             source_image_budget: None,
             reported_source_budget_exceeded: false,
             text_contrast_probe: None,

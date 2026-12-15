@@ -59,4 +59,7 @@ pub use crate::core::config::HierarchyConfig;
 #[cfg(feature = "pdf")]
 pub use error::PdfError;
 #[cfg(feature = "pdf")]
-pub use render::{PdfPageRenderLimits, PdfRenderSession, render_pdf_page_to_png_with_limits};
+pub use render::{
+    BoundedPdfRenderSession, PdfPageRenderLimits, PdfRenderSession, PdfRenderSessionLimits,
+    render_pdf_page_to_png_with_limits,
+};

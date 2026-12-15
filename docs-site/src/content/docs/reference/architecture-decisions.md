@@ -33,3 +33,4 @@ same change as a new record.
 | [0026](https://github.com/xberg-io/xberg/blob/main/adrs/0026-detect-national-identifiers-with-generic-pii-categories-and-clean-room.md) | Detect national identifiers with generic PII categories and clean-room validators | accepted | 2026-12-04 |
 | [0028](https://github.com/xberg-io/xberg/blob/main/adrs/0028-recognize-full-page-handwriting-by-segmenting-lines-for-a-line-recognizer.md) | Recognize full-page handwriting by segmenting lines for a line recognizer | proposed | 2026-12-05 |
 | [0030](https://github.com/xberg-io/xberg/blob/main/adrs/0030-expose-a-bounded-single-page-pdf-render-worker-entry-point.md) | Expose a bounded single-page PDF render worker entry point | proposed | 2026-12-15 |
+| [0031](https://github.com/xberg-io/xberg/blob/main/adrs/0031-expose-a-bounded-open-once-pdf-raster-session.md) | Expose a bounded open-once PDF raster session | proposed | 2026-12-16 |
