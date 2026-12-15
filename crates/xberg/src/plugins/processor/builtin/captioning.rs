@@ -18,6 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::task::JoinSet;
 
+use super::mime_for_format;
 use crate::RegionKind;
 use crate::Result;
 use crate::core::config::{CaptionAltTextMode, CaptioningConfig, ExtractionConfig};
@@ -256,19 +257,6 @@ fn image_is_caption_candidate(image: &ExtractedImage, min_area: u64) -> bool {
     match (image.width, image.height) {
         (Some(w), Some(h)) => u64::from(w) * u64::from(h) >= min_area,
         _ => true,
-    }
-}
-
-/// Map an [`ExtractedImage::format`] string into a MIME type the VLM call accepts.
-fn mime_for_format(format: &str) -> &'static str {
-    match format.to_ascii_lowercase().as_str() {
-        "jpeg" | "jpg" => "image/jpeg",
-        "png" => "image/png",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        "bmp" => "image/bmp",
-        "tiff" | "tif" => "image/tiff",
-        _ => "image/png",
     }
 }
 

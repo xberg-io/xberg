@@ -527,6 +527,13 @@ pub struct ExtractionConfig {
     #[cfg_attr(feature = "alef-meta", alef(since = "1.0.0"))]
     pub captioning: Option<super::super::captioning::CaptioningConfig>,
 
+    /// Model-backed image-classification configuration. When set, the
+    /// image-classification post-processor runs at the Middle stage and refines
+    /// `ExtractedImage::image_kind` wherever the heuristic cascade was unsure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub image_classification: Option<super::super::image_classification::ImageClassificationConfig>,
+
     /// Enable QR-code detection in extracted images. When `true`, the QR post-processor
     /// runs at the Middle stage and populates `ExtractedImage::qr_codes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -702,6 +709,7 @@ impl Default for ExtractionConfig {
             page_classification: None,
             chunk_classification: None,
             captioning: None,
+            image_classification: None,
             qr_codes: None,
             cancel_token: None,
             pdf_region_ocr_calls: None,
@@ -1135,6 +1143,10 @@ impl ExtractionConfig {
                 self.chunk_classification.as_ref().map(|config| &config.llm),
             ),
             ("captioning.llm", self.captioning.as_ref().map(|config| &config.llm)),
+            (
+                "image_classification.llm",
+                self.image_classification.as_ref().map(|config| &config.llm),
+            ),
         ];
         for (path, llm) in configs {
             if let Some(llm) = llm {
@@ -1301,9 +1313,10 @@ impl ExtractionConfig {
     /// Returns `true` when a CONTAINER document (DOCX, PPT, PPTX, HTML, ...) needs
     /// to read an embedded image's binary data out of its archive or source.
     ///
-    /// True when `config.images.extract_images` is set, captioning is configured, QR-code
-    /// detection is enabled, or embedded images get OCR'd. All four consume the bytes:
-    /// captioning and QR-code detection regardless of whether the caller also requested
+    /// True when `config.images.extract_images` is set, captioning or model-backed image
+    /// classification is configured, QR-code detection is enabled, or embedded images get
+    /// OCR'd. All five consume the bytes: captioning, image classification and QR-code
+    /// detection regardless of whether the caller also requested
     /// image extraction, and embedded-image OCR because the OCR path reads the same bytes
     /// the container would otherwise skip (GH#1662): before the OCR disjunct existed, a
     /// container asked this question, was told no, and attached an image with an empty
@@ -1317,6 +1330,7 @@ impl ExtractionConfig {
         self.images.as_ref().is_some_and(|i| i.extract_images)
             || self.runs_ocr_on_embedded_images()
             || self.captioning.is_some()
+            || self.image_classification.is_some()
             || self.qr_codes == Some(true)
     }
 
