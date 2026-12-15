@@ -12,7 +12,7 @@ use crate::rendering::ext_gstate::ExtGStateFont;
 /// The `/Font` entry of the named ExtGState in `resources`, if it has a usable one.
 /// Containers are read in place; only an indirect one is loaded, and the state is parsed only
 /// when it has a `/Font`, so a page of thousands of states copies none of them.
-pub(super) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name: &str) -> Option<ExtGStateFont> {
+pub(crate) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name: &str) -> Option<ExtGStateFont> {
     let shared = |object: &Object| {
         object
             .as_reference()

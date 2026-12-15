@@ -828,6 +828,20 @@ enum ScanFont {
     ExtGState(String),
 }
 
+impl ScanFont {
+    fn operator(&self) -> Operator {
+        match self {
+            ScanFont::Tf(font, size) => Operator::Tf {
+                font: font.clone(),
+                size: *size,
+            },
+            ScanFont::ExtGState(dict_name) => Operator::SetExtGState {
+                dict_name: dict_name.clone(),
+            },
+        }
+    }
+}
+
 /// Lightweight forward scan that tracks graphics state across the full content stream.
 ///
 /// Scans the stream recognizing only `q`, `Q`, `cm`, `Tf`, `gs`, the persistent
@@ -1001,12 +1015,11 @@ fn forward_scan_ctm(
                     num_count = 0;
                 }
                 b"gs" => {
-                    if let Some(raw) = &last_name {
-                        let name = crate::lexer::decode_name_escapes(raw.as_bytes());
-                        if gs_selects_font(&name) {
-                            current_font_idx = Some(font_table.len());
-                            font_table.push(ScanFont::ExtGState(name));
-                        }
+                    if let Some(name) = &last_name
+                        && gs_selects_font(name)
+                    {
+                        current_font_idx = Some(font_table.len());
+                        font_table.push(ScanFont::ExtGState(name.clone()));
                     }
                     num_count = 0;
                 }
@@ -1135,7 +1148,7 @@ fn forward_scan_ctm(
             {
                 i += 1;
             }
-            last_name = std::str::from_utf8(&data[name_start..i]).ok().map(|s| s.to_string());
+            last_name = Some(crate::lexer::decode_name_escapes(&data[name_start..i]));
             num_count = 0;
             continue;
         }
@@ -1207,7 +1220,7 @@ fn record_scan_font(
         return;
     };
     let idx = font_table.len();
-    font_table.push(ScanFont::Tf(crate::lexer::decode_name_escapes(name.as_bytes()), size));
+    font_table.push(ScanFont::Tf(name.clone(), size));
     *current_font_idx = Some(idx);
 }
 
@@ -1372,6 +1385,14 @@ enum PrescanResult {
     Empty,
     /// Text regions found with complete CTM context from backward scan alone.
     Regions(Vec<(usize, usize)>),
+    /// Text regions found by the backward scan, with a font selected outside them. Each region
+    /// keeps its bounds, and so its marked-content scope, and is preceded by the font in force
+    /// at its start.
+    RegionsWithFonts {
+        regions: Vec<(usize, usize)>,
+        /// One entry per region, in the same order as `regions`.
+        fonts: Vec<Option<ScanFont>>,
+    },
     /// Text regions with graphics state from a forward CTM scan.
     ///
     /// Used when the backward scan hit the 4KB limit for at least one BT,
@@ -1391,6 +1412,7 @@ impl PrescanResult {
         match self {
             PrescanResult::Empty => &[],
             PrescanResult::Regions(r) => r,
+            PrescanResult::RegionsWithFonts { regions, .. } => regions,
             PrescanResult::RegionsWithCtm { regions, .. } => regions,
         }
     }
@@ -1506,7 +1528,12 @@ fn prescan_text_regions(data: &[u8], gs_selects_font: &mut dyn FnMut(&str) -> bo
     }
 
     if selects_font_outside(data, &merged, &mut gs_selects_font) {
-        return build_ctm_regions(data, &text_positions, &mut gs_selects_font);
+        let starts: Vec<usize> = merged.iter().map(|&(start, _)| start).collect();
+        let states = forward_scan_ctm(data, &starts, &mut gs_selects_font)?;
+        return Some(PrescanResult::RegionsWithFonts {
+            regions: merged,
+            fonts: states.into_iter().map(|state| state.font).collect(),
+        });
     }
 
     Some(PrescanResult::Regions(merged))
@@ -1542,9 +1569,7 @@ fn gs_operand(data: &[u8], pos: usize) -> Option<String> {
         return None;
     }
     let name = data[start + 1..pos].split(|&b| is_whitespace_or_delimiter(b)).next()?;
-    std::str::from_utf8(name)
-        .ok()
-        .map(|name| crate::lexer::decode_name_escapes(name.as_bytes()))
+    Some(crate::lexer::decode_name_escapes(name))
 }
 
 /// Whether `b` delimits a token boundary (whitespace or a PDF delimiter
@@ -2096,15 +2121,8 @@ where
         // Inject font state if the forward scan tracked one.
         // This handles BT blocks that inherit Tf from a prior
         // scope instead of setting their own. ~keep
-        match &state.font {
-            Some(ScanFont::Tf(font, size)) => handler(Operator::Tf {
-                font: font.clone(),
-                size: *size,
-            })?,
-            Some(ScanFont::ExtGState(dict_name)) => handler(Operator::SetExtGState {
-                dict_name: dict_name.clone(),
-            })?,
-            None => {}
+        if let Some(font) = &state.font {
+            handler(font.operator())?;
         }
         // Re-inject inherited text state the same way. These
         // parameters persist across BT/ET, so a region may rely
@@ -2183,6 +2201,15 @@ where
             PrescanResult::Empty => return Ok(()),
             PrescanResult::Regions(regions) => {
                 for (start, end) in &regions {
+                    parse_region_text_only(&data[*start..*end], &mut handler, false)?;
+                }
+                return Ok(());
+            }
+            PrescanResult::RegionsWithFonts { regions, fonts } => {
+                for ((start, end), font) in regions.iter().zip(&fonts) {
+                    if let Some(font) = font {
+                        handler(font.operator())?;
+                    }
                     parse_region_text_only(&data[*start..*end], &mut handler, false)?;
                 }
                 return Ok(());
@@ -4315,12 +4342,7 @@ fn parse_name_fast(data: &[u8], start: usize) -> (String, usize) {
         i += 1;
     }
     let raw = &data[name_start..i];
-    let name = if raw.contains(&b'#') {
-        crate::lexer::decode_name_escapes(raw)
-    } else {
-        String::from_utf8_lossy(raw).to_string()
-    };
-    (name, i)
+    (crate::lexer::decode_name_escapes(raw), i)
 }
 
 /// Right-aligns the operands a fixed-arity operator is defined by.
@@ -6873,6 +6895,35 @@ mod tests {
                     .any(|op| matches!(op, Operator::SetExtGState { dict_name } if dict_name == "GS#0")),
                 "{ops:?}"
             );
+        }
+    }
+
+    /// A name with a raw byte above 0x7F and its `#XX` spelling are one name (§7.3.5), in the
+    /// forward scan, the `gs` operand of the region check and the reader inside a text object.
+    #[test]
+    fn a_large_stream_keeps_a_font_name_that_holds_a_raw_byte() {
+        let shown_font = |head: &[u8], gs: &str| {
+            let mut ops = Vec::new();
+            parse_and_execute_text_only_with_fonts(&padded_prescan_stream(head, b""), &mut |name| name == gs, |op| {
+                ops.push(op);
+                Ok(())
+            })
+            .unwrap();
+            ops.into_iter()
+                .take_while(|op| !matches!(op, Operator::Tj { .. }))
+                .filter_map(|op| match op {
+                    Operator::Tf { font, .. } => Some(font),
+                    Operator::SetExtGState { dict_name } => Some(dict_name),
+                    _ => None,
+                })
+                .last()
+        };
+        for (head, expected) in [
+            (&b"/F1 12 Tf q /F\xE9 24 Tf BT (ABC) Tj ET Q\n"[..], "F\u{e9}"),
+            (&b"/F1 12 Tf /G\xE9 gs BT (ABC) Tj ET\n"[..], "G\u{e9}"),
+            (&b"BT /F\xE9 12 Tf (ABC) Tj ET\n"[..], "F\u{e9}"),
+        ] {
+            assert_eq!(shown_font(head, "G\u{e9}").as_deref(), Some(expected), "{head:?}");
         }
     }
 

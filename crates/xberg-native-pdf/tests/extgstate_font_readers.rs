@@ -4,6 +4,10 @@
 mod common;
 
 use common::build_pdf_from_objects;
+use std::collections::HashMap;
+use std::sync::Arc;
+use xberg_native_pdf::fonts::FontInfo;
+use xberg_native_pdf::object::Object;
 use xberg_native_pdf::rendering::{RenderOptions, render_page, render_separations};
 use xberg_native_pdf::{
     FontInfoMetrics, PdfDocument, RedactionOptions, RedactionRegion, RegionSet, redact_content_stream,
@@ -114,15 +118,30 @@ fn small_text_probe_takes_a_font_selected_only_by_ext_g_state() {
     assert!(!probe(format!("/GS0 gs BT 20 60 Td ({text}) Tj ET"), "/ca 1"));
 }
 
+/// The fonts of the `/Font` entry of `resources`, loaded.
+fn page_fonts(doc: &PdfDocument, resources: &Object) -> HashMap<String, Arc<FontInfo>> {
+    resources
+        .as_dict()
+        .and_then(|resources| resources.get("Font"))
+        .and_then(|fonts| fonts.as_dict().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, font)| (name, doc.get_or_load_font_for_rendering(&font).expect("font loads")))
+        .collect()
+}
+
 /// Redacts a box over the last glyph of `SECRET` as the extractor places it, and returns the
 /// number of glyphs removed and the rewritten stream.
 fn redact_last_glyph(content: &str, resources: &str) -> (usize, String) {
-    let font = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
-    let doc = open(page(
-        content,
-        resources,
-        vec![(5, font.to_string()), (7, font.to_string())],
-    ));
+    // Font 7 advances twice as far as font 5, so measuring with the wrong one moves the box.
+    let font = |advance: u32| {
+        format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding \
+             /FirstChar 32 /LastChar 90 /Widths [{}] >>",
+            vec![advance.to_string(); 59].join(" ")
+        )
+    };
+    let doc = open(page(content, resources, vec![(5, font(500)), (7, font(1000))]));
     let chars = doc.extract_chars(0).expect("chars extract");
     let last = chars.iter().rfind(|c| c.char == 'T').expect("the word ends in T");
     let mut regions = RegionSet::new(0);
@@ -134,15 +153,7 @@ fn redact_last_glyph(content: &str, resources: &str) -> (usize, String) {
         None,
     ));
     let resources = doc.get_page_resources(0).expect("page resources");
-    let page_fonts = resources
-        .as_dict()
-        .and_then(|resources| resources.get("Font"))
-        .and_then(|fonts| fonts.as_dict().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(name, font)| (name, doc.get_or_load_font_for_rendering(&font).expect("font loads")))
-        .collect();
-    let metrics = FontInfoMetrics::new(page_fonts).with_ext_g_states(&doc, &resources);
+    let metrics = FontInfoMetrics::new(page_fonts(&doc, &resources)).with_ext_g_states(&doc, &resources);
     let (out, report) = redact_content_stream(content.as_bytes(), &regions, &RedactionOptions::default(), &metrics)
         .expect("redaction runs");
     (report.glyphs_removed, String::from_utf8_lossy(&out).into_owned())
@@ -158,7 +169,7 @@ fn redaction_measures_glyphs_with_the_ext_g_state_font() {
     ] {
         let (removed, out) = redact_last_glyph(content, resources);
         assert_eq!(removed, 1, "{content}: {out}");
-        assert!(!out.contains("SECRET"), "{content}: {out}");
+        assert!(out.contains("(SECRE)"), "{content}: {out}");
     }
 }
 
@@ -168,6 +179,7 @@ fn redaction_restores_the_font_an_ext_g_state_replaced_inside_q() {
     let content = "BT /F1 24 Tf ET q /GS0 gs Q BT 20 100 Td (SECRET) Tj ET";
     let (removed, out) = redact_last_glyph(content, resources);
     assert_eq!(removed, 1, "{out}");
+    assert!(out.contains("(SECRE)"), "{out}");
 }
 
 /// `content` with enough path painting at the marker `|` to take the large-stream path.
@@ -199,6 +211,39 @@ fn large_stream_extracts_the_same_text_as_a_small_one_under_ext_g_state_fonts() 
         let (small, large) = padded(content);
         assert_eq!(words(two_font_page(&small, 12)), expected, "small: {content}");
         assert_eq!(words(two_font_page(&large, 12)), expected, "large: {content}");
+    }
+}
+
+#[test]
+fn a_large_stream_keeps_the_marked_content_scope_of_a_region_when_a_font_stands_outside_it() {
+    let content = format!(
+        "/F1 12 Tf q /Span << /ActualText (replacement) >> BDC {}BT /F1 12 Tf 20 60 Td (x) Tj ET EMC Q |",
+        " ".repeat(300)
+    );
+    let (small, large) = padded(&content);
+    assert_eq!(words(two_font_page(&small, 12)), "replacement");
+    assert_eq!(words(two_font_page(&large, 12)), "replacement");
+}
+
+#[test]
+fn redaction_refuses_a_type3_font_whose_matrix_the_metrics_cannot_represent() {
+    let type3 = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [1 0 0 1 0 0] \
+                 /CharProcs << >> /Encoding << /Type /Encoding /Differences [65 /A /B] >> \
+                 /FirstChar 65 /LastChar 66 /Widths [10 10] >>";
+    for (content, resources) in [
+        (
+            "/GS0 gs BT 100 100 Td (AB) Tj ET",
+            "/ExtGState << /GS0 << /Font [5 0 R 1] >> >>",
+        ),
+        ("BT /F1 1 Tf 100 100 Td (AB) Tj ET", "/Font << /F1 5 0 R >>"),
+    ] {
+        let doc = open(page(content, resources, vec![(5, type3.to_string())]));
+        let resources = doc.get_page_resources(0).expect("page resources");
+        let metrics = FontInfoMetrics::new(page_fonts(&doc, &resources)).with_ext_g_states(&doc, &resources);
+        let mut regions = RegionSet::new(0);
+        regions.push(RedactionRegion::from_rect(110.0, 99.0, 120.0, 101.0, None));
+        let result = redact_content_stream(content.as_bytes(), &regions, &RedactionOptions::default(), &metrics);
+        assert!(result.is_err(), "{content}: {result:?}");
     }
 }
 
@@ -258,4 +303,47 @@ fn text_selected_only_by_an_indirect_ext_g_state_is_not_taken_for_a_text_free_pa
         vec![helvetica(5, "/X /Y /Z"), (8, "<< /Font [5 0 R 24] >>".to_string())],
     );
     assert_eq!(words(bytes), "XYZ");
+}
+
+/// The document font cache holds 512 fonts, so a form with more than that evicts the font the page
+/// selected, and a pattern cell that names it loads it again as a second object.
+#[test]
+fn an_ext_g_state_type3_font_still_paints_after_a_nested_scope_reloads_it() {
+    let others: Vec<u32> = (100..700).collect();
+    let fonts: String = others.iter().map(|id| format!("/O{id} {id} 0 R ")).collect();
+    let build = |cell: &str| {
+        let mut extra = vec![
+            (
+                5,
+                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+                 /CharProcs << /A 6 0 R >> /Encoding << /Type /Encoding /Differences [65 /A] >> \
+                 /FirstChar 65 /LastChar 65 /Widths [1000] >>"
+                    .to_string(),
+            ),
+            stream(6, "", "1000 0 d0 0 0 1000 1000 re f"),
+            stream(
+                8,
+                &format!("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << {fonts}>> >>"),
+                "",
+            ),
+            stream(
+                9,
+                "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+                 /Resources << /Font << /~gs#205#200 5 0 R >> /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >>",
+                cell,
+            ),
+        ];
+        extra.extend(others.iter().map(|&id| helvetica(id, "/X")));
+        page(
+            "/GS0 gs /Fm Do q /Pattern cs /P0 scn 0 0 10 10 re f Q 0 g BT 100 60 Td (A) Tj ET",
+            "/ExtGState << /GS0 << /Font [5 0 R 40] >> >> /XObject << /Fm 8 0 R >> /Pattern << /P0 9 0 R >>",
+            extra,
+        )
+    };
+    let without_gs = raster(build("0 0 5 5 re f"));
+    assert!(
+        without_gs.chunks(4).filter(|pixel| pixel[0] < 128).count() > 1000,
+        "the control paints the glyph"
+    );
+    assert_eq!(raster(build("/GS0 gs 0 0 5 5 re f")), without_gs);
 }

@@ -2901,6 +2901,7 @@ mod clustering;
 mod font_provenance;
 mod marked_content;
 mod operators;
+pub(crate) use operators::ext_g_state_font;
 mod ordering_snap;
 mod run;
 mod script_stack;

@@ -579,7 +579,7 @@ pub struct GraphicsStateStack {
 
 /// Deepest `q` nesting that keeps its own state. ISO 32000-1 Annex C suggests 28; hostile streams
 /// otherwise grow the stack one full state clone per byte pair.
-const MAX_GRAPHICS_STATE_DEPTH: usize = 256;
+pub(crate) const MAX_GRAPHICS_STATE_DEPTH: usize = 256;
 
 impl GraphicsStateStack {
     /// Create a new graphics state stack with an initial state.

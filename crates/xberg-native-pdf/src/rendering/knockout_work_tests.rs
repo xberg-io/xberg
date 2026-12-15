@@ -813,6 +813,27 @@ fn an_ext_g_state_font_raises_the_floor_as_the_equivalent_tf_does() {
     }
 }
 
+/// A scan that copies the `/ExtGState` dictionary for each `gs` makes 100 million entry copies
+/// here; reading it in place takes milliseconds, so the bound is far from both.
+#[test]
+fn a_gs_does_not_copy_the_ext_g_state_dictionary() {
+    let states: String = (0..10_000).map(|i| format!("/S{i} << /ca 1 >> ")).collect();
+    let resources = format!("/ExtGState << {states}>>");
+    let doc = pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << {resources} >> >>"),
+    ]);
+    let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let resources = doc.get_page_resources(0).expect("page resources");
+    let content: String = (0..10_000).map(|i| format!("/S{i} gs ")).collect();
+    let operators = crate::content::parse_content_stream(content.as_bytes()).expect("operators");
+    let started = std::time::Instant::now();
+    assert_eq!(renderer.painting_text_shows(&operators, &doc, &resources, Some(0)), 0);
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+}
+
 #[test]
 fn only_text_that_certainly_paints_a_side_raises_the_floor() {
     let show = "(M) Tj (M) Tj";

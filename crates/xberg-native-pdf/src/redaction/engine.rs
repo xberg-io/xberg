@@ -39,7 +39,8 @@ use std::sync::Arc;
 /// → font). The single source of glyph widths is `FontInfo`
 /// (`get_glyph_width`) — the *same* metric the text extractor uses, so
 /// the redactor's geometry cannot diverge from extraction (DRY). An unknown
-/// font, or any composite/Type0 font, is
+/// font, any composite/Type0 font, or a Type 3 font (whose `FontMatrix` these
+/// metrics do not apply) is
 /// reported non-simple so the engine refuses rather than under-redacts.
 pub struct FontInfoMetrics {
     fonts: HashMap<String, Arc<FontInfo>>,
@@ -116,9 +117,11 @@ impl FontMetrics for FontInfoMetrics {
 
     fn is_simple(&self, font: &str) -> bool {
         // Only single-byte simple fonts have a reliable byte→code→width
-        // path here. Type0/CID and unknown ⇒ refuse (fail closed). ~keep
+        // path here. Type0/CID and unknown ⇒ refuse (fail closed). So does
+        // Type 3: its widths are in `FontMatrix` glyph space (§9.6.5), not
+        // thousandths of the em, and its boxes are not the Latin ones. ~keep
         match self.fonts.get(font) {
-            Some(fi) => fi.subtype != "Type0",
+            Some(fi) => fi.subtype != "Type0" && fi.subtype != "Type3",
             None => false,
         }
     }
@@ -170,9 +173,10 @@ impl FontMetrics for FontInfoMetrics {
 /// secret is *removed*, then an opaque block is drawn over the area.
 ///
 /// # Errors
-/// - [`Error::Unsupported`] — a text show used a composite/Type0/unknown
-///   font while regions exist; redaction is **refused** rather than risk
-///   a silent under-redaction (fail closed).
+/// - [`Error::Unsupported`] — a text show used a composite/Type0/Type3/unknown
+///   font while regions exist, or `q` nests deeper than the text state is
+///   saved; redaction is **refused** rather than risk a silent
+///   under-redaction (fail closed).
 /// - [`Error::ParseError`] — the content stream did not parse.
 pub fn redact_content_stream(
     content: &[u8],
@@ -183,9 +187,16 @@ pub fn redact_content_stream(
     let ops = parse_content_stream(content)?;
     let te = redact_text_stream(&ops, regions, opts.edge_padding, fonts);
 
+    if te.excessive_nesting {
+        return Err(Error::Unsupported(
+            "destructive text redaction of a content stream that nests q too deeply is not \
+             supported; refusing rather than risk leaving recoverable text"
+                .to_string(),
+        ));
+    }
     if te.unsupported_font {
         return Err(Error::Unsupported(
-            "destructive text redaction of composite/Type0 font content is not yet \
+            "destructive text redaction of composite/Type0 or Type 3 font content is not yet \
              supported; refusing rather than risk leaving recoverable text"
                 .to_string(),
         ));
