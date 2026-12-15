@@ -61,6 +61,11 @@ async fn node_boxes_of_a_fully_scanned_pdf_are_in_page_points() {
                 bbox.y0 >= 0.0 && bbox.y0 < bbox.y1 && bbox.y1 <= page.height,
                 "{output_format:?}: {bbox:?} must lie inside the {page:?} page"
             );
+            // The fixture's text is in the top half, which a bottom-left origin puts above the middle.
+            assert!(
+                bbox.y0 > page.height / 2.0,
+                "{output_format:?}: {bbox:?} is upside down"
+            );
         }
     }
 }
