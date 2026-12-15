@@ -3962,6 +3962,96 @@ mod embedded_image_ocr_text_fold_tests {
         assert_eq!(custom_page_picture_text(&registry, "plain"), PagePictureText::None);
     }
 
+    /// The record of the withheld picture text is internal: no output format publishes it.
+    #[test]
+    fn the_withheld_picture_text_is_not_published_in_the_metadata() {
+        for output_format in [
+            crate::core::config::OutputFormat::Json,
+            crate::core::config::OutputFormat::Custom("dot".to_string()),
+        ] {
+            let mut document = one_page_document(image_element(0, 1), Some(PICTURE_WORDS));
+            fold_embedded_image_ocr_text_with_gap(
+                &mut document,
+                PagePictureText::AnchoredOnly,
+                #[cfg(not(target_arch = "wasm32"))]
+                None,
+            );
+
+            let result = crate::extraction::derive::derive_extraction_result(document, false, output_format.clone());
+
+            let published: Vec<_> = result
+                .metadata
+                .additional
+                .keys()
+                .filter(|key| key.starts_with("xberg:internal:"))
+                .collect();
+            assert!(published.is_empty(), "{output_format:?}: {published:?}");
+        }
+    }
+
+    /// The captioning prepass derives a copy of the document and takes its metadata back, so it
+    /// must not drop the record that the final derivation restores page content from.
+    #[cfg(feature = "captioning")]
+    #[tokio::test]
+    async fn the_captioning_prepass_keeps_the_withheld_picture_text() {
+        let mut document = one_page_document(image_element(0, 1), Some(PICTURE_WORDS));
+        fold_embedded_image_ocr_text_with_gap(
+            &mut document,
+            PagePictureText::None,
+            #[cfg(not(target_arch = "wasm32"))]
+            None,
+        );
+        // No renderer has this name, so both derivations fall back to plain.
+        let output_format = crate::core::config::OutputFormat::Custom("no-such-renderer".to_string());
+        let config = crate::core::config::ExtractionConfig {
+            captioning: Some(crate::core::config::CaptioningConfig {
+                llm: crate::core::config::LlmConfig::default(),
+                prompt: None,
+                min_image_area: 1,
+                alt_text: Default::default(),
+            }),
+            output_format: output_format.clone(),
+            ..Default::default()
+        };
+        let processors = std::sync::Arc::new(vec![
+            std::sync::Arc::new(IdleCaptioningProcessor) as super::PostProcessorHandle
+        ]);
+
+        super::run_captioning_prepass(&mut document, &config, false, &None, &processors)
+            .await
+            .expect("the prepass runs");
+        let result = crate::extraction::derive::derive_extraction_result(document, false, output_format);
+
+        let pages = result.pages.expect("the document has pages");
+        assert_eq!(pages[0].content, format!("{NATIVE_TEXT}\n\n{PICTURE_WORDS}"));
+    }
+
+    #[cfg(feature = "captioning")]
+    struct IdleCaptioningProcessor;
+
+    #[cfg(feature = "captioning")]
+    impl crate::plugins::Plugin for IdleCaptioningProcessor {
+        fn name(&self) -> &str {
+            super::CAPTIONING_PROCESSOR_NAME
+        }
+    }
+
+    #[cfg(feature = "captioning")]
+    #[async_trait::async_trait]
+    impl crate::plugins::PostProcessor for IdleCaptioningProcessor {
+        async fn process(
+            &self,
+            _result: &mut ExtractedDocument,
+            _config: &crate::core::config::ExtractionConfig,
+        ) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn processing_stage(&self) -> crate::plugins::ProcessingStage {
+            crate::plugins::ProcessingStage::Middle
+        }
+    }
+
     /// A registered renderer that writes the same line for every document.
     struct FixedOutputRenderer(&'static str);
 

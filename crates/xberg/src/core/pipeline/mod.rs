@@ -449,7 +449,20 @@ async fn run_captioning_prepass(
     if description_changed {
         doc.pre_rendered_content = None;
     }
+    // The derivation above consumed this from its copy only, and the final one needs it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc
+        .metadata
+        .additional
+        .remove(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY);
     doc.metadata = std::mem::take(&mut caption_result.metadata);
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if let Some(withheld) = withheld_picture_text {
+        doc.metadata.additional.insert(
+            std::borrow::Cow::Borrowed(crate::extraction::derive::WITHHELD_PICTURE_TEXT_KEY),
+            withheld,
+        );
+    }
     // #355: the prepass derives a full `ExtractedDocument` from `doc` above, and that
     // derivation destructively `.remove()`s `CODE_INTELLIGENCE_SCRATCH_KEY` from
     // `metadata.additional` (see `derive::derive_extraction_result`) so the raw

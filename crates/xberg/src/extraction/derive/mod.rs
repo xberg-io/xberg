@@ -64,8 +64,9 @@ pub(crate) use pages::source_short_circuits_ocr_page_text;
 pub(crate) const ADOPTED_OCR_DOCUMENT_KEY: &str = "xberg:internal:adopted-ocr-document";
 
 /// The picture text that the pipeline left out of prebuilt pages because the probe of the custom
-/// renderer showed that its output has none, as `(page number, text)` pairs. Consumed before
-/// publishing metadata: the plain fallback of a failed render writes that text. ~keep
+/// renderer showed that its output has none, as `(page number, text)` pairs. Every derivation
+/// consumes it; JSON leaves text out too and has no use for it. The plain fallback of a failed
+/// render writes that text, so page content gets it back. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 pub(crate) const WITHHELD_PICTURE_TEXT_KEY: &str = "xberg:internal:withheld-picture-text";
 
@@ -848,7 +849,10 @@ fn compute_formatted_content_observed(
     plain_from_ir: bool,
     plain: &str,
 ) -> Option<String> {
-    match output_format {
+    // Taken before any renderer runs, so that no output has it. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
+    let formatted_content = match output_format {
         crate::core::config::OutputFormat::Plain => None,
         crate::core::config::OutputFormat::Markdown => {
             if doc.pre_rendered_content.is_some() && doc.metadata.output_format.as_deref() == Some("markdown") {
@@ -887,7 +891,18 @@ fn compute_formatted_content_observed(
             }
         }
         crate::core::config::OutputFormat::Custom(name) => compute_custom_formatted_content(doc, name, observer, plain),
+    };
+    // No rendering means `content` is plain, which has the text of every picture. ~keep
+    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+    if formatted_content.is_none() {
+        for (page_number, text) in withheld_picture_text
+            .and_then(|value| serde_json::from_value::<Vec<(u32, String)>>(value).ok())
+            .unwrap_or_default()
+        {
+            append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
+        }
     }
+    formatted_content
 }
 
 fn compute_custom_formatted_content(
@@ -903,8 +918,6 @@ fn compute_custom_formatted_content(
     crate::plugins::ensure_renderers_initialized();
     let registry = crate::plugins::registry::get_renderer_registry();
     let registry = registry.read();
-    #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-    let withheld_picture_text = doc.metadata.additional.remove(WITHHELD_PICTURE_TEXT_KEY);
     if observer.captures_verified_markup() && registry.renders_html(name) {
         let (rendered, verified) = crate::rendering::render_html_checked(doc, Some(plain));
         observer.formatted_html(&rendered, verified);
@@ -943,13 +956,6 @@ fn compute_custom_formatted_content(
                      returned plain text instead"
                 ),
             );
-            #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-            for (page_number, text) in withheld_picture_text
-                .and_then(|value| serde_json::from_value::<Vec<(u32, String)>>(value).ok())
-                .unwrap_or_default()
-            {
-                append_page_picture_text(&mut doc.prebuilt_pages, &mut doc.ocr_text_pages, page_number, &text);
-            }
             None
         }
     }
