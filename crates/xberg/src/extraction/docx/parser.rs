@@ -2229,6 +2229,21 @@ impl TableContext {
                 row.cells.push(TableCell::grid_padding(missing));
             }
         }
+        // The extractor pads the rows of a merged table to the widest row, so those cells count too.
+        let merged = self.table.rows.iter().flat_map(|row| &row.cells).any(|cell| {
+            cell.properties
+                .as_ref()
+                .is_some_and(|p| p.grid_span.is_some_and(|span| span > 1) || p.v_merge.is_some())
+        });
+        if merged {
+            let missing = self
+                .table
+                .rows
+                .iter()
+                .map(|row| u64::from(table_width - width(row)))
+                .sum::<u64>();
+            budget.add_cells(usize::try_from(missing).unwrap_or(usize::MAX))?;
+        }
         Ok(())
     }
 
@@ -7348,6 +7363,34 @@ mod tests {
             Err(DocxParseError::SecurityLimit(_))
         ));
     }
+    /// The extractor pads the rows of a merged table to the widest row, so the padding counts
+    /// against `max_table_cells` at parse time.
+    #[test]
+    fn test_merged_table_row_padding_counts_against_the_cell_budget() {
+        let budget_for = |max_table_cells| {
+            SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+                max_table_cells,
+                ..Default::default()
+            })
+        };
+        let single = "<w:tr><w:tc><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr>".repeat(100);
+        let wide =
+            r#"<w:tr><w:tc><w:tcPr><w:gridSpan w:val="50"/></w:tcPr><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr>"#;
+        let merged = wrap_body(&format!("<w:tbl>{single}{wide}</w:tbl>"));
+        // 101 physical cells plus 100 rows padded by 49 columns.
+        assert!(try_parse_xml_with_budget(&merged, &mut budget_for(101 + 4900)).is_ok());
+        assert!(matches!(
+            try_parse_xml_with_budget(&merged, &mut budget_for(101 + 4899)),
+            Err(DocxParseError::SecurityLimit(_))
+        ));
+
+        // With no merge the rows stay ragged and nothing is padded.
+        let ragged = wrap_body(&format!(
+            "<w:tbl>{single}<w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"
+        ));
+        assert!(try_parse_xml_with_budget(&ragged, &mut budget_for(102 + 2)).is_ok());
+    }
+
     #[test]
     fn should_reset_depth_counter_to_zero_after_parsing_tblpr() {
         let limits = crate::extractors::security::SecurityLimits {

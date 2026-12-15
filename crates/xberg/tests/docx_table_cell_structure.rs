@@ -196,6 +196,20 @@ fn should_end_a_vertical_merge_run_at_the_first_cell_that_does_not_continue_it()
 }
 
 #[test]
+fn should_report_a_vertical_merge_with_no_column_span() {
+    let body = table(&[
+        vec![cell(RESTART, &["Down"]), cell("", &["a"])],
+        vec![cell(CONTINUE, &[""]), cell("", &["b"])],
+    ]);
+    let result = extract(&build_docx(&body, None), OutputFormat::Plain);
+
+    assert_eq!(
+        spans(grids(&result)[0]),
+        vec![(0, 0, 2, 1, "Down"), (0, 1, 1, 1, "a"), (1, 1, 1, 1, "b")]
+    );
+}
+
+#[test]
 fn should_not_extend_a_vertical_merge_with_a_continuation_of_another_width() {
     let body = table(&[
         vec![cell(&format!("{TWO_COLUMNS}{RESTART}"), &["Wide"])],
