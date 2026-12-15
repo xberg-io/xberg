@@ -299,10 +299,9 @@ fn matrix(a: f32, b: f32, c: f32, d: f32) -> crate::content::graphics_state::Mat
 }
 
 #[test]
-fn should_rule_out_the_draws_of_a_run_whose_matrix_has_no_axis_or_no_scale() {
+fn should_rule_out_the_draws_of_a_run_whose_matrix_has_no_writing_axis() {
     for (name, start) in [
         ("no writing axis", matrix(0.0, 0.0, 1.0, 0.0)),
-        ("no horizontal scale", matrix(0.0, 1.0, 0.0, 1.0)),
         ("a zero matrix", matrix(0.0, 0.0, 0.0, 0.0)),
     ] {
         let mut buffer = empty_buffer();
@@ -310,6 +309,31 @@ fn should_rule_out_the_draws_of_a_run_whose_matrix_has_no_axis_or_no_scale() {
         buffer.mark_draw(0.0, 0.0, 0.0);
         assert!(buffer.draws_ruled_out, "{name}");
     }
+}
+
+#[test]
+fn should_rule_out_the_draws_of_a_run_whose_scale_is_not_a_number() {
+    for scale in [f32::INFINITY, f32::NAN] {
+        let mut buffer = empty_buffer();
+        buffer.start_matrix = matrix(1.0, 0.0, 0.0, 1.0);
+        buffer.user_h_scale = scale;
+        buffer.mark_draw(0.0, 0.0, 0.0);
+        assert!(buffer.draws_ruled_out, "scale {scale}");
+    }
+}
+
+#[test]
+fn should_judge_the_line_of_a_sheared_upright_run_by_its_advance_not_by_its_column() {
+    // The advance of the run is `a`: the shear `c` does not lengthen it, so it must not shorten a point of
+    // the line either. 1.5 pt across is a line of its own; a divisor that counts `c` reads it as 0.47 pt. ~keep
+    let twice = |dy: f32| {
+        glyphs_of(&format!(
+            "BT /F1 10 Tf 1 0 3 1 72 700 Tm (people) Tj 1 0 3 1 72.45 {} Tm (people) Tj ET",
+            700.0 + dy
+        ))
+    };
+    assert_eq!(twice(0.25), 6, "0.25 pt across, inside the rounded line");
+    assert_eq!(twice(1.5), 12, "1.5 pt across");
 }
 
 #[test]
