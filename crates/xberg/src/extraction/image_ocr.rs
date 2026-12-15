@@ -226,7 +226,7 @@ fn build_pending_ocr_tasks(
         // The PDF states the placed size of a picture on a page: the read takes that resolution
         // whatever the config sets, unless the glyphs imply a lower one, and a resolution the
         // caller states still wins. ~keep
-        let read_dpi = placed_dpi.map(|placed| read_resolution(&image.data, placed, ocr_config, config));
+        let read_dpi = placed_dpi.and_then(|placed| read_resolution(&image.data, placed, ocr_config, config));
         let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, read_dpi).into_owned();
         ocr_config_clone.inherit_output_format(&config.output_format);
         ocr_config_clone.acceleration = acceleration.clone();
@@ -253,18 +253,28 @@ fn build_pending_ocr_tasks(
 /// estimate, so a picture that already is large is not enlarged further. A picture without a
 /// measurable glyph height implies 72 ppi, as a raster of unknown resolution does. A picture
 /// that cannot be decoded, or whose estimate does not fit the workspace, keeps its placed
-/// resolution. ~keep
+/// resolution.
+///
+/// A raster that states its own resolution (a density tag, or the pixel size of a standard page at
+/// a scan resolution) is read at that one: the placement fills in only where the raster states none. ~keep
+///
+/// A resolution whose read would normalize the picture to fewer pixels than it has is not
+/// stamped: a raster of unknown resolution reads at the size its workspace admits, and a stamped
+/// shrink either refuses a large figure outright or reads its small text too coarsely. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn read_resolution(
     data: &[u8],
     placed_dpi: f64,
     ocr_config: &crate::core::config::OcrConfig,
     config: &crate::core::config::ExtractionConfig,
-) -> f64 {
+) -> Option<f64> {
     let limits = config.security_limits.clone().unwrap_or_default();
     let Ok(rgb) = crate::extraction::image::decode_image_to_rgb8_with_security_limits(data, &limits) else {
-        return placed_dpi;
+        return Some(placed_dpi);
     };
+    if crate::extraction::image::resolve_known_source_dpi(None, data, rgb.width(), rgb.height()).is_some() {
+        return None;
+    }
     let target_dpi = ocr_config
         .tesseract_config
         .as_ref()
@@ -275,14 +285,25 @@ fn read_resolution(
         );
     let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
     let available = limits.max_content_size.saturating_sub(retained) as u64;
-    crate::image::preprocessing::bounded_unknown_raster_dpi(
+    let dpi = crate::image::preprocessing::bounded_unknown_raster_dpi(
         rgb.as_raw(),
         rgb.width() as usize,
         rgb.height() as usize,
         target_dpi,
         available,
     )
-    .map_or(placed_dpi, |implied| placed_dpi.min(implied))
+    .map_or(placed_dpi, |implied| placed_dpi.min(implied));
+    let dpi_config = crate::types::ImageDpiConfig {
+        target_dpi,
+        ..config.images.as_ref().map(Into::into).unwrap_or_default()
+    };
+    let (width, height) = crate::image::preprocessing::normalized_image_dimensions(
+        rgb.width(),
+        rgb.height(),
+        &dpi_config,
+        Some(dpi),
+    );
+    (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
 }
 
 /// Spawn one OCR task onto `join_set`, resolving the backend from the registry at spawn time.
@@ -1025,5 +1046,53 @@ mod tests {
             tasks[0].config.backend_options,
             Some(serde_json::json!({ "use_cache": false, "source_dpi": 144.0 }))
         );
+    }
+
+    /// A blank PNG raster, which implies the 72 ppi of a raster whose glyphs cannot be measured.
+    fn blank_png(width: u32, height: u32) -> Bytes {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255])))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode PNG");
+        Bytes::from(bytes)
+    }
+
+    fn placed_raster(width: u32, height: u32) -> [ExtractedImage; 1] {
+        [ExtractedImage {
+            data: blank_png(width, height),
+            image_index: 0,
+            ..Default::default()
+        }]
+    }
+
+    /// A read that would normalize a picture to fewer pixels than it has takes no stamped resolution:
+    /// the picture reads as a raster of unknown resolution does, which keeps the words of a large
+    /// figure that the stamped read refuses or shrinks away.
+    #[test]
+    fn a_placed_picture_whose_read_would_shrink_it_gets_no_source_dpi() {
+        let tasks = task_dpis(&placed_raster(5000, 2000), &[(0, 2000.0)], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0], None)]);
+    }
+
+    /// The control: the same placement on a picture the read enlarges keeps its stamped resolution.
+    #[test]
+    fn a_placed_picture_whose_read_enlarges_it_keeps_its_source_dpi() {
+        let tasks = task_dpis(&placed_raster(1000, 400), &[(0, 2000.0)], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0], Some(72.0))]);
+    }
+
+    /// A raster whose pixel size is a standard page at a scan resolution states its own resolution,
+    /// as a density tag does: the placement fills in only where the raster states none.
+    #[test]
+    fn a_placed_picture_whose_raster_states_a_resolution_gets_no_source_dpi() {
+        let tasks = task_dpis(&placed_raster(3300, 2550), &[(0, 133.0)], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0], None)]);
+    }
+
+    /// The control: a raster that states no resolution keeps the stamp.
+    #[test]
+    fn a_placed_picture_whose_raster_states_no_resolution_keeps_its_source_dpi() {
+        let tasks = task_dpis(&placed_raster(1200, 900), &[(0, 133.0)], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0], Some(72.0))]);
     }
 }
