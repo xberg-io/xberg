@@ -12,7 +12,7 @@ impl PdfDocument {
             return true;
         };
         // ~keep Free xref slots load as Null rather than Err; neither can supply an inherited value.
-        matches!(self.load_object(reference), Ok(resolved) if !matches!(resolved, Object::Null | Object::Reference(_)))
+        matches!(self.load_object_shared(reference), Ok(resolved) if !matches!(*resolved, Object::Null | Object::Reference(_)))
     }
 
     /// Restrict subsequent page reads to a prefix. Returns the original count when truncated.
@@ -306,7 +306,7 @@ impl PdfDocument {
 
     /// Get page count using the standard /Count field
     pub(super) fn get_page_count_standard(&self) -> Result<usize> {
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
             found: catalog.type_name().to_string(),
@@ -318,14 +318,14 @@ impl PdfDocument {
             .as_reference()
             .ok_or_else(|| Error::InvalidPageTree("/Pages is not a reference".to_string()))?;
 
-        let pages_obj = self.load_object(pages_ref)?;
+        let pages_obj = self.load_object_shared(pages_ref)?;
         let pages_dict = match pages_obj.as_dict() {
             Some(d) => d,
             None => {
                 // If the page tree root resolved to Null it usually means the
                 // PDF is encrypted and the page tree could not be decrypted.
                 // Surface the real error instead of silently reporting 0 pages. ~keep
-                if matches!(pages_obj, crate::object::Object::Null) && self.is_encrypted() {
+                if matches!(*pages_obj, crate::object::Object::Null) && self.is_encrypted() {
                     return Err(Error::EncryptedPdf);
                 }
                 tracing::warn!(target: LOG_TARGET,
@@ -402,7 +402,7 @@ impl PdfDocument {
 
     /// Get page count by scanning the page tree (fallback method)
     fn get_page_count_by_scanning(&self) -> Result<usize> {
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
             found: catalog.type_name().to_string(),
@@ -546,8 +546,12 @@ impl PdfDocument {
     /// Returns an error if the page index is out of bounds or if the page
     /// tree structure is invalid.
     pub fn get_page(&self, page_index: usize) -> Result<Object> {
-        self.get_page_shared(page_index)
-            .map(|page| Arc::try_unwrap(page).unwrap_or_else(|shared| Object::clone(&shared)))
+        self.get_page_shared(page_index).map(|page| {
+            Arc::try_unwrap(page).unwrap_or_else(|shared| {
+                self.count_cached_object_clone(None);
+                Object::clone(&shared)
+            })
+        })
     }
 
     /// Like [`Self::get_page`] but shares the cached page dictionary instead of deep-copying it.
@@ -563,7 +567,7 @@ impl PdfDocument {
             return Ok(cached);
         }
 
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
             found: catalog.type_name().to_string(),
@@ -622,7 +626,7 @@ impl PdfDocument {
     fn populate_page_cache(&self, generation: u64) -> Result<()> {
         #[cfg(test)]
         BULK_PAGE_WALKS.set(BULK_PAGE_WALKS.get() + 1);
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
             found: catalog.type_name().to_string(),
@@ -1567,7 +1571,7 @@ impl PdfDocument {
                 "Page index {page_index} exceeds extraction range"
             )));
         }
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
             found: catalog.type_name().to_string(),
