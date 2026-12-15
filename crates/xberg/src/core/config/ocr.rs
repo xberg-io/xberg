@@ -626,16 +626,6 @@ pub(crate) const PAGE_ROTATION_DEGREES_BACKEND_OPTION: &str = "page_rotation_deg
 #[allow(dead_code)]
 pub(crate) const KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION: &str = "known_full_page_scan";
 
-/// [`OcrConfig::backend_options`] key carrying the per-call result-cache switch.
-///
-/// The image and PDF OCR routes stamp `use_cache: false` into the shared `backend_options` object
-/// whenever the request's top-level `ExtractionConfig::use_cache` is off, whichever backend will
-/// read it. Only Tesseract reads it (`TesseractBackend::config_to_tesseract`); backends that
-/// validate their options strictly must tolerate it. The request-level scope
-/// (`core::extractor::cacheability`) is what disables the generic OCR result cache for them.
-#[allow(dead_code)]
-pub(crate) const USE_CACHE_BACKEND_OPTION: &str = "use_cache";
-
 #[cfg(all(
     not(target_arch = "wasm32"),
     any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")

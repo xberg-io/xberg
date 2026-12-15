@@ -5,7 +5,6 @@
 
 use crate::Result;
 use crate::core::config::OcrConfig;
-use crate::core::config::ocr::USE_CACHE_BACKEND_OPTION;
 use crate::ocr::processor::validation::TessdataEnv;
 use crate::ocr::processor::{ImageOcrPolicy, OcrProcessor};
 use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -17,6 +16,8 @@ use parking_lot::RwLock;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+const USE_CACHE_BACKEND_OPTION: &str = "use_cache";
 
 /// Memo key for the available-language probe: `(probe languages, tessdata_path override,
 /// TESSDATA_PREFIX, XBERG_CACHE_DIR, XBERG_TESSDATA_SYSTEM_PATHS, tessdata model set)`.
