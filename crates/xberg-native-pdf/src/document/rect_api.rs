@@ -266,8 +266,12 @@ impl PdfDocument {
     /// Resources contain fonts, images, patterns, and other objects
     /// used when rendering the page.
     pub fn get_page_resources(&self, page_index: usize) -> Result<Object> {
-        self.get_page_resources_shared(page_index)
-            .map(|resources| Arc::try_unwrap(resources).unwrap_or_else(|shared| Object::clone(&shared)))
+        self.get_page_resources_shared(page_index).map(|resources| {
+            Arc::try_unwrap(resources).unwrap_or_else(|shared| {
+                self.count_cached_object_clone(None);
+                Object::clone(&shared)
+            })
+        })
     }
 
     /// Like [`Self::get_page_resources`] but shares the cached resources object instead of deep-copying

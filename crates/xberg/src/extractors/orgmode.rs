@@ -522,12 +522,23 @@ impl OrgModeExtractor {
                                 }
                             }
                         }
+                        // A priority cookie (`[#A]`, `[#1]`) follows the keyword and is not heading text.
+                        // The space after it is kept so that tags right after it (`[#A] :tag:`) are
+                        // still found by the ` :` search below.
+                        if let Some(rest) = heading_text.strip_prefix("[#")
+                            && let Some(close) = rest.find(']')
+                            && is_priority_cookie(&rest[..close])
+                            && (rest.len() == close + 1 || rest[close + 1..].starts_with(' '))
+                        {
+                            heading_text = &rest[close + 1..];
+                        }
                         if let Some(tag_start) = heading_text.rfind(" :") {
                             let potential_tags = &heading_text[tag_start + 1..];
                             if potential_tags.ends_with(':') && potential_tags.len() > 2 {
-                                heading_text = heading_text[..tag_start].trim_end();
+                                heading_text = &heading_text[..tag_start];
                             }
                         }
+                        let heading_text = heading_text.trim();
                         b.push_heading(level, heading_text, None, None);
                     }
                     i += 1;
@@ -1185,6 +1196,19 @@ impl OrgModeExtractor {
     }
 }
 
+/// True for the inside of an Org priority cookie: one uppercase letter (`A`) or an
+/// integer from 0 to 64 (`1`, `64`).
+#[cfg(feature = "office")]
+fn is_priority_cookie(inner: &str) -> bool {
+    match inner.as_bytes() {
+        [c] if c.is_ascii_uppercase() => true,
+        bytes if (1..=2).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_digit) => {
+            inner.parse::<u8>().is_ok_and(|n| n <= 64)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(feature = "office")]
 impl Default for OrgModeExtractor {
     fn default() -> Self {
@@ -1586,6 +1610,42 @@ mod tests {
             !content.contains("[["),
             "Raw org link syntax should be stripped by inline markup processing"
         );
+    }
+
+    #[test]
+    fn test_heading_drops_the_priority_cookie() {
+        let headings = |src: &str| -> Vec<String> {
+            OrgModeExtractor::build_internal_document(src)
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Heading { .. }))
+                .map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(headings("* TODO [#A] Task :tag:\n"), ["Task"]);
+        assert_eq!(headings("** [#B] Plain\n"), ["Plain"]);
+        assert_eq!(headings("* DONE [#1] Numbered\n"), ["Numbered"]);
+        assert_eq!(headings("* [#64] Lowest\n"), ["Lowest"]);
+        // Tags right after the cookie are still split off, and a cookie-only heading is empty.
+        assert_eq!(headings("* [#A] :tag:\n"), [""]);
+        assert_eq!(headings("* TODO [#A] :work:urgent:\n"), [""]);
+        assert_eq!(headings("* [#A]\n"), [""]);
+        // Brackets that are not a priority cookie stay.
+        assert_eq!(headings("* [#ABC] not a cookie\n"), ["[#ABC] not a cookie"]);
+        assert_eq!(headings("* [#a] lowercase\n"), ["[#a] lowercase"]);
+        assert_eq!(headings("* [#ab] two letters\n"), ["[#ab] two letters"]);
+        assert_eq!(headings("* [#65] out of range\n"), ["[#65] out of range"]);
+        assert_eq!(headings("* [2024-01-01] dated\n"), ["[2024-01-01] dated"]);
+    }
+
+    #[test]
+    fn test_priority_cookie_values() {
+        for inner in ["A", "Z", "0", "1", "64"] {
+            assert!(is_priority_cookie(inner), "{inner}");
+        }
+        for inner in ["", "a", "ab", "AB", "65", "100", "-1", "1A"] {
+            assert!(!is_priority_cookie(inner), "{inner}");
+        }
     }
 
     #[test]

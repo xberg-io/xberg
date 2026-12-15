@@ -66,12 +66,12 @@ impl PdfDocument {
         let resources = match page_dict.get("Resources") {
             Some(r) => {
                 if let Some(ref_obj) = r.as_reference() {
-                    match self.load_object(ref_obj) {
+                    match self.load_object_shared(ref_obj) {
                         Ok(obj) => obj,
                         Err(_) => return false, // Can't resolve — be conservative ~keep
                     }
                 } else {
-                    r.clone()
+                    std::sync::Arc::new(r.clone())
                 }
             }
             None => return true,
@@ -84,9 +84,9 @@ impl PdfDocument {
 
         if let Some(font_obj) = res_dict.get("Font") {
             let font_dict = if let Some(ref_obj) = font_obj.as_reference() {
-                self.load_object(ref_obj).ok()
+                self.load_object_shared(ref_obj).ok()
             } else {
-                Some(font_obj.clone())
+                Some(std::sync::Arc::new(font_obj.clone()))
             };
             if let Some(fd) = font_dict
                 && let Some(d) = fd.as_dict()
@@ -101,9 +101,9 @@ impl PdfDocument {
         // to avoid expensive I/O for image-heavy PDFs (e.g., Deutsche: 375MB images). ~keep
         if let Some(xobj_obj) = res_dict.get("XObject") {
             let xobj_dict_obj = if let Some(ref_obj) = xobj_obj.as_reference() {
-                self.load_object(ref_obj).ok()
+                self.load_object_shared(ref_obj).ok()
             } else {
-                Some(xobj_obj.clone())
+                Some(std::sync::Arc::new(xobj_obj.clone()))
             };
             if let Some(xobj_dict_resolved) = xobj_dict_obj
                 && let Some(xobj_dict) = xobj_dict_resolved.as_dict()
