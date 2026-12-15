@@ -6,14 +6,19 @@
 use super::super::types::{PdfLine, PdfParagraph};
 use super::{SegmentData, finish_pdf_line};
 
-/// Fewest numbered lines that need no code token to be a listing.
-const MIN_UNPROVEN_LINES: usize = 3;
+/// Fewest numbered lines that need no strong code token to be a listing.
+const MIN_WEAKLY_PROVEN_LINES: usize = 3;
 /// Fewest words that make a line without a code token read as a sentence.
 const MIN_PROSE_WORDS: usize = 5;
 /// How far apart, in advance widths, two runs on a line must be to be separate words.
 const WORD_GAP_IN_ADVANCES: f32 = 0.25;
 /// How far apart, in font sizes, two baselines of one printed line may be.
 const ROW_TOLERANCE_IN_EM: f32 = 0.3;
+/// Furthest below the line above, in font sizes, that a wrapped line's baseline may sit.
+const WRAP_GAP_IN_EM: f32 = 2.0;
+/// Widest column a run is padded to. A PDF can scale its glyphs to almost no width, which
+/// would turn any gap into millions of columns. ~keep
+const MAX_COLUMN: usize = 512;
 /// How far apart, in points, the right edges of right-aligned line numbers may be.
 const GUTTER_TOLERANCE: f32 = 2.0;
 
@@ -78,8 +83,15 @@ fn gutter(row: &[SegmentData]) -> Option<Gutter> {
     })
 }
 
+/// Whether `line` sits close enough under `above` to be the rest of it.
+fn follows(above: &SegmentData, line: &SegmentData) -> bool {
+    let gap = above.baseline_y - line.baseline_y;
+    gap >= 0.0 && gap <= line.font_size * WRAP_GAP_IN_EM
+}
+
 /// The end of the listing that starts at `rows[start]`, and how many numbered lines it holds.
-/// A line without a number belongs to it when it is a wrapped line: code right of the gutter.
+/// A line without a number belongs to it when it is a wrapped line: code right of the gutter,
+/// directly under the line above.
 fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<usize> {
     let first = gutter(&segments[rows[start].start..rows[start].end])?;
     let mut number = first.number;
@@ -95,7 +107,10 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
                 number = next.number;
                 numbered += 1;
             }
-            _ if is_code(line) && line.first().is_some_and(|segment| segment.x > first.right) => {}
+            _ if is_code(line)
+                && line
+                    .first()
+                    .is_some_and(|segment| segment.x > first.right && follows(&segments[row.start - 1], segment)) => {}
             _ => break,
         }
         end = index + 1;
@@ -119,16 +134,19 @@ fn reads_as_code(segments: &[SegmentData], rows: &[Row], first_number: u32, numb
             (!code.trim().is_empty()).then_some(code)
         })
         .collect();
-    let has_strong_token = lines
-        .iter()
-        .any(|line| crate::pdf::table_reconstruct::has_code_token(line, true));
-    if numbered < MIN_UNPROVEN_LINES {
+    let has_token = |strong_only| {
+        lines
+            .iter()
+            .any(|line| crate::pdf::table_reconstruct::has_code_token(line, strong_only))
+    };
+    let has_strong_token = has_token(true);
+    if numbered < MIN_WEAKLY_PROVEN_LINES {
         return first_number == 1 && has_strong_token;
     }
     // Blank lines are numbered too, but most lines of a listing carry code. ~keep
     let mostly_filled = lines.len() * 2 >= numbered;
     let prose = lines.iter().filter(|line| is_prose_line(line)).count();
-    mostly_filled && (has_strong_token || prose * 2 <= lines.len())
+    mostly_filled && (has_strong_token || (has_token(false) && prose * 2 <= lines.len()))
 }
 
 /// Five words or more, nearly all of them plain alphabetic words.
@@ -187,7 +205,7 @@ fn listing_text(lines: &[(Option<String>, &[SegmentData])]) -> String {
             let mut previous_right: Option<f32> = None;
             for segment in *code {
                 let column = if advance > 0.0 {
-                    ((segment.x - left) / advance).round().max(0.0) as usize
+                    (((segment.x - left) / advance).round().max(0.0) as usize).min(MAX_COLUMN)
                 } else {
                     0
                 };
@@ -449,6 +467,42 @@ mod tests {
         demote_inline_monospace(&mut segments);
         let flags: Vec<bool> = segments.iter().map(|segment| segment.is_monospace).collect();
         assert_eq!(flags, vec![false, false, true, true, false]);
+    }
+
+    #[test]
+    fn a_monospace_line_after_a_vertical_gap_is_not_a_wrapped_line() {
+        let segments = vec![
+            number(1, 700.0),
+            code("def run do", 0, 700.0),
+            number(2, 688.0),
+            code(":ok", 2, 688.0),
+            number(3, 676.0),
+            code("end", 0, 676.0),
+            code("Press any key to continue.", 2, 500.0),
+        ];
+        assert_eq!(listings(segments), vec!["1 def run do\n2   :ok\n3 end".to_string()]);
+    }
+
+    #[test]
+    fn short_numbered_sentences_without_a_code_token_are_not_a_listing() {
+        let segments = ["All rights reserved.", "No entry allowed.", "Please try again."]
+            .into_iter()
+            .zip(1..)
+            .flat_map(|(text, value)| {
+                let baseline = 700.0 - value as f32 * 12.0;
+                [number(value, baseline), code(text, 0, baseline)]
+            })
+            .collect();
+        assert!(listings(segments).is_empty());
+    }
+
+    #[test]
+    fn a_tiny_advance_does_not_pad_a_line_without_bound() {
+        let mut squeezed = code("def abc", 0, 700.0);
+        squeezed.width = 4.0e-6;
+        let segments = vec![number(1, 700.0), squeezed, code("=", 2, 700.0)];
+        let text = listings(segments).remove(0);
+        assert!(text.len() <= MAX_COLUMN + 16, "{} bytes", text.len());
     }
 
     #[test]
