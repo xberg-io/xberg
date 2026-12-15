@@ -1064,7 +1064,10 @@ mod tests {
 
         let chunks = result.chunks.expect("chunks");
         let last = chunks.last().expect("at least one chunk");
-        assert!(last.metadata.byte_start >= 2, "the chunk must start on the page: {chunks:#?}");
+        assert!(
+            last.metadata.byte_start >= 2,
+            "the chunk must start on the page: {chunks:#?}"
+        );
         assert_eq!(last.metadata.heading_path, ["Alpha"], "{chunks:#?}");
     }
 
