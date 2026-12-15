@@ -61,7 +61,7 @@ impl PostProcessor for ChunkingProcessor {
         let effective_config = inferred.as_ref().unwrap_or(chunking_config);
 
         let failure_mark = crate::chunking::tokenizer_failure_mark();
-        let chunking_result = crate::chunking::chunk_text(&result.content, effective_config, None);
+        let chunking_result = crate::chunking::chunk_text_lenient(&result.content, effective_config, None);
         crate::chunking::report_tokenizer_failure(&mut result.processing_warnings, failure_mark);
         let chunking_result = chunking_result.map_err(|e| XbergError::Other(format!("Chunking failed: {}", e)))?;
         result.chunks = Some(chunking_result.chunks);

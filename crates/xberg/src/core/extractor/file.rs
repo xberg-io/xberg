@@ -401,6 +401,7 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
         .is_some_and(crate::cancellation::CancellationToken::result_is_partial);
     if super::cacheability::can_publish_outer_result()
         && !stopped_early
+        && !has_tokenizer_failure_warning(&result)
         && lifecycle_generations_before == lifecycle_generations_after
         && context == fingerprint(&dependencies, config.cancel_token.as_ref()).await?
         && super::cacheability::can_publish_outer_result()
@@ -433,6 +434,22 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
     }
 
     Ok(result)
+}
+
+/// A result chunked while a tokenizer backend failed is degraded; a healed backend must re-extract it. ~keep
+fn has_tokenizer_failure_warning(result: &ExtractedDocument) -> bool {
+    #[cfg(feature = "chunking")]
+    {
+        result
+            .processing_warnings
+            .iter()
+            .any(crate::chunking::is_tokenizer_failure_warning)
+    }
+    #[cfg(not(feature = "chunking"))]
+    {
+        let _ = result;
+        false
+    }
 }
 
 fn publish_file_cache_when_validated(write: impl FnOnce() + Send + 'static) {

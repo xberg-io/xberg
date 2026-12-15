@@ -97,6 +97,13 @@ pub(crate) fn tokenizer_failure_since(mark: u64) -> Option<String> {
     }
 }
 
+const TOKENIZER_FAILURE_PREFIX: &str = "tokenizer backend '";
+
+/// Whether `warning` is the one [`report_tokenizer_failure`] adds.
+pub(crate) fn is_tokenizer_failure_warning(warning: &ProcessingWarning) -> bool {
+    warning.source == "chunking" && warning.message.starts_with(TOKENIZER_FAILURE_PREFIX)
+}
+
 /// Add a `chunking` warning if a tokenizer backend failed since `mark`.
 ///
 /// The warning is added once: the pipeline chunks twice when post-processors read the chunks.
@@ -107,7 +114,7 @@ pub(crate) fn report_tokenizer_failure(warnings: &mut Vec<ProcessingWarning>, ma
     let warning = ProcessingWarning {
         source: Cow::Borrowed("chunking"),
         message: Cow::Owned(format!(
-            "tokenizer backend '{backend}' reported zero tokens for non-empty text; \
+            "{TOKENIZER_FAILURE_PREFIX}{backend}' reported zero tokens for non-empty text; \
              character counts were used for chunk sizing where it failed, and token_count is \
              unset for chunks it could not count"
         )),

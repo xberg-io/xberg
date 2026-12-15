@@ -8,7 +8,7 @@ use std::fmt::Write;
 #[cfg(feature = "chunking-tokenizers")]
 use crate::chunking::text_splitter::ChunkCapacity;
 use crate::chunking::text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter, TextSplitter};
-use crate::error::Result;
+use crate::error::{Result, XbergError};
 use crate::types::{HeadingContext, PageBoundary};
 
 use super::boundaries::PageIndex;
@@ -37,6 +37,13 @@ use super::validation::validate_utf8_boundaries;
 ///
 /// A ChunkingResult containing all chunks and their metadata.
 ///
+/// # Errors
+///
+/// Fails if the configuration or page boundaries are invalid, and if a registered tokenizer
+/// backend reports zero tokens for non-empty text. A direct caller has no `processing_warnings`
+/// to carry that, so it gets an error instead of character counts passed off as token counts.
+/// Extraction reports the same failure as a `chunking` warning and keeps the result.
+///
 /// # Examples
 ///
 /// ```rust
@@ -57,6 +64,26 @@ use super::validation::validate_utf8_boundaries;
 /// ```
 #[cfg_attr(alef, alef(skip))]
 pub fn chunk_text(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+) -> Result<ChunkingResult> {
+    let mark = tokenizer_failure_mark();
+    let result = chunk_text_lenient(text, config, page_boundaries)?;
+    match tokenizer_failure_since(mark) {
+        Some(backend) => Err(XbergError::Plugin {
+            message: "reported zero tokens for non-empty text while chunking; chunk sizes would be \
+                      character counts, not tokens"
+                .to_string(),
+            plugin_name: backend,
+        }),
+        None => Ok(result),
+    }
+}
+
+/// [`chunk_text`] that keeps a result built while a tokenizer backend failed; the caller reports
+/// the failure with [`super::report_tokenizer_failure`].
+pub(crate) fn chunk_text_lenient(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
