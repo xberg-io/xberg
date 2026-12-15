@@ -469,7 +469,17 @@ pub(crate) mod probe {
         /// Each test names its own call; the registry is process-wide.
         pub(crate) fn register(call: &str) -> Self {
             // Other tests clear the registry, so register on every use; a repeat is rejected harmlessly.
-            let _ = register_post_processor(Arc::new(TokenProbe));
+            // A registry held by another test's extraction rejects the update until it finishes, so retry.
+            // Tests that use a probe are `#[serial]`, which keeps the clearing tests out of the interval
+            // between this registration and the extraction's processor snapshot.
+            for _ in 0..1000 {
+                match register_post_processor(Arc::new(TokenProbe)) {
+                    Err(crate::XbergError::Other(message)) if message.contains("retry the lifecycle mutation") => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    _ => break,
+                }
+            }
             let content = format!("{PREFIX}{call}");
             let (sender, seen) = mpsc::unbounded_channel();
             routes().lock().unwrap().insert(content.clone(), sender);

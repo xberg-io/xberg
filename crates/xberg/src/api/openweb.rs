@@ -1017,6 +1017,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn dropping_an_openweb_external_request_cancels_its_extraction() {
         let probe = crate::cancellation::probe::Probe::register("openweb-external");
         let request = Request::builder()
@@ -1030,6 +1031,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn dropping_a_docling_request_cancels_its_extraction() {
         let probe = crate::cancellation::probe::Probe::register("openweb-docling");
         let body = format!(

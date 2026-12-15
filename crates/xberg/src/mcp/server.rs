@@ -2851,6 +2851,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn dropping_an_mcp_extract_call_cancels_its_extraction() {
         let mut probe = crate::cancellation::probe::Probe::register("mcp-extract");
         let server = XbergMcp::with_config(ExtractionConfig::default());
@@ -2865,6 +2866,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
     async fn dropping_an_mcp_batch_call_cancels_its_extraction() {
         let mut probe = crate::cancellation::probe::Probe::register("mcp-batch");
         let server = XbergMcp::with_config(ExtractionConfig::default());

@@ -127,6 +127,7 @@ mod tests {
 
     #[cfg(any(feature = "api", feature = "mcp"))]
     #[tokio::test]
+    #[serial_test::serial]
     async fn a_request_token_reaches_the_extraction_it_cancels() {
         let mut probe = crate::cancellation::probe::Probe::register("service-request");
         let token = crate::cancellation::CancellationToken::new();

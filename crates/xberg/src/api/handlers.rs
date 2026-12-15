@@ -3338,6 +3338,7 @@ mod tests {
 
     #[cfg(feature = "api")]
     #[tokio::test]
+    #[serial_test::serial]
     async fn dropping_a_sync_request_cancels_its_extraction() {
         let mut probe = crate::cancellation::probe::Probe::register("api-sync");
         let router = Router::new()
@@ -3354,6 +3355,7 @@ mod tests {
 
     #[cfg(feature = "api")]
     #[tokio::test]
+    #[serial_test::serial]
     async fn deleting_an_async_job_cancels_its_extraction() {
         let mut probe = crate::cancellation::probe::Probe::register("api-job");
         let router = test_router();
