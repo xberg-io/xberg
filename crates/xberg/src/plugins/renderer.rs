@@ -80,7 +80,10 @@ pub trait Renderer: Plugin {
 
     /// State what the output of this renderer keeps of a document.
     ///
-    /// Override this when the output leaves out the text of paragraphs or of pictures.
+    /// Override this when the output leaves out the text of paragraphs or of pictures. A renderer
+    /// that writes the content of the pages and declares either as left out must also set
+    /// [`page_content`](RendererCapabilities::page_content), or those pages can miss the picture
+    /// words.
     fn capabilities(&self) -> RendererCapabilities {
         RendererCapabilities::default()
     }

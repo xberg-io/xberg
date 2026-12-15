@@ -226,7 +226,9 @@ pub trait Renderer: Send + Sync {
 `capabilities` states what the output keeps of a document: `paragraph_text`, `picture_text` (the
 OCR text of a picture) and `page_content`. The pipeline reads it to decide whether picture words go
 into the extracted content. The default matches the plain rendering (`paragraph_text` and
-`picture_text`); override it when your output leaves either out.
+`picture_text`); override it when your output leaves either out. `page_content` defaults to
+`false`. A renderer that writes the page content and declares `paragraph_text` or `picture_text`
+as `false` must set `page_content: true`, or the pages it writes can miss the picture words.
 
 Xberg ships with four built-in renderers:
 
