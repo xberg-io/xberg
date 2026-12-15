@@ -23,7 +23,7 @@ Extracted fields appear in `result.form_fields` as a list of `PdfFormField` stru
 | `value` | `Option<string>` | Current field value (if filled). |
 | `default_value` | `Option<string>` | Default value from the form template. |
 | `flags` | u32 | Bitmask: read-only, required, multiline, password, and so on. |
-| `page` | `Option<u32>` | 1-indexed page number the field appears on. Currently always `None` — page assignment is not yet wired up. |
+| `page` | `Option<u32>` | 1-indexed page of the field's widget. `None` when the widget is on no page, when the widgets of a field are on different pages, and for XFA-only fields. |
 | `bbox` | `Option<BoundingBox>` | Widget location on the page (x, y, width, height), if known. |
 | `max_length` | `Option<u32>` | Maximum input length (text fields only), if specified. |
 | `tooltip` | `Option<string>` | Hover text or field description, if present. |
@@ -189,7 +189,7 @@ form_json = {
 
 ## Limitations
 
-- **Page numbers** — The `page` field is currently always `None`; page assignment via spatial analysis is not yet wired up. Use `bbox` for on-page positioning.
+- **Page numbers** — XFA-only fields carry no page, because the XFA template does not tie a field to a physical page.
 - **Flattened PDFs** — If form content is rendered into the PDF content stream (vs. stored as field metadata), the form structure is lost. Only editable/unfilled forms preserve field metadata.
 - **Appearance streams** — Custom visual styling (button backgrounds, text colors) is not extracted; field values and types only.
 
@@ -197,7 +197,7 @@ form_json = {
 
 1. **Check field types** — Use `field_type` to handle different input types (text vs. checkbox vs. dropdown).
 2. **Validate input** — Check `max_length` and format requirements before use.
-3. **Preserve layout** — Use `bbox` to reconstruct form layout programmatically (`page` is not yet populated).
+3. **Preserve layout** — Use `page` and `bbox` to reconstruct form layout programmatically.
 4. **Default values** — When a field has no `value`, consider using `default_value` as fallback.
 5. **Test on real forms** — Form structures vary; test your extraction logic on representative PDFs from your sources.
 

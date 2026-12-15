@@ -1691,6 +1691,25 @@ impl PdfDocument {
         }
     }
 
+    /// The index of every page, numbered as [`Self::page_index_of_ref`] numbers them, from one
+    /// walk of the tree for callers that look up many references.
+    pub(crate) fn page_indices_by_ref(&self) -> HashMap<ObjectRef, usize> {
+        let (tree, damaged) = self.tree_page_refs();
+        // The recovered list starts with the pages the tree reaches, in tree order. ~keep
+        let refs = if damaged {
+            self.recovered_page_refs()
+        } else {
+            Arc::new(tree)
+        };
+        let count = self.page_count().unwrap_or(refs.len());
+        let count = self.page_limit.map_or(count, |limit| count.min(limit));
+        let mut indices = HashMap::with_capacity(refs.len().min(count));
+        for (index, page_ref) in refs.iter().enumerate().take(count) {
+            indices.entry(*page_ref).or_insert(index);
+        }
+        indices
+    }
+
     /// 0-based page-tree position of a page object: the inverse of [`Self::get_page_ref`].
     ///
     /// Numbers the leaves the tree reaches as the per-page walks do, and on a damaged tree
