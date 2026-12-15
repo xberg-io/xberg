@@ -138,7 +138,7 @@ fn painting_spans(doc: &PdfDocument, page: usize) -> Option<Vec<TextSpan>> {
     ) {
         return None;
     }
-    let (_, spans) = doc.extract_painting_text_and_spans(page).ok()?;
+    let spans = doc.extract_painting_and_white_spans(page).ok()?;
     (spans.len() <= MAX_SOURCE_SPANS).then_some(spans)
 }
 
