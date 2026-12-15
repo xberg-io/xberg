@@ -170,7 +170,7 @@ impl<'a> StringEnds<'a> {
             }
         }
         self.recovery_scanned += i - from;
-        if matches!(end, Walk::Nothing) && !crossing && stop_before < window_end && i >= stop_before {
+        if !crossing && stop_before < window_end && i >= stop_before {
             end = Walk::Paren(stop_before);
         }
         end
