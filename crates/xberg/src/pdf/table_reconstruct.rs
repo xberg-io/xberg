@@ -6028,7 +6028,10 @@ mod tests {
             &["2", "]", ""],
             &["3", "end", ""],
         ]);
-        assert!(looks_like_code_listing(&digits), "a wrapped line of digits is not a line number");
+        assert!(
+            looks_like_code_listing(&digits),
+            "a wrapped line of digits is not a line number"
+        );
     }
 
     #[test]
