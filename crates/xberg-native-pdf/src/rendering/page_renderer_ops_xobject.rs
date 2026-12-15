@@ -25,7 +25,7 @@ impl PageRenderer {
             let _workspaces = self.reserve_do_workspaces(pixmap, &gs_clone, is_form, group_boundary)?;
             let image_mask = !is_form && self.xobject_is_image_mask(name, resources, doc);
             let spot_image = !is_form && !image_mask && self.xobject_paints_spot_colours(name, resources, doc);
-            let bounds = do_paint_bounds(pixmap, is_form, transform);
+            let bounds = self.do_snapshot_bounds(pixmap, name, &gs_clone, (is_form, group_boundary), env, clip);
             let mut snapshots =
                 self.xobject_paint_snapshots(pixmap, &gs_clone, doc, (group_boundary, image_mask), bounds)?;
             let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
@@ -394,6 +394,37 @@ impl PageRenderer {
         Ok(())
     }
 
+    /// The pixels a `Do` snapshots: an image stays on its unit square. A form takes a snapshot
+    /// only when it is an ordinary form under a soft mask (a transparency group applies the mask to
+    /// its own result), and reaches what the clip and its `/BBox` allow. A form that cannot be
+    /// looked up holds the whole raster. ~keep
+    fn do_snapshot_bounds(
+        &self,
+        pixmap: &Pixmap,
+        name: &str,
+        gs: &GraphicsState,
+        (is_form, group_boundary): (bool, bool),
+        env: OpEnv<'_>,
+        clip: Option<&tiny_skia::Mask>,
+    ) -> Option<PixelRect> {
+        let transform = combine_transforms(env.base_transform, &gs.ctm);
+        if !is_form {
+            return image_paint_bounds(pixmap, transform);
+        }
+        if gs.smask.is_none() || group_boundary {
+            return None;
+        }
+        let Ok(Some((form, _))) = Self::named_xobject(name, env.resources, env.doc) else {
+            return PixelRect::of(pixmap);
+        };
+        let Object::Stream { ref dict, .. } = *form else {
+            return PixelRect::of(pixmap);
+        };
+        let transform = transform.pre_concat(form_matrix(dict));
+        let bbox = form_bbox_rect(dict, env.doc, transform);
+        form_paint_bounds(pixmap, bbox, transform, clip)
+    }
+
     /// The pixels an `sh` paint snapshots. Finding the clip's extent scans the mask, so only a
     /// paint that snapshots does it.
     fn shading_snapshot_bounds(
@@ -519,15 +550,5 @@ impl PageRenderer {
         if self.cmyk_sidecar.is_some() {
             gs_clone.fill_spot_inks = self.resolve_shading_spot_inks(name, resources, doc).unwrap_or_default();
         }
-    }
-}
-
-/// The pixels a `Do` paint can change: a form paints wherever its own content reaches, an image
-/// stays on its unit square.
-fn do_paint_bounds(pixmap: &Pixmap, is_form: bool, transform: Transform) -> Option<PixelRect> {
-    if is_form {
-        PixelRect::of(pixmap)
-    } else {
-        image_paint_bounds(pixmap, transform)
     }
 }

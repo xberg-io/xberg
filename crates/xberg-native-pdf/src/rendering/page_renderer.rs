@@ -96,7 +96,7 @@ pub(super) use raster_budget::straight_rgb8_in_place;
 pub(super) use raster_budget::{PNG_FIXED_OVERHEAD, RGBA_AND_PNG_BYTES_PER_PIXEL};
 use raster_budget::{declares_spot_soft_mask, encode_png, fit_png_dpi, raster_dimensions, resize_rgba};
 use region_snapshot::{
-    PaintSnapshot, PixelRect, RgbaSnapshot, clip_paint_bounds, image_paint_bounds, path_paint_bounds,
+    PaintSnapshot, PixelRect, RgbaSnapshot, clip_paint_bounds, form_paint_bounds, image_paint_bounds, path_paint_bounds,
 };
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
@@ -2391,26 +2391,7 @@ impl PageRenderer {
         } else {
             None
         };
-        let form_matrix = if let Some(Object::Array(arr)) = dict.get("Matrix") {
-            let get_f32 = |i: usize| -> f32 {
-                match arr.get(i) {
-                    Some(Object::Real(v)) => *v as f32,
-                    Some(Object::Integer(v)) => *v as f32,
-                    _ => {
-                        if i == 0 || i == 3 {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                }
-            };
-            Transform::from_row(get_f32(0), get_f32(1), get_f32(2), get_f32(3), get_f32(4), get_f32(5))
-        } else {
-            Transform::identity()
-        };
-
-        let combined_transform = parent_transform.pre_concat(form_matrix);
+        let combined_transform = parent_transform.pre_concat(form_matrix(dict));
 
         let is_transparency_group = dict
             .get("Group")
@@ -6501,16 +6482,31 @@ fn intersect_clips(own: Option<tiny_skia::Mask>, caller: Option<&tiny_skia::Mask
     }
 }
 
-/// Rasterises a form's `/BBox` (in its own space, under `transform`) as a clip mask.
-///
-/// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
-/// would erase the form) or a box that cannot be rasterised.
-fn form_bbox_clip(
-    dict: &HashMap<String, Object>,
-    doc: &PdfDocument,
-    pixmap: &Pixmap,
-    transform: Transform,
-) -> Option<tiny_skia::Mask> {
+/// A form's `/Matrix`, the identity when it has none.
+fn form_matrix(dict: &HashMap<String, Object>) -> Transform {
+    if let Some(Object::Array(arr)) = dict.get("Matrix") {
+        let get_f32 = |i: usize| -> f32 {
+            match arr.get(i) {
+                Some(Object::Real(v)) => *v as f32,
+                Some(Object::Integer(v)) => *v as f32,
+                _ => {
+                    if i == 0 || i == 3 {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+            }
+        };
+        Transform::from_row(get_f32(0), get_f32(1), get_f32(2), get_f32(3), get_f32(4), get_f32(5))
+    } else {
+        Transform::identity()
+    }
+}
+
+/// A form's `/BBox` in its own space, grown by half a device pixel under `transform`; `None` when
+/// there is no box or it has no extent.
+fn form_bbox_rect(dict: &HashMap<String, Object>, doc: &PdfDocument, transform: Transform) -> Option<tiny_skia::Rect> {
     let Ok(Object::Array(arr)) = doc.resolve_object(dict.get("BBox")?) else {
         return None;
     };
@@ -6544,7 +6540,20 @@ fn form_bbox_clip(
         rect.bottom() + inflate_y,
     )
     .unwrap_or(rect);
+    Some(rect)
+}
 
+/// Rasterises a form's `/BBox` (in its own space, under `transform`) as a clip mask.
+///
+/// Returns `None` when there is nothing usable to clip to: no box, a zero-extent box (honouring it
+/// would erase the form) or a box that cannot be rasterised.
+fn form_bbox_clip(
+    dict: &HashMap<String, Object>,
+    doc: &PdfDocument,
+    pixmap: &Pixmap,
+    transform: Transform,
+) -> Option<tiny_skia::Mask> {
+    let rect = form_bbox_rect(dict, doc, transform)?;
     let mut builder = PathBuilder::new();
     builder.push_rect(rect);
     let path = builder.finish()?;
