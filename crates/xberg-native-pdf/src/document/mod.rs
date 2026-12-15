@@ -889,6 +889,8 @@ pub struct PdfDocument {
     /// Test-only: proves the font-loading borrow path never clones. ~keep
     #[cfg(test)]
     cached_object_clone_count: AtomicUsize,
+    #[cfg(test)]
+    cached_object_clone_ids: Mutex<Vec<u32>>,
     /// Per-font identity cache keyed by the resolved semantic content consumed by
     /// `FontInfo::from_dict`. Skips expensive parsing when a structurally identical
     /// font was already parsed.
@@ -2130,6 +2132,7 @@ mod image_placements;
 mod images;
 mod key_value_rows;
 mod objects;
+pub(crate) use objects::ResolvedObject;
 mod open;
 mod page_pass_cache;
 mod page_pass_stats;
