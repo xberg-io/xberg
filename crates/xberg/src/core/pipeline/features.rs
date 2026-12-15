@@ -1037,6 +1037,37 @@ mod tests {
         }
     }
 
+    /// A page located by its plain text starts behind the `# ` of its rendered heading (#4359).
+    /// Not a DOCX, so headings stop at the page and only that rule keeps this one.
+    #[test]
+    fn chunk_keeps_the_heading_that_opens_its_page() {
+        let body = "The supplier sends a weekly report.";
+        let mut result = ExtractedDocument {
+            content: format!("Alpha\n\n{body}"),
+            formatted_content: Some(format!("# Alpha\n\n{body}")),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, format!("Alpha\n\n{body}"))]),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 40,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let last = chunks.last().expect("at least one chunk");
+        assert!(last.metadata.byte_start >= 2, "the chunk must start on the page: {chunks:#?}");
+        assert_eq!(last.metadata.heading_path, ["Alpha"], "{chunks:#?}");
+    }
+
     #[test]
     fn normalize_page_content_borrows_when_already_normal_and_matches_reference() {
         let reference = |raw: &str| -> String {
