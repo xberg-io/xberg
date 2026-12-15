@@ -119,6 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **native-pdf:** an embedded ICC profile is now decoded once per document and its transform compiled once, instead of once per page and per image, and saving an RGB or gray raster that needs no conversion no longer copies it first (#3886, #3887).
 - **pdf:** The markdown layout pass keeps a page's raster only when region validation, the table model, a formula or VLM region reader may read it (a page with a table, picture, formula or other region); the other pages hold a small placeholder, so a long document no longer holds every page raster for the whole extraction. When any raster was dropped, OCR renders its own pages and runs its own layout pass instead of reusing the markdown pass's. Output is unchanged. (#3851)
 - **native-pdf:** a path fill or stroke under overprint, CMYK compose-first, spot-ink mirroring or a soft mask snapshots only the pixels its outline can reach (grown for anti-aliasing and the stroke's joins and caps) instead of the whole page; rendered pixels are unchanged. Text and form XObject paints keep the whole-page snapshot. Rendering six pages of a corpus PDF at 150 DPI took 4.9 s instead of 52.7 s and copied 0.5 MB of snapshots instead of 2.0 GB (#3892).
 - **native-pdf:** image XObject, inline image and `sh` paints under overprint, CMYK compose-first, spot-ink mirroring or a soft mask snapshot only the image's footprint, or the clip's extent for `sh`, instead of the whole page; rendered pixels are unchanged (#3892).
