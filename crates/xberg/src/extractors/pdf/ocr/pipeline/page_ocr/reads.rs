@@ -699,7 +699,7 @@ impl PageOcrContext<'_> {
                             .after_ocr(
                                 &backend_clone,
                                 raster,
-                                (&original_config, &config_clone),
+                                &config_clone,
                                 result,
                                 cancel_token.as_ref(),
                                 recognition_recovery,
