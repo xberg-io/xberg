@@ -908,3 +908,82 @@ fn carrier_segments_drop_a_large_diagonal_watermark() {
     );
     assert_eq!(kept.segments.len(), 4);
 }
+
+fn surviving_scripts(captured: &NativePageSegments, segments: &[SegmentData]) -> Vec<String> {
+    let mut scripts: Vec<_> = ScriptOwner::surviving(&captured.owners, segments)
+        .into_iter()
+        .map(|owner| owner.script.text.clone())
+        .collect();
+    scripts.sort();
+    scripts
+}
+
+fn repeated(segments: &[SegmentData], index: usize) -> Vec<SegmentData> {
+    let mut inventory = segments.to_vec();
+    inventory.push(segments[index].clone());
+    inventory
+}
+
+#[test]
+fn should_drop_an_owner_whose_base_or_run_segment_occurs_twice() {
+    let captured = page(vec![
+        span("Author", 100.0, 700.0, 40.0, 12.0),
+        span("1", 140.0, 704.5, 4.0, 8.0),
+        span(",", 144.0, 704.5, 2.0, 8.0),
+        span("2", 146.0, 704.5, 4.0, 8.0),
+    ]);
+    let segments = &captured.segments;
+    assert_eq!(surviving_scripts(&captured, segments), [",", "1", "2"]);
+
+    for (index, case) in [(0, "base"), (1, "first run member"), (3, "last run member")] {
+        let survivors = surviving_scripts(&captured, &repeated(segments, index));
+        assert!(survivors.is_empty(), "repeated {case}: {survivors:?}");
+    }
+}
+
+#[test]
+fn should_drop_a_literal_prime_owner_whose_right_operand_occurs_twice() {
+    let spans = [
+        ("RP", 100.0, 700.0, 20.0, 12.0, 11),
+        ("′", 121.0, 704.5, 2.0, 8.0, 12),
+        (")", 124.0, 700.0, 4.0, 12.0, 13),
+    ]
+    .map(|(text, x, y, width, size, sequence)| TextSpan {
+        sequence,
+        provenance: Some(MappingProvenance::ToUnicode),
+        ..span(text, x, y, width, size)
+    });
+    let captured = page(spans.to_vec());
+    assert!(captured.has_literal_primes());
+    assert_eq!(surviving_scripts(&captured, &captured.segments), ["′"]);
+
+    let survivors = surviving_scripts(&captured, &repeated(&captured.segments, 2));
+    assert!(survivors.is_empty(), "{survivors:?}");
+}
+
+#[test]
+fn should_read_each_prose_row_back_by_the_key_of_its_segment() {
+    let mut captured = page(vec![
+        span("first", 100.0, 700.0, 30.0, 12.0),
+        span("second", 200.0, 700.0, 40.0, 12.0),
+        span("third", 100.0, 680.0, 30.0, 12.0),
+    ]);
+    // A role makes a key that loses it match no segment.
+    for segment in &mut captured.segments {
+        segment.assigned_role = Some(2);
+    }
+    let [first, second, third] = [0, 1, 2].map(|index| captured.segments[index].clone());
+    captured.prose_rows = vec![
+        vec![SegmentKey::from(&first), SegmentKey::from(&second)],
+        vec![SegmentKey::from(&third)],
+    ];
+
+    let rows = captured
+        .surviving_prose_rows(&[third, first, second])
+        .expect("every key has its segment");
+    let texts: Vec<Vec<&str>> = rows
+        .iter()
+        .map(|row| row.iter().map(|segment| segment.text.as_str()).collect())
+        .collect();
+    assert_eq!(texts, [vec!["first", "second"], vec!["third"]]);
+}
