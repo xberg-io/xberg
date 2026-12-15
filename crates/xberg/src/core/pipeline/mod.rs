@@ -694,6 +694,7 @@ async fn run_pipeline_impl(
         .content_filter
         .as_ref()
         .is_some_and(|filter| filter.include_watermarks);
+    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
     doc.table_anchors = config.table_anchors;
     doc.page_marker_format = config
         .pages
@@ -909,6 +910,9 @@ async fn run_pipeline_impl(
     #[cfg(not(feature = "redaction"))]
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    if unlisted_annotations.is_some() {
+        result.annotations = unlisted_annotations;
+    }
     result.internal_document = doc_for_elements;
     captioning_carry_over.apply(&mut result);
 
@@ -1177,6 +1181,7 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
         .content_filter
         .as_ref()
         .is_some_and(|filter| filter.include_watermarks);
+    let unlisted_annotations = take_unlisted_annotations(&mut doc, config);
     doc.table_anchors = config.table_anchors;
     doc.page_marker_format = config
         .pages
@@ -1244,6 +1249,9 @@ pub fn run_pipeline_sync(mut doc: InternalDocument, config: &ExtractionConfig) -
     let include_structure = config.include_document_structure;
     let mut result =
         crate::extraction::derive::derive_extraction_result(doc, include_structure, config.output_format.clone());
+    if unlisted_annotations.is_some() {
+        result.annotations = unlisted_annotations;
+    }
 
     // GH#1703: mirror `run_pipeline` -- rendering above has consumed the OCR text, so the bytes
     // read only for embedded-image OCR (GH#1662) go unless the caller asked for images. ~keep
@@ -1943,6 +1951,25 @@ fn fold_embedded_image_ocr_text_with_gap(
         }
         true
     });
+}
+
+/// With `PdfConfig::annotations_in_content` off, move the annotations out of `doc` so that no
+/// rendering of it lists them. The caller puts them back on the derived result.
+fn take_unlisted_annotations(
+    doc: &mut InternalDocument,
+    config: &ExtractionConfig,
+) -> Option<Vec<crate::types::annotations::PdfAnnotation>> {
+    #[cfg(feature = "pdf")]
+    let unlisted = config
+        .pdf_options
+        .as_ref()
+        .is_some_and(|options| !options.annotations_in_content);
+    #[cfg(not(feature = "pdf"))]
+    let unlisted = {
+        let _ = config;
+        false
+    };
+    if unlisted { doc.annotations.take() } else { None }
 }
 
 /// How the OCR text of a picture is rendered: `(ocr_text_only, append_ocr_text)`.

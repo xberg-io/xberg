@@ -213,6 +213,18 @@ pub struct PdfConfig {
     #[serde(default)]
     #[cfg_attr(feature = "alef-meta", alef(since = "1.5.5"))]
     pub keep_white_text: bool,
+
+    /// Append a list of the extracted annotations to `content`.
+    ///
+    /// Applies when [`Self::extract_annotations`] is set. Plain text, Markdown,
+    /// Djot and HTML `content` end with the list, and JSON `content` carries the
+    /// annotations. Set to `false` to return them in
+    /// `ExtractedDocument.annotations` only, so that `content`, and the chunks
+    /// made from it, do not hold them.
+    /// Default: `true`.
+    #[serde(default = "default_true")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub annotations_in_content: bool,
 }
 
 /// Settings for closed-region recovery on a PDF page's vector paths.
@@ -312,6 +324,7 @@ impl Default for PdfConfig {
             extract_vector_geometry: false,
             plan_regions: None,
             keep_white_text: false,
+            annotations_in_content: true,
         }
     }
 }
@@ -576,6 +589,20 @@ mod tests {
 
     #[test]
     #[cfg(feature = "pdf")]
+    fn annotations_in_content_is_on_by_default_and_read_from_its_key() {
+        assert!(PdfConfig::default().annotations_in_content);
+
+        let with_key: PdfConfig =
+            serde_json::from_str(r#"{"annotations_in_content": false}"#).expect("a config with the key parses");
+        assert!(!with_key.annotations_in_content);
+
+        let without_key: PdfConfig =
+            serde_json::from_str(r#"{"extract_tables": true}"#).expect("a config without the key parses");
+        assert!(without_key.annotations_in_content);
+    }
+
+    #[test]
+    #[cfg(feature = "pdf")]
     fn keep_white_text_is_off_by_default_and_read_from_its_key() {
         assert!(!PdfConfig::default().keep_white_text);
 
@@ -684,6 +711,7 @@ mod tests {
             extract_vector_geometry: false,
             plan_regions: None,
             keep_white_text: false,
+            annotations_in_content: true,
         };
         assert_eq!(config.top_margin_fraction, Some(0.10));
         assert_eq!(config.bottom_margin_fraction, Some(0.08));
