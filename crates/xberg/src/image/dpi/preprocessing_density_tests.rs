@@ -45,6 +45,25 @@ fn documented_images_opt_in_renders_pages_and_scans_at_300_dpi() {
 }
 
 #[test]
+fn auto_adjust_dpi_is_the_flag_that_keeps_the_documented_300_dpi_target() {
+    let pdf = page();
+    let limits = SecurityLimits::default();
+    let mut images = crate::core::config::ImageExtractionConfig {
+        target_dpi: 300,
+        max_image_dimension: 900,
+        auto_adjust_dpi: false,
+        ..Default::default()
+    };
+    assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits), (300, 300));
+    images.auto_adjust_dpi = true;
+    let (requested, _) = planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits);
+    assert!(
+        requested < 300,
+        "auto_adjust_dpi must lower an oversized target, got {requested}"
+    );
+}
+
+#[test]
 fn small_text_promotion_preserves_explicit_targets_and_render_budget() {
     let pdf = PdfDocument::from_bytes(fixture::pdf(7, 0)).unwrap();
     let limits = SecurityLimits::default();
