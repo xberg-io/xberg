@@ -100,7 +100,9 @@ the name. A path that is not UTF-8 gives the full check. It chooses the document
   call. The `archive`, `email` and `ppt` extractors read their members with the whole registry, so any extractor
   change selects their documents too. The job also reads the extractor sources at the start of the pushed range
   (`--base-rev`), because the reference was read with those sources. A format that the push removes from a list keeps
-  its documents in the check. If git cannot read those sources, the job runs the full check.
+  its documents in the check. If git cannot read those sources, the job runs the full check. One limit: when the
+  reference commit is not in the history, the range is `HEAD^1..HEAD`, and a removal in an earlier commit of the push
+  is not seen.
 - A change of the ledger selects the documents that it names. The selection reads the ledger with the parser of the
   check, so a malformed line fails the job before any verdict.
 

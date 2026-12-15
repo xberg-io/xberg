@@ -511,12 +511,37 @@ class BaseRevisionTests(ReachFixture):
 
         def tar_fails(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             if command[0] == "tar":
+                if kwargs.get("check"):  # a run that asks for the raise must not escape the verdict
+                    raise subprocess.CalledProcessError(2, command)
                 return subprocess.CompletedProcess(command, 2, b"", b"")
             return real(command, **kwargs)
 
         assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0] == "some 4"  # control: the same revision unpacks
         with mock.patch.object(reach.subprocess, "run", side_effect=tar_fails):
             assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0].startswith("full (")
+
+    def test_should_run_the_full_check_when_git_archive_fails_after_it_wrote_an_archive(self) -> None:
+        start = self.commit_sources()
+        real = subprocess.run
+
+        def archive_fails(command: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            done = real(command, **kwargs)
+            if "archive" in command:  # the archive is whole, the status is 128
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(128, command)
+                return subprocess.CompletedProcess(command, 128, done.stdout, done.stderr)
+            return done
+
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0] == "some 4"  # control: the same archive, status 0
+        with mock.patch.object(reach.subprocess, "run", side_effect=archive_fails):
+            assert self.select(f"{EXTR}/alpha.rs", base_rev=start)[0].startswith("full (")
+
+    def test_should_keep_the_documents_of_a_format_that_the_push_adds_to_a_list(self) -> None:
+        start = self.commit_sources()
+        self.write(f"{EXTR}/alpha.rs", mime_fn('"text/alpha"', '"image/png"'))  # alpha adds a format
+        everything = ["a1.alpha", "b1.beta", "c1.chain", "g1.png", "odd[1]*.png", "z1.zip"]
+        assert self.select(f"{EXTR}/alpha.rs") == ("some 6", everything)  # control: the checkout lists the new format
+        assert self.select(f"{EXTR}/alpha.rs", base_rev=start) == ("some 6", everything)  # the earlier list lacks it
 
 
 class LedgerTests(ReachFixture):
