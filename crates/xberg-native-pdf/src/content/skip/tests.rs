@@ -900,3 +900,20 @@ fn the_stop_line_index_answers_every_string_as_the_one_string_rule_does() {
         "{recovered} recovered, {unclosed} unclosed"
     );
 }
+
+#[test]
+fn a_dictionary_that_two_scans_hold_ends_at_the_same_stop_line_after_either() {
+    // The scan from the second `<` reads `<4>` as plain bytes, and the scan from the first `<` reads it as a hex
+    // string. Both hold the last `<<`, and both name the string that ends it. ~keep
+    let data = b"<<<4> << /K (broken\n0.5 sc\n";
+    let last = at(data, "<< /K");
+    let want = StringEnd::Recovered(at(data, "0.5 sc"));
+    assert_eq!(dict_end(data, last), want, "asked first");
+    for order in [[0, 1], [1, 0]] {
+        let mut ends = StringEnds::new(data);
+        for open in order {
+            assert_eq!(ends.dict_end(open), want, "the `<<` at {open}");
+        }
+        assert_eq!(ends.dict_end(last), want, "after the scans from {order:?}");
+    }
+}

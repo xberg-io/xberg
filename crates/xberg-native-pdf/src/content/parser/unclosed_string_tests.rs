@@ -7,6 +7,7 @@
 use super::*;
 
 mod dict_walk_tests;
+mod scan_bound_tests;
 
 fn resync_len(data: &[u8]) -> usize {
     StringEnds::new(data).resync_len(data)
