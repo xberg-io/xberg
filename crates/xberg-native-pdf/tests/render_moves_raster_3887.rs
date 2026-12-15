@@ -1,0 +1,118 @@
+//! Rendering an unmasked raw image moves its raster into the decoded image instead of copying
+//! it (GH#3887). Raster copies are counted as allocations of exactly the raster's size.
+
+#![allow(unsafe_code)]
+// ~keep: test binaries print by design; org logging policy exempts tests
+#![allow(clippy::print_stdout)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+use xberg_native_pdf::document::PdfDocument;
+use xberg_native_pdf::rendering::{RenderOptions, render_page};
+
+const WIDTH: u32 = 523;
+const HEIGHT: u32 = 401;
+
+thread_local! {
+    static RASTER_SIZE: Cell<usize> = const { Cell::new(usize::MAX) };
+    static RASTER_SIZED: Cell<usize> = const { Cell::new(0) };
+}
+
+struct Counting;
+
+// SAFETY: every call forwards to `System`; only thread-local counters are touched.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if RASTER_SIZE.try_with(Cell::get) == Ok(layout.size()) {
+            let _ = RASTER_SIZED.try_with(|count| count.set(count.get() + 1));
+        }
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the caller's contract is passed through unchanged.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// A 600 pt page painting one image at its own size, so a 72 dpi render resamples nothing.
+fn image_page(color_space: &str, samples: &[u8]) -> Vec<u8> {
+    let stream = |dict: &str, data: &[u8]| {
+        let mut body = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\nendstream");
+        body
+    };
+    let objects: Vec<Vec<u8>> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Contents 4 0 R \
+          /Resources << /XObject << /Im0 5 0 R >> >> >>"
+            .to_vec(),
+        stream("", format!("q {WIDTH} 0 0 {HEIGHT} 0 0 cm /Im0 Do Q").as_bytes()),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {WIDTH} /Height {HEIGHT} \
+                 /BitsPerComponent 8 /ColorSpace /{color_space}"
+            ),
+            samples,
+        ),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    for offset in offsets {
+        pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    let trailer = format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    );
+    pdf.extend_from_slice(trailer.as_bytes());
+    pdf
+}
+
+/// Render the page and return how many raster-sized allocations that took. Decoding the image
+/// stream takes one.
+fn raster_sized_allocations(color_space: &str, channels: u32) -> usize {
+    let len = (WIDTH * HEIGHT * channels) as usize;
+    let samples: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+    let doc = PdfDocument::from_bytes(image_page(color_space, &samples)).expect("open");
+    let options = RenderOptions::with_dpi(72).as_raw();
+
+    RASTER_SIZE.with(|size| size.set(len));
+    RASTER_SIZED.with(|count| count.set(0));
+    let rendered = render_page(&doc, 0, &options).expect("render");
+    RASTER_SIZE.with(|size| size.set(usize::MAX));
+
+    // The image's lower left corner sits on the page's, so its last row is the page's last row.
+    let row = (rendered.width * (rendered.height - 1) * 4) as usize;
+    let first_of_last_row = ((HEIGHT - 1) * WIDTH * channels) as usize;
+    assert_eq!(rendered.data[row], samples[first_of_last_row], "the image was painted");
+
+    let count = RASTER_SIZED.with(Cell::get);
+    println!("{color_space}: {count} allocations of {len} bytes");
+    count
+}
+
+#[test]
+fn rendering_an_rgb_image_does_not_copy_its_raster() {
+    assert_eq!(raster_sized_allocations("DeviceRGB", 3), 1);
+}
+
+#[test]
+fn rendering_a_gray_image_does_not_copy_its_raster() {
+    assert_eq!(raster_sized_allocations("DeviceGray", 1), 1);
+}
