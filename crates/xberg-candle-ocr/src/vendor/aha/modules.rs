@@ -790,6 +790,31 @@ impl NaiveAttnGateUpDownMLPBlock {
     }
 }
 
+/// Return `t`, a `(batch, heads, kv_len, head_dim)` K or V tensor, in a layout the
+/// device's matmul accepts, copying only when it has to.
+///
+/// The CPU matmul takes any strides. The Metal one takes a [`KvCache`] view as it is
+/// (dense rows of `head_dim`, evenly spaced heads), but rejects the `transpose(1, 2)`
+/// layout of the cache-free attention paths. CUDA is unverified, so it always gets a
+/// dense tensor.
+fn matmul_operand(t: &Tensor) -> Result<Tensor> {
+    let device = t.device();
+    if device.is_cpu() {
+        return Ok(t.clone());
+    }
+    if device.is_metal() {
+        let (batch, heads, _, head_dim) = t.dims4().map_err(CandleOcrError::Candle)?;
+        let stride = t.stride();
+        let dense_rows = stride[3] == 1 && stride[2] == head_dim;
+        // Candle's Metal matmul reads only the head stride for the whole batch.
+        let even_heads = batch == 1 || stride[0] == heads * stride[1];
+        if dense_rows && even_heads {
+            return Ok(t.clone());
+        }
+    }
+    t.contiguous().map_err(CandleOcrError::Candle)
+}
+
 // ---------------------------------------------------------------------------
 // eager_attention_forward
 // ---------------------------------------------------------------------------
@@ -830,16 +855,8 @@ pub fn eager_attention_forward(
         )));
     }
 
-    // Strided K/V views feed the CPU matmul directly; other backends get a dense copy.
-    let dense_if_accelerated = |t: &Tensor| -> Result<Tensor> {
-        if t.device().is_cpu() {
-            Ok(t.clone())
-        } else {
-            t.contiguous().map_err(CandleOcrError::Candle)
-        }
-    };
-    let key_states = dense_if_accelerated(key_states)?;
-    let value_states = dense_if_accelerated(value_states)?;
+    let key_states = matmul_operand(key_states)?;
+    let value_states = matmul_operand(value_states)?;
 
     let query_states = query_states.contiguous().map_err(CandleOcrError::Candle)?;
     let query_states = if n_rep > 1 {
@@ -1104,5 +1121,100 @@ mod tests {
         let kv = ramp(&[1, 2, 3, 8], 1.0);
         let mask = Tensor::zeros((2, 3), DType::F32, &Device::Cpu).unwrap();
         assert!(eager_attention_forward(&q, &kv, &kv, Some(2), Some(&mask), 1.0).is_err());
+    }
+
+    /// Run with `--features metal` on Apple hardware.
+    #[cfg(all(feature = "metal", target_os = "macos"))]
+    mod metal {
+        use super::*;
+
+        /// `(batch, kv heads, query groups, query length, cached positions, head dim)`
+        type Shape = (usize, usize, usize, usize, usize, usize);
+
+        // Single query rows and single cached positions take Candle's `gemv` kernel, the rest `gemm`.
+        const SHAPES: [Shape; 6] = [
+            (1, 2, 1, 1, 1, 64),
+            (1, 2, 1, 1, 7, 64),
+            (1, 2, 8, 1, 300, 64),
+            (2, 4, 1, 1, 33, 32),
+            (2, 2, 3, 5, 40, 64),
+            (1, 1, 1, 70, 520, 128),
+        ];
+        const DTYPES: [DType; 3] = [DType::F32, DType::F16, DType::BF16];
+
+        fn on_device(shape: &[usize], seed: f32, dtype: DType, device: &Device) -> Tensor {
+            ramp(shape, seed).to_dtype(dtype).unwrap().to_device(device).unwrap()
+        }
+
+        fn assert_matches_dense(q: &Tensor, k: &Tensor, v: &Tensor, n_rep: usize, shape: Shape, dtype: DType) {
+            let scale = 1.0 / (shape.5 as f64).sqrt();
+            let attend = |k: &Tensor, v: &Tensor| {
+                eager_attention_forward(q, k, v, Some(n_rep), None, scale)
+                    .unwrap()
+                    .to_dtype(DType::F32)
+                    .unwrap()
+                    .to_device(&Device::Cpu)
+                    .unwrap()
+            };
+            let got = attend(k, v);
+            let dense = |t: &Tensor| t.force_contiguous().unwrap();
+            let want = attend(&dense(k), &dense(v));
+            let diff = max_abs_diff(&got, &want);
+            assert!(diff < 1e-5, "{shape:?} {dtype:?}: {diff}");
+        }
+
+        #[test]
+        fn should_pass_kv_cache_views_to_metal_without_a_copy_and_match_dense() {
+            let device = Device::new_metal(0).unwrap();
+            for shape in SHAPES {
+                let (b, n_kv, n_rep, q_len, kv_len, d) = shape;
+                for dtype in DTYPES {
+                    let mut cache = KvCache::new(2);
+                    let k = on_device(&[b, n_kv, kv_len, d], 0.2, dtype, &device);
+                    let v = on_device(&[b, n_kv, kv_len, d], 0.3, dtype, &device);
+                    let (k, v) = cache.append(&k, &v).unwrap();
+                    // With one batch and one head the narrowed view is already dense.
+                    if b * n_kv > 1 {
+                        assert!(!k.is_contiguous(), "{shape:?}: the cache view must be strided");
+                        assert!(!matmul_operand(&k).unwrap().is_contiguous(), "{shape:?}: K was copied");
+                        assert!(!matmul_operand(&v).unwrap().is_contiguous(), "{shape:?}: V was copied");
+                    }
+                    let q = on_device(&[b, n_kv * n_rep, q_len, d], 0.1, dtype, &device);
+                    assert_matches_dense(&q, &k, &v, n_rep, shape, dtype);
+                }
+            }
+        }
+
+        #[test]
+        fn should_copy_the_cache_free_attention_layout_that_metal_matmul_rejects() {
+            let device = Device::new_metal(0).unwrap();
+            for shape in SHAPES {
+                let (b, n_kv, n_rep, q_len, kv_len, d) = shape;
+                for dtype in DTYPES {
+                    let split_heads = |seed: f32| {
+                        on_device(&[b, kv_len, n_kv, d], seed, dtype, &device)
+                            .transpose(1, 2)
+                            .unwrap()
+                    };
+                    let q = on_device(&[b, n_kv * n_rep, q_len, d], 0.1, dtype, &device);
+                    assert_matches_dense(&q, &split_heads(0.2), &split_heads(0.3), n_rep, shape, dtype);
+                }
+            }
+        }
+
+        #[test]
+        fn should_copy_unevenly_spaced_heads_that_metal_matmul_would_misread() {
+            let device = Device::new_metal(0).unwrap();
+            let shape = (2, 2, 1, 3, 5, 32);
+            let (b, n_kv, n_rep, q_len, kv_len, d) = shape;
+            // Dropping the third head leaves a gap between the two batches.
+            let gapped = |seed: f32| {
+                on_device(&[b, n_kv + 1, kv_len, d], seed, DType::F32, &device)
+                    .narrow(1, 0, n_kv)
+                    .unwrap()
+            };
+            let q = on_device(&[b, n_kv * n_rep, q_len, d], 0.1, DType::F32, &device);
+            assert_matches_dense(&q, &gapped(0.2), &gapped(0.3), n_rep, shape, DType::F32);
+        }
     }
 }
