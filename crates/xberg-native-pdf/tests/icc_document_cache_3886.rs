@@ -84,6 +84,12 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 
 /// Two pages that each fill a rectangle in, and draw an image in, the same `/ICCBased` space.
 fn two_page_pdf() -> Vec<u8> {
+    two_page_pdf_with_image("[/ICCBased 6 0 R]", &[64u8; 16 * 16 * 4])
+}
+
+/// The same two pages, with the image in `image_space` holding `samples`. Object 8 is the
+/// `/ICCBased` array, for an image space that reaches it indirectly.
+fn two_page_pdf_with_image(image_space: &str, samples: &[u8]) -> Vec<u8> {
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 5 0 R \
                 /Resources << /ColorSpace << /CS0 [/ICCBased 6 0 R] >> /XObject << /Im0 7 0 R >> >> >>";
     let objects: Vec<Vec<u8>> = vec![
@@ -97,10 +103,12 @@ fn two_page_pdf() -> Vec<u8> {
         ),
         stream("/N 4 /Filter /FlateDecode", &flate(&cmyk_profile())),
         stream(
-            "/Type /XObject /Subtype /Image /Width 16 /Height 16 /BitsPerComponent 8 \
-             /ColorSpace [/ICCBased 6 0 R]",
-            &[64u8; 16 * 16 * 4],
+            &format!(
+                "/Type /XObject /Subtype /Image /Width 16 /Height 16 /BitsPerComponent 8 /ColorSpace {image_space}"
+            ),
+            samples,
         ),
+        b"[/ICCBased 6 0 R]".to_vec(),
     ];
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::new();
@@ -150,6 +158,23 @@ fn images_on_two_pages_decode_their_shared_profile_once() {
         }
     });
     assert_eq!(both, once);
+}
+
+#[test]
+fn indexed_images_on_two_pages_decode_their_shared_base_profile_once() {
+    let once = one_decode();
+    for space in [
+        "[/Indexed [/ICCBased 6 0 R] 1 <00000000 40404040>]",
+        "[/Indexed 8 0 R 1 <00000000 40404040>]",
+    ] {
+        let doc = PdfDocument::from_bytes(two_page_pdf_with_image(space, &[1u8; 16 * 16])).expect("open");
+        let both = profile_allocations(|| {
+            for page in 0..2 {
+                assert_eq!(doc.extract_images(page).expect("extract").len(), 1);
+            }
+        });
+        assert_eq!(both, once, "{space}");
+    }
 }
 
 #[test]

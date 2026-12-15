@@ -1463,16 +1463,7 @@ fn resolve_indexed_and_icc_profile(
     // profile if one exists — the standard PDF/X assumption per
     // ISO 32000-1:2008 §14.11.5. ~keep
     let direct_icc_profile = if matches!(color_space, ColorSpace::ICCBased(_)) {
-        match profile_reference {
-            Some(reference) => resolve_icc_profile_from_obj(
-                doc,
-                &crate::object::Object::Array(vec![
-                    crate::object::Object::Name("ICCBased".to_string()),
-                    crate::object::Object::Reference(reference),
-                ]),
-            ),
-            None => resolve_icc_profile_from_obj(doc, resolved_color_space),
-        }
+        resolve_iccbased_profile(doc, resolved_color_space, profile_reference)
     } else if color_space == ColorSpace::DeviceCMYK {
         doc.and_then(|d| d.output_intent_cmyk_profile())
     } else {
@@ -2175,6 +2166,24 @@ pub(crate) fn resolve_icc_profile_from_obj(
     }
 }
 
+/// [`resolve_icc_profile_from_obj`] for an ICCBased array whose stream may have been inlined:
+/// `reference` is the one it was loaded from, under which the document caches the profile.
+fn resolve_iccbased_profile(
+    doc: Option<&crate::document::PdfDocument>,
+    cs_obj: &crate::object::Object,
+    reference: Option<ObjectRef>,
+) -> Option<std::sync::Arc<crate::color::IccProfile>> {
+    use crate::object::Object;
+
+    match reference {
+        Some(reference) => resolve_icc_profile_from_obj(
+            doc,
+            &Object::Array(vec![Object::Name("ICCBased".to_string()), Object::Reference(reference)]),
+        ),
+        None => resolve_icc_profile_from_obj(doc, cs_obj),
+    }
+}
+
 /// The frame size and component count a JPEG header declares, or `None` for a header that does
 /// not read or a depth other than 8 bits.
 fn jpeg_tuple_frame(jpeg: &[u8]) -> Option<(u32, u32, usize)> {
@@ -2336,7 +2345,9 @@ fn resolve_indexed_base(
 
     // Resolve the base color-space object. When it's an array like
     // [/ICCBased <stream_ref>], resolve inner references so
-    // parse_color_space can read /N from the ICC stream dict. ~keep
+    // parse_color_space can read /N from the ICC stream dict. Inlining drops
+    // the reference an ICCBased profile is cached under, so keep it. ~keep
+    let mut profile_reference = None;
     let base_obj = if let Some(d) = doc {
         let outer = if let Some(r) = arr[1].as_reference() {
             d.load_object(r)?
@@ -2344,6 +2355,7 @@ fn resolve_indexed_base(
             arr[1].clone()
         };
         if let Object::Array(mut inner) = outer {
+            profile_reference = inner.get(1).and_then(Object::as_reference);
             for item in inner.iter_mut() {
                 if let Some(r) = item.as_reference()
                     && let Ok(resolved) = d.load_object(r)
@@ -2366,7 +2378,7 @@ fn resolve_indexed_base(
     // `None` — the decoder then falls back to §10.3.5 CMYK→RGB math as
     // if no profile were present. ~keep
     let base_profile = if matches!(base_cs, ColorSpace::ICCBased(_)) {
-        resolve_icc_profile_from_obj(doc, &base_obj)
+        resolve_iccbased_profile(doc, &base_obj, profile_reference)
     } else {
         None
     };
