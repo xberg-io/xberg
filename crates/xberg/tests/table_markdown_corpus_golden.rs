@@ -62,6 +62,7 @@ struct FileReport {
     mime: String,
     content_hash: Option<String>,
     tables: usize,
+    annotated_tables: usize,
     divergences: Vec<(String, Divergence)>,
     error: Option<String>,
 }
@@ -70,10 +71,12 @@ fn classify(mime: &str, table: &Table, stored: &str, rendered: &str) -> Cause {
     if mime.contains("rtf") && stored.contains('\t') && !stored.contains('|') {
         return Cause::AcceptedRtfPlain;
     }
-    if mime.contains("sheet") || mime.contains("excel") || mime.contains("ods") {
-        if table.cells.is_empty() && rendered.is_empty() && stored.contains("Empty sheet") {
-            return Cause::AcceptedEmptySheet;
-        }
+    if (mime.contains("sheet") || mime.contains("excel") || mime.contains("ods"))
+        && table.cells.is_empty()
+        && rendered.is_empty()
+        && stored.contains("Empty sheet")
+    {
+        return Cause::AcceptedEmptySheet;
     }
     Cause::Unaccepted
 }
@@ -139,6 +142,7 @@ async fn run_file(root: Arc<PathBuf>, path: PathBuf, config: Arc<ExtractionConfi
         let producer = format!("{} / {:?}", document.mime_type, document.extraction_method);
         for table in &document.tables {
             report.tables += 1;
+            report.annotated_tables += usize::from(!table.cell_annotations.is_empty());
             let rendered = table_to_markdown(table);
             if rendered != table.markdown {
                 let cause = classify(&document.mime_type, table, &table.markdown, &rendered);
@@ -202,6 +206,7 @@ fn table_to_markdown_matches_the_stored_markdown_across_the_corpus() {
     let documents = reports.iter().filter(|r| r.content_hash.is_some()).count();
     let errors = reports.iter().filter(|r| r.error.is_some()).count();
     let tables: usize = reports.iter().map(|r| r.tables).sum();
+    let annotated: usize = reports.iter().map(|r| r.annotated_tables).sum();
     let docs_with_tables = reports.iter().filter(|r| r.tables > 0).count();
 
     let mut groups: BTreeMap<(Cause, String), Vec<&Divergence>> = BTreeMap::new();
@@ -222,6 +227,7 @@ fn table_to_markdown_matches_the_stored_markdown_across_the_corpus() {
 
     println!("documents extracted: {documents}, extraction errors/timeouts: {errors}");
     println!("documents with tables: {docs_with_tables}, tables compared: {tables}");
+    println!("tables with cell annotations: {annotated}");
     println!("divergent tables: {divergent} (unaccepted: {unaccepted})");
     for ((cause, producer), items) in &groups {
         let mut files: Vec<&str> = items.iter().map(|d| d.path.as_str()).collect();
@@ -274,6 +280,10 @@ fn table_to_markdown_matches_the_stored_markdown_across_the_corpus() {
     assert!(
         tables > 0,
         "no tables were extracted from the corpus; the comparison examined nothing"
+    );
+    assert!(
+        annotated > 0,
+        "no corpus table carries cell annotations; the annotated rendering was not compared"
     );
     assert_eq!(
         unaccepted, 0,

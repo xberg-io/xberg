@@ -518,6 +518,7 @@ fn convert_ocr_table(index: usize, table: crate::types::OcrTable) -> crate::type
         columns,
         cell_styles: Vec::new(),
         has_header: true,
+        cell_annotations: Vec::new(),
     }
 }
 

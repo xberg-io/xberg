@@ -331,6 +331,30 @@ fn normalize_nfc_composes_public_tables_and_element_attributes() {
 }
 
 #[test]
+fn normalize_nfc_moves_cell_annotations_with_the_composed_cell() {
+    let table = crate::types::tables::Table {
+        cells: vec![vec!["ha\u{303}lf".to_owned()]],
+        cell_annotations: vec![crate::types::TableCellAnnotation {
+            row: 0,
+            col: 0,
+            annotation: superscript(4, 5),
+        }],
+        ..Default::default()
+    };
+    let mut result = ExtractedDocument {
+        content: "h\u{e3}lf".into(),
+        tables: vec![table],
+        ..Default::default()
+    };
+
+    normalize_nfc(&mut result);
+
+    let annotation = &result.tables[0].cell_annotations[0].annotation;
+    assert_eq!((annotation.start, annotation.end), (3, 4));
+    assert_eq!(&result.tables[0].cells[0][0][3..4], "l");
+}
+
+#[test]
 fn normalize_nfc_keeps_code_and_raw_element_text_exact() {
     let mut builder = InternalDocumentBuilder::new("test");
     builder.push_paragraph(

@@ -34,13 +34,13 @@ pub(crate) struct EncodedCellAnnotations {
 impl EncodedCellAnnotations {
     /// The table's Markdown with these equations and scripts, as the renderer writes them.
     pub(crate) fn render_markdown(&self, cells: &[Vec<String>]) -> String {
-        self.render_markdown_escaped(cells, true)
+        self.render_markdown_escaped(cells, true, true)
     }
 
     /// [`Self::render_markdown`] with `escape_markdown` as the document renderer applies it.
-    fn render_markdown_escaped(&self, cells: &[Vec<String>], escape_markdown: bool) -> String {
+    fn render_markdown_escaped(&self, cells: &[Vec<String>], has_header: bool, escape_markdown: bool) -> String {
         if self.math.is_none() && self.scripts.is_none() {
-            return super::common::render_table_markdown(cells);
+            return super::common::render_cells_markdown(cells, has_header);
         }
         let mut builder = InternalDocumentBuilder::new("docx");
         let element = builder.push_annotated_table(cells, self.clone(), &[], None, None, Some(String::new()));
@@ -54,6 +54,9 @@ impl EncodedCellAnnotations {
         }
         let mut doc = builder.build();
         doc.escape_markdown = escape_markdown;
+        for table in &mut doc.tables {
+            table.has_header = has_header;
+        }
         super::render_markdown(&doc)
     }
 
@@ -100,83 +103,68 @@ pub(crate) fn follow_markdown_escaping(doc: &mut crate::types::internal::Interna
             continue;
         };
         if table.markdown == annotations.render_markdown(&table.cells) {
-            table.markdown = annotations.render_markdown_escaped(&table.cells, false);
+            table.markdown = annotations.render_markdown_escaped(&table.cells, true, false);
         }
     }
 }
 
-/// Replace the cells of each table that carries cell equations or scripts with the inline
-/// Markdown each cell renders to, so [`crate::table_to_markdown`] reproduces the stored
-/// `markdown` from `cells` alone. A table whose stored Markdown is not the annotated rendering of
-/// its cells, or whose rendering does not split back into the same grid, keeps its cells. ~keep
-pub(crate) fn publish_rendered_cells(doc: &mut crate::types::internal::InternalDocument) {
-    let escape_markdown = doc.escape_markdown;
+/// Publish each table element's cell equations and scripts as `Table::cell_annotations`, leaving
+/// `cells` as plain text. A table without such an element keeps what it has. ~keep
+pub(crate) fn publish_cell_annotations(doc: &mut crate::types::internal::InternalDocument) {
     for element in &doc.elements {
         let crate::types::internal::ElementKind::Table { table_index } = element.kind else {
             continue;
         };
-        let Some(attributes) = element.attributes.as_ref() else {
-            continue;
-        };
-        let annotations = EncodedCellAnnotations {
-            math: attributes.get(TABLE_CELL_MATH_ATTRIBUTE).cloned(),
-            scripts: attributes
-                .get(super::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE)
-                .cloned(),
-        };
-        if annotations.math.is_none() && annotations.scripts.is_none() {
-            continue;
-        }
         let Some(table) = doc.tables.get_mut(table_index as usize) else {
             continue;
         };
-        let rendered = annotations.render_markdown_escaped(&table.cells, escape_markdown);
-        if table.markdown != rendered {
+        let attributes = element.attributes.as_ref();
+        let mut annotations = read_annotations(attributes, &table.cells);
+        for (cell, scripts) in super::table_scripts::read_annotations(attributes, &table.cells) {
+            annotations.entry(cell).or_default().extend(scripts);
+        }
+        if annotations.is_empty() {
             continue;
         }
-        if let Some(cells) = split_rendered_table(&rendered, table.cells.len())
-            && super::common::render_cells_markdown(&cells, true) == rendered
-        {
-            table.cells = cells;
-        }
+        let mut annotations: Vec<_> = annotations.into_iter().collect();
+        annotations.sort_unstable_by_key(|(position, _)| *position);
+        table.cell_annotations = annotations
+            .into_iter()
+            .flat_map(|((row, col), in_cell)| {
+                in_cell
+                    .into_iter()
+                    .map(move |annotation| crate::types::TableCellAnnotation {
+                        row: row as u32,
+                        col: col as u32,
+                        annotation,
+                    })
+            })
+            .collect();
     }
 }
 
-fn split_rendered_table(markdown: &str, rows: usize) -> Option<Vec<Vec<String>>> {
-    let lines: Vec<&str> = markdown.lines().collect();
-    if rows == 0 || lines.len() != rows + 1 {
-        return None;
-    }
-    let grid = std::iter::once(lines[0])
-        .chain(lines[2..].iter().copied())
-        .map(split_rendered_row)
-        .collect::<Option<Vec<_>>>()?;
-    Some(grid)
-}
-
-fn split_rendered_row(line: &str) -> Option<Vec<String>> {
-    let inner = line.strip_prefix("| ")?.strip_suffix(" |")?;
-    let mut cells = Vec::new();
-    let mut current = String::new();
-    let mut chars = inner.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if chars.peek() == Some(&'|') => {
-                chars.next();
-                current.push('|');
-            }
-            ' ' if chars.peek() == Some(&'|') => {
-                chars.next();
-                if chars.next_if_eq(&' ').is_none() && chars.peek().is_some() {
-                    return None;
-                }
-                cells.push(std::mem::take(&mut current));
-            }
-            _ => current.push(ch),
+/// [`crate::table_to_markdown`] for a table with `cell_annotations`, written as the document
+/// renderer writes it.
+pub(crate) fn render_annotated_table(table: &crate::types::Table) -> String {
+    let mut math = Vec::new();
+    let mut scripts = Vec::new();
+    for record in &table.cell_annotations {
+        let (row, col) = (record.row as usize, record.col as usize);
+        let annotation = record.annotation.clone();
+        if annotation.kind.math_display().is_some() {
+            math.push(CellMathAnnotation { row, col, annotation });
+        } else {
+            scripts.push(super::table_scripts::CellScriptAnnotation { row, col, annotation });
         }
     }
-    cells.push(current);
-    Some(cells)
+    let encoded = EncodedCellAnnotations {
+        math: (!math.is_empty())
+            .then(|| serde_json::to_string(&math).expect("table math annotations contain only serializable values")),
+        scripts: (!scripts.is_empty()).then(|| {
+            serde_json::to_string(&scripts).expect("table script annotations contain only serializable values")
+        }),
+    };
+    encoded.render_markdown_escaped(&table.cells, table.has_header, true)
 }
 
 /// Split a cell grid into its texts and their encoded equation provenance and script annotations.
@@ -263,17 +251,27 @@ mod tests {
     }
 
     #[test]
-    fn docx_cell_with_an_equation_renders_the_same_from_cells_as_from_the_stored_markdown() {
+    fn annotated_cells_stay_plain_and_render_like_the_stored_markdown() {
         let text = "É $cash$ $\\alpha$";
         let start = "É $cash$ ".len();
         let (cells, encoded) = encoded_inline_cell(text, start..text.len());
+        let (_, scripts) = split_cell_grid(vec![vec![(
+            "x2".to_string(),
+            Vec::new(),
+            vec![crate::types::builder::superscript(1, 2)],
+        )]]);
+        let rows = vec![
+            vec![cells[0][0].clone(), "G|H\nI*J".to_string()],
+            vec!["x2".to_string(), "y".to_string()],
+        ];
+        let scripts = scripts.scripts.expect("a script").replace("\"row\":0", "\"row\":1");
         let mut builder = InternalDocumentBuilder::new("docx");
         builder.push_annotated_table(
-            &[
-                vec![cells[0][0].clone(), "G|H".to_string()],
-                vec!["x".to_string(), "y".to_string()],
-            ],
-            math_only(encoded),
+            &rows,
+            EncodedCellAnnotations {
+                math: Some(encoded),
+                scripts: Some(scripts),
+            },
             &[],
             None,
             None,
@@ -281,10 +279,12 @@ mod tests {
         );
         let mut document = builder.build();
         let stored = document.tables[0].markdown.clone();
-        let raw_cells = document.tables[0].cells.clone();
-        publish_rendered_cells(&mut document);
+        publish_cell_annotations(&mut document);
         let table = &document.tables[0];
-        assert_ne!(table.cells, raw_cells, "the cell keeps its raw text: {stored}");
+        assert_eq!(table.cells, rows, "cells stay plain");
+        let positions: Vec<_> = table.cell_annotations.iter().map(|a| (a.row, a.col)).collect();
+        assert_eq!(positions, [(0, 0), (1, 0)]);
+        assert!(stored.contains("x<sup>2</sup>"), "{stored}");
         assert_eq!(crate::table_to_markdown(table), stored);
     }
 

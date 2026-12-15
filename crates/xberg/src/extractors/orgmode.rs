@@ -1436,6 +1436,7 @@ mod tests {
             ]
         );
         assert_eq!(table.columns, Some(vec!["Name".to_string(), "Age".to_string()]));
+        assert!(table.has_header);
         assert_eq!(table.markdown, "| Name | Age |\n| --- | --- |\n| Alice | 30 |\n");
         assert_eq!(
             crate::rendering::render_markdown(&document),
@@ -1477,6 +1478,8 @@ mod tests {
             ]
         );
         assert_eq!(table.columns, None);
+        assert!(!table.has_header);
+        assert_eq!(crate::table_to_markdown(table), table.markdown);
         assert_eq!(table.markdown, "|  |  |\n| --- | --- |\n| Alice | 30 |\n| Bob | 40 |\n");
         assert_eq!(
             crate::rendering::render_markdown(&document),

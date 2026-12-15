@@ -1611,6 +1611,11 @@ Done."#;
             ]
         );
         assert_eq!(document.tables[0].columns, None);
+        assert!(!document.tables[0].has_header);
+        assert_eq!(
+            crate::table_to_markdown(&document.tables[0]),
+            document.tables[0].markdown
+        );
 
         let markdown = crate::rendering::render_markdown(&document);
 
@@ -1670,6 +1675,7 @@ Done."#;
             document.tables[0].columns,
             Some(vec!["Name".to_string(), "Age".to_string()])
         );
+        assert!(document.tables[0].has_header);
 
         let markdown = crate::rendering::render_markdown(&document);
 

@@ -1039,6 +1039,8 @@ fn derive(
         pages::adopt_canonical_ocr_headings(&mut doc);
     }
     resolve_relationships(&mut doc);
+    // Before the pages copy the tables. ~keep
+    crate::rendering::table_math::publish_cell_annotations(&mut doc);
 
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
@@ -1088,8 +1090,6 @@ fn derive(
     let uris = derive_uris(&mut doc);
     #[cfg(feature = "tree-sitter")]
     let code_intelligence = derive_code_intelligence(&mut doc);
-
-    crate::rendering::table_math::publish_rendered_cells(&mut doc);
 
     let images = if doc.images.is_empty() { None } else { Some(doc.images) };
 

@@ -5118,6 +5118,7 @@ pub(super) fn recognized_table_to_public_table(
         columns: recognized.cells.first().cloned(),
         cell_styles: Vec::new(),
         has_header: true,
+        cell_annotations: Vec::new(),
     }
 }
 
