@@ -86,18 +86,63 @@ pub(crate) struct NativeDocument {
     pub doc: xberg_native_pdf::PdfDocument,
 }
 
-/// Open the view used by page-based probes and renderers that reopen the source bytes.
+/// How a probe or renderer reopens the source bytes: authenticated with the configured passwords
+/// and truncated to the page limit, so it sees the document the main extraction sees. A reopen
+/// that skipped authentication read a user-password PDF as pages with no text.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
-pub(crate) fn open_page_prefix(
-    bytes: impl Into<bytes::Bytes>,
-    limit: Option<usize>,
-) -> xberg_native_pdf::Result<xberg_native_pdf::PdfDocument> {
-    configure_font_cache();
-    let mut doc = xberg_native_pdf::PdfDocument::from_bytes(bytes)?;
-    if let Some(limit) = limit {
-        doc.limit_pages(limit)?;
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PdfReopen {
+    pub(crate) passwords: Vec<String>,
+    pub(crate) page_limit: Option<usize>,
+}
+
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+impl PdfReopen {
+    #[cfg(all(test, feature = "layout-detection"))]
+    pub(crate) fn with_page_limit(page_limit: Option<usize>) -> Self {
+        Self {
+            passwords: Vec::new(),
+            page_limit,
+        }
     }
-    Ok(doc)
+
+    pub(crate) fn open(&self, bytes: impl Into<bytes::Bytes>) -> Result<xberg_native_pdf::PdfDocument> {
+        configure_font_cache();
+        let mut doc = xberg_native_pdf::PdfDocument::from_bytes(bytes).map_err(|e| XbergError::Parsing {
+            message: format!("xberg_native_pdf: failed to load bytes: {e}"),
+            source: None,
+        })?;
+        authenticate_with_passwords(&doc, &self.passwords)?;
+        if let Some(limit) = self.page_limit {
+            doc.limit_pages(limit).map_err(|e| XbergError::Parsing {
+                message: format!("xberg_native_pdf: failed to limit pages: {e}"),
+                source: None,
+            })?;
+        }
+        Ok(doc)
+    }
+}
+
+/// Authenticate with the empty password, then each candidate in order; the first that works wins.
+/// An encrypted document nothing opens is an error rather than silently empty text.
+fn authenticate_with_passwords(doc: &xberg_native_pdf::PdfDocument, passwords: &[String]) -> Result<()> {
+    if doc.authenticate(b"").unwrap_or(false) {
+        return Ok(());
+    }
+    if passwords
+        .iter()
+        .any(|password| doc.authenticate(password.as_bytes()).unwrap_or(false))
+    {
+        return Ok(());
+    }
+    Err(XbergError::Parsing {
+        message: if passwords.is_empty() {
+            "PDF is encrypted and requires a password; set pdf_options.passwords".to_string()
+        } else {
+            "PDF is encrypted and none of the supplied passwords authenticated".to_string()
+        },
+        source: None,
+    })
 }
 
 impl NativeDocument {
@@ -131,26 +176,7 @@ impl NativeDocument {
             source: None,
         })?;
 
-        let opened = doc.authenticate(b"").unwrap_or(false);
-        if !opened {
-            let mut authenticated = false;
-            for password in passwords {
-                if doc.authenticate(password.as_bytes()).unwrap_or(false) {
-                    authenticated = true;
-                    break;
-                }
-            }
-            if !authenticated {
-                return Err(XbergError::Parsing {
-                    message: if passwords.is_empty() {
-                        "PDF is encrypted and requires a password; set pdf_options.passwords".to_string()
-                    } else {
-                        "PDF is encrypted and none of the supplied passwords authenticated".to_string()
-                    },
-                    source: None,
-                });
-            }
-        }
+        authenticate_with_passwords(&doc, passwords)?;
 
         Ok(Self { doc })
     }
@@ -174,5 +200,51 @@ mod font_cache_config_tests {
 
         xberg_native_pdf::set_global_font_cache_capacity(default_cap);
         assert_eq!(xberg_native_pdf::global_font_cache_stats().1, default_cap);
+    }
+}
+
+#[cfg(all(test, any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")))]
+mod reopen_tests {
+    use super::PdfReopen;
+
+    const ENCRYPTED: &[u8] = include_bytes!("../../../tests/fixtures/pdf/encrypted_needs_password.pdf");
+
+    fn reopen(passwords: &[&str], page_limit: Option<usize>) -> PdfReopen {
+        PdfReopen {
+            passwords: passwords.iter().map(|p| (*p).to_string()).collect(),
+            page_limit,
+        }
+    }
+
+    fn text_of(doc: &xberg_native_pdf::PdfDocument) -> String {
+        format!("{:?}", doc.extract_page_text(0).expect("page 0 reads"))
+    }
+
+    #[test]
+    fn reopen_authenticates_with_the_configured_password() {
+        let doc = reopen(&["secret"], None)
+            .open(bytes::Bytes::from_static(ENCRYPTED))
+            .unwrap();
+        assert!(text_of(&doc).contains("Hello Encrypted World"));
+    }
+
+    #[test]
+    fn reopen_without_the_password_errors_instead_of_reading_empty_pages() {
+        let error = reopen(&[], None)
+            .open(bytes::Bytes::from_static(ENCRYPTED))
+            .unwrap_err();
+        assert!(error.to_string().contains("requires a password"), "{error}");
+        let error = reopen(&["wrong"], None)
+            .open(bytes::Bytes::from_static(ENCRYPTED))
+            .unwrap_err();
+        assert!(error.to_string().contains("none of the supplied passwords"), "{error}");
+    }
+
+    #[test]
+    fn reopen_applies_the_page_limit_after_authenticating() {
+        let doc = reopen(&["secret"], Some(1))
+            .open(bytes::Bytes::from_static(ENCRYPTED))
+            .unwrap();
+        assert_eq!(doc.page_count().unwrap(), 1);
     }
 }

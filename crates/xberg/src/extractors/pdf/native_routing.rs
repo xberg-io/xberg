@@ -464,7 +464,7 @@ pub(super) fn withhold_unreusable_layout(
         .images
         .as_ref()
         .map(|images| {
-            crate::pdf::render::get_page_rotations_from_bytes(content, images.len(), super::pdf_page_limit(config))
+            crate::pdf::render::get_page_rotations_from_bytes(content, images.len(), &super::pdf_reopen(config))
         })
         .unwrap_or_default();
     let rasters_pruned = layout

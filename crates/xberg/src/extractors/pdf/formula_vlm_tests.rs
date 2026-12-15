@@ -112,6 +112,7 @@ async fn recognize(
         model: layout.formula_model,
         vlm: Some(llm),
         content: &bytes::Bytes::copy_from_slice(&content),
+        reopen: Default::default(),
         cancel_token: None,
     };
     super::recognize_pdf_formula_regions(doc, formulas, pages, detections, &context)

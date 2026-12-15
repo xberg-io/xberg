@@ -335,7 +335,7 @@ impl PageOcrContext<'_> {
                                 lazy_pdf_render_state.as_ref(),
                                 &mut fallback_pdf_state,
                                 content,
-                                pdf_page_limit(config),
+                                &pdf_reopen(config),
                                 *page_idx,
                             )
                         },
@@ -352,7 +352,7 @@ impl PageOcrContext<'_> {
                     lazy_pdf_render_state.as_ref(),
                     &mut fallback_pdf_state,
                     content,
-                    pdf_page_limit(config),
+                    &pdf_reopen(config),
                     *page_idx,
                 );
                 #[cfg(not(feature = "pdf"))]
@@ -932,7 +932,7 @@ impl PageOcrContext<'_> {
                                 lazy_pdf_render_state.as_ref(),
                                 &mut fallback_pdf_state,
                                 content,
-                                pdf_page_limit(config),
+                                &pdf_reopen(config),
                                 *page_idx,
                             )
                         },
@@ -949,7 +949,7 @@ impl PageOcrContext<'_> {
                     lazy_pdf_render_state.as_ref(),
                     &mut fallback_pdf_state,
                     content,
-                    pdf_page_limit(config),
+                    &pdf_reopen(config),
                     *page_idx,
                 );
                 #[cfg(not(feature = "pdf"))]

@@ -878,7 +878,7 @@ impl PageOcrContext<'_> {
             let render_doc = match lazy_pdf_render_state.as_ref() {
                 Some((doc, _, _)) => Some(doc.as_ref()),
                 None => xobject_document
-                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, pdf_page_limit(config))),
+                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, &pdf_reopen(config))),
             };
             if let Some(render_doc) = render_doc
                 && let Some(recovery) = recover_page_text_from_image_xobjects(

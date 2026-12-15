@@ -279,6 +279,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
+        reopen: Default::default(),
         cancel_token: None,
     };
     let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
@@ -358,6 +359,7 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
+        reopen: Default::default(),
         cancel_token: None,
     };
     let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);

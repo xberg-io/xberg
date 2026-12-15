@@ -370,6 +370,22 @@ fn pdf_page_limit(config: &ExtractionConfig) -> Option<usize> {
     config.cancel_token.as_ref().and_then(|token| token.pdf_page_limit)
 }
 
+/// The passwords and page limit every reopen of the source bytes applies.
+#[cfg(all(
+    feature = "pdf",
+    any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection")
+))]
+fn pdf_reopen(config: &ExtractionConfig) -> crate::pdf::native::PdfReopen {
+    crate::pdf::native::PdfReopen {
+        passwords: config
+            .pdf_options
+            .as_ref()
+            .and_then(|options| options.passwords.clone())
+            .unwrap_or_default(),
+        page_limit: pdf_page_limit(config),
+    }
+}
+
 #[cfg(feature = "pdf")]
 #[derive(Clone, Copy)]
 struct TruncatedPages {
@@ -1669,7 +1685,7 @@ async fn run_ocr_with_layout_pages(
                 security_limits,
                 config.images.as_ref(),
                 layout_pages,
-                pdf_page_limit(config),
+                pdf_reopen(config),
                 config.cancel_token.as_ref(),
             )
             .await
@@ -2277,8 +2293,16 @@ fn formula_synthesis_allowed(has_region_geometry: bool, formula_slot_count: usiz
 /// rasters are normalized, and a rotated page's markdown raster is replaced by
 /// a placeholder with no detections (`markdown_layout_page_usable_for_native`).
 #[cfg(all(feature = "formula-recognition", feature = "layout-detection"))]
-fn pdf_page_sizes_pt(content: &bytes::Bytes, page_count: usize) -> Option<Vec<(f32, f32)>> {
-    let doc = crate::pdf::native::open_page_prefix(content.clone(), Some(page_count)).ok()?;
+fn pdf_page_sizes_pt(
+    content: &bytes::Bytes,
+    reopen: &crate::pdf::native::PdfReopen,
+    page_count: usize,
+) -> Option<Vec<(f32, f32)>> {
+    let reopen = crate::pdf::native::PdfReopen {
+        passwords: reopen.passwords.clone(),
+        page_limit: Some(page_count),
+    };
+    let doc = reopen.open(content.clone()).ok()?;
     Some(
         (0..page_count)
             .map(|index| crate::pdf::render::get_page_dimensions_pt(&doc, index))
@@ -2353,6 +2377,7 @@ struct FormulaContext<'a> {
     #[cfg_attr(not(feature = "liter-llm"), allow(dead_code))]
     vlm: Option<&'a crate::core::config::LlmConfig>,
     content: &'a bytes::Bytes,
+    reopen: crate::pdf::native::PdfReopen,
     /// The request's cancellation token; recognition stops between crops and decode steps once it fires.
     cancel_token: Option<crate::cancellation::CancellationToken>,
 }
@@ -2373,6 +2398,7 @@ impl<'a> FormulaContext<'a> {
             model,
             vlm,
             content,
+            reopen: pdf_reopen(config),
             cancel_token: config.cancel_token.clone(),
         })
     }
@@ -2590,9 +2616,9 @@ impl<'d> FormulaPlanner<'d> {
     }
 
     fn page_size(&mut self, page_idx: usize) -> Option<(f32, f32)> {
-        let (content, page_count) = (self.context.content, self.page_count);
+        let (content, reopen, page_count) = (self.context.content, &self.context.reopen, self.page_count);
         self.page_sizes_pt
-            .get_or_insert_with(|| pdf_page_sizes_pt(content, page_count))
+            .get_or_insert_with(|| pdf_page_sizes_pt(content, reopen, page_count))
             .as_ref()
             .and_then(|sizes| sizes.get(page_idx).copied())
     }

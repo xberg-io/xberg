@@ -276,7 +276,7 @@ async fn run_layout_for_pdf_pages_async(
             images_config,
         },
         None,
-        None,
+        crate::pdf::native::PdfReopen::default(),
         None,
     )
     .await
@@ -291,7 +291,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    page_limit: Option<usize>,
+    reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(test)]
@@ -326,7 +326,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
                             images_config: owned_images_config.as_ref(),
                         },
                         owned_pages.as_ref(),
-                        page_limit,
+                        reopen.clone(),
                         owned_cancel.as_ref(),
                     )
                 },
@@ -1400,7 +1400,7 @@ fn run_layout_for_pdf_pages_with_security_limits(
             images_config,
         },
         None,
-        None,
+        crate::pdf::native::PdfReopen::default(),
         None,
     )
 }
@@ -1414,11 +1414,11 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
     gated_handling: GatedPageHandling,
     budget: RenderBudget<'_>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    page_limit: Option<usize>,
+    reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> {
     crate::cancellation::check_cancelled(cancel)?;
-    let doc = crate::pdf::native::open_page_prefix(content, page_limit).map_err(|e| XbergError::Parsing {
+    let doc = reopen.open(content).map_err(|e| XbergError::Parsing {
         message: format!("layout runner: failed to open PDF: {e}"),
         source: None,
     })?;
@@ -1580,7 +1580,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
             images_config: config.images.as_ref(),
         },
         pages,
-        super::pdf_page_limit(config),
+        super::pdf_reopen(config),
         config.cancel_token.as_ref(),
     )
     .await;
@@ -1707,7 +1707,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
     security_limits: &crate::extractors::security::SecurityLimits,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
     pages: Option<&crate::core::layout_pages::LayoutPageSelection>,
-    page_limit: Option<usize>,
+    reopen: crate::pdf::native::PdfReopen,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<(LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>)> {
     #[cfg(all(test, paddle_ocr))]
@@ -1726,7 +1726,7 @@ pub(super) async fn run_layout_for_ocr_with_pages(
             images_config,
         },
         pages,
-        page_limit,
+        reopen,
         cancel,
     )
     .await
@@ -1954,7 +1954,7 @@ mod tests {
                 images_config: None,
             },
             None,
-            None,
+            crate::pdf::native::PdfReopen::default(),
             Some(&token),
         )
         .err()
