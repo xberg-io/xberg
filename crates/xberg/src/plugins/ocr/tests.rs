@@ -679,6 +679,17 @@ mod replace {
 
         assert_eq!(first_shut_down.load(Ordering::SeqCst), 0);
     }
+
+    #[test]
+    fn should_not_shut_down_a_backend_replaced_by_itself() {
+        let mut registry = OcrBackendRegistry::new();
+        let (backend, _, shut_down) = Tracked::new(false);
+        registry.register(backend.clone()).unwrap();
+
+        assert!(registry.replace(backend).unwrap());
+
+        assert_eq!(shut_down.load(Ordering::SeqCst), 0);
+    }
 }
 
 #[test]

@@ -365,10 +365,13 @@ impl OcrBackendRegistry {
         backend.initialize()?;
 
         tracing::info!(backend = %name, "OCR backend replaced");
-        let displaced = self.backends.insert(name, backend);
+        let displaced = self.backends.insert(name, Arc::clone(&backend));
         match displaced {
             Some(previous) => {
-                previous.shutdown()?;
+                // Replacing a backend with itself must not shut down the instance that stays registered.
+                if !Arc::ptr_eq(&previous, &backend) {
+                    previous.shutdown()?;
+                }
                 Ok(true)
             }
             None => Ok(false),
