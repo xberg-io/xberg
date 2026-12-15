@@ -609,7 +609,7 @@ fn resources_declare_transparency_or_overprint(
     };
 
     if let Some(ext_gs_obj) = res_dict.get("ExtGState")
-        && let Ok(ext_gs_resolved) = doc.resolve_object(ext_gs_obj)
+        && let Ok(ext_gs_resolved) = doc.resolve_borrowed(ext_gs_obj)
         && let Some(ext_g_states) = ext_gs_resolved.as_dict()
     {
         let hit = if include_overprint {
@@ -623,7 +623,7 @@ fn resources_declare_transparency_or_overprint(
     }
 
     if let Some(xobj_obj) = res_dict.get("XObject")
-        && let Ok(xobj_resolved) = doc.resolve_object(xobj_obj)
+        && let Ok(xobj_resolved) = doc.resolve_borrowed(xobj_obj)
         && let Some(xobj_dict) = xobj_resolved.as_dict()
     {
         for raw in xobj_dict.values() {
@@ -637,11 +637,11 @@ fn resources_declare_transparency_or_overprint(
             {
                 continue;
             }
-            let resolved = match doc.resolve_object(raw) {
+            let resolved = match doc.resolve_borrowed(raw) {
                 Ok(o) => o,
                 Err(_) => continue,
             };
-            let dict = match &resolved {
+            let dict = match &*resolved {
                 Object::Stream { dict, .. } => Some(dict),
                 _ => None,
             };
@@ -662,7 +662,7 @@ fn resources_declare_transparency_or_overprint(
             // way the page-level ExtGState does. Recurse on
             // the form's resources (or fall through to the
             // parent's when /Resources is absent). ~keep
-            let form_res = match dict.get("Resources").map(|r| doc.resolve_object(r)) {
+            let form_res = match dict.get("Resources").map(|r| doc.resolve_borrowed(r)) {
                 Some(Ok(o)) => o,
                 _ => continue,
             };
