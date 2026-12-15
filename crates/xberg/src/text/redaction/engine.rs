@@ -281,9 +281,9 @@ async fn redact_counted(
             let active = active_categories(config);
             let mut entities = collect_ner_entities(&result.content, ner_config, &active).await?;
             // NER mentions are matched by text, so offsets into this second input are never applied. ~keep
-            let unlisted = annotation_text_outside_content(result);
-            if !unlisted.is_empty() {
-                entities.extend(collect_ner_entities(&unlisted, ner_config, &active).await?);
+            let annotation_text = annotation_text(result);
+            if !annotation_text.is_empty() {
+                entities.extend(collect_ner_entities(&annotation_text, ner_config, &active).await?);
             }
             entities
         }
@@ -302,17 +302,18 @@ async fn redact_counted(
     )
 }
 
-/// Annotation authors and notes that `content` does not hold, one per line, as with
-/// `PdfConfig::annotations_in_content` off. The NER backend must read them too.
+/// Annotation authors and notes, one per line. The NER backend reads them apart from `content`,
+/// which does not list them with `PdfConfig::annotations_in_content` off. A note that also occurs
+/// inside `content` is not skipped: the backend can read it differently there. ~keep
 #[cfg(feature = "ner")]
-fn annotation_text_outside_content(result: &ExtractedDocument) -> String {
+fn annotation_text(result: &ExtractedDocument) -> String {
     result
         .annotations
         .iter()
         .flatten()
         .flat_map(|annotation| [annotation.author.as_deref(), annotation.content.as_deref()])
         .flatten()
-        .filter(|text| !result.content.contains(text))
+        .filter(|text| !text.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n")
 }

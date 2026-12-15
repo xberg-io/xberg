@@ -7,19 +7,19 @@ mod helpers;
 use helpers::extract_bytes_document_blocking;
 
 use serde_json::json;
-use wiremock::matchers::method;
+use wiremock::matchers::{body_string_contains, method};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 use xberg::core::config::ner::{NerBackendKind, NerConfig};
 use xberg::core::config::{PdfConfig, RedactionConfig};
+use xberg::types::ExtractedDocument;
 use xberg::{ExtractionConfig, LlmConfig};
 
 const NAME: &str = "Zarnak Quorlim";
 
-fn make_note_pdf() -> Vec<u8> {
-    let content = "BT /F1 12 Tf 72 700 Td (Apply online at the town portal.) Tj ET";
+fn make_note_pdf(body: &str, note: &str) -> Vec<u8> {
+    let content = format!("BT /F1 12 Tf 72 700 Td ({body}) Tj ET");
     let stream = format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len());
-    let annotation =
-        format!("<< /Type /Annot /Subtype /Text /Rect [72 650 92 670] /T ({NAME}) /Contents (Ask {NAME} first.) >>");
+    let annotation = format!("<< /Type /Annot /Subtype /Text /Rect [72 650 92 670] /T ({NAME}) /Contents ({note}) >>");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -46,26 +46,34 @@ fn make_note_pdf() -> Vec<u8> {
     pdf
 }
 
-/// A provider that reports `NAME` as a person for every request.
-async fn start_ner_server(runtime_name: &str) -> MockServer {
+fn completion(entities: serde_json::Value) -> ResponseTemplate {
+    let entities = json!({ "entities": entities }).to_string();
+    ResponseTemplate::new(200).set_body_json(json!({
+        "id": "chatcmpl-ner", "object": "chat.completion", "created": 0, "model": "gpt-4o-mini",
+        "choices": [{ "index": 0, "message": { "role": "assistant", "content": entities },
+            "finish_reason": "stop" }],
+        "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
+    }))
+}
+
+/// A provider that reports `NAME` as a person, except for a request holding `not_a_person_in`.
+async fn start_ner_server(not_a_person_in: Option<&str>) -> MockServer {
     let server = MockServer::start().await;
-    let entities = json!({ "entities": [{ "text": runtime_name, "category": "person" }] }).to_string();
+    if let Some(marker) = not_a_person_in {
+        Mock::given(method("POST"))
+            .and(body_string_contains(marker))
+            .respond_with(completion(json!([])))
+            .mount(&server)
+            .await;
+    }
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "id": "chatcmpl-ner", "object": "chat.completion", "created": 0, "model": "gpt-4o-mini",
-            "choices": [{ "index": 0, "message": { "role": "assistant", "content": entities },
-                "finish_reason": "stop" }],
-            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
-        })))
+        .respond_with(completion(json!([{ "text": NAME, "category": "person" }])))
         .mount(&server)
         .await;
     server
 }
 
-#[test]
-fn ner_redaction_reaches_a_name_that_only_an_annotation_holds() {
-    let runtime = tokio::runtime::Runtime::new().expect("runtime for the mock provider");
-    let server = runtime.block_on(start_ner_server(NAME));
+fn redact_with_ner(server_uri: String, pdf: &[u8]) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
         pdf_options: Some(PdfConfig {
@@ -79,7 +87,7 @@ fn ner_redaction_reaches_a_name_that_only_an_annotation_holds() {
                 llm: Some(LlmConfig {
                     model: "openai/gpt-4o-mini".to_owned(),
                     api_key: Some("test-key".to_owned()),
-                    base_url: Some(server.uri()),
+                    base_url: Some(server_uri),
                     timeout_secs: Some(10),
                     max_retries: Some(0),
                     ..Default::default()
@@ -91,12 +99,39 @@ fn ner_redaction_reaches_a_name_that_only_an_annotation_holds() {
         ..Default::default()
     };
 
-    let result =
-        extract_bytes_document_blocking(&make_note_pdf(), "application/pdf", &config).expect("note PDF must extract");
+    extract_bytes_document_blocking(pdf, "application/pdf", &config).expect("note PDF must extract")
+}
 
-    assert!(!result.content.contains(NAME), "content: {:?}", result.content);
+fn assert_redacted(result: ExtractedDocument) {
     let annotations = result.annotations.expect("annotations must still be returned");
     assert_eq!(annotations.len(), 1, "{annotations:?}");
     assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
     assert_eq!(annotations[0].content.as_deref(), Some("Ask [REDACTED] first."));
+}
+
+#[test]
+fn ner_redaction_reaches_a_name_that_only_an_annotation_holds() {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime for the mock provider");
+    let server = runtime.block_on(start_ner_server(None));
+    let pdf = make_note_pdf("Apply online at the town portal.", &format!("Ask {NAME} first."));
+
+    let result = redact_with_ner(server.uri(), &pdf);
+
+    assert!(!result.content.contains(NAME), "content: {:?}", result.content);
+    assert_redacted(result);
+}
+
+/// Author and note both occur inside `content`, where the backend does not read the name as a person.
+#[test]
+fn ner_redaction_reads_an_annotation_whose_text_content_also_holds() {
+    let runtime = tokio::runtime::Runtime::new().expect("runtime for the mock provider");
+    let server = runtime.block_on(start_ner_server(Some("Memorial")));
+    let body = format!("Visit the {NAME} Memorial portal.");
+    let pdf = make_note_pdf(&body, "portal.");
+
+    let result = redact_with_ner(server.uri(), &pdf);
+
+    let annotations = result.annotations.expect("annotations must still be returned");
+    assert_eq!(annotations.len(), 1, "{annotations:?}");
+    assert_eq!(annotations[0].author.as_deref(), Some("[REDACTED]"));
 }
