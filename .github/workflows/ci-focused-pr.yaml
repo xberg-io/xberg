@@ -372,7 +372,9 @@ jobs:
       # The range starts at the commit of the reference, the last commit that every document was read at. A newer push
       # cancels the run of an older push, so a range that starts at the push itself would lose the commits of a
       # cancelled run; this range holds them, and the newest run is never cancelled. A reference commit that the
-      # history lacks leaves the last commit alone. A reference commit that is not an ancestor of this commit,
+      # history lacks leaves no range that says what the push reached since that commit, so the job runs the full
+      # check against the reference. Without a reference nothing is compared, and the job runs no check. A
+      # reference commit that is not an ancestor of this commit,
       # because a later run wrote it or it is of another line of history, runs no check: its lists are of
       # another commit. Exit 1 of that question says no ancestor; any other status is an error of git and fails the
       # step. Git writes the paths split by NUL and the selection splits them there, so each path arrives whole,
@@ -394,6 +396,10 @@ jobs:
               echo "Git could not say whether commit $base is an ancestor of this commit: exit status $ancestor."
               exit "$ancestor"
             fi
+          elif [ -s reference/manifest.tsv ]; then
+            echo "The reference is of commit $(cat reference/commit.txt 2>/dev/null), which the history lacks."
+            echo "No range says what the push reached since then. Full check."
+            verdict=full
           fi
           if [ -z "$verdict" ]; then
             echo "changed paths in $base..HEAD"

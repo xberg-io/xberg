@@ -126,6 +126,9 @@ pathlib.Path("args.txt").write_text(" ".join(args))
 pathlib.Path(args[args.index("--out") + 1]).write_text("selected-list.txt\\n")
 pathlib.Path(args[args.index("--include-out") + 1]).write_text("a.txt\\n")
 verdict = os.environ.get("STUB_VERDICT", "some 1")
+if verdict == "by-path":  # no check when every changed path is under docs/, else one document
+    paths = pathlib.Path(args[args.index("--changed-z") + 1]).read_bytes().split(b"\\0")
+    verdict = "none" if all(p.startswith(b"docs/") for p in paths if p) else "some 1"
 if verdict != "silent":
     print("SELECT " + verdict)
 """
@@ -595,15 +598,34 @@ class JobShellTests(Sandbox):
         assert done.returncode == 0, done.stderr
         assert self.changed() == ["f1", "f2", "f3", "g1"]
 
-    def test_should_check_the_last_commit_when_the_reference_has_no_usable_commit(self) -> None:
+    def test_should_run_the_full_check_when_the_reference_has_no_usable_commit(self) -> None:
         shas = self.history()
         for label, commit in (("commit gone", "a" * 40), ("empty commit file", ""), ("no commit file", None)):
             with self.subTest(label):
-                done, _ = self.select(commit, head=shas[2])
+                done, out = self.select(commit, head=shas[2])
                 assert done.returncode == 0, done.stderr
-                assert self.changed() == ["f3"]
-                args = (self.repo / "args.txt").read_text(encoding="utf-8").split()
-                assert args[args.index("--base-rev") + 1] == "HEAD^1"  # the sources of the range start
+                assert (out["verdict"], out["run"], out["include"]) == ("full", "true", "")
+                assert "Full check." in done.stdout, done.stdout
+                assert not (self.repo / "changed.z").exists() and not (self.repo / "args.txt").exists()  # no range
+
+    def test_should_run_the_full_check_for_a_push_that_ends_with_a_docs_commit_when_the_reference_commit_is_gone(
+        self,
+    ) -> None:
+        """The last commit alone is docs, so a range of it says no check. The earlier commit changed extraction."""
+        self.history()
+        self.commit("c5", **{"crates/xberg/src/extractors/pdf.rs": "x\n"})
+        head = self.commit("c6", **{"docs/note.md": "x\n"})
+        done, out = self.select("a" * 40, verdict="by-path", head=head)
+        assert done.returncode == 0, done.stderr
+        assert (out["verdict"], out["run"], out["include"]) == ("full", "true", "")
+        assert not (self.repo / "changed.z").exists() and not (self.repo / "args.txt").exists()
+        done, out = self.select(None, verdict="by-path", reference=False)  # control: the last commit alone is docs
+        assert (done.returncode, out["verdict"], out["run"]) == (0, "none", "false"), done.stderr
+        assert self.changed() == ["docs/note.md"]
+        first = self.git("rev-list", "--max-parents=0", "HEAD")
+        done, out = self.select(first, verdict="by-path")  # control: a reference in the history sees the extractor
+        assert (done.returncode, out["verdict"], out["run"]) == (0, "some", "true"), done.stderr
+        assert "crates/xberg/src/extractors/pdf.rs" in self.changed()
 
     def test_should_count_a_renamed_file_under_both_names(self) -> None:
         shas = self.history()

@@ -72,8 +72,8 @@ The job `corpus-words` of `ci-focused-pr.yaml` checks the documents that a push 
 It runs after the merge, because CI runs on main only: no check runs before the merge of a pull request.
 It reads the paths that changed since the commit of the reference and compares the selected documents with the
 reference. A newer push cancels the run of an older push, so the range starts at the reference and not at the push:
-the commits of a cancelled run stay in the range of the newest run. A reference with no usable commit gives the last
-commit alone. A loss shows on the commit that caused it or on a later one, not at the next nightly run.
+the commits of a cancelled run stay in the range of the newest run. A reference whose commit is not in the history
+gives the full check. A loss shows on the commit that caused it or on a later one, not at the next nightly run.
 The reference must be of an ancestor of the pushed commit. When it is not, for example when the job of an older push
 runs again after a later nightly run, the job prints the commit of the reference, runs no check and ends green. The
 lists of that reference are of another commit, and the nightly run reads every document. When git cannot answer the
@@ -100,9 +100,8 @@ the name. A path that is not UTF-8 gives the full check. It chooses the document
   call. The `archive`, `email` and `ppt` extractors read their members with the whole registry, so any extractor
   change selects their documents too. The job also reads the extractor sources at the start of the pushed range
   (`--base-rev`), because the reference was read with those sources. A format that the push removes from a list keeps
-  its documents in the check. If git cannot read those sources, the job runs the full check. One limit: when the
-  reference commit is not in the history, the range is `HEAD^1..HEAD`, and a removal in an earlier commit of the push
-  is not seen.
+  its documents in the check. If git cannot read those sources, or the history lacks the commit of the reference,
+  the job runs the full check against that reference.
 - A change of the ledger selects the documents that it names. The selection reads the ledger with the parser of the
   check, so a malformed line fails the job before any verdict.
 

@@ -23,8 +23,8 @@ The reference documents were read with the extractors of the revision where the 
 `--base-rev` the reach joins the MIME types that the extractors list at that revision to the types they list now, so a
 format that a push removes from a list after that revision still selects its documents. A revision whose sources git
 cannot read gives `full`. Without `--base-rev` the reach comes from the checkout alone. The job passes the reference
-commit; when the history lacks that commit the range is `HEAD^1..HEAD`, so a removal in an earlier commit of the push
-is not seen.
+commit. When a reference exists and the history lacks its commit, the job runs the full check and does not call
+`select`: no range says which documents the push reached since that commit.
 
 The map `corpus-baseline/reach.json` holds the decisions that no source file states. The MIME types of an extractor
 come from its own `supported_mime_types`, never from the map. `check-map` fails when an extractor has no entry in the
