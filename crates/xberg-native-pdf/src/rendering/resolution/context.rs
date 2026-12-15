@@ -29,7 +29,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::color::{CmykRetargetTransform, IccProfile, RenderingIntent, SrgbToCmykTransform, Transform};
+use crate::color::{
+    CmykRetargetTransform, DocumentIccCache, IccProfile, RenderingIntent, SrgbToCmykTransform, Transform,
+};
 use crate::document::PdfDocument;
 use crate::object::Object;
 
@@ -117,6 +119,9 @@ pub(crate) struct IccTransformCache {
     /// it the resolver decodes and parses the profile stream for every colour it converts, which
     /// a table of 256 Separation tints repeats 256 times.
     profiles: RefCell<HashMap<(crate::object::ObjectRef, i64), Option<Arc<IccProfile>>>>,
+    /// The document's cache behind this per-page one, so a second page does not compile the same
+    /// transform or decode the same profile again. Set for the page being rendered.
+    document: RefCell<Option<Arc<DocumentIccCache>>>,
     /// Test-support counter: every cache miss (i.e. every call that
     /// actually constructs a fresh `Transform`) increments this
     /// instance-local counter. Distinct from the global
@@ -147,10 +152,16 @@ impl IccTransformCache {
             srgb_to_cmyk_entries: RefCell::new(HashMap::new()),
             cmyk_retarget_entries: RefCell::new(HashMap::new()),
             profiles: RefCell::new(HashMap::new()),
+            document: RefCell::new(None),
             build_count: std::cell::Cell::new(0),
             lookup_count: std::cell::Cell::new(0),
             cmyk_retarget_build_count: std::cell::Cell::new(0),
         }
+    }
+
+    /// Back this cache with `document`'s until the next [`Self::clear`].
+    pub(crate) fn attach_document(&self, document: Arc<DocumentIccCache>) {
+        *self.document.borrow_mut() = Some(document);
     }
 
     /// Look up or build the compiled `Transform` for `(profile,
@@ -165,9 +176,14 @@ impl IccTransformCache {
         if let Some(t) = self.entries.borrow().get(&key).cloned() {
             return t;
         }
-        let t = Arc::new(Transform::new_srgb_target(Arc::clone(profile), intent));
+        let (t, built) = match self.document.borrow().as_ref() {
+            Some(document) => document.transform(profile, intent),
+            None => (Arc::new(Transform::new_srgb_target(Arc::clone(profile), intent)), true),
+        };
         self.entries.borrow_mut().insert(key, Arc::clone(&t));
-        self.build_count.set(self.build_count.get() + 1);
+        if built {
+            self.build_count.set(self.build_count.get() + 1);
+        }
         t
     }
 
@@ -236,7 +252,10 @@ impl IccTransformCache {
         if let Some(profile) = self.profiles.borrow().get(&(reference, n)) {
             return profile.clone();
         }
-        let profile = parse().map(Arc::new);
+        let profile = match self.document.borrow().as_ref() {
+            Some(document) => document.profile(reference, n, parse),
+            None => parse().map(Arc::new),
+        };
         self.profiles.borrow_mut().insert((reference, n), profile.clone());
         profile
     }
@@ -246,6 +265,7 @@ impl IccTransformCache {
         self.srgb_to_cmyk_entries.borrow_mut().clear();
         self.cmyk_retarget_entries.borrow_mut().clear();
         self.profiles.borrow_mut().clear();
+        self.document.borrow_mut().take();
         self.build_count.set(0);
         self.lookup_count.set(0);
         self.cmyk_retarget_build_count.set(0);
