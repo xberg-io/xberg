@@ -1550,20 +1550,36 @@ fn selects_font_outside(
                 is_bounded_two_byte_operator(data, pos, b'f')
             } else {
                 is_bounded_two_byte_operator(data, pos, b's')
-                    && gs_operand(data, pos).is_some_and(|name| gs_selects_font(&name))
+                    && match gs_operand(data, pos) {
+                        GsOperand::Name(name) => gs_selects_font(&name),
+                        GsOperand::Missing => false,
+                        GsOperand::Unavailable => true,
+                    }
             }
         })
     })
 }
 
+/// The name operand of a `gs`.
+enum GsOperand {
+    Name(String),
+    /// The lookup saw what precedes the operator and found no name.
+    Missing,
+    /// The lookup window could not establish the operand, so the caller must not assume none.
+    Unavailable,
+}
+
 /// The decoded name operand of the `gs` at `pos`.
-fn gs_operand(data: &[u8], pos: usize) -> Option<String> {
-    let start = do_operand_start(data, pos);
-    if start == pos {
-        return None;
+fn gs_operand(data: &[u8], pos: usize) -> GsOperand {
+    let start = match lex_do_context(data, pos) {
+        DoContext::Operator(Some(start)) => start,
+        DoContext::Operator(None) | DoContext::InComment | DoContext::InName => return GsOperand::Missing,
+        DoContext::Unknown | DoContext::EmptyWindow => return GsOperand::Unavailable,
+    };
+    match data[start + 1..pos].split(|&b| is_whitespace_or_delimiter(b)).next() {
+        Some(name) => GsOperand::Name(crate::lexer::decode_name_escapes(name)),
+        None => GsOperand::Missing,
     }
-    let name = data[start + 1..pos].split(|&b| is_whitespace_or_delimiter(b)).next()?;
-    Some(crate::lexer::decode_name_escapes(name))
 }
 
 /// Whether `b` delimits a token boundary (whitespace or a PDF delimiter
@@ -1695,7 +1711,7 @@ fn build_ctm_regions(
 fn do_operand_start(data: &[u8], pos: usize) -> usize {
     match lex_do_context(data, pos) {
         DoContext::Operator(Some(start)) => start,
-        DoContext::Operator(None) | DoContext::InComment | DoContext::InName => pos,
+        DoContext::Operator(None) | DoContext::InComment | DoContext::InName | DoContext::EmptyWindow => pos,
         DoContext::Unknown => backward_do_operand_start(data, pos),
     }
 }
@@ -1710,6 +1726,9 @@ enum DoContext {
     InName,
     /// No line boundary within the window, so the lex has no safe starting point.
     Unknown,
+    /// The window opens inside a long line and holds nothing before the operator, so an operand
+    /// may sit earlier on that line.
+    EmptyWindow,
 }
 
 /// Bytes before a `Do` that the forward lex reads.
@@ -1728,6 +1747,7 @@ fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
         }
     }
     let mut name: Option<usize> = None;
+    let mut saw_token = false;
     while i < pos {
         match data[i] {
             b if is_whitespace(b) => i += 1,
@@ -1738,6 +1758,7 @@ fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
                 }
             }
             b'/' => {
+                saw_token = true;
                 let start = i;
                 i = skip_name_raw(data, i);
                 if i > pos {
@@ -1746,24 +1767,31 @@ fn lex_do_context(data: &[u8], pos: usize) -> DoContext {
                 name = Some(start);
             }
             b'(' => {
+                saw_token = true;
                 name = None;
                 i = skip_literal_string_raw(data, i).unwrap_or(i + 1);
             }
             b'[' => {
+                saw_token = true;
                 name = None;
                 i = skip_array_raw(data, i).unwrap_or(i + 1);
             }
             b'<' | b'>' | b']' | b')' | b'{' | b'}' => {
+                saw_token = true;
                 name = None;
                 i += 1;
             }
             _ => {
+                saw_token = true;
                 name = None;
                 while i < pos && !is_whitespace_or_delimiter(data[i]) {
                     i += 1;
                 }
             }
         }
+    }
+    if floor > 0 && !saw_token {
+        return DoContext::EmptyWindow;
     }
     DoContext::Operator(name)
 }
@@ -6921,6 +6949,31 @@ mod tests {
         ] {
             assert_eq!(shown_font(head, "G\u{e9}").as_deref(), Some(expected), "{head:?}");
         }
+    }
+
+    /// A `gs` whose name operand lies beyond the lookup window, behind a long comment, still
+    /// selects its font: the operand is unavailable, not missing.
+    #[test]
+    fn a_large_stream_keeps_a_gs_font_whose_name_sits_behind_a_long_comment() {
+        // The text sits in the first 4 KiB, so the prescan keeps its regions and only checks the
+        // gap before them for a font selection.
+        let mut head = b"/G1 %".to_vec();
+        head.extend(std::iter::repeat_n(b'x', 1100));
+        head.extend_from_slice(b"\ngs\nBT (ABC) Tj ET\n");
+        let mut ops = Vec::new();
+        parse_and_execute_text_only_with_fonts(&padded_prescan_stream(&head, b""), &mut |name| name == "G1", |op| {
+            ops.push(op);
+            Ok(())
+        })
+        .unwrap();
+        let last_show = ops.iter().rposition(|op| matches!(op, Operator::Tj { .. })).unwrap();
+        let before_show = &ops[..last_show];
+        assert!(
+            before_show
+                .iter()
+                .any(|op| matches!(op, Operator::SetExtGState { dict_name } if dict_name == "G1")),
+            "{before_show:?}"
+        );
     }
 
     #[test]

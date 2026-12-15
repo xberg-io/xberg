@@ -10,8 +10,8 @@ use crate::document::PdfDocument;
 use crate::rendering::ext_gstate::ExtGStateFont;
 
 /// The `/Font` entry of the named ExtGState in `resources`, if it has a usable one.
-/// Containers are read in place; only an indirect one is loaded, and the state is parsed only
-/// when it has a `/Font`, so a page of thousands of states copies none of them.
+/// Containers are read in place; only an indirect one is loaded, and only its `/Font` is parsed,
+/// so a page of thousands of states copies none of them.
 pub(crate) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name: &str) -> Option<ExtGStateFont> {
     let shared = |object: &Object| {
         object
@@ -25,17 +25,11 @@ pub(crate) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name:
     let states = loaded_states.as_deref().unwrap_or(states);
     let state = states.as_dict()?.get(dict_name)?;
     let loaded_state = shared(state);
-    let has_font = loaded_state
-        .as_deref()
-        .unwrap_or(state)
-        .as_dict()
-        .is_some_and(|state| state.contains_key("Font"));
-    if !has_font {
-        return None;
-    }
-    crate::rendering::ext_gstate::parse_ext_g_state_inner(state, doc)
-        .ok()?
-        .font
+    let state = loaded_state.as_deref().unwrap_or(state).as_dict()?;
+    // Only `/Font` is read: the full state parse rebuilds `/D` on every call, which a scan that
+    // asks once per `gs` would repeat for every use of one large state. ~keep
+    let font = doc.resolve_object(state.get("Font")?).ok()?;
+    crate::rendering::ext_gstate::parse_font(&font, doc)
 }
 
 impl<'doc> TextExtractor<'doc> {

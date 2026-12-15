@@ -640,6 +640,9 @@ pub fn redact_text_stream(
     // With nothing to redact nothing is refused, so the rewrite, which anchors each show from the
     // text state, must not run on a state a deeper `Q` could not restore. ~keep
     result.operators = if too_deep && regions.is_empty() {
+        result.glyphs_removed = 0;
+        result.bytes_removed = 0;
+        result.removed_codes.clear();
         ops.to_vec()
     } else {
         out
@@ -1061,5 +1064,17 @@ mod tests {
         let unredacted = redact_text_stream(&ops, &RegionSet::new(0), DEFAULT_EDGE_PADDING, &Stub);
         assert!(!unredacted.excessive_nesting);
         assert_eq!(unredacted.operators, ops);
+    }
+
+    #[test]
+    fn deep_nesting_without_regions_reports_nothing_removed() {
+        let mut content = "q ".repeat(300);
+        content.push_str("BT /F1 12 Tf 10 10 Td <000109> Tj ET");
+        let ops = parse_content_stream(content.as_bytes()).unwrap();
+        let out = redact_text_stream(&ops, &RegionSet::new(0), DEFAULT_EDGE_PADDING, &IdentityHStub);
+        assert_eq!(out.operators, ops);
+        assert_eq!(out.bytes_removed, 0);
+        assert_eq!(out.glyphs_removed, 0);
+        assert!(out.removed_codes.is_empty());
     }
 }
