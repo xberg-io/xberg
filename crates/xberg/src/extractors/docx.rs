@@ -1605,6 +1605,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
+        check_cancelled(config.cancel_token.as_ref())?;
         self.extract_shared(Bytes::copy_from_slice(content), mime_type, config)
             .await
     }

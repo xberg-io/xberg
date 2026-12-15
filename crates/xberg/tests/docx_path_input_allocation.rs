@@ -1,5 +1,6 @@
-//! Measures the largest heap block requested while a memory-mapped DOCX is extracted from its
-//! path: a copy of the mapped file shows up as one block at least as large as the file.
+//! Measures the largest heap block requested while a large DOCX is extracted: a copy of the
+//! memory-mapped file, or of byte input whose request is already cancelled, shows up as one
+//! block at least as large as the padding.
 //!
 //! The binary has its own counting global allocator, so it runs as one test: other tests in
 //! the same process would add their allocations to the measurement.
@@ -10,7 +11,10 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use xberg::cancellation::CancellationToken;
 use xberg::core::config::{ExtractInput, ExtractionConfig};
+use xberg::extractors::docx::DocxExtractor;
+use xberg::{InternalDocumentExtractor, XbergError};
 use zip::write::SimpleFileOptions;
 
 struct Counting;
@@ -75,7 +79,7 @@ fn write_docx(path: &std::path::Path) {
 }
 
 #[tokio::test]
-async fn docx_path_extraction_does_not_copy_the_mapped_file_to_the_heap() {
+async fn docx_extraction_does_not_copy_input_it_has_no_need_to() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("large.docx");
     write_docx(&path);
@@ -95,5 +99,25 @@ async fn docx_path_extraction_does_not_copy_the_mapped_file_to_the_heap() {
     assert!(
         largest < PADDING,
         "a {largest} byte block was allocated for a {file_size} byte file"
+    );
+
+    let content = std::fs::read(&path).unwrap();
+    let token = CancellationToken::new();
+    token.cancel();
+    let cancelled = ExtractionConfig {
+        cancel_token: Some(token),
+        ..config
+    };
+    let mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    LARGEST.store(0, Ordering::SeqCst);
+    let result = DocxExtractor.extract_content(&content, mime, &cancelled).await;
+    let largest = LARGEST.load(Ordering::SeqCst);
+
+    println!("cancelled byte input: largest allocation: {largest} bytes");
+    assert!(matches!(result, Err(XbergError::Cancelled)));
+    assert!(
+        largest < PADDING,
+        "a {largest} byte block was allocated for an already cancelled request"
     );
 }

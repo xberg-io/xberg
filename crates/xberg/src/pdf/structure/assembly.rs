@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 
-use crate::pdf::native::hierarchy::script_evidence::SegmentKey;
+use crate::pdf::native::hierarchy::script_evidence::{SegmentIdentity, SegmentKey};
 
 use super::lines::{
     crosses_visual_line_break, needs_space_between, raised_numeric_prefix_has_word_gap, segments_need_space,
@@ -1023,7 +1023,7 @@ fn remove_recovered_table_lines(
                     && line
                         .segments
                         .iter()
-                        .all(|segment| recovered.contains(&SegmentKey::from(segment)))
+                        .all(|segment| recovered.contains(segment as &dyn SegmentIdentity))
             })
             .count();
         if count == 0 {
@@ -1085,7 +1085,12 @@ fn surviving_source_members(page: &[PdfParagraph]) -> Option<ahash::AHashMap<Seg
         if index >= MAX_PAGE_SEGMENTS || bytes > MAX_PROOF_WORK {
             return None;
         }
-        *seen.entry(SegmentKey::from(segment)).or_default() += 1;
+        match seen.get_mut(segment as &dyn SegmentIdentity) {
+            Some(count) => *count += 1,
+            None => {
+                seen.insert(SegmentKey::from(segment), 1);
+            }
+        }
     }
     Some(seen)
 }
@@ -1147,7 +1152,7 @@ fn recover_mixed_table_tick(
     };
     if !plain_source_paragraph(paragraph)
         || orphan.text.trim().is_empty()
-        || !singletons.contains(&SegmentKey::from(orphan))
+        || !singletons.contains(orphan as &dyn SegmentIdentity)
     {
         return None;
     }
