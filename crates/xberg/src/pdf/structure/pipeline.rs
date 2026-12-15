@@ -6249,9 +6249,7 @@ fn build_document_structure_with_native(
         {
             let keys: ahash::AHashSet<_> = members.redistributed.iter().collect();
             segments.retain(|segment| {
-                !keys.contains(&crate::pdf::native::hierarchy::script_evidence::SegmentKey::from(
-                    segment,
-                ))
+                !keys.contains(segment as &dyn crate::pdf::native::hierarchy::script_evidence::SegmentIdentity)
             });
         }
     }

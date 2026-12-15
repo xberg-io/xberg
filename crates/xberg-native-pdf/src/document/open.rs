@@ -54,12 +54,6 @@ impl PdfDocument {
         }
     }
 
-    /// Deprecated alias for `from_bytes`.
-    #[deprecated(since = "0.3.15", note = "Use `from_bytes` instead")]
-    pub fn open_from_bytes(data: Vec<u8>) -> Result<Self> {
-        Self::from_bytes(data)
-    }
-
     /// Open a PDF document from a file path.
     ///
     /// Reads the entire file into memory, then parses the PDF structure.
@@ -322,6 +316,8 @@ impl PdfDocument {
             donation_apply_count: AtomicUsize::new(0),
             #[cfg(test)]
             cached_object_clone_count: AtomicUsize::new(0),
+            #[cfg(test)]
+            cached_object_clone_ids: Mutex::new(Vec::new()),
             font_identity_cache: Mutex::new(BoundedEntryCache::new(512)),
             font_id_hash_cache: Mutex::new(HashMap::new()),
             font_reference_hash_cache: Mutex::new(BoundedEntryCache::new(FONT_IDENTITY_MAX_RESOLVED_REFERENCES)),

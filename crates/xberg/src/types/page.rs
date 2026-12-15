@@ -349,14 +349,6 @@ pub struct LayoutRegion {
     pub area_fraction: f64,
 }
 
-impl LayoutRegion {
-    /// Deprecated: use the `class_name` field directly.
-    #[deprecated(since = "1.1.0", note = "Use `class_name` field instead")]
-    pub fn class(&self) -> &str {
-        &self.class_name
-    }
-}
-
 /// Page hierarchy structure containing heading levels and block information.
 ///
 /// Used when PDF text hierarchy extraction is enabled. Contains hierarchical

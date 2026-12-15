@@ -37,14 +37,17 @@ impl<'doc> TextExtractor<'doc> {
         };
 
         let xobject_entry = match resources_dict.get("XObject") {
-            Some(xobj) => xobj.clone(),
+            Some(xobj) => xobj,
             None => return Ok(None),
         };
 
-        let xobject_obj = if let Some(xobj_ref) = xobject_entry.as_reference() {
-            doc.load_object(xobj_ref)?
-        } else {
-            xobject_entry
+        let loaded_xobjects;
+        let xobject_obj = match xobject_entry.as_reference() {
+            Some(xobj_ref) => {
+                loaded_xobjects = doc.load_object_shared(xobj_ref)?;
+                loaded_xobjects.as_ref()
+            }
+            None => xobject_entry,
         };
 
         let xobject_dict = match xobject_obj.as_dict() {
@@ -320,7 +323,7 @@ impl<'doc> TextExtractor<'doc> {
         }
 
         // Load the XObject (now known to be Form or unknown — worth the full load) ~keep
-        let xobject = doc.load_object(xobject_ref)?;
+        let xobject = doc.load_object_shared(xobject_ref)?;
 
         let xobject_dict = match xobject.as_dict() {
             Some(d) => d,
@@ -342,9 +345,9 @@ impl<'doc> TextExtractor<'doc> {
                 // stream, which avoids expensive FlateDecode decompression. ~keep
                 if let Some(xobj_resources) = xobject_dict.get("Resources") {
                     let xobj_res = if let Some(res_ref) = xobj_resources.as_reference() {
-                        doc.load_object(res_ref).ok()
+                        doc.load_object_shared(res_ref).ok()
                     } else {
-                        Some(xobj_resources.clone())
+                        Some(Arc::new(xobj_resources.clone()))
                     };
 
                     if let Some(ref res_obj) = xobj_res

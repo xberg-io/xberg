@@ -1,6 +1,8 @@
 //! Private evidence over final preserved spans, with page-local ordinals rather than PDF identities.
 
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use xberg_native_pdf::{fonts::MappingProvenance, layout::TextSpan};
@@ -45,7 +47,7 @@ fn key_fields(segment: &SegmentData) -> ([u32; 7], [bool; 3], Option<u8>) {
 
 /// Borrowed counterpart of `SegmentKey`: equal and hashed exactly as the owned key, without copying the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct SegmentKeyRef<'a> {
+pub(crate) struct SegmentKeyRef<'a> {
     text: &'a str,
     geometry: [u32; 7],
     style: [bool; 3],
@@ -61,6 +63,50 @@ impl<'a> From<&'a SegmentData> for SegmentKeyRef<'a> {
             style,
             role,
         }
+    }
+}
+
+/// Lets a collection keyed by `SegmentKey` be searched with a segment, without building a key.
+pub(crate) trait SegmentIdentity {
+    fn identity(&self) -> SegmentKeyRef<'_>;
+}
+
+impl SegmentIdentity for SegmentData {
+    fn identity(&self) -> SegmentKeyRef<'_> {
+        SegmentKeyRef::from(self)
+    }
+}
+
+impl SegmentIdentity for SegmentKey {
+    fn identity(&self) -> SegmentKeyRef<'_> {
+        self.borrowed()
+    }
+}
+
+// `HashMap` lookups through `Borrow` require this to hash and compare exactly as `SegmentKey` does. ~keep
+impl Hash for dyn SegmentIdentity + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.identity().hash(state);
+    }
+}
+
+impl PartialEq for dyn SegmentIdentity + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.identity() == other.identity()
+    }
+}
+
+impl Eq for dyn SegmentIdentity + '_ {}
+
+impl<'a> Borrow<dyn SegmentIdentity + 'a> for SegmentKey {
+    fn borrow(&self) -> &(dyn SegmentIdentity + 'a) {
+        self
+    }
+}
+
+impl<'a> Borrow<dyn SegmentIdentity + 'a> for &SegmentKey {
+    fn borrow(&self) -> &(dyn SegmentIdentity + 'a) {
+        *self
     }
 }
 

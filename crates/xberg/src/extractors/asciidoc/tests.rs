@@ -115,6 +115,96 @@ fn should_detect_list_markers_with_depth() {
     assert_eq!(list_marker(". first"), Some((1, true)));
     assert_eq!(list_marker(".. second"), Some((2, true)));
     assert_eq!(list_marker(".Block title"), None);
+    assert_eq!(list_marker("1. first"), None);
+    assert_eq!(block_list_marker("* one"), Some((1, false)));
+    assert_eq!(block_list_marker("1. first"), Some((1, true)));
+    assert_eq!(block_list_marker("10. tenth"), Some((1, true)));
+    assert_eq!(block_list_marker("1.5 GHz"), None);
+    assert_eq!(block_list_marker("2024."), None);
+}
+
+#[test]
+fn should_read_explicitly_numbered_items_as_an_ordered_list() {
+    let doc = parse("1. first\n2. second\n");
+    let items: Vec<_> = doc
+        .elements
+        .iter()
+        .filter(|e| e.kind == ElementKind::ListItem { ordered: true })
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(items, ["first", "second"]);
+}
+
+/// The plain and markdown renderings of `source`.
+fn rendered(source: &str) -> (String, String) {
+    let doc = parse(source);
+    (
+        crate::rendering::render_plain(&doc),
+        crate::rendering::render_markdown(&doc),
+    )
+}
+
+#[test]
+fn should_keep_the_source_number_of_a_list_that_does_not_start_at_one() {
+    let (plain, markdown) = rendered("3. third\n4. fourth\n");
+    assert_eq!(plain.trim_end(), "3. third\n4. fourth");
+    assert_eq!(markdown.trim_end(), "3. third\n4. fourth");
+}
+
+#[test]
+fn should_keep_the_date_that_starts_a_line_of_prose() {
+    let source = "14. März 2024 begann die Sitzung.\n";
+    let (plain, markdown) = rendered(source);
+    assert_eq!(plain.trim_end(), source.trim_end());
+    assert_eq!(markdown.trim_end(), source.trim_end());
+}
+
+/// A wrapped line that starts with a year continues an item outside a numbered list.
+#[test]
+fn should_not_split_an_unnumbered_item_at_a_numbered_line() {
+    for marker in ["*", "-", "."] {
+        let source = format!("{marker} The company was founded in\n2024. It grew.\n");
+        let (plain, markdown) = rendered(&source);
+        assert_eq!(
+            plain.trim_end(),
+            "The company was founded in 2024. It grew.",
+            "{marker}"
+        );
+        assert!(
+            markdown
+                .trim_end()
+                .ends_with(" The company was founded in 2024. It grew."),
+            "{marker}: {markdown:?}"
+        );
+    }
+}
+
+#[test]
+fn should_keep_the_number_of_a_wrapped_line_inside_a_numbered_list() {
+    let (plain, markdown) = rendered("1. The company was founded in\n2024. It grew.\n");
+    assert_eq!(plain.trim_end(), "1. The company was founded in\n2024. It grew.");
+    assert!(markdown.contains("2024. It grew."), "{markdown:?}");
+}
+
+#[test]
+fn should_not_renumber_an_item_after_a_nested_bullet() {
+    for source in ["1. a\n* detail\n2. b\n", "1. a\n\n* detail\n\n2. b\n"] {
+        let (plain, markdown) = rendered(source);
+        assert_eq!(plain.trim_end(), "1. a\ndetail\n2. b", "{source:?}");
+        assert!(markdown.contains("1. a\n"), "{source:?}: {markdown:?}");
+        assert!(markdown.contains("- detail\n"), "{source:?}: {markdown:?}");
+        assert!(markdown.trim_end().ends_with("\n2. b"), "{source:?}: {markdown:?}");
+    }
+}
+
+#[test]
+fn should_not_interrupt_a_paragraph_at_a_numbered_line() {
+    for input in ["foo\n2024. bar\n", "Founded in\n2024. Then more text.\n"] {
+        let doc = parse(input);
+        assert_eq!(doc.elements.len(), 1, "{input:?}");
+        assert_eq!(doc.elements[0].kind, ElementKind::Paragraph, "{input:?}");
+    }
+    assert_eq!(parse("foo\n2024. bar\n").elements[0].text, "foo 2024. bar");
 }
 
 #[test]
@@ -122,6 +212,23 @@ fn should_count_columns_from_cols_spec() {
     assert_eq!(count_columns(">,<,^,"), 4);
     assert_eq!(count_columns("3*"), 3);
     assert_eq!(count_columns("^20%,<17%,>20%,<43%"), 4);
+    assert_eq!(count_columns("3"), 3);
+    assert_eq!(count_columns("1"), 1);
+    assert_eq!(count_columns("1;2;1"), 3);
+    assert_eq!(count_columns(&format!("{}*;1", usize::MAX)), usize::MAX);
+    assert_eq!(count_columns(&format!("{}*,{}*", usize::MAX, usize::MAX)), usize::MAX);
+}
+
+#[test]
+fn should_read_a_single_number_cols_spec_as_the_column_count() {
+    for spec in ["[cols=3]", "[cols=\"3\"]", "[cols=\"1;2;1\"]"] {
+        let doc = parse(&format!("{spec}\n|===\n|a\n|b\n|c\n|d\n|e\n|f\n|===\n"));
+        assert_eq!(
+            doc.tables[0].cells,
+            vec![vec!["a", "b", "c"], vec!["d", "e", "f"]],
+            "{spec}"
+        );
+    }
 }
 
 #[test]
@@ -315,4 +422,75 @@ fn should_preserve_repeated_invalid_targets_with_a_late_closing_delimiter() {
         let source = format!("{prefix}{}{closing}", opening.repeat(20_000));
         assert_eq!(paragraphs(&source), [source]);
     }
+}
+
+#[test]
+fn should_not_emit_page_and_thematic_breaks_as_text() {
+    let doc = parse("Before.\n\n<<<\n\nMiddle.\n\n'''\n\nAfter.\n");
+    let paragraphs: Vec<_> = doc
+        .elements
+        .iter()
+        .filter(|e| e.kind == ElementKind::Paragraph)
+        .map(|e| e.text.as_str())
+        .collect();
+    assert_eq!(paragraphs, ["Before.", "Middle.", "After."]);
+    assert_eq!(
+        doc.elements.iter().filter(|e| e.kind == ElementKind::PageBreak).count(),
+        1
+    );
+}
+
+#[test]
+fn should_read_longer_break_lines_as_breaks() {
+    let doc = parse("Before.\n\n<<<<\n\n''''\n\nAfter.\n");
+    let kinds: Vec<_> = doc.elements.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [ElementKind::Paragraph, ElementKind::PageBreak, ElementKind::Paragraph]
+    );
+}
+
+#[test]
+fn should_keep_a_break_line_inside_a_paragraph_or_list_item_as_text() {
+    for (input, expected) in [
+        ("Before.\n<<<\nAfter.\n", "Before. <<< After."),
+        ("Before.\n'''\nAfter.\n", "Before. ''' After."),
+        ("* item\n<<<\n", "item <<<"),
+        ("* item\n'''\n", "item '''"),
+    ] {
+        let doc = parse(input);
+        let texts: Vec<_> = doc
+            .elements
+            .iter()
+            .filter(|e| matches!(e.kind, ElementKind::Paragraph | ElementKind::ListItem { .. }))
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(texts, [expected], "{input:?}");
+        assert!(
+            doc.elements.iter().all(|e| e.kind != ElementKind::PageBreak),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
+fn should_not_carry_block_attributes_or_titles_across_a_break() {
+    for brk in ["<<<", "'''"] {
+        let doc = parse(&format!("[cols=2]\n{brk}\n\n|===\n|A |B |C |D\n|===\n"));
+        assert_eq!(doc.tables[0].cells, vec![vec!["A", "B", "C", "D"]], "{brk}");
+
+        let doc = parse(&format!(".Totals\n{brk}\n\n|===\n|A |B\n|===\n"));
+        let table = doc
+            .elements
+            .iter()
+            .find(|e| matches!(e.kind, ElementKind::Table { .. }))
+            .expect("table");
+        assert_eq!(table.attributes.as_ref().and_then(|a| a.get("title")), None, "{brk}");
+    }
+}
+
+#[test]
+fn should_keep_an_escaped_pipe_inside_a_table_cell() {
+    let doc = parse("|===\n|a \\| b |c\n|`x \\| y` |d\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a | b", "c"], vec!["x | y", "d"]]);
 }
