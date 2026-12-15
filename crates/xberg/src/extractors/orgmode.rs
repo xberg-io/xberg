@@ -1097,7 +1097,7 @@ impl OrgModeExtractor {
             if !Self::is_fixed_width_line(line.trim()) || Self::indent_width(line) < min_indent {
                 break;
             }
-            content.push(line.trim().strip_prefix(": ").unwrap_or(""));
+            content.push(line.trim_start().strip_prefix(": ").unwrap_or(""));
             *i += 1;
         }
         let content = content.join("\n");
@@ -1676,6 +1676,8 @@ mod tests {
         assert_eq!(code(":\n:\n: done\n"), ["\n\ndone"]);
         assert_eq!(code(": done\n:\n:\n"), ["done"]);
         assert_eq!(code(":\n: done\n:\n"), ["\ndone"]);
+        assert_eq!(code(": x  \n: y\t\n"), ["x  \ny\t"]);
+        assert_eq!(code("1. a\n   : x  \n   : y\t\n"), ["x  \ny\t"]);
     }
 
     /// An indented fixed-width block belongs to the item above it, so the list stays open
