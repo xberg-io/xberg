@@ -2375,7 +2375,7 @@ mod tests {
 
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
-    fn partially_failing_tokenizer_backend_keeps_the_counts_it_could_make() {
+    fn partially_failing_tokenizer_backend_leaves_every_count_unset_and_sizes_by_characters() {
         let content = format!(
             "{}\n\nThis paragraph holds the word POISON once.",
             "Plain words only in this paragraph here."
@@ -2388,18 +2388,10 @@ mod tests {
         );
 
         let chunks = result.chunks.expect("chunks must be produced");
-        let (poisoned, clean): (Vec<_>, Vec<_>) = chunks.iter().partition(|chunk| chunk.content.contains("POISON"));
-        assert!(!poisoned.is_empty() && !clean.is_empty(), "{chunks:?}");
-        for chunk in poisoned {
+        assert!(chunks.len() > 1, "{chunks:?}");
+        for chunk in &chunks {
             assert_eq!(chunk.metadata.token_count, None, "{:?}", chunk.content);
-        }
-        for chunk in clean {
-            assert_eq!(
-                chunk.metadata.token_count,
-                Some(chunk.content.split_whitespace().count()),
-                "{:?}",
-                chunk.content
-            );
+            assert!(chunk.content.chars().count() <= 60, "{:?}", chunk.content);
         }
         assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
     }

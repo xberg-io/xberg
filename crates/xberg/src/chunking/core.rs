@@ -104,7 +104,30 @@ pub(crate) fn chunk_text_lenient(
 /// When `heading_source` is provided, it is used instead of `text` for building the
 /// heading map. This is needed when `text` is plain text (no markdown headings) but
 /// the original document had headings that were stripped during rendering.
+///
+/// When a tokenizer backend fails while chunking, the document is chunked again by characters, so
+/// its boundaries are the character-sizing ones and no chunk carries a token count.
 pub(crate) fn chunk_text_with_heading_source(
+    text: &str,
+    config: &ChunkingConfig,
+    page_boundaries: Option<&[PageBoundary]>,
+    heading_source: Option<&str>,
+    stop: &dyn Fn() -> bool,
+    memo: &super::vectors::EmbeddingMemo,
+) -> Result<ChunkingResult> {
+    let mark = tokenizer_failure_mark();
+    let result = chunk_with_configured_sizing(text, config, page_boundaries, heading_source, stop, memo)?;
+    if tokenizer_failure_since(mark).is_none() {
+        return Ok(result);
+    }
+    let by_characters = ChunkingConfig {
+        sizing: crate::core::config::ChunkSizing::Characters,
+        ..config.clone()
+    };
+    chunk_with_configured_sizing(text, &by_characters, page_boundaries, heading_source, stop, memo)
+}
+
+fn chunk_with_configured_sizing(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,

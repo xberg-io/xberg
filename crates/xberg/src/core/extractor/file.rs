@@ -437,7 +437,7 @@ async fn extract_file_scoped(path: &Path, mime_type: &str, config: &ExtractionCo
 }
 
 /// A result chunked while a tokenizer backend failed is degraded; a healed backend must re-extract it. ~keep
-fn has_tokenizer_failure_warning(result: &ExtractedDocument) -> bool {
+pub(crate) fn has_tokenizer_failure_warning(result: &ExtractedDocument) -> bool {
     #[cfg(feature = "chunking")]
     {
         result
