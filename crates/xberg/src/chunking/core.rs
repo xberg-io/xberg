@@ -89,7 +89,14 @@ pub(crate) fn chunk_text_lenient(
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
     let resolved_config = config.resolve_preset();
-    chunk_text_with_heading_source(text, &resolved_config, page_boundaries, None, &|| false)
+    chunk_text_with_heading_source(
+        text,
+        &resolved_config,
+        page_boundaries,
+        None,
+        &|| false,
+        &Default::default(),
+    )
 }
 
 /// Chunk text with an optional separate markdown source for heading context resolution.
@@ -103,6 +110,7 @@ pub(crate) fn chunk_text_with_heading_source(
     page_boundaries: Option<&[PageBoundary]>,
     heading_source: Option<&str>,
     stop: &dyn Fn() -> bool,
+    memo: &super::vectors::EmbeddingMemo,
 ) -> Result<ChunkingResult> {
     if text.is_empty() {
         return Ok(ChunkingResult {
@@ -120,7 +128,7 @@ pub(crate) fn chunk_text_with_heading_source(
     }
 
     if config.chunker_type == ChunkerType::Semantic {
-        return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop);
+        return super::semantic::chunk_semantic_until(text, config, page_boundaries, stop, memo);
     }
 
     let failure_mark = tokenizer_failure_mark();

@@ -180,7 +180,7 @@ fn fallback_to_text(text: &str, config: &ChunkingConfig) -> Result<ChunkingResul
         chunker_type: super::config::ChunkerType::Text,
         ..config.clone()
     };
-    super::core::chunk_text(text, &fallback_config, None)
+    super::core::chunk_text_lenient(text, &fallback_config, None)
 }
 
 /// Per-section page data derived from `page_boundaries`.
@@ -271,7 +271,7 @@ fn build_chunks_from_sections(
             let metadata = section_chunk_metadata(section.byte_start, section.byte_end, token_count, &page_data);
             chunks.push(build_chunk(content, metadata));
         } else {
-            let sub_result = super::core::chunk_text(
+            let sub_result = super::core::chunk_text_lenient(
                 section.value.trim(),
                 &ChunkingConfig {
                     chunker_type: super::config::ChunkerType::Text,
