@@ -3,6 +3,7 @@
 //! The gutter is set in another face than the code, so the lines are not all monospace and the
 //! paragraph builder joins the whole listing into one running paragraph.
 
+use super::super::lines::segments_need_space;
 use super::super::types::{PdfLine, PdfParagraph};
 use super::{SegmentData, finish_pdf_line};
 
@@ -112,7 +113,11 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
         match numbered_at(line, &first) {
             Some(next)
                 if number.checked_add(1) == Some(next.number)
-                    && follows(&segments[row.start - 1], &line[0], NUMBERED_GAP_IN_EM) =>
+                    && follows(
+                        &segments[row.start - 1],
+                        line.get(1).unwrap_or(&line[0]),
+                        NUMBERED_GAP_IN_EM,
+                    ) =>
             {
                 number = next.number;
                 numbered += 1;
@@ -184,13 +189,37 @@ fn is_prose_line(line: &str) -> bool {
 pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
     for row in rows(segments) {
         let line = &mut segments[row.start..row.end];
-        if line
+        if !line
             .iter()
             .any(|segment| !segment.is_monospace && !segment.text.trim().is_empty())
         {
-            line.iter_mut()
-                .filter(|segment| segment.text.trim().chars().count() > 1)
-                .for_each(|segment| segment.is_monospace = false);
+            continue;
+        }
+        let demoted = |segment: &SegmentData| segment.text.trim().chars().count() > 1;
+        let flag_after = |segment: &SegmentData| segment.is_monospace && !demoted(segment);
+        // A change of face is what separates the words around a code word, and demoting removes
+        // it: write the space the original flags would have drawn. ~keep
+        let spaced: Vec<usize> = (1..line.len())
+            .filter(|&index| {
+                let (previous, next) = (&line[index - 1], &line[index]);
+                previous.is_monospace != next.is_monospace
+                    && flag_after(previous) == flag_after(next)
+                    && match (
+                        previous.text.split_whitespace().last(),
+                        next.text.split_whitespace().next(),
+                    ) {
+                        (Some(last), Some(first)) => segments_need_space(previous, last, next, first),
+                        _ => false,
+                    }
+            })
+            .collect();
+        line.iter_mut()
+            .filter(|segment| demoted(segment))
+            .for_each(|segment| segment.is_monospace = false);
+        for index in spaced {
+            if !line[index - 1].text.ends_with(char::is_whitespace) {
+                line[index - 1].text.push(' ');
+            }
         }
     }
 }
@@ -571,6 +600,43 @@ mod tests {
             })
             .collect();
         assert_eq!(listings(segments).len(), 1);
+    }
+
+    #[test]
+    fn a_monospace_word_between_words_keeps_the_spaces_around_it() {
+        let segments = vec![
+            segment("additions to", 90.0, 700.0, false),
+            segment("cat;", 162.5, 700.0, true),
+            segment("name like", 90.0, 688.0, false),
+            segment("linenumber", 144.5, 688.0, true),
+            segment("the diff", 205.0, 688.0, false),
+        ];
+        let paragraphs = super::super::segments_to_paragraphs(segments, &[], &[], &Default::default());
+        let text = paragraphs
+            .iter()
+            .map(|paragraph| {
+                super::super::super::assembly::extract_text_and_annotations(paragraph, &Default::default()).0
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains("additions to cat;"), "{text}");
+        assert!(text.contains("name like linenumber the diff"), "{text}");
+    }
+
+    #[test]
+    fn a_double_spaced_listing_with_small_line_numbers_is_one_listing() {
+        let segments = (1..=4)
+            .flat_map(|value| {
+                let baseline = 700.0 - value as f32 * 24.0;
+                let mut gutter = number(value, baseline);
+                gutter.font_size = 6.0;
+                [gutter, code("def run do", 0, baseline)]
+            })
+            .collect();
+        assert_eq!(
+            listings(segments),
+            vec!["1 def run do\n2 def run do\n3 def run do\n4 def run do".to_string()]
+        );
     }
 
     #[test]
