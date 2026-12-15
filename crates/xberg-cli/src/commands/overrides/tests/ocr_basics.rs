@@ -201,7 +201,6 @@ fn test_ocr_language_without_ocr_flag_existing_config() {
             language: vec!["eng".to_string()],
             tesseract_config: None,
             output_format: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             element_config: None,
             quality_thresholds: None,
@@ -246,7 +245,6 @@ fn test_ocr_language_updates_existing_nested_tesseract_config() {
                 ..Default::default()
             }),
             output_format: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             element_config: None,
             quality_thresholds: None,
@@ -395,7 +393,6 @@ fn test_ocr_no_cache_changes_only_use_cache_when_tesseract_config_already_set() 
             language: vec!["fra".to_string(), "deu".to_string()],
             tesseract_config: Some(non_default_tesseract_config.clone()),
             output_format: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             element_config: None,
             quality_thresholds: None,
@@ -546,7 +543,6 @@ fn test_ocr_no_cache_false_re_enables_an_already_disabled_cache() {
                 ..Default::default()
             }),
             output_format: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             element_config: None,
             quality_thresholds: None,
@@ -594,7 +590,6 @@ fn test_ocr_language_updates_tesseract_pipeline_stages() {
                         priority: 100,
                         language: Some(vec!["eng".to_string()]),
                         tesseract_config: Some(tesseract_config),
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -604,7 +599,6 @@ fn test_ocr_language_updates_tesseract_pipeline_stages() {
                         priority: 90,
                         language: Some(vec!["en".to_string()]),
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -633,7 +627,6 @@ fn test_ocr_language_updates_tesseract_pipeline_stages() {
     assert_eq!(stages[1].priority, 90);
     assert_eq!(stages[1].language, Some(vec!["en".to_string()]));
     assert!(stages[1].tesseract_config.is_none());
-    assert!(stages[1].paddle_ocr_config.is_none());
     assert!(stages[1].paddle_ocr_settings.is_none());
     assert!(stages[1].vlm_config.is_none());
     assert!(stages[1].backend_options.is_none());

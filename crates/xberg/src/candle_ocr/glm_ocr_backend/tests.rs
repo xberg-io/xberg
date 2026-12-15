@@ -74,7 +74,7 @@ fn test_glm_ocr_backend_creation() {
 #[test]
 fn test_glm_ocr_emits_structured_markdown() {
     let backend = GlmOcrBackend::new(GlmOcrTask::default(), LayoutMode::default());
-    assert!(backend.emits_structured_markdown());
+    assert!(backend.capabilities().emits_structured_markdown);
 }
 
 #[test]

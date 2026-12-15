@@ -696,7 +696,10 @@ async fn test_paddle_ocr_keeps_embedded_image_retry_text_beside_its_table() {
             ocr: Some(OcrConfig {
                 backend: "paddle-ocr".to_string(),
                 language: vec!["en".to_string()],
-                paddle_ocr_config: Some(serde_json::json!({"enable_table_detection": true})),
+                paddle_ocr_settings: Some(xberg::PaddleOcrConfig {
+                    enable_table_detection: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
             force_ocr: true,
@@ -752,7 +755,10 @@ async fn test_paddle_ocr_mixed_route_keeps_embedded_image_retry_text_beside_its_
         ocr: Some(OcrConfig {
             backend: "paddle-ocr".to_string(),
             language: vec!["en".to_string()],
-            paddle_ocr_config: Some(serde_json::json!({"enable_table_detection": true})),
+            paddle_ocr_settings: Some(xberg::PaddleOcrConfig {
+                enable_table_detection: true,
+                ..Default::default()
+            }),
             ..Default::default()
         }),
         force_ocr_pages: Some(vec![1]),
@@ -805,7 +811,10 @@ async fn test_paddle_ocr_keeps_an_embedded_image_retry_table_that_holds_all_of_i
             ocr: Some(OcrConfig {
                 backend: "paddle-ocr".to_string(),
                 language: vec!["en".to_string()],
-                paddle_ocr_config: Some(serde_json::json!({"enable_table_detection": true})),
+                paddle_ocr_settings: Some(xberg::PaddleOcrConfig {
+                    enable_table_detection: true,
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
             force_ocr: true,

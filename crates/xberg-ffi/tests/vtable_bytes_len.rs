@@ -106,6 +106,7 @@ async fn ocr_backend_vtable_process_image_passes_full_length_with_embedded_nuls(
         backend_type: None,
         supported_languages: None,
         supported_languages_for: None,
+        capabilities: None,
         supports_table_detection: None,
         supports_document_processing: None,
         emits_structured_markdown: None,

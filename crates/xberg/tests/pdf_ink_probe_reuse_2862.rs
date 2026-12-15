@@ -59,8 +59,11 @@ impl OcrBackend for Counted {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn confidence_semantics(&self) -> ConfidenceSemantics {
-        ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
     async fn process_image(&self, image: &[u8], config: &OcrConfig) -> xberg::Result<ExtractedDocument> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst);

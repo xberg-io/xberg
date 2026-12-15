@@ -81,7 +81,38 @@ pub type Result<T> = std::result::Result<T, XbergError>;
 /// These numbers cross the FFI boundary and are compiled into released bindings, so they are
 /// append-only: **never renumber or reuse a code**, and give a new variant the next free number in
 /// its block rather than inserting one in declaration order. ~keep
+///
+/// The enum is `#[non_exhaustive]`: a downstream `match` needs a wildcard arm, so a new variant is
+/// not a breaking change.
+///
+/// ```compile_fail,E0004
+/// use xberg::XbergError;
+///
+/// fn code(error: XbergError) -> u8 {
+///     match error {
+///         XbergError::Io(_) => 1,
+///         XbergError::Parsing { .. } => 2,
+///         XbergError::Ocr { .. } => 3,
+///         XbergError::Validation { .. } => 4,
+///         XbergError::Cache { .. } => 5,
+///         XbergError::ImageProcessing { .. } => 6,
+///         XbergError::Serialization { .. } => 7,
+///         XbergError::MissingDependency(_) => 8,
+///         XbergError::Plugin { .. } => 9,
+///         XbergError::LockPoisoned(_) => 10,
+///         XbergError::UnsupportedFormat(_) => 11,
+///         XbergError::Embedding { .. } => 12,
+///         XbergError::Reranking { .. } => 13,
+///         XbergError::Transcription { .. } => 14,
+///         XbergError::Timeout { .. } => 15,
+///         XbergError::Cancelled => 16,
+///         XbergError::Security { .. } => 17,
+///         XbergError::Other(_) => 18,
+///     }
+/// }
+/// ```
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum XbergError {
     /// A file system or I/O operation failed. These errors always bubble up unchanged.
     #[error("IO error: {0}")]

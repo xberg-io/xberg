@@ -688,8 +688,11 @@ fn truncated_pdf_only_sends_the_first_render_to_ocr() {
         fn supports_language(&self, _: &str) -> bool {
             true
         }
-        fn supports_document_processing(&self) -> bool {
-            true
+        fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+            xberg::plugins::OcrCapabilities {
+                document_processing: true,
+                ..Default::default()
+            }
         }
         async fn process_document(&self, _: &std::path::Path, _: &OcrConfig) -> Result<ExtractedDocument> {
             panic!("a truncated extraction must not send the original document to OCR");

@@ -619,8 +619,11 @@ impl OcrBackend for AnnotationScanOcrBackend {
         OcrBackendType::Custom
     }
 
-    fn supports_document_processing(&self) -> bool {
-        self.document_level
+    fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+        xberg::plugins::OcrCapabilities {
+            document_processing: self.document_level,
+            ..Default::default()
+        }
     }
 
     async fn process_document(&self, _path: &Path, _config: &OcrConfig) -> xberg::Result<xberg::ExtractedDocument> {

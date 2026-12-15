@@ -543,14 +543,6 @@ pub struct OcrPipelineStage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tesseract_config: Option<crate::types::TesseractConfig>,
 
-    /// Legacy PaddleOCR config JSON for this stage.
-    ///
-    /// Deprecated since 1.3.2 and planned for removal in 2.0. Use
-    /// [`Self::paddle_ocr_settings`] for typed access.
-    #[deprecated(since = "1.3.2", note = "use paddle_ocr_settings; removal planned for 2.0")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paddle_ocr_config: Option<serde_json::Value>,
-
     /// Typed PaddleOCR config for this stage.
     ///
     /// When both PaddleOCR fields are set, this typed field takes precedence.
@@ -1004,14 +996,6 @@ pub struct OcrConfig {
     #[serde(default)]
     pub output_format: Option<OutputFormat>,
 
-    /// Legacy PaddleOCR configuration JSON.
-    ///
-    /// Deprecated since 1.3.2 and planned for removal in 2.0. Use
-    /// [`Self::paddle_ocr_settings`] for typed access.
-    #[deprecated(since = "1.3.2", note = "use paddle_ocr_settings; removal planned for 2.0")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paddle_ocr_config: Option<serde_json::Value>,
-
     /// Typed PaddleOCR-specific configuration (optional).
     ///
     /// Any `PaddleOcrConfig` field can be set here; unset fields keep their defaults. In a config
@@ -1237,7 +1221,7 @@ pub struct OcrConfig {
     /// page at a scan resolution (PNG, BMP, GIF and TIFF images, and HEIC, which reaches OCR as
     /// PNG, never qualify). The request must use `backend = "tesseract"` and leave every other
     /// OCR choice unset: no `tesseract_config` (even a default one), `element_config`,
-    /// `paddle_ocr_settings`, `paddle_ocr_config`, `tessdata_path`, `tessdata_bytes`,
+    /// `paddle_ocr_settings`, `tessdata_path`, `tessdata_bytes`,
     /// `numeric_repair`, backend tuning, `pipeline`, `vlm_fallback`, layout detection or
     /// `include_document_structure`, and one Latin-script language. Tesseract must have read
     /// between 1 and 80 words with word confidences that fail the sparse-text robustness check.
@@ -1258,7 +1242,6 @@ impl Default for OcrConfig {
             language: vec!["eng".to_string()],
             tesseract_config: None,
             output_format: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             backend_options: None,
             element_config: None,
@@ -1338,7 +1321,7 @@ impl OcrConfig {
     /// Also validates pipeline stage backends when a pipeline is configured.
     ///
     /// Also validates, for the backend and each pipeline stage, the options only that backend
-    /// parses: a compiled candle backend's `backend_options` and the legacy PaddleOCR JSON.
+    /// parses: a compiled candle backend's `backend_options`.
     ///
     /// Also validates every non-blank entry of `language` (and, per pipeline stage, its
     /// `language` override) as an ISO 639 code, and the `vlm_fallback` quality threshold as a
@@ -1367,12 +1350,7 @@ impl OcrConfig {
         }
         self.validate_quality_thresholds()?;
         validate_tesseract_tuning(self.tesseract_config.as_ref(), &self.language, &self.backend)?;
-        validate_backend_owned_options(
-            &self.backend,
-            self.backend_options.as_ref(),
-            self.paddle_ocr_config.as_ref(),
-            self.paddle_ocr_settings.as_ref(),
-        )?;
+        validate_backend_owned_options(&self.backend, self.backend_options.as_ref())?;
         if let Some(ref pipeline) = self.pipeline {
             for stage in &pipeline.stages {
                 validate_ocr_backend(&stage.backend)?;
@@ -1386,12 +1364,7 @@ impl OcrConfig {
                     stage.language.as_deref().unwrap_or(&self.language),
                     &stage.backend,
                 )?;
-                validate_backend_owned_options(
-                    &stage.backend,
-                    stage.backend_options.as_ref(),
-                    stage.paddle_ocr_config.as_ref(),
-                    stage.paddle_ocr_settings.as_ref(),
-                )?;
+                validate_backend_owned_options(&stage.backend, stage.backend_options.as_ref())?;
             }
         } else if self.vlm_fallback != VlmFallbackPolicy::Disabled && self.vlm_config.is_none() {
             return Err(XbergError::validation(
@@ -1503,7 +1476,6 @@ impl OcrConfig {
                         Some(self.language.clone())
                     },
                     tesseract_config: self.tesseract_config.clone(),
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: self.backend_options.clone(),
@@ -1513,7 +1485,6 @@ impl OcrConfig {
                     priority: 50,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: Some(vlm_cfg),
                     backend_options: None,
@@ -1536,7 +1507,6 @@ impl OcrConfig {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: Some(vlm_cfg),
                     backend_options: None,
@@ -1574,7 +1544,6 @@ impl OcrConfig {
                         Some(self.language.clone())
                     },
                     tesseract_config: self.tesseract_config.clone(),
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: self.vlm_config.clone(),
                     backend_options: self.backend_options.clone(),
@@ -1584,7 +1553,6 @@ impl OcrConfig {
                     priority: 50,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: self.paddle_ocr_config.clone(),
                     paddle_ocr_settings: self.paddle_ocr_settings.clone(),
                     vlm_config: None,
                     backend_options: None,
@@ -1625,25 +1593,6 @@ impl OcrConfig {
             OcrPipelineSelection::HighestScore
         }
     }
-}
-
-/// Resolve the additive typed PaddleOCR field before the legacy JSON field so callers can migrate
-/// without changing the old field's public type. ~keep
-pub(crate) fn resolve_paddle_ocr_settings(
-    paddle_ocr_settings: Option<&crate::paddle_ocr::PaddleOcrConfig>,
-    paddle_ocr_config: Option<&serde_json::Value>,
-) -> Result<Option<crate::paddle_ocr::PaddleOcrConfig>, XbergError> {
-    if let Some(settings) = paddle_ocr_settings {
-        return Ok(Some(settings.clone()));
-    }
-    paddle_ocr_config
-        .map(|value| {
-            crate::paddle_ocr::PaddleOcrConfig::from_legacy_value(value).map_err(|error| XbergError::Validation {
-                message: format!("Failed to deserialize paddle_ocr_config: {error}"),
-                source: None,
-            })
-        })
-        .transpose()
 }
 
 /// Validate each non-blank entry of a configured language list as an ISO 639 code.
@@ -1746,15 +1695,12 @@ fn validate_tesseract_tuning(
 /// extraction before any page runs. The automatic OCR route keeps native text when a page
 /// fails, so a value first rejected on a page would surface only as a warning. ~keep
 #[cfg_attr(
-    not(all(
-        paddle_ocr,
-        any(
-            feature = "candle-trocr",
-            feature = "candle-paddleocr-vl",
-            all(
-                not(target_arch = "wasm32"),
-                any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
-            )
+    not(any(
+        feature = "candle-trocr",
+        feature = "candle-paddleocr-vl",
+        all(
+            not(target_arch = "wasm32"),
+            any(feature = "candle-glm-ocr", feature = "candle-deepseek-ocr")
         )
     )),
     allow(unused_variables)
@@ -1762,8 +1708,6 @@ fn validate_tesseract_tuning(
 fn validate_backend_owned_options(
     backend: &str,
     backend_options: Option<&serde_json::Value>,
-    paddle_ocr_config: Option<&serde_json::Value>,
-    paddle_ocr_settings: Option<&crate::paddle_ocr::PaddleOcrConfig>,
 ) -> Result<(), XbergError> {
     #[cfg(any(
         feature = "candle-trocr",
@@ -1774,8 +1718,6 @@ fn validate_backend_owned_options(
         )
     ))]
     crate::candle_ocr::validate_backend_options(backend, backend_options)?;
-    #[cfg(paddle_ocr)]
-    resolve_paddle_ocr_settings(paddle_ocr_settings, paddle_ocr_config)?;
     Ok(())
 }
 
@@ -2300,19 +2242,6 @@ mod tests {
     }
 
     #[test]
-    fn test_legacy_paddle_ocr_config_remains_json_passthrough() {
-        let config: OcrConfig = serde_json::from_value(serde_json::json!({
-            "backend": "paddle-ocr",
-            "paddle_ocr_config": {"legacy_extension_key": true},
-        }))
-        .unwrap();
-        assert_eq!(
-            config.paddle_ocr_config,
-            Some(serde_json::json!({"legacy_extension_key": true}))
-        );
-    }
-
-    #[test]
     fn test_paddle_ocr_settings_deserializes_to_typed_struct() {
         let config: OcrConfig = serde_json::from_value(serde_json::json!({
             "backend": "paddle-ocr",
@@ -2331,104 +2260,20 @@ mod tests {
     }
 
     #[test]
-    fn test_legacy_paddle_ocr_config_resolves_to_typed_settings() {
-        let legacy = serde_json::json!({"model_tier": "server", "enable_table_detection": true});
-        let resolved = resolve_paddle_ocr_settings(None, Some(&legacy))
-            .unwrap()
-            .expect("legacy JSON must resolve");
+    fn should_reject_the_removed_paddle_ocr_config_field_on_the_config_and_on_a_stage() {
+        let config = serde_json::from_value::<OcrConfig>(serde_json::json!({
+            "backend": "paddle-ocr",
+            "paddle_ocr_config": {"model_tier": "server"},
+        }))
+        .expect_err("the removed paddle_ocr_config field must not deserialize");
+        assert!(config.to_string().contains("paddle_ocr_config"), "{config}");
 
-        assert_eq!(resolved.model_tier, "server");
-        assert!(resolved.enable_table_detection);
-    }
-
-    #[test]
-    fn issue_2010_legacy_paddle_ocr_config_accepts_known_camel_case_keys() {
-        let legacy = serde_json::json!({
-            "useAngleCls": true,
-            "enableTableDetection": true,
-            "modelTier": "server",
-            "detDbBoxThresh": 0.97,
-        });
-        let resolved = resolve_paddle_ocr_settings(None, Some(&legacy))
-            .unwrap()
-            .expect("known legacy camelCase settings must resolve");
-
-        assert!(resolved.use_angle_cls);
-        assert!(resolved.enable_table_detection);
-        assert_eq!(resolved.model_tier, "server");
-        assert!((resolved.det_db_box_thresh - 0.97).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn legacy_paddle_ocr_config_prefers_existing_snake_case_over_alias() {
-        let legacy = serde_json::json!({
-            "enable_table_detection": false,
-            "enableTableDetection": true,
-        });
-        let resolved = resolve_paddle_ocr_settings(None, Some(&legacy))
-            .unwrap()
-            .expect("legacy settings must resolve");
-
-        assert!(!resolved.enable_table_detection);
-    }
-
-    #[test]
-    fn should_ignore_unknown_legacy_paddle_ocr_config_keys() {
-        let legacy = serde_json::json!({
-            "model_tier": "server",
-            "enable_table_detection": true,
-            "vendor_extension": {"enabled": true}
-        });
-        let resolved = resolve_paddle_ocr_settings(None, Some(&legacy))
-            .expect("unknown legacy keys must be ignored")
-            .expect("legacy settings must resolve");
-
-        assert_eq!(resolved.model_tier, "server");
-        assert!(resolved.enable_table_detection);
-    }
-
-    #[test]
-    fn should_reject_invalid_known_legacy_paddle_ocr_config_values() {
-        let legacy = serde_json::json!({
-            "det_db_thresh": "not a number",
-            "vendor_extension": true
-        });
-        let error =
-            resolve_paddle_ocr_settings(None, Some(&legacy)).expect_err("invalid known legacy values must still fail");
-
-        assert!(
-            matches!(&error, XbergError::Validation { .. }),
-            "known legacy type errors must remain validation errors: {error}"
-        );
-        assert!(error.to_string().contains("expected f32"), "{error}");
-    }
-
-    #[cfg(paddle_ocr)]
-    #[test]
-    fn should_validate_legacy_paddle_ocr_config_with_unknown_extension_keys() {
-        let config = OcrConfig {
-            backend: "paddle-ocr".to_string(),
-            paddle_ocr_config: Some(serde_json::json!({
-                "model_tier": "server",
-                "vendor_extension": true
-            })),
-            ..Default::default()
-        };
-
-        config
-            .validate()
-            .expect("unknown legacy extension keys must not fail validation");
-    }
-
-    #[test]
-    fn test_typed_paddle_ocr_settings_take_precedence_over_legacy_json() {
-        let legacy = serde_json::json!({"model_tier": 42});
-        let typed = crate::paddle_ocr::PaddleOcrConfig::default().with_model_tier("server");
-        let resolved = resolve_paddle_ocr_settings(Some(&typed), Some(&legacy))
-            .unwrap()
-            .expect("typed settings must resolve");
-
-        assert_eq!(resolved.model_tier, "server");
+        let stage = serde_json::from_value::<OcrPipelineStage>(serde_json::json!({
+            "backend": "paddleocr",
+            "paddle_ocr_config": {"model_tier": "server"},
+        }))
+        .expect_err("the removed paddle_ocr_config field must not deserialize on a stage");
+        assert!(stage.to_string().contains("paddle_ocr_config"), "{stage}");
     }
 
     #[test]
@@ -2565,7 +2410,6 @@ model_tier = "server"
                 priority: 200,
                 language: Some(vec!["fra".to_string()]),
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
                 backend_options: None,
@@ -2636,8 +2480,6 @@ model_tier = "server"
         let pipeline = OcrConfig::default()
             .effective_pipeline()
             .expect("paddle-ocr feature must produce a pipeline");
-
-        assert!(pipeline.stages[1].paddle_ocr_config.is_none());
         assert!(pipeline.stages[1].paddle_ocr_settings.is_none());
     }
 
@@ -2654,27 +2496,6 @@ model_tier = "server"
         let pipeline = config
             .effective_pipeline()
             .expect("paddle-ocr feature must produce a pipeline");
-
-        assert_eq!(pipeline.stages[1].paddle_ocr_config, None);
-        assert_eq!(pipeline.stages[1].paddle_ocr_settings, None);
-    }
-
-    #[cfg(all(feature = "ocr", paddle_ocr, feature = "pdf"))]
-    #[test]
-    fn should_preserve_explicit_legacy_paddle_table_setting_in_synthesized_fallback() {
-        let paddle_ocr_config = serde_json::json!({
-            "enable_table_detection": false,
-            "model_tier": "server"
-        });
-        let config = OcrConfig {
-            paddle_ocr_config: Some(paddle_ocr_config.clone()),
-            ..Default::default()
-        };
-        let pipeline = config
-            .effective_pipeline()
-            .expect("paddle-ocr feature must produce a pipeline");
-
-        assert_eq!(pipeline.stages[1].paddle_ocr_config, Some(paddle_ocr_config));
         assert_eq!(pipeline.stages[1].paddle_ocr_settings, None);
     }
 
@@ -2689,8 +2510,6 @@ model_tier = "server"
         let pipeline = config
             .effective_pipeline()
             .expect("paddle-ocr feature must produce a pipeline");
-
-        assert_eq!(pipeline.stages[1].paddle_ocr_config, None);
         assert_eq!(pipeline.stages[1].paddle_ocr_settings, Some(paddle_ocr_settings));
         assert!(
             !pipeline.stages[1]
@@ -2712,8 +2531,6 @@ model_tier = "server"
         let pipeline = config
             .effective_pipeline()
             .expect("paddle-ocr feature must produce a pipeline");
-
-        assert_eq!(pipeline.stages[1].paddle_ocr_config, None);
         assert_eq!(pipeline.stages[1].paddle_ocr_settings, Some(paddle_ocr_settings));
     }
 
@@ -2869,7 +2686,6 @@ model_tier = "server"
                         priority: 100,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -2879,7 +2695,6 @@ model_tier = "server"
                         priority: 50,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: Some(vlm_cfg),
                         backend_options: None,
@@ -3014,7 +2829,6 @@ model_tier = "server"
                 priority: 99,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
                 backend_options: None,
@@ -3084,7 +2898,6 @@ model_tier = "server"
                     priority: 100,
                     language: Some(vec!["eng".to_string()]),
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -3094,7 +2907,6 @@ model_tier = "server"
                     priority: 50,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: Some(crate::paddle_ocr::PaddleOcrConfig::new("en").with_model_tier("server")),
                     vlm_config: None,
                     backend_options: None,
@@ -3157,7 +2969,6 @@ model_tier = "server"
         assert_eq!(stage.priority, 100);
         assert!(stage.language.is_none());
         assert!(stage.tesseract_config.is_none());
-        assert!(stage.paddle_ocr_config.is_none());
         assert!(stage.paddle_ocr_settings.is_none());
     }
 
@@ -3377,7 +3188,6 @@ model_tier = "server"
                         priority: 100,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -3387,7 +3197,6 @@ model_tier = "server"
                         priority: 50,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -3413,7 +3222,6 @@ model_tier = "server"
                         priority: 100,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -3423,7 +3231,6 @@ model_tier = "server"
                         priority: 50,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -3473,7 +3280,6 @@ model_tier = "server"
             priority: 80,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: Some(serde_json::json!({"batch_size": 4, "device": "cpu"})),
@@ -3492,7 +3298,6 @@ model_tier = "server"
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,
@@ -3543,7 +3348,6 @@ model_tier = "server"
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -3574,7 +3378,6 @@ model_tier = "server"
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: Some(stage_opts.clone()),

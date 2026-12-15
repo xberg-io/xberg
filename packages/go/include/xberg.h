@@ -1741,6 +1741,16 @@ typedef struct XBERGOcrBackendType XBERGOcrBackendType;
  */
 typedef struct XBERGOcrBoundingGeometry XBERGOcrBoundingGeometry;
 /**
+ * What an `OcrBackend` can do beyond plain text recognition, returned by
+ * `OcrBackend.capabilities`.
+ *
+ * Every field defaults to the least capable and least trusting value: a backend that declares
+ * nothing is treated as one that detects no tables, has no document-level path, emits plain
+ * text, reports an `ConfidenceSemantics.Uncalibrated` confidence and needs an upright raster
+ * (`PageOrientationHandling.RequiresUpright`).
+ */
+typedef struct XBERGOcrCapabilities XBERGOcrCapabilities;
+/**
  * Confidence scores for an OCR element.
  *
  * Separates detection confidence (how confident that text exists at this location)
@@ -2047,7 +2057,7 @@ typedef struct XBERGPageOcrConfidence XBERGPageOcrConfidence;
  *
  * # PDF-route-only
  *
- * Only the PDF OCR routes call `OcrBackend::page_orientation_handling` (the `--force-ocr`
+ * Only the PDF OCR routes read `OcrCapabilities::page_orientation_handling` (the `--force-ocr`
  * route via `extract_with_ocr` and the scanned-pages route via `extract_mixed_ocr_native`).
  * The raw-image route (`crate::extractors::image`) never calls it: there is no `/Rotate` to
  * consult, and orientation there is handled by the PP-LCNet document-orientation classifier
@@ -2056,7 +2066,7 @@ typedef struct XBERGPageOcrConfidence XBERGPageOcrConfidence;
  * # Cost of the default
  *
  * The trait default is `RequiresUpright` (deliberately the least capable option, see
- * `OcrBackend.page_orientation_handling`). A backend that does not declare therefore pays,
+ * `OcrCapabilities.page_orientation_handling`). A backend that does not declare therefore pays,
  * on every page with `/Rotate != 0`, a re-encode plus rotation of the raster in
  * `upright_raster_for_backend` and a bounding-box round-trip back through
  * `undo_upright_raster_correction`. That is the safe direction to be wrong in, but it is not
@@ -3418,53 +3428,17 @@ typedef struct XBERGXbergOcrBackendVTable {
     int32_t (*supports_language_for)(const void *user_data, const char *config,
                                      const char *language);
     /**
-     * Optional: Check if the backend supports table detection.
+     * Declare what this backend can do beyond plain text recognition.
      *
-     * Defaults to `false`. Override if your backend can detect and extract tables.
-     */
-    int32_t (*supports_table_detection)(const void *user_data);
-    /**
-     * Check if the backend supports direct document-level processing (e.g. for PDFs).
+     * Defaults to [`OcrCapabilities::default`], the least capable and least trusting answer for
+     * every field. Override it to set only the fields that differ, for example
+     * `OcrCapabilities { table_detection: true, ..Default::default() }`.
      *
-     * Defaults to `false`. Override if the backend has optimized document processing.
-     * PDF extraction uses this optimized path only when both effective page margins
-     * are zero; nonzero margins require per-page image processing so geometry can be
-     * filtered correctly.
+     * The default reads the per-capability hooks below, which exist only so a plugin written in
+     * another language against the five-method API keeps working through its generated bridge.
+     * Rust backends override this method instead.
      */
-    int32_t (*supports_document_processing)(const void *user_data);
-    /**
-     * Declare that this backend emits structured markdown directly (tables, headings, lists)
-     * and downstream layout reconstruction should be skipped.
-     *
-     * Defaults to `false` — classical OCR backends (Tesseract, PaddleOCR classical) return
-     * plain text per detected region. End-to-end VLM backends (PaddleOCR-VL, GOT-OCR 2.0)
-     * emit markdown in one forward pass and should override this to `true`.
-     */
-    int32_t (*emits_structured_markdown)(const void *user_data);
-    /**
-     * Declare how this backend's reported page-level confidence must be interpreted.
-     *
-     * Defaults to [`ConfidenceSemantics::Uncalibrated`]. This default is deliberately the
-     * least trusting option, not [`ConfidenceSemantics::Legibility`]: a new backend that
-     * reports *some* confidence number is not thereby safe to gate on, and defaulting to
-     * `Legibility` would let the next backend silently inherit a threshold calibrated for a
-     * different backend's scale — exactly the failure this type exists to prevent (see the
-     * type's doc comment). Override this only after validating that the reported number
-     * tracks legibility on a known scale.
-     */
-    int32_t (*confidence_semantics)(const void *user_data, char **out_result, char **out_error);
-    /**
-     * Declare how this backend copes with a page raster whose text is not upright.
-     *
-     * Defaults to [`PageOrientationHandling::RequiresUpright`]. This default is deliberately
-     * the least capable option, not [`PageOrientationHandling::SelfCorrecting`]: a new backend
-     * must not silently inherit Tesseract's ability to reconstruct reading order on a rotated
-     * raster and then quietly emit garbage the first time it faces one (see the type's doc
-     * comment for the measured A/B behind this). Override this only after validating the
-     * backend's actual behaviour on a rotated page.
-     */
-    int32_t (*page_orientation_handling)(const void *user_data, char **out_result,
-                                         char **out_error);
+    int32_t (*capabilities)(const void *user_data, char **out_result, char **out_error);
     /**
      * Process a document file directly via OCR.
      *
@@ -19662,6 +19636,68 @@ char *xberg_ocr_backend_capabilities_name(XBERGAlefHandle handle);
 char *xberg_ocr_backend_capabilities_supported_languages(XBERGAlefHandle handle);
 
 /**
+ * Create a `OcrCapabilities` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_ocr_capabilities_free`.
+ */
+XBERGAlefHandle xberg_ocr_capabilities_from_json(const char *json);
+
+/**
+ * Serialize a `OcrCapabilities` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_ocr_capabilities_to_json(XBERGAlefHandle handle);
+
+/**
+ * Free a `OcrCapabilities` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_ocr_capabilities_free(XBERGAlefHandle handle);
+
+/**
+ * Get the `table_detection` field from a `OcrCapabilities`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_ocr_capabilities_table_detection(XBERGAlefHandle handle);
+
+/**
+ * Get the `document_processing` field from a `OcrCapabilities`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_ocr_capabilities_document_processing(XBERGAlefHandle handle);
+
+/**
+ * Get the `emits_structured_markdown` field from a `OcrCapabilities`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_ocr_capabilities_emits_structured_markdown(XBERGAlefHandle handle);
+
+/**
+ * Get the `confidence_semantics` field from a `OcrCapabilities`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_confidence_semantics_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_capabilities_confidence_semantics(XBERGAlefHandle handle);
+
+/**
+ * Get the `page_orientation_handling` field from a `OcrCapabilities`.
+ * A non-null returned handle is owned by the caller.
+ * It must be freed with `xberg_page_orientation_handling_free`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+XBERGAlefHandle xberg_ocr_capabilities_page_orientation_handling(XBERGAlefHandle handle);
+
+/**
  * Create a `OcrConfidence` from a JSON string. Returns null on failure.
  * # Safety
  * JSON string must be valid UTF-8 and null-terminated.
@@ -19776,15 +19812,6 @@ XBERGAlefHandle xberg_ocr_config_tesseract_config(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_ocr_config_output_format(XBERGAlefHandle handle);
-
-/**
- * Get the `paddle_ocr_config` field from a `OcrConfig`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_ocr_config_paddle_ocr_config(XBERGAlefHandle handle);
 
 /**
  * Get the `paddle_ocr_settings` field from a `OcrConfig`.
@@ -20449,15 +20476,6 @@ char *xberg_ocr_pipeline_stage_language(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_ocr_pipeline_stage_tesseract_config(XBERGAlefHandle handle);
-
-/**
- * Get the `paddle_ocr_config` field from a `OcrPipelineStage`.
- * A non-null returned pointer is owned by the caller.
- * It must be freed with `xberg_free_string`.
- * # Safety
- * Pointer must be a valid handle returned by this library.
- */
-char *xberg_ocr_pipeline_stage_paddle_ocr_config(XBERGAlefHandle handle);
 
 /**
  * Get the `paddle_ocr_settings` field from a `OcrPipelineStage`.
@@ -31829,6 +31847,31 @@ char *xberg_code_data_node_kind_to_string(XBERGAlefHandle handle);
 #endif
 
 /**
+ * Free a `ConfidenceSemantics` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_confidence_semantics_free(XBERGAlefHandle handle);
+
+/**
+ * Serialize a `ConfidenceSemantics` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_confidence_semantics_to_json(XBERGAlefHandle handle);
+
+/**
+ * Render a `ConfidenceSemantics` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_confidence_semantics_to_string(XBERGAlefHandle handle);
+
+/**
  * Free a `ContentFilterKind` handle.
  * # Safety
  * Handle must have been returned by this library, or be zero.
@@ -32887,6 +32930,31 @@ char *xberg_paddle_ocr_vl_task_kind_to_json(XBERGAlefHandle handle);
  */
 char *xberg_paddle_ocr_vl_task_kind_to_string(XBERGAlefHandle handle);
 #endif
+
+/**
+ * Free a `PageOrientationHandling` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_page_orientation_handling_free(XBERGAlefHandle handle);
+
+/**
+ * Serialize a `PageOrientationHandling` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_page_orientation_handling_to_json(XBERGAlefHandle handle);
+
+/**
+ * Render a `PageOrientationHandling` as its string representation
+ * (the unit-variant name as serialized by serde — e.g. `"completed"`,
+ * without surrounding JSON quotes).
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_page_orientation_handling_to_string(XBERGAlefHandle handle);
 
 /**
  * Free a `PageUnitType` handle.

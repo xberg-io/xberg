@@ -582,30 +582,12 @@ fn skip_comment_raw(data: &[u8], mut i: usize) -> usize {
     i
 }
 
-/// Parse a content stream for text extraction, skipping pure graphics operators.
+/// Test-only reference parser for the byte-level graphics-region scanner.
 ///
-/// This is a performance-optimized variant of [`parse_content_stream`] that
-/// avoids constructing `Object` operands for operators that only affect paths,
-/// clipping, and non-text graphics state. Inside BT/ET text blocks, parsing is
-/// identical to the full parser.
-///
-/// # Performance
-///
-/// For graphics-heavy pages (e.g., 1–12 MB of path data), this can be 3–5x
-/// faster than full parsing while producing identical text extraction results.
-/// The speedup comes from byte-level operand skipping (no `f64` parsing, no
-/// heap allocation) and discarding path/clipping operators entirely.
-///
-/// # Safety limits
-///
-/// Same as [`parse_content_stream`]: bails out after `MAX_OPERATORS`
-/// operators or `MAX_CONSECUTIVE_ERRORS` consecutive parse failures.
-#[deprecated(
-    since = "0.3.78",
-    note = "not equivalent to `parse_and_execute_text_only`, which reconstructs the graphics \
-            state around >256KB text regions by a different route; extraction no longer calls \
-            this parser"
-)]
+/// It is not equivalent to `parse_and_execute_text_only`, which reconstructs the graphics state
+/// around >256KB text regions by a different route, so extraction never calls it. The tests below
+/// pin the scanner's operand skipping and error recovery through it.
+#[cfg(test)]
 pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
     let estimated_capacity = data.len() / 40;
     let mut operators = Vec::with_capacity(estimated_capacity.min(50_000));
@@ -676,6 +658,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
 /// and pushes any operator it should emit into `operators`. Returns `false`
 /// when the caller's loop should stop (end of data or too many consecutive
 /// errors). Pure code motion out of the function's `else` branch. ~keep
+#[cfg(test)]
 fn handle_graphics_region_step_buffered(
     input: &mut &[u8],
     consecutive_errors: &mut usize,
@@ -5059,8 +5042,6 @@ fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> S
 }
 
 #[cfg(test)]
-// Tests intentionally pin the deprecated `parse_content_stream_text_only`. ~keep
-#[allow(deprecated)]
 mod tests {
     use super::*;
 

@@ -3490,7 +3490,7 @@ impl MixedOcrContext<'_> {
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
         abandoned_pages: &mut ahash::AHashSet<usize>,
     ) -> OcrRunResult<()> {
-        let orientation_handling = backend.page_orientation_handling();
+        let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         let ocr_config_resolved = self.ocr_config_resolved.clone();
         let ocr_output_thresholds = self.ocr_output_thresholds.clone();
@@ -3705,7 +3705,7 @@ impl MixedOcrContext<'_> {
                             && !sparse_glyph_read::rejected_by_page_quality(
                                 read,
                                 &thresholds,
-                                backend_clone.confidence_semantics(),
+                                backend_clone.capabilities().confidence_semantics,
                             )
                     })
                 {
@@ -3833,7 +3833,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
     ) -> OcrRunResult<()> {
-        let orientation_handling = backend.page_orientation_handling();
+        let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         for (page_idx, data, width, height) in encoded {
             if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
@@ -4766,7 +4766,7 @@ impl MixedOcrContext<'_> {
         let Some(producing_backend) = self.backend.as_ref() else {
             return;
         };
-        let confidence_semantics = producing_backend.confidence_semantics();
+        let confidence_semantics = producing_backend.capabilities().confidence_semantics;
         let producing_backend_name = producing_backend.name().to_string();
         for (page_number, text) in &mut self.ocr_results {
             let confidence = self.page_mean_confidence.get(page_number).copied();
@@ -6465,7 +6465,7 @@ fn gray_jpeg_recovery_output(
 ) -> WholeDirectOcrOutput {
     let confidence = mean_text_conf_of(&result.metadata.additional);
     let summary = page_ocr_confidence(
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
         confidence,
         word_count_of(&result.metadata.additional).unwrap_or(0),
         backend.name(),
@@ -8181,7 +8181,7 @@ async fn recover_pipeline_page_from_image_xobjects(
         &mut recovery,
         page_idx,
         &route_noise_thresholds(config),
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
     ) {
         return Ok(None);
     }
@@ -9168,8 +9168,7 @@ async fn run_ocr_pipeline_stages(
         }
         let mut stage_ocr = ocr_config.clone();
         super::stage_model_inputs::StageModelInputs::new(ocr_config, stage).apply_to(&mut stage_ocr);
-        if stage.paddle_ocr_config.is_some() || stage.paddle_ocr_settings.is_some() {
-            stage_ocr.paddle_ocr_config = stage.paddle_ocr_config.clone();
+        if stage.paddle_ocr_settings.is_some() {
             stage_ocr.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
         }
         stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());

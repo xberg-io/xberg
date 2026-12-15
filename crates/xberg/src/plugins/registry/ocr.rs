@@ -348,6 +348,33 @@ impl OcrBackendRegistry {
         Ok(())
     }
 
+    /// Register `backend`, shutting down any backend already registered under its name.
+    ///
+    /// The new backend is validated and initialized before the registry changes, so a failure
+    /// leaves the previous backend registered and running. The displaced backend's `shutdown()`
+    /// runs after the swap; its error is returned with the new backend already in place.
+    ///
+    /// Returns `true` when a backend was replaced and `false` when the name was free.
+    #[tracing::instrument(skip(self, backend), fields(backend_name))]
+    pub fn replace(&mut self, backend: Arc<dyn OcrBackend>) -> Result<bool> {
+        let name = backend.name().to_string();
+        tracing::Span::current().record("backend_name", name.as_str());
+
+        super::validate_plugin_name(&name)?;
+
+        backend.initialize()?;
+
+        tracing::info!(backend = %name, "OCR backend replaced");
+        let displaced = self.backends.insert(name, backend);
+        match displaced {
+            Some(previous) => {
+                previous.shutdown()?;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
+    }
+
     /// Get an OCR backend by name.
     ///
     /// # Arguments

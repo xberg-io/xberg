@@ -407,20 +407,20 @@ impl OcrBackend for SceptreOcrBackend {
         supported_language_aliases().into_iter().map(str::to_string).collect()
     }
 
-    /// Sceptre's page confidence is EasyOCR's length-penalised `custom_mean` rescaled to
-    /// 0-100. It is not comparable to Tesseract's scale: on one document a real text page
-    /// scored 39 while a pure line-art drawing scored 74, an inverted ordering relative to
-    /// legibility. Never gate on this value.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::Uncalibrated
-    }
-
-    /// Measured on a `/Rotate 270` scanned ordinance: sceptre produced character garbage on the
-    /// sideways raster and only read correctly once the same page was rendered upright first.
-    /// This is the same value as the trait default, made explicit here because it is a
-    /// measurement, not an unverified inheritance.
-    fn page_orientation_handling(&self) -> crate::plugins::PageOrientationHandling {
-        crate::plugins::PageOrientationHandling::RequiresUpright
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            // Sceptre's page confidence is EasyOCR's length-penalised `custom_mean` rescaled to
+            // 0-100. It is not comparable to Tesseract's scale: on one document a real text page
+            // scored 39 while a pure line-art drawing scored 74, an inverted ordering relative to
+            // legibility. Never gate on this value.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::Uncalibrated,
+            // Measured on a `/Rotate 270` scanned ordinance: sceptre produced character garbage on the
+            // sideways raster and only read correctly once the same page was rendered upright first.
+            // This is the same value as the trait default, made explicit here because it is a
+            // measurement, not an unverified inheritance.
+            page_orientation_handling: crate::plugins::PageOrientationHandling::RequiresUpright,
+            ..Default::default()
+        }
     }
 }
 

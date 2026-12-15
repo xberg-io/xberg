@@ -173,10 +173,6 @@ pub(crate) fn validate_caller_extraction_config(config: &Value) -> Result<(), St
 
 fn validate_ocr_engine_fields(engine: &Value, prefix: &str) -> Result<(), String> {
     reject_operator_owned_fields(engine, prefix, OPERATOR_OWNED_OCR_ENGINE_FIELDS)?;
-    if let Some(legacy) = engine.get("paddle_ocr_config") {
-        let canonical = crate::paddle_ocr::PaddleOcrConfig::canonicalize_legacy_fields(legacy);
-        reject_operator_owned_fields(&canonical, &format!("{prefix}paddle_ocr_config."), &["/cache_dir"])?;
-    }
     Ok(())
 }
 

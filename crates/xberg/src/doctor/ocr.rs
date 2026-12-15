@@ -273,8 +273,7 @@ fn stage_backend_config(parent: &OcrConfig, stage: &OcrPipelineStage) -> OcrConf
     if let Some(tesseract) = stage.tesseract_config.as_ref() {
         config.tesseract_config = Some(tesseract.clone());
     }
-    if stage.paddle_ocr_config.is_some() || stage.paddle_ocr_settings.is_some() {
-        config.paddle_ocr_config = stage.paddle_ocr_config.clone();
+    if stage.paddle_ocr_settings.is_some() {
         config.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
     }
     config.vlm_config = stage.vlm_config.clone();
@@ -483,7 +482,6 @@ mod tests {
                         priority: 100,
                         language: Some(vec!["deu".to_string()]),
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: Some(serde_json::json!({"mode": "accurate"})),
@@ -546,7 +544,6 @@ mod tests {
                         priority: 100,
                         language: Some(vec!["deu".to_string()]),
                         tesseract_config: Some(Default::default()),
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: Some(
                             crate::paddle_ocr::PaddleOcrConfig::new("en").with_model_tier("server"),
                         ),
@@ -681,7 +678,6 @@ mod tests {
                         priority: 100,
                         language: None,
                         tesseract_config: None,
-                        paddle_ocr_config: None,
                         paddle_ocr_settings: None,
                         vlm_config: None,
                         backend_options: None,
@@ -737,7 +733,6 @@ mod tests {
             priority,
             language: Some(vec![language.to_string()]),
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,

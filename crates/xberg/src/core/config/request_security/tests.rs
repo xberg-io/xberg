@@ -669,11 +669,7 @@ fn should_reject_each_operator_owned_field_without_leaking_its_value() {
 
 #[test]
 fn should_reject_operator_owned_ocr_engine_fields_in_ocr_and_each_pipeline_stage() {
-    for pointer in OPERATOR_OWNED_OCR_ENGINE_FIELDS
-        .iter()
-        .copied()
-        .chain(["/paddle_ocr_config/cache_dir"])
-    {
+    for pointer in OPERATOR_OWNED_OCR_ENGINE_FIELDS.iter().copied() {
         let path = pointer.trim_start_matches('/').replace('/', ".");
         let engine = value_with_pointer(pointer, serde_json::json!("/srv/models"));
 
@@ -694,22 +690,6 @@ fn should_reject_operator_owned_ocr_engine_fields_in_ocr_and_each_pipeline_stage
 }
 
 #[test]
-fn should_reject_legacy_paddle_cache_dir_alias_at_both_ocr_levels() {
-    let engine = serde_json::json!({"backend": "paddleocr", "paddle_ocr_config": {"cacheDir": "model-cache"}});
-    let top_level = serde_json::json!({"ocr": engine.clone()});
-    let pipeline = serde_json::json!({"ocr": {"pipeline": {"stages": [engine]}}});
-
-    assert_eq!(
-        validate_caller_extraction_config(&top_level),
-        Err("Caller extraction config may not set ocr.paddle_ocr_config.cache_dir".to_string())
-    );
-    assert_eq!(
-        validate_caller_extraction_config(&pipeline),
-        Err("Caller extraction config may not set ocr.pipeline.stages[0].paddle_ocr_config.cache_dir".to_string())
-    );
-}
-
-#[test]
 fn should_allow_null_operator_owned_fields_and_preset_models() {
     for pointer in OPERATOR_OWNED_FIELDS {
         assert_eq!(
@@ -717,11 +697,7 @@ fn should_allow_null_operator_owned_fields_and_preset_models() {
             Ok(())
         );
     }
-    for pointer in OPERATOR_OWNED_OCR_ENGINE_FIELDS
-        .iter()
-        .copied()
-        .chain(["/paddle_ocr_config/cache_dir"])
-    {
+    for pointer in OPERATOR_OWNED_OCR_ENGINE_FIELDS.iter().copied() {
         let config = serde_json::json!({"ocr": value_with_pointer(pointer, Value::Null)});
         assert_eq!(validate_caller_extraction_config(&config), Ok(()));
     }
