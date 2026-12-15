@@ -284,6 +284,11 @@ pub(crate) fn turned_table_page_box(
     let (image_top, image_bottom) = (f64::from(page_height) - frame.y1, f64::from(page_height) - frame.y0);
     let mut rotations = Vec::new();
     for segment in segments {
+        // Text well off every quarter turn, a diagonal watermark, is no table's text: it has no
+        // say in where the table lies. A skewed text layer stays within ten degrees. ~keep
+        if (10.0..=80.0).contains(&segment.rotation_degrees.rem_euclid(90.0)) {
+            continue;
+        }
         let (advance_offset, top_offset) = lift_for_rotation(&lifts, segment.rotation_degrees);
         for word in split_segment_to_words_lifted(segment, page_height, advance_offset, top_offset) {
             let x = f64::from(word.left) + f64::from(word.width) / 2.0;
@@ -3755,6 +3760,44 @@ mod tests {
         let words = split_segment_to_words(&seg, 800.0);
         assert_eq!(words[0].top, 288);
         assert_eq!(words[0].height, 12);
+    }
+
+    #[cfg(feature = "pdf")]
+    #[test]
+    fn a_diagonal_watermark_does_not_move_the_box_of_a_turned_table() {
+        let mut cell = make_seg("alpha beta", 100.0, 300.0, 60.0, 10.0);
+        cell.rotation_degrees = 90.0;
+        let words = segments_to_words(std::slice::from_ref(&cell), 800.0);
+        let frame = crate::types::BoundingBox {
+            x0: words.iter().map(|word| word.left).min().map_or(0.0, f64::from) - 1.0,
+            y0: 800.0 - f64::from(words[0].top + words[0].height) - 1.0,
+            x1: words
+                .iter()
+                .map(|word| word.left + word.width)
+                .max()
+                .map_or(0.0, f64::from)
+                + 1.0,
+            y1: 800.0 - f64::from(words[0].top) + 1.0,
+        };
+        let alone = turned_table_page_box(std::slice::from_ref(&cell), 800.0, &frame).expect("a turned box");
+
+        // Three 45-degree words whose upright positions are those of the cell's. ~keep
+        let (advance, cross) = cell.upright_origin();
+        let (sin, cos) = 45.0_f32.to_radians().sin_cos();
+        let mut segments = vec![cell];
+        segments.extend((0..3).map(|_| {
+            let mut mark = make_seg(
+                "MARK",
+                advance * cos - cross * sin,
+                advance * sin + cross * cos,
+                40.0,
+                10.0,
+            );
+            mark.rotation_degrees = 45.0;
+            mark
+        }));
+
+        assert_eq!(turned_table_page_box(&segments, 800.0, &frame), Some(alone));
     }
 
     #[cfg(feature = "pdf")]

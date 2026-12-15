@@ -2541,6 +2541,60 @@ fn compute_paragraph_gap_ys(segments: &[SegmentData]) -> Vec<f32> {
     gaps
 }
 
+/// Where the printed lines of turned text that lose their leading cells to a table now start.
+///
+/// Those cells are what opened each row: without them the rows share one left edge and one line
+/// pitch, and read as a single paragraph. ~keep
+fn table_cut_row_starts(segments: &[SegmentData], table_bboxes: &[TableCoverage]) -> Vec<(f32, f32)> {
+    let turned = crate::pdf::hierarchy::majority_rotation(segments.iter().map(|segment| segment.rotation_degrees));
+    if turned.is_none() || table_bboxes.is_empty() {
+        return Vec::new();
+    }
+    let (cut, kept): (Vec<&SegmentData>, Vec<&SegmentData>) = segments
+        .iter()
+        .partition(|&segment| filter_segments_by_table_bboxes(vec![segment.clone()], table_bboxes).is_empty());
+    cut.into_iter()
+        .filter_map(|cut| {
+            kept.iter()
+                .filter(|kept| {
+                    kept.has_same_rotation(cut)
+                        && (kept.upright_baseline() - cut.upright_baseline()).abs() <= INLINE_STYLE_BASELINE_TOLERANCE
+                        && kept.upright_advance_extent().0 > cut.upright_advance_extent().0
+                })
+                .min_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0))
+                .map(|kept| (kept.x, kept.y))
+        })
+        .collect()
+}
+
+/// Start a new paragraph at each of `row_starts`. Bold lines stay together: they are the wrapped
+/// lines of column heads, whose first column the table also takes. ~keep
+fn split_at_table_cut_rows(paragraphs: &mut Vec<PdfParagraph>, row_starts: &[(f32, f32)]) {
+    if row_starts.is_empty() {
+        return;
+    }
+    let opens_row = |line: &PdfLine| {
+        !line.is_bold
+            && line
+                .segments
+                .iter()
+                .any(|segment| row_starts.contains(&(segment.x, segment.y)))
+    };
+    let mut split = Vec::with_capacity(paragraphs.len());
+    for mut paragraph in std::mem::take(paragraphs) {
+        while let Some(at) = paragraph.lines.iter().skip(1).position(opens_row) {
+            let mut rest = paragraph.clone();
+            rest.lines = paragraph.lines.split_off(at + 1);
+            paragraph.block_bbox = None;
+            rest.block_bbox = None;
+            split.push(std::mem::replace(&mut paragraph, rest));
+        }
+        split.push(paragraph);
+    }
+    synchronize_paragraph_text_metadata(&mut split);
+    *paragraphs = split;
+}
+
 /// One visual line of a page, as clustered by [`compute_paragraph_gap_ys_in_shared_frame`].
 struct LineBand {
     top: f32,
@@ -6359,6 +6413,7 @@ fn build_document_structure_with_native(
         let page_work = || {
             // Measured on the unfiltered segments, as before the table filter moved above it. ~keep
             input.paragraph_gap_ys = compute_paragraph_gap_ys(&input.heuristic_segments);
+            let cut_row_starts = table_cut_row_starts(&input.heuristic_segments, &input.table_bboxes);
             #[cfg(not(feature = "layout-detection"))]
             let projection = ();
             // The projection reads the segments the page keeps, so the table filter runs once, here,
@@ -6380,13 +6435,14 @@ fn build_document_structure_with_native(
                     })
             };
             let mut accepted_folio = None;
-            let paragraphs = process_single_page_with_folio(
+            let mut paragraphs = process_single_page_with_folio(
                 input,
                 &heading_map,
                 doc_body_font_size,
                 &witnesses,
                 &mut accepted_folio,
             );
+            split_at_table_cut_rows(&mut paragraphs, &cut_row_starts);
             (paragraphs, accepted_folio, projection)
         };
         // wasm32 runs the pages on the calling thread, which already has both. ~keep

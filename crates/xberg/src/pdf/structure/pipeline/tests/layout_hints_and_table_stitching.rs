@@ -1920,3 +1920,62 @@ fn should_order_the_tables_of_a_table_only_turned_page_in_reading_order() {
     let emitted: Vec<&str> = document.tables.iter().map(|table| table.cells[0][0].as_str()).collect();
     assert_eq!(emitted, ["first", "second"]);
 }
+
+/// Rows of a quarter-turned page: a site number at the margin and, beside it, a station name. A
+/// table takes the numbers.
+fn turned_rows_cut_by_a_table(is_bold: bool) -> Vec<String> {
+    let segment = |text: &str, advance: f32, cross: f32| {
+        let mut segment = seg_heuristic(text, 9.0, advance);
+        segment.x = -cross;
+        segment.width = 6.0 * text.len() as f32;
+        segment.rotation_degrees = 90.0;
+        segment.is_bold = is_bold;
+        segment
+    };
+    let segments: Vec<SegmentData> = ["Merrimack River", "Ward Brook", "Sewage Brook"]
+        .into_iter()
+        .zip(["22", "23", "24"])
+        .zip([-182.0, -194.0, -206.0])
+        .flat_map(|((name, number), cross)| [segment(number, 48.0, cross), segment(name, 110.0, cross)])
+        .collect();
+    let mut numbers = cell_table(1, (40.0, -215.0, 70.0, -165.0), &[&["22"], &["23"], &["24"]]);
+    numbers.bounding_box = numbers
+        .bounding_box
+        .map(|bbox| crate::pdf::hierarchy::turn_box(&bbox, 90.0));
+    let coverage = [super::super::tables::table_coverage(&numbers).expect("coverage")];
+
+    let row_starts = table_cut_row_starts(&segments, &coverage);
+    let kept = filter_segments_by_table_bboxes(segments, &coverage);
+    assert_eq!(kept.len(), 3, "the table takes the three numbers");
+    let mut paragraphs = segments_to_paragraphs(kept, &[], &[], &TextRepairWitnesses::default());
+    split_at_table_cut_rows(&mut paragraphs, &row_starts);
+
+    paragraphs
+        .iter()
+        .map(|paragraph| {
+            paragraph
+                .lines
+                .iter()
+                .flat_map(|line| &line.segments)
+                .map(|segment| segment.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .collect()
+}
+
+#[test]
+fn should_keep_rows_apart_when_a_table_takes_the_first_column_of_a_turned_page() {
+    assert_eq!(
+        turned_rows_cut_by_a_table(false),
+        ["Merrimack River", "Ward Brook", "Sewage Brook"]
+    );
+}
+
+#[test]
+fn should_keep_the_wrapped_bold_lines_of_a_column_head_together() {
+    assert_eq!(
+        turned_rows_cut_by_a_table(true),
+        ["Merrimack River / Ward Brook / Sewage Brook"]
+    );
+}
