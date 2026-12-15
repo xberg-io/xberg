@@ -416,6 +416,11 @@ fn build_docbook_internal_document(
                             let title = (!title.is_empty()).then_some(title.as_str());
                             let idx = builder.push_admonition(tag, title, None);
                             builder.set_admonition_body(idx, &admonition_text);
+                            if admonition_text.is_empty() {
+                                // `push_admonition` stored the title as the text; with no body the
+                                // renderers would print it a second time as one. ~keep
+                                builder.set_text(idx, "");
+                            }
                         }
                     }
                     "figure" => {
