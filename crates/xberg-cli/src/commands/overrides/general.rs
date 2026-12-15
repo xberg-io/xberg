@@ -140,6 +140,13 @@ impl ExtractionOverrides {
             }
             if let Some(dpi) = self.target_dpi {
                 img.target_dpi = dpi;
+                // The library reads an all-default block as setting no render DPI (#4346). A
+                // passed flag must still apply, so move `max_dpi` off its default: a ceiling
+                // above the default target changes no render. ~keep
+                let defaults = xberg::ImageExtractionConfig::default();
+                if dpi == defaults.target_dpi && img.max_dpi == defaults.max_dpi {
+                    img.max_dpi += 1;
+                }
             }
             config.images = Some(img);
         }

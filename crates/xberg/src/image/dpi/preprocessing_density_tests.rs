@@ -215,3 +215,102 @@ fn actual_scan_render_preserves_detected_source_density_before_preprocessing() {
     assert_eq!((rendered.width, rendered.height), (300, 300));
     assert!(!exceeded);
 }
+
+/// #4346: an `images` block set for another reason must not change the OCR render density. ~keep
+#[test]
+fn images_block_without_a_dpi_setting_plans_like_no_block() {
+    use crate::core::config::ImageExtractionConfig;
+
+    let limits = SecurityLimits::default();
+    let unrelated = [
+        ImageExtractionConfig::default(),
+        ImageExtractionConfig {
+            inject_placeholders: false,
+            extract_images: false,
+            max_images_per_page: Some(1),
+            ..Default::default()
+        },
+    ];
+    let scan_200_dpi = crate::pdf::render::build_full_page_raster_pdf((144.0, 144.0), (400, 400), 1.0, 0);
+    for (bytes, expected) in [
+        (scan_200_dpi, 200),
+        (fixture::pdf(7, 0), 300),
+        (crate::pdf::render::build_minimal_pdf_with_mediabox(432.0, 216.0), 150),
+    ] {
+        let pdf = PdfDocument::from_bytes(bytes).unwrap();
+        assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, None, &limits), (expected, expected));
+        for images in &unrelated {
+            assert_eq!(
+                planned_pdf_ocr_render_dpi(&pdf, 0, Some(images), &limits),
+                (expected, expected),
+                "{images:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_dpi_setting_of_an_images_block_decides_the_scan_render() {
+    use crate::core::config::ImageExtractionConfig;
+
+    let limits = SecurityLimits::default();
+    let pdf = PdfDocument::from_bytes(crate::pdf::render::build_full_page_raster_pdf(
+        (144.0, 144.0),
+        (400, 400),
+        1.0,
+        0,
+    ))
+    .unwrap();
+    let defaults = ImageExtractionConfig::default;
+    for (images, expected) in [
+        (
+            ImageExtractionConfig {
+                target_dpi: 400,
+                ..defaults()
+            },
+            400,
+        ),
+        (
+            ImageExtractionConfig {
+                auto_adjust_dpi: false,
+                ..defaults()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                min_dpi: 250,
+                ..defaults()
+            },
+            300,
+        ),
+        // The CLI marks a passed `--target-dpi 300` this way. ~keep
+        (
+            ImageExtractionConfig {
+                max_dpi: 601,
+                ..defaults()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_dpi: 250,
+                ..defaults()
+            },
+            250,
+        ),
+        (
+            ImageExtractionConfig {
+                max_image_dimension: 300,
+                ..defaults()
+            },
+            150,
+        ),
+    ] {
+        assert_eq!(
+            planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits),
+            (expected, expected),
+            "{images:?}"
+        );
+    }
+}

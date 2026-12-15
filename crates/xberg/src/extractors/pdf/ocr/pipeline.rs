@@ -10393,7 +10393,11 @@ fn configured_preprocessing_render_dpi(
     ocr: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
 ) -> Option<i32> {
-    if !config.force_ocr || config.images.is_some() || !builtin_tesseract || !uses_default_ocr_pipeline(ocr) {
+    if !config.force_ocr
+        || crate::image::dpi::render_dpi_settings(config.images.as_ref()).is_some()
+        || !builtin_tesseract
+        || !uses_default_ocr_pipeline(ocr)
+    {
         return None;
     }
     ocr.tesseract_config

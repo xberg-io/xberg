@@ -26,10 +26,22 @@ fn configured_density_requires_builtin_forced_ocr() {
     };
     assert_eq!(configured_preprocessing_render_dpi(&automatic, ocr, true), None);
     let explicit = ExtractionConfig {
-        images: Some(Default::default()),
+        images: Some(crate::core::config::ImageExtractionConfig {
+            target_dpi: 200,
+            ..Default::default()
+        }),
         ..config.clone()
     };
     assert_eq!(configured_preprocessing_render_dpi(&explicit, ocr, true), None);
+    // An `images` block without a DPI setting leaves the render to preprocessing (#4346). ~keep
+    let unrelated = ExtractionConfig {
+        images: Some(crate::core::config::ImageExtractionConfig {
+            inject_placeholders: false,
+            ..Default::default()
+        }),
+        ..config.clone()
+    };
+    assert_eq!(configured_preprocessing_render_dpi(&unrelated, ocr, true), Some(300));
 }
 
 #[test]

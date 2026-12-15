@@ -153,6 +153,24 @@ pub(crate) fn effective_pdf_render_dpi(
     dimension_constrained.clamp(images_config.min_dpi, images_config.max_dpi)
 }
 
+/// The `images` block, only if it sets a render DPI: some DPI field differs from its default.
+///
+/// The fields are not optional, so a field written with its default value reads as unset. A block
+/// set for another reason, such as `inject_placeholders`, leaves the OCR render alone (#4346). ~keep
+#[cfg(feature = "pdf")]
+pub(crate) fn render_dpi_settings(
+    images_config: Option<&crate::core::config::ImageExtractionConfig>,
+) -> Option<&crate::core::config::ImageExtractionConfig> {
+    let defaults = crate::core::config::ImageExtractionConfig::default();
+    images_config.filter(|images| {
+        images.target_dpi != defaults.target_dpi
+            || images.min_dpi != defaults.min_dpi
+            || images.max_dpi != defaults.max_dpi
+            || images.max_image_dimension != defaults.max_image_dimension
+            || images.auto_adjust_dpi != defaults.auto_adjust_dpi
+    })
+}
+
 /// The DPI to render `page_idx` of `doc` at for OCR.
 ///
 /// Shared by every PDF OCR render route -- the whole-document/`force_ocr_pages` route
@@ -162,7 +180,8 @@ pub(crate) fn effective_pdf_render_dpi(
 /// below, so a scanned page's OCR render DPI depended on whether layout detection was on
 /// (#1828, follow-up to #1786).
 ///
-/// A caller's `images_config` decides as before (#1577). Without one, a page that is a single
+/// An `images_config` that sets a render DPI decides (#1577, see [`render_dpi_settings`]).
+/// Otherwise a page that is a single
 /// full-page raster renders at that raster's own density, bounded by
 /// [`SCAN_PAGE_MAX_RENDER_DPI`], instead of the [`DEFAULT_PDF_RENDER_DPI`] default: a 196 dpi
 /// scan rendered at 150 and then upscaled to 300 by the OCR preprocessor lost table values
@@ -188,6 +207,7 @@ pub(crate) fn planned_pdf_ocr_render_dpi_with_preprocessing(
     security_limits: &crate::extractors::security::SecurityLimits,
     preprocessing_dpi: Option<i32>,
 ) -> (i32, i32) {
+    let images_config = render_dpi_settings(images_config);
     let requested_dpi = if images_config.is_none()
         && let Some(density) = crate::pdf::scan_detect::full_page_raster_density(doc, page_idx)
     {
