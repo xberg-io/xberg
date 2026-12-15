@@ -166,10 +166,9 @@ fn a_numbered_heading_carries_the_label_word_paints() {
 #[test]
 fn every_output_format_writes_the_number_before_the_heading_text() {
     for (format, expected) in [
-        // A leading `N.` is escaped, as in any heading whose text starts with one.
         (
             OutputFormat::Markdown,
-            ["# 1\\. Scope", "## 1.1 Prices", "## 1.2 Deadlines", "# 2\\. Annexes"],
+            ["# 1. Scope", "## 1.1 Prices", "## 1.2 Deadlines", "# 2. Annexes"],
         ),
         (
             OutputFormat::Djot,

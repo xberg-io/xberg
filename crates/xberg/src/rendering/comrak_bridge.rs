@@ -102,6 +102,12 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
 /// A heading's source label followed by a space. `finish_markdown` strips a backslash before `*`, so
 /// a `*` of a `*%1*` numbering format is written as a character reference to stay literal.
 fn append_label<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, label: &str) {
+    // After the `#` marks `1.` is not a list marker, but comrak escapes a text node that is one.
+    if is_ordinal_marker(label) {
+        parent.append(mk(arena, NodeValue::Raw(label.to_string())));
+        append_text(arena, parent, " ");
+        return;
+    }
     let mut parts = label.split('*');
     if let Some(first) = parts.next() {
         append_text(arena, parent, first);
@@ -111,6 +117,12 @@ fn append_label<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, label
         append_text(arena, parent, part);
     }
     append_text(arena, parent, " ");
+}
+
+fn is_ordinal_marker(label: &str) -> bool {
+    label
+        .strip_suffix(['.', ')'])
+        .is_some_and(|digits| (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Write the first underscore run of a paragraph line as `&#95;` when the line holds only underscores beside what a
