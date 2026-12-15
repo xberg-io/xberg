@@ -23,11 +23,20 @@ const NUMBERING_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="
     <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>
     <w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1.%2"/></w:lvl>
   </w:abstractNum>
+  <w:abstractNum w:abstractNumId="1">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="_%1_"/></w:lvl>
+  </w:abstractNum>
+  <w:abstractNum w:abstractNumId="2">
+    <w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="*%1*"/></w:lvl>
+  </w:abstractNum>
   <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>
+  <w:num w:numId="3"><w:abstractNumId w:val="2"/></w:num>
 </w:numbering>"#;
 
 /// `Sec1` and `Sec2` are heading styles numbered through their own `w:numPr`; `Level6` to `Level9`
-/// are unnumbered heading styles at Word levels 6 to 9.
+/// are unnumbered heading styles at Word levels 6 to 9. `Under` and `Star` number with punctuation
+/// that is markup in Markdown or Djot, and `DeepTitle` is a `Title` based on `Level7`.
 fn styles_xml() -> String {
     let numbered: String = (0..2)
         .map(|level| {
@@ -45,9 +54,17 @@ fn styles_xml() -> String {
             )
         })
         .collect();
+    let marked: String = [("Under", 2), ("Star", 3)]
+        .map(|(id, num)| {
+            format!(
+                r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{id}"/><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{num}"/></w:numPr><w:outlineLvl w:val="0"/></w:pPr></w:style>"#
+            )
+        })
+        .concat();
+    let title = r#"<w:style w:type="paragraph" w:styleId="DeepTitle"><w:name w:val="Title"/><w:basedOn w:val="Level7"/></w:style>"#;
     format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="{W_NS}">{numbered}{deep}</w:styles>"#
+<w:styles xmlns:w="{W_NS}">{numbered}{deep}{marked}{title}</w:styles>"#
     )
 }
 
@@ -204,5 +221,29 @@ fn a_heading_below_level_six_keeps_the_level_its_style_declares() {
         !doc.content.contains("source_heading_level"),
         "content:\n{}",
         doc.content
+    );
+}
+
+#[test]
+fn a_label_with_markup_punctuation_is_written_as_text() {
+    for (style, format, expected) in [
+        ("Under", OutputFormat::Markdown, "# &#95;1_ Prices"),
+        ("Under", OutputFormat::Djot, r"# \_1\_ Prices"),
+        ("Star", OutputFormat::Djot, r"# \*1\* Prices"),
+    ] {
+        let doc = extract(&paragraph(style, "Prices"), format.clone());
+
+        assert!(doc.content.contains(expected), "{format}: {}", doc.content);
+    }
+}
+
+/// The `Title` name wins over the inherited outline level, so nothing was capped.
+#[test]
+fn a_title_that_inherits_a_deep_outline_level_reports_no_source_level() {
+    let doc = extract(&paragraph("DeepTitle", "Report"), OutputFormat::Plain);
+
+    assert_eq!(
+        headings(&doc, "source_heading_level"),
+        vec![(1, "Report".to_string(), None)]
     );
 }

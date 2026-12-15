@@ -59,7 +59,7 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
                 let hashes = "#".repeat(level as usize);
                 let mut text = render_djot_heading_text(&elem.text, &elem.annotations);
                 if let Some(label) = elem.list_item_source_label().filter(|label| !label.is_empty()) {
-                    text = format!("{label} {text}");
+                    text = format!("{} {text}", escape_djot_label(label));
                 }
                 let block = format!("{} {}\n\n", hashes, text);
                 push_with_bq(&mut out, &block, bq_depth);
@@ -738,6 +738,18 @@ fn render_djot_annotated(text: &str, annotations: &[crate::types::document_struc
         Cow::Borrowed(_) => inline,
         Cow::Owned(escaped) => escaped,
     }
+}
+
+/// A source label as literal text: a `*%1*` numbering format is not emphasis.
+fn escape_djot_label(label: &str) -> String {
+    let mut escaped = String::with_capacity(label.len());
+    for ch in label.chars() {
+        if matches!(ch, '\\' | '`' | '*' | '_' | '~' | '^' | '[' | ']' | '{' | '}' | '<') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
 }
 
 /// Render the text of a title, heading or slide title. These sit after their `#` marks, so the

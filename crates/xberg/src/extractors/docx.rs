@@ -181,12 +181,14 @@ fn build_internal_document(
                         if let Some(label) = doc.list_labels.get(idx) {
                             builder.set_list_item_source_label(heading, label.as_str());
                         }
-                        // `level` stops at 6; Word goes to 9.
-                        if let Some(source_level) = paragraph
-                            .style
-                            .as_deref()
-                            .and_then(|s| doc.resolve_outline_level(s))
-                            .filter(|outline| (6..=8).contains(outline))
+                        // `level` stops at 6; Word goes to 9. A `Title` style keeps level 1 whatever
+                        // outline level it inherits, so it was not capped.
+                        if level == 6
+                            && let Some(source_level) = paragraph
+                                .style
+                                .as_deref()
+                                .and_then(|s| doc.resolve_outline_level(s))
+                                .filter(|outline| (6..=8).contains(outline))
                         {
                             builder.merge_attribute(
                                 heading,

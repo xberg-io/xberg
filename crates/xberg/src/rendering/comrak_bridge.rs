@@ -1737,7 +1737,7 @@ fn build_comrak_ast_with_table_mode<'a>(
                 if let Some(label) =
                     list_item_source_label_from_attributes(elem_attributes).filter(|label| !label.is_empty())
                 {
-                    heading.append(mk_text(arena, &format!("{label} ")));
+                    append_text(arena, heading, &format!("{label} "));
                 }
                 build_inlines(arena, heading, elem_text, elem_annotations);
                 parent.append(heading);
