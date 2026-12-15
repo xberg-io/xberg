@@ -708,7 +708,7 @@ fn ctm_forward_scan_keeps_a_dictionary_or_hex_string_that_closes() {
     let data = b"/Span << /K (a >> 0.9 g) >> BDC\nBT\n(x) Tj\nET\n";
     let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
     assert_eq!(states[0].fill_op, None);
-    // A later `>>` closes a dictionary however far away: the stop line inside it is no colour setter.
+    // A later `>>` closes a dictionary while the recovery budget lasts: the stop line inside it is no colour setter.
     let data = b"<< /K 1\n0.5 sc\n>> BDC\nBT\n(x) Tj\nET\n";
     let states = forward_scan_ctm(data, &[at(data, "BT")]).expect("the scan runs");
     assert_eq!(states[0].fill_op, None);
