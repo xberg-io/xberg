@@ -1,5 +1,6 @@
 use crate::pdf::hierarchy::SegmentData;
 
+use super::super::lines::segments_need_space;
 use super::LineBand;
 
 /// Fewest font sizes, baseline to baseline, between two short entries for the advance to be
@@ -100,8 +101,29 @@ fn heading_above(lines: &[LineBand], segments: &[SegmentData], first: usize) -> 
 /// Whether `stack` is wrapped prose too narrow for its width to tell it from entries: its last
 /// line ends a sentence and not every line does, where entries end all alike. ~keep
 fn reads_as_a_sentence(stack: &[LineBand], segments: &[SegmentData]) -> bool {
-    let ends_sentence = |line: &LineBand| ends_a_sentence(&segments[line.last].text);
+    let ends_sentence = |line: &LineBand| ends_a_sentence(&line_text(line, segments));
     stack.last().is_some_and(ends_sentence) && !stack.iter().all(ends_sentence)
+}
+
+/// The text of `line` from left to right: a font change can set its closing punctuation or its
+/// last word in a segment of its own. ~keep
+fn line_text(line: &LineBand, segments: &[SegmentData]) -> String {
+    let mut members: Vec<&SegmentData> = line.members.iter().map(|&index| &segments[index]).collect();
+    members.sort_by(|a, b| a.upright_advance_extent().0.total_cmp(&b.upright_advance_extent().0));
+    let mut text = String::new();
+    let mut previous: Option<&SegmentData> = None;
+    for segment in members {
+        let word = segment.text.trim();
+        if word.is_empty() {
+            continue;
+        }
+        if previous.is_some_and(|previous| segments_need_space(previous, previous.text.trim(), segment, word)) {
+            text.push(' ');
+        }
+        text.push_str(word);
+        previous = Some(segment);
+    }
+    text
 }
 
 /// Whether the last word of `text` closes a sentence. A word with a full stop inside it, such
@@ -110,6 +132,7 @@ fn ends_a_sentence(text: &str) -> bool {
     let word = text.split_whitespace().next_back().unwrap_or_default();
     let word = word.trim_end_matches(['"', '\'', ')', '\u{201d}', '\u{2019}']);
     let ends_with_stop = |stem: &str| {
+        let stem = stem.trim_start_matches(['"', '\'', '(', '\u{201c}', '\u{2018}']);
         !stem.contains('.')
             && !TRAILING_ABBREVIATIONS
                 .iter()

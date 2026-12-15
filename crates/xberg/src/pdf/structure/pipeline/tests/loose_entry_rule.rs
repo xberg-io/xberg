@@ -57,17 +57,21 @@ fn heading_then(entries: &[Spec]) -> Vec<Spec> {
     std::iter::once(HEADING).chain(entries.iter().copied()).collect()
 }
 
+fn segment(line: &Spec) -> SegmentData {
+    let mut segment = seg_at(line.text, line.left, 700.0, line.size, false);
+    segment.width = line.width;
+    segment
+}
+
 /// The advances of `lines`: 30pt below the heading, `pitch` between entries.
 fn run(lines: &[Spec], pitch: f32, block_pitch: &[usize]) -> Vec<bool> {
-    let segments: Vec<SegmentData> = lines
-        .iter()
-        .map(|line| {
-            let mut segment = seg_at(line.text, line.left, 700.0, line.size, false);
-            segment.width = line.width;
-            segment
-        })
-        .collect();
-    let bands: Vec<LineBand> = (0..segments.len())
+    run_with_tail(lines, &[], pitch, block_pitch)
+}
+
+/// [`run`] with `tail` set as further segments of the last line, left to right.
+fn run_with_tail(lines: &[Spec], tail: &[Spec], pitch: f32, block_pitch: &[usize]) -> Vec<bool> {
+    let segments: Vec<SegmentData> = lines.iter().chain(tail).map(segment).collect();
+    let mut bands: Vec<LineBand> = (0..lines.len())
         .map(|index| LineBand {
             top: 0.0,
             bottom: 0.0,
@@ -76,8 +80,13 @@ fn run(lines: &[Spec], pitch: f32, block_pitch: &[usize]) -> Vec<bool> {
             anchor_y: 0.0,
             first: index,
             last: index,
+            members: vec![index],
         })
         .collect();
+    if let Some(band) = bands.last_mut() {
+        band.members.extend(lines.len()..segments.len());
+        band.last = segments.len() - 1;
+    }
     let mut advances = vec![pitch; lines.len() - 1];
     advances[0] = 30.0;
     let mut at_block_pitch = vec![false; advances.len()];
@@ -263,4 +272,57 @@ fn a_last_line_ending_in_a_name_or_address_abbreviation_does_not_end_a_sentence(
         let lines = texts(["Acme", "Globex", "Initech", last]);
         assert_eq!(stack(&lines), [false, true, true, true], "{last}");
     }
+}
+
+/// A segment of the last line starting `gap` points after a first segment 40 points wide.
+fn after_forty_points(text: &'static str, gap: f32) -> Spec {
+    Spec {
+        text,
+        left: 112.0 + gap,
+        width: 10.0,
+        ..entry(text)
+    }
+}
+
+#[test]
+fn a_closing_quote_in_its_own_segment_does_not_hide_the_end_of_a_sentence() {
+    let mut lines = texts(["Alice walked", "Then Carol", "Later Dave", "Or \"cheese."]);
+    lines[4].width = 40.0;
+    let tail = [after_forty_points("\"", 0.0)];
+    assert_eq!(run_with_tail(&lines, &tail, 23.0, &[]), [false; 4]);
+}
+
+#[test]
+fn an_abbreviation_split_from_its_full_stop_does_not_end_a_sentence() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli Inc"]);
+    lines[4].width = 40.0;
+    let tail = [after_forty_points(".", 0.0)];
+    assert_eq!(run_with_tail(&lines, &tail, 23.0, &[]), [false, true, true, true]);
+}
+
+#[test]
+fn an_abbreviation_in_its_own_segment_after_a_word_gap_does_not_end_a_sentence() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli"]);
+    lines[4].width = 40.0;
+    let tail = [after_forty_points("Inc.", 3.0)];
+    assert_eq!(run_with_tail(&lines, &tail, 23.0, &[]), [false, true, true, true]);
+}
+
+#[test]
+fn an_abbreviation_inside_an_opening_wrapper_does_not_end_a_sentence() {
+    for last in [
+        "Hooli (Inc.)",
+        "Hooli (Inc.",
+        "Hooli \"Inc.\"",
+        "Hooli \u{201c}Co.\u{201d}",
+    ] {
+        let lines = texts(["Acme", "Globex", "Initech", last]);
+        assert_eq!(stack(&lines), [false, true, true, true], "{last}");
+    }
+}
+
+#[test]
+fn a_sentence_inside_a_wrapper_still_ends_a_sentence() {
+    let lines = texts(["Alice walked", "Then Carol", "Later Dave", "(cheese.)"]);
+    assert_eq!(stack(&lines), [false; 4]);
 }
