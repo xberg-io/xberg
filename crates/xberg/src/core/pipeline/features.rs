@@ -39,6 +39,15 @@ pub(crate) fn recompute_boundaries_from_pages(content: &str, pages: &[crate::typ
     located.into_iter().flatten().collect()
 }
 
+/// Bytes past the expected end of a page that [`locate_page_boundaries`] still searches.
+///
+/// A page is looked for only within twice the length of the pages not yet placed ahead of the
+/// search cursor, plus this much, so a page that did not render where the text suggests is
+/// interpolated instead of anchored on a far-away repeat of its first line, which would also
+/// push the cursor past every page after it (#3880). ~keep
+#[cfg(feature = "chunking")]
+const PAGE_SEARCH_SLACK: usize = 64 * 1024;
+
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
 #[cfg(feature = "chunking")]
@@ -61,6 +70,9 @@ fn normalize_page_content(raw: &str) -> Cow<'_, str> {
 /// [`fill_boundary_gaps`].
 #[cfg(feature = "chunking")]
 fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) -> Vec<Option<PageBoundary>> {
+    // Length of the page text the cursor has not yet passed: pages that stayed unplaced, and the
+    // rest of a page the first-line fallback anchored, which advances the cursor by one line.
+    let mut unplaced = 0usize;
     let mut located = Vec::with_capacity(pages.len());
     let mut search_offset = 0usize;
 
@@ -76,12 +88,18 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
 
         let normalized = normalize_page_content(&page.content);
 
-        if let Some(boundary) = locate_exact_block(content, &normalized, page.page_number, &mut search_offset) {
+        let window_end = search_offset.saturating_add(unplaced.saturating_add(normalized.len()).saturating_mul(2));
+        let window =
+            &content[..content.floor_char_boundary(window_end.saturating_add(PAGE_SEARCH_SLACK).min(content.len()))];
+
+        if let Some(boundary) = locate_exact_block(window, &normalized, page.page_number, &mut search_offset) {
+            unplaced = 0;
             located.push(Some(boundary));
             continue;
         }
 
-        if let Some(boundary) = locate_by_first_line(content, page, &normalized, &mut search_offset) {
+        if let Some(boundary) = locate_by_first_line(content, window, page, &normalized, &mut search_offset) {
+            unplaced = (boundary.byte_start + normalized.len()).saturating_sub(search_offset);
             located.push(Some(boundary));
             continue;
         }
@@ -90,6 +108,7 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
             page = page.page_number,
             "Could not locate page content in rendered text — will interpolate boundary"
         );
+        unplaced += normalized.len();
         located.push(None);
     }
 
@@ -115,7 +134,8 @@ fn locate_exact_block(
     })
 }
 
-/// Fallback locate: anchor on the page's first non-blank line only.
+/// Fallback locate: anchor on the page's first non-blank line only, searching `window`, the
+/// prefix of `content` the page may start in.
 ///
 /// The search cursor advances just past the matched anchor **line** — not the
 /// estimated full-page length — so a bad length estimate for this page cannot
@@ -127,12 +147,13 @@ fn locate_exact_block(
 #[cfg(feature = "chunking")]
 fn locate_by_first_line(
     content: &str,
+    window: &str,
     page: &crate::types::PageContent,
     normalized: &str,
     search_offset: &mut usize,
 ) -> Option<PageBoundary> {
     let line = page.content.lines().find(|l| !l.trim().is_empty())?.trim();
-    let pos = content[*search_offset..].find(line)?;
+    let pos = window[*search_offset..].find(line)?;
     let byte_start = *search_offset + pos;
     let raw_end = (byte_start + normalized.len()).min(content.len());
     let byte_end = content.floor_char_boundary(raw_end).max(byte_start);
@@ -1072,6 +1093,46 @@ mod tests {
         assert_eq!(&content[boundaries[0].byte_start..boundaries[0].byte_end], p1);
         assert_eq!(&content[boundaries[1].byte_start..boundaries[1].byte_end], p2);
         assert_eq!(&content[boundaries[2].byte_start..boundaries[2].byte_end], p3);
+    }
+
+    /// #3880: a page whose rendering diverges used to anchor on a far-away repeat of its first
+    /// line, which moved the cursor past every page after it.
+    #[test]
+    fn recompute_boundaries_ignores_a_distant_repeat_of_a_first_line() {
+        let p1 = "Opening page text";
+        let p2_raw = "Notes\n\nthe body of this page was rewritten by rendering";
+        let p2_rendered = "Remarks\n\nan entirely different rendering of the page";
+        let p3 = "Closing page text";
+        let filler = "unrelated filler line\n".repeat(PAGE_SEARCH_SLACK / 8);
+        let content = format!("{p1}\n\n{p2_rendered}\n\n{p3}\n\n{filler}\n\nNotes");
+
+        let pages = vec![make_page(1, p1), make_page(2, p2_raw), make_page(3, p3)];
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+        assert_eq!(boundaries.len(), 3);
+        let p3_start = content.find(p3).unwrap();
+        assert_eq!(&content[boundaries[2].byte_start..boundaries[2].byte_end], p3);
+        assert!(
+            boundaries[1].byte_end <= p3_start,
+            "page 2 must stay before page 3, got {:?}",
+            boundaries[1]
+        );
+    }
+
+    /// A page the first-line fallback anchored advances the cursor by one line only, so the
+    /// next page may start further ahead than the window of a page that was placed exactly.
+    #[test]
+    fn recompute_boundaries_finds_the_page_after_a_long_first_line_match() {
+        let body = "word ".repeat(PAGE_SEARCH_SLACK);
+        let p1_raw = format!("Heading one\n\n{body}");
+        let p1_rendered = format!("Heading one\n\nX{body}");
+        let p2 = "Second page text";
+        let content = format!("{p1_rendered}\n\n{p2}");
+
+        let pages = vec![make_page(1, p1_raw), make_page(2, p2)];
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+        assert_eq!(&content[boundaries[1].byte_start..boundaries[1].byte_end], p2);
     }
 
     #[test]
