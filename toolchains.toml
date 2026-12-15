@@ -18,5 +18,5 @@ task_sets = [
 "plugin:verify" = "Check plugin source and root served-skill locks before Xberg artifact verification"
 
 [overrides."github:xberg-io/alef"]
-version = "0.135.16"
-reason = "alef 0.135.16 fixes the Java Option<Vec<u8>> accessor declarations (alef#1090); the v1.27.2 baseline still pins 0.135.12"
+version = "0.135.24"
+reason = "alef 0.135.24 carries the go, python, ruby, kotlin-android, zig and swift e2e fixes (#4315); the v1.27.2 baseline still pins 0.135.12"

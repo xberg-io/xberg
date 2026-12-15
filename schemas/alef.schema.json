@@ -3116,6 +3116,12 @@
           },
           "type": "array"
         },
+        "extra_dependencies": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Additional Cargo dependencies for the generated FFI crate only. A top-level line for the\nsame dependency replaces the scaffold's default instead of duplicating it, so a consumer\ncan pin exact features (for example tokio without `parking_lot`).",
+          "type": "object"
+        },
         "extra_features": {
           "default": [],
           "description": "Core-crate features that must be *declared* on the generated FFI crate so\nthat `#[cfg(feature = \"X\")]` gates in the FFI source compile cleanly under\n`RUSTFLAGS=\"-D warnings\"`, but must NOT be enabled by default.\n\nUse this for mutually-exclusive alternatives to a default feature — e.g. a\n`wasm-http` HTTP backend that the FFI source references in\n`#[cfg(any(feature = \"native-http\", feature = \"wasm-http\"))]` but which must\nnever be active alongside the default `native-http`. Each entry `X` emits a\n`X = [\"<core-crate>/X\"]` line in `[features]` without adding `X` to `default`.\n\nDefaults to empty — crates that don't reference non-default core features in\ntheir FFI `#[cfg]` gates can ignore this knob entirely.",
@@ -8912,7 +8918,7 @@
       "type": "object"
     }
   },
-  "$id": "https://github.com/xberg-io/alef/releases/download/v0.135.5/alef.schema.json",
+  "$id": "https://github.com/xberg-io/alef/releases/download/v0.135.24/alef.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "JSON Schema for the JSON representation of alef.toml.",
@@ -9047,6 +9053,6 @@
   ],
   "title": "Alef configuration",
   "type": "object",
-  "version": "0.135.5",
-  "x-alef-version": "0.135.5"
+  "version": "0.135.24",
+  "x-alef-version": "0.135.24"
 }
