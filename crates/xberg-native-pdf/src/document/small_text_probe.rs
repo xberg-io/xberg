@@ -369,9 +369,10 @@ impl<'a> DensityProbe<'a> {
 
 /// Lets the shared ExtGState parser resolve against the probe's object budget.
 impl ObjectResolver for RefCell<&mut DensityProbe<'_>> {
-    fn resolve_object(&self, object: &Object) -> crate::error::Result<Object> {
+    fn resolve_object<'a>(&self, object: &'a Object) -> crate::error::Result<ResolvedObject<'a>> {
         self.borrow_mut()
             .resolve(object)
+            .map(|object| ResolvedObject::Shared(std::sync::Arc::new(object)))
             .ok_or_else(|| crate::error::Error::InvalidPdf("density probe budget exhausted".into()))
     }
 }

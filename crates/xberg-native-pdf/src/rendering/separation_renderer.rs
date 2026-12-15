@@ -266,7 +266,7 @@ fn render_plates_for_inks(
     // (its OPM=0 rule additively merges plates, which is wrong for
     // per-plate output where OPM=0 means "replace per-plate"). The
     // gate uses the transparency-only helper for that reason. ~keep
-    let resources = doc.get_page_resources(page_num)?;
+    let resources = doc.get_page_resources_shared(page_num)?;
     if crate::rendering::sidecar::page_declares_transparency(doc, &resources) {
         return render_plates_via_composite(doc, page_num, dpi, inks, referenced);
     }
@@ -504,7 +504,7 @@ fn collect_page_inks(doc: &PdfDocument, page_num: usize) -> Result<Vec<String>> 
 /// Walk the content stream (and any Form XObjects it references) and
 /// collect every ink name that could possibly appear on the page.
 fn collect_referenced_inks(doc: &PdfDocument, page_num: usize) -> Result<Vec<String>> {
-    let resources = doc.get_page_resources(page_num)?;
+    let resources = doc.get_page_resources_shared(page_num)?;
     let color_spaces = load_color_spaces(doc, &resources)?;
     let content_data = doc.cached_page_content(page_num)?;
     let operators = parse_content_stream(&content_data)?;
@@ -559,7 +559,7 @@ fn scan_operators_for_inks(
     visited: &mut Vec<String>,
 ) -> Result<()> {
     let xobjects = match resources {
-        Object::Dictionary(rd) => rd.get("XObject").and_then(|o| doc.resolve_object(o).ok()),
+        Object::Dictionary(rd) => rd.get("XObject").and_then(|o| doc.resolve_borrowed(o).ok()),
         _ => None,
     };
 
@@ -574,7 +574,7 @@ fn scan_operators_for_inks(
             Operator::Do { name } => {
                 scan_do_operator_for_inks(
                     name,
-                    xobjects.as_ref(),
+                    xobjects.as_deref(),
                     doc,
                     resources,
                     color_spaces,
@@ -613,10 +613,10 @@ fn scan_do_operator_for_inks(
     let Some(xobj_ref_obj) = xobj_dict.get(name) else {
         return Ok(());
     };
-    let Ok(xobj) = doc.resolve_object(xobj_ref_obj) else {
+    let Ok(xobj) = doc.resolve_borrowed(xobj_ref_obj) else {
         return Ok(());
     };
-    let Object::Stream { ref dict, .. } = xobj else {
+    let Object::Stream { ref dict, .. } = *xobj else {
         return Ok(());
     };
 
@@ -672,9 +672,9 @@ fn scan_form_xobject_for_inks(
         xobj.decode_stream_data()?
     };
     let form_resources = if let Some(res) = dict.get("Resources") {
-        doc.resolve_object(res)?
+        doc.resolve_borrowed(res)?
     } else {
-        resources.clone()
+        crate::document::ResolvedObject::Direct(resources)
     };
     let form_cs = load_color_spaces(doc, &form_resources)?;
     let mut merged_cs = color_spaces.clone();
@@ -965,7 +965,7 @@ fn load_color_spaces(doc: &PdfDocument, resources: &Object) -> Result<HashMap<St
     if let Object::Dictionary(res_dict) = resources
         && let Some(cs_obj) = res_dict.get("ColorSpace")
     {
-        let cs_dict_obj = doc.resolve_object(cs_obj)?;
+        let cs_dict_obj = doc.resolve_borrowed(cs_obj)?;
         if let Some(cs_dict) = cs_dict_obj.as_dict() {
             for (name, o) in cs_dict {
                 if let Ok(resolved_cs) = doc.resolve_object(o) {
@@ -985,7 +985,7 @@ fn load_fonts(doc: &PdfDocument, resources: &Object) -> HashMap<String, Arc<Font
     let mut fonts = HashMap::new();
     if let Object::Dictionary(res_dict) = resources
         && let Some(font_obj) = res_dict.get("Font")
-        && let Ok(font_dict_obj) = doc.resolve_object(font_obj)
+        && let Ok(font_dict_obj) = doc.resolve_borrowed(font_obj)
         && let Some(font_dict) = font_dict_obj.as_dict()
     {
         for (name, f_obj) in font_dict {
@@ -1527,11 +1527,11 @@ fn execute_separation_operators(
     let mut clip_stack: Vec<Option<Mask>> = vec![None];
     let mut in_text_object = false;
 
-    let ext_g_state_resolved: Option<Object> = match resources {
-        Object::Dictionary(rd) => rd.get("ExtGState").and_then(|o| ctx.doc.resolve_object(o).ok()),
+    let ext_g_state_resolved = match resources {
+        Object::Dictionary(rd) => rd.get("ExtGState").and_then(|o| ctx.doc.resolve_borrowed(o).ok()),
         _ => None,
     };
-    let ext_g_states: Option<&HashMap<String, Object>> = ext_g_state_resolved.as_ref().and_then(|o| o.as_dict());
+    let ext_g_states: Option<&HashMap<String, Object>> = ext_g_state_resolved.as_deref().and_then(|o| o.as_dict());
     let mut ext_g_state_cache: HashMap<String, ParsedExtGState> = HashMap::new();
 
     // Pixmap extent — every plate shares the same dimensions because they

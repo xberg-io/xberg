@@ -1,4 +1,5 @@
 use super::{BoundingBox, Edges, Run, SegmentData, SegmentKey, Table, TableSources, table_bounds};
+use crate::pdf::native::hierarchy::script_evidence::SegmentIdentity;
 use ahash::{AHashMap, AHashSet};
 
 #[derive(Default)]
@@ -108,11 +109,10 @@ fn exact_run(run: &Run, mut selected: Vec<&SegmentData>, whole_line: bool) -> Op
     for segment in selected {
         bounds = bounds.union(segment_bounds(segment)?);
         text.push_str(&segment.text);
-        let key = SegmentKey::from(segment);
-        if !unique.insert(key.clone()) {
+        if !unique.insert(segment.identity()) {
             return None;
         }
-        keys.push(key);
+        keys.push(SegmentKey::from(segment));
     }
     // ~keep Synthetic heights are rounded; require the exact computed edge union instead of equal stored heights.
     let text = if whole_line {
@@ -171,16 +171,16 @@ fn collect_redistributed_claims(
     groups: &mut Vec<(usize, Vec<SegmentKey>)>,
     work: &mut Work,
 ) -> Option<()> {
+    // One inventory serves every group; the work budget is still charged per group. ~keep
+    let mut counts = AHashMap::new();
     for keys in &source.redistributed {
         work.charge(segments.len())?;
-        let counts = segments
-            .iter()
-            .map(SegmentKey::from)
-            .fold(AHashMap::new(), |mut counts, key| {
-                *counts.entry(key).or_insert(0usize) += 1;
-                counts
-            });
-        if keys.iter().all(|key| counts.get(key) == Some(&1)) {
+        if counts.is_empty() {
+            for segment in segments {
+                *counts.entry(segment.identity()).or_insert(0usize) += 1;
+            }
+        }
+        if keys.iter().all(|key| counts.get(&key.identity()) == Some(&1)) {
             groups.push((owner, keys.clone()));
             for key in keys {
                 claims
