@@ -887,3 +887,133 @@ fn a_shallower_rediscovery_expands_the_links_of_an_already_fetched_url() {
         vec![("http://h/c".to_string(), 2)]
     );
 }
+
+/// Serves each `(path, links)` page as plain text naming the absolute URL of every linked path.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn linked_pages(pages: &[(&str, &[&str])]) -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
+    for (page, links) in pages {
+        let body = links
+            .iter()
+            .map(|link| format!("see {}{link}", server.uri()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path(*page))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(body, "text/plain"))
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+/// Streams two windows of text inputs, where only the first input of each window has content
+/// that links anywhere, following document URLs on the local server to `depth`.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn stream_two_linking_windows(first: String, second: String, depth: u32) -> Vec<ExtractionResult> {
+    use std::sync::{Arc, Mutex};
+
+    let mut crawl = crawlberg::CrawlConfig::builder()
+        .allow_private_networks(true)
+        .max_concurrent(1)
+        .max_depth(1)
+        .max_pages(8)
+        .respect_robots_txt(false)
+        .build();
+    crawl.download_documents = true;
+    crawl.rate_limit_ms = Some(0);
+    crawl.follow_document_urls = true;
+    crawl.document_url_depth = Some(depth);
+    let mut config = ExtractionConfig::default();
+    config.url.mode = crate::UrlExtractionMode::Document;
+    config.url.crawl = crawl;
+
+    let inputs: Vec<ExtractInputWithOptions> = (0..RECURSIVE_STREAM_WINDOW + 4)
+        .map(|n| {
+            let body = match n {
+                0 => first.clone(),
+                RECURSIVE_STREAM_WINDOW => second.clone(),
+                _ => format!("body {n}"),
+            };
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(body.into_bytes(), "text/plain", None))
+        })
+        .collect();
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(inputs, &config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .await
+        .unwrap();
+    std::mem::take(&mut *deliveries.lock().unwrap())
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn fetched_paths(server: &wiremock::MockServer) -> Vec<String> {
+    let mut paths: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.url.path().to_string())
+        .collect();
+    paths.sort_unstable();
+    paths
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_shallower_link_in_a_later_window_expands_a_fetched_url() {
+    let server = linked_pages(&[("/a", &["/b"]), ("/b", &["/c"]), ("/c", &[])]).await;
+    let link = |page: &str| format!("see {}{page}", server.uri());
+
+    // `/b` is fetched at the maximum depth by the first window; the second links it directly.
+    stream_two_linking_windows(link("/a"), link("/b"), 2).await;
+
+    assert_eq!(fetched_paths(&server).await, ["/a", "/b", "/c"]);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_queued_url_is_expanded_from_its_shallowest_depth() {
+    let server = linked_pages(&[
+        ("/a", &["/b"]),
+        ("/b", &["/c"]),
+        ("/c", &["/d"]),
+        ("/d", &["/e"]),
+        ("/e", &[]),
+        ("/x", &["/d"]),
+    ])
+    .await;
+    let link = |page: &str| format!("see {}{page}", server.uri());
+
+    // The second window queues `/d` at the maximum depth through `/b`, then `/x` links it
+    // one level higher before it is fetched, which brings `/e` within reach.
+    let second = format!("{}\n{}", link("/x"), link("/b"));
+    stream_two_linking_windows(link("/a"), second, 3).await;
+
+    assert_eq!(fetched_paths(&server).await, ["/a", "/b", "/c", "/d", "/e", "/x"]);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_discovered_url_of_a_later_window_keeps_its_number() {
+    let server = linked_pages(&[("/found", &[])]).await;
+    let second = format!("see {}/found\nsee http://127.0.0.1:1/refused", server.uri());
+
+    let deliveries = stream_two_linking_windows("no links".to_string(), second, 1).await;
+
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let source_indices: Vec<u64> = deliveries[1]
+        .results
+        .iter()
+        .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        source_indices,
+        [16, 17, 18, 19, total as u64],
+        "inputs are shifted by the window offset, the discovered URL is not"
+    );
+    let error_indices: Vec<usize> = deliveries[1].errors.iter().map(|error| error.index).collect();
+    assert_eq!(error_indices, [total + 1]);
+}

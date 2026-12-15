@@ -2205,7 +2205,6 @@ fn enqueue_discovered_urls(
     depth: u32,
 ) {
     let max_total = config.url.max_total_urls.unwrap_or(1_000) as usize;
-    let max_depth = document_url_depth(config);
     let mut pending: VecDeque<(String, u32)> = discovered_links(output, config)
         .into_iter()
         .map(|url| (url, depth))
@@ -2227,9 +2226,8 @@ fn enqueue_discovered_urls(
             }
             Some(known) if depth < known => {
                 state.depths.insert(url.clone(), depth);
-                if depth < max_depth
-                    && let Some(links) = state.links.get(&url)
-                {
+                // Known depths never exceed the maximum, so a strictly shallower one is below it.
+                if let Some(links) = state.links.get(&url) {
                     pending.extend(links.iter().map(|link| (link.clone(), depth + 1)));
                 }
             }
