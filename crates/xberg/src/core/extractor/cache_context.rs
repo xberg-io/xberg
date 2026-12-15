@@ -795,7 +795,7 @@ impl ModelSelection {
                 && if config.ocr_mode.forces_all() {
                     languages.as_slice() == ["eng"]
                 } else {
-                    !config.ocr_mode.selects_scanned_pages()
+                    !config.requests_scanned_pages()
                 };
             if !mixed_pdf_khmer && !crate::ocr::processor::script_retry::may_retry_language(&languages.join("+")) {
                 return None;

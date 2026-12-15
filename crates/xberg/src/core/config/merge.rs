@@ -46,6 +46,9 @@ pub fn merge_config_json(base: &ExtractionConfig, override_json: &str) -> Result
     if let serde_json::Value::Object(mut json_obj) = override_value
         && let Some(config_obj) = config_json.as_object_mut()
     {
+        if json_obj.contains_key("ocr_mode") {
+            config_obj.remove("ocr_switches");
+        }
         fold_legacy_ocr_switches(base, &mut json_obj)?;
         for (key, value) in json_obj {
             config_obj.insert(key, value);
@@ -67,7 +70,8 @@ const LEGACY_OCR_SWITCH_KEYS: [&str; 4] = ["force_ocr", "force_ocr_pages", "disa
 /// Replace 1.x OCR switches in an override with the `ocr_mode` they select on top of `base`.
 ///
 /// The serialized base already carries `ocr_mode`, so a legacy key left in the override would
-/// collide with it. Each switch overrides only itself, as it did before `ocr_mode` existed.
+/// collide with it. Each switch overrides only itself, as it did before `ocr_mode` existed, and a
+/// contradiction with the base survives for extraction to reject.
 fn fold_legacy_ocr_switches(
     base: &ExtractionConfig,
     overrides: &mut serde_json::Map<String, serde_json::Value>,
@@ -86,12 +90,27 @@ fn fold_legacy_ocr_switches(
             keys.join(", ")
         ));
     }
+    let clears_pages = legacy.get("force_ocr_pages").is_some_and(serde_json::Value::is_null);
+    let clears_strategy = legacy.get("ocr_strategy").is_some_and(serde_json::Value::is_null);
     let switches: LegacyOcrSwitches = serde_json::from_value(serde_json::Value::Object(legacy))
         .map_err(|e| format!("Failed to deserialize merged config: {e}"))?;
     switches.validate().map_err(|e| e.to_string())?;
-    let mode = serde_json::to_value(switches.overlay_onto(&base.ocr_mode))
-        .map_err(|e| format!("Failed to serialize ocr_mode: {e}"))?;
-    overrides.insert("ocr_mode".to_string(), mode);
+    let mut base_switches = base.ocr_switches();
+    if clears_pages {
+        base_switches.force_ocr_pages = None;
+    }
+    if clears_strategy {
+        base_switches.ocr_strategy = Default::default();
+    }
+    let mut merged = ExtractionConfig::default();
+    merged.set_ocr_switches(switches.overlay_onto(base_switches));
+    for (key, value) in [
+        ("ocr_mode", serde_json::to_value(&merged.ocr_mode)),
+        ("ocr_switches", serde_json::to_value(&merged.ocr_switches)),
+    ] {
+        let value = value.map_err(|e| format!("Failed to serialize {key}: {e}"))?;
+        overrides.insert(key.to_string(), value);
+    }
     Ok(())
 }
 

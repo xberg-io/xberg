@@ -1114,10 +1114,7 @@ pub(super) fn automatic_tesseract_page(config: &ExtractionConfig, page: u32) -> 
         return false;
     }
     !config.ocr_mode.forces_all()
-        && !config
-            .ocr_mode
-            .forced_pages()
-            .is_some_and(|pages| pages.contains(&page))
+        && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
         && !config.cancel_token.as_ref().is_some_and(|token| token.is_cancelled())
         && !config.images.as_ref().is_some_and(|images| images.include_page_rasters)
         && config.ocr.as_ref().is_some_and(|ocr| {

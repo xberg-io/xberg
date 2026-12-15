@@ -392,7 +392,7 @@ fn eligible(config: &ExtractionConfig, index: usize) -> bool {
     };
     super::document::native_preservation_is_automatic(config, page)
         && config.redaction.is_none()
-        && !config.ocr_mode.selects_scanned_pages()
+        && !config.requests_scanned_pages()
         && matches!(
             config.output_format,
             crate::OutputFormat::Plain | crate::OutputFormat::Markdown

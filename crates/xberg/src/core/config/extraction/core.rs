@@ -75,6 +75,13 @@ pub struct ExtractionConfig {
     #[serde(default)]
     pub ocr_mode: OcrMode,
 
+    /// 1.x switches `ocr_mode` cannot express: ones a stronger switch shadows, or ones that
+    /// contradict each other across layers. Internal state; use [`Self::ocr_mode`].
+    #[doc(hidden)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(alef, alef(skip))]
+    pub ocr_switches: Option<super::OcrSwitches>,
+
     /// Whether a PDF whose native text layer is empty or near-empty falls back to OCR
     /// under [`OcrStrategy::Auto`] (GH#1752).
     ///
@@ -621,6 +628,7 @@ impl Default for ExtractionConfig {
             ocr: None,
             tessdata_model: None,
             ocr_mode: OcrMode::Auto,
+            ocr_switches: None,
             ocr_near_empty_fallback: None,
             ocr_scanned_page_quality_gate: None,
             ocr_embedded_images: None,
@@ -888,8 +896,9 @@ impl ExtractionConfig {
         }
         if let Some(v) = ocr_mode {
             config.ocr_mode = v.clone();
+            config.ocr_switches = None;
         } else if let Some(switches) = legacy_ocr_switches {
-            config.ocr_mode = switches.overlay_onto(&self.ocr_mode);
+            config.set_ocr_switches(switches.overlay_onto(self.ocr_switches()));
         }
         if let Some(v) = chunking {
             config.chunking = Some(v.clone());
@@ -1148,6 +1157,7 @@ impl ExtractionConfig {
             ocr.validate()?;
         }
         self.ocr_mode.validate()?;
+        self.requested_strategy_mode().validate()?;
 
         #[cfg(feature = "pdf")]
         if let Some(ref pdf_options) = self.pdf_options {

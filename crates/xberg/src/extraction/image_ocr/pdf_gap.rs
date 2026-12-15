@@ -163,9 +163,9 @@ pub(crate) fn eligible(config: &ExtractionConfig) -> bool {
     }
     config.redaction.is_none()
         && config.output_format == OutputFormat::Plain
-        && !config.ocr_mode.selects_scanned_pages()
+        && !config.requests_scanned_pages()
         && !config.ocr_mode.forces_all()
-        && config.ocr_mode.forced_pages().is_none()
+        && config.requested_ocr_pages().is_none()
         && !config.ocr_mode.is_disabled()
         && !config.include_document_structure
         && config.content_filter.is_none()

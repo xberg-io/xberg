@@ -33,11 +33,11 @@ const GAPS: &[Gap] = &[
         message: "the pdfium backend cannot apply force_ocr; no OCR was run and the page text layer was used",
     },
     Gap {
-        requested: |config| config.ocr_mode.forced_pages().is_some(),
+        requested: |config| config.requests_ocr_pages(),
         message: "the pdfium backend cannot apply force_ocr_pages; no OCR was run and the page text layer was used",
     },
     Gap {
-        requested: |config| config.ocr_mode.selects_scanned_pages(),
+        requested: |config| config.requests_scanned_pages(),
         message: "the pdfium backend cannot apply ocr_strategy scanned_pages; no OCR was run",
     },
     Gap {

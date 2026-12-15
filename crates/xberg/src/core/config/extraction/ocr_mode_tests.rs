@@ -52,11 +52,11 @@ fn force_pages_are_deduplicated_in_first_seen_order() {
 }
 
 #[test]
-fn force_pages_with_page_zero_or_no_pages_fail_validation() {
-    for pages in [json!([0, 2]), json!([])] {
-        let parsed = config(json!({"ocr_mode": {"mode": "force_pages", "pages": pages}})).unwrap();
-        assert!(parsed.validate().is_err(), "{pages} must be rejected");
-    }
+fn force_pages_rejects_page_zero_and_accepts_an_empty_selection() {
+    let zero = config(json!({"ocr_mode": {"mode": "force_pages", "pages": [0, 2]}})).unwrap();
+    assert!(zero.validate().is_err());
+    let empty = config(json!({"ocr_mode": {"mode": "force_pages", "pages": []}})).unwrap();
+    assert!(empty.validate().is_ok());
 }
 
 #[test]
@@ -89,7 +89,10 @@ fn legacy_switches_deserialize_into_the_equivalent_ocr_mode() {
             json!({"force_ocr_pages": [2, 2, 4]}),
             OcrMode::ForcePages { pages: vec![2, 4] },
         ),
-        (json!({"force_ocr_pages": []}), OcrMode::Auto),
+        (
+            json!({"force_ocr_pages": []}),
+            OcrMode::ForcePages { pages: Vec::new() },
+        ),
         (json!({"force_ocr": true, "force_ocr_pages": [1]}), OcrMode::Force),
         (
             json!({"force_ocr_pages": [1], "ocr_strategy": scanned}),
@@ -246,7 +249,12 @@ fn legacy_per_file_force_ocr_overlays_a_batch_scanned_pages_mode() {
         ocr_mode: OcrMode::Disabled,
         ..Default::default()
     };
-    assert_eq!(batch_disabled.with_file_overrides(&forced).ocr_mode, OcrMode::Force);
+    let conflicted = batch_disabled.with_file_overrides(&forced);
+    assert_eq!(conflicted.ocr_mode, OcrMode::Disabled);
+    assert!(
+        conflicted.requests_forced_ocr(),
+        "the contradiction must survive the overlay"
+    );
     let reenabled = file(json!({"disable_ocr": false})).unwrap();
     assert_eq!(batch_disabled.with_file_overrides(&reenabled).ocr_mode, OcrMode::Auto);
 
@@ -284,8 +292,8 @@ fn from_switches_matches_the_1x_precedence() {
         OcrMode::Disabled
     );
     assert_eq!(
-        mode(false, Some(Vec::new()), false, OcrStrategy::Auto).unwrap(),
-        OcrMode::Auto
+        mode(false, Some(Vec::new()), false, scanned()).unwrap(),
+        OcrMode::ForcePages { pages: Vec::new() }
     );
 
     assert!(mode(true, None, true, OcrStrategy::Auto).is_err());
@@ -313,4 +321,135 @@ fn ocr_enabled_false_still_conflicts_with_a_forcing_mode() {
     let parsed = config(json!({"ocr_mode": {"mode": "force"}, "ocr": {"enabled": false}})).unwrap();
     assert!(parsed.effective_disable_ocr());
     assert!(parsed.ocr_mode.forces_all());
+}
+
+fn scanned(min_confidence: f64) -> OcrStrategy {
+    OcrStrategy::ScannedPages { min_confidence }
+}
+
+#[test]
+fn shadowed_switches_survive_parsing_and_a_round_trip() {
+    let parsed = config(json!({
+        "force_ocr": true,
+        "force_ocr_pages": [2],
+        "ocr_strategy": {"mode": "scanned_pages", "min_confidence": 0.9},
+    }))
+    .unwrap();
+    let again = config(serde_json::to_value(&parsed).unwrap()).unwrap();
+
+    for (name, value) in [("parsed", &parsed), ("round trip", &again)] {
+        assert_eq!(value.ocr_mode, OcrMode::Force, "{name}");
+        assert_eq!(value.requested_ocr_pages(), Some(vec![2]), "{name}");
+        assert_eq!(value.requested_ocr_strategy(), scanned(0.9), "{name}");
+    }
+}
+
+#[test]
+fn assigning_ocr_mode_drops_the_switches_it_no_longer_matches() {
+    let mut parsed = config(json!({"force_ocr": true, "force_ocr_pages": [2]})).unwrap();
+    parsed.ocr_mode = OcrMode::Auto;
+    assert_eq!(parsed.requested_ocr_pages(), None);
+    assert!(!parsed.requests_forced_ocr());
+}
+
+#[test]
+fn a_shadowed_scan_threshold_is_still_validated() {
+    let parsed = config(json!({
+        "force_ocr": true,
+        "ocr_strategy": {"mode": "scanned_pages", "min_confidence": 1.5},
+    }))
+    .unwrap();
+    assert!(parsed.validate().is_err());
+}
+
+#[test]
+fn an_empty_page_list_keeps_an_empty_selection() {
+    let parsed = config(json!({"force_ocr_pages": []})).unwrap();
+    assert_eq!(parsed.requested_ocr_pages(), Some(Vec::new()));
+    assert!(!parsed.requests_ocr_pages());
+}
+
+#[test]
+fn a_json_override_layers_one_switch_at_a_time() {
+    let base = config(json!({"force_ocr": true, "force_ocr_pages": [2]})).unwrap();
+    let merged = crate::core::config::merge::merge_config_json(&base, r#"{"force_ocr": false}"#).unwrap();
+    assert_eq!(merged.ocr_mode, OcrMode::ForcePages { pages: vec![2] });
+
+    let cleared = crate::core::config::merge::merge_config_json(&merged, r#"{"force_ocr_pages": null}"#).unwrap();
+    assert_eq!(cleared.ocr_mode, OcrMode::Auto);
+}
+
+#[test]
+fn an_ocr_mode_override_replaces_every_switch() {
+    let base = config(json!({"force_ocr": true, "force_ocr_pages": [2]})).unwrap();
+    let merged = crate::core::config::merge::merge_config_json(&base, r#"{"ocr_mode": {"mode": "force"}}"#).unwrap();
+    assert_eq!(merged.requested_ocr_pages(), None);
+}
+
+#[test]
+fn a_json_override_naming_ocr_mode_and_a_switch_is_rejected() {
+    let base = ExtractionConfig::default();
+    let error =
+        crate::core::config::merge::merge_config_json(&base, r#"{"ocr_mode": {"mode": "auto"}, "force_ocr": true}"#)
+            .unwrap_err();
+    assert!(error.contains("cannot be combined"), "{error}");
+}
+
+/// Layered 1.x inputs that contradict each other, with the message extraction must fail with.
+fn layered_conflicts() -> Vec<(&'static str, ExtractionConfig, &'static str)> {
+    let merge = |base: serde_json::Value, overrides: &str| {
+        crate::core::config::merge::merge_config_json(&config(base).unwrap(), overrides).unwrap()
+    };
+    let scan = json!({"ocr_strategy": {"mode": "scanned_pages", "min_confidence": 0.5}});
+    let per_file = |base: serde_json::Value, overrides: serde_json::Value| {
+        config(base).unwrap().with_file_overrides(&file(overrides).unwrap())
+    };
+    vec![
+        (
+            "disabled file, forcing override",
+            merge(json!({"disable_ocr": true}), r#"{"force_ocr": true}"#),
+            "forces OCR",
+        ),
+        (
+            "forcing file, disabling override",
+            merge(json!({"force_ocr": true}), r#"{"disable_ocr": true}"#),
+            "forces OCR",
+        ),
+        (
+            "scanned file, disabling override",
+            merge(scan.clone(), r#"{"disable_ocr": true}"#),
+            "scanned pages",
+        ),
+        (
+            "disabled batch, scanned per file",
+            per_file(json!({"disable_ocr": true}), scan),
+            "scanned pages",
+        ),
+        (
+            "forced batch, disabled per file",
+            per_file(json!({"force_ocr": true}), json!({"disable_ocr": true})),
+            "forces OCR",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn layered_conflicts_are_rejected_by_byte_and_file_extraction() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("note.txt");
+    std::fs::write(&path, "text").unwrap();
+
+    for (name, config, message) in layered_conflicts() {
+        let from_bytes = crate::core::extractor::extract_bytes(b"text", "text/plain", &config)
+            .await
+            .expect_err(name)
+            .to_string();
+        assert!(from_bytes.contains(message), "{name}: {from_bytes}");
+
+        let from_file = crate::core::extractor::extract_file(&path, None, &config)
+            .await
+            .expect_err(name)
+            .to_string();
+        assert!(from_file.contains(message), "{name}: {from_file}");
+    }
 }

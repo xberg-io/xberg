@@ -12,12 +12,9 @@ pub(in crate::extractors::pdf::ocr) struct StoredScan {
 }
 
 pub(super) fn eligible(config: &ExtractionConfig, page: u32) -> bool {
-    !config.ocr_mode.selects_scanned_pages()
+    !config.requests_scanned_pages()
         && !config.ocr_mode.forces_all()
-        && !config
-            .ocr_mode
-            .forced_pages()
-            .is_some_and(|pages| pages.contains(&page))
+        && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
         && config.images.is_none()
         && !config.use_layout_for_markdown
         && config.ocr.as_ref().is_some_and(|ocr| {

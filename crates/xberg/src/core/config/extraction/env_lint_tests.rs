@@ -267,3 +267,15 @@ fn should_trim_csv_prefixes_and_preserve_duplicates() {
     assert_eq!(csv.delimiter.as_deref(), Some("|"));
     assert_eq!(csv.comment_prefixes, ["#", "//", "#"]);
 }
+
+#[test]
+fn should_lift_only_the_disable_switch_when_disable_ocr_is_false() {
+    const NAME: &str = "should_lift_only_the_disable_switch_when_disable_ocr_is_false";
+    if !run_in_isolated_environment(NAME, &[("XBERG_DISABLE_OCR", "false")]) {
+        return;
+    }
+    let mut config: ExtractionConfig =
+        serde_json::from_str(r#"{"disable_ocr": true, "force_ocr_pages": [3]}"#).unwrap();
+    config.apply_env_overrides().unwrap();
+    assert_eq!(config.ocr_mode, crate::OcrMode::ForcePages { pages: vec![3] });
+}

@@ -94,7 +94,7 @@ pub(super) fn eligible(config: &ExtractionConfig, ocr: &OcrConfig, mime_type: &s
         && supports_output(config)
         && config.images.is_none()
         && !config.ocr_mode.forces_all()
-        && config.ocr_mode.forced_pages().is_none()
+        && config.requested_ocr_pages().is_none()
         && !config.include_document_structure
         && config.redaction.is_none()
         && config.structured_extraction.is_none()

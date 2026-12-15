@@ -20,7 +20,10 @@ fn configured_density_requires_builtin_forced_ocr() {
     let ocr = config.ocr.as_ref().unwrap();
     assert_eq!(configured_preprocessing_render_dpi(&config, ocr, true), Some(300));
     assert_eq!(configured_preprocessing_render_dpi(&config, ocr, false), None);
-    let automatic = ExtractionConfig { ..config.clone() };
+    let automatic = ExtractionConfig {
+        ocr_mode: crate::OcrMode::Auto,
+        ..config.clone()
+    };
     assert_eq!(configured_preprocessing_render_dpi(&automatic, ocr, true), None);
     let explicit = ExtractionConfig {
         images: Some(Default::default()),

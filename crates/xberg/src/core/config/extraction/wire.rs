@@ -17,6 +17,7 @@ use super::super::page::PageConfig;
 use super::super::processing::{ChunkingConfig, PostProcessorConfig};
 use super::core::{ExtractionConfig, default_true};
 use super::file_config::{FileExtractionConfig, LegacyOcrSwitches};
+use super::ocr_switches::OcrSwitches;
 use super::types::{
     ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions, UrlExtractionConfig,
 };
@@ -150,6 +151,8 @@ pub(super) struct ExtractionConfigWire {
     pub(super) force_ocr_pages: Option<Vec<u32>>,
     #[serde(default)]
     pub(super) disable_ocr: Option<bool>,
+    #[serde(default)]
+    pub(super) ocr_switches: Option<OcrSwitches>,
 }
 
 #[derive(Deserialize)]
@@ -209,28 +212,22 @@ pub(super) struct FileExtractionConfigWire {
 
 /// Fold an explicit `ocr_mode` or the 1.x switches into one mode; naming both is an error.
 #[allow(deprecated)]
-fn resolve_ocr_mode(
-    mode: Option<OcrMode>,
-    force_ocr: Option<bool>,
-    ocr_strategy: Option<OcrStrategy>,
-    force_ocr_pages: Option<Vec<u32>>,
-    disable_ocr: Option<bool>,
-) -> Result<OcrMode> {
-    let legacy = legacy_keys(
-        force_ocr.is_some(),
-        ocr_strategy.is_some(),
-        force_ocr_pages.is_some(),
-        disable_ocr.is_some(),
+fn resolve_ocr_mode(mode: Option<OcrMode>, legacy: LegacyOcrSwitches) -> Result<(OcrMode, Option<OcrSwitches>)> {
+    let keys = legacy_keys(
+        legacy.force_ocr.is_some(),
+        legacy.ocr_strategy.is_some(),
+        legacy.force_ocr_pages.is_some(),
+        legacy.disable_ocr.is_some(),
     );
     match mode {
-        Some(mode) if legacy.is_empty() => Ok(mode),
-        Some(_) => Err(both_named(&legacy)),
-        None => OcrMode::from_switches(
-            force_ocr.unwrap_or(false),
-            force_ocr_pages,
-            disable_ocr.unwrap_or(false),
-            ocr_strategy.unwrap_or_default(),
-        ),
+        Some(mode) if keys.is_empty() => Ok((mode, None)),
+        Some(_) => Err(both_named(&keys)),
+        None => {
+            legacy.validate()?;
+            let mut config = ExtractionConfig::default();
+            config.set_ocr_switches(legacy.overlay_onto(OcrSwitches::default()));
+            Ok((config.ocr_mode, config.ocr_switches))
+        }
     }
 }
 
@@ -258,12 +255,14 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
 
     #[allow(deprecated)]
     fn try_from(w: ExtractionConfigWire) -> Result<Self> {
-        let ocr_mode = resolve_ocr_mode(
+        let (ocr_mode, ocr_switches) = resolve_ocr_mode(
             w.ocr_mode,
-            w.force_ocr,
-            w.ocr_strategy,
-            w.force_ocr_pages,
-            w.disable_ocr,
+            LegacyOcrSwitches {
+                force_ocr: w.force_ocr,
+                ocr_strategy: w.ocr_strategy,
+                force_ocr_pages: w.force_ocr_pages,
+                disable_ocr: w.disable_ocr,
+            },
         )?;
         Ok(Self {
             mime_detection_policy: w.mime_detection_policy,
@@ -328,6 +327,7 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             qr_codes: w.qr_codes,
             spreadsheet_options: w.spreadsheet_options,
             ocr_mode,
+            ocr_switches: ocr_switches.or(w.ocr_switches),
             cancel_token: None,
             pdf_region_ocr_calls: None,
             archive_budget: None,

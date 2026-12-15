@@ -15,6 +15,7 @@ use super::super::ocr::OcrStrategy;
 use super::super::ocr::{OcrConfig, OcrMode};
 use super::super::page::PageConfig;
 use super::super::processing::{ChunkingConfig, PostProcessorConfig};
+use super::ocr_switches::OcrSwitches;
 use super::types::{
     ImageExtractionConfig, LanguageDetectionConfig, MimeDetectionPolicy, TokenReductionOptions, UrlExtractionConfig,
 };
@@ -48,32 +49,22 @@ impl LegacyOcrSwitches {
         .map(drop)
     }
 
-    /// Overlay these switches on the batch mode's switches, as 1.x applied them field by field.
-    ///
-    /// A switch the file sets explicitly beats a conflicting one inherited from the batch: a
-    /// per-file `force_ocr` or scanned-pages strategy lifts a batch-level disable, and a
-    /// per-file `disable_ocr` drops a batch-level force or strategy.
-    pub(crate) fn overlay_onto(&self, batch: &OcrMode) -> OcrMode {
-        let (mut force, mut pages, mut disable, mut strategy) = batch.to_switches();
+    /// Overlay these switches on the batch switches, field by field as 1.x applied them. A
+    /// contradiction across the two layers survives, so extraction rejects it as 1.x did.
+    pub(crate) fn overlay_onto(&self, mut switches: OcrSwitches) -> OcrSwitches {
         if let Some(value) = self.force_ocr {
-            force = value;
+            switches.force_ocr = value;
         }
         if let Some(value) = &self.force_ocr_pages {
-            pages = Some(value.clone());
+            switches.force_ocr_pages = Some(value.clone());
         }
         if let Some(value) = self.disable_ocr {
-            disable = value;
+            switches.disable_ocr = value;
         }
         if let Some(value) = &self.ocr_strategy {
-            strategy = value.clone();
+            switches.ocr_strategy = value.clone();
         }
-        if self.disable_ocr == Some(true) {
-            force = false;
-            strategy = OcrStrategy::Auto;
-        } else if self.force_ocr == Some(true) || matches!(self.ocr_strategy, Some(OcrStrategy::ScannedPages { .. })) {
-            disable = false;
-        }
-        OcrMode::from_switches(force, pages, disable, strategy).unwrap_or_else(|_| batch.clone())
+        switches
     }
 }
 

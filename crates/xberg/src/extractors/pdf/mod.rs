@@ -1369,7 +1369,7 @@ fn scanned_pages_to_ocr(
     native_text: &str,
     boundaries: Option<&[crate::types::PageBoundary]>,
 ) -> Option<Vec<u32>> {
-    if !config.ocr_mode.selects_scanned_pages() {
+    if !config.requests_scanned_pages() {
         return None;
     }
 
@@ -3580,7 +3580,7 @@ fn whole_document_ocr_hints(
             .native_page_layers = layers;
     }
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-    if !config.ocr_mode.selects_scanned_pages()
+    if !config.requests_scanned_pages()
         && config.ocr.as_ref().is_some_and(ocr::uses_default_ocr_pipeline)
         && let Some([boundary]) = boundaries
         && boundary.page_number == 1

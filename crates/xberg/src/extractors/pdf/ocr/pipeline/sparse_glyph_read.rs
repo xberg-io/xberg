@@ -72,9 +72,9 @@ pub(super) fn implicit_pipeline_pages(
 ) -> ahash::AHashMap<usize, MarkedWords> {
     if !allowed
         || config.ocr_mode.forces_all()
-        || config.ocr_mode.forced_pages().is_some()
+        || config.requested_ocr_pages().is_some()
         || ocr.auto_rotate.is_some()
-        || config.ocr_mode.selects_scanned_pages()
+        || config.requests_scanned_pages()
         || !super::uses_default_ocr_pipeline(ocr)
         || !pipeline.is_some_and(|pipeline| {
             matches!(pipeline.stages.as_slice(), [first, second]

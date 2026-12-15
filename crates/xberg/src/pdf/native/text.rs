@@ -123,7 +123,7 @@ pub(crate) fn extract_text_and_metadata(
     };
 
     let scanned_min_confidence = extraction_config
-        .map(|c| c.ocr_mode.effective_min_confidence())
+        .map(|c| c.requested_strategy_mode().effective_min_confidence())
         .unwrap_or(crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE);
     let ocr_quality_thresholds = extraction_config
         .and_then(|c| c.ocr.as_ref())
@@ -200,7 +200,7 @@ pub(crate) fn extract_spans_from_page(
 /// bug this function fixes. ~keep
 pub(crate) fn page_boundaries_required(config: &ExtractionConfig) -> bool {
     (cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && config.ocr_mode.forces_all())
-        || config.ocr_mode.forced_pages().is_some()
+        || config.requests_ocr_pages()
         || config.ocr.is_some()
         || config.ocr_near_empty_fallback == Some(true)
         || config.ocr_scanned_page_quality_gate == Some(true)

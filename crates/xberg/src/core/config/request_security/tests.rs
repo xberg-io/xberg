@@ -280,6 +280,17 @@ fn should_reject_operator_stage_woken_by_a_changed_selector() {
             "ocr.vlm_config",
         ),
         (
+            serde_json::json!({
+                "ocr_mode": {"mode": "disabled"},
+                "ocr": {"pipeline": {"stages": [{"backend": "vlm", "vlm_config": llm}]}}
+            }),
+            serde_json::json!({
+                "ocr_mode": {"mode": "auto"},
+                "ocr": {"pipeline": {"stages": [{"backend": "vlm", "vlm_config": llm}]}}
+            }),
+            "ocr.pipeline.stages[0].vlm_config",
+        ),
+        (
             serde_json::json!({"ocr": {"enabled": false, "backend": "vlm", "vlm_config": llm}}),
             serde_json::json!({"ocr": {"enabled": true, "backend": "vlm", "vlm_config": llm}}),
             "ocr.vlm_config",

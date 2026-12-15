@@ -904,7 +904,8 @@ impl OcrMode {
     /// Fold the four 1.x OCR switches into one mode.
     ///
     /// Precedence matches the 1.x runtime: `disable_ocr` over `force_ocr` over `force_ocr_pages`
-    /// over `strategy`. An empty `force_ocr_pages` list selects no pages and is ignored.
+    /// over `strategy`. An empty `force_ocr_pages` list selects no pages: PDFs keep their native
+    /// text while images are still OCR'd.
     ///
     /// # Errors
     ///
@@ -931,7 +932,7 @@ impl OcrMode {
         if force_ocr {
             return Ok(Self::Force);
         }
-        if let Some(pages) = force_ocr_pages.filter(|pages| !pages.is_empty()) {
+        if let Some(pages) = force_ocr_pages {
             if pages.contains(&0) {
                 return Err(XbergError::validation(
                     "force_ocr_pages is 1-indexed: page 0 is not a valid page",
@@ -947,32 +948,10 @@ impl OcrMode {
         })
     }
 
-    /// The 1.x switches this mode stands for, in [`OcrMode::from_switches`] argument order.
-    #[allow(deprecated)]
-    pub(crate) fn to_switches(&self) -> (bool, Option<Vec<u32>>, bool, OcrStrategy) {
-        match self {
-            Self::Auto => (false, None, false, OcrStrategy::Auto),
-            Self::ScannedPages { min_confidence } => (
-                false,
-                None,
-                false,
-                OcrStrategy::ScannedPages {
-                    min_confidence: *min_confidence,
-                },
-            ),
-            Self::ForcePages { pages } => (false, Some(pages.clone()), false, OcrStrategy::Auto),
-            Self::Force => (true, None, false, OcrStrategy::Auto),
-            Self::Disabled => (false, None, true, OcrStrategy::Auto),
-        }
-    }
-
     pub(crate) fn validate(&self) -> Result<(), XbergError> {
         match self {
             Self::ScannedPages { min_confidence } => {
                 validate_quality_value("ocr_mode", "min_confidence", *min_confidence, 0.0, 1.0)
-            }
-            Self::ForcePages { pages } if pages.is_empty() => {
-                Err(XbergError::validation("ocr_mode force_pages needs at least one page"))
             }
             Self::ForcePages { pages } if pages.contains(&0) => Err(XbergError::validation(
                 "ocr_mode force_pages is 1-indexed: page 0 is not a valid page",

@@ -321,11 +321,9 @@ impl ExtractionConfig {
                     });
                 }
             };
-            if disable {
-                self.ocr_mode = super::super::ocr::OcrMode::Disabled;
-            } else if self.ocr_mode.is_disabled() {
-                self.ocr_mode = super::super::ocr::OcrMode::Auto;
-            }
+            let mut switches = self.ocr_switches();
+            switches.disable_ocr = disable;
+            self.set_ocr_switches(switches);
         }
 
         if let Ok(val) = std::env::var("XBERG_STRICT_PARSE") {

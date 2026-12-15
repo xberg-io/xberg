@@ -23,9 +23,9 @@ const BODY_CONTOUR_HEIGHT_PT: std::ops::RangeInclusive<f32> = 4.0..=18.0;
 /// Whether this run looks for outlined pages at all, before any page is read.
 pub(super) fn requested(config: &ExtractionConfig, text: &str) -> bool {
     !(config.effective_disable_ocr()
-        || config.ocr_mode.selects_scanned_pages()
+        || config.requests_scanned_pages()
         || config.ocr_mode.forces_all()
-        || config.ocr_mode.forced_pages().is_some()
+        || config.requested_ocr_pages().is_some()
         || !super::near_empty_ocr_fallback_applies(config, text))
 }
 

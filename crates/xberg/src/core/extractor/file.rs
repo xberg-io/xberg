@@ -216,8 +216,8 @@ pub(crate) async fn extract_file(
     let extraction_future = Box::pin(async {
         let ocr_disabled = config.effective_disable_ocr();
         let checks = FileDetectionChecks {
-            force_ocr_conflict: config.ocr_mode.forces_all() && ocr_disabled,
-            scanned_pages_ocr_conflict: config.ocr_mode.selects_scanned_pages() && ocr_disabled,
+            force_ocr_conflict: config.requests_forced_ocr() && ocr_disabled,
+            scanned_pages_ocr_conflict: config.requests_scanned_pages() && ocr_disabled,
         };
         let detected_mime = detect_file_mime(path, mime_type, config.mime_detection_policy, checks).await?;
 

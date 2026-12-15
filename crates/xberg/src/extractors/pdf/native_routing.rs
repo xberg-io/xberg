@@ -104,8 +104,8 @@ pub(super) async fn route_native_text(
         Ok((native_text, ExtractionMethod::Native))
     } else if config.ocr_mode.forces_all() {
         route_force_ocr(route, routing, native_text).await
-    } else if let Some(ocr_pages) = config.ocr_mode.forced_pages() {
-        route_force_ocr_pages(route, routing, native_text, ocr_pages).await
+    } else if let Some(ocr_pages) = config.requested_ocr_pages() {
+        route_force_ocr_pages(route, routing, native_text, &ocr_pages).await
     } else if let Some(scanned_pages) = scanned_pages_to_ocr(config, route.pdf_metadata, &native_text, route.boundaries)
         .filter(|_| config.ocr.is_some() || automatic_ocr_backend_is_registered())
     {

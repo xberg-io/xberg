@@ -21,7 +21,7 @@ pub(super) fn lint_config(config: &ExtractionConfig) -> Vec<DoctorCheck> {
         }
     };
 
-    if config.ocr_mode.forces_all() && config.effective_disable_ocr() {
+    if config.requests_forced_ocr() && config.effective_disable_ocr() {
         checks.push(DoctorCheck::fail(
             "config.ocr",
             "ocr_mode forces OCR, but OCR is disabled",

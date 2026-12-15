@@ -48,7 +48,7 @@ fn audit_ocr_capabilities_from(
     let mut required_configs = configured_backend_configs(config, &expected, &registered);
     let implicit_tesseract = config.ocr.is_none() && expected.contains("tesseract");
     let unavailable_implicit_tesseract = config.ocr.is_none() && !expected.contains("tesseract");
-    let forced_ocr = config.ocr_mode.forces_all() || config.ocr_mode.forced_pages().is_some();
+    let forced_ocr = config.requests_forced_ocr() || config.requests_ocr_pages();
     if implicit_tesseract || forced_ocr && config.ocr.is_none() {
         required_configs
             .entry("tesseract".to_string())

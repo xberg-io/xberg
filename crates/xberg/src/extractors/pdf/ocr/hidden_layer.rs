@@ -70,7 +70,7 @@ fn preserves_requested_projection(config: &ExtractionConfig) -> bool {
         return false;
     }
     config.output_format == OutputFormat::Plain
-        && !config.ocr_mode.selects_scanned_pages()
+        && !config.requests_scanned_pages()
         && !config.include_document_structure
         && config.content_filter.is_none()
         && config.images.as_ref().is_none_or(|images| !images.include_page_rasters)

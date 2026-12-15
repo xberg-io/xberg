@@ -141,3 +141,70 @@ fn test_validate_valid_ocr_backends() {
         assert!(overrides.validate().is_ok(), "Expected backend '{backend}' to be valid");
     }
 }
+
+/// A config as a 1.x config file loads it.
+#[cfg(feature = "ocr-surface")]
+fn loaded(file: &str) -> ExtractionConfig {
+    serde_json::from_str(file).expect("1.x config")
+}
+
+/// The mode and the switches in effect after the flags apply over `file`.
+#[cfg(feature = "ocr-surface")]
+fn applied(file: &str, overrides: ExtractionOverrides) -> (OcrMode, bool, bool) {
+    let mut config = loaded(file);
+    overrides.apply(&mut config);
+    let switches = config.ocr_switches();
+    (config.ocr_mode.clone(), switches.force_ocr, switches.disable_ocr)
+}
+
+#[cfg(feature = "ocr-surface")]
+#[allow(deprecated)]
+#[test]
+fn should_keep_a_contradiction_between_the_config_file_and_a_flag() {
+    let force = || ExtractionOverrides {
+        force_ocr: Some(true),
+        ..default_overrides()
+    };
+    let disable = || ExtractionOverrides {
+        disable_ocr: Some(true),
+        ..default_overrides()
+    };
+    let conflicted = (OcrMode::Disabled, true, true);
+
+    assert_eq!(applied(r#"{"disable_ocr": true}"#, force()), conflicted);
+    assert_eq!(applied(r#"{"force_ocr": true}"#, disable()), conflicted);
+
+    let mut config = loaded(r#"{"disable_ocr": true}"#);
+    ExtractionOverrides {
+        ocr_scanned_pages: true,
+        ..default_overrides()
+    }
+    .apply(&mut config);
+    assert!(config.ocr_mode.is_disabled());
+    assert!(matches!(
+        config.ocr_switches().ocr_strategy,
+        xberg::OcrStrategy::ScannedPages { .. }
+    ));
+}
+
+#[cfg(feature = "ocr-surface")]
+#[test]
+fn should_lift_only_the_switch_a_false_flag_names() {
+    let not_forced = ExtractionOverrides {
+        force_ocr: Some(false),
+        ..default_overrides()
+    };
+    assert_eq!(
+        applied(r#"{"force_ocr": true, "force_ocr_pages": [2]}"#, not_forced).0,
+        OcrMode::ForcePages { pages: vec![2] }
+    );
+
+    let not_disabled = ExtractionOverrides {
+        disable_ocr: Some(false),
+        ..default_overrides()
+    };
+    assert_eq!(
+        applied(r#"{"disable_ocr": true, "force_ocr_pages": [2]}"#, not_disabled).0,
+        OcrMode::ForcePages { pages: vec![2] }
+    );
+}

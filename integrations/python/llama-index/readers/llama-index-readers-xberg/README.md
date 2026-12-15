@@ -67,14 +67,14 @@ print(documents[0].metadata["detected_languages"])  # ["en"]
 
 ### OCR Configuration
 
-`force_ocr` is a top-level `ExtractionConfig` option. Language and backend are set on `OcrConfig`.
+`ocr_mode` is a top-level `ExtractionConfig` option. Language and backend are set on `OcrConfig`.
 
 ```python
 from xberg import ExtractionConfig, OcrConfig
 
 reader = XbergReader(
     extraction_config=ExtractionConfig(
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(language="deu", backend="tesseract"),
     )
 )

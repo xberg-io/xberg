@@ -16,7 +16,7 @@ void main() {
       mimeType: 'application/pdf',
     );
     final config = await xberg.createExtractionConfigFromJson(
-      json: '{"disable_ocr":true,"use_cache":false}',
+      json: '{"ocr_mode":{"mode":"disabled"},"use_cache":false}',
     );
     final preview = await xberg.XbergBridge.extractWithInputOptions(
       xberg.ExtractInputWithOptions(input: input, pdfPageLimit: 2),
