@@ -28,6 +28,22 @@ fn configured_preprocessing_raises_only_the_unconfigured_render_target() {
     );
 }
 
+/// The `images` block the OCR guide gives for a 300 DPI render (#4244). ~keep
+#[test]
+fn documented_images_opt_in_renders_pages_and_scans_at_300_dpi() {
+    let images: crate::core::config::ImageExtractionConfig =
+        serde_json::from_str(r#"{"extract_images":false,"target_dpi":300,"auto_adjust_dpi":false}"#).unwrap();
+    let scan_200_dpi = crate::pdf::render::build_full_page_raster_pdf((144.0, 144.0), (400, 400), 1.0, 0);
+    let limits = SecurityLimits::default();
+    for (pdf, default_dpi) in [(page(), 150), (PdfDocument::from_bytes(scan_200_dpi).unwrap(), 200)] {
+        assert_eq!(
+            planned_pdf_ocr_render_dpi(&pdf, 0, None, &limits),
+            (default_dpi, default_dpi)
+        );
+        assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits), (300, 300));
+    }
+}
+
 #[test]
 fn small_text_promotion_preserves_explicit_targets_and_render_budget() {
     let pdf = PdfDocument::from_bytes(fixture::pdf(7, 0)).unwrap();
