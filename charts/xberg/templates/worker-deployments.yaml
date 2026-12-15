@@ -71,6 +71,7 @@ spec:
             - name: HF_HOME
               value: "/app/.xberg/huggingface"
             {{- include "xberg.temporalStorageEnv" $ | nindent 12 }}
+            {{- include "xberg.cloudOcrEnv" $ | nindent 12 }}
             {{- with $.Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -81,11 +82,36 @@ spec:
               mountPath: /app/.xberg
             - name: tmp
               mountPath: /tmp
+            {{- if and $.Values.cloudOcr $.Values.cloudOcr.gcpDocumentAi $.Values.cloudOcr.gcpDocumentAi.credentialsSecret $.Values.cloudOcr.gcpDocumentAi.credentialsSecret.name }}
+            - name: gcp-credentials
+              mountPath: /etc/xberg/gcp
+              readOnly: true
+            {{- end }}
+            {{- with $.Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- with $pool.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: cache
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if and $.Values.cloudOcr $.Values.cloudOcr.gcpDocumentAi $.Values.cloudOcr.gcpDocumentAi.credentialsSecret $.Values.cloudOcr.gcpDocumentAi.credentialsSecret.name }}
+        - name: gcp-credentials
+          secret:
+            secretName: {{ $.Values.cloudOcr.gcpDocumentAi.credentialsSecret.name | quote }}
+            items:
+              - key: {{ $.Values.cloudOcr.gcpDocumentAi.credentialsSecret.key | default "credentials.json" | quote }}
+                path: credentials.json
+        {{- end }}
+        {{- with $.Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- with $pool.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       {{- with ($pool.nodeSelector | default $.Values.nodeSelector) }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

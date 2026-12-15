@@ -51,6 +51,7 @@ Values are validated against `values.schema.json`. Common keys:
 | `xberg.apiTokenSecret.name` | `""`        | Existing Secret with the API bearer token (`XBERG_API_TOKEN`); required unless `allowUnauthenticated` is true. |
 | `xberg.apiTokenSecret.key`  | `token`     | Key in that Secret.                                      |
 | `xberg.allowUnauthenticated` | `false`    | Start without a token (`XBERG_ALLOW_UNAUTHENTICATED`).   |
+| `xberg.configToml`   | `""`               | Server-wide `xberg.toml` mounted via ConfigMap and passed to `serve` & `mcp`. |
 | `cache.enabled`      | `true`             | Persist downloaded models on a PVC (90 MB–1.2 GB each). |
 | `cache.size`         | `2Gi`              | Cache PVC size.                                          |
 | `cache.seedFromImage` | `true`            | Copy the image's `/app/.xberg` models into the cache volume at pod start. |
@@ -66,6 +67,10 @@ Values are validated against `values.schema.json`. Common keys:
 | `workers.<pool>.enabled` | `true`         | Enable per-queue Temporal worker Deployment (`cpu`, `ocr`, `llm`, `embed`). |
 | `workers.<pool>.replicaCount` | `1`       | Independent replica count per worker queue pool.         |
 | `workers.<pool>.autoscaling.enabled` | `false` | Enable per-queue HorizontalPodAutoscaler.           |
+| `cloudOcr.deepseek.*` | `""`              | DeepSeek hosted OCR (`baseUrl`, `endpointUrl`, `apiKeySecret`). |
+| `cloudOcr.awsTextract.*` | `""`           | AWS Textract (`region`, `endpointUrl`, optional `credentialsSecret`; omit for EKS IRSA). |
+| `cloudOcr.gcpDocumentAi.*` | `""`         | GCP Document AI (`projectId`, `location`, `processorId`, `quotaProjectId`, optional `credentialsSecret`; omit for GKE Workload Identity). |
+| `extraVolumes` / `extraVolumeMounts` | `[]` | Extra worker volumes/mounts (e.g., projected KSA OIDC token for GCP WIF). |
 
 See [`values.yaml`](values.yaml) for the full, commented list.
 
@@ -101,7 +106,7 @@ Use the PVC (the default) with the full image; with the core image, which ships 
 
 ## Documentation
 
-Full deployment guide: <https://docs.xberg.io/guides/kubernetes/>
+Full Kubernetes deployment guide (including **AWS EKS IRSA**, **GCP GKE Workload Identity**, **non-GKE GCP WIF**, **DeepSeek OCR**, and `xberg.toml` recipes): [`docs/KUBERNETES_DEPLOYMENT.md`](../../docs/KUBERNETES_DEPLOYMENT.md).
 
 ## License
 

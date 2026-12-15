@@ -101,6 +101,59 @@
     "tolerations": { "type": "array" },
     "affinity": { "type": "object" },
     "extraEnv": { "type": "array" },
+    "extraVolumes": { "type": "array" },
+    "extraVolumeMounts": { "type": "array" },
+    "cloudOcr": {
+      "type": "object",
+      "properties": {
+        "deepseek": {
+          "type": "object",
+          "properties": {
+            "baseUrl": { "type": "string" },
+            "endpointUrl": { "type": "string" },
+            "apiKeySecret": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "key": { "type": "string" }
+              }
+            }
+          }
+        },
+        "awsTextract": {
+          "type": "object",
+          "properties": {
+            "region": { "type": "string" },
+            "endpointUrl": { "type": "string" },
+            "credentialsSecret": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "accessKeyIdKey": { "type": "string" },
+                "secretAccessKeyKey": { "type": "string" }
+              }
+            }
+          }
+        },
+        "gcpDocumentAi": {
+          "type": "object",
+          "properties": {
+            "projectId": { "type": "string" },
+            "location": { "type": "string" },
+            "processorId": { "type": "string" },
+            "processorVersion": { "type": "string" },
+            "quotaProjectId": { "type": "string" },
+            "credentialsSecret": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "key": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
     "xberg": {
       "type": "object",
       "properties": {
@@ -117,7 +170,8 @@
             "key": { "type": "string" }
           }
         },
-        "allowUnauthenticated": { "type": "boolean" }
+        "allowUnauthenticated": { "type": "boolean" },
+        "configToml": { "type": "string" }
       }
     },
     "ocr": {

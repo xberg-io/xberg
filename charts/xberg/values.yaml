@@ -143,6 +143,10 @@ xberg:
     key: "token"
   # -- Start without authentication (XBERG_ALLOW_UNAUTHENTICATED=true), e.g. behind a trusted proxy
   allowUnauthenticated: false
+  # -- Optional server-wide `xberg.toml` mounted at /etc/xberg/xberg.toml and passed to `xberg serve` & `xberg mcp`.
+  # Sets default OCR backend (e.g., aws-textract, gcp-documentai, deepseek-api, paddle-ocr, tesseract),
+  # output_format, chunking, VLM fallback, etc. so API callers need zero per-request config.
+  configToml: ""
 
 ocr:
   # -- Tesseract model set (XBERG_OCR_TESSDATA_MODEL): "fast" (tessdata_fast) or "best"
@@ -252,6 +256,50 @@ mcp:
   nodeSelector: {}
   tolerations: []
   affinity: {}
+
+# -- Extra volumes and volumeMounts added to worker pods (e.g., projected KSA OIDC token for GCP WIF)
+extraVolumes: []
+extraVolumeMounts: []
+
+# -- Cloud OCR backend configuration injected into Temporal worker pods.
+# Leave credentialsSecret.name empty when using EKS IRSA or GKE Workload Identity!
+cloudOcr:
+  deepseek:
+    # -- Optional base URL override (DEEPSEEK_BASE_URL, defaults to https://api.deepseek.com)
+    baseUrl: ""
+    # -- Optional exact full OCR endpoint URL override (DEEPSEEK_OCR_URL)
+    endpointUrl: ""
+    # -- Existing Secret holding the DeepSeek API key (DEEPSEEK_API_KEY)
+    apiKeySecret:
+      name: ""
+      key: "api-key"
+  awsTextract:
+    # -- Textract region override (AWS_TEXTRACT_REGION; falls back to AWS_REGION / us-east-1)
+    region: ""
+    # -- Optional VPC / custom endpoint override (AWS_TEXTRACT_ENDPOINT)
+    endpointUrl: ""
+    # -- Optional static AWS credentials Secret (leave empty for EKS IRSA / EC2 IMDSv2)
+    credentialsSecret:
+      name: ""
+      accessKeyIdKey: "access-key-id"
+      secretAccessKeyKey: "secret-access-key"
+  gcpDocumentAi:
+    # -- GCP project ID (GCP_DOCUMENTAI_PROJECT_ID)
+    projectId: ""
+    # -- Processor location: "us", "eu", or "asia" (GCP_DOCUMENTAI_LOCATION)
+    location: "us"
+    # -- Document AI processor ID (GCP_DOCUMENTAI_PROCESSOR_ID)
+    processorId: ""
+    # -- Optional processor version ID (GCP_DOCUMENTAI_PROCESSOR_VERSION)
+    processorVersion: ""
+    # -- Optional quota project ID sent via x-goog-user-project (GCP_DOCUMENTAI_QUOTA_PROJECT)
+    quotaProjectId: ""
+    # -- Optional existing Secret holding GCP credentials JSON (service_account or external_account WIF JSON).
+    # Mounted at /etc/xberg/gcp/credentials.json (GOOGLE_APPLICATION_CREDENTIALS).
+    # Leave empty when using GKE Workload Identity (annotate serviceAccount.annotations instead).
+    credentialsSecret:
+      name: ""
+      key: "credentials.json"
 
 # -- Independently scalable Temporal worker pools (`xberg worker --queues <queues>`)
 workers:

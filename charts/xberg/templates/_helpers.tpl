@@ -115,19 +115,19 @@ Common Temporal and S3/MinIO environment variables shared by API, MCP, and Worke
 {{- end }}
 {{- with .Values.temporal.taskQueues }}
 {{- if .cpu }}
-- name: XBERG_QUEUE_CPU
+- name: XBERG_TEMPORAL_CPU_QUEUE
   value: {{ .cpu | quote }}
 {{- end }}
 {{- if .ocr }}
-- name: XBERG_QUEUE_OCR
+- name: XBERG_TEMPORAL_OCR_QUEUE
   value: {{ .ocr | quote }}
 {{- end }}
 {{- if .llm }}
-- name: XBERG_QUEUE_LLM
+- name: XBERG_TEMPORAL_LLM_QUEUE
   value: {{ .llm | quote }}
 {{- end }}
 {{- if .embed }}
-- name: XBERG_QUEUE_EMBED
+- name: XBERG_TEMPORAL_EMBED_QUEUE
   value: {{ .embed | quote }}
 {{- end }}
 {{- end }}
@@ -157,6 +157,86 @@ Common Temporal and S3/MinIO environment variables shared by API, MCP, and Worke
     secretKeyRef:
       name: {{ .name | quote }}
       key: {{ .secretAccessKeyKey | default "secret-access-key" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Optional cloud OCR environment variables (DeepSeek API, AWS Textract, GCP Document AI)
+injected into Worker pods. Leave secrets empty when using EKS IRSA or GKE Workload Identity.
+*/}}
+{{- define "xberg.cloudOcrEnv" -}}
+{{- with .Values.cloudOcr }}
+{{- with .deepseek }}
+{{- if .baseUrl }}
+- name: DEEPSEEK_BASE_URL
+  value: {{ .baseUrl | quote }}
+{{- end }}
+{{- if .endpointUrl }}
+- name: DEEPSEEK_OCR_URL
+  value: {{ .endpointUrl | quote }}
+{{- end }}
+{{- with .apiKeySecret }}
+{{- if .name }}
+- name: DEEPSEEK_API_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .key | default "api-key" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .awsTextract }}
+{{- if .region }}
+- name: AWS_TEXTRACT_REGION
+  value: {{ .region | quote }}
+{{- end }}
+{{- if .endpointUrl }}
+- name: AWS_TEXTRACT_ENDPOINT
+  value: {{ .endpointUrl | quote }}
+{{- end }}
+{{- with .credentialsSecret }}
+{{- if .name }}
+- name: AWS_ACCESS_KEY_ID
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .accessKeyIdKey | default "access-key-id" | quote }}
+- name: AWS_SECRET_ACCESS_KEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .name | quote }}
+      key: {{ .secretAccessKeyKey | default "secret-access-key" | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .gcpDocumentAi }}
+{{- if .projectId }}
+- name: GCP_DOCUMENTAI_PROJECT_ID
+  value: {{ .projectId | quote }}
+{{- end }}
+{{- if .location }}
+- name: GCP_DOCUMENTAI_LOCATION
+  value: {{ .location | quote }}
+{{- end }}
+{{- if .processorId }}
+- name: GCP_DOCUMENTAI_PROCESSOR_ID
+  value: {{ .processorId | quote }}
+{{- end }}
+{{- if .processorVersion }}
+- name: GCP_DOCUMENTAI_PROCESSOR_VERSION
+  value: {{ .processorVersion | quote }}
+{{- end }}
+{{- if .quotaProjectId }}
+- name: GCP_DOCUMENTAI_QUOTA_PROJECT
+  value: {{ .quotaProjectId | quote }}
+{{- end }}
+{{- with .credentialsSecret }}
+{{- if .name }}
+- name: GOOGLE_APPLICATION_CREDENTIALS
+  value: "/etc/xberg/gcp/credentials.json"
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

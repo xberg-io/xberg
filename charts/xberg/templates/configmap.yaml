@@ -1,0 +1,11 @@
+{{- if .Values.xberg.configToml }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "xberg.fullname" . }}-config
+  labels:
+    {{- include "xberg.labels" . | nindent 4 }}
+data:
+  xberg.toml: |
+    {{- .Values.xberg.configToml | nindent 4 }}
+{{- end }}

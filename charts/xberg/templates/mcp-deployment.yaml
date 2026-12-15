@@ -14,9 +14,14 @@ spec:
       app.kubernetes.io/component: mcp
   template:
     metadata:
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.xberg.configToml }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.xberg.configToml }}
+        checksum/xberg-config: {{ .Values.xberg.configToml | sha256sum }}
+        {{- end }}
       {{- end }}
       labels:
         {{- include "xberg.selectorLabels" . | nindent 8 }}
@@ -36,7 +41,11 @@ spec:
             {{- toYaml .Values.securityContext | nindent 12 }}
           image: {{ include "xberg.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.xberg.configToml }}
+          args: ["mcp", "--config", "/etc/xberg/xberg.toml", "--transport", "http", "--host", "0.0.0.0", "--port", "8001"]
+          {{- else }}
           args: ["mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8001"]
+          {{- end }}
           ports:
             - name: mcp-http
               containerPort: 8001
@@ -66,9 +75,20 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.xberg.configToml }}
+            - name: xberg-config
+              mountPath: /etc/xberg/xberg.toml
+              subPath: xberg.toml
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.xberg.configToml }}
+        - name: xberg-config
+          configMap:
+            name: {{ include "xberg.fullname" . }}-config
+        {{- end }}
       {{- with (.Values.mcp.nodeSelector | default .Values.nodeSelector) }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

@@ -291,12 +291,13 @@ skip_human_review = true
 ## Deployment (Docker & Kubernetes)
 
 - **Docker Compose:** See [docker/docker-compose.temporal.yml](docker/docker-compose.temporal.yml) and [docker/README.md](docker/README.md) to run separate `api`, `mcp`, `worker-cpu`, `worker-ocr`, `worker-llm`, and `worker-embed` containers against your Temporal + S3/MinIO cluster.
-- **Kubernetes (Helm):** See [charts/xberg/README.md](charts/xberg/README.md) for separate API, optional MCP HTTP, and independently scalable per-queue worker Deployments & HPAs.
+- **Kubernetes (Helm + WIF/IRSA Guide):** See [docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md) and [charts/xberg/README.md](charts/xberg/README.md) for production recipes covering EKS IRSA (AWS Textract + S3), GKE Workload Identity & non-GKE WIF (GCP Document AI), DeepSeek API, server-wide `xberg.toml` ConfigMaps, and per-queue worker HPAs.
 
 ---
 
 ## Extending Xberg & Documentation
 
+- **[docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md)** — Production Kubernetes + Helm guide (EKS IRSA, GKE Workload Identity, cross-cloud GCP WIF, DeepSeek API, `xberg.toml` ConfigMap, worker HPA sizing).
 - **[crates/xberg-temporal/README.md](crates/xberg-temporal/README.md)** — Temporal workflows, activities, task queues, S3 layout, custom plugins (`OcrBackend`, `DocumentExtractor`, `PostProcessor`, `Validator`, `EmbeddingBackend`, `Renderer`), and building custom worker binaries.
 - **[crates/xberg-cli/README.md](crates/xberg-cli/README.md)** — Full CLI command reference (`extract`, `batch`, `worker`, `job`, `serve`, `mcp`, `chunk`, `embed`, `cache`, etc.).
 - **[TEMPORAL_MIGRATION_PLAN.md](TEMPORAL_MIGRATION_PLAN.md)** — Architecture decisions, error classification, and completed migration checklist.
