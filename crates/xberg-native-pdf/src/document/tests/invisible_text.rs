@@ -401,10 +401,22 @@ fn painting_spans_follow_the_white_text_rule_of_the_span_read() {
         !shown(&painting, "Hidden") && !shown(&painting, "Layer"),
         "{painting:?}"
     );
-    let (_, bridge) = document
+    let (transcript, bridge) = document
         .extract_painting_text_and_spans(0)
         .expect("fixture page extracts");
-    assert!(shown(&texts(bridge), "Hidden"));
+    assert!(shown(&texts(bridge.clone()), "Hidden"));
+    let spans_only = document
+        .extract_painting_and_white_spans(0)
+        .expect("fixture page extracts");
+    assert_eq!(texts(spans_only), texts(bridge));
+    let text_only = document
+        .extract_text_without_nonpainting_glyphs(0)
+        .expect("fixture page extracts");
+    assert_eq!(text_only, transcript);
+    assert!(
+        text_only.contains("Hidden") && !text_only.contains("Layer"),
+        "{text_only:?}"
+    );
 
     document.set_keep_white_text(true);
     let painting = texts(document.extract_painting_spans(0).expect("fixture page extracts"));

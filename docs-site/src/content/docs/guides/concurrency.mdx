@@ -163,6 +163,8 @@ For a fixed list of documents, prefer `extract_batch`. It divides the budget bet
 
 Some things can still wait forever in such a child: Rayon work that a dependency starts outside those stages (Candle models, for example), Rayon work the parent did through another library before xberg first ran, and dropping a model engine that the parent loaded, through `clear_engine_caches`, `evict_model`, `set_engine_cache_limit` or a change of the ONNX Runtime session options. For those, load xberg's models after the fork, or start workers with the spawn method.
 
+On Linux, tokio's `parking_lot` feature can also make a forked child hang, at random, on a lost wakeup. The Rust library, the CLI and the Python and Node.js packages do not enable it, but Cargo merges features across a build, so an application that enables it, directly or through tokio's `full` feature, can still hit this. The PHP extension and the C library (used by the Go, Java, C# and Zig bindings) are built with `full`.
+
 ## See Also
 
 - [CLI Reference](/reference/cli/) - `--max-threads`, `--max-concurrent` and `--max-concurrent-ocr` flags
