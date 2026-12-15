@@ -9893,7 +9893,7 @@ mod tests {
         for (paragraphs, _) in &cells {
             row.cells.push(TableCell {
                 paragraphs: paragraphs.clone(),
-                properties: None,
+                ..Default::default()
             });
         }
         table.rows.push(row);

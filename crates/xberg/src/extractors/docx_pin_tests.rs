@@ -106,7 +106,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "e432270a0421cbac3f379211b4f41c65920eacfce58e630ce71bdcc11119d2ea",
+        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -116,7 +116,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "e432270a0421cbac3f379211b4f41c65920eacfce58e630ce71bdcc11119d2ea",
+        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -126,7 +126,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "069c1feb485172181cabd19c4f1ba44489eac2cf4af9c5e9fb07657d28a56c48",
+        digest: "167ae18f7ec845fecd8ddf617095948790adcecee798c94e185f6c40e334ad6d",
     },
     Case {
         fixture: "docx/word_tables.docx",
@@ -136,7 +136,7 @@ const CASES: &[Case] = &[
         images: 0,
         tables: 5,
         pages: 1,
-        digest: "e432270a0421cbac3f379211b4f41c65920eacfce58e630ce71bdcc11119d2ea",
+        digest: "46349feea6c010efa465ee600437f55cab04f4493dce98bc8d3afc6e7f404f7e",
     },
     Case {
         fixture: "docx/quarterly_operations_report.docx",
