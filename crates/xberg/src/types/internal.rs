@@ -878,7 +878,7 @@ impl InternalElement {
     /// `None` for a bodiless admonition, whose text is only its label.
     pub(crate) fn admonition_body(&self) -> Option<&str> {
         let has_body = self.attributes.as_ref()?.contains_key(ADMONITION_BODY_ATTRIBUTE);
-        (has_body && !self.text.is_empty()).then_some(self.text.as_str())
+        has_body.then_some(self.text.as_str())
     }
 
     /// The literal source list-marker text, if one was captured (see

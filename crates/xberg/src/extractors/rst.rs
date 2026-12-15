@@ -1093,7 +1093,7 @@ impl RstExtractor {
                 // The body may start on the directive line itself: `.. note:: Text`.
                 let directive = trimmed.strip_prefix(".. ").unwrap_or("");
                 let (kind, inline_body) = directive.split_once("::").unwrap_or((directive, ""));
-                let idx = b.push_admonition(kind.trim(), None, None);
+                let idx = b.push_admonition(kind, None, None);
                 i += 1;
                 let mut admonition_text = inline_body.trim().to_string();
                 while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
@@ -2259,7 +2259,7 @@ Second paragraph.
 
     #[test]
     fn should_keep_an_admonition_body_that_starts_on_the_directive_line() {
-        let rst = "Intro.\n\n.. note:: Back up your data first.\n   Then run the upgrade.\n\n.. tip:: Short tip.\n";
+        let rst = "Intro.\n\n.. note:: Back up your data first.\n   Then run the upgrade.\n\n.. tip:: Short tip.\n\n.. warning:: Run a::b first.\n";
         let admonitions: Vec<(String, String)> = RstExtractor::build_internal_document(rst, false)
             .elements
             .iter()
@@ -2282,6 +2282,7 @@ Second paragraph.
                     "Back up your data first. Then run the upgrade.".to_string()
                 ),
                 ("tip".to_string(), "Short tip.".to_string()),
+                ("warning".to_string(), "Run a::b first.".to_string()),
             ]
         );
     }

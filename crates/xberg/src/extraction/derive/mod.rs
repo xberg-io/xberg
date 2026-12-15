@@ -296,7 +296,7 @@ fn push_admonition_body(ds: &mut DocumentStructure, admonition_idx: NodeIndex, e
     }
     let text = std::mem::take(&mut elem.text);
     let annotations = std::mem::take(&mut ds.nodes[admonition_idx.0 as usize].annotations);
-    push_node_with_annotations(
+    let body_idx = push_node_with_annotations(
         ds,
         &[(elem.depth, admonition_idx)],
         NodeContent::Paragraph { text },
@@ -304,6 +304,8 @@ fn push_admonition_body(ds: &mut DocumentStructure, admonition_idx: NodeIndex, e
         annotations,
         index,
     );
+    // The `kind` and `title` attributes describe the admonition, not its body.
+    ds.nodes[body_idx.0 as usize].attributes = None;
 }
 
 /// Handle a `Heading` element: wraps it in a derived `Group` node (so later siblings

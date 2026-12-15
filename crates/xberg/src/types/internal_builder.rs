@@ -701,8 +701,12 @@ impl InternalDocumentBuilder {
     }
 
     /// Give an admonition its body, in place of the label `push_admonition` stored as its text.
-    /// The body is recorded explicitly, so a body equal to the label is still a body.
+    /// The body is recorded explicitly, so a body equal to the label is still a body. An empty
+    /// body is ignored and the admonition keeps its label.
     pub fn set_admonition_body(&mut self, index: u32, text: &str) {
+        if text.is_empty() {
+            return;
+        }
         if let Some(elem) = self.doc.elements.get_mut(index as usize) {
             elem.text = text.into();
             elem.attributes
