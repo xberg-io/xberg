@@ -283,7 +283,8 @@ async fn redact_counted(
             // NER mentions are matched by text, so offsets into this second input are never applied. ~keep
             let annotation_text = annotation_text(result);
             if !annotation_text.is_empty() {
-                entities.extend(collect_ner_entities(&annotation_text, ner_config, &active).await?);
+                let found = collect_ner_entities(&annotation_text, ner_config, &active).await?;
+                entities.extend(split_at_field_breaks(found));
             }
             entities
         }
@@ -316,6 +317,26 @@ fn annotation_text(result: &ExtractedDocument) -> String {
         .filter(|text| !text.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Cut each mention at the line breaks `annotation_text` puts between fields. A mention the
+/// backend reads across two fields matches neither field's text, so each part is redacted alone.
+#[cfg(feature = "ner")]
+fn split_at_field_breaks(entities: Vec<Entity>) -> Vec<Entity> {
+    entities
+        .into_iter()
+        .flat_map(|entity| {
+            entity
+                .text
+                .split('\n')
+                .filter(|part| !part.trim().is_empty())
+                .map(|part| Entity {
+                    text: part.to_string(),
+                    ..entity.clone()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }
 
 /// Rewrite every text-bearing field on `result` and populate its audit report.
@@ -2126,6 +2147,19 @@ mod tests {
             end,
             confidence: Some(0.99),
         }
+    }
+
+    #[cfg(feature = "ner")]
+    #[test]
+    fn a_mention_across_two_annotation_fields_is_cut_at_the_break() {
+        let found = vec![
+            entity(EntityCategory::Person, "Jane Doe\nJr.", 0, 13),
+            entity(EntityCategory::Person, "Zarnak Quorlim", 14, 28),
+        ];
+
+        let texts: Vec<String> = split_at_field_breaks(found).into_iter().map(|e| e.text).collect();
+
+        assert_eq!(texts, ["Jane Doe", "Jr.", "Zarnak Quorlim"]);
     }
 
     fn generated_literal_terms(

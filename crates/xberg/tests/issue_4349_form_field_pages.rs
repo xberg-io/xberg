@@ -49,12 +49,12 @@ fn make_form_pdf() -> Vec<u8> {
     let same_kid = "<< /Type /Annot /Subtype /Widget /Parent 14 0 R /Rect [20 600 40 620] >>";
 
     assemble_pdf(&[
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 14 0 R 17 0 R] >> >>",
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 14 0 R 17 0 R 18 0 R 21 0 R 25 0 R] >> >>",
         "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [12 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [12 0 R 23 0 R] >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] \
-         /Annots [6 0 R 7 0 R 8 0 R 9 0 R 13 0 R 15 0 R 16 0 R] >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>",
+         /Annots [6 0 R 7 0 R 8 0 R 9 0 R 13 0 R 15 0 R 16 0 R 19 0 R 24 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [25 0 R] >>",
         &with_p,
         &without_p,
         &annots_over_p,
@@ -67,6 +67,18 @@ fn make_form_pdf() -> Vec<u8> {
         same_kid,
         same_kid,
         &p_only,
+        // A field with one placed widget and one on no page has no page.
+        "<< /FT /Tx /T (half_placed) /Kids [19 0 R 20 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 18 0 R /Rect [20 500 40 520] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 18 0 R /Rect [20 450 40 470] >>",
+        // Two fields that list each other as kids, with widgets on pages 1 and 2: a page read
+        // before the cycle closes must not stick.
+        "<< /FT /Tx /T (cycle_a) /Kids [22 0 R 23 0 R] >>",
+        "<< /FT /Tx /T (cycle_b) /Parent 21 0 R /Kids [21 0 R 24 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 21 0 R /Rect [20 400 40 420] >>",
+        "<< /Type /Annot /Subtype /Widget /Parent 22 0 R /Rect [20 350 40 370] >>",
+        // An empty `/Kids` leaves the widget's own placement to decide.
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (empty_kids) /Kids [] /Rect [20 300 40 320] >>",
     ])
 }
 
@@ -91,6 +103,14 @@ fn form_fields_report_the_page_of_their_widget() {
         ("across_pages", Some(1)),
         ("across_pages", Some(2)),
         ("annots_over_p", Some(2)),
+        ("cycle_a", None),
+        ("cycle_a", Some(1)),
+        ("cycle_a.cycle_b", None),
+        ("cycle_a.cycle_b", Some(2)),
+        ("empty_kids", Some(3)),
+        ("half_placed", None),
+        ("half_placed", None),
+        ("half_placed", Some(2)),
         ("one_page", Some(2)),
         ("one_page", Some(2)),
         ("one_page", Some(2)),

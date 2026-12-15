@@ -8,18 +8,20 @@ use std::collections::HashMap;
 /// The pages that the widgets of one field subtree sit on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Placement {
-    Nowhere,
+    /// No widget seen yet: the identity of `merge`.
+    Empty,
     Page(usize),
-    Several,
+    /// A widget on no page, widgets on different pages, or a subtree that could not be read.
+    Unresolved,
 }
 
 impl Placement {
     fn merge(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Nowhere, other) => other,
-            (this, Self::Nowhere) => this,
+            (Self::Empty, other) => other,
+            (this, Self::Empty) => this,
             (this, other) if this == other => this,
-            _ => Self::Several,
+            _ => Self::Unresolved,
         }
     }
 }
@@ -29,7 +31,8 @@ struct PageLookup<'a> {
     pages: HashMap<ObjectRef, usize>,
     /// Built on the first widget placed.
     annotated: Option<HashMap<ObjectRef, usize>>,
-    /// Also ends a `/Kids` cycle: a field reads as `Nowhere` while its subtree is walked.
+    /// Also ends a `/Kids` cycle: a field reads as `Unresolved` while its subtree is walked, so a
+    /// field that reaches itself through its kids gets no page.
     placements: HashMap<ObjectRef, Placement>,
 }
 
@@ -39,9 +42,9 @@ impl PageLookup<'_> {
             return *placement;
         }
         if depth > MAX_FIELD_DEPTH {
-            return Placement::Nowhere;
+            return Placement::Unresolved;
         }
-        self.placements.insert(field, Placement::Nowhere);
+        self.placements.insert(field, Placement::Unresolved);
         let placement = self.read_placement(field, depth);
         self.placements.insert(field, placement);
         placement
@@ -49,19 +52,19 @@ impl PageLookup<'_> {
 
     fn read_placement(&mut self, field: ObjectRef, depth: usize) -> Placement {
         let Ok(object) = self.doc.load_object_shared(field) else {
-            return Placement::Nowhere;
+            return Placement::Unresolved;
         };
         let Some(dict) = object.as_dict() else {
-            return Placement::Nowhere;
+            return Placement::Unresolved;
         };
         let kids = dict
             .get("Kids")
             .and_then(|kids| FormExtractor::resolve_object(self.doc, kids).ok());
-        if let Some(kids) = kids.as_ref().and_then(Object::as_array) {
+        if let Some(kids) = kids.as_ref().and_then(Object::as_array).filter(|kids| !kids.is_empty()) {
             return kids
                 .iter()
                 .filter_map(Object::as_reference)
-                .fold(Placement::Nowhere, |placement, kid| {
+                .fold(Placement::Empty, |placement, kid| {
                     placement.merge(self.place(kid, depth + 1))
                 });
         }
@@ -72,7 +75,7 @@ impl PageLookup<'_> {
                     .and_then(Object::as_reference)
                     .and_then(|page| self.pages.get(&page).copied())
             })
-            .map_or(Placement::Nowhere, Placement::Page)
+            .map_or(Placement::Unresolved, Placement::Page)
     }
 
     /// The first page whose `/Annots` holds `widget`.
@@ -123,7 +126,7 @@ impl FormExtractor {
             .iter()
             .map(|field| match lookup.place(field.object_ref?, 0) {
                 Placement::Page(index) => Some(index),
-                Placement::Nowhere | Placement::Several => None,
+                Placement::Empty | Placement::Unresolved => None,
             })
             .collect()
     }
