@@ -812,9 +812,9 @@ mod tests {
     #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
     #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
     impl CacheBackend for StubCacheBackend {
-        async fn get(&self, _key: &str) -> Option<Vec<u8>> {
+        async fn get(&self, _key: &str) -> crate::Result<Option<bytes::Bytes>> {
             self.gets.fetch_add(1, Ordering::SeqCst);
-            Some(self.cached_payload.clone())
+            Ok(Some(bytes::Bytes::from(self.cached_payload.clone())))
         }
 
         async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<Duration>) {
@@ -873,13 +873,15 @@ mod tests {
     #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
     #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
     impl CacheBackend for InMemoryCacheBackend {
-        async fn get(&self, key: &str) -> Option<Vec<u8>> {
+        async fn get(&self, key: &str) -> crate::Result<Option<bytes::Bytes>> {
             self.gets.fetch_add(1, Ordering::SeqCst);
-            self.store
+            Ok(self
+                .store
                 .lock()
                 .expect("in-memory cache mutex poisoned")
                 .get(key)
                 .cloned()
+                .map(bytes::Bytes::from))
         }
 
         async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<Duration>) {
@@ -889,6 +891,71 @@ mod tests {
                 .expect("in-memory cache mutex poisoned")
                 .insert(key.to_string(), value);
         }
+    }
+
+    /// A [`CacheBackend`] whose reads always fail, counting lookups and writes.
+    struct FailingCacheBackend {
+        gets: AtomicUsize,
+        puts: AtomicUsize,
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
+    #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
+    impl CacheBackend for FailingCacheBackend {
+        async fn get(&self, _key: &str) -> crate::Result<Option<bytes::Bytes>> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            Err(crate::XbergError::Other("cache backend unreachable".to_string()))
+        }
+
+        async fn put(&self, _key: &str, _value: Vec<u8>, _ttl: Option<Duration>) {
+            self.puts.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    // Revert line: in `extract_impl::cache_lookup`, return the error instead of mapping
+    // `Err` to `None` (e.g. `?` through a `Result`) and these tests fail.
+    #[tokio::test]
+    async fn should_treat_cache_read_error_as_miss_and_still_extract() {
+        let cache = Arc::new(FailingCacheBackend {
+            gets: AtomicUsize::new(0),
+            puts: AtomicUsize::new(0),
+        });
+        let engine = Engine::builder().with_cache_backend(cache.clone()).build();
+        let input = ExtractInput::from_bytes(b"fresh content".to_vec(), "text/plain", None);
+
+        let output = engine.extract(input, &ExtractionConfig::default()).await.unwrap();
+
+        assert_eq!(output.results.len(), 1);
+        assert!(output.results[0].content.contains("fresh content"));
+        assert_eq!(
+            cache.gets.load(Ordering::SeqCst),
+            1,
+            "the failing backend must be consulted"
+        );
+        assert_eq!(
+            cache.puts.load(Ordering::SeqCst),
+            1,
+            "the fresh result is still written back"
+        );
+    }
+
+    #[tokio::test]
+    async fn should_treat_cache_read_error_as_miss_in_batch_extraction() {
+        let cache = Arc::new(FailingCacheBackend {
+            gets: AtomicUsize::new(0),
+            puts: AtomicUsize::new(0),
+        });
+        let engine = Engine::builder().with_cache_backend(cache.clone()).build();
+        let inputs = vec![ExtractInput::from_bytes(b"batch content".to_vec(), "text/plain", None)];
+
+        let output = engine
+            .extract_batch(inputs, &ExtractionConfig::default())
+            .await
+            .unwrap();
+
+        assert_eq!(output.results.len(), 1);
+        assert!(output.results[0].content.contains("batch content"));
+        assert!(cache.gets.load(Ordering::SeqCst) >= 1);
     }
 
     fn legacy_item_key(input: &ExtractInput, config: &ExtractionConfig) -> String {

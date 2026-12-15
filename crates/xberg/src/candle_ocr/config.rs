@@ -230,12 +230,14 @@ where
     // candle backend option struct declares any of these fields, so strip exactly those known
     // pipeline hint keys before the `deny_unknown_fields` deserialize below -- which keeps
     // reporting a real typo in a candle-specific option (any other unknown key) as the
-    // validation error it is.
+    // validation error it is. `use_cache` is stripped too: the image and PDF extractors stamp it
+    // there when `ExtractionConfig::use_cache` is false.
     let mut value = value.clone();
     if let Some(obj) = value.as_object_mut() {
         obj.remove(crate::core::config::ocr::SOURCE_DPI_BACKEND_OPTION);
         obj.remove(crate::core::config::ocr::PAGE_ROTATION_DEGREES_BACKEND_OPTION);
         obj.remove(crate::core::config::ocr::KNOWN_FULL_PAGE_SCAN_BACKEND_OPTION);
+        obj.remove("use_cache");
     }
     serde_json::from_value(value)
         .map_err(|error| XbergError::validation(format!("invalid {backend_name} backend_options: {error}")))
@@ -511,6 +513,17 @@ mod tests {
         let paddle_mixed: PaddleOcrVlBackendOptions =
             parse_backend_options(Some(&mixed), "candle-paddleocr-vl").unwrap();
         assert_eq!(paddle_mixed.task, Some(PaddleOcrVlTaskKind::Table));
+    }
+
+    #[test]
+    fn should_ignore_use_cache_key_in_candle_backend_options() {
+        // Disabling `ExtractionConfig::use_cache` forwards this key into every backend's options.
+        let value = serde_json::json!({"use_cache": false});
+
+        parse_backend_options::<TrocrBackendOptions>(Some(&value), "candle-trocr").unwrap();
+        parse_backend_options::<PaddleOcrVlBackendOptions>(Some(&value), "candle-paddleocr-vl").unwrap();
+        parse_backend_options::<GlmOcrBackendOptions>(Some(&value), "candle-glm-ocr").unwrap();
+        parse_backend_options::<DeepseekOcrBackendOptions>(Some(&value), "candle-deepseek-ocr").unwrap();
     }
 
     #[test]

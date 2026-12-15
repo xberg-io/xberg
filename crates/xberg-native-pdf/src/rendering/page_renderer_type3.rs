@@ -90,11 +90,18 @@ impl PageRenderer {
         // shared with the outline text path for a consistent cursor. ~keep
         let string_advance = self.text_rasterizer.measure_text(text, gs, &self.fonts);
 
-        let font_dict_obj = resources
-            .as_dict()
-            .and_then(|rd| rd.get("Font"))
-            .and_then(|f| doc.resolve_object(f).ok())
-            .and_then(|fonts| fonts.as_dict().and_then(|fd| fd.get(font_name)).cloned())
+        let font_dict_obj = self
+            .ext_g_state_fonts
+            .get(font_name)
+            .filter(|(selected, _)| Arc::ptr_eq(selected, &font_info))
+            .map(|(_, reference)| reference.clone())
+            .or_else(|| {
+                resources
+                    .as_dict()
+                    .and_then(|rd| rd.get("Font"))
+                    .and_then(|f| doc.resolve_object(f).ok())
+                    .and_then(|fonts| fonts.as_dict().and_then(|fd| fd.get(font_name)).cloned())
+            })
             .and_then(|fref| doc.resolve_object(&fref).ok());
         let font_dict = match font_dict_obj.as_ref().and_then(|o| o.as_dict()) {
             Some(d) => d,
@@ -130,6 +137,7 @@ impl PageRenderer {
         // caches for the duration of the glyph descriptions (mirrors the Form
         // XObject path so CharProcs that reference fonts / XObjects resolve). ~keep
         let saved_fonts = self.fonts.clone();
+        let saved_ext_g_state_fonts = self.ext_g_state_fonts.clone();
         let saved_color_spaces = self.color_spaces.clone();
         let _ = self.load_resources(doc, &font_resources);
 
@@ -179,6 +187,7 @@ impl PageRenderer {
         }
 
         self.fonts = saved_fonts;
+        self.ext_g_state_fonts = saved_ext_g_state_fonts;
         self.color_spaces = saved_color_spaces;
         Ok(string_advance)
     }
