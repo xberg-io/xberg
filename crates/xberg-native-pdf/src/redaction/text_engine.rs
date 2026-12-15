@@ -637,7 +637,13 @@ pub fn redact_text_stream(
     }
 
     result.excessive_nesting = too_deep && !regions.is_empty();
-    result.operators = out;
+    // With nothing to redact nothing is refused, so the rewrite, which anchors each show from the
+    // text state, must not run on a state a deeper `Q` could not restore. ~keep
+    result.operators = if too_deep && regions.is_empty() {
+        ops.to_vec()
+    } else {
+        out
+    };
     result
 }
 
@@ -1054,5 +1060,6 @@ mod tests {
         assert!(redact_text_stream(&ops, &r, DEFAULT_EDGE_PADDING, &Stub).excessive_nesting);
         let unredacted = redact_text_stream(&ops, &RegionSet::new(0), DEFAULT_EDGE_PADDING, &Stub);
         assert!(!unredacted.excessive_nesting);
+        assert_eq!(unredacted.operators, ops);
     }
 }

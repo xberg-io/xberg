@@ -1139,13 +1139,7 @@ fn forward_scan_ctm(
         if b == b'/' {
             let name_start = i + 1;
             i += 1;
-            while i < len
-                && !data[i].is_ascii_whitespace()
-                && !matches!(
-                    data[i],
-                    b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-                )
-            {
+            while i < len && !is_whitespace_or_delimiter(data[i]) {
                 i += 1;
             }
             last_name = Some(crate::lexer::decode_name_escapes(&data[name_start..i]));
@@ -6922,6 +6916,8 @@ mod tests {
             (&b"/F1 12 Tf q /F\xE9 24 Tf BT (ABC) Tj ET Q\n"[..], "F\u{e9}"),
             (&b"/F1 12 Tf /G\xE9 gs BT (ABC) Tj ET\n"[..], "G\u{e9}"),
             (&b"BT /F\xE9 12 Tf (ABC) Tj ET\n"[..], "F\u{e9}"),
+            // NUL is white space (§7.2.2), so it ends the name. ~keep
+            (&b"/F\xE9\x00 24 Tf q BT (ABC) Tj ET Q\n"[..], "F\u{e9}"),
         ] {
             assert_eq!(shown_font(head, "G\u{e9}").as_deref(), Some(expected), "{head:?}");
         }
