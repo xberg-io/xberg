@@ -66,7 +66,9 @@ impl PdfDocument {
             .trailer
             .as_dict()
             .ok_or_else(|| crate::error::Error::InvalidPdf("the trailer is not a dictionary".to_string()))?;
-        let (first_annotation_id, next_size) = new_object_numbers(trailer_dict, highest_page_id, annotations.len())?;
+        // `/Size` can be stale, so the known object numbers bound the new ones too. ~keep
+        let highest_id = self.all_object_ids().last().copied().unwrap_or(0).max(highest_page_id);
+        let (first_annotation_id, next_size) = new_object_numbers(trailer_dict, highest_id, annotations.len())?;
 
         // The new xref must chain to the previous one. Without `/Prev` the
         // rewritten page objects would be the only reachable definitions and every
@@ -190,7 +192,7 @@ impl PdfDocument {
 /// The first free object number for `count` new annotations, and the trailer `/Size` that follows them.
 fn new_object_numbers(
     trailer: &std::collections::HashMap<String, crate::object::Object>,
-    highest_page_id: u32,
+    highest_id: u32,
     count: usize,
 ) -> Result<(u32, u32)> {
     let size = trailer
@@ -198,9 +200,7 @@ fn new_object_numbers(
         .and_then(crate::object::Object::as_integer)
         .and_then(|value| u32::try_from(value).ok())
         .unwrap_or(0);
-    // `detached`: whether an annotation id collides with a reachable object
-    // id. `Size` normally exceeds every id, so a valid file never collides. ~keep
-    let first = size.max(highest_page_id.saturating_add(1)).max(1);
+    let first = size.max(highest_id.saturating_add(1)).max(1);
     let next_size = u32::try_from(count)
         .ok()
         .and_then(|count| first.checked_add(count))

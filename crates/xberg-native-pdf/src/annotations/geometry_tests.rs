@@ -487,3 +487,22 @@ fn an_empty_batch_returns_the_source_unchanged() {
         source
     );
 }
+
+#[test]
+fn a_stale_trailer_size_does_not_overwrite_an_existing_object() {
+    let mut source = two_page_document();
+    let size = source
+        .windows(7)
+        .position(|window| window == b"/Size 6")
+        .expect("the trailer declares /Size");
+    source[size..size + 7].copy_from_slice(b"/Size 4");
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+
+    let appended = String::from_utf8_lossy(&written[source.len()..]).into_owned();
+    assert!(appended.contains("6 0 obj\n"), "{appended}");
+    assert!(appended.contains("/Size 7"), "{appended}");
+    assert_eq!(contents_by_page(written), [vec!["existing", "new"], vec![]]);
+}

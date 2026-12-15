@@ -229,6 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **pdf:** appending a polygon annotation to a PDF whose trailer `/Size` is too small no longer reuses the number of an existing object and so replaces it.
 - **runtime:** a process that forks after using xberg no longer hangs at random in the child on Linux: liter-llm 3.0.6 stops turning on tokio's `parking_lot` feature, so the Rust library, the CLI and the Python and Node.js packages build without it. The PHP extension and the C library behind the Go, Java, C# and Zig bindings still enable it through tokio's `full` feature (#3849).
 - **asciidoc:** a table's `cols` attribute that is a single number (`[cols=3]`) is read as that many columns, and `;` separates column specs like `,` does (`[cols="1;2;1"]`). Before, both counted as one column, so a table written one cell per line came out as one-column rows. Repeat counts are added with saturation, so `[cols="18446744073709551615*;1"]` no longer overflows (#4232).
 - **asciidoc:** a `<<<` page break and a `'''` thematic break (three or more characters) on a line that starts a block are read as markup instead of being kept as paragraph text: `<<<` becomes a page break and `'''` is dropped. Block attributes and a block title written before either break are cleared there, as other blocks clear them, so they no longer apply to the block after it (#4235).
