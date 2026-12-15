@@ -925,6 +925,8 @@ fn outcomes_from_uncapped_page(
         page_image_position += 1;
         if page_dimensions.is_some_and(|(width, height)| covers_full_page(&handle.bbox, width, height)) {
             outcomes.push(skipped_image_outcome(handle, page_number, alt_text));
+            // The image's /SMask is skipped with it rather than listed as a second entry. ~keep
+            soft_mask_applied = true;
             continue;
         }
         if let Some(decoded) = decode_handle(handle, page_idx, page_number, alt_text) {

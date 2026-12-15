@@ -835,3 +835,19 @@ fn soft_mask_of_an_image_that_cannot_be_composited_is_returned_flagged_as_a_mask
         assert_eq!(images.iter().map(|image| image.is_mask).collect::<Vec<_>>(), [true]);
     }
 }
+
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+#[test]
+fn skipped_full_page_image_does_not_list_its_soft_mask() {
+    let base = image_dict(2, 2, "DeviceRGB", "/SMask 6 0 R");
+    let mask = image_dict(2, 2, "DeviceGray", "");
+    let pdf = painted_images_pdf(&[(&base, &RGB_2X2), (&mask, &[255, 128, 64, 0])]);
+    let mut doc = NativeDocument::open_bytes(&pdf).expect("open synthetic PDF");
+    // A one-point page makes the painted image cover all of it.
+    let candidates = std::collections::HashMap::from([(1, (1.0, 1.0))]);
+
+    let (images, _) = extract_images_with_data(&mut doc, false, None, None, &candidates).expect("extract images");
+
+    let formats: Vec<&str> = images.iter().map(|image| image.format.as_ref()).collect();
+    assert_eq!(formats, ["skipped"]);
+}
