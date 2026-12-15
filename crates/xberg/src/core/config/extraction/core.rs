@@ -1371,10 +1371,11 @@ impl ExtractionConfig {
     /// briefly did) would silently start returning every OCR'd standalone image's raw bytes in
     /// `images`, a public output contract change with nothing asking for it. Same three
     /// conditions as before that disjunct existed: explicit image extraction, captioning, or
-    /// QR-code detection.
+    /// QR-code detection, plus model-backed image classification, which reads the same bytes.
     pub fn wants_own_bytes_in_result(&self) -> bool {
         self.images.as_ref().is_some_and(|i| i.extract_images)
             || self.captioning.is_some()
+            || self.image_classification.is_some()
             || self.qr_codes == Some(true)
     }
 
@@ -2499,6 +2500,25 @@ mod tests {
     }
 
     /// `wants_own_bytes_in_result` is deliberately narrower and must not start echoing a
+    #[test]
+    fn image_classification_requests_image_bytes_and_keeps_them_in_the_result() {
+        let config = ExtractionConfig {
+            image_classification: Some(crate::core::config::ImageClassificationConfig {
+                llm: crate::core::config::LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                },
+                labels: crate::core::config::ImageClassificationConfig::default_labels(),
+                prompt: None,
+                min_image_area: 1_000,
+                classify_below_confidence: 0.7,
+            }),
+            ..Default::default()
+        };
+        assert!(config.needs_image_data());
+        assert!(config.wants_own_bytes_in_result());
+    }
+
     /// standalone image's bytes back just because the new opt-in turned embedded-image OCR on.
     #[test]
     fn ocr_embedded_images_does_not_widen_wants_own_bytes_in_result() {

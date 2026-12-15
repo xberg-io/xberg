@@ -221,8 +221,9 @@ fn build_prompt(labels: &[ImageKind]) -> String {
 /// Read one label out of a model response.
 ///
 /// The response is expected to be the bare label, but models wrap answers in punctuation,
-/// code fences or a short sentence, so the first configured label that appears as a whole
-/// token wins.
+/// code fences or a short sentence, so a configured label that appears as a whole token
+/// counts. A response naming two different labels, or one that negates or declines
+/// ("not", "no", "unknown"), is ambiguous and yields no kind.
 fn parse_kind(response: &str, labels: &[ImageKind]) -> Option<ImageKind> {
     let normalized: String = response
         .to_ascii_lowercase()
@@ -231,25 +232,28 @@ fn parse_kind(response: &str, labels: &[ImageKind]) -> Option<ImageKind> {
         .collect();
     let tokens: Vec<&str> = normalized.split_whitespace().collect();
 
-    // Two-token spellings first ("text block" must not be read as a bare "block").
+    if tokens
+        .iter()
+        .any(|t| matches!(*t, "not" | "no" | "unknown" | "neither"))
+    {
+        return None;
+    }
+
+    let mut found: Option<ImageKind> = None;
     for kind in labels {
         let label = label_for_kind(*kind);
-        let Some((head, tail)) = label.split_once('_') else {
-            continue;
+        let hit = match label.split_once('_') {
+            Some((head, tail)) => tokens.windows(2).any(|pair| pair[0] == head && pair[1] == tail),
+            None => tokens.contains(&label),
         };
-        if tokens.windows(2).any(|pair| pair[0] == head && pair[1] == tail) {
-            return Some(*kind);
+        if hit {
+            if found.is_some_and(|prev| prev != *kind) {
+                return None;
+            }
+            found = Some(*kind);
         }
     }
-
-    for kind in labels {
-        let label = label_for_kind(*kind);
-        if !label.contains('_') && tokens.contains(&label) {
-            return Some(*kind);
-        }
-    }
-
-    None
+    found
 }
 
 /// Whether the heuristic's verdict for this image is weak enough to spend a model call on.
@@ -411,6 +415,9 @@ async fn classify_images_with_vlm(
                     source: std::borrow::Cow::Borrowed("image-classification"),
                     message: std::borrow::Cow::Owned(format!("image classification task panicked: {join_error}")),
                 });
+                if let Some(task) = pending.pop_front() {
+                    spawn_classification_task(&mut join_set, Arc::clone(&llm), Arc::clone(&prompt), task);
+                }
                 continue;
             }
         };
@@ -634,6 +641,14 @@ mod tests {
     fn an_unparseable_response_yields_no_kind() {
         let labels = vec![ImageKind::Logo, ImageKind::Chart];
         assert_eq!(parse_kind("I cannot tell.", &labels), None);
+    }
+
+    #[test]
+    fn an_ambiguous_or_negated_response_yields_no_kind() {
+        let labels = vec![ImageKind::Logo, ImageKind::Chart];
+        assert_eq!(parse_kind("This is a chart, not a logo.", &labels), None);
+        assert_eq!(parse_kind("unknown; not a logo", &labels), None);
+        assert_eq!(parse_kind("logo or chart", &labels), None);
     }
 
     #[test]
