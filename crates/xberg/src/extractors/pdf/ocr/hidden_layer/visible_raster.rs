@@ -101,7 +101,9 @@ impl VisibleRasterProof {
         if !others_in_margin {
             return None;
         }
-        let boxes = painted_boxes(doc.extract_painting_spans(index))?;
+        // Text beside the picture covers none of its ink, whatever rows it shares with it. ~keep
+        let mut boxes = painted_boxes(doc.extract_painting_spans(index))?;
+        boxes.retain(|b| b.intersects(&paint));
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
         } else {
@@ -1028,5 +1030,34 @@ mod tests {
             zlib(content)
         });
         assert!(!picture_proof(&with_parameters));
+    }
+
+    // The 1224 x 1584 picture at its own aspect over the left of the page, leaving a column at x 500 to 612. A
+    // narrower picture gives a preview too coarse to read even alone, so it would prove nothing about the column. ~keep
+    const BESIDE_COLUMN: &str = "500 0 0 647 0 72";
+
+    fn text_column(x: u32, size: u32) -> String {
+        (0..40)
+            .map(|row| format!("BT /F1 {size} Tf 1 0 0 1 {x} {} Tm (Side note) Tj ET\n", 60 + 17 * row))
+            .collect()
+    }
+
+    #[test]
+    fn picture_proof_reads_a_picture_beside_a_text_column() {
+        assert!(picture_proof(&picture_drawn_by(BESIDE_COLUMN, "")), "the picture alone");
+        assert!(
+            picture_proof(&picture_drawn_by(BESIDE_COLUMN, &text_column(510, 9))),
+            "text beside the picture at its row heights covers none of its ink"
+        );
+        let tall = "BT /F1 40 Tf 1 0 0 1 510 380 Tm (Si) Tj ET";
+        assert!(
+            picture_proof(&picture_drawn_by(BESIDE_COLUMN, tall)),
+            "a tall line beside the picture"
+        );
+    }
+
+    #[test]
+    fn picture_proof_refuses_text_over_the_ink_of_a_picture_beside_a_column() {
+        assert!(!picture_proof(&picture_drawn_by(BESIDE_COLUMN, &text_column(60, 9))));
     }
 }
