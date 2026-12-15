@@ -754,6 +754,7 @@ pub(crate) fn generate_embeddings_for_chunks(
     chunks: &mut [crate::types::Chunk],
     config: &crate::core::config::EmbeddingConfig,
     stop: &dyn Fn() -> bool,
+    memo: &crate::chunking::vectors::EmbeddingMemo,
 ) -> crate::Result<bool> {
     if chunks.is_empty() {
         return Ok(true);
@@ -766,7 +767,9 @@ pub(crate) fn generate_embeddings_for_chunks(
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     let Some(embeddings_result) =
         crate::chunking::vectors::embed_in_windows(&texts, window, sort_by_length, stop, &mut |texts| {
-            embed_texts(&prefixed_texts(texts, document_prefix.as_deref()), config)
+            memo.embed(&prefixed_texts(texts, document_prefix.as_deref()), |texts| {
+                embed_texts(texts, config)
+            })
         })?
     else {
         return Ok(false);
@@ -975,6 +978,64 @@ fn resolve_local_backend(model_type: &crate::core::config::EmbeddingModelType) -
     }
 }
 
+/// Sequence length the ONNX engine is built with; part of the engine cache key.
+#[cfg(feature = "embeddings")]
+fn engine_max_sequence_length(config: &crate::core::config::EmbeddingConfig) -> usize {
+    config
+        .max_sequence_length
+        .unwrap_or(DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH)
+}
+
+/// Fetch or build the cached ONNX engine for `config`; extraction and [`warm_embedding_config`]
+/// share it so both resolve the same cache key.
+#[cfg(feature = "embeddings")]
+fn onnx_engine(config: &crate::core::config::EmbeddingConfig) -> crate::Result<Arc<EmbeddingEngine>> {
+    let (repo, model_file, additional_files, pooling) = resolve_model_info(&config.model)?;
+    get_or_init_engine(
+        &repo,
+        &model_file,
+        &additional_files,
+        pooling,
+        engine_max_sequence_length(config),
+        config.cache_dir.clone(),
+        config.into(),
+        config.acceleration.clone(),
+    )
+}
+
+/// Build the engine an extraction with `config` will request, so its first request is a cache hit.
+///
+/// Unlike [`warm_model`], this honours `max_sequence_length` and `acceleration`, which are part of
+/// the engine cache key. Excluded from the language bindings via alef.toml `[exclude].functions`.
+#[cfg(feature = "embeddings")]
+#[cfg_attr(alef, alef(skip))]
+pub fn warm_embedding_config(config: &crate::core::config::EmbeddingConfig) -> crate::Result<()> {
+    match warmable_backend(config)? {
+        EmbeddingBackend::Onnx => onnx_engine(config).map(|_| ()),
+        #[cfg(feature = "static-embeddings")]
+        EmbeddingBackend::Static => static_engine_for(config).map(|_| ()),
+        #[cfg(not(feature = "static-embeddings"))]
+        EmbeddingBackend::Static => Err(crate::XbergError::MissingDependency(
+            "Static (model2vec) embedding presets require the 'static-embeddings' feature. \
+             Rebuild with --features static-embeddings"
+                .into(),
+        )),
+    }
+}
+
+/// The local backend startup warming loads `config` through; hosted models (`Llm`, `Plugin`) have no
+/// local engine to warm and are rejected.
+#[cfg(feature = "embeddings")]
+pub(crate) fn warmable_backend(config: &crate::core::config::EmbeddingConfig) -> crate::Result<EmbeddingBackend> {
+    match &config.model {
+        crate::core::config::EmbeddingModelType::Llm { .. }
+        | crate::core::config::EmbeddingModelType::Plugin { .. } => Err(crate::XbergError::validation(
+            "startup warming supports local preset and custom embedding models, not hosted or plugin backends",
+        )),
+        model => resolve_local_backend(model),
+    }
+}
+
 /// ONNX-backed local embedding path (the historical `Preset`/`Custom` behavior).
 #[cfg(feature = "embeddings")]
 fn embed_texts_onnx<T: AsRef<str>>(
@@ -982,19 +1043,7 @@ fn embed_texts_onnx<T: AsRef<str>>(
     config: &crate::core::config::EmbeddingConfig,
 ) -> crate::Result<Vec<Vec<f32>>> {
     let chunk_count = texts.len();
-    let (repo, model_file, additional_files, pooling) = resolve_model_info(&config.model)?;
-    let engine = get_or_init_engine(
-        &repo,
-        &model_file,
-        &additional_files,
-        pooling,
-        config
-            .max_sequence_length
-            .unwrap_or(DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH),
-        config.cache_dir.clone(),
-        config.into(),
-        config.acceleration.clone(),
-    )?;
+    let engine = onnx_engine(config)?;
 
     let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
     let mut embeddings = engine.embed(&text_refs, config.batch_size).map_err(|e| {
@@ -1019,6 +1068,26 @@ fn embed_texts_static<T: AsRef<str>>(
     texts: &[T],
     config: &crate::core::config::EmbeddingConfig,
 ) -> crate::Result<Vec<Vec<f32>>> {
+    let (preset, engine) = static_engine_for(config)?;
+
+    let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
+    let mut embeddings = engine.embed(&text_refs, config.batch_size, config.max_sequence_length);
+
+    validate_embedding_shape(&embeddings, texts.len(), preset.dimensions, &preset.name)?;
+
+    if config.normalize {
+        normalize_embeddings(&mut embeddings);
+    }
+
+    Ok(embeddings)
+}
+
+/// Resolve the static preset for `config` and fetch or build its cached engine; extraction and
+/// [`warm_embedding_config`] share it so both resolve the same cache key.
+#[cfg(feature = "static-embeddings")]
+fn static_engine_for(
+    config: &crate::core::config::EmbeddingConfig,
+) -> crate::Result<(EmbeddingPreset, CachedStaticEngine)> {
     let crate::core::config::EmbeddingModelType::Preset { name } = &config.model else {
         return Err(crate::XbergError::embedding(
             "Static embedding backend only supports EmbeddingModelType::Preset, not Custom".to_string(),
@@ -1034,17 +1103,7 @@ fn embed_texts_static<T: AsRef<str>>(
         cache_directory.as_deref(),
         config.into(),
     )?;
-
-    let text_refs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
-    let mut embeddings = engine.embed(&text_refs, config.batch_size, config.max_sequence_length);
-
-    validate_embedding_shape(&embeddings, texts.len(), preset.dimensions, &preset.name)?;
-
-    if config.normalize {
-        normalize_embeddings(&mut embeddings);
-    }
-
-    Ok(embeddings)
+    Ok((preset, engine))
 }
 
 /// Preserve an explicit alternate Hugging Face cache root. `None` delegates
@@ -1328,6 +1387,44 @@ mod permit_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn engine_max_sequence_length_honours_config_and_defaults() {
+        let mut config = crate::core::config::EmbeddingConfig::default();
+        assert_eq!(
+            engine_max_sequence_length(&config),
+            DEFAULT_EMBEDDING_MAX_SEQUENCE_LENGTH
+        );
+        config.max_sequence_length = Some(256);
+        assert_eq!(engine_max_sequence_length(&config), 256);
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn warmable_backend_follows_the_preset_backend_and_rejects_hosted_models() {
+        use crate::core::config::{EmbeddingConfig, EmbeddingModelType};
+        let preset = |name: &str| EmbeddingConfig {
+            model: EmbeddingModelType::Preset { name: name.to_string() },
+            ..Default::default()
+        };
+        assert_eq!(warmable_backend(&preset("balanced")).unwrap(), EmbeddingBackend::Onnx);
+        assert_eq!(
+            warmable_backend(&preset("lightweight")).unwrap(),
+            EmbeddingBackend::Static
+        );
+        assert!(warmable_backend(&preset("no-such-preset")).is_err());
+        let plugin = EmbeddingConfig {
+            model: EmbeddingModelType::Plugin { name: "p".to_string() },
+            ..Default::default()
+        };
+        assert!(
+            warmable_backend(&plugin)
+                .unwrap_err()
+                .to_string()
+                .contains("not hosted")
+        );
+    }
 
     /// Fail-closed guarantee: every hosted preset's weight file (and any external-data
     /// sibling) must be pinned in `presets.sha256sum`, so `download_model_files` can
@@ -2117,11 +2214,11 @@ mod tests {
             ..crate::core::config::EmbeddingConfig::default()
         };
 
-        let stopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| true);
+        let stopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| true, &Default::default());
         assert!(matches!(stopped, Ok(false)), "got {stopped:?}");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_none()));
 
-        let unstopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| false);
+        let unstopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| false, &Default::default());
         assert!(
             unstopped.is_err(),
             "without a stop the unknown preset is reached and fails"

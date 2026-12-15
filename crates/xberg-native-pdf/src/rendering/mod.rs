@@ -909,3 +909,5 @@ pub fn render_page_fit(
     opts.scale_override = Some(scale);
     render_page(doc, page_num, &opts)
 }
+#[cfg(test)]
+mod shared_object_tests;

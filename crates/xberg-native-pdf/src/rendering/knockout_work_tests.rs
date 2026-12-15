@@ -1089,7 +1089,7 @@ fn soft_mask_runtime_tracks_spot_snapshots_on_budgeted_pages() {
         let inks = if spots { vec!["InkA".into()] } else { vec![] };
         renderer.cmyk_sidecar = Some(CmykSidecar::new(2, 2, inks));
         let snapshots = renderer
-            .paint_mask_snapshots(&pixmap, &gs)
+            .paint_mask_snapshots(&pixmap, &gs, super::super::PixelRect::of(&pixmap))
             .expect("snapshot reservation");
         assert!(snapshots.is_some());
         assert_eq!(
@@ -1918,6 +1918,38 @@ fn a_new_soft_mask_plane_replaces_the_old_one_before_it_is_counted() {
     );
     assert_eq!(resources.plane_bytes(), 16);
     assert_eq!(resources.retained_bytes(), 8);
+}
+
+#[test]
+fn a_soft_mask_plane_evicted_after_a_cache_hit_is_drawn_again() {
+    const PAGE_BYTES: usize = 72 * 72 * 4;
+    const PLANE_BYTES: usize = 72 * 72 * std::mem::size_of::<f32>();
+    // The group's canvas is the reservation that the kept plane has to give way to.
+    let doc = forms_document(
+        "72 72",
+        "q /SM gs 1 0 0 rg 4 4 40 40 re f Q /G Do q /SM gs 0 0 1 rg 20 20 40 40 re f Q",
+        &[
+            form("Mask", None, "0.8 g 0 0 36 72 re f 0.3 g 36 0 36 72 re f"),
+            form("G", Some(false), "0 g 0 0 2 2 re f"),
+        ],
+    );
+    let render = |limit: Option<usize>| {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        renderer.knockout_resources.reset(limit);
+        let mut dpi = 72;
+        let (image, _) = renderer
+            .render_page_at_dpi(0, &doc, None, &mut dpi)
+            .expect("page renders");
+        (image.data, renderer.smask_form_renders)
+    };
+    let (plentiful, plentiful_renders) = render(None);
+    assert_eq!(plentiful_renders, 1, "both paints share one mask plane");
+    let (tight, tight_renders) = render(Some(2 * PAGE_BYTES + PLANE_BYTES - 1));
+    assert_eq!(
+        tight_renders, 2,
+        "the group evicts the plane, so the mask is drawn again"
+    );
+    assert_eq!(tight, plentiful, "the second paint keeps its mask after the eviction");
 }
 
 fn white_snapshot(width: u32, height: u32) -> super::super::RgbaSnapshot {
