@@ -8251,6 +8251,14 @@ fn deduplicate_paragraphs(
             if glyphs.is_empty() || !page_tables.iter().any(|table| table.cell_text.contains(&glyphs)) {
                 continue;
             }
+            // A copy a table's box covers is the table's to suppress at assembly: letting it stand
+            // for the page's copies would drop the ones the table does not cover along with it.
+            if page_tables
+                .iter()
+                .any(|table| super::assembly::paragraph_is_covered_by_box(para, table.bbox))
+            {
+                continue;
+            }
             if !seen.insert((para.layout_region_path, text)) {
                 to_remove.push(idx);
             }
