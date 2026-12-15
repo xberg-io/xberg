@@ -120,6 +120,23 @@ impl LoadedObject {
     }
 }
 
+/// What [`PdfDocument::resolve_borrowed`] found.
+pub(crate) enum ResolvedObject<'a> {
+    Direct(&'a Object),
+    Shared(Arc<Object>),
+}
+
+impl std::ops::Deref for ResolvedObject<'_> {
+    type Target = Object;
+
+    fn deref(&self) -> &Object {
+        match self {
+            Self::Direct(object) => object,
+            Self::Shared(object) => object,
+        }
+    }
+}
+
 impl AsRef<Object> for LoadedObject {
     fn as_ref(&self) -> &Object {
         match self {
@@ -823,8 +840,7 @@ impl PdfDocument {
     pub fn load_object(&self, obj_ref: ObjectRef) -> Result<Object> {
         self.load_object_for_read(obj_ref).map(|loaded| match loaded {
             LoadedObject::Cached(object) => {
-                #[cfg(test)]
-                self.cached_object_clone_count.fetch_add(1, Ordering::Relaxed);
+                self.count_cached_object_clone(Some(obj_ref));
                 Object::clone(&object)
             }
             fresh @ (LoadedObject::Fresh(_) | LoadedObject::Owned(_)) => fresh.into_object(),
@@ -846,6 +862,35 @@ impl PdfDocument {
             LoadedObject::Cached(object) | LoadedObject::Fresh(object) => object,
             LoadedObject::Owned(object) => Arc::new(object),
         })
+    }
+
+    /// Follows `obj` when it is an indirect reference, without copying it: a direct object is
+    /// borrowed in place and a cached one is shared.
+    pub(crate) fn resolve_borrowed<'a>(&self, obj: &'a Object) -> Result<ResolvedObject<'a>> {
+        match obj.as_reference() {
+            Some(reference) => self.load_object_shared(reference).map(ResolvedObject::Shared),
+            None => Ok(ResolvedObject::Direct(obj)),
+        }
+    }
+
+    /// Counts one deep copy of a cached object, for tests that pin a read path to none.
+    /// `reference` is the copied object, when the caller knows it.
+    pub(super) fn count_cached_object_clone(&self, reference: Option<ObjectRef>) {
+        #[cfg(test)]
+        {
+            self.cached_object_clone_count.fetch_add(1, Ordering::Relaxed);
+            if let Some(reference) = reference {
+                self.cached_object_clone_ids.lock_or_recover().push(reference.id);
+            }
+        }
+        #[cfg(not(test))]
+        let _ = reference;
+    }
+
+    /// Object numbers of the cached objects copied since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_cached_object_clone_ids(&self) -> Vec<u32> {
+        std::mem::take(&mut *self.cached_object_clone_ids.lock_or_recover())
     }
 
     #[cfg(test)]

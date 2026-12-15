@@ -74,7 +74,7 @@ impl PdfDocument {
                 return Ok(arc);
             }
         }
-        let resolved = self.deref_object_for_inks(font_obj)?;
+        let resolved = self.resolve_borrowed(font_obj)?;
         let info = crate::fonts::FontInfo::from_dict(&resolved, self)?;
         let arc = Arc::new(info);
         Ok(match font_obj.as_reference() {
@@ -111,7 +111,7 @@ impl PdfDocument {
         if let Some(cached) = self.font_id_hash_cache.lock_or_recover().get(&font_ref) {
             return *cached;
         }
-        let font = self.load_object(font_ref).ok()?;
+        let font = self.load_object_shared(font_ref).ok()?;
         let identity = self.font_identity_hash_details(&font);
         let cached = identity.cacheable.then_some(identity.value);
         self.font_id_hash_cache.lock_or_recover().insert(font_ref, cached);
@@ -968,30 +968,9 @@ impl PdfDocument {
         let mut out: Vec<HashMap<String, String>> = Vec::with_capacity(n);
         for page_idx in 0..n {
             let mut lookup: HashMap<String, String> = HashMap::new();
-            // Inline get_page → Resources so this works without `rendering`. ~keep
-            let resources = match self.get_page(page_idx) {
-                Ok(page) => match page.as_dict() {
-                    Some(d) => {
-                        let r = d
-                            .get("Resources")
-                            .cloned()
-                            .unwrap_or(Object::Dictionary(std::collections::HashMap::new()));
-                        if let Some(rref) = r.as_reference() {
-                            self.load_object(rref)
-                                .unwrap_or(Object::Dictionary(std::collections::HashMap::new()))
-                        } else {
-                            r
-                        }
-                    }
-                    None => {
-                        out.push(lookup);
-                        continue;
-                    }
-                },
-                Err(_) => {
-                    out.push(lookup);
-                    continue;
-                }
+            let Ok(resources) = self.get_page_resources_shared(page_idx) else {
+                out.push(lookup);
+                continue;
             };
             let mut extractor = crate::extractors::TextExtractor::new();
             if self.load_fonts_public(&resources, &mut extractor).is_ok() {
@@ -1028,24 +1007,8 @@ impl PdfDocument {
 
         let n = self.page_count()?;
         for page_idx in 0..n {
-            // Inline get_page_resources so this works without `rendering`. ~keep
-            let resources = match self.get_page(page_idx) {
-                Ok(page) => match page.as_dict() {
-                    Some(d) => {
-                        let r = d
-                            .get("Resources")
-                            .cloned()
-                            .unwrap_or(Object::Dictionary(std::collections::HashMap::new()));
-                        if let Some(rref) = r.as_reference() {
-                            self.load_object(rref)
-                                .unwrap_or_else(|_| Object::Dictionary(std::collections::HashMap::new()))
-                        } else {
-                            r
-                        }
-                    }
-                    None => continue,
-                },
-                Err(_) => continue,
+            let Ok(resources) = self.get_page_resources_shared(page_idx) else {
+                continue;
             };
             let mut extractor = crate::extractors::TextExtractor::new();
             if self.load_fonts_public(&resources, &mut extractor).is_err() {
@@ -1142,23 +1105,8 @@ impl PdfDocument {
 
         let n = self.page_count()?;
         for page_idx in 0..n {
-            let resources = match self.get_page(page_idx) {
-                Ok(page) => match page.as_dict() {
-                    Some(d) => {
-                        let r = d
-                            .get("Resources")
-                            .cloned()
-                            .unwrap_or(Object::Dictionary(std::collections::HashMap::new()));
-                        if let Some(rref) = r.as_reference() {
-                            self.load_object(rref)
-                                .unwrap_or_else(|_| Object::Dictionary(std::collections::HashMap::new()))
-                        } else {
-                            r
-                        }
-                    }
-                    None => continue,
-                },
-                Err(_) => continue,
+            let Ok(resources) = self.get_page_resources_shared(page_idx) else {
+                continue;
             };
             let mut extractor = crate::extractors::TextExtractor::new();
             if self.load_fonts_public(&resources, &mut extractor).is_err() {
