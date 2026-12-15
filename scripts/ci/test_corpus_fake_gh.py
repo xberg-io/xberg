@@ -16,11 +16,14 @@ Emulated, for the repository o/r:
   GET    /repos/o/r/issues/N/sub_issues                 every state
   POST   /repos/o/r/issues/N/sub_issues                 sub_issue_id (integer), replace_parent
   DELETE /repos/o/r/issues/N/sub_issue                  sub_issue_id (integer)
-  GET    /repos/o/r/compare/A...B                       total_commits, html_url
+  GET    /repos/o/r/compare/A...B                       total_commits, html_url, status
 `--paginate --slurp` returns a list of pages, as `gh` 2.48 and later do. `--paginate` without `--slurp` is refused,
 because its output (several JSON arrays in a row) is not one JSON document.
 State keys a test may set: `fail_next` {"POST /issues/N/sub_issues": count} makes that call fail with HTTP 500 count
 times; `sub_cap` is the most sub-issues of one parent (GitHub: 100).
+`lineage` is the list of commits of one branch, oldest first: a compare of two of them answers `ahead`, `behind` or
+`identical`, as GitHub does by the graph and never by a date; a commit outside the list answers HTTP 404. Without a
+lineage every compare answers `ahead`. `diverged` is a list of "A...B" pairs that answer `diverged`.
 """
 
 from __future__ import annotations
@@ -243,11 +246,25 @@ def handle(args: dict, body: dict) -> object:
     m = re.fullmatch(r"compare/(.+)\.\.\.(.+)", rest)
     if m and method == "GET":
         return {
+            "status": compare_status(state, m[1], m[2]),
             "total_commits": state.get("compare_total", 7),
             "html_url": f"https://github.com/{REPO}/compare/{m[1]}...{m[2]}",
         }
     die(1, f"gh: Not Found (HTTP 404) {method} {rest}: the fake does not emulate it")
     return None
+
+
+def compare_status(state: dict, low: str, high: str) -> str:
+    line = state.get("lineage")
+    if f"{low}...{high}" in state.get("diverged", []):
+        return "diverged"
+    if low == high:
+        return "identical"
+    if line is None:
+        return "ahead"
+    if low not in line or high not in line:
+        die(1, "gh: Not Found (HTTP 404): no commit of that name")
+    return "ahead" if line.index(low) < line.index(high) else "behind"
 
 
 def main() -> None:

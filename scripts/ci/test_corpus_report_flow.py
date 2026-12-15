@@ -739,6 +739,104 @@ class EpicTests(Base):
         assert H2[:7] in body
 
 
+class OrderTests(Base):
+    """Two runs of main reach the report in the reverse of their commits; the older one changes nothing."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.seed(lineage=[H1, H2, H3, H4])
+
+    def forge(self) -> dict:
+        """Everything the forge holds: every issue with its comments, and every parent link."""
+        return self.state()
+
+    def marker(self) -> str:
+        found = re.search(r"corpus-regression-epic: last (\w+) -->", self.issue(self.epic())["body"])
+        assert found, "the epic carries the marker of the last applied commit"
+        return found[1]
+
+    def paths(self, group: list[dict]) -> list[str]:
+        return [d["path"] for d in group]
+
+    def test_should_not_reopen_a_regression_that_a_descendant_commit_fixed(self) -> None:
+        group = docs(3)
+        self.ok(part(group), commit=H1)
+        fixed = self.group_of()
+        self.ok(part([], ok=self.paths(group)), commit=H3)
+        assert self.issue(fixed)["state"] == "closed"
+        before, at = self.forge(), self.mark()
+        done = self.ok(part(group), commit=H2)
+        assert self.writes(at) == [], self.writes(at)
+        assert self.forge() == before
+        assert self.marker() == H3
+        assert "SKIP" in done.stdout and H2[:7] in done.stdout, done.stdout
+
+    def test_should_not_close_an_issue_that_a_descendant_commit_filed(self) -> None:
+        epub, pdf = docs(2), docs(2, PDF, "pdf")
+        self.ok(part(epub), commit=H1)
+        self.ok(part([*epub, *pdf]), commit=H3)
+        filed = self.group_of(PDF)
+        before, at = self.forge(), self.mark()
+        self.ok(part(epub, ok=self.paths(pdf)), commit=H2)
+        assert self.issue(filed)["state"] == "open"
+        assert self.writes(at) == []
+        assert self.forge() == before
+
+    def test_should_not_roll_the_epic_marker_back_or_change_a_group_of_the_newer_commit(self) -> None:
+        group = docs(3)
+        self.ok(part(group), commit=H1)
+        self.ok(part([*group, row("books/late.epub")]), commit=H3)
+        before, at = self.forge(), self.mark()
+        self.ok(part(group[:1], ok=self.paths(group[1:])), commit=H2)
+        assert self.marker() == H3
+        assert self.writes(at) == []
+        assert self.forge() == before
+
+    def test_should_file_no_run_issue_for_a_run_that_failed_at_an_older_commit(self) -> None:
+        group = docs(2)
+        self.ok(part(group), commit=H3)
+        before, at = self.forge(), self.mark()
+        self.ok(part([], run=UNREAD), commit=H1)
+        assert self.writes(at) == []
+        assert self.forge() == before
+
+    def test_should_write_nothing_for_a_commit_that_does_not_descend_from_the_last_applied_one(self) -> None:
+        self.ok(part(docs(2)), commit=H2)
+        self.seed(diverged=[f"{H2}...{H4}"])
+        before, at = self.forge(), self.mark()
+        self.ok(part(docs(2), ref=REF), commit=H4)
+        assert self.writes(at) == []
+        assert self.forge() == before
+
+    def test_should_stop_without_a_write_when_the_order_of_two_commits_is_unknown(self) -> None:
+        self.ok(part(docs(2)), commit=H2)
+        unknown = "6f708192" + "5" * 32
+        before, at = self.forge(), self.mark()
+        done = self.report(part([], ok=self.paths(docs(2))), commit=unknown)
+        assert done.returncode != 0, done.stdout
+        assert "compare" in done.stderr, done.stderr
+        assert self.writes(at) == []
+        assert self.forge() == before
+
+    def test_should_apply_a_run_at_a_descendant_commit_in_order(self) -> None:
+        group = docs(3)
+        self.ok(part(group), commit=H1)
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part(group[:1], ok=self.paths(group[1:])), commit=H3)
+        assert len(self.comments(n, at)) == 1
+        assert self.marker() == H3
+
+    def test_should_apply_a_second_run_at_the_same_commit(self) -> None:
+        group = docs(3)
+        self.ok(part(group), commit=H2)
+        n = self.group_of()
+        at = self.mark()
+        self.ok(part(group[:1], ok=self.paths(group[1:])), commit=H2)
+        assert len(self.comments(n, at)) == 1
+        assert self.marker() == H2
+
+
 class FindingsTests(FIXTURE.CheckCase, Reporting):
     """The shard side: the real `run` writes findings.json, and `report` files from it."""
 

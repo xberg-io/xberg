@@ -793,6 +793,14 @@ class Reporter:
         if parent["body"] != body:
             self.call("PATCH", f"issues/{parent['number']}", {"body": body})
 
+    def descends_from(self, last: str) -> bool:
+        """Whether this run's commit is the last applied commit or one after it, by the graph of the repository.
+
+        Two runs of main reach the report in any order, so a run that finished late must not undo a newer one.
+        A failed lookup stops the report with no write, because the order is then unknown.
+        """
+        return self.call("GET", f"compare/{last}...{self.a.commit}")["status"] in ("ahead", "identical")
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
@@ -800,6 +808,9 @@ class Reporter:
         epics = [i for i in self.open_issues("epic") if i["title"] == EPIC_TITLE]
         self.epic = epics[0] if epics else None
         marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
+        if marker and not self.descends_from(marker[1]):
+            print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
+            return
         self.adopt_unattached([*groups, *run_issues])
         if failures:
             self.report_failure(failures, run_issues)
