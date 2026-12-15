@@ -278,7 +278,14 @@ async fn redact_counted(
     #[cfg(feature = "ner")]
     let entities: Vec<Entity> = match (include_configured_sources, &config.ner) {
         (true, Some(ner_config)) => {
-            collect_ner_entities(&result.content, ner_config, &active_categories(config)).await?
+            let active = active_categories(config);
+            let mut entities = collect_ner_entities(&result.content, ner_config, &active).await?;
+            // NER mentions are matched by text, so offsets into this second input are never applied. ~keep
+            let unlisted = annotation_text_outside_content(result);
+            if !unlisted.is_empty() {
+                entities.extend(collect_ner_entities(&unlisted, ner_config, &active).await?);
+            }
+            entities
         }
         _ => Vec::new(),
     };
@@ -293,6 +300,21 @@ async fn redact_counted(
         include_configured_sources,
         (surfaces, limits),
     )
+}
+
+/// Annotation authors and notes that `content` does not hold, one per line, as with
+/// `PdfConfig::annotations_in_content` off. The NER backend must read them too.
+#[cfg(feature = "ner")]
+fn annotation_text_outside_content(result: &ExtractedDocument) -> String {
+    result
+        .annotations
+        .iter()
+        .flatten()
+        .flat_map(|annotation| [annotation.author.as_deref(), annotation.content.as_deref()])
+        .flatten()
+        .filter(|text| !result.content.contains(text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Rewrite every text-bearing field on `result` and populate its audit report.

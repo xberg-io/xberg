@@ -2786,6 +2786,48 @@ mod issue_219_sync_pipeline_ocr_text_options_tests {
     }
 }
 
+#[cfg(all(test, feature = "pdf", not(feature = "tokio-runtime")))]
+mod issue_4350_sync_pipeline_annotation_tests {
+    use super::*;
+    use crate::core::config::PdfConfig;
+    use crate::types::annotations::{PdfAnnotation, PdfAnnotationType};
+    use crate::types::internal::{ElementKind, InternalElement};
+
+    #[test]
+    fn annotations_in_content_false_keeps_them_out_of_content_on_sync_pipeline() {
+        let mut doc = InternalDocument::new("pdf");
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, "Body text.", 0));
+        doc.annotations = Some(vec![PdfAnnotation {
+            annotation_type: PdfAnnotationType::Text,
+            content: Some("Margin note".to_string()),
+            author: None,
+            page_number: 1,
+            bounding_box: None,
+            modified: None,
+            color: None,
+            subject: None,
+            quad_points: None,
+            marked_text: None,
+            vertices: None,
+            ink_list: None,
+            measure: None,
+        }]);
+        let config = ExtractionConfig {
+            pdf_options: Some(PdfConfig {
+                annotations_in_content: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let result = run_pipeline_sync(doc, &config).unwrap();
+
+        assert!(!result.content.contains("Margin note"), "content: {:?}", result.content);
+        let annotations = result.annotations.expect("annotations must still be returned");
+        assert_eq!(annotations[0].content.as_deref(), Some("Margin note"));
+    }
+}
+
 /// Regression test for #213: chunking must run after every pipeline step that rewrites
 /// `content`, so `Chunk::metadata::byte_start`/`byte_end` always index the *returned*
 /// `content` — not a pre-mutation snapshot of it.
