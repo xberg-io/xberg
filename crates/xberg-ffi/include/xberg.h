@@ -2494,6 +2494,14 @@ typedef struct XBERGRelationshipKind XBERGRelationshipKind;
  */
 typedef uint64_t XBERGRenderer;
 /**
+ * What the output of a `Renderer` keeps of a document.
+ *
+ * The extraction pipeline reads this to decide whether the OCR text of an embedded picture
+ * goes into the document `content` and the page content. The default is what the plain
+ * rendering keeps: the text of paragraphs and of pictures.
+ */
+typedef struct XBERGRendererCapabilities XBERGRendererCapabilities;
+/**
  * A single document returned by the reranker, with its position in the input and score.
  *
  * `index` maps back to the caller's original document list, so metadata arrays
@@ -3998,6 +4006,15 @@ typedef struct XBERGXbergRendererVTable {
      */
     int32_t (*render_result)(const void *user_data, const char *result, char **out_result,
                              char **out_error);
+    /**
+     * State what the output of this renderer keeps of a document.
+     *
+     * Override this when the output leaves out the text of paragraphs or of pictures. A renderer
+     * that writes the content of the pages and declares either as left out must also set
+     * [`page_content`](RendererCapabilities::page_content), or those pages can miss the picture
+     * words.
+     */
+    int32_t (*capabilities)(const void *user_data, char **out_result, char **out_error);
     /**
      * Optional string destructor: called for strings returned by vtable callbacks.
      */
@@ -25629,6 +25646,56 @@ int32_t xberg_registry_sample_bytes(XBERGAlefHandle this_, const char *preset_id
  */
 uintptr_t xberg_registry_extend_from_dir(XBERGAlefHandle this_, const char *dir);
 #endif
+
+/**
+ * Create a `RendererCapabilities` from a JSON string. Returns null on failure.
+ * # Safety
+ * JSON string must be valid UTF-8 and null-terminated.
+ * Returned handle must be freed with `xberg_renderer_capabilities_free`.
+ */
+XBERGAlefHandle xberg_renderer_capabilities_from_json(const char *json);
+
+/**
+ * Serialize a `RendererCapabilities` to a JSON string. Returns null on failure.
+ * # Safety
+ * `handle` must be a valid, non-zero handle returned by a `xberg` function.
+ * The returned string must be freed with `xberg_free_string`.
+ */
+char *xberg_renderer_capabilities_to_json(XBERGAlefHandle handle);
+
+/**
+ * Free a `RendererCapabilities` handle.
+ * # Safety
+ * Handle must have been returned by this library, or be zero.
+ */
+void xberg_renderer_capabilities_free(XBERGAlefHandle handle);
+
+/**
+ * Get the `paragraph_text` field from a `RendererCapabilities`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_renderer_capabilities_paragraph_text(XBERGAlefHandle handle);
+
+/**
+ * Get the `picture_text` field from a `RendererCapabilities`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_renderer_capabilities_picture_text(XBERGAlefHandle handle);
+
+/**
+ * Get the `page_content` field from a `RendererCapabilities`.
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_renderer_capabilities_page_content(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_renderer_capabilities_default(void);
 
 #if ((defined(XBERG_FEATURE_RERANKER_PRESETS) || defined(XBERG_FEATURE_RERANKER)) ||               \
      !defined(XBERG_FEATURE_RERANKER_PRESETS))

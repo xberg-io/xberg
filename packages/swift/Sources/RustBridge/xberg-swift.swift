@@ -784,6 +784,11 @@ func __swift_bridge__SwiftRendererBox_alef_render_result (_ this: UnsafeMutableR
     { let rustString = Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_render_result(result: RustString(ptr: result)).intoRustString(); rustString.isOwned = false; return rustString.ptr }()
 }
 
+@_cdecl("__swift_bridge__$SwiftRendererBox$alef_capabilities")
+func __swift_bridge__SwiftRendererBox_alef_capabilities (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
+    { let rustString = Unmanaged<SwiftRendererBox>.fromOpaque(this).takeUnretainedValue().alef_capabilities().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
+}
+
 @_cdecl("__swift_bridge__$SwiftRerankerBackendBox$alef_name")
 func __swift_bridge__SwiftRerankerBackendBox_alef_name (_ this: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     { let rustString = Unmanaged<SwiftRerankerBackendBox>.fromOpaque(this).takeUnretainedValue().alef_name().intoRustString(); rustString.isOwned = false; return rustString.ptr }()
@@ -1331,6 +1336,9 @@ public func redactionReportFromJson<GenericIntoRustString: IntoRustString>(_ jso
 }
 public func redactionTermFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> RedactionTerm {
     try { let val = __swift_bridge__$redaction_term_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return RedactionTerm(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
+public func rendererCapabilitiesFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> RendererCapabilities {
+    try { let val = __swift_bridge__$renderer_capabilities_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return RendererCapabilities(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
 public func rerankerConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> RerankerConfig {
     try { let val = __swift_bridge__$reranker_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return RerankerConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
@@ -2387,6 +2395,9 @@ public func __alef_phantom_vec_redaction_report() -> RustVec<RedactionReport> {
 }
 public func __alef_phantom_vec_redaction_term() -> RustVec<RedactionTerm> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_redaction_term())
+}
+public func __alef_phantom_vec_renderer_capabilities() -> RustVec<RendererCapabilities> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_renderer_capabilities())
 }
 public func __alef_phantom_vec_reranker_config() -> RustVec<RerankerConfig> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_reranker_config())
@@ -25373,6 +25384,99 @@ extension Registry: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_Registry$len(vecPtr)
+    }
+}
+
+
+public class RendererCapabilities: RendererCapabilitiesRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$RendererCapabilities$_free(ptr)
+        }
+    }
+}
+extension RendererCapabilities {
+    public convenience init(_ paragraph_text: Bool, _ picture_text: Bool, _ page_content: Bool) {
+        self.init(ptr: __swift_bridge__$RendererCapabilities$new(paragraph_text, picture_text, page_content))
+    }
+}
+public class RendererCapabilitiesRefMut: RendererCapabilitiesRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class RendererCapabilitiesRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension RendererCapabilitiesRef {
+    public func paragraphText() -> Bool {
+        __swift_bridge__$RendererCapabilities$paragraph_text(ptr)
+    }
+
+    public func pictureText() -> Bool {
+        __swift_bridge__$RendererCapabilities$picture_text(ptr)
+    }
+
+    public func pageContent() -> Bool {
+        __swift_bridge__$RendererCapabilities$page_content(ptr)
+    }
+}
+extension RendererCapabilities: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_RendererCapabilities$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_RendererCapabilities$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: RendererCapabilities) {
+        __swift_bridge__$Vec_RendererCapabilities$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_RendererCapabilities$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (RendererCapabilities(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<RendererCapabilitiesRef> {
+        let pointer = __swift_bridge__$Vec_RendererCapabilities$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return RendererCapabilitiesRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<RendererCapabilitiesRefMut> {
+        let pointer = __swift_bridge__$Vec_RendererCapabilities$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return RendererCapabilitiesRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<RendererCapabilitiesRef> {
+        UnsafePointer<RendererCapabilitiesRef>(OpaquePointer(__swift_bridge__$Vec_RendererCapabilities$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_RendererCapabilities$len(vecPtr)
     }
 }
 
