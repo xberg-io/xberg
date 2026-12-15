@@ -11,6 +11,7 @@ use xberg_native_pdf::PdfDocument;
 use xberg_native_pdf::color::IccHeader;
 use xberg_native_pdf::content::{Operator, parser::visit_complete_content_stream};
 use xberg_native_pdf::geometry::Rect;
+use xberg_native_pdf::layout::TextSpan;
 use xberg_native_pdf::object::Object;
 
 // A letter page scanned at 150 dpi holds 2.1 million pixels.
@@ -56,9 +57,10 @@ impl VisibleRasterProof {
     }
 
     fn inspect(&mut self, doc: &PdfDocument, index: usize) -> Option<bool> {
-        self.work_left = self.work_left.checked_sub(1)?;
+        // A budget under CONTENT_PASSES refuses the content read below, so this charge needs no refusal. ~keep
+        self.work_left = self.work_left.saturating_sub(1);
         let (frame, content) = page_frame_and_contents(doc, index)?;
-        let (name, paint, audited) = leading_picture_image(&content, self.byte_limit, &mut self.work_left)?;
+        let (name, paint) = leading_picture_image(&content, self.byte_limit, &mut self.work_left)?;
         if !(frame.contains_rect(&paint) && 2.0 * paint.area() >= frame.area()) {
             return None;
         }
@@ -83,10 +85,6 @@ impl VisibleRasterProof {
 
         let size = preview_size(paint, &source, self.byte_limit)?;
         self.pixels_left = self.pixels_left.checked_sub(pixels)?;
-        if doc.get_page_content_data(index).ok()? != audited {
-            return None;
-        }
-        drop(audited);
         let handles = doc.page_image_handles(index).ok()?;
         // A scan with a running header may also hold a small picture there, such as a logo. ~keep
         let margin = frame.height * RUNNING_MARGIN_BAND_FRACTION;
@@ -100,15 +98,10 @@ impl VisibleRasterProof {
             .iter()
             .filter(|handle| handle.bbox != paint)
             .all(|handle| !handle.is_inline && handle.rotation_degrees == 0.0 && in_margin(&handle.bbox));
-        if !others_in_margin
-            || image.is_inline
-            || image.rotation_degrees != 0.0
-            || image.bbox != paint
-            || (image.width, image.height) != (source.width, source.height)
-        {
+        if !others_in_margin || image.is_inline || image.bbox != paint {
             return None;
         }
-        let boxes = painted_boxes(doc, index)?;
+        let boxes = painted_boxes(doc.extract_painting_spans(index))?;
         let samples = if icc {
             super::decode_exact_flate(&source.data, pixels)?
         } else {
@@ -247,8 +240,9 @@ fn icc_u32(bytes: &[u8]) -> Option<usize> {
 
 /// The boxes of the text that paints, which is the text a reader sees over the picture. Text in render
 /// mode 3 or 7 paints nothing and is left out, so a page with no text that paints has no box.
-fn painted_boxes(doc: &PdfDocument, index: usize) -> Option<Vec<Rect>> {
-    let spans = doc.extract_painting_spans(index).ok()?;
+/// Spans that cannot be read are no proof that the page holds no text, so they give no boxes. ~keep
+fn painted_boxes<E>(spans: Result<Vec<TextSpan>, E>) -> Option<Vec<Rect>> {
+    let spans = spans.ok()?;
     let mut boxes = Vec::new();
     for span in spans.into_iter().filter(|span| !span.text.trim().is_empty()) {
         let b = span.bbox;
@@ -275,15 +269,10 @@ fn page_content_bytes(content: &Object, byte_limit: usize, work_left: usize) -> 
     decode_probe_stream(data, filters, MAX_CONTENT_BYTES.min(byte_limit / 4), byte_limit)
 }
 
-fn leading_picture_image(
-    content: &Object,
-    byte_limit: usize,
-    work_left: &mut usize,
-) -> Option<(String, Rect, Vec<u8>)> {
+fn leading_picture_image(content: &Object, byte_limit: usize, work_left: &mut usize) -> Option<(String, Rect)> {
     let bytes = page_content_bytes(content, byte_limit, *work_left)?;
     *work_left = work_left.saturating_sub(LEADING_PICTURE_OPERATORS * CONTENT_PASSES);
-    let (name, bounds) = leading_picture(&bytes)?;
-    Some((name, bounds, bytes))
+    leading_picture(&bytes)
 }
 
 #[derive(Clone, Copy)]
@@ -734,6 +723,27 @@ mod tests {
         counted.work_left = 100;
         assert!(counted.has_prose_picture(&prose, 0));
         assert_eq!(counted.work_left, 100 - 1 - LEADING_PICTURE_OPERATORS * CONTENT_PASSES);
+    }
+
+    #[test]
+    fn picture_proof_needs_the_work_of_one_page_and_one_content_read() {
+        let prose = PdfDocument::from_bytes(PROSE.to_vec()).unwrap();
+        for (work_left, accepted) in [
+            (0, false),
+            (1, false),
+            (CONTENT_PASSES, false),
+            (CONTENT_PASSES + 1, true),
+        ] {
+            let mut limited = proof(MAX_SCANNED_PICTURE_PIXELS, usize::MAX);
+            limited.work_left = work_left;
+            assert_eq!(limited.has_prose_picture(&prose, 0), accepted, "{work_left} units left");
+        }
+    }
+
+    #[test]
+    fn spans_that_cannot_be_read_give_no_boxes_and_a_page_without_spans_gives_an_empty_list() {
+        assert!(painted_boxes(Err::<Vec<TextSpan>, ()>(())).is_none());
+        assert_eq!(painted_boxes(Ok::<_, ()>(Vec::new())), Some(Vec::new()));
     }
 
     /// The prose page with its picture drawn by `matrix`, no page number under it and `extra` drawn after it.

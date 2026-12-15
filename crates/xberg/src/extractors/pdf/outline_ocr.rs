@@ -896,6 +896,119 @@ mod tests {
         assert!(pages.sparse_body.is_empty());
     }
 
+    fn nonspace_count(text: &str) -> usize {
+        text.chars().filter(|c| !c.is_whitespace()).count()
+    }
+
+    /// The scan page whose text layer holds `total` non-space characters, and that layer. The layer is the
+    /// header and page number of the scan, then margin lines of 8 pt text that lie over blank paper.
+    fn scan_with_layer_of(total: usize) -> (PdfDocument, String) {
+        let mut pad = total - nonspace_count(SCAN_TEXT);
+        let (mut ops, mut text) = (String::new(), SCAN_TEXT.to_owned());
+        for y in [780, 770, 760, 750] {
+            let part = pad.min(60);
+            if part == 0 {
+                break;
+            }
+            let word = "x".repeat(part);
+            ops += &format!("BT /F1 8 Tf 72 {y} Td ({word}) Tj ET\n");
+            text += &format!("\n{word}");
+            pad -= part;
+        }
+        assert_eq!(pad, 0, "the layer fits the margin lines");
+        assert_eq!(nonspace_count(&text), total);
+        (scanned_page(&ops), text)
+    }
+
+    #[test]
+    fn a_layer_of_200_characters_is_a_candidate_and_one_of_201_is_not() {
+        for (total, listed) in [(200, vec![1]), (201, vec![])] {
+            let (page, text) = scan_with_layer_of(total);
+            let pages = pages_of(&page, &text);
+            assert_eq!(pages.margin_only, listed, "a layer of {total} characters");
+            assert!(pages.sparse_body.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_picture_with_no_text_layer_is_left_to_the_empty_page_route() {
+        let without_text = |content: String| {
+            content
+                .lines()
+                .filter(|line| !line.contains("Tj"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let page = scanned_page_edited(without_text, "");
+        assert!(page.extract_spans(0).unwrap().is_empty(), "the page holds no text");
+        let pages = pages_of(&page, "");
+        assert!(pages.margin_only.is_empty() && pages.sparse_body.is_empty());
+    }
+
+    /// Margin lines of `total` non-space characters over three rows of outlines.
+    fn outlined_rows_under_layer_of(total: usize) -> PdfDocument {
+        let mut ops = String::new();
+        for (line, y) in [780, 770, 760, 750].into_iter().enumerate() {
+            let part = total.saturating_sub(line * 60).min(60);
+            if part > 0 {
+                ops += &text_at(y, &"x".repeat(part));
+            }
+        }
+        page_with_content(&(ops + &outlined_rows_ops()))
+    }
+
+    #[test]
+    fn outlined_rows_count_under_a_layer_of_200_characters_and_not_under_one_of_201() {
+        assert_eq!(outline_rows(&outlined_rows_under_layer_of(200), 0, 0, false), Some(3));
+        assert_eq!(outline_rows(&outlined_rows_under_layer_of(201), 0, 0, false), None);
+    }
+
+    #[test]
+    fn outlined_rows_with_no_glyph_of_native_text_are_not_read() {
+        let page = page_with_content(&outlined_rows_ops());
+        assert!(page.extract_chars(0).unwrap().is_empty());
+        assert_eq!(outline_rows(&page, 0, 0, false), None);
+    }
+
+    /// `count` pages that each hold the scan under its header and page number.
+    fn scan_pages(count: usize) -> PdfDocument {
+        let mut pdf = lopdf::Document::load_mem(SCAN).unwrap();
+        let scan = pdf.get_pages()[&1];
+        let page = pdf.get_object(scan).unwrap().as_dict().unwrap().clone();
+        let parent = page.get(b"Parent").unwrap().as_reference().unwrap();
+        let mut kids = vec![lopdf::Object::Reference(scan)];
+        for _ in 1..count {
+            kids.push(lopdf::Object::Reference(pdf.add_object(page.clone())));
+        }
+        let pages = pdf.get_object_mut(parent).unwrap().as_dict_mut().unwrap();
+        pages.set("Count", i64::try_from(count).unwrap());
+        pages.set("Kids", lopdf::Object::Array(kids));
+        let mut bytes = Vec::new();
+        pdf.save_to(&mut bytes).unwrap();
+        PdfDocument::from_bytes(bytes).unwrap()
+    }
+
+    #[test]
+    fn the_pictures_of_a_document_share_one_pixel_budget() {
+        // Each picture holds 1,938,816 pixels: four fit the 8 Mi pixels of the document, a fifth does not.
+        let doc = scan_pages(5);
+        let text = [SCAN_TEXT; 5].join("\n");
+        let boundaries: Vec<PageBoundary> = (0..5)
+            .map(|page| PageBoundary {
+                byte_start: page * (SCAN_TEXT.len() + 1),
+                byte_end: page * (SCAN_TEXT.len() + 1) + SCAN_TEXT.len(),
+                page_number: page as u32 + 1,
+            })
+            .collect();
+        let config = ExtractionConfig {
+            ocr: Some(Default::default()),
+            ..Default::default()
+        };
+        let pages = candidates(&doc, &config, &text, &boundaries);
+        assert_eq!(pages.margin_only, vec![1, 2, 3, 4]);
+        assert!(pages.sparse_body.is_empty());
+    }
+
     #[test]
     fn an_outlined_page_with_hidden_body_text_keeps_the_native_line_check() {
         let hidden = "BT /F1 12 Tf 3 Tr 72 500 Td (Hidden body line of the page) Tj ET\n";

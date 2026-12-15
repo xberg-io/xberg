@@ -344,6 +344,30 @@ async fn a_default_config_reads_the_flagged_page_and_keeps_its_native_band_lines
     assert_eq!(text.to_lowercase().matches("quarterly").count(), 1, "{text:?}");
 }
 
+/// A page flagged with painted body text (not margin text only) is read under a default config too.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_default_config_reads_a_flagged_page_that_holds_body_text() {
+    let automatic = crate::core::config::OcrConfig::default().backend;
+    let _stand_in =
+        super::super::outline_ocr::default_backend::Swapped::replace(Some(Arc::new(RouteBackend(automatic))));
+    let default_config = ExtractionConfig {
+        use_cache: false,
+        ..Default::default()
+    };
+    READS.store(0, Ordering::SeqCst);
+    let (text, _) = on_route!(&[] as &[u32], |route| {
+        route.config = &default_config;
+        route.outlined_ocr_pages.sparse_body = vec![1];
+        let mut routing = OcrRoutingState::default();
+        super::super::native_routing::route_native_text(&mut route, &mut routing, BAND.to_owned())
+            .await
+            .expect("the route reads the flagged page")
+    });
+    assert_ne!(READS.load(Ordering::SeqCst), 0, "the flagged page is read");
+    assert!(!text.is_empty(), "the route returns the page text");
+}
+
 /// The default config reads the flagged page and nothing else: a garbled page 2 that the quality gate would
 /// read stays as the text layer holds it, and the backend sees one image.
 #[tokio::test]
