@@ -1051,7 +1051,10 @@ fn a_small_fill_under_overprint_snapshots_far_less_than_the_page() {
     let doc = paint_document("/GS gs 0 0 0 1 k 20 20 8 8 re f", OVERPRINT, "", true);
     let (bytes, _) = snapshot_bytes_of(&doc);
     assert!(bytes > 0, "the fill must take a snapshot");
-    assert!(bytes < FULL_BYTES / 2, "a fill of 8 by 8 points took {bytes} snapshot bytes");
+    assert!(
+        bytes < FULL_BYTES / 2,
+        "a fill of 8 by 8 points took {bytes} snapshot bytes"
+    );
 }
 
 #[test]
@@ -1070,7 +1073,10 @@ fn a_small_stroke_under_overprint_snapshots_far_less_than_the_page() {
     let doc = paint_document("/GS gs 0 0 0 1 K 1 M 2 w 20 20 8 8 re S", OVERPRINT, "", true);
     let (bytes, _) = snapshot_bytes_of(&doc);
     assert!(bytes > 0, "the stroke must take a snapshot");
-    assert!(bytes < FULL_BYTES / 2, "a stroke of 8 by 8 points took {bytes} snapshot bytes");
+    assert!(
+        bytes < FULL_BYTES / 2,
+        "a stroke of 8 by 8 points took {bytes} snapshot bytes"
+    );
 }
 
 #[test]
@@ -1177,8 +1183,13 @@ fn a_soft_masked_paint_keeps_the_whole_process_plane_for_a_write_to_it() {
         "outside a group the mask keeps no process plane of its own"
     );
     renderer.keep_process_for_mask(&mut mask, false);
-    assert!(mask.as_ref().is_some_and(|mask| mask.process.is_none()), "no write, no plane");
+    assert!(
+        mask.as_ref().is_some_and(|mask| mask.process.is_none()),
+        "no write, no plane"
+    );
     renderer.keep_process_for_mask(&mut mask, true);
-    let process = mask.and_then(|mask| mask.process).expect("a process write keeps the plane");
+    let process = mask
+        .and_then(|mask| mask.process)
+        .expect("a process write keeps the plane");
     assert_eq!(process.byte_len(), FULL_BYTES);
 }
