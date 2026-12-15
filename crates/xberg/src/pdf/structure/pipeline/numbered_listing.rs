@@ -16,6 +16,9 @@ const WORD_GAP_IN_ADVANCES: f32 = 0.25;
 const ROW_TOLERANCE_IN_EM: f32 = 0.3;
 /// Furthest below the line above, in font sizes, that a wrapped line's baseline may sit.
 const WRAP_GAP_IN_EM: f32 = 2.0;
+/// Furthest below the line above, in font sizes, that the next numbered line's baseline may sit:
+/// room for a double-spaced listing, not for the gap between two excerpts.
+const NUMBERED_GAP_IN_EM: f32 = 3.0;
 /// Widest column a run is padded to. A PDF can scale its glyphs to almost no width, which
 /// would turn any gap into millions of columns. ~keep
 const MAX_COLUMN: usize = 512;
@@ -83,16 +86,17 @@ fn gutter(row: &[SegmentData]) -> Option<Gutter> {
     })
 }
 
-/// Whether `line` sits close enough under `above` to be the rest of it.
-fn follows(above: &SegmentData, line: &SegmentData) -> bool {
+/// Whether `line` sits under `above`, at most `gap_in_em` font sizes down.
+fn follows(above: &SegmentData, line: &SegmentData, gap_in_em: f32) -> bool {
     let gap = above.baseline_y - line.baseline_y;
-    gap >= 0.0 && gap <= line.font_size * WRAP_GAP_IN_EM
+    gap >= 0.0 && gap <= line.font_size * gap_in_em
 }
 
 /// The line number of `row`, when it ends in the same column as the `first` one. A wrapped line
-/// can itself be digits only, right of that column. ~keep
+/// can itself be digits only; it starts right of that column, however narrow it is set. ~keep
 fn numbered_at(row: &[SegmentData], first: &Gutter) -> Option<Gutter> {
-    gutter(row).filter(|next| (next.right - first.right).abs() <= GUTTER_TOLERANCE)
+    let starts_in_gutter = row.first().is_some_and(|segment| segment.x <= first.right);
+    gutter(row).filter(|next| starts_in_gutter && (next.right - first.right).abs() <= GUTTER_TOLERANCE)
 }
 
 /// The end of the listing that starts at `rows[start]`, and how many numbered lines it holds.
@@ -106,14 +110,17 @@ fn listing_end(segments: &[SegmentData], rows: &[Row], start: usize) -> Option<u
     for (index, row) in rows.iter().enumerate().skip(start + 1) {
         let line = &segments[row.start..row.end];
         match numbered_at(line, &first) {
-            Some(next) if number.checked_add(1) == Some(next.number) => {
+            Some(next)
+                if number.checked_add(1) == Some(next.number)
+                    && follows(&segments[row.start - 1], &line[0], NUMBERED_GAP_IN_EM) =>
+            {
                 number = next.number;
                 numbered += 1;
             }
             _ if is_code(line)
-                && line
-                    .first()
-                    .is_some_and(|segment| segment.x > first.right && follows(&segments[row.start - 1], segment)) => {}
+                && line.first().is_some_and(|segment| {
+                    segment.x > first.right && follows(&segments[row.start - 1], segment, WRAP_GAP_IN_EM)
+                }) => {}
             _ => break,
         }
         end = index + 1;
@@ -528,12 +535,99 @@ mod tests {
     }
 
     #[test]
+    fn narrow_wrapped_digits_beside_the_gutter_stay_in_the_code() {
+        let mut narrow = code("2", 0, 688.0);
+        narrow.x = 81.0;
+        narrow.width = 0.5;
+        let segments = vec![
+            number(1, 700.0),
+            code("def run do", 0, 700.0),
+            narrow,
+            number(2, 676.0),
+            code("end", 0, 676.0),
+        ];
+        let text = listings(segments).remove(0);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text:?}");
+        assert!(lines[1].starts_with(' ') && lines[1].trim() == "2", "{text:?}");
+        assert!(lines[2].starts_with("2 ") && lines[2].ends_with("end"), "{text:?}");
+    }
+
+    #[test]
+    fn excerpts_apart_on_the_page_are_two_listings() {
+        let segments = [(1, 700.0), (2, 688.0), (3, 676.0), (4, 500.0), (5, 488.0), (6, 476.0)]
+            .into_iter()
+            .flat_map(|(value, baseline)| [number(value, baseline), code("def run do", 0, baseline)])
+            .collect();
+        assert_eq!(listings(segments).len(), 2);
+    }
+
+    #[test]
+    fn a_double_spaced_listing_is_one_listing() {
+        let segments = (1..=4)
+            .flat_map(|value| {
+                let baseline = 700.0 - value as f32 * 24.0;
+                [number(value, baseline), code("def run do", 0, baseline)]
+            })
+            .collect();
+        assert_eq!(listings(segments).len(), 1);
+    }
+
+    #[test]
+    fn the_pipeline_makes_one_code_paragraph_of_a_numbered_listing() {
+        let segments = vec![
+            number(1, 700.0),
+            code("def run do", 0, 700.0),
+            number(2, 688.0),
+            code(":ok", 2, 688.0),
+            number(3, 676.0),
+            code("end", 0, 676.0),
+        ];
+        let paragraphs = super::super::segments_to_paragraphs(segments, &[], &[], &Default::default());
+
+        assert_eq!(paragraphs.len(), 1);
+        assert!(paragraphs[0].is_code_block);
+        assert_eq!(paragraphs[0].text, "1 def run do\n2   :ok\n3 end");
+    }
+
+    #[test]
+    fn the_pipeline_keeps_a_monospace_word_in_its_sentence() {
+        let segments = vec![
+            segment("Run the", 90.0, 700.0, false),
+            segment("export", 138.0, 700.0, true),
+            segment("command once.", 180.0, 700.0, false),
+        ];
+        let paragraphs = super::super::segments_to_paragraphs(segments, &[], &[], &Default::default());
+
+        assert_eq!(paragraphs.len(), 1);
+        assert!(!paragraphs[0].is_code_block);
+        let flags = paragraphs[0].lines.iter().flat_map(|line| &line.segments);
+        assert!(flags.into_iter().all(|segment| !segment.is_monospace));
+    }
+
+    #[test]
+    fn numbers_that_do_not_share_a_right_edge_are_not_a_gutter() {
+        let segments = (1..=4)
+            .flat_map(|value| {
+                let baseline = 700.0 - value as f32 * 12.0;
+                let mut gutter = number(value, baseline);
+                gutter.x -= value as f32 * 5.0;
+                [gutter, code("def run do", 0, baseline)]
+            })
+            .collect();
+        assert_eq!(listings(segments), vec!["1 def run do".to_string()]);
+    }
+
+    #[test]
     fn numbers_that_skip_do_not_make_a_listing() {
         let segments = [2, 4, 6, 8]
             .into_iter()
             .flat_map(|value| {
                 let baseline = 700.0 - value as f32 * 12.0;
-                [number(value, baseline), code("value", 0, baseline)]
+                [
+                    number(value, baseline + value as f32 * 6.0),
+                    code("def run do", 0, baseline + value as f32 * 6.0),
+                ]
             })
             .collect();
         assert!(listings(segments).is_empty());

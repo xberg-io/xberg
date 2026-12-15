@@ -3155,9 +3155,13 @@ fn looks_like_line_numbered_listing(table_cells: &[Vec<String>]) -> bool {
     else {
         return false;
     };
-    // A wrapped line has no number: its gutter cell is empty, though its code can be digits. ~keep
+    // A wrapped line has no number: its gutter cell is empty, though its code can be digits. It is
+    // one run of text; a row that fills several cells without a number is a table's. ~keep
     let numbered = |row: &&&Vec<String>| row.get(gutter).is_some_and(|cell| !cell.trim().is_empty());
-    let wrapped_rows = printed_rows.iter().filter(|row| !numbered(row)).count();
+    let wrapped_rows = printed_rows
+        .iter()
+        .filter(|row| !numbered(row) && row.iter().filter(|cell| !cell.trim().is_empty()).count() == 1)
+        .count();
     let rows: Vec<(u32, String)> = printed_rows
         .iter()
         .filter(numbered)
@@ -6028,6 +6032,16 @@ mod tests {
             &["2", "]", ""],
             &["3", "end", ""],
         ]);
+        let blank_id = grid_of(&[
+            &["1", "a -> b", "north"],
+            &["", "c -> d", "south"],
+            &["2", "e -> f", "east"],
+            &["3", "g -> h", "west"],
+        ]);
+        assert!(
+            !looks_like_code_listing(&blank_id),
+            "a table row with a blank id fills its other cells"
+        );
         assert!(
             looks_like_code_listing(&digits),
             "a wrapped line of digits is not a line number"
