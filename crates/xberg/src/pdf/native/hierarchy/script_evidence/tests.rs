@@ -821,6 +821,13 @@ fn segment_key_borrowed_comparisons_agree_with_owned_key_equality() {
             let expected = SegmentKey::from(a) == SegmentKey::from(b);
             assert_eq!(SegmentKey::from(a).matches(b), expected, "matches {i} {j}");
             assert_eq!(SegmentKey::same_segment(a, b), expected, "same_segment {i} {j}");
+            let keyed = std::collections::HashSet::from([SegmentKey::from(a)]);
+            let found = keyed.contains(b as &dyn super::SegmentIdentity);
+            assert_eq!(found, expected, "set lookup {i} {j}");
+            let key = SegmentKey::from(a);
+            let borrowed = std::collections::HashSet::from([&key]);
+            let found = borrowed.contains(b as &dyn super::SegmentIdentity);
+            assert_eq!(found, expected, "borrowed set lookup {i} {j}");
             equal_pairs += usize::from(expected);
         }
     }

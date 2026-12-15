@@ -139,6 +139,30 @@ pub(super) fn path_paint_bounds(
     PixelRect::around(device, margin, pixmap.width() as usize, pixmap.height() as usize)
 }
 
+/// The pixels an image or stencil drawn onto the unit square under `transform` can change in
+/// `pixmap`. A pre-resized blit rounds its size by under a pixel, which the margin covers. The
+/// whole raster when the bounds are not finite.
+pub(super) fn image_paint_bounds(pixmap: &Pixmap, transform: tiny_skia::Transform) -> Option<PixelRect> {
+    let Some(device) = tiny_skia::Rect::from_xywh(0.0, 0.0, 1.0, 1.0).and_then(|unit| unit.transform(transform)) else {
+        return PixelRect::of(pixmap);
+    };
+    PixelRect::around(
+        device,
+        PATH_PIXEL_MARGIN,
+        pixmap.width() as usize,
+        pixmap.height() as usize,
+    )
+}
+
+/// The pixels a paint that fills the clip, such as `sh`, can change in `pixmap`. The whole raster
+/// without a clip of the raster's own size.
+pub(super) fn clip_paint_bounds(pixmap: &Pixmap, clip: Option<&Mask>) -> Option<PixelRect> {
+    match clip {
+        Some(mask) if mask.width() == pixmap.width() && mask.height() == pixmap.height() => mask_coverage_bounds(mask),
+        _ => PixelRect::of(pixmap),
+    }
+}
+
 /// The bytes of one rectangle of a raster, row after row, for each plane stacked in it, with
 /// `CHANNELS` bytes per pixel.
 ///

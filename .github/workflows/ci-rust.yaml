@@ -201,6 +201,13 @@ jobs:
         run: mise run rust:test:vlm-auto-gate
         shell: bash
 
+      # ~keep The arm64 runner is shut down partway through the `--all-targets` test build at the
+      # default job count, most likely out of memory while linking many test binaries at once.
+      - name: Limit build parallelism on arm64 Linux
+        if: matrix.os == 'ubuntu-24.04-arm'
+        shell: bash
+        run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"
+
       - name: Run tests
         # ~keep `mise run rust:test:ci` is gated on its exit code alone, which cannot distinguish a
         # real pass from a run that executed nothing: a feature-gating typo that drops an entire
