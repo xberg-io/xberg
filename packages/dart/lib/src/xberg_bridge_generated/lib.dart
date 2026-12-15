@@ -10952,11 +10952,11 @@ class ImageExtractionConfig {
   /// Extract images from documents
   final bool extractImages;
 
-  /// Target DPI for image normalization
-  final PlatformInt64 targetDpi;
+  /// Target DPI for image normalization. `None` leaves it unset: 300.
+  final PlatformInt64? targetDpi;
 
-  /// Maximum dimension for images (width or height)
-  final PlatformInt64 maxImageDimension;
+  /// Maximum dimension for images (width or height). `None` leaves it unset: 4096.
+  final PlatformInt64? maxImageDimension;
 
   /// Whether to inject image reference placeholders into markdown output.
   /// When `true` (default), image references like `![Image 1](embedded:p1_i0)`
@@ -10964,14 +10964,14 @@ class ImageExtractionConfig {
   /// without polluting the markdown output.
   final bool injectPlaceholders;
 
-  /// Automatically adjust DPI based on image content
-  final bool autoAdjustDpi;
+  /// Automatically adjust DPI based on image content. `None` leaves it unset: `true`.
+  final bool? autoAdjustDpi;
 
-  /// Minimum DPI threshold
-  final PlatformInt64 minDpi;
+  /// Minimum DPI threshold. `None` leaves it unset: 72.
+  final PlatformInt64? minDpi;
 
-  /// Maximum DPI threshold
-  final PlatformInt64 maxDpi;
+  /// Maximum DPI threshold. `None` leaves it unset: 600.
+  final PlatformInt64? maxDpi;
 
   /// Maximum number of image objects to extract per PDF page.
   ///
@@ -11047,12 +11047,12 @@ class ImageExtractionConfig {
 
   const ImageExtractionConfig({
     required this.extractImages,
-    required this.targetDpi,
-    required this.maxImageDimension,
+    this.targetDpi,
+    this.maxImageDimension,
     required this.injectPlaceholders,
-    required this.autoAdjustDpi,
-    required this.minDpi,
-    required this.maxDpi,
+    this.autoAdjustDpi,
+    this.minDpi,
+    this.maxDpi,
     this.maxImagesPerPage,
     required this.classify,
     required this.includePageRasters,
@@ -11304,9 +11304,9 @@ class ImagePreprocessingConfig {
   /// pipeline and a block that only sets another option: omitted `target_dpi` defaults to 300.
   /// Without a preprocessing block, the default PDF render remains 150 DPI.
   ///
-  /// Detected full-page scan density takes precedence, and so does an `images` block that changes
-  /// `target_dpi`, `min_dpi`, `max_dpi`, `max_image_dimension` or `auto_adjust_dpi` from its
-  /// default. `images.target_dpi: 300` alone reads as unset; add `auto_adjust_dpi: false`.
+  /// Detected full-page scan density takes precedence, and so does an `images` block that sets
+  /// any of `target_dpi`, `min_dpi`, `max_dpi`, `max_image_dimension` or `auto_adjust_dpi`, even
+  /// to its default value. An `images` block that sets none of them leaves the render alone.
   /// Selected-page OCR, prepared rasters, custom backends, explicit OCR pipelines and VLM
   /// fallback retain their source-render policy. Mixed native-and-OCR routes likewise keep
   /// the source render while layout detection is active or a hidden text layer is being

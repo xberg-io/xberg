@@ -282,7 +282,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1076767645; // alef:dart-schema-salt original=2142136632
+  int get rustContentHash => 463414143; // alef:dart-schema-salt original=2142136632
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -22365,12 +22365,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return ImageExtractionConfig(
       extractImages: dco_decode_bool(arr[0]),
-      targetDpi: dco_decode_i_64(arr[1]),
-      maxImageDimension: dco_decode_i_64(arr[2]),
+      targetDpi: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      maxImageDimension: dco_decode_opt_box_autoadd_i_64(arr[2]),
       injectPlaceholders: dco_decode_bool(arr[3]),
-      autoAdjustDpi: dco_decode_bool(arr[4]),
-      minDpi: dco_decode_i_64(arr[5]),
-      maxDpi: dco_decode_i_64(arr[6]),
+      autoAdjustDpi: dco_decode_opt_box_autoadd_bool(arr[4]),
+      minDpi: dco_decode_opt_box_autoadd_i_64(arr[5]),
+      maxDpi: dco_decode_opt_box_autoadd_i_64(arr[6]),
       maxImagesPerPage: dco_decode_opt_box_autoadd_i_64(arr[7]),
       classify: dco_decode_bool(arr[8]),
       includePageRasters: dco_decode_bool(arr[9]),
@@ -32455,12 +32455,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_extractImages = sse_decode_bool(deserializer);
-    var var_targetDpi = sse_decode_i_64(deserializer);
-    var var_maxImageDimension = sse_decode_i_64(deserializer);
+    var var_targetDpi = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_maxImageDimension = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_injectPlaceholders = sse_decode_bool(deserializer);
-    var var_autoAdjustDpi = sse_decode_bool(deserializer);
-    var var_minDpi = sse_decode_i_64(deserializer);
-    var var_maxDpi = sse_decode_i_64(deserializer);
+    var var_autoAdjustDpi = sse_decode_opt_box_autoadd_bool(deserializer);
+    var var_minDpi = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_maxDpi = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_maxImagesPerPage = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_classify = sse_decode_bool(deserializer);
     var var_includePageRasters = sse_decode_bool(deserializer);
@@ -44501,12 +44501,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.extractImages, serializer);
-    sse_encode_i_64(self.targetDpi, serializer);
-    sse_encode_i_64(self.maxImageDimension, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.targetDpi, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.maxImageDimension, serializer);
     sse_encode_bool(self.injectPlaceholders, serializer);
-    sse_encode_bool(self.autoAdjustDpi, serializer);
-    sse_encode_i_64(self.minDpi, serializer);
-    sse_encode_i_64(self.maxDpi, serializer);
+    sse_encode_opt_box_autoadd_bool(self.autoAdjustDpi, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.minDpi, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.maxDpi, serializer);
     sse_encode_opt_box_autoadd_i_64(self.maxImagesPerPage, serializer);
     sse_encode_bool(self.classify, serializer);
     sse_encode_bool(self.includePageRasters, serializer);

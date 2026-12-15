@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1076767645; // alef:dart-schema-salt original=2142136632
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 463414143; // alef:dart-schema-salt original=2142136632
 
 // Section: executor
 
@@ -14739,12 +14739,12 @@ const _: fn() = || {
     {
         let ImageExtractionConfig = None::<crate::ImageExtractionConfig>.unwrap();
         let _: bool = ImageExtractionConfig.extract_images;
-        let _: i64 = ImageExtractionConfig.target_dpi;
-        let _: i64 = ImageExtractionConfig.max_image_dimension;
+        let _: Option<i64> = ImageExtractionConfig.target_dpi;
+        let _: Option<i64> = ImageExtractionConfig.max_image_dimension;
         let _: bool = ImageExtractionConfig.inject_placeholders;
-        let _: bool = ImageExtractionConfig.auto_adjust_dpi;
-        let _: i64 = ImageExtractionConfig.min_dpi;
-        let _: i64 = ImageExtractionConfig.max_dpi;
+        let _: Option<bool> = ImageExtractionConfig.auto_adjust_dpi;
+        let _: Option<i64> = ImageExtractionConfig.min_dpi;
+        let _: Option<i64> = ImageExtractionConfig.max_dpi;
         let _: Option<i64> = ImageExtractionConfig.max_images_per_page;
         let _: bool = ImageExtractionConfig.classify;
         let _: bool = ImageExtractionConfig.include_page_rasters;
@@ -20932,12 +20932,12 @@ impl SseDecode for crate::ImageExtractionConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_extractImages = <bool>::sse_decode(deserializer);
-        let mut var_targetDpi = <i64>::sse_decode(deserializer);
-        let mut var_maxImageDimension = <i64>::sse_decode(deserializer);
+        let mut var_targetDpi = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxImageDimension = <Option<i64>>::sse_decode(deserializer);
         let mut var_injectPlaceholders = <bool>::sse_decode(deserializer);
-        let mut var_autoAdjustDpi = <bool>::sse_decode(deserializer);
-        let mut var_minDpi = <i64>::sse_decode(deserializer);
-        let mut var_maxDpi = <i64>::sse_decode(deserializer);
+        let mut var_autoAdjustDpi = <Option<bool>>::sse_decode(deserializer);
+        let mut var_minDpi = <Option<i64>>::sse_decode(deserializer);
+        let mut var_maxDpi = <Option<i64>>::sse_decode(deserializer);
         let mut var_maxImagesPerPage = <Option<i64>>::sse_decode(deserializer);
         let mut var_classify = <bool>::sse_decode(deserializer);
         let mut var_includePageRasters = <bool>::sse_decode(deserializer);
@@ -40217,12 +40217,12 @@ impl SseEncode for crate::ImageExtractionConfig {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <bool>::sse_encode(self.extract_images, serializer);
-        <i64>::sse_encode(self.target_dpi, serializer);
-        <i64>::sse_encode(self.max_image_dimension, serializer);
+        <Option<i64>>::sse_encode(self.target_dpi, serializer);
+        <Option<i64>>::sse_encode(self.max_image_dimension, serializer);
         <bool>::sse_encode(self.inject_placeholders, serializer);
-        <bool>::sse_encode(self.auto_adjust_dpi, serializer);
-        <i64>::sse_encode(self.min_dpi, serializer);
-        <i64>::sse_encode(self.max_dpi, serializer);
+        <Option<bool>>::sse_encode(self.auto_adjust_dpi, serializer);
+        <Option<i64>>::sse_encode(self.min_dpi, serializer);
+        <Option<i64>>::sse_encode(self.max_dpi, serializer);
         <Option<i64>>::sse_encode(self.max_images_per_page, serializer);
         <bool>::sse_encode(self.classify, serializer);
         <bool>::sse_encode(self.include_page_rasters, serializer);
