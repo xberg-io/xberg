@@ -754,6 +754,7 @@ pub(crate) fn generate_embeddings_for_chunks(
     chunks: &mut [crate::types::Chunk],
     config: &crate::core::config::EmbeddingConfig,
     stop: &dyn Fn() -> bool,
+    memo: &crate::chunking::vectors::EmbeddingMemo,
 ) -> crate::Result<bool> {
     if chunks.is_empty() {
         return Ok(true);
@@ -766,7 +767,9 @@ pub(crate) fn generate_embeddings_for_chunks(
     let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     let Some(embeddings_result) =
         crate::chunking::vectors::embed_in_windows(&texts, window, sort_by_length, stop, &mut |texts| {
-            embed_texts(&prefixed_texts(texts, document_prefix.as_deref()), config)
+            memo.embed(&prefixed_texts(texts, document_prefix.as_deref()), |texts| {
+                embed_texts(texts, config)
+            })
         })?
     else {
         return Ok(false);
@@ -2211,11 +2214,11 @@ mod tests {
             ..crate::core::config::EmbeddingConfig::default()
         };
 
-        let stopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| true);
+        let stopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| true, &Default::default());
         assert!(matches!(stopped, Ok(false)), "got {stopped:?}");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_none()));
 
-        let unstopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| false);
+        let unstopped = generate_embeddings_for_chunks(&mut chunks, &config, &|| false, &Default::default());
         assert!(
             unstopped.is_err(),
             "without a stop the unknown preset is reached and fails"
