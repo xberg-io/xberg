@@ -281,10 +281,10 @@ async fn redact_counted(
             let active = active_categories(config);
             let mut entities = collect_ner_entities(&result.content, ner_config, &active).await?;
             // NER mentions are matched by text, so offsets into this second input are never applied. ~keep
-            let annotation_text = annotation_text(result);
+            let (annotation_text, field_breaks) = annotation_text(result);
             if !annotation_text.is_empty() {
                 let found = collect_ner_entities(&annotation_text, ner_config, &active).await?;
-                entities.extend(split_at_field_breaks(found));
+                entities.extend(split_at_field_breaks(found, &field_breaks));
             }
             entities
         }
@@ -303,32 +303,61 @@ async fn redact_counted(
     )
 }
 
-/// Annotation authors and notes, one per line. The NER backend reads them apart from `content`,
-/// which does not list them with `PdfConfig::annotations_in_content` off. A note that also occurs
-/// inside `content` is not skipped: the backend can read it differently there. ~keep
+/// Annotation authors and notes, one per line, and the byte offset of each line break it inserted
+/// between two fields. The NER backend reads them apart from `content`, which does not list them
+/// with `PdfConfig::annotations_in_content` off. A note that also occurs inside `content` is not
+/// skipped: the backend can read it differently there. ~keep
 #[cfg(feature = "ner")]
-fn annotation_text(result: &ExtractedDocument) -> String {
-    result
+fn annotation_text(result: &ExtractedDocument) -> (String, Vec<usize>) {
+    let mut text = String::new();
+    let mut field_breaks = Vec::new();
+    for field in result
         .annotations
         .iter()
         .flatten()
         .flat_map(|annotation| [annotation.author.as_deref(), annotation.content.as_deref()])
         .flatten()
-        .filter(|text| !text.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .filter(|field| !field.trim().is_empty())
+    {
+        if !text.is_empty() {
+            field_breaks.push(text.len());
+            text.push('\n');
+        }
+        text.push_str(field);
+    }
+    (text, field_breaks)
 }
 
-/// Cut each mention at the line breaks `annotation_text` puts between fields. A mention the
-/// backend reads across two fields matches neither field's text, so each part is redacted alone.
+/// Cut each mention at the line breaks `annotation_text` inserted between fields. A mention the
+/// backend reads across two fields matches neither field's text, so each part is redacted alone;
+/// a line break inside one field stays inside the mention. A mention whose offsets do not describe
+/// its text is cut at every line break, which only over-splits. ~keep
 #[cfg(feature = "ner")]
-fn split_at_field_breaks(entities: Vec<Entity>) -> Vec<Entity> {
+fn split_at_field_breaks(entities: Vec<Entity>, field_breaks: &[usize]) -> Vec<Entity> {
     entities
         .into_iter()
         .flat_map(|entity| {
-            entity
-                .text
-                .split('\n')
+            let (start, end) = (entity.start as usize, entity.end as usize);
+            let described = end.checked_sub(start) == Some(entity.text.len());
+            let cuts: Vec<usize> = if described {
+                field_breaks
+                    .iter()
+                    .filter(|&&at| at >= start && at < end)
+                    .map(|&at| at - start)
+                    .collect()
+            } else {
+                entity.text.match_indices('\n').map(|(at, _)| at).collect()
+            };
+            let mut parts = Vec::new();
+            let mut from = 0;
+            for at in cuts.into_iter().chain([entity.text.len()]) {
+                if let Some(part) = entity.text.get(from..at) {
+                    parts.push(part);
+                }
+                from = at + 1;
+            }
+            parts
+                .into_iter()
                 .filter(|part| !part.trim().is_empty())
                 .map(|part| Entity {
                     text: part.to_string(),
@@ -2153,13 +2182,33 @@ mod tests {
     #[test]
     fn a_mention_across_two_annotation_fields_is_cut_at_the_break() {
         let found = vec![
-            entity(EntityCategory::Person, "Jane Doe\nJr.", 0, 13),
-            entity(EntityCategory::Person, "Zarnak Quorlim", 14, 28),
+            entity(EntityCategory::Person, "Jane Doe\nJr.", 0, 12),
+            entity(EntityCategory::Person, "Zarnak Quorlim", 13, 27),
         ];
 
-        let texts: Vec<String> = split_at_field_breaks(found).into_iter().map(|e| e.text).collect();
+        let texts: Vec<String> = split_at_field_breaks(found, &[8, 12])
+            .into_iter()
+            .map(|e| e.text)
+            .collect();
 
         assert_eq!(texts, ["Jane Doe", "Jr.", "Zarnak Quorlim"]);
+    }
+
+    #[cfg(feature = "ner")]
+    #[test]
+    fn a_mention_with_a_line_break_inside_one_annotation_field_stays_whole() {
+        // Fields "Bank of\nAmerica" and "Jane": the second break is the only inserted one.
+        let found = vec![
+            entity(EntityCategory::Organization, "Bank of\nAmerica", 0, 15),
+            entity(EntityCategory::Person, "Jane", 16, 20),
+        ];
+
+        let texts: Vec<String> = split_at_field_breaks(found, &[15])
+            .into_iter()
+            .map(|e| e.text)
+            .collect();
+
+        assert_eq!(texts, ["Bank of\nAmerica", "Jane"]);
     }
 
     fn generated_literal_terms(
