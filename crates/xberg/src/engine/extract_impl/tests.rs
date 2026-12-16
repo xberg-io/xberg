@@ -379,7 +379,10 @@ fn should_map_every_variant_to_its_canonical_code_and_type() {
     }
 }
 
-#[tokio::test]
+/// The size probe of a local file runs on the blocking pool under a 25 ms budget, and an input
+/// whose probe misses it keeps its place. The clock is paused so a loaded host cannot spend the
+/// budget: it does not advance while a blocking task is pending.
+#[tokio::test(start_paused = true)]
 async fn batch_scheduler_prioritizes_larger_inputs() {
     let directory = tempdir().unwrap();
     let large_path = directory.path().join("large.pdf");
