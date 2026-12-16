@@ -719,9 +719,15 @@ mod tests {
             });
             let erased: Arc<dyn OcrBackend> = backend.clone();
 
-            retry_split_sparse_lines(&erased, Arc::new(vec![1]), (&original, &effective), None, split_primary())
-                .await
-                .unwrap();
+            retry_split_sparse_lines(
+                &erased,
+                Arc::new(vec![1]),
+                (&original, &effective),
+                None,
+                split_primary(),
+            )
+            .await
+            .unwrap();
 
             assert_eq!(backend.calls.load(std::sync::atomic::Ordering::SeqCst), expected_calls);
         }
