@@ -393,6 +393,14 @@ fn the_start_budget_covers_the_widest_page_the_pdf_format_allows() {
 }
 
 #[test]
+fn the_start_budget_is_the_one_the_changelog_states() {
+    // The changelog says the scan tries at most 4,096 points and that a page 16,384 pt wide or wider keeps its
+    // split. Change this test with that entry. ~keep
+    assert_eq!(MAX_RECOVERY_STARTS, 4_096);
+    assert_eq!(page_width_for_starts(MAX_RECOVERY_STARTS + 1), 16_384.0);
+}
+
+#[test]
 fn a_page_whose_reach_needs_more_starts_than_the_budget_keeps_its_split() {
     // With as many starts as the budget allows the scan runs and finds the shared gap. One start more and the
     // page keeps its split. ~keep
@@ -421,6 +429,10 @@ fn a_page_where_the_step_does_not_move_a_start_keeps_its_split() {
     }
     mark_one_span_sheared(&mut spans);
     let split = FAR + SPLIT_IN_A_COLUMN;
+    assert_eq!(recovered(&spans, split), split);
+    // The first start of this split lies in the shared gap, so a scan that stopped at the stall and took what it
+    // had found would move to `FAR + 300`. The stall keeps the split itself. ~keep
+    let split = FAR + 444.0;
     assert_eq!(recovered(&spans, split), split);
 }
 
