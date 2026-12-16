@@ -386,6 +386,12 @@ prepare_chunk_metadata() {
 	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
 	xberg_assert_status 1
 	xberg_assert_output_contains "got 'integrations'"
+	for phases in "lib, integration" " " "lib,,workspace" "lib,"; do
+		export XBERG_TEST_PHASES=$phases
+		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+		xberg_assert_status 1
+		xberg_assert_output_contains "XBERG_TEST_PHASES must be"
+	done
 	unset XBERG_TEST_PHASES
 	for shard in 2/2 0/0 1 a/b; do
 		export XBERG_TEST_SHARD=$shard

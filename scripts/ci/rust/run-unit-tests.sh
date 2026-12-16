@@ -27,25 +27,17 @@ setup_tessdata
 XBERG_TEST_PHASES="${XBERG_TEST_PHASES:-lib,integration,workspace}"
 XBERG_TEST_SHARD="${XBERG_TEST_SHARD:-0/1}"
 validate_test_shard "$XBERG_TEST_SHARD" || exit 1
-for phase in ${XBERG_TEST_PHASES//,/ }; do
-  case "$phase" in
-  lib | integration | workspace) ;;
-  *)
-    echo "XBERG_TEST_PHASES entries must be lib, integration or workspace, got '$phase'" >&2
-    exit 1
-    ;;
-  esac
-done
+phase_re='(lib|integration|workspace)'
+if ! [[ "$XBERG_TEST_PHASES" =~ ^${phase_re}(,${phase_re})*$ ]]; then
+  echo "XBERG_TEST_PHASES must be comma-separated lib, integration or workspace with no spaces or empty entries, got '$XBERG_TEST_PHASES'" >&2
+  exit 1
+fi
 has_phase() {
   case ",$XBERG_TEST_PHASES," in
   *",$1,"*) return 0 ;;
   *) return 1 ;;
   esac
 }
-if [ -z "${XBERG_TEST_PHASES//,/}" ]; then
-  echo "XBERG_TEST_PHASES selects no phase; refusing to run an empty suite" >&2
-  exit 1
-fi
 
 echo "Test environment configuration:"
 echo "  XBERG_TEST_PHASES: $XBERG_TEST_PHASES"
