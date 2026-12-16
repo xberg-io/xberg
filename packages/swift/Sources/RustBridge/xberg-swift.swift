@@ -1071,6 +1071,9 @@ public func hierarchyConfigFromJson<GenericIntoRustString: IntoRustString>(_ jso
 public func htmlOutputConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> HtmlOutputConfig {
     try { let val = __swift_bridge__$html_output_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return HtmlOutputConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func imageClassificationConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageClassificationConfig {
+    try { let val = __swift_bridge__$image_classification_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageClassificationConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func imageDimensionsFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageDimensions {
     try { let val = __swift_bridge__$image_dimensions_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageDimensions(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2141,6 +2144,9 @@ public func __alef_phantom_vec_hierarchical_bounding_box() -> RustVec<Hierarchic
 }
 public func __alef_phantom_vec_html_metadata() -> RustVec<HtmlMetadata> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_html_metadata())
+}
+public func __alef_phantom_vec_image_classification_config() -> RustVec<ImageClassificationConfig> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_image_classification_config())
 }
 public func __alef_phantom_vec_image_dimensions() -> RustVec<ImageDimensions> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_image_dimensions())
@@ -12133,6 +12139,10 @@ extension ExtractionConfigRef {
         { let val = __swift_bridge__$ExtractionConfig$captioning(ptr); if val != nil { return CaptioningConfig(ptr: val!) } else { return nil } }()
     }
 
+    public func imageClassification() -> Optional<ImageClassificationConfig> {
+        { let val = __swift_bridge__$ExtractionConfig$image_classification(ptr); if val != nil { return ImageClassificationConfig(ptr: val!) } else { return nil } }()
+    }
+
     public func qrCodes() -> Optional<Bool> {
         __swift_bridge__$ExtractionConfig$qr_codes(ptr).intoSwiftRepr()
     }
@@ -14650,6 +14660,102 @@ extension HtmlOutputConfig: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_HtmlOutputConfig$len(vecPtr)
+    }
+}
+
+
+public class ImageClassificationConfig: ImageClassificationConfigRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$ImageClassificationConfig$_free(ptr)
+        }
+    }
+}
+public class ImageClassificationConfigRefMut: ImageClassificationConfigRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class ImageClassificationConfigRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension ImageClassificationConfigRef {
+    public func llm() -> LlmConfig {
+        LlmConfig(ptr: __swift_bridge__$ImageClassificationConfig$llm(ptr))
+    }
+
+    public func __alef_owned_vec_labels() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$ImageClassificationConfig$labels(ptr))
+    }
+
+    public func prompt() -> Optional<RustString> {
+        { let val = __swift_bridge__$ImageClassificationConfig$prompt(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+
+    public func minImageArea() -> UInt32 {
+        __swift_bridge__$ImageClassificationConfig$min_image_area(ptr)
+    }
+
+    public func classifyBelowConfidence() -> Float {
+        __swift_bridge__$ImageClassificationConfig$classify_below_confidence(ptr)
+    }
+}
+extension ImageClassificationConfig: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_ImageClassificationConfig$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_ImageClassificationConfig$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: ImageClassificationConfig) {
+        __swift_bridge__$Vec_ImageClassificationConfig$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_ImageClassificationConfig$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (ImageClassificationConfig(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<ImageClassificationConfigRef> {
+        let pointer = __swift_bridge__$Vec_ImageClassificationConfig$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return ImageClassificationConfigRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<ImageClassificationConfigRefMut> {
+        let pointer = __swift_bridge__$Vec_ImageClassificationConfig$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return ImageClassificationConfigRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<ImageClassificationConfigRef> {
+        UnsafePointer<ImageClassificationConfigRef>(OpaquePointer(__swift_bridge__$Vec_ImageClassificationConfig$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_ImageClassificationConfig$len(vecPtr)
     }
 }
 
