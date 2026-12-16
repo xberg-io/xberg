@@ -624,6 +624,23 @@ mod tests {
     }
 
     #[test]
+    fn a_footnote_number_touching_a_monospace_run_keeps_its_space() {
+        let segments = vec![
+            segment("4", 90.0, 700.0, false),
+            segment("git clone https://example.org/tool", 90.0 + ADVANCE, 700.0, true),
+        ];
+        let paragraphs = super::super::segments_to_paragraphs(segments, &[], &[], &Default::default());
+        let text = paragraphs
+            .iter()
+            .map(|paragraph| {
+                super::super::super::assembly::extract_text_and_annotations(paragraph, &Default::default()).0
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains("4 git clone"), "{text}");
+    }
+
+    #[test]
     fn a_double_spaced_listing_with_small_line_numbers_is_one_listing() {
         let segments = (1..=4)
             .flat_map(|value| {
