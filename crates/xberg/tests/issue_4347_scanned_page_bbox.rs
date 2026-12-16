@@ -69,3 +69,27 @@ async fn node_boxes_of_a_fully_scanned_pdf_are_in_page_points() {
         }
     }
 }
+
+/// The Letter fixture's own size drives the scale: the Markdown route's boxes must agree with the
+/// Plain route's, which are already in points, within a point.
+#[tokio::test]
+async fn markdown_node_boxes_match_the_plain_boxes_on_a_letter_page() {
+    let plain = node_boxes(&extract_scanned_hello(OutputFormat::Plain).await);
+    let markdown = node_boxes(&extract_scanned_hello(OutputFormat::Markdown).await);
+
+    let union = |boxes: &[BoundingBox]| {
+        boxes.iter().fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |acc, b| {
+            (acc.0.min(b.x0), acc.1.min(b.y0), acc.2.max(b.x1), acc.3.max(b.y1))
+        })
+    };
+    assert!(!plain.is_empty() && !markdown.is_empty(), "both routes must carry boxes");
+    let (plain, markdown) = (union(&plain), union(&markdown));
+    for (name, a, b) in [
+        ("x0", plain.0, markdown.0),
+        ("y0", plain.1, markdown.1),
+        ("x1", plain.2, markdown.2),
+        ("y1", plain.3, markdown.3),
+    ] {
+        assert!((a - b).abs() <= 1.0, "{name}: plain {plain:?} vs markdown {markdown:?}");
+    }
+}
