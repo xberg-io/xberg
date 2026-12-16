@@ -79,7 +79,14 @@ mod tests {
     use super::*;
 
     fn cmyk_profile() -> Option<IccProfile> {
-        let mut header = vec![0u8; 128];
+        sized_cmyk_profile(128, 0)
+    }
+
+    /// A header-only profile padded to `size` bytes; `tag` makes its content its own.
+    fn sized_cmyk_profile(size: usize, tag: u8) -> Option<IccProfile> {
+        let mut header = vec![tag; size];
+        header[..128].fill(0);
+        header[40] = tag;
         header[8..12].copy_from_slice(&0x0400_0000u32.to_be_bytes());
         header[12..16].copy_from_slice(b"prtr");
         header[16..20].copy_from_slice(b"CMYK");
@@ -118,5 +125,72 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &again));
         let (_, built) = cache.transform(&profile, RenderingIntent::Perceptual);
         assert!(built, "the intent is part of the key");
+    }
+
+    /// Whether the cache parses the profile of stream `id` again, storing `profile` if so.
+    fn parses(cache: &DocumentIccCache, id: u32, profile: impl FnOnce() -> Option<IccProfile>) -> bool {
+        let mut parsed = false;
+        cache.profile(ObjectRef { id, generation: 0 }, 4, || {
+            parsed = true;
+            profile()
+        });
+        parsed
+    }
+
+    #[test]
+    fn the_65th_profile_evicts_the_first() {
+        let cache = DocumentIccCache::new();
+        for id in 0..64 {
+            assert!(parses(&cache, id, cmyk_profile));
+        }
+        assert!(!parses(&cache, 0, cmyk_profile), "64 profiles fit");
+        assert!(parses(&cache, 64, cmyk_profile));
+        assert!(!parses(&cache, 0, cmyk_profile), "a profile just used stays");
+        assert!(parses(&cache, 1, cmyk_profile), "the least recently used one went");
+    }
+
+    #[test]
+    fn the_65th_transform_evicts_the_first() {
+        let cache = DocumentIccCache::new();
+        let built = |tag: u8| {
+            let profile = Arc::new(sized_cmyk_profile(128, tag).expect("profile parses"));
+            cache.transform(&profile, RenderingIntent::Perceptual).1
+        };
+        for tag in 0..64 {
+            assert!(built(tag));
+        }
+        assert!(!built(0), "64 transforms fit");
+        assert!(built(64));
+        assert!(!built(0), "a transform just used stays");
+        assert!(built(1), "the least recently used one went");
+    }
+
+    /// Two profiles of 12 MiB fit the 32 MiB budget of each map, a third does not.
+    #[test]
+    fn profiles_past_the_byte_budget_evict_earlier_ones() {
+        const SIZE: usize = 12 * 1024 * 1024;
+        let cache = DocumentIccCache::new();
+        let large = |tag: u8| sized_cmyk_profile(SIZE, tag);
+        assert!(parses(&cache, 1, || large(1)));
+        assert!(parses(&cache, 2, || large(2)));
+        assert!(!parses(&cache, 1, || large(1)), "two fit");
+        assert!(parses(&cache, 3, || large(3)));
+        assert!(!parses(&cache, 1, || large(1)), "a profile just used stays");
+        assert!(parses(&cache, 2, || large(2)), "the least recently used one went");
+    }
+
+    /// The transform map holds its source profiles, so the same budget applies to it.
+    #[test]
+    fn transforms_past_the_byte_budget_evict_earlier_ones() {
+        const SIZE: usize = 12 * 1024 * 1024;
+        let cache = DocumentIccCache::new();
+        let profiles = [1, 2, 3].map(|tag| Arc::new(sized_cmyk_profile(SIZE, tag).expect("profile parses")));
+        let built = |index: usize| cache.transform(&profiles[index], RenderingIntent::Perceptual).1;
+        assert!(built(0));
+        assert!(built(1));
+        assert!(!built(0), "two fit");
+        assert!(built(2));
+        assert!(!built(0), "a transform just used stays");
+        assert!(built(1), "the least recently used one went");
     }
 }
