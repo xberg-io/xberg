@@ -592,6 +592,7 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     let mut result = String::with_capacity(text.len());
     let mut chars = text.char_indices().peekable();
     let mut word_start = 0;
+    let mut not_english: Option<bool> = None;
 
     while let Some((index, ch)) = chars.next() {
         if ch == 'f' && chars.peek().is_some_and(|(_, next)| *next == ' ') {
@@ -607,7 +608,8 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
                 let joined = format!("{left_word}{right_word}");
                 if !welds_a_witnessed_word
                     && (!is_function_word_before_i_or_l(left_word, right_word)
-                        || is_witnessed_word(&joined, word_witnesses))
+                        || is_witnessed_word(&joined, word_witnesses)
+                        || *not_english.get_or_insert_with(|| is_not_english(text, word_witnesses)))
                 {
                     result.push(ch);
                     chars.next();
@@ -627,6 +629,21 @@ pub(super) fn repair_ligature_spaces<'a>(text: &'a str, word_witnesses: &WordWit
     } else {
         Cow::Owned(result)
     }
+}
+
+/// Lowercase function words of Spanish, Portuguese and Italian that English text does not use. `of` and `if` before
+/// an `i`- or `l`-word are English function words, so the rule that keeps them apart holds only for
+/// English: a text that carries one of these words is not English, and its `of icina` is `oficina`. ~keep
+const NON_ENGLISH_FUNCTION_WORDS: [&str; 10] = ["la", "del", "los", "una", "que", "para", "il", "della", "das", "uma"];
+
+/// Whether `text` or the document's word witnesses hold a [`NON_ENGLISH_FUNCTION_WORDS`] entry.
+fn is_not_english(text: &str, word_witnesses: &WordWitnesses) -> bool {
+    NON_ENGLISH_FUNCTION_WORDS
+        .iter()
+        .any(|word| word_witnesses.contains(*word))
+        || text
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| NON_ENGLISH_FUNCTION_WORDS.contains(&word))
 }
 
 /// "of" and "if" are the commonest words ending in `f`, so a short document that uses one only once
