@@ -134,7 +134,7 @@ pub(crate) fn without_test_ocr_backends<R>(work: impl FnOnce() -> R) -> R {
 }
 
 /// Carries the test registry of the calling task into `work`, which runs on another thread.
-#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
+#[cfg(all(test, feature = "pdf", feature = "ocr-pipeline", feature = "tokio-runtime"))]
 pub(crate) fn carry_test_ocr_backend<R, W>(work: W) -> impl FnOnce() -> R + Send + 'static
 where
     W: FnOnce() -> R + Send + 'static,
