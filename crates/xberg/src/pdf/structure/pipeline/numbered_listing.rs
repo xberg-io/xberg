@@ -206,9 +206,9 @@ pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
                     && flag_after(previous) == flag_after(next)
                     && (is_note_number(previous, next)
                         || match (
-                        previous.text.split_whitespace().last(),
-                        next.text.split_whitespace().next(),
-                    ) {
+                            previous.text.split_whitespace().last(),
+                            next.text.split_whitespace().next(),
+                        ) {
                             (Some(last), Some(first)) => segments_need_space(previous, last, next, first),
                             _ => false,
                         })
