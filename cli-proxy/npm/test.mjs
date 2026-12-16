@@ -162,7 +162,7 @@ test("selectArchiveName prefers the bundled musl archive over the single-binary 
   const triple = "x86_64-unknown-linux-musl";
   const names = [`xberg-cli-binstall-${triple}.tar.gz`, `xberg-cli-${triple}.tar.gz`];
   assert.equal(selectArchiveName(names, triple), `xberg-cli-${triple}.tar.gz`);
-  assert.equal(selectArchiveName([...names].reverse(), triple), `xberg-cli-${triple}.tar.gz`);
+  assert.equal(selectArchiveName(names.toReversed(), triple), `xberg-cli-${triple}.tar.gz`);
 });
 
 test("resolveBundledBinary returns the platform package binary and skips a missing or empty package", () => {
