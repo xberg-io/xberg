@@ -7,6 +7,7 @@ use crate::document::PdfDocument;
 use crate::error::{Error, Result};
 use crate::object::{Object, ObjectRef};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::sync::Arc;
 
 const MAX_FIELD_DEPTH: usize = 64;
 const MAX_FIELD_COUNT: usize = 100_000;
@@ -391,7 +392,7 @@ impl FormExtractor {
     /// Extract AcroForm fields associated with widgets on visible pages.
     pub fn extract_visible_page_fields(doc: &PdfDocument) -> Result<Vec<FormField>> {
         if doc
-            .catalog()?
+            .catalog_shared()?
             .as_dict()
             .is_some_and(|dict| !dict.contains_key("AcroForm"))
         {
@@ -406,7 +407,10 @@ impl FormExtractor {
             let Some(annotations) = page.as_dict().and_then(|dict| dict.get("Annots")) else {
                 continue;
             };
-            let Ok(Object::Array(annotations)) = Self::resolve_object(doc, annotations) else {
+            let Ok(annotations) = doc.resolve_borrowed(annotations) else {
+                continue;
+            };
+            let Some(annotations) = annotations.as_array() else {
                 continue;
             };
             for annotation in annotations {
@@ -419,7 +423,7 @@ impl FormExtractor {
                 let Some(dict) = widget.as_dict() else { continue };
                 if !dict
                     .get("Subtype")
-                    .and_then(|subtype| Self::resolve_object(doc, subtype).ok())
+                    .and_then(|subtype| doc.resolve_borrowed(subtype).ok())
                     .is_some_and(|subtype| subtype.as_name() == Some("Widget"))
                 {
                     continue;
@@ -504,25 +508,30 @@ impl FormExtractor {
         {
             return ButtonSelection::NoInheritance;
         }
-        let Some(Object::Name(value)) = Self::inherited_attr(doc, dict, "V") else {
+        let Some(value) = Self::inherited_attr(doc, dict, "V").and_then(|value| value.as_name().map(str::to_string))
+        else {
             return ButtonSelection::NoInheritance;
         };
         // /Off is not a selected name.
         if value == "Off" {
             return ButtonSelection::NoInheritance;
         }
-        let kids = match dict.get("Kids").map(|kids| Self::resolve_object(doc, kids)) {
-            Some(Ok(Object::Array(kids))) => kids,
-            None => Vec::new(),
+        let kids = match dict.get("Kids").map(|kids| doc.resolve_borrowed(kids)) {
+            Some(Ok(kids)) if kids.as_array().is_some() => Some(kids),
+            None => None,
             _ => return ButtonSelection::NoInheritance,
         };
+        let kids: &[Object] = kids
+            .as_ref()
+            .and_then(|kids| kids.as_array())
+            .map_or(&[], Vec::as_slice);
         // With /Opt, a numeric on-state identifies the corresponding widget in /Kids.
         let digits = value.strip_prefix(['+', '-']).unwrap_or(&value);
         if !digits.is_empty()
             && digits.bytes().all(|byte| byte.is_ascii_digit())
             && let Some(options) = Self::lookup_inherited_attr(doc, dict, "Opt")
         {
-            let Ok(Object::Array(options)) = options else {
+            let Some(options) = options.as_ref().ok().and_then(|options| options.as_array()) else {
                 return ButtonSelection::NoInheritance;
             };
             let Some(widget) = value
@@ -543,7 +552,7 @@ impl FormExtractor {
                 members: None,
             };
         }
-        Self::named_button_selection(doc, &kids, value, flags)
+        Self::named_button_selection(doc, kids, value, flags)
     }
 
     fn named_button_selection(doc: &PdfDocument, kids: &[Object], value: String, flags: u32) -> ButtonSelection {
@@ -596,7 +605,7 @@ impl FormExtractor {
         export_values: bool,
         visible_fields: Option<&HashMap<ObjectRef, HashSet<String>>>,
     ) -> Result<Vec<FormField>> {
-        let catalog = doc.catalog()?;
+        let catalog = doc.catalog_shared()?;
         let catalog_dict = catalog
             .as_dict()
             .ok_or_else(|| Error::InvalidPdf("Catalog is not a dictionary".to_string()))?;
@@ -608,7 +617,7 @@ impl FormExtractor {
             }
         };
 
-        let acroform = Self::resolve_object(doc, acroform_ref)?;
+        let acroform = doc.resolve_borrowed(acroform_ref)?;
         let acroform_dict = acroform
             .as_dict()
             .ok_or_else(|| Error::InvalidPdf("AcroForm is not a dictionary".to_string()))?;
@@ -620,7 +629,7 @@ impl FormExtractor {
             }
         };
 
-        let fields_obj = Self::resolve_object(doc, fields_ref)?;
+        let fields_obj = doc.resolve_borrowed(fields_ref)?;
         let fields_array = fields_obj
             .as_array()
             .ok_or_else(|| Error::InvalidPdf("AcroForm /Fields is not an array".to_string()))?;
@@ -678,7 +687,7 @@ impl FormExtractor {
         }
         walk.visited_fields += 1;
 
-        let field = Self::resolve_object(doc, field_ref)?;
+        let field = doc.resolve_borrowed(field_ref)?;
         let field_dict = match field.as_dict() {
             Some(d) => d,
             None => return Ok(()),
@@ -751,7 +760,7 @@ impl FormExtractor {
     ) -> (String, String) {
         let partial_name = field_dict
             .get("T")
-            .and_then(|obj| Self::resolve_object(doc, obj).ok())
+            .and_then(|obj| doc.resolve_borrowed(obj).ok())
             .and_then(|obj| obj.as_string().map(|s| s.to_vec()))
             .and_then(|bytes| Self::decode_text_string(&bytes))
             .unwrap_or_default();
@@ -787,7 +796,7 @@ impl FormExtractor {
         let Some(kids_ref) = field_dict.get("Kids") else {
             return Ok(false);
         };
-        let kids = Self::resolve_object(doc, kids_ref)?;
+        let kids = doc.resolve_borrowed(kids_ref)?;
         let Some(kids_array) = kids.as_array() else {
             return Ok(false);
         };
@@ -805,8 +814,16 @@ impl FormExtractor {
         doc: &PdfDocument,
         field_dict: &std::collections::HashMap<String, Object>,
         key: &str,
-    ) -> Option<Object> {
+    ) -> Option<Arc<Object>> {
         Self::lookup_inherited_attr(doc, field_dict, key)?.ok()
+    }
+
+    /// Shares a cached indirect attribute, such as an `/Opt` array many fields point at.
+    fn resolve_shared(doc: &PdfDocument, obj: &Object) -> Result<Arc<Object>> {
+        match obj.as_reference() {
+            Some(reference) => doc.load_object_shared(reference),
+            None => Ok(Arc::new(obj.clone())),
+        }
     }
 
     // Preserve a present but unreadable attribute for callers that must reject it.
@@ -814,9 +831,9 @@ impl FormExtractor {
         doc: &PdfDocument,
         field_dict: &std::collections::HashMap<String, Object>,
         key: &str,
-    ) -> Option<Result<Object>> {
+    ) -> Option<Result<Arc<Object>>> {
         if let Some(value) = field_dict.get(key) {
-            return Some(Self::resolve_object(doc, value));
+            return Some(Self::resolve_shared(doc, value));
         }
         let mut seen = HashSet::new();
         let mut parent = field_dict.get("Parent").cloned();
@@ -829,11 +846,11 @@ impl FormExtractor {
                     }
                     doc.load_object_shared(r).ok()?
                 }
-                None => std::sync::Arc::new(parent_obj),
+                None => Arc::new(parent_obj),
             };
             let dict = resolved.as_dict()?;
             if let Some(value) = dict.get(key) {
-                return Some(Self::resolve_object(doc, value));
+                return Some(Self::resolve_shared(doc, value));
             }
             parent = dict.get("Parent").cloned();
         }
@@ -847,24 +864,26 @@ impl FormExtractor {
         field_dict: &std::collections::HashMap<String, Object>,
         value: FieldValue,
     ) -> FieldValue {
-        let Some(Object::Array(opts)) = Self::inherited_attr(doc, field_dict, "Opt") else {
+        let options = Self::inherited_attr(doc, field_dict, "Opt");
+        let Some(opts) = options.as_deref().and_then(Object::as_array) else {
             return value;
         };
         let mut displays: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-        for opt in &opts {
+        for opt in opts {
             #[cfg(test)]
             CHOICE_OPTIONS_READ.set(CHOICE_OPTIONS_READ.get() + 1);
-            let pair = Self::resolve_object(doc, opt)
+            let pair = doc
+                .resolve_borrowed(opt)
                 .ok()
                 .and_then(|resolved| resolved.as_array().cloned());
             let Some(pair) = pair else { continue };
             let key = pair
                 .first()
-                .and_then(|k| Self::resolve_object(doc, k).ok())
+                .and_then(|k| doc.resolve_borrowed(k).ok())
                 .and_then(|k| k.as_string().and_then(Self::decode_text_string));
             let shown = pair
                 .get(1)
-                .and_then(|v| Self::resolve_object(doc, v).ok())
+                .and_then(|v| doc.resolve_borrowed(v).ok())
                 .and_then(|v| v.as_string().and_then(Self::decode_text_string));
             if let (Some(key), Some(shown)) = (key, shown) {
                 displays.entry(key).or_insert(shown);
@@ -902,7 +921,7 @@ impl FormExtractor {
 
         let tooltip = field_dict
             .get("TU")
-            .and_then(|obj| Self::resolve_object(doc, obj).ok())
+            .and_then(|obj| doc.resolve_borrowed(obj).ok())
             .and_then(|obj| obj.as_string().map(|s| s.to_vec()))
             .and_then(|bytes| Self::decode_text_string(&bytes));
 
@@ -922,12 +941,12 @@ impl FormExtractor {
 
         let border_style = field_dict
             .get("BS")
-            .and_then(|obj| Self::resolve_object(doc, obj).ok())
+            .and_then(|obj| doc.resolve_borrowed(obj).ok())
             .and_then(|obj| Self::parse_border_style(&obj));
 
         let appearance_chars = field_dict
             .get("MK")
-            .and_then(|obj| Self::resolve_object(doc, obj).ok())
+            .and_then(|obj| doc.resolve_borrowed(obj).ok())
             .and_then(|obj| Self::parse_appearance_characteristics(doc, &obj));
 
         FieldAttributes {
@@ -952,7 +971,7 @@ impl FormExtractor {
     ) -> Option<[f64; 4]> {
         let arr = field_dict
             .get("Rect")
-            .and_then(|obj| Self::resolve_object(doc, obj).ok())
+            .and_then(|obj| doc.resolve_borrowed(obj).ok())
             .and_then(|obj| obj.as_array().cloned())?;
         if arr.len() != 4 {
             return None;
@@ -976,7 +995,7 @@ impl FormExtractor {
         field_dict: &std::collections::HashMap<String, Object>,
         key: &str,
     ) -> Option<u32> {
-        Self::inherited_attr(doc, field_dict, key).and_then(|obj| match obj {
+        Self::inherited_attr(doc, field_dict, key).and_then(|obj| match *obj {
             Object::Integer(i) => Some(i as u32),
             _ => None,
         })
@@ -1100,31 +1119,31 @@ impl FormExtractor {
 
         let background_color = dict
             .get("BG")
-            .and_then(|o| Self::resolve_object(doc, o).ok())
+            .and_then(|o| doc.resolve_borrowed(o).ok())
             .and_then(|o| o.as_array().cloned())
             .and_then(|arr| parse_color(&arr));
 
         let border_color = dict
             .get("BC")
-            .and_then(|o| Self::resolve_object(doc, o).ok())
+            .and_then(|o| doc.resolve_borrowed(o).ok())
             .and_then(|o| o.as_array().cloned())
             .and_then(|arr| parse_color(&arr));
 
         let caption = dict
             .get("CA")
-            .and_then(|o| Self::resolve_object(doc, o).ok())
+            .and_then(|o| doc.resolve_borrowed(o).ok())
             .and_then(|o| o.as_string().map(|s| s.to_vec()))
             .and_then(|bytes| Self::decode_text_string(&bytes));
 
         let rollover_caption = dict
             .get("RC")
-            .and_then(|o| Self::resolve_object(doc, o).ok())
+            .and_then(|o| doc.resolve_borrowed(o).ok())
             .and_then(|o| o.as_string().map(|s| s.to_vec()))
             .and_then(|bytes| Self::decode_text_string(&bytes));
 
         let alternate_caption = dict
             .get("AC")
-            .and_then(|o| Self::resolve_object(doc, o).ok())
+            .and_then(|o| doc.resolve_borrowed(o).ok())
             .and_then(|o| o.as_string().map(|s| s.to_vec()))
             .and_then(|bytes| Self::decode_text_string(&bytes));
 

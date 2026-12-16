@@ -850,7 +850,7 @@ impl PageOcrContext<'_> {
             && config.ocr_strategy == crate::core::config::OcrStrategy::Auto
             && super::document::native_preservation_is_automatic(config, 1)
             && get_ocr_backend_registry().read().is_builtin_tesseract(&backend)
-            && certify_discarded_native_layer(lazy_pdf_render_state, page_ocr_hints.as_ref(), config).await?;
+            && certify_discarded_native_layer(lazy_pdf_render_state.clone(), page_ocr_hints.as_ref(), config).await?;
         #[cfg(not(all(feature = "pdf", feature = "ocr", not(target_arch = "wasm32"))))]
         let discarded_visible_native_page = false;
 
@@ -879,6 +879,27 @@ impl PageOcrContext<'_> {
             warnings.extend(margin_filter_warnings);
             warnings.extend(backend_page_warnings);
             let mut ocr_doc = attach_ocr_fallback_warnings(ocr_doc, &result, warnings);
+            // A run that owns its pages' render publishes this document as it is, so its boxes
+            // leave the OCR raster here. A detached page's owner places them itself. ~keep
+            if !skip_document_global_heuristic
+                && let (Some(doc), Some((pdf, _, _))) = (ocr_doc.as_mut(), lazy_pdf_render_state.as_ref())
+            {
+                super::document::scale_assembled_ocr_bboxes(doc, |page| {
+                    if public_ocr_pages.contains_key(&page) {
+                        return None;
+                    }
+                    let index = (page as usize).checked_sub(page_index_offset + 1)?;
+                    let (width_px, height_px) = paragraph_rasters.get(index).copied().flatten()?;
+                    if width_px == 0 || height_px == 0 {
+                        return None;
+                    }
+                    let (width_pt, height_pt) = page_dimensions_pt(pdf, index);
+                    Some((
+                        f64::from(width_pt) / f64::from(width_px),
+                        f64::from(height_pt) / f64::from(height_px),
+                    ))
+                });
+            }
             if let Some(doc) = ocr_doc.as_mut() {
                 doc.ocr_page_failures = page_failures;
             }
