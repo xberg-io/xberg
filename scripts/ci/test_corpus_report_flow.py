@@ -512,7 +512,10 @@ class RunFailureTests(Base):
         cmd = [sys.executable, "-I", str(SCRIPT), "report", "--repo", "o/r", "--commit", H1, "--run-url", RUN_URL]
         done = subprocess.run(
             [*cmd, "--pause", "0", "--expect", "1", str(flat)],
-            capture_output=True, text=True, env=self.environment("push", "refs/heads/main"), check=False,
+            capture_output=True,
+            text=True,
+            env=self.environment("push", "refs/heads/main"),
+            check=False,
         )
         assert done.returncode == 0, done.stderr.strip()[-300:]
         assert self.by_title(RUN_TITLE) == []
@@ -767,6 +770,52 @@ class OrderTests(Base):
 
     def paths(self, group: list[dict]) -> list[str]:
         return [d["path"] for d in group]
+
+    def test_should_leave_full_run_failure_open_after_focused_success(self) -> None:
+        self.ok(part(run=UNREAD), commit=H1)
+        full = self.by_title(RUN_TITLE)[0]
+        self.ok(part(ok=["focused.pdf"], scope="only"), commit=H2, event="push")
+        assert self.issue(full)["state"] == "open"
+        self.ok(part(ok=["focused.pdf"]), commit=H3)
+        assert self.issue(full)["state"] == "closed"
+
+    def test_should_close_missing_focused_artifact_only_after_a_current_focused_success(self) -> None:
+        self.ok(commit=H1, event="push")
+        number = self.by_title(RUN_TITLE)[0]
+        self.ok(commit=H3, event="push")
+        assert self.by_title(RUN_TITLE) == [number]
+        assert f"<!-- corpus-regression-run: focused {H3} " in self.issue(number)["body"]
+        self.ok(part(ok=["focus.pdf"], scope="only"), commit=H2, event="push")
+        assert self.issue(number)["state"] == "open"
+        self.ok(part(ok=["focus.pdf"]), commit=H3)
+        assert self.issue(number)["state"] == "open"
+        self.ok(part(ok=["focus.pdf"], scope="only"), commit=H4, event="push")
+        assert self.issue(number)["state"] == "closed"
+
+    def test_should_apply_late_full_findings_outside_a_newer_focused_result(self) -> None:
+        previous = docs(2)
+        overlapping, fixed = self.paths(previous)
+        self.ok(part(previous), commit=H1)
+        group = self.group_of()
+        newer = row(overlapping, words=(("newer", 3),))
+        self.ok(part([newer], ok=[fixed], scope="only"), commit=H3, event="push")
+
+        outside = docs(1, PDF, "pdf")
+        self.ok(part([previous[1], *outside], ok=[overlapping]), commit=H2)
+        assert self.marker() == H2
+        assert self.listed(group) == [f"{overlapping}: lost 3 words: newer x3"]
+        assert self.issue(self.group_of(PDF))["state"] == "open"
+        assert H1 in self.issue(group)["body"]
+
+        self.ok(part(ok=[overlapping, *self.paths(outside)]), commit=H4)
+        assert self.issue(group)["state"] == "closed"
+
+    def test_should_not_open_a_late_regression_for_a_document_only_seen_clean_by_focus(self) -> None:
+        self.ok(part(ok=["clean.pdf"], scope="only"), commit=H3, event="push")
+        self.ok(part([row("clean.pdf", PDF), row("other.pdf", PDF)]), commit=H2)
+        group = self.group_of(PDF)
+        assert self.count(group) == 1
+        assert self.listed(group) == ["other.pdf: lost 2 words: alpha x2"]
 
     def test_should_not_reopen_a_regression_that_a_descendant_commit_fixed(self) -> None:
         group = docs(3)

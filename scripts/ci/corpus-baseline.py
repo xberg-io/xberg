@@ -562,6 +562,8 @@ EPIC_TITLE = "bug(ci): word regressions on main"
 TITLE_FORM = re.compile(r"^(bug|fix|feat|docs|chore|refactor|test|ci|perf|build)(\([a-z0-9._-]+\))?: .{8,}$")
 # GitHub caps an issue body at 65,536 characters; the list of documents is cut to fit under this. ~keep
 BODY_BUDGET = 58_000
+RUN_MARK = re.compile(r"<!-- corpus-regression-run: (focused )?(\w+) (\w+) -->")
+FOCUSED_MARK = re.compile(r"<!-- corpus-regression-focus: (\S+) -->")
 STATE_MARK = re.compile(r"<!-- corpus-regression-state: (\S+) -->")
 
 
@@ -569,8 +571,8 @@ def encode_state(state: Record) -> str:
     return base64.b64encode(zlib.compress(json.dumps(state, sort_keys=True).encode())).decode()
 
 
-def decode_state(body: str) -> Record:
-    m = STATE_MARK.search(body)
+def decode_state(body: str, marker: re.Pattern[str] = STATE_MARK) -> Record:
+    m = marker.search(body)
     return json.loads(zlib.decompress(base64.b64decode(m[1]))) if m else {}
 
 
@@ -645,8 +647,9 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
 class Reporter:
     """Keeps the issues of one repository in step with the findings of one run, through `gh api`."""
 
-    def __init__(self, a: argparse.Namespace, data: list[Record]) -> None:
+    def __init__(self, a: argparse.Namespace, data: list[Record], *, focused: bool) -> None:
         self.a = a
+        self.focused = focused
         self.rows = [r for d in data for r in d["rows"]]
         self.ok = {p for d in data for p in d["ok"]}
         self.epic: Record | None = None
@@ -719,12 +722,17 @@ class Reporter:
         """A run that failed as a whole files one run issue, and one comment when the failure changes."""
         digest = hashlib.sha256("\n".join(sorted(failures)).encode()).hexdigest()[:16]
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
+        scope = "focused " if self.focused else ""
+        mark = f"<!-- corpus-regression-run: {scope}{self.a.commit} {digest} -->"
         if not run_issues:
-            mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
-            title = f"bug(ci): the corpus word check run failed on {self.a.commit[:7]}"
-            self.file(title, f"{text}\n\nRun: {self.a.run_url}{mark}")
-        elif f" {digest} -->" not in run_issues[0]["body"]:
-            self.comment(run_issues[0], text)
+            title = f"bug(ci): the corpus word check {scope}run failed on {self.a.commit[:7]}"
+            self.file(title, f"{text}\n\nRun: {self.a.run_url}\n{mark}")
+            return
+        issue = run_issues[0]
+        if f" {digest} -->" not in issue["body"]:
+            self.comment(issue, text)
+        if self.focused and mark not in issue["body"]:
+            self.call("PATCH", f"issues/{issue['number']}", {"body": RUN_MARK.sub(mark, issue["body"])})
 
     def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
         """Close the group when every document reads again, or comment and rewrite it when a read document changed.
@@ -779,17 +787,19 @@ class Reporter:
         except GhError:
             return "unknown"
 
-    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str]) -> None:
-        if self.epic is None and not self.opened and not left:
+    def refresh_epic(
+        self, fresh: dict[str, list[Record]], left: list[str], full: str | None, focus_marker: str
+    ) -> None:
+        if self.epic is None and not self.opened and not left and not focus_marker:
             return
         groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
         lines = [f"- #{i['number']} {i['title']}" for i in groups]
         cap = f"limit of {self.a.limit} new issues for a run"
         lines += [f"- not filed yet ({cap}): {m}, {len(fresh[m])} documents" for m in left]
-        body = (
-            "Open word regressions of main.\n\n" + "\n".join(lines) + f"\n\nLast checked: {self.a.commit[:7]}\n"
-            f"<!-- corpus-regression-epic: last {self.a.commit} -->\n"
-        )
+        body = "Open word regressions of main.\n\n" + "\n".join(lines)
+        if full:
+            body += f"\n\nLast checked: {full[:7]}\n<!-- corpus-regression-epic: last {full} -->\n"
+        body += focus_marker
         parent = self.need_epic()
         if parent["body"] != body:
             self.call("PATCH", f"issues/{parent['number']}", {"body": body})
@@ -802,39 +812,70 @@ class Reporter:
         """
         return self.call("GET", f"compare/{last}...{self.a.commit}")["status"] in ("ahead", "identical")
 
+    def scope_findings(self, epic_body: str) -> tuple[set[str], str]:
+        latest = decode_state(epic_body, FOCUSED_MARK)
+        new_enough = {old: self.descends_from(old) for old in sorted(set(latest.values()))}
+        protected = {path for path, old in latest.items() if not new_enough[old]}
+        self.ok -= protected
+        self.rows = [row for row in self.rows if row["path"] not in protected]
+        if self.focused:
+            latest.update(dict.fromkeys(self.ok | {row["path"] for row in self.rows}, self.a.commit))
+        else:
+            latest = {path: latest[path] for path in protected}
+        mark = f"\n<!-- corpus-regression-focus: {encode_state(latest)} -->\n" if latest else ""
+        if len(mark) > BODY_BUDGET // 2:
+            raise GhError("focused corpus evidence exceeds the issue budget; apply a current full report first")
+        return protected, mark
+
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
+        scoped_run_issues = [
+            i for i in run_issues if ("<!-- corpus-regression-run: focused " in i["body"]) == self.focused
+        ]
         epics = [i for i in self.open_issues("epic") if i["title"] == EPIC_TITLE]
         self.epic = epics[0] if epics else None
-        marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
-        if marker and not self.descends_from(marker[1]):
-            print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
+        epic_body = self.epic["body"] if self.epic else ""
+        marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", epic_body)
+        previous_full = marker[1] if marker else None
+        if previous_full and not self.descends_from(previous_full):
+            print(f"SKIP {self.a.commit[:7]} is older than {previous_full[:7]}, which the issues already follow")
             return
-        self.adopt_unattached([*groups, *run_issues])
+        current_run_issues = scoped_run_issues
+        if self.focused:
+            current_run_issues = [
+                i for i in scoped_run_issues if (run := RUN_MARK.search(i["body"])) and self.descends_from(run[2])
+            ]
         if failures:
-            self.report_failure(failures, run_issues)
+            if current_run_issues or not scoped_run_issues:
+                self.adopt_unattached([*groups, *run_issues])
+                self.report_failure(failures, current_run_issues)
             return
-        for issue in run_issues:
+        protected, focus_marker = self.scope_findings(epic_body)
+        self.adopt_unattached([*groups, *run_issues])
+        for issue in current_run_issues:
             self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
         active = []
+        owner = {}
         for issue in groups:
             state = decode_state(issue["body"])
             if state.get("ref") == ref:
                 active.append((issue, state))
-            else:  # the reference was replaced, so the check no longer compares with the commit of this group
+            elif not self.focused and protected.isdisjoint(state["docs"]):
                 old = str(state.get("ref"))[:7]
                 text = f"The reference changed to {ref[:7]}; the check no longer compares with {old}."
                 self.close(issue, text, "not_planned")
-        owner = {p: i["number"] for i, s in active for p in s["docs"]}
+                continue
+            owner.update(dict.fromkeys(state["docs"], issue["number"]))
         for issue, state in active:
-            self.update_group(issue, state, owner, marker[1] if marker else None)
+            self.update_group(issue, state, owner, previous_full)
         fresh: dict[str, list[Record]] = {}
         for r in self.rows:
             if r["path"] not in owner:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
-        self.refresh_epic(fresh, self.open_groups(fresh, ref))
+        full = previous_full if self.focused else self.a.commit
+        self.refresh_epic(fresh, self.open_groups(fresh, ref), full, focus_marker)
 
 
 def cmd_report(a: argparse.Namespace) -> int:
@@ -857,6 +898,10 @@ def cmd_report(a: argparse.Namespace) -> int:
     if data and refs == {None}:
         print("SKIP no reference: nothing was compared")
         return 0
+    scopes = {d["scope"] for d in data}
+    if not scopes <= {"all", "only"} or len(scopes) > 1:
+        sys.exit("the shards do not identify a single comparison scope")
+    focused = scopes == {"only"} or (not data and os.environ.get("GITHUB_EVENT_NAME") == "push")
     failures = [f["text"] for d in data for f in d["run"]]
     want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
     if len(data) < want:
@@ -864,7 +909,7 @@ def cmd_report(a: argparse.Namespace) -> int:
     if len(refs) > 1:
         failures.append("the shards compared with different references")
     try:
-        Reporter(a, data).sync(failures, "" if failures else refs.pop())
+        Reporter(a, data, focused=focused).sync(failures, "" if failures else refs.pop())
     except GhError as err:
         sys.exit(str(err))
     return 0
