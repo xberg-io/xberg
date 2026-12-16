@@ -333,6 +333,9 @@ jobs:
     permissions:
       actions: read
       contents: read
+    # The report job runs only when a selection ran the check. ~keep
+    outputs:
+      run: ${{ steps.select.outputs.run }}
     steps:
       # The push range can hold several commits, so the history is fetched in full. ~keep
       - uses: actions/checkout@v7
@@ -482,3 +485,50 @@ jobs:
             --reference reference --jobs "$(nproc)")
           if [ "$VERDICT" = some ]; then args+=(--only selected.txt); fi
           python3 scripts/ci/corpus-baseline.py run "${args[@]}"
+
+      # A run step that failed on a lost word wrote its findings first, and the report needs those most. ~keep
+      - name: Upload the findings
+        if: ${{ always() && steps.select.outputs.run == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: corpus-findings-part-0
+          path: ${{ runner.temp }}/words/findings.json
+          retention-days: 1
+          if-no-files-found: ignore
+
+  # The only job of this workflow that writes to GitHub. It runs after a red word check too, because a lost word is
+  # what it reports, and only for a push that selected documents. It shares its queue with the nightly report. ~keep
+  corpus-report:
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+      github.event_name == 'push' && needs.corpus-words.outputs.run == 'true' &&
+      (needs.corpus-words.result == 'success' || needs.corpus-words.result == 'failure') }}
+    needs: [corpus-words]
+    name: File the word regressions of the push
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: corpus-regression-report
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: corpus-findings-part-*
+          path: parts
+
+      - name: File, update and close the issues of the word regressions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --expect 1 parts/*

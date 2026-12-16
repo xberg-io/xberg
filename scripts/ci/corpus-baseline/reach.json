@@ -11,7 +11,10 @@
     "scripts/ci/corpus-reach.py",
     "scripts/ci/install-system-deps/",
     "scripts/ci/test_corpus_baseline.py",
+    "scripts/ci/test_corpus_fake_gh.py",
     "scripts/ci/test_corpus_reach.py",
+    "scripts/ci/test_corpus_report.py",
+    "scripts/ci/test_corpus_report_flow.py",
     "scripts/ci/test_corpus_words_job.py"
   ],
   "nothing": [

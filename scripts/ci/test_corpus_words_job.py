@@ -59,6 +59,8 @@ MAP_STEP = "Test the map of the changed files to the formats"
 FETCH_SOME_STEP = "Fetch the selected test documents"
 FETCH_FULL_STEP = "Fetch every test document"
 LIBRARIES_STEP = "Check the libraries of the CLI"
+UPLOAD_STEP = "Upload the findings"
+UPLOAD_ACTION = "actions/upload-artifact@v7"
 SYSTEM_DEPS = "./.github/actions/install-system-deps"
 CHECKOUT = "actions/checkout@v7"
 SETUP_RUST = "xberg-io/actions/setup-rust@v1"
@@ -82,6 +84,8 @@ ONNX_STEP = "Setup ONNX Runtime"
 ONNX_ACTION = "./.github/actions/setup-onnx-runtime"
 # Every step of the job, in order: (label, `uses:` value or none, when it runs). A step has the label of its `name:`,
 # or its `uses:` value when it has no name. This is a literal on purpose: the job file cannot change the list.
+# `when` is `always` (every run), `run` (a run that checked), `some` or `full` (that verdict only), or `kept` (after a
+# failed step too, when the run checked, because the findings of a red run are what the report job needs).
 STEPS: tuple[tuple[str, str | None, str], ...] = (
     (CHECKOUT, CHECKOUT, "always"),
     (SETUP_RUST, SETUP_RUST, "always"),
@@ -97,6 +101,7 @@ STEPS: tuple[tuple[str, str | None, str], ...] = (
     (LIBRARIES_STEP, None, "run"),
     (TESSDATA_STEP, None, "run"),
     (RUN_STEP, None, "run"),
+    (UPLOAD_STEP, UPLOAD_ACTION, "kept"),
 )
 # A command of the job that a stub can fail, and the step that must then fail the job: (stub key, step label). A line
 # that calls a wrapped tool and each `uses:` step get their rows from the workflow (`failure_rows`).
@@ -469,6 +474,7 @@ class Sandbox(unittest.TestCase):
             "github": {"ref": case.ref, "repository": case.repository, "event_name": case.event, "token": "tok"},
             "inputs": {"python_callback_smoke": case.smoke} if case.event == "workflow_dispatch" else {},
             "steps": {},
+            "runner": {"temp": str(self.tmp / "runner")},
         }
         outcome = Outcome()
         if not condition(job.get("if"), context, failed=False):
@@ -941,8 +947,14 @@ class JobClauseTests(unittest.TestCase):
 def expected_steps(verdict: str | None, failed_at: str | None = None) -> list[str]:
     """The steps that run, from the pinned list STEPS: all before the gate, and all or none behind it."""
     checked = verdict in ("some", "full")
-    ordered = [label for label, _, when in STEPS if when == "always" or (checked and when in ("run", verdict))]
-    return ordered[: ordered.index(failed_at) + 1] if failed_at else ordered
+    ordered = [label for label, _, when in STEPS if when == "always" or (checked and when in ("run", "kept", verdict))]
+    if not failed_at:
+        return ordered
+    cut = ordered.index(failed_at) + 1
+    labels = [label for label, _, _ in STEPS]
+    selected = labels.index(failed_at) > labels.index(SELECT_STEP)
+    kept = [label for label, _, when in STEPS if when == "kept" and label in ordered[cut:]]
+    return ordered[:cut] + (kept if selected else [])
 
 
 class WiringTests(Sandbox):
