@@ -275,14 +275,17 @@ fn read_resolution(
     if crate::extraction::image::resolve_known_source_dpi(None, data, rgb.width(), rgb.height()).is_some() {
         return None;
     }
-    let target_dpi = ocr_config
+    // The read goes to a backend that receives no `ExtractionConfig`, so its resize runs with the
+    // default image settings whatever the caller set. The decision here takes the same settings
+    // from the same function. ~keep
+    let default_preprocessing = crate::types::ImagePreprocessingConfig::default();
+    let preprocessing = ocr_config
         .tesseract_config
         .as_ref()
         .and_then(|tesseract| tesseract.preprocessing.as_ref())
-        .map_or_else(
-            || crate::types::ImagePreprocessingConfig::default().target_dpi,
-            |p| p.target_dpi,
-        );
+        .unwrap_or(&default_preprocessing);
+    let dpi_config = crate::ocr::processor::ocr_dpi_config(preprocessing, None);
+    let target_dpi = dpi_config.target_dpi;
     let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
     let available = limits.max_content_size.saturating_sub(retained) as u64;
     let dpi = crate::image::preprocessing::bounded_unknown_raster_dpi(
@@ -293,10 +296,6 @@ fn read_resolution(
         available,
     )
     .map_or(placed_dpi, |implied| placed_dpi.min(implied));
-    let dpi_config = crate::types::ImageDpiConfig {
-        target_dpi,
-        ..config.images.as_ref().map(Into::into).unwrap_or_default()
-    };
     let (width, height) =
         crate::image::preprocessing::normalized_image_dimensions(rgb.width(), rgb.height(), &dpi_config, Some(dpi));
     (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
@@ -975,8 +974,17 @@ mod tests {
 
     /// The indices each task reads and the `source_dpi` its config carries, in task order.
     fn task_dpis(images: &[ExtractedImage], placed: &[(u32, f64)], ocr: &OcrConfig) -> Vec<(Vec<usize>, Option<f64>)> {
+        task_dpis_under(images, placed, ocr, &crate::core::config::ExtractionConfig::default())
+    }
+
+    fn task_dpis_under(
+        images: &[ExtractedImage],
+        placed: &[(u32, f64)],
+        ocr: &OcrConfig,
+        config: &crate::core::config::ExtractionConfig,
+    ) -> Vec<(Vec<usize>, Option<f64>)> {
         let placed: std::collections::HashMap<u32, f64> = placed.iter().copied().collect();
-        build_pending_ocr_tasks(images, &placed, ocr, &crate::core::config::ExtractionConfig::default())
+        build_pending_ocr_tasks(images, &placed, ocr, config)
             .iter()
             .map(|task| {
                 let dpi = task
@@ -1090,5 +1098,105 @@ mod tests {
     fn a_placed_picture_whose_raster_states_no_resolution_keeps_its_source_dpi() {
         let tasks = task_dpis(&placed_raster(1200, 900), &[(0, 133.0)], &OcrConfig::default());
         assert_eq!(tasks, [(vec![0], Some(72.0))]);
+    }
+
+    /// An OCR config whose Tesseract preprocessing asks for `target_dpi`.
+    fn ocr_with_target_dpi(target_dpi: i32) -> OcrConfig {
+        OcrConfig {
+            tesseract_config: Some(crate::types::TesseractConfig {
+                preprocessing: Some(crate::types::ImagePreprocessingConfig {
+                    target_dpi,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// The read runs in a backend that gets no extraction config, so it resizes with the default
+    /// image settings. A cap the caller sets for the extraction does not shrink the read, and the
+    /// decision to stamp must not see it: this raster is enlarged by the real read.
+    #[test]
+    fn a_placed_picture_keeps_its_source_dpi_whatever_image_cap_the_caller_sets() {
+        let config = crate::core::config::ExtractionConfig {
+            images: Some(crate::core::config::ImageExtractionConfig {
+                max_image_dimension: 512,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let tasks = task_dpis_under(
+            &placed_raster(1000, 400),
+            &[(0, 2000.0)],
+            &OcrConfig::default(),
+            &config,
+        );
+        assert_eq!(tasks, [(vec![0], Some(72.0))]);
+    }
+
+    /// A raster read exactly at the target resolution is neither shrunk nor enlarged: it keeps the stamp.
+    #[test]
+    fn a_placed_picture_read_exactly_at_the_target_dpi_keeps_its_source_dpi() {
+        let tasks = task_dpis(&placed_raster(1000, 400), &[(0, 2000.0)], &ocr_with_target_dpi(72));
+        assert_eq!(tasks, [(vec![0], Some(72.0))]);
+    }
+
+    /// A raster one pixel high shrinks along its width only, when the read clamps it to the largest
+    /// dimension: one shrunk axis is enough to drop the stamp.
+    #[test]
+    fn a_placed_picture_shrunk_along_one_axis_only_gets_no_source_dpi() {
+        let ocr = OcrConfig::default();
+        assert_eq!(
+            task_dpis(&placed_raster(4097, 1), &[(0, 2000.0)], &ocr),
+            [(vec![0], None)]
+        );
+        assert_eq!(
+            task_dpis(&placed_raster(1, 4097), &[(0, 2000.0)], &ocr),
+            [(vec![0], None)]
+        );
+    }
+
+    /// A PNG raster of sparse 12 by 30 pixel black glyphs, whose glyph height the read measures.
+    fn glyph_png(width: u32, height: u32) -> Bytes {
+        let mut raster = image::RgbImage::from_pixel(width, height, image::Rgb([255, 255, 255]));
+        for top in (10..height - 30).step_by(70) {
+            for left in (10..width - 12).step_by(52) {
+                for (x, y) in (0..12).flat_map(|dx| (0..30).map(move |dy| (left + dx, top + dy))) {
+                    raster.put_pixel(x, y, image::Rgb([0, 0, 0]));
+                }
+            }
+        }
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(raster)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode PNG");
+        Bytes::from(bytes)
+    }
+
+    /// The glyphs of a raster set the resolution the read assumes for it, which depends on the
+    /// target resolution of the Tesseract preprocessing: the same raster reads at a lower resolution
+    /// under a lower target.
+    #[test]
+    fn a_placed_picture_takes_the_glyph_resolution_of_the_target_dpi_of_its_read() {
+        let images = [ExtractedImage {
+            data: glyph_png(1200, 900),
+            image_index: 0,
+            ..Default::default()
+        }];
+        let read_dpi = |target_dpi: i32| {
+            let tasks = task_dpis(&images, &[(0, 600.0)], &ocr_with_target_dpi(target_dpi));
+            tasks[0].1.expect("a stamped resolution")
+        };
+        assert!(
+            (read_dpi(150) - 125.0).abs() < 1.0,
+            "target 150 read at {}",
+            read_dpi(150)
+        );
+        assert!(
+            (read_dpi(300) - 250.0).abs() < 1.0,
+            "target 300 read at {}",
+            read_dpi(300)
+        );
     }
 }
