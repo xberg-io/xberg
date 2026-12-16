@@ -20,9 +20,10 @@ const PAGE_CONTENT_CACHE_ENTRIES: usize = 64;
 /// Bytes of decoded content streams kept by `page_content_cache`. Vector-heavy
 /// pages decode to tens of megabytes each, so 64 of them alone could hold
 /// gigabytes; a page that misses decodes again to the same bytes. ~keep
+pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+
 /// Upper bound on the filters one stream may name; real PDFs chain two or three.
 const MAX_STREAM_FILTERS: usize = 32;
-pub(crate) const PAGE_CONTENT_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
 
 impl PdfDocument {
     /// Open a PDF document from in-memory bytes.
@@ -577,7 +578,7 @@ impl PdfDocument {
             other => other.clone(),
         };
         match &mut filter {
-            Object::Name(_) => {}
+            Object::Name(_) | Object::Null => {}
             Object::Array(filters) => {
                 if filters.len() > MAX_STREAM_FILTERS {
                     return Err(Error::Decode(format!(

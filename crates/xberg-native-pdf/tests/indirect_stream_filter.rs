@@ -140,3 +140,22 @@ fn filter_array_within_the_cap_is_applied_and_over_it_is_rejected() {
         Ok(String::new())
     );
 }
+
+#[test]
+fn filter_reference_to_null_leaves_the_content_undecoded() {
+    let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
+    let pdf = build_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!(
+            "<< /Filter 6 0 R /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "null".to_string(),
+    ]);
+    assert_eq!(page_text(pdf), "Indirect filter");
+}

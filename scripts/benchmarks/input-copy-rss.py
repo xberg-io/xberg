@@ -34,19 +34,22 @@ async def main():
     output = await xberg.extract(source, xberg.ExtractionConfig(use_cache=False))
     if not output.results or not output.results[0].content:
         sys.exit("extraction produced no content")
+    return output.results[0].mime_type
 
 
-asyncio.run(main())
+mime = asyncio.run(main())
 peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+print(mime)
 print(peak if sys.platform == "darwin" else peak * 1024)
 """
 
 
-def peak_bytes(python: str, mode: str, path: Path) -> int:
+def peak_bytes(python: str, mode: str, path: Path) -> tuple[str, int]:
     run = subprocess.run([python, "-c", CHILD, mode, str(path)], capture_output=True, text=True, check=False)
     if run.returncode != 0:
         raise SystemExit(f"{mode} extraction of {path} failed:\n{run.stderr[-2000:]}")
-    return int(run.stdout.strip().splitlines()[-1])
+    mime, peak = run.stdout.strip().splitlines()[-2:]
+    return mime, int(peak)
 
 
 def main() -> int:
@@ -65,10 +68,14 @@ def main() -> int:
     for path in args.files:
         path = path.resolve()
         peaks: dict[str, list[int]] = {"path": [], "bytes": []}
+        mimes: dict[str, str] = {}
         for round_index in range(args.rounds):
             order = ("path", "bytes") if round_index % 2 == 0 else ("bytes", "path")
             for mode in order:
-                peaks[mode].append(peak_bytes(args.python, mode, path))
+                mimes[mode], peak = peak_bytes(args.python, mode, path)
+                peaks[mode].append(peak)
+        if mimes["path"] != mimes["bytes"]:
+            raise SystemExit(f"{path}: path input detected {mimes['path']} but bytes input {mimes['bytes']}")
         by_path, by_bytes = statistics.median(peaks["path"]), statistics.median(peaks["bytes"])
         size = path.stat().st_size
         copies = (by_bytes - by_path) / size
