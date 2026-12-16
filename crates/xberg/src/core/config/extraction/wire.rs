@@ -250,6 +250,22 @@ fn both_named(legacy: &[&str]) -> XbergError {
     ))
 }
 
+/// The switches to keep: those derived from 1.x keys, else stored ones that still select `mode`.
+fn checked_switches(
+    derived: Option<OcrSwitches>,
+    stored: Option<OcrSwitches>,
+    mode: &OcrMode,
+) -> Result<Option<OcrSwitches>> {
+    match (derived, stored) {
+        (Some(derived), _) => Ok(Some(derived)),
+        (None, Some(stored)) if stored.mode() == *mode => Ok(Some(stored)),
+        (None, Some(_)) => Err(XbergError::validation(
+            "`ocr_switches` is internal state and must select the same mode as `ocr_mode`; use `ocr_mode` alone",
+        )),
+        (None, None) => Ok(None),
+    }
+}
+
 impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
     type Error = XbergError;
 
@@ -264,6 +280,7 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
                 disable_ocr: w.disable_ocr,
             },
         )?;
+        let ocr_switches = checked_switches(ocr_switches, w.ocr_switches, &ocr_mode)?;
         Ok(Self {
             mime_detection_policy: w.mime_detection_policy,
             use_cache: w.use_cache,
@@ -327,7 +344,7 @@ impl TryFrom<ExtractionConfigWire> for ExtractionConfig {
             qr_codes: w.qr_codes,
             spreadsheet_options: w.spreadsheet_options,
             ocr_mode,
-            ocr_switches: ocr_switches.or(w.ocr_switches),
+            ocr_switches,
             cancel_token: None,
             pdf_region_ocr_calls: None,
             archive_budget: None,

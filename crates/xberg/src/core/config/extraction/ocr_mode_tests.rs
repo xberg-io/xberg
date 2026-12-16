@@ -453,3 +453,63 @@ async fn layered_conflicts_are_rejected_by_byte_and_file_extraction() {
         assert!(from_file.contains(message), "{name}: {from_file}");
     }
 }
+
+#[test]
+fn a_config_with_shadowed_switches_writes_them_as_ocr_switches_beside_ocr_mode() {
+    let parsed = config(json!({"force_ocr": true, "force_ocr_pages": [2]})).unwrap();
+    let written = serde_json::to_value(&parsed).unwrap();
+    assert_eq!(written["ocr_mode"], json!({"mode": "force"}));
+    assert_eq!(written["ocr_switches"]["force_ocr_pages"], json!([2]));
+    for key in ["force_ocr", "disable_ocr", "ocr_strategy", "force_ocr_pages"] {
+        assert!(written.get(key).is_none(), "{key} must not be written at the top level");
+    }
+}
+
+#[test]
+fn ocr_switches_that_do_not_select_the_written_ocr_mode_are_rejected() {
+    let error = config(json!({
+        "ocr_mode": {"mode": "auto"},
+        "ocr_switches": {"force_ocr": true},
+    }))
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("ocr_switches"), "{error}");
+    assert!(config(json!({"ocr_switches": {"force_ocr": true}})).is_err());
+    assert!(
+        config(json!({
+            "ocr_mode": {"mode": "force"},
+            "ocr_switches": {"force_ocr": true, "force_ocr_pages": [2]},
+        }))
+        .is_ok()
+    );
+}
+
+#[test]
+fn contradictory_switches_in_one_config_are_a_parse_error() {
+    assert!(config(json!({"disable_ocr": true, "force_ocr": true})).is_err());
+    assert!(file(json!({"disable_ocr": true, "force_ocr": true})).is_err());
+}
+
+#[test]
+fn layering_a_switch_over_a_page_list_written_as_ocr_mode_keeps_the_pages() {
+    let base = config(json!({"ocr_mode": {"mode": "force_pages", "pages": [2]}})).unwrap();
+    let merged = crate::core::config::merge::merge_config_json(&base, r#"{"force_ocr": true}"#).unwrap();
+    assert_eq!(merged.ocr_mode, OcrMode::Force);
+    assert_eq!(merged.requested_ocr_pages(), Some(vec![2]));
+}
+
+#[test]
+fn a_per_file_ocr_mode_clears_the_batch_switches_it_shadows() {
+    let mut batch = ExtractionConfig::default();
+    batch.set_ocr_switches(super::OcrSwitches {
+        force_ocr: true,
+        ocr_strategy: scanned(0.9),
+        ..Default::default()
+    });
+    let resolved = batch.with_file_overrides(&FileExtractionConfig {
+        ocr_mode: Some(OcrMode::Force),
+        ..Default::default()
+    });
+    assert_eq!(resolved.ocr_mode, OcrMode::Force);
+    assert_eq!(resolved.requested_ocr_strategy(), OcrStrategy::Auto);
+}

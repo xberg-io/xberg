@@ -377,6 +377,29 @@ fn should_reject_per_input_override_that_wakes_a_dormant_operator_stage() {
 }
 
 #[test]
+fn should_reject_per_input_1x_key_that_wakes_a_dormant_operator_stage() {
+    let effective = super::super::ExtractionConfig {
+        ocr_mode: crate::OcrMode::Disabled,
+        ocr: Some(super::super::OcrConfig {
+            backend: "vlm".to_string(),
+            vlm_config: Some(operator_vlm()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let input = |json: &str| serde_json::from_str::<super::super::FileExtractionConfig>(json).unwrap();
+
+    assert_eq!(
+        reject_caller_input_llm_stages(&effective, &input(r#"{"disable_ocr":false}"#), false),
+        Err(env_credentials_error("ocr.vlm_config"))
+    );
+    assert_eq!(
+        reject_caller_input_llm_stages(&effective, &input(r#"{"disable_ocr":true}"#), false),
+        Ok(())
+    );
+}
+
+#[test]
 fn should_accept_operator_llm_stage_resent_unchanged() {
     let operator = operator_with_vlm(operator_vlm());
     let (operator_json, effective) = operator_and_effective(&operator, &caller_vlm(0.2));

@@ -808,9 +808,10 @@ pub const DEFAULT_SCANNED_MIN_CONFIDENCE: f64 = 0.70;
 /// Which pages of a document get OCR'd, and whether OCR runs at all.
 ///
 /// One value replaces the four 1.x switches (`force_ocr`, `force_ocr_pages`,
-/// `disable_ocr`, `ocr_strategy`), so contradictory combinations cannot be written.
-/// The 1.x keys are still read on input and folded through [`OcrMode::from_switches`];
-/// output carries `ocr_mode` only.
+/// `disable_ocr`, `ocr_strategy`), so `ocr_mode` itself cannot hold a contradiction.
+/// The 1.x keys are still read on input and folded through [`OcrMode::from_switches`]; output
+/// carries `ocr_mode`, plus an internal `ocr_switches` only when 1.x input set a switch the mode
+/// cannot express (one a stronger switch shadows, or one that contradicts another layer).
 ///
 /// # Examples
 ///

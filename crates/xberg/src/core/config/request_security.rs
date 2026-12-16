@@ -461,8 +461,20 @@ pub(crate) fn reject_caller_input_llm_stages(
     input: &super::FileExtractionConfig,
     allow_env_credentials: bool,
 ) -> Result<(), String> {
+    let effective_config = effective;
     let effective = config_json(effective)?;
-    let run = with_input_overrides(&effective, &config_json(input)?);
+    let mut run = with_input_overrides(&effective, &config_json(input)?);
+    if let Some(run) = run.as_object_mut() {
+        // A 1.x switch in the input (`disable_ocr`) selects the mode only once folded onto the
+        // request's switches, so read the mode from the config that will actually run.
+        for key in ["force_ocr", "force_ocr_pages", "disable_ocr", "ocr_strategy"] {
+            run.remove(key);
+        }
+        run.insert(
+            "ocr_mode".to_string(),
+            config_json(&effective_config.with_file_overrides(input).ocr_mode)?,
+        );
+    }
     check_caller_llm_stages(&effective, &run, allow_env_credentials)
 }
 

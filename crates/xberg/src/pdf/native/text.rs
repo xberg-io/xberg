@@ -107,6 +107,14 @@ pub(crate) type NativeUnifiedExtractionResult = (
     NativeFinancialRows,
 );
 
+/// The scan-grade threshold: the one a scanned-pages request names, even when a stronger
+/// switch (`force_ocr`) shadows it, as the 1.x `ocr_strategy` threshold applied.
+fn scan_grade_min_confidence(extraction_config: Option<&ExtractionConfig>) -> f64 {
+    extraction_config
+        .map(|c| c.requested_strategy_mode().effective_min_confidence())
+        .unwrap_or(crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE)
+}
+
 /// Extract text and metadata from a PDF document in a single pass.
 ///
 /// This is the native equivalent of `extract_text_and_metadata_from_pdf_document`.
@@ -122,9 +130,7 @@ pub(crate) fn extract_text_and_metadata(
         extract_text_from_native_document(doc, page_config, extraction_config, margins)?
     };
 
-    let scanned_min_confidence = extraction_config
-        .map(|c| c.requested_strategy_mode().effective_min_confidence())
-        .unwrap_or(crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE);
+    let scanned_min_confidence = scan_grade_min_confidence(extraction_config);
     let ocr_quality_thresholds = extraction_config
         .and_then(|c| c.ocr.as_ref())
         .and_then(|o| o.quality_thresholds.clone())
@@ -3942,6 +3948,26 @@ mod tests {
     use super::*;
     use xberg_native_pdf::geometry::Rect;
     use xberg_native_pdf::layout::TextSpan;
+
+    #[test]
+    fn scan_grade_uses_the_requested_threshold_even_when_force_ocr_shadows_it() {
+        let mut config = ExtractionConfig::default();
+        assert_eq!(
+            scan_grade_min_confidence(Some(&config)),
+            crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE
+        );
+        assert_eq!(
+            scan_grade_min_confidence(None),
+            crate::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE
+        );
+        config.set_ocr_switches(crate::core::config::extraction::OcrSwitches {
+            force_ocr: true,
+            #[allow(deprecated)]
+            ocr_strategy: crate::core::config::OcrStrategy::ScannedPages { min_confidence: 0.9 },
+            ..Default::default()
+        });
+        assert_eq!(scan_grade_min_confidence(Some(&config)), 0.9);
+    }
 
     fn span(text: &str, x: f32, y: f32, height: f32, font_size: f32) -> TextSpan {
         span_with_width(text, x, y, font_size * 0.6, height, font_size)
