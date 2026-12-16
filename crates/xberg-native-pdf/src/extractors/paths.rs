@@ -140,7 +140,7 @@ pub enum FillRule {
 /// inherits them from the current state. ~keep
 #[derive(Debug, Default)]
 pub(crate) struct PathExtGStateCache {
-    container: Option<crate::object::Object>,
+    container: Option<std::sync::Arc<crate::object::Object>>,
     states: std::collections::HashMap<String, CachedPathExtGState>,
 }
 
@@ -224,7 +224,7 @@ pub struct PathExtractor {
     /// Current transformation matrix for coordinate transformation
     ctm: Matrix,
     /// Page resources for XObject resolution
-    resources: Option<crate::object::Object>,
+    resources: Option<std::sync::Arc<crate::object::Object>>,
     /// Stack of XObjects being processed to detect cycles
     xobject_processing_stack: Vec<FormPathKey>,
     /// Last extracted path count after processing each Form. Repeating it without an intervening
@@ -253,7 +253,7 @@ pub struct PathExtractor {
 
 /// Resources, XObject name cache, and ExtGState caches of the scope a Form XObject replaced.
 pub(crate) type SavedResourceScope = (
-    Option<crate::object::Object>,
+    Option<std::sync::Arc<crate::object::Object>>,
     Option<std::collections::HashMap<String, crate::object::ObjectRef>>,
     PathExtGStateCache,
 );
@@ -337,6 +337,11 @@ impl PathExtractor {
 
     /// Set the page resources for XObject resolution.
     pub fn set_resources(&mut self, resources: crate::object::Object) {
+        self.set_shared_resources(std::sync::Arc::new(resources));
+    }
+
+    /// Like [`Self::set_resources`] for a dictionary the document cache already holds.
+    pub(crate) fn set_shared_resources(&mut self, resources: std::sync::Arc<crate::object::Object>) {
         self.resources = Some(resources);
         self.extgstate_cache = PathExtGStateCache::default();
         *self.failed_path_references.lock_or_recover() = PathReferenceFailures::default();
@@ -347,7 +352,7 @@ impl PathExtractor {
     /// Used to resolve `BDC /OC /Name` property references against the
     /// current `/Properties` subdictionary (ISO 32000-1:2008 §14.6.2).
     pub(crate) fn current_resources(&self) -> Option<&crate::object::Object> {
-        self.resources.as_ref()
+        self.resources.as_deref()
     }
 
     /// Swap in a new resource scope for `Do` name lookups and return the
@@ -362,7 +367,10 @@ impl PathExtractor {
     /// operators resolve against the parent scope and can trigger pathological
     /// cross-recursion between sibling forms whose local resource names happen
     /// to collide with parent form names.
-    pub(crate) fn swap_resources(&mut self, new_resources: Option<crate::object::Object>) -> SavedResourceScope {
+    pub(crate) fn swap_resources(
+        &mut self,
+        new_resources: Option<std::sync::Arc<crate::object::Object>>,
+    ) -> SavedResourceScope {
         let prev_resources = std::mem::replace(&mut self.resources, new_resources);
         let prev_cache = self.cached_xobject_dict.take();
         let prev_extgstates = std::mem::take(&mut self.extgstate_cache);
@@ -402,9 +410,9 @@ impl PathExtractor {
         reference: crate::object::ObjectRef,
         available: G,
         load: F,
-    ) -> Option<crate::object::Object>
+    ) -> Option<std::sync::Arc<crate::object::Object>>
     where
-        F: FnOnce(crate::object::ObjectRef) -> crate::error::Result<crate::object::Object>,
+        F: FnOnce(crate::object::ObjectRef) -> crate::error::Result<std::sync::Arc<crate::object::Object>>,
         G: FnOnce(crate::object::ObjectRef) -> bool,
     {
         {
@@ -418,7 +426,7 @@ impl PathExtractor {
             }
         }
         match load(reference) {
-            Ok(crate::object::Object::Null) => {}
+            Ok(object) if matches!(*object, crate::object::Object::Null) => {}
             Ok(object) => return Some(object),
             Err(error) => crate::error::trace_recovery("load_path_graphics_state", &error),
         }
@@ -432,7 +440,7 @@ impl PathExtractor {
     /// `gs` name borrows it instead of re-cloning the whole dictionary.
     pub(crate) fn extgstate_container<F, G>(&mut self, available: G, load: F) -> Option<&crate::object::Object>
     where
-        F: FnOnce(crate::object::ObjectRef) -> crate::error::Result<crate::object::Object>,
+        F: FnOnce(crate::object::ObjectRef) -> crate::error::Result<std::sync::Arc<crate::object::Object>>,
         G: FnOnce(crate::object::ObjectRef) -> bool,
     {
         if self.extgstate_cache.container.is_none() {
@@ -448,7 +456,7 @@ impl PathExtractor {
 
     /// The container cached by [`extgstate_container`], if it loaded.
     pub(crate) fn loaded_extgstate_container(&self) -> Option<&crate::object::Object> {
-        self.extgstate_cache.container.as_ref()
+        self.extgstate_cache.container.as_deref()
     }
 
     pub(crate) fn cache_path_extgstate(&mut self, name: &str, parsed: crate::rendering::ext_gstate::ParsedExtGState) {
@@ -496,7 +504,7 @@ impl PathExtractor {
     /// Resolve an XObject name to its ObjectRef, caching the XObject dict on first call.
     pub(crate) fn resolve_xobject_ref<F>(&mut self, name: &str, mut load_object: F) -> Option<crate::object::ObjectRef>
     where
-        F: FnMut(crate::object::ObjectRef) -> crate::error::Result<crate::object::Object>,
+        F: FnMut(crate::object::ObjectRef) -> crate::error::Result<std::sync::Arc<crate::object::Object>>,
     {
         if self.cached_xobject_dict.is_none() {
             let mut map = std::collections::HashMap::new();
@@ -505,14 +513,14 @@ impl PathExtractor {
             let resolved_resources = if let Some(ref_obj) = resources.as_reference() {
                 load_object(ref_obj).ok()?
             } else {
-                resources.clone()
+                std::sync::Arc::clone(resources)
             };
             let resources_dict = resolved_resources.as_dict()?;
             let xobject_obj = resources_dict.get("XObject")?;
             let resolved_xobject_obj = if let Some(ref_obj) = xobject_obj.as_reference() {
                 load_object(ref_obj).ok()?
             } else {
-                xobject_obj.clone()
+                std::sync::Arc::new(xobject_obj.clone())
             };
             if let Some(xobject_dict) = resolved_xobject_obj.as_dict() {
                 for (key, val) in xobject_dict.iter() {
