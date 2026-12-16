@@ -3308,11 +3308,13 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
     if let Some(limits) = config.security_limits.clone() {
         ocr_config_with_format.security_limits = Some(limits);
     }
+    let limits = ocr_config_with_format.security_limits.clone().unwrap_or_default();
     for img in imgs.iter_mut() {
         if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
             break;
         }
-        match backend.process_image(&img.data, &ocr_config_with_format).await {
+        let data = crate::extraction::image_decode::flatten_alpha_for_ocr(&img.data, &limits);
+        match backend.process_image(&data, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
                 crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
