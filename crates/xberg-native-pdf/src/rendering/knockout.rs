@@ -797,6 +797,17 @@ mod tests {
     }
 
     #[test]
+    fn knockout_group_with_a_clip_of_another_size_keeps_the_whole_page() {
+        let renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        let pixmap = Pixmap::new(8, 6).expect("canvas");
+        let mut clip = tiny_skia::Mask::new(4, 3).expect("clip");
+        clip.data_mut()[5] = 255;
+        let group = KnockoutGroup::new(&renderer, &pixmap, Some(&clip));
+        assert_eq!(group.backdrop.rgba.byte_len(), 8 * 6 * 4);
+        assert_eq!(group.accumulator.rgba.byte_len(), 8 * 6 * 4);
+    }
+
+    #[test]
     fn failed_isolated_group_restores_parent_lanes_and_discards_its_shape() {
         for knockout in [false, true] {
             let doc = document_with_failing_child(knockout);
