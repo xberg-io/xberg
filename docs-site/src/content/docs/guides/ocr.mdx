@@ -1801,6 +1801,8 @@ can change a recognized comma or period. These switches leave Tesseract, scan ro
 
 The `candle-paddleocr-vl` backend now defaults to PaddleOCR-VL 1.6 (SigLIP vision encoder + Ernie-4.5 text decoder), auto-downloading `xberg-io/paddleocr-vl-1.6` — a checksum-pinned mirror of `PaddlePaddle/PaddleOCR-VL-1.6` — on first use. It runs one of four tasks via `backend_options.task`: `ocr` (default), `table`, `formula`, or `chart`. See [Candle PaddleOCR-VL](#candle-paddleocr-vl) above for installation and usage.
 
+To use PaddleOCR-VL 1.8 instead, set `backend_options.model_id` to `PaddlePaddle/PaddleOCR-VL-1.8`. The revision is pinned and every file is checksum-verified, so no `hf_revision` is needed.
+
 ## PaddleOCR Script Families
 
 80+ languages across 11 script families (PP-OCRv5). Recognition models are downloaded on demand from HuggingFace:
