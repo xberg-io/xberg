@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Whole-document word check of every test document. Standard library only.
 
-  corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--ledger F] [--jobs N]
+  corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
+                         [--ledger F] [--jobs N]
   corpus-baseline.py merge --out DIR --commit SHA PART...
+  corpus-baseline.py report --repo O/N --commit SHA --run-url URL [--limit N] [--pause S] [--expect N] DIR...
 
 A document is one test file read whole. Its text reduces to a word multiset: NFC text, runs of unicode word
 characters, no case folding. `run` reads the documents and writes their word lists to `--out`: `manifest.tsv`
-(`path status words ocr noise cost_s`) and one `words/<path>.tsv` (`count<TAB>word`, sorted) per readable document.
+(`path status words ocr noise cost_s mime`) and one `words/<path>.tsv` (`count<TAB>word`, sorted) per readable
+document. `mime` is the MIME type the CLI detected, `-` when the document did not read. A manifest written before
+that cell existed has six cells and still loads. `--only F` reads and compares the documents that the lines of the
+file F name and no others: the floors count those documents, and a lost word of any other document is not read.
+A name in F that neither the corpus nor the reference holds fails the run.
 With `--reference` (the lists of an earlier run) it also compares the new lists with those. A lost word, a document that
 read `ok` before and does not now, and a missing document fail the run; a gained word, a document that reads now and a
 new document print and pass. Every run prints the count of documents by read status and fails when it holds no
@@ -17,13 +23,21 @@ reference it also fails when it holds fewer than 90% of the reference's document
 not count as held. `merge` fails when the parts do not add up to their own counts or hold
 fewer than 90% of the documents of the corpus. Nothing is stored in the repository: the reference is the artifact of
 the last good nightly run.
+
+`run` also writes `findings.json` to `--out`: one row for each regressed document (its MIME type, the kind of the
+regression and the first lost words), the documents that read `ok`, and the findings that fail a whole run. `report`
+reads the `findings.json` of the shards and keeps the issues of the repository in step: one issue for each MIME type
+and first red commit, listed under one epic. It writes only for a nightly or post-push run on main, and needs
+`GH_TOKEN` and the `gh` CLI.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import concurrent.futures as cf
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -34,6 +48,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import zlib
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -46,6 +61,13 @@ DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_basel
 # The floor, in percent, for three counts: the documents of a shard that read ok, the documents a shard holds
 # against the reference, and the documents a merge holds against the corpus. ~keep
 MIN_PERCENT = 90
+# The seventh manifest cell of a document that did not read, or whose output names no MIME type.
+NO_MIME = "-"
+MANIFEST_WIDTHS = (6, 7)
+# The findings that fail a whole run, named by the first word of their line. ~keep
+RUN_KINDS = ("UNREAD", "EMPTY", "THIN", "SHRUNK", "MISSING", "INCOMPLETE")
+# The lost words that a row of findings.json lists for one document. ~keep
+WORDS_PER_ROW = 50
 
 # The floor, in percent, for the documents that read ok and hold a word, when there is no reference to compare with
 # (the first run, a rebaseline, or a reference that holds no words). ~keep
@@ -127,12 +149,14 @@ def extract_once(a: argparse.Namespace, rel: str) -> Record:
         out, err = proc.communicate()
         status, detail = "timeout", f"timeout after {a.timeout:g}s"
     rec: Record = {"path": rel, "status": status, "cost": round(time.time() - t0), "ocr": 0, "words": Counter()}
+    rec["mime"] = NO_MIME
     if status == "ok":
         try:
             result = json.loads(out).get("result", {})
             if isinstance(result.get("content"), str):
                 rec["ocr"] = int(bool(result.get("metadata", {}).get("ocr_used")))
                 rec["words"] = words_of(result["content"])
+                rec["mime"] = str(result.get("mime_type") or NO_MIME)
             else:
                 rec["status"], detail = "error", "no text content in the output"
         except (ValueError, AttributeError):
@@ -164,21 +188,25 @@ def run_all(a: argparse.Namespace, files: list[str]) -> dict[str, Record]:
 def manifest_cells(line: str) -> list[str] | None:
     """The cells of a document row; none for a blank line or a header. A name may start with `#`; a header has no tab."""
     cells = line.split("\t")
-    if len(cells) == 6:
+    if len(cells) in MANIFEST_WIDTHS:
         return cells
     return None if not line.strip() or line.startswith("#") else cells
 
 
 def load_manifest(folder: Path) -> dict[str, Record]:
+    """The rows of a manifest. `mime` is none for a six-cell row, written before the seventh cell existed."""
     man: dict[str, Record] = {}
     for line in (folder / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
         cells = manifest_cells(line)
         if cells is None:
             continue
-        if len(cells) != 6:
-            sys.exit(f"manifest {folder / 'manifest.tsv'}: expected six cells split by tabs, got {line[:80]!r}")
-        p, status, words, ocr, noise, cost = cells
+        if len(cells) not in MANIFEST_WIDTHS:
+            sys.exit(
+                f"manifest {folder / 'manifest.tsv'}: expected six or seven cells split by tabs, got {line[:80]!r}"
+            )
+        p, status, words, ocr, noise, cost, *mime = cells
         man[p] = {"status": status, "words": int(words or 0), "ocr": int(ocr), "noise": int(noise), "cost": int(cost)}
+        man[p]["mime"] = mime[0] if mime else None
     return man
 
 
@@ -248,7 +276,7 @@ def write_lists(out: Path, files: list[str], runs: list[dict[str, Record]], pin:
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(tsv_of(core), encoding="utf-8")
         cells = [f, first["status"], str(sum(core.values())), str(first["ocr"]), str(int(not same)), str(first["cost"])]
-        rows.append("\t".join(cells))
+        rows.append("\t".join([*cells, first["mime"]]))
     (out / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     return noisy
 
@@ -278,6 +306,21 @@ def read_ledger(path: str | Path | None) -> Ledger:
     return entries
 
 
+def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str, lost: dict[str, int]) -> Record:
+    """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none."""
+    mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
+    top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
+    return {
+        "path": f,
+        "mime": mime,
+        "kind": kind,
+        "lost_words": [list(w) for w in top],
+        "lost_distinct": len(lost),
+        "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
+        "reference_commit": None,
+    }
+
+
 def judge(
     ref: dict[str, Record],
     a: argparse.Namespace,
@@ -286,8 +329,14 @@ def judge(
     files: list[str],
     everyone: list[str],
     runs: list[dict[str, Record]],
+    scope: set[str] | None = None,
+    rows: list[Record] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
     """The findings of a run against its reference: (failures, accepted losses, notes that pass).
+
+    `rows`, when given, receives one record for each document that regressed, for `findings.json`.
+
+    With a `scope` (the documents of `--only`) a reference document outside it is not read, so it is not stale either.
 
     A lost word fails unless a ledger line names its document, the word and both counts, so a line accepts the one loss
     it was written for and nothing later. A document that read `ok` in the reference and reads `error` or `timeout` now
@@ -310,6 +359,8 @@ def judge(
         if first["status"] != "ok":
             detail = first.get("detail", "")
             found.append(f"STATUS {f} baseline=ok now={first['status']} {detail}".rstrip())
+            if rows is not None:
+                rows.append(regression_row(f, ref, first, "fails" if first["status"] == "error" else "timeout", {}))
             continue
         if not (a.reference / "words" / (f + ".tsv")).exists():
             found.append(f"INCOMPLETE {f} the reference lists it as ok but holds no word list for it")
@@ -319,19 +370,25 @@ def judge(
             held = sum(want.values())
             found.append(f"INCOMPLETE {f} the reference lists {ref[f]['words']} words but its word list holds {held}")
             continue
+        lost: dict[str, int] = {}
         for w in sorted(want):
             if core[w] < want[w]:
                 if (f, w, want[w], core[w]) in ledger:
                     accepted.append(f"ACCEPTED {f} {w} {want[w]}->{core[w]} (ledger line)")
                 else:
                     found.append(f"LOST {f} {w} x{want[w] - core[w]}")
+                    lost[w] = want[w] - core[w]
+        if lost and rows is not None:
+            rows.append(regression_row(f, ref, first, "lost", lost))
         if same and not ref[f]["noise"]:
             notes += [f"GAINED {f} {w} x{core[w] - want[w]}" for w in sorted(core) if core[w] > want[w]]
-    for f in sorted(set(ref) - set(everyone)):
+    for f in sorted(f for f in set(ref) - set(everyone) if scope is None or f in scope):
         if (f, "*", ref[f]["words"], 0) in ledger:
             accepted.append(f"ACCEPTED {f} * {ref[f]['words']}->0 (ledger line)")
         else:
             found.append(f"STALE {f}")
+            if rows is not None:
+                rows.append(regression_row(f, ref, None, "removed", {}))
     return found, accepted, notes
 
 
@@ -339,6 +396,7 @@ def shrunk_shard(ref: dict[str, Record], slot: list[str], mine: list[str]) -> li
     """A shard that holds fewer than 90% of the reference documents of its slot lost documents from the corpus.
 
     Only a document that the reference lists counts as held, so a new document never stands in for a dropped one.
+    With `--only` the slot holds the chosen documents alone, so the floor counts those.
     """
     want = sum(f in ref for f in slot)
     held = sum(f in ref for f in mine)
@@ -373,6 +431,23 @@ def thin_output(ref: dict[str, Record] | None, mine: list[str], runs: list[dict[
     return []
 
 
+def write_findings(a: argparse.Namespace, rows: list[Record], found: list[str], ok: list[str]) -> None:
+    """`findings.json` beside the lists: what `report` files. A loss that the ledger accepts is in no row."""
+    commit_file = a.reference / "commit.txt" if a.reference else None
+    commit = commit_file.read_text(encoding="utf-8").strip() if commit_file and commit_file.exists() else None
+    run_level = [{"kind": line.split()[0], "text": line} for line in found if line.split()[0] in RUN_KINDS]
+    data = {
+        "version": 1,
+        "shard": a.shard,
+        "reference": {"commit": commit},
+        "scope": "only" if a.only else "all",
+        "ok": ok,
+        "rows": sorted(({**r, "reference_commit": commit} for r in rows), key=lambda r: r["path"]),
+        "run": run_level,
+    }
+    (a.out / "findings.json").write_text(json.dumps(data), encoding="utf-8")
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     ledger = read_ledger(a.ledger)  # a malformed line ends the run before any document is read
     if a.reference and a.reference.resolve() == a.out.resolve():
@@ -383,18 +458,25 @@ def cmd_run(a: argparse.Namespace) -> int:
     if ref is None and a.require_reference:
         sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
     everyone = universe(a.root, tooling_rules(a.tooling))
+    scope = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln} if a.only else None
     costs = {f: r["cost"] for f, r in (ref or {}).items()}
     # a reference document that left the corpus keeps its place in the split, so its leaving moves no other document
     # to another shard; the shard reads only the documents of its slot that are in the corpus today ~keep
     left = set(costs) - set(everyone)
-    split = [*everyone, *sorted(left)]
+    split = [f for f in [*everyone, *sorted(left)] if scope is None or f in scope]
     slot = shard_of(costs, split, a.shard) if a.shard else split
     mine = [f for f in slot if f not in left]
     gone = missing_files(a.root, mine)
     mine = [f for f in mine if f not in gone]
     runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone))
+    rows: list[Record] = []
     found = [f"MISSING {f}" for f in gone]
+    if scope is not None:
+        found += [
+            f"UNKNOWN {f} is in the --only file, and neither the corpus nor the reference holds it"
+            for f in sorted(scope - {*everyone, *(ref or {})})
+        ]
     reads = Counter(stable_core(runs, f)[0]["status"] for f in mine)
     print(f"READ ok={reads['ok']} error={reads['error']} timeout={reads['timeout']}")
     # a broken extractor must never become the reference; a shard with no document reads nothing
@@ -406,12 +488,16 @@ def cmd_run(a: argparse.Namespace) -> int:
     if ref is None:
         print("NOREFERENCE no reference existed: the lists were written, nothing was compared")
     else:
-        judged, accepted, notes = judge(ref, a, ledger, files=mine, everyone=everyone, runs=runs)
+        judged, accepted, notes = judge(
+            ref, a, ledger, files=mine, everyone=everyone, runs=runs, scope=scope, rows=rows
+        )
         found += judged
         for line in (*notes, *accepted):
             print(line)
     if found:
         print("\n".join(found))
+    ok = sorted(f for f in mine if stable_core(runs, f)[0]["status"] == "ok")
+    write_findings(a, rows, found, ok)
     print(f"CHECKED {len(mine)} documents, {noisy} noisy, {len(found)} findings, lists in {a.out}")
     return 1 if found else 0
 
@@ -461,6 +547,327 @@ def cmd_merge(a: argparse.Namespace) -> int:
     return 0
 
 
+class GhError(RuntimeError):
+    """A `gh api` call that failed; the text holds the command and its stderr."""
+
+
+KIND_PHRASE = {
+    "lost": ("loses words", "lose words"),
+    "fails": ("now fails to read", "now fail to read"),
+    "timeout": ("times out", "time out"),
+    "removed": ("was removed", "were removed"),
+}
+EPIC_TITLE = "bug(ci): word regressions on main"
+# The title form of the validator of the issue template. A bot issue skips the validator, so `report` checks it. ~keep
+TITLE_FORM = re.compile(r"^(bug|fix|feat|docs|chore|refactor|test|ci|perf|build)(\([a-z0-9._-]+\))?: .{8,}$")
+# GitHub caps an issue body at 65,536 characters; the list of documents is cut to fit under this. ~keep
+BODY_BUDGET = 58_000
+STATE_MARK = re.compile(r"<!-- corpus-regression-state: (\S+) -->")
+
+
+def encode_state(state: Record) -> str:
+    return base64.b64encode(zlib.compress(json.dumps(state, sort_keys=True).encode())).decode()
+
+
+def decode_state(body: str) -> Record:
+    m = STATE_MARK.search(body)
+    return json.loads(zlib.decompress(base64.b64decode(m[1]))) if m else {}
+
+
+def title_scope(mime: str, paths: list[str]) -> str:
+    """The most common file extension of the group; with none, the subtype of the MIME type."""
+    exts = [p.rsplit(".", 1)[1].lower() for p in paths if "." in p.rsplit("/", 1)[-1]]
+    label = max(set(exts), key=lambda e: (exts.count(e), e)) if exts else mime.partition("/")[2]
+    return re.sub(r"[^a-z0-9._-]", "-", label.lower()) or "unknown"
+
+
+def group_title(mime: str, rows: list[Record], red: str) -> str:
+    kinds = {r["kind"] for r in rows}
+    n = len(rows)
+    phrase = KIND_PHRASE[next(iter(kinds))][n != 1] if len(kinds) == 1 else "regress" if n != 1 else "regresses"
+    noun = "document" if n == 1 else "documents"
+    return f"bug({title_scope(mime, [r['path'] for r in rows])}): {n} {noun} {phrase} since {red[:7]}"
+
+
+def row_digest(r: Record) -> str:
+    flat = [r["path"], r["kind"], r["lost_total"], r["lost_distinct"], r["lost_words"]]
+    return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
+
+
+def doc_line(r: Record) -> str:
+    if r["kind"] != "lost":
+        return f"{r['path']}: {r['kind']}"
+    shown = ", ".join(f"{w} x{n}" for w, n in r["lost_words"])
+    more = r["lost_distinct"] - len(r["lost_words"])
+    return f"{r['path']}: lost {r['lost_total']} words: {shown}" + (f" and {more} more words" if more > 0 else "")
+
+
+FILES_HEAD = "### Relevant files and configuration\n\n```text\n"
+CONFIG_LINE = "config: scripts/ci/corpus-baseline/config.json"
+
+
+def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
+    """The lines that an earlier body lists for these documents; a document that the list cut has none."""
+    listed = body.partition(FILES_HEAD)[2].partition(f"\n{CONFIG_LINE}")[0].split("\n")
+    return {p: line for p in paths for line in listed if line.startswith(f"{p}: ")}
+
+
+def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:
+    """The body of a group issue in the form of the bug template.
+
+    The state names every document of the group; `lines` holds the line of each document that is listed. The list
+    shrinks to fit the budget and counts the documents that it leaves out.
+    """
+    docs = len(state["docs"])
+    listed = [lines[p] for p in sorted(lines)]
+    tail = (
+        f"\n<!-- corpus-regression: {mime} {state['red']} -->\n"
+        f"<!-- corpus-regression-state: {encode_state(state)} -->\n"
+    )
+    for limit in range(len(listed), -1, -25):
+        shown = listed[:limit]
+        if docs > limit:
+            shown.append(f"and {docs - limit} more documents")
+        files = "\n".join([*shown, CONFIG_LINE, f"run: {a.run_url}"])
+        body = (
+            f"### Description\n\n{docs} documents of the format {mime} regress against the "
+            f"reference. Last green commit: {state['ref']}. First red commit: {state['red']}. "
+            f"Commits between them: {state['between']}.\n\n"
+            f"### Steps to reproduce\n\nBuild the CLI at {state['red']} and run:\n\n```\n"
+            f"xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
+            f"--format json\n```\n\n{FILES_HEAD}{files}\n```\n"
+        )
+        if len(body) + len(tail) < BODY_BUDGET:
+            return body + tail
+    sys.exit("a group does not fit one issue body")
+
+
+class Reporter:
+    """Keeps the issues of one repository in step with the findings of one run, through `gh api`."""
+
+    def __init__(self, a: argparse.Namespace, data: list[Record]) -> None:
+        self.a = a
+        self.rows = [r for d in data for r in d["rows"]]
+        self.ok = {p for d in data for p in d["ok"]}
+        self.epic: Record | None = None
+        self.opened: list[Record] = []
+
+    def call(self, method: str, path: str, payload: Record | None = None, *, paginate: bool = False) -> Any:
+        cmd = ["gh", "api", "-X", method, f"repos/{self.a.repo}/{path}"]
+        if paginate:
+            cmd += ["--paginate", "--slurp"]
+        if payload is not None:
+            cmd += ["--input", "-"]
+        stdin = json.dumps(payload) if payload is not None else None
+        done = subprocess.run(cmd, input=stdin, capture_output=True, text=True, check=False)
+        if done.returncode:
+            raise GhError(f"gh {method} {path} failed: {done.stderr.strip()}")
+        if method != "GET":
+            time.sleep(self.a.pause)  # the secondary rate limit of GitHub asks for a pause between writes
+        data = json.loads(done.stdout or "null")
+        return [x for page in data for x in page] if paginate else data
+
+    def open_issues(self, label: str) -> list[Record]:
+        found = self.call("GET", f"issues?state=open&labels={label}&per_page=100", paginate=True)
+        # GitHub sends `"body": null` for an issue that has no body
+        return [{**i, "body": i.get("body") or ""} for i in found if "pull_request" not in i]
+
+    def need_epic(self) -> Record:
+        if self.epic is None:
+            labels = ["bug", "testing", "epic"]
+            self.epic = self.call("POST", "issues", {"title": EPIC_TITLE, "body": "", "labels": labels})
+        return self.epic
+
+    def attach(self, issue: Record) -> None:
+        parent = self.need_epic()["number"]
+        try:
+            self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+        except GhError as err:
+            if "422" not in str(err):
+                raise
+            # the epic is full: a closed sub-issue gives its place up, then the attach runs once more
+            for kid in self.call("GET", f"issues/{parent}/sub_issues?per_page=100", paginate=True):
+                if kid["state"] == "closed":
+                    self.call("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": kid["id"]})
+            self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+
+    def file(self, title: str, body: str) -> Record:
+        if not TITLE_FORM.match(title):
+            sys.exit(f"the title does not follow the form of the issue template: {title}")
+        self.need_epic()  # the parent exists before its first child
+        issue = self.call("POST", "issues", {"title": title, "body": body, "labels": ["bug", "testing"]})
+        self.attach(issue)
+        return issue
+
+    def close(self, issue: Record, text: str, reason: str) -> None:
+        self.call("POST", f"issues/{issue['number']}/comments", {"body": text})
+        self.call("PATCH", f"issues/{issue['number']}", {"state": "closed", "state_reason": reason})
+
+    def comment(self, issue: Record, text: str) -> None:
+        self.call("POST", f"issues/{issue['number']}/comments", {"body": text})
+
+    def adopt_unattached(self, issues: list[Record]) -> None:
+        """An issue that a failed attach left outside the epic joins it on the next run."""
+        if self.epic:
+            kids = self.call("GET", f"issues/{self.epic['number']}/sub_issues?per_page=100", paginate=True)
+            attached = {k["number"] for k in kids}
+            for issue in issues:
+                if issue["number"] not in attached:
+                    self.attach(issue)
+
+    def report_failure(self, failures: list[str], run_issues: list[Record]) -> None:
+        """A run that failed as a whole files one run issue, and one comment when the failure changes."""
+        digest = hashlib.sha256("\n".join(sorted(failures)).encode()).hexdigest()[:16]
+        text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
+        if not run_issues:
+            mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
+            title = f"bug(ci): the corpus word check run failed on {self.a.commit[:7]}"
+            self.file(title, f"{text}\n\nRun: {self.a.run_url}{mark}")
+        elif f" {digest} -->" not in run_issues[0]["body"]:
+            self.comment(run_issues[0], text)
+
+    def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
+        """Close the group when every document reads again, or comment and rewrite it when a read document changed.
+
+        A document that the run did not read keeps its last state and never counts as a change.
+        """
+        by_path = {r["path"]: r for r in self.rows}
+        mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
+        gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
+        kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
+        changed = [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
+        short = self.a.commit[:7]
+        if not mine and not kept:
+            low = prev or state["red"]
+            link = f"https://github.com/{self.a.repo}/compare/{low}...{self.a.commit}"
+            text = f"Every document reads its words again at {short}. The fix landed after {low[:7]} and up to {short}:"
+            self.close(issue, f"{text} {link}", "completed")
+        elif gone or changed:
+            lines = [f"The group changed at {short}."]
+            if gone:
+                lines += ["These documents read their words again:", *[f"- {p}" for p in gone]]
+            lines += [f"- {doc_line(r)}" for r in changed]
+            self.comment(issue, "\n".join(lines))
+            docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
+            new = {**state, "docs": docs}
+            new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
+            new["rows"] |= {r["path"]: row_digest(r) for r in mine}
+            listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
+            self.call("PATCH", f"issues/{issue['number']}", {"body": group_body(self.a, state["mime"], listed, new)})
+
+    def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
+        """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
+        order = sorted(fresh.items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        for mime, group in order[: self.a.limit]:
+            between = self.commits_between(ref, self.a.commit)
+            state = {
+                "mime": mime,
+                "ref": ref,
+                "red": self.a.commit,
+                "between": between,
+                "docs": {r["path"]: r["kind"] for r in group},
+                "rows": {r["path"]: row_digest(r) for r in group},
+            }
+            title = group_title(mime, group, self.a.commit)
+            listed = {r["path"]: doc_line(r) for r in group}
+            self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
+        return sorted(m for m, _ in order[self.a.limit :])
+
+    def commits_between(self, low: str, high: str) -> Any:
+        try:
+            return self.call("GET", f"compare/{low}...{high}")["total_commits"]
+        except GhError:
+            return "unknown"
+
+    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str]) -> None:
+        if self.epic is None and not self.opened and not left:
+            return
+        groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
+        lines = [f"- #{i['number']} {i['title']}" for i in groups]
+        cap = f"limit of {self.a.limit} new issues for a run"
+        lines += [f"- not filed yet ({cap}): {m}, {len(fresh[m])} documents" for m in left]
+        body = (
+            "Open word regressions of main.\n\n" + "\n".join(lines) + f"\n\nLast checked: {self.a.commit[:7]}\n"
+            f"<!-- corpus-regression-epic: last {self.a.commit} -->\n"
+        )
+        parent = self.need_epic()
+        if parent["body"] != body:
+            self.call("PATCH", f"issues/{parent['number']}", {"body": body})
+
+    def descends_from(self, last: str) -> bool:
+        """Whether this run's commit is the last applied commit or one after it, by the graph of the repository.
+
+        Two runs of main reach the report in any order, so a run that finished late must not undo a newer one.
+        A failed lookup stops the report with no write, because the order is then unknown.
+        """
+        return self.call("GET", f"compare/{last}...{self.a.commit}")["status"] in ("ahead", "identical")
+
+    def sync(self, failures: list[str], ref: str) -> None:
+        listing = self.open_issues("bug,testing")
+        groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
+        run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
+        epics = [i for i in self.open_issues("epic") if i["title"] == EPIC_TITLE]
+        self.epic = epics[0] if epics else None
+        marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
+        if marker and not self.descends_from(marker[1]):
+            print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
+            return
+        self.adopt_unattached([*groups, *run_issues])
+        if failures:
+            self.report_failure(failures, run_issues)
+            return
+        for issue in run_issues:
+            self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
+        active = []
+        for issue in groups:
+            state = decode_state(issue["body"])
+            if state.get("ref") == ref:
+                active.append((issue, state))
+            else:  # the reference was replaced, so the check no longer compares with the commit of this group
+                old = str(state.get("ref"))[:7]
+                text = f"The reference changed to {ref[:7]}; the check no longer compares with {old}."
+                self.close(issue, text, "not_planned")
+        owner = {p: i["number"] for i, s in active for p in s["docs"]}
+        for issue, state in active:
+            self.update_group(issue, state, owner, marker[1] if marker else None)
+        fresh: dict[str, list[Record]] = {}
+        for r in self.rows:
+            if r["path"] not in owner:
+                fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
+        self.refresh_epic(fresh, self.open_groups(fresh, ref))
+
+
+def cmd_report(a: argparse.Namespace) -> int:
+    """File, update and close the issues of the word regressions that the findings of the shards name.
+
+    Only a nightly or post-push run on main files anything. The shards of the run, whole, are the ones that wrote
+    `findings.json`; a run that lacks a shard, reads nothing or compares with two references fails as a whole.
+    """
+    on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
+    if os.environ.get("GITHUB_EVENT_NAME") not in ("schedule", "push") or not on_main:
+        print("SKIP the report files only for a nightly or post-push run on main")
+        return 0
+    if not os.environ.get("GH_TOKEN"):
+        sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
+    files = [p / "findings.json" for p in a.parts if (p / "findings.json").exists()]
+    data = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    refs = {d["reference"]["commit"] for d in data}
+    if data and refs == {None}:
+        print("SKIP no reference: nothing was compared")
+        return 0
+    failures = [f["text"] for d in data for f in d["run"]]
+    want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
+    if len(data) < want:
+        failures.append(f"only {len(data)} of {want} shards wrote findings")
+    if len(refs) > 1:
+        failures.append("the shards compared with different references")
+    try:
+        Reporter(a, data).sync(failures, "" if failures else refs.pop())
+    except GhError as err:
+        sys.exit(str(err))
+    return 0
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -477,16 +884,25 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--timeout", type=float, default=900)
     s.add_argument("--shard", help="I/N: this process reads shard I of N")
     s.add_argument("--noise-passes", type=int, default=2)
+    s.add_argument("--only", type=Path, help="a file with one document path on each line: read and compare only these")
     m = sub.add_parser("merge")
     m.add_argument("--out", required=True, type=Path)
     m.add_argument("--commit", required=True)
     m.add_argument("parts", nargs="+", type=Path)
+    r = sub.add_parser("report")
+    r.add_argument("--repo", required=True, help="OWNER/NAME of the repository that receives the issues")
+    r.add_argument("--commit", required=True, help="the commit of this run")
+    r.add_argument("--run-url", required=True)
+    r.add_argument("--limit", type=int, default=10, help="new issues for one run; the epic lists the rest")
+    r.add_argument("--pause", type=float, default=1.0, help="seconds between two writes")
+    r.add_argument("--expect", type=int, default=1, help="the shards that the run holds; fewer is a failed run")
+    r.add_argument("parts", nargs="*", type=Path, help="the folders that hold findings.json")
     return ap
 
 
 def main() -> None:
     a = parser().parse_args()
-    sys.exit(cmd_run(a) if a.cmd == "run" else cmd_merge(a))
+    sys.exit({"run": cmd_run, "merge": cmd_merge, "report": cmd_report}[a.cmd](a))
 
 
 if __name__ == "__main__":

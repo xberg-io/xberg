@@ -203,7 +203,13 @@ and size, and never kept when the digest differs. `frk` is fetched from the same
 `deu_latf` file but stored as its own `frk.traineddata`, so warm the name you request. The Docker
 images already ship German and the other Debian `tesseract-ocr-*` languages, and their `best`
 target adds the `tessdata_best` models. On a host without network access, fetch the languages once
-where a network is reachable:
+where a network is reachable.
+
+:::note[Version]
+`xberg cache warm --tessdata-only` is not in the stable CLI (v1.5.5) and ships with 2.0. On v1.5.5, stage the files by hand: download the pinned `<language>.traineddata` files for the set you use, name each file after the language you request (`frk.traineddata` for `frk`, even though it is the upstream `deu_latf` file), put them in one directory, and point `TESSDATA_PREFIX` or `ocr.tessdata_path` at it. See [#3723](https://github.com/xberg-io/xberg/issues/3723) for the verified German and Fraktur behavior.
+:::
+
+From 2.0:
 
 ```bash title="Terminal"
 xberg cache warm --tessdata-only --tessdata-model fast --tessdata-languages deu,deu_latf
@@ -1798,6 +1804,8 @@ can change a recognized comma or period. These switches leave Tesseract, scan ro
 ### PaddleOCR-VL 1.6 (candle backend)
 
 The `candle-paddleocr-vl` backend now defaults to PaddleOCR-VL 1.6 (SigLIP vision encoder + Ernie-4.5 text decoder), auto-downloading `xberg-io/paddleocr-vl-1.6` — a checksum-pinned mirror of `PaddlePaddle/PaddleOCR-VL-1.6` — on first use. It runs one of four tasks via `backend_options.task`: `ocr` (default), `table`, `formula`, or `chart`. See [Candle PaddleOCR-VL](#candle-paddleocr-vl) above for installation and usage.
+
+To use PaddleOCR-VL 1.8 instead, set `backend_options.model_id` to `PaddlePaddle/PaddleOCR-VL-1.8`. The revision is pinned and every file is checksum-verified, so no `hf_revision` is needed.
 
 ## PaddleOCR Script Families
 

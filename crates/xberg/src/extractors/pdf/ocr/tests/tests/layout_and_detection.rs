@@ -1255,6 +1255,47 @@ fn rescale_ocr_bboxes_scales_element_bbox_without_flipping() {
     assert_eq!(bbox.y1, 144.0);
 }
 
+/// #4347 — paragraph-derived boxes leave the raster per page; table elements and pages already
+/// in points keep theirs.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_ocr_bbox_scaling_skips_tables_and_pages_already_in_points() {
+    use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let raw = BoundingBox {
+        x0: 100.0,
+        y0: 200.0,
+        x1: 300.0,
+        y1: 400.0,
+    };
+    let mut doc = InternalDocument::new("pdf");
+    for (kind, page) in [
+        (ElementKind::Paragraph, 1),
+        (ElementKind::Table { table_index: 0 }, 1),
+        (ElementKind::Paragraph, 2),
+    ] {
+        let mut element = InternalElement::text(kind, "text", 0);
+        element.page = Some(page);
+        element.bbox = Some(raw);
+        doc.push_element(element);
+    }
+
+    scale_assembled_ocr_bboxes(&mut doc, |page| (page == 1).then_some((0.5, 0.25)));
+
+    assert_eq!(
+        doc.elements[0].bbox,
+        Some(BoundingBox {
+            x0: 50.0,
+            y0: 50.0,
+            x1: 150.0,
+            y1: 100.0,
+        })
+    );
+    assert_eq!(doc.elements[1].bbox, Some(raw), "a table element is already in points");
+    assert_eq!(doc.elements[2].bbox, Some(raw), "a page without a scale is left alone");
+}
+
 /// #1423 — table bboxes get the full pixel->point conversion *and* the top-left ->
 /// bottom-left flip here, since nothing downstream flips them (`push_table_element`
 /// copies `Table::bounding_box` through unchanged). The result must match the
