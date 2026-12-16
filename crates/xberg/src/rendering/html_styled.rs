@@ -540,12 +540,17 @@ fn render_admonition(doc: &InternalDocument, elem: &InternalElement, p: &str, bu
         .map(|s| s.as_str())
         .unwrap_or("note");
     let safe_kind = esc(kind);
-    write!(
-        buf,
-        r#"<aside class="{p}admonition {p}admonition-{safe_kind}">{}</aside>"#,
-        render_inline(doc, elem, p)
-    )
-    .unwrap();
+    // A title is shown apart where the text is a body or absent; otherwise the text is the title. ~keep
+    let title = elem
+        .attributes
+        .as_ref()
+        .and_then(|a| a.get("title"))
+        .filter(|_| elem.admonition_body().is_some() || elem.text.is_empty());
+    write!(buf, r#"<aside class="{p}admonition {p}admonition-{safe_kind}">"#).unwrap();
+    if let Some(title) = title {
+        write!(buf, r#"<p class="{p}admonition-title">{}</p>"#, esc(title)).unwrap();
+    }
+    write!(buf, "{}</aside>", render_inline(doc, elem, p)).unwrap();
 }
 
 fn render_raw_block(elem: &InternalElement, p: &str, buf: &mut String) {
