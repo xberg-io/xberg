@@ -185,8 +185,9 @@
 /// Invalidate cached Markdown reads of those PDFs whose node boxes the document-global heading pass left in pixels (#4347). ~keep
 /// Invalidate cached HTML results whose tables lost their header roles or script annotations because a second source reading did not line up with the conversion (#3861). ~keep
 /// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
+/// Invalidate cached RST, AsciiDoc and DocBook results whose admonition body was missing from DocTags and the document structure, RST admonitions whose body started on the directive line, and DocBook admonitions whose title was read as body text (#4280). ~keep
 /// Invalidate cached results whose images, requested with `pdf_options.extract_images`, were dropped after OCR of the embedded images (#4348). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 83;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 84;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

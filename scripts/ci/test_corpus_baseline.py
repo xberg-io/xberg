@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -934,6 +935,26 @@ class WordTests(unittest.TestCase):
         mod = load_script()
         text = "Café café Café, 3.14 snake_case"  # a decomposed and a composed Cafe are one word
         assert dict(mod.words_of(text)) == {"Café": 2, "café": 1, "3": 1, "14": 1, "snake_case": 1}
+
+
+class ReporterTests(unittest.TestCase):
+    def test_should_treat_an_issue_without_a_body_as_empty_when_syncing(self) -> None:
+        mod = load_script()
+        args = argparse.Namespace(repo="o/r", pause=0, commit="a" * 40, run_url="u", limit=5)
+        reporter = mod.Reporter(args, [])
+        writes: list[tuple[str, str]] = []
+
+        def call(method: str, path: str, *_: Any, **__: Any) -> Any:
+            if method == "GET" and path.startswith("issues?"):
+                return [{"number": 7, "id": 70, "title": "no body", "body": None}]  # GitHub sends null, not ""
+            if method == "GET":
+                return []
+            writes.append((method, path))
+            return {"number": 8, "id": 80, "body": ""}
+
+        reporter.call = call
+        reporter.sync(["only 0 of 1 shards wrote findings"], "ref")
+        assert ("POST", "issues") in writes
 
 
 if __name__ == "__main__":
