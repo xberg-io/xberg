@@ -1,7 +1,9 @@
 """Regressions for the handwriting baseline scorer; vectors mirror the benchmark harness tests."""
 
+import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ from handwriting_baseline import (
     normalize_for_error_rate,
     parse_page_xml_lines,
     parse_points,
+    run_page_job,
     score_lines,
     select_engines,
     word_error_rate,
@@ -172,3 +175,32 @@ def test_should_reject_unknown_datasets_and_missing_files(tmp_path: Path) -> Non
     (root / "p.xml").unlink()
     with pytest.raises(SystemExit):
         load_manifest(manifest, root)
+
+
+def fake_xberg(tmp_path: Path, envelope: dict) -> argparse.Namespace:
+    """Arguments whose `xberg` binary prints `envelope`, whatever it is asked to do."""
+    body = f"#!{sys.executable}\nprint({json.dumps(envelope)!r})\n"
+    binary = write(tmp_path / "xberg", body)
+    binary.chmod(0o755)
+    return argparse.Namespace(xberg=binary, data_root=tmp_path, out=tmp_path / "out", timeout=60, vlm_model=None)
+
+
+def test_should_read_page_content_from_the_extract_result_envelope(tmp_path: Path) -> None:
+    """`xberg extract` nests the document under `result`, beside its timing and memory fields."""
+    envelope = {"result": {"content": "the cat sat"}, "extraction_time_ms": 1.0, "peak_memory_bytes": 1}
+    item = {"id": "txt", "image": "p.jpg", "ocr_languages": ["eng"]}
+    record = run_page_job(fake_xberg(tmp_path, envelope), ENGINES["tesseract"], item)
+    assert record["status"] == "ok"  # noqa: S101
+    assert record["hypothesis"] == "the cat sat"  # noqa: S101
+
+
+@pytest.mark.parametrize(
+    "envelope",
+    [{"content": "top level"}, {"result": {}}, {"result": None}],
+)
+def test_should_mark_a_page_without_result_content_unparsable(tmp_path: Path, envelope: dict) -> None:
+    """Any other shape is a status, never an empty hypothesis."""
+    item = {"id": "txt", "image": "p.jpg", "ocr_languages": ["eng"]}
+    record = run_page_job(fake_xberg(tmp_path, envelope), ENGINES["tesseract"], item)
+    assert record["status"] == "unparsable"  # noqa: S101
+    assert "hypothesis" not in record  # noqa: S101

@@ -1,0 +1,12 @@
+# PaddleOCR-VL 1.8 weight manifest — fetched directly from
+# PaddlePaddle/PaddleOCR-VL-1.8 (Apache-2.0) at revision
+# 104b2c073daf3dd0fa96d2f1eca46c5002f0e6f5. Single source of truth: the runtime
+# staging path (model_stager.rs, via include_str!) reads this file.
+#
+# Same tensor names, shapes and dtypes as 1.6, in a single unsharded
+# model.safetensors file.
+7dc0128ff592e66934f0894d894fef61a960a9446995801ff98c895b77c0c7f3  config.json
+111872ab1e8bb7fd040ac5087bfced7ab8f011f02139b088cba294964c3b1d0e  preprocessor_config.json
+c8a215a59183d0d0781adc33bacd3ce6162716f7fd568fb30234a74d69803a7d  tokenizer.json
+f688e88f7f102d267e2d4b774b521f019f92ad279ad4b9cfbf7d1fd9f6abd28c  generation_config.json
+f81de9c1db9fa5efcc0e7b330ae139303293706c071bbaeea2b0e8cd21c66b61  model.safetensors
