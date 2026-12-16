@@ -15,6 +15,7 @@ use crate::chunking::classifier::classify_chunk;
 use crate::chunking::config::{ChunkingConfig, ChunkingResult};
 use crate::chunking::headings::{build_heading_map, resolve_heading_context};
 use crate::chunking::text_splitter::{MarkdownSplitter, TextSplitter};
+use crate::chunking::vectors::EmbeddingMemo;
 use crate::error::Result;
 use crate::types::{Chunk, ChunkMetadata, PageBoundary};
 use merge::Segment;
@@ -37,16 +38,17 @@ pub(crate) fn chunk_semantic(
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
 ) -> Result<ChunkingResult> {
-    chunk_semantic_until(text, config, page_boundaries, &|| false)
+    chunk_semantic_until(text, config, page_boundaries, &|| false, &Default::default())
 }
 
 /// [`chunk_semantic`] that asks `stop` before every embedding batch; once it answers `true`
-/// chunking ends with [`crate::XbergError::Cancelled`].
+/// chunking ends with [`crate::XbergError::Cancelled`]. The segment vectors are left in `memo`.
 pub(crate) fn chunk_semantic_until(
     text: &str,
     config: &ChunkingConfig,
     page_boundaries: Option<&[PageBoundary]>,
     stop: &dyn Fn() -> bool,
+    memo: &EmbeddingMemo,
 ) -> Result<ChunkingResult> {
     if text.is_empty() {
         return Ok(ChunkingResult {
@@ -75,7 +77,7 @@ pub(crate) fn chunk_semantic_until(
         );
     }
 
-    let boundaries = compute_boundaries(&segments, &forced, config, stop)?;
+    let boundaries = compute_boundaries(&segments, &forced, config, stop, memo)?;
 
     let ceiling = resolve_ceiling(config);
     let merged = merge::merge_segments(text, &segments, &boundaries, ceiling, config.overlap);
@@ -219,6 +221,7 @@ fn compute_boundaries(
     forced: &[bool],
     config: &ChunkingConfig,
     stop: &dyn Fn() -> bool,
+    memo: &EmbeddingMemo,
 ) -> Result<Vec<bool>> {
     if let Some(ref embedding_config) = config.embedding {
         let segment_texts: Vec<&str> = segments.iter().map(|s| s.text).collect();
@@ -226,7 +229,7 @@ fn compute_boundaries(
             .topic_threshold
             .unwrap_or(DEFAULT_TOPIC_THRESHOLD)
             .clamp(0.0, 1.0);
-        topic::detect_topic_boundaries(&segment_texts, forced, embedding_config, threshold, stop)
+        topic::detect_topic_boundaries(&segment_texts, forced, embedding_config, threshold, stop, memo)
     } else {
         Ok(forced.to_vec())
     }
@@ -239,6 +242,7 @@ fn compute_boundaries(
     forced: &[bool],
     _config: &ChunkingConfig,
     _stop: &dyn Fn() -> bool,
+    _memo: &EmbeddingMemo,
 ) -> Result<Vec<bool>> {
     Ok(forced.to_vec())
 }
