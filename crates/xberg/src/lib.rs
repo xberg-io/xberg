@@ -23,6 +23,36 @@
 //! - **Extractors**: Format-specific extraction (PDF, images, Office docs, email, etc.)
 //! - **OCR**: Multiple OCR backend support (Tesseract, PaddleOCR, VLM)
 //!
+//! # Supported paths
+//!
+//! Semantic versioning covers the items at the crate root and the paths below; removing one is a
+//! breaking change. Each needs the Cargo feature its module or item is gated on. Other public
+//! paths carry no such promise.
+//!
+//! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
+//! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
+//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits with their in-crate implementations
+//! - `core::config`: the configuration types it exports; in `core::config::layout`,
+//!   `FormulaModel` and `TableOverlapPreference`
+//! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`
+//! - `embeddings`: `EMBEDDING_PRESETS`, `EmbeddingBackend`, `warm_model`
+//! - `embeddings`, `reranking`, `sparse_embeddings`, `late_interaction`: `set_engine_cache_limit`
+//! - `text::ner`: `manifest`, `known_models`, `default_model_name`, `download_model`,
+//!   `get_or_init_backend`, `GlinerManifestEntry`, `GLINER_MODELS_REPO`, `GLINER_MODELS_REVISION`
+//! - `text::classification`: `classify_text`, `classify_chunks_owned`,
+//!   `prepare_text_classification`, `prepare_text_classification_with_abstention`
+//! - `text::redaction`: `redact_with_entities`
+//! - `text::summarization::textrank`: `summarize`
+//! - `keywords`: `extract_keywords`
+//! - `layout`: `LayoutModelManager`
+//! - `ocr`: `TessdataManager`, `validate_language_code`
+//! - `formula_recognition`: `manifest`, `models_cached_in`, `ensure_models_in`, `FormulaModelPaths`
+//! - `candle_ocr`: `TrocrBackendOptions`, `PaddleOcrVlBackendOptions`, `GlmOcrBackendOptions`,
+//!   `DeepseekOcrBackendOptions` and the types of their fields
+//! - `ort_discovery`: `parse_execution_provider_override`
+//! - `llm`: `structured::complete_with_json_schema`, `vlm_ocr::VlmOcrBackend`
+//! - `extractors`: `CodeExtractor`
+//!
 //! # Features
 //!
 //! - Fast parallel processing with async/await
@@ -232,6 +262,11 @@ pub use heuristics::{
     choose_call_mode, detect_boundaries, score_confidence,
 };
 
+// No `#[cfg]` here: alef applies a root module's gate to every item whose path contains
+// `::structured::`, which would put `extraction::structured::StructuredDataResult` of the bindings
+// behind `heuristics`. The file gates itself. ~keep
+pub mod structured;
+
 #[cfg(feature = "presets")]
 pub mod presets;
 
@@ -325,7 +360,8 @@ pub mod local_classification;
 #[cfg(feature = "captioning-onnx-types")]
 pub mod local_captioning;
 
-// NOTE: `CancellationToken` is intentionally NOT re-exported here.
+// Rust only: the type is `alef(skip)`, and alef does not follow a `crate::` re-export. ~keep
+pub use crate::cancellation::CancellationToken;
 pub use error::{Result, XbergError};
 pub use types::*;
 
@@ -485,6 +521,8 @@ pub use core::mime::{
     SUPPORTED_EXTENSION_COUNT, SUPPORTED_FORMAT_COUNT, SupportedFormat, detect_mime_type_from_bytes,
     get_extensions_for_mime, list_supported_formats,
 };
+// Rust only, like `CancellationToken` above. ~keep
+pub use crate::core::mime::validate_mime_type;
 
 /// Detect the MIME type of a file at the given path.
 ///
