@@ -3,7 +3,7 @@ using Xberg;
 
 var config = new ExtractionConfig
 {
-    ForceOcr = true,
+    OcrMode = new OcrMode.Force(),
     Ocr = new OcrConfig
     {
         Backend = "tesseract",

@@ -40,8 +40,8 @@ Bytes → xberg_native_pdf → Per-page text + OCR fallback → Tables → Metad
 
 1. `xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())?` — the engine takes an owned
    `Vec<u8>`, not a slice.
-2. OCR is forced by `config.force_ocr` (whole document) or `config.force_ocr_pages`
-   (`Option<Vec<u32>>`); otherwise pages with no extractable text route to OCR.
+2. OCR is forced by `config.ocr_mode`: `OcrMode::Force` (whole document) or `OcrMode::ForcePages`
+   (`pages: Vec<u32>`); otherwise pages with no extractable text route to OCR.
 3. `config.pages: Option<PageConfig>` controls per-page output — it does not gate tables.
 4. Feature-gated `#[cfg(feature = "pdf")]`; the backend is `PdfConfig.backend`
    (`native` default, `pdfium` behind `pdf-pdfium`).

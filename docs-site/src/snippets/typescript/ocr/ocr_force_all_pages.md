@@ -1,11 +1,11 @@
 ```typescript title="TypeScript"
-import { ExtractInputKind, extract } from "@xberg-io/xberg";
+import { type ExtractionConfig, ExtractInputKind, extract } from "@xberg-io/xberg";
 
-const config = {
+const config: ExtractionConfig = {
   ocr: {
     backend: "tesseract",
   },
-  forceOcr: true,
+  ocrMode: { mode: "force" },
 };
 
 const output = await extract({ kind: ExtractInputKind.Uri, uri: "document.pdf" }, config);

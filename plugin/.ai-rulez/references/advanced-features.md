@@ -203,7 +203,7 @@ Override extraction settings for individual inputs by setting `config` on each `
             kind="uri",
             uri="scan.tiff",
             config=FileExtractionConfig(
-                force_ocr=True,
+                ocr_mode="force",
                 ocr=OcrConfig(backend="tesseract", language=["deu"]),
             ),
         )
@@ -226,7 +226,7 @@ Override extraction settings for individual inputs by setting `config` on each `
         {
           kind: "uri",
           uri: "scan.tiff",
-          config: { forceOcr: true, ocr: { backend: "tesseract", language: ["deu"] } },
+          config: { ocrMode: { mode: "force" }, ocr: { backend: "tesseract", language: ["deu"] } },
         },
       ],
       { outputFormat: "markdown" },

@@ -101,7 +101,7 @@ Long flag chains belong in `xberg.toml` — auto-discovered from cwd
 upward.
 
 ```toml
-force_ocr = true
+ocr_mode = { mode = "force" }
 output_format = "markdown"
 
 [ocr]

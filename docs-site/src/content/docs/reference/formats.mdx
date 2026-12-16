@@ -542,7 +542,7 @@ config = ExtractionConfig(
             oem=1                     # OCR Engine mode: LSTM neural net
         )
     ),
-    force_ocr=False  # Only use OCR when native text extraction is insufficient
+    ocr_mode="auto"  # Only use OCR when native text extraction is insufficient
 )
 
 output = await extract(
@@ -559,7 +559,7 @@ For PDFs, Xberg automatically decides whether OCR is needed by analyzing native 
 - **No OCR**: Document has substantial, meaningful text (>64 non-whitespace chars, >32 chars/page average)
 - **OCR Fallback**: Document appears scanned (mostly punctuation, very low alphanumeric ratio)
 
-Override with `force_ocr=True` to always use OCR regardless of native text quality.
+Override with `ocr_mode="force"` to always use OCR regardless of native text quality.
 
 ## Performance Characteristics
 

@@ -347,7 +347,7 @@ When no config file is specified, Xberg searches for configuration in this order
 # Top-level extraction options
 use_cache = true
 enable_quality_processing = true
-force_ocr = false
+ocr_mode = { mode = "auto" }
 output_format = "markdown"
 
 # OCR settings

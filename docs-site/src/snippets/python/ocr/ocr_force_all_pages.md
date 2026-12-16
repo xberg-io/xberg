@@ -5,7 +5,7 @@ from xberg import ExtractInput, extract, ExtractionConfig, OcrConfig
 async def main() -> None:
     config: ExtractionConfig = ExtractionConfig(
         ocr=OcrConfig(backend="tesseract"),
-        force_ocr=True,
+        ocr_mode="force",
     )
 
     result = await extract(ExtractInput(uri="document.pdf"), config)
