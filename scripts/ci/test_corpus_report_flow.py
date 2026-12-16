@@ -507,6 +507,16 @@ class RunFailureTests(Base):
         self.ok(part([], ok=["a"]), extra=("--expect", "1"))
         assert self.by_title(RUN_TITLE) == []
 
+    def test_should_read_the_findings_file_that_a_single_artifact_download_leaves_in_parts_itself(self) -> None:
+        flat = self.write_part(part([], ok=["a"])) / "findings.json"
+        cmd = [sys.executable, "-I", str(SCRIPT), "report", "--repo", "o/r", "--commit", H1, "--run-url", RUN_URL]
+        done = subprocess.run(
+            [*cmd, "--pause", "0", "--expect", "1", str(flat)],
+            capture_output=True, text=True, env=self.environment("push", "refs/heads/main"), check=False,
+        )
+        assert done.returncode == 0, done.stderr.strip()[-300:]
+        assert self.by_title(RUN_TITLE) == []
+
     def test_should_fail_a_run_whose_documents_return_no_text(self) -> None:
         empty = [{"kind": "EMPTY", "text": "only 0 of 40 documents that read ok hold words; at least 50%"}]
         self.ok(part([], ok=["a"], run=empty))
