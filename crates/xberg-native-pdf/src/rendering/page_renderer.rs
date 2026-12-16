@@ -712,12 +712,13 @@ impl PageRenderer {
         self.fonts.clear();
         self.ext_g_state_fonts.clear();
         self.color_spaces.clear();
-        // The qcms transform cache is per-page: dropping every entry
-        // keeps memory bounded when the renderer is reused across many
-        // pages with distinct /OutputIntents profiles, while still
-        // amortising transform construction across paints within a
-        // single page. ~keep
+        // The renderer's qcms cache is per-page, so reusing the renderer on
+        // another document cannot hit a stale reference. Behind it the
+        // document's bounded cache keeps profiles and transforms across
+        // pages. ~keep
         self.icc_transform_cache.clear();
+        self.icc_transform_cache
+            .attach_document(std::sync::Arc::clone(&doc.icc_cache));
         self.smask_alpha_cache = None;
         // Reset the H3b silent-K=0 warning latch so a new page's first
         // RGB-to-CMYK fallback under a declared-but-unparseable

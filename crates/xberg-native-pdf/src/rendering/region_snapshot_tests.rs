@@ -210,6 +210,85 @@ fn bounds_hold_exactly_the_touched_pixels() {
 }
 
 #[test]
+fn group_change_bounds_count_the_faintest_alpha_of_an_isolated_group() {
+    let parent = Pixmap::new(8, 6).expect("parent");
+    let mut group = Pixmap::new(8, 6).expect("group");
+    for (x, y) in [(1, 1), (6, 4)] {
+        group.data_mut()[(y * 8 + x) * 4 + 3] = 1;
+    }
+    let bounds = group_change_bounds(&parent, &group, true);
+    assert_eq!(
+        bounds,
+        Some(PixelRect {
+            left: 1,
+            top: 1,
+            right: 7,
+            bottom: 5
+        })
+    );
+}
+
+#[test]
+fn mask_coverage_bounds_count_the_faintest_coverage() {
+    let mut mask = Mask::new(8, 6).expect("mask");
+    for (x, y) in [(2, 0), (7, 5)] {
+        mask.data_mut()[y * 8 + x] = 1;
+    }
+    assert_eq!(
+        mask_coverage_bounds(&mask),
+        Some(PixelRect {
+            left: 2,
+            top: 0,
+            right: 8,
+            bottom: 6
+        })
+    );
+}
+
+#[test]
+fn snapshots_hold_and_yield_the_last_column_and_row_of_their_rectangle() {
+    let pixmap = Pixmap::new(5, 4).expect("pixmap");
+    let rect = PixelRect {
+        left: 1,
+        top: 1,
+        right: 4,
+        bottom: 3,
+    };
+    let expected = [6, 7, 8, 11, 12, 13];
+    let paint = PaintSnapshot::take(&pixmap, Some(rect));
+    assert_eq!(paint.pixels().collect::<Vec<_>>(), expected);
+    let group = RgbaSnapshot::region(&pixmap, Some(rect));
+    assert_eq!(
+        (0..5 * 4).filter(|&pixel| group.holds(pixel)).collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn soft_mask_is_blended_against_the_page_before_the_group_composites() {
+    // The mask is white on the left half and black on the right, so the right half of the
+    // group's fill must leave the backdrop as it was before the group.
+    let mask = format!(
+        "1 g 0 0 {} {SIZE} re f 0 g {} 0 {} {SIZE} re f",
+        SIZE / 2,
+        SIZE / 2,
+        SIZE / 2
+    );
+    let doc = group_document_with_mask(
+        "/SMask << /Type /Mask /S /Luminosity /G 6 0 R >>",
+        "/I true",
+        &format!("[0 0 {SIZE} {SIZE}]"),
+        &format!("0 0 1 rg 0 0 {SIZE} {SIZE} re f"),
+        &mask,
+    );
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    let image = renderer.render_page(&doc, 0).expect("synthetic page renders");
+    let pixel = |x: usize| &image.data[(32 * SIZE as usize + x) * 4..][..4];
+    assert_eq!(pixel(10), [0, 0, 255, 255], "the white half shows the fill");
+    assert_eq!(pixel(50), [230, 128, 51, 255], "the black half shows the backdrop");
+}
+
+#[test]
 fn region_snapshot_restores_only_its_rectangle() {
     let mut pixmap = Pixmap::new(5, 4).expect("pixmap");
     for (index, byte) in pixmap.data_mut().iter_mut().enumerate() {
@@ -392,25 +471,48 @@ fn paint_document(content: &str, ext_g_state: &str, color_spaces: &str, intent: 
     PdfDocument::from_bytes(bytes).expect("synthetic PDF")
 }
 
+/// The raster, sidecar planes and snapshot bytes of one render.
+struct PaintRender {
+    rgba: Vec<u8>,
+    cmyk: Vec<u8>,
+    spots: Vec<u8>,
+    snapshot_bytes: usize,
+}
+
 /// [`render_both`] with the CMYK sidecar plane forced on, so the sidecar mirrors take snapshots.
-fn render_paint_both(doc: &PdfDocument) -> ((Vec<u8>, usize), (Vec<u8>, usize)) {
+fn render_paint_both(doc: &PdfDocument) -> (PaintRender, PaintRender) {
     let render = |full: bool| {
         let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
         renderer.full_group_snapshots = full;
         renderer.force_cmyk_sidecar = true;
         let image = renderer.render_page(doc, 0).expect("synthetic page renders");
         assert_eq!(image.data.len(), FULL_BYTES, "the page renders at one pixel per point");
-        (image.data, renderer.rgba_snapshot_bytes.load(Ordering::Relaxed))
+        let sidecar = renderer.cmyk_sidecar.as_ref().expect("the sidecar is forced on");
+        PaintRender {
+            rgba: image.data,
+            cmyk: sidecar.cmyk().to_vec(),
+            spots: sidecar.spot_state().to_vec(),
+            snapshot_bytes: renderer.rgba_snapshot_bytes.load(Ordering::Relaxed),
+        }
     };
     (render(false), render(true))
 }
 
 fn assert_paint_matches_full(doc: &PdfDocument, case: &str) {
-    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_paint_both(doc);
+    let (narrowed, full) = render_paint_both(doc);
     assert!(
-        narrowed == full,
+        narrowed.rgba == full.rgba,
         "{case}: a paint snapshot of the paint's bounds must render the same bytes as a whole-page one"
     );
+    assert!(
+        narrowed.cmyk == full.cmyk,
+        "{case}: the CMYK sidecar plane must match the whole-page one"
+    );
+    assert!(
+        narrowed.spots == full.spots,
+        "{case}: the spot planes must match the whole-page ones"
+    );
+    let (narrowed_bytes, full_bytes) = (narrowed.snapshot_bytes, full.snapshot_bytes);
     assert!(full_bytes > 0, "{case}: the control must take a paint snapshot");
     assert!(
         narrowed_bytes < full_bytes,
@@ -451,6 +553,17 @@ fn hairline_and_transformed_strokes_match_the_whole_page_snapshot() {
 }
 
 #[test]
+fn wide_strokes_under_a_rotated_or_sheared_ctm_match_the_whole_page_snapshot() {
+    for matrix in ["0 1 -1 0 64 0", "0 -1 -1 0 64 64", "1 0.8 0.8 1 0 0"] {
+        let content = format!(
+            "0.3 0.6 0.9 rg 0 0 {SIZE} {SIZE} re f /GS gs q {matrix} cm 1 M 14 w 0 0 1 0 K 12 20 m 24 20 l S Q"
+        );
+        let doc = paint_document(&content, OVERPRINT, "", true);
+        assert_paint_matches_full(&doc, &format!("wide stroke under {matrix}"));
+    }
+}
+
+#[test]
 fn fill_and_stroke_combinations_match_the_whole_page_snapshot() {
     let content = "/GS gs 0.2 0.7 0 0.1 k 0 0 1 0 K 5 w 15.5 15.5 30 30 re B 1 0 0 0 k 40 40 30 30 re b";
     for ext in [OVERPRINT, "/ca 0.5 /CA 0.5", "/ca 0.5 /OP true /op true"] {
@@ -483,6 +596,43 @@ fn spot_ink_paints_match_the_whole_page_snapshot() {
     for ext in ["/ca 0.5", OVERPRINT] {
         let doc = paint_document(content, ext, SEPARATION, true);
         assert_paint_matches_full(&doc, &format!("spot ink under {ext}"));
+    }
+}
+
+#[test]
+fn sidecar_and_spot_snapshots_hold_the_whole_paint_rectangle() {
+    let pixmap = Pixmap::new(5, 4).expect("pixmap");
+    let bounds = Some(PixelRect {
+        left: 1,
+        top: 1,
+        right: 4,
+        bottom: 3,
+    });
+    let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+    renderer.cmyk_sidecar = Some(crate::rendering::sidecar::CmykSidecar::new(
+        5,
+        4,
+        vec!["Ink".to_string()],
+    ));
+    let cmyk = crate::content::graphics_state::GraphicsState {
+        fill_color_cmyk: Some((0.0, 0.0, 1.0, 0.0)),
+        fill_spot_inks: vec![("Ink".to_string(), 1.0)],
+        ..Default::default()
+    };
+    let rgb = crate::content::graphics_state::GraphicsState::default();
+    for (name, snapshot) in [
+        (
+            "CMYK sidecar",
+            renderer.cmyk_sidecar_snapshot(&pixmap, &cmyk, true, bounds),
+        ),
+        (
+            "RGB sidecar",
+            renderer.cmyk_sidecar_snapshot_for_rgb_paint(&pixmap, &rgb, true, bounds),
+        ),
+        ("spot", renderer.spot_paint_snapshot(&pixmap, &cmyk, true, bounds)),
+    ] {
+        let held = snapshot.map(|snapshot| snapshot.pixels().collect::<Vec<_>>());
+        assert_eq!(held, Some(vec![6, 7, 8, 11, 12, 13]), "{name}");
     }
 }
 
@@ -528,6 +678,28 @@ fn paint_bounds_cover_the_stroke_and_stay_on_the_raster() {
 }
 
 #[test]
+fn paint_bounds_reach_a_wide_stroke_under_a_quarter_turn() {
+    let pixmap = Pixmap::new(64, 64).expect("pixmap");
+    let mut builder = tiny_skia::PathBuilder::new();
+    builder.move_to(20.0, 20.0);
+    builder.line_to(30.0, 20.0);
+    let path = builder.finish().expect("path");
+    // `sx` and `sy` are zero, so the whole stroke reach comes from `kx` and `ky`.
+    let quarter_turn = tiny_skia::Transform::from_row(0.0, 1.0, -1.0, 0.0, 64.0, 0.0);
+    let gs = crate::content::graphics_state::GraphicsState {
+        line_width: 14.0,
+        miter_limit: 1.0,
+        ..Default::default()
+    };
+    let stroke = path_paint_bounds(&pixmap, &path, quarter_turn, Some(&gs)).expect("stroke bounds");
+    // The device path runs down column 44 from row 20 to row 30.
+    assert!(
+        stroke.left <= 44 - 7 && stroke.right >= 44 + 7 && stroke.top <= 20 - 7 && stroke.bottom >= 30 + 7,
+        "a stroke reaching 7 device pixels is covered, got {stroke:?}"
+    );
+}
+
+#[test]
 fn paint_bounds_reach_a_wide_stroke_under_a_tiny_transform() {
     let pixmap = Pixmap::new(64, 64).expect("pixmap");
     let mut builder = tiny_skia::PathBuilder::new();
@@ -560,11 +732,12 @@ fn placements(op: &str) -> [String; 4] {
 /// [`assert_paint_matches_full`] for a page of small paints, none of which may take a snapshot of
 /// the whole page: all their snapshots together stay below one.
 fn assert_every_paint_snapshot_is_narrowed(doc: &PdfDocument, case: &str) {
-    let ((narrowed, narrowed_bytes), (full, _)) = render_paint_both(doc);
+    let (narrowed, full) = render_paint_both(doc);
     assert!(
-        narrowed == full,
+        narrowed.rgba == full.rgba && narrowed.cmyk == full.cmyk && narrowed.spots == full.spots,
         "{case}: a paint snapshot of the paint's bounds must render the same bytes as a whole-page one"
     );
+    let narrowed_bytes = narrowed.snapshot_bytes;
     assert!(
         narrowed_bytes > 0 && narrowed_bytes < FULL_BYTES,
         "{case}: the paint must take only bounded snapshots, took {narrowed_bytes} bytes"

@@ -35,6 +35,17 @@ impl DocxExtractor {
     }
 }
 
+/// Open `path` as shared bytes without copying a memory-mapped file to the heap.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn open_shared(path: &std::path::Path, cancel: Option<&CancellationToken>) -> Result<Bytes> {
+    let path = path.to_path_buf();
+    let open = move || crate::core::io::open_file_bytes(&path).map(Bytes::from_owner);
+    match crate::core::runtime::current_global_runtime() {
+        Some(runtime) => crate::core::runtime::run_blocking(&runtime, cancel, move |_| open()).await,
+        None => open(),
+    }
+}
+
 impl Default for DocxExtractor {
     fn default() -> Self {
         Self::new()
@@ -1077,12 +1088,11 @@ fn convert_docx_table(
     (table, annotations)
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
-#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
-impl InternalDocumentExtractor for DocxExtractor {
-    async fn extract_content(
+impl DocxExtractor {
+    /// Extract a DOCX package held in shared bytes, which the parse tasks clone without copying.
+    async fn extract_shared(
         &self,
-        content: &[u8],
+        content: Bytes,
         mime_type: &str,
         config: &ExtractionConfig,
     ) -> Result<InternalDocument> {
@@ -1103,11 +1113,10 @@ impl InternalDocumentExtractor for DocxExtractor {
         // parsed document feeds (text, markdown, elements, pages) agrees on them.
         let parse_options =
             crate::extraction::docx::parser::ParseOptions::from_content_filter(config.content_filter.as_ref());
-        let content_owned: Arc<[u8]> = Arc::from(content);
         let (text, tables, page_boundaries, drawings, drawing_page_nums, image_rels, mut internal_doc) = {
             #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
             if let Some(runtime) = crate::core::runtime::current_global_runtime() {
-                let parse_content = Arc::clone(&content_owned);
+                let parse_content = content.clone();
                 let parse_limits = limits.clone();
                 crate::core::runtime::run_blocking(&runtime, cancel, move |cancel| {
                     parse_docx_core(
@@ -1123,7 +1132,7 @@ impl InternalDocumentExtractor for DocxExtractor {
                 .await?
             } else {
                 parse_docx_core(
-                    &content_owned,
+                    &content,
                     output_format,
                     inject_placeholders,
                     budget,
@@ -1135,7 +1144,7 @@ impl InternalDocumentExtractor for DocxExtractor {
 
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
             parse_docx_core(
-                &content_owned,
+                &content,
                 output_format,
                 inject_placeholders,
                 budget,
@@ -1146,7 +1155,7 @@ impl InternalDocumentExtractor for DocxExtractor {
         };
 
         check_cancelled(cancel)?;
-        let open_archive = |content: Arc<[u8]>| {
+        let open_archive = |content: Bytes| {
             zip::ZipArchive::new(Cursor::new(content))
                 .map_err(|e| crate::error::XbergError::parsing(format!("Failed to open ZIP archive: {}", e)))
         };
@@ -1155,14 +1164,14 @@ impl InternalDocumentExtractor for DocxExtractor {
             if crate::core::batch_mode::is_batch_mode()
                 && let Some(runtime) = crate::core::runtime::current_global_runtime()
             {
-                let archive_content = Arc::clone(&content_owned);
+                let archive_content = content.clone();
                 crate::core::runtime::run_blocking(&runtime, cancel, move |_| open_archive(archive_content)).await?
             } else {
-                open_archive(Arc::clone(&content_owned))?
+                open_archive(content.clone())?
             }
 
             #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
-            open_archive(Arc::clone(&content_owned))?
+            open_archive(content.clone())?
         };
         // A second, independent open of the same bytes `parse_docx_core` already
         // validated -- but that validation lives on the other archive handle, so relying
@@ -1569,7 +1578,7 @@ impl InternalDocumentExtractor for DocxExtractor {
 
         if config.max_archive_depth > 0 {
             let (children, embed_warnings) = crate::extraction::ooxml_embedded::extract_ooxml_embedded_objects(
-                content,
+                &content,
                 "word/embeddings/",
                 "docx",
                 config,
@@ -1584,6 +1593,38 @@ impl InternalDocumentExtractor for DocxExtractor {
         tracing::debug!(element_count = internal_doc.elements.len(), "extract_docx: complete");
 
         Ok(internal_doc)
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), async_trait)]
+#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
+impl InternalDocumentExtractor for DocxExtractor {
+    async fn extract_content(
+        &self,
+        content: &[u8],
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        check_cancelled(config.cancel_token.as_ref())?;
+        self.extract_shared(Bytes::copy_from_slice(content), mime_type, config)
+            .await
+    }
+
+    #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[cfg_attr(feature = "otel", tracing::instrument(
+        skip(self, path, config),
+        fields(
+            extractor.name = self.name(),
+        )
+    ))]
+    async fn extract_path(
+        &self,
+        path: &std::path::Path,
+        mime_type: &str,
+        config: &ExtractionConfig,
+    ) -> Result<InternalDocument> {
+        let content = open_shared(path, config.cancel_token.as_ref()).await?;
+        self.extract_shared(content, mime_type, config).await
     }
 
     fn supported_mime_types(&self) -> &[&str] {
