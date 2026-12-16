@@ -2,8 +2,8 @@
 //!
 //! Automatic page segmentation (PSM 3) takes a wide, evenly spaced gap for a column gutter, as
 //! on a monospace table page: every row label comes first, then every amount. A single-column
-//! read (PSM 4) keeps each row whole (GH#4258). PSM 4 would also merge columns of prose, so a
-//! page that has those keeps its automatic read.
+//! read (PSM 4) keeps each row whole (GH#4258). PSM 4 would also merge side-by-side blocks of text (columns
+//! of prose, the two addresses of an invoice), so a page that has those keeps its automatic read.
 
 use super::merge_primary_warnings_into_selected;
 use crate::cancellation::{CancellationToken, check_cancelled};
@@ -18,10 +18,10 @@ const VALUE_COLUMN_RETRY_PSM: i32 = 4;
 /// Fewest amounts stacked in one block for the block to count as a value column.
 const MIN_VALUE_ROWS: usize = 3;
 
-/// Fewest lines, and fewest words per line on average, for a block to count as running prose.
-/// Table label cells are shorter or stand alone.
-const MIN_PROSE_LINES: usize = 3;
-const MIN_PROSE_WORDS_PER_LINE: usize = 4;
+/// Fewest lines, and fewest tokens per line on average, for a block to count as running text:
+/// prose, or an address. Table label cells are shorter or stand alone.
+const MIN_TEXT_LINES: usize = 3;
+const MIN_TEXT_TOKENS_PER_LINE: usize = 3;
 
 /// The single-column read must read about as many tokens as the automatic read, in percent.
 const MIN_RETAINED_TOKENS_PERCENT: usize = 90;
@@ -57,32 +57,32 @@ fn splits_value_column(blocks: &[(BoundingBox, &str)]) -> bool {
     })
 }
 
-fn is_prose(text: &str) -> bool {
+/// Whether `text` is a block of running text, not a column of values or of short labels: every
+/// line has a letter, and the lines average [`MIN_TEXT_TOKENS_PER_LINE`] tokens or more.
+fn is_text_block(text: &str) -> bool {
     let lines = text.lines().count();
-    let words = text
-        .split_whitespace()
-        .filter(|token| token.chars().any(char::is_alphabetic))
-        .count();
-    lines >= MIN_PROSE_LINES && words >= lines * MIN_PROSE_WORDS_PER_LINE
+    lines >= MIN_TEXT_LINES
+        && text.lines().all(|line| line.chars().any(char::is_alphabetic))
+        && text.split_whitespace().count() >= lines * MIN_TEXT_TOKENS_PER_LINE
 }
 
-/// Whether two blocks of prose stand side by side. A single-column read would merge them line by
+/// Whether two blocks of text stand side by side, such as the prose columns of a page or the
+/// Bill To and Ship To addresses of an invoice. A single-column read would merge them line by
 /// line, which the token count of the re-read cannot show.
-fn has_side_by_side_prose(blocks: &[(BoundingBox, &str)]) -> bool {
-    let prose: Vec<BoundingBox> = blocks
+fn has_side_by_side_text(blocks: &[(BoundingBox, &str)]) -> bool {
+    let text: Vec<BoundingBox> = blocks
         .iter()
-        .filter(|(_, text)| is_prose(text))
+        .filter(|(_, text)| is_text_block(text))
         .map(|&(bounds, _)| bounds)
         .collect();
-    prose.iter().any(|left| {
-        prose
-            .iter()
+    text.iter().any(|left| {
+        text.iter()
             .any(|right| left.x1 < right.x0 && left.y0 < right.y1 && right.y0 < left.y1)
     })
 }
 
 fn should_reread(blocks: &[(BoundingBox, &str)]) -> bool {
-    splits_value_column(blocks) && !has_side_by_side_prose(blocks)
+    splits_value_column(blocks) && !has_side_by_side_text(blocks)
 }
 
 fn text_blocks(document: &ExtractedDocument) -> Vec<(BoundingBox, &str)> {
@@ -136,7 +136,7 @@ pub(super) async fn retry(
 
 #[cfg(test)]
 mod tests {
-    use super::{has_side_by_side_prose, improves, is_amount, retry, should_reread, splits_value_column};
+    use super::{has_side_by_side_text, improves, is_amount, is_text_block, retry, should_reread, splits_value_column};
     use crate::cancellation::CancellationToken;
     use crate::core::config::OcrConfig;
     use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
@@ -229,7 +229,35 @@ mod tests {
         let left = (block(200.0, 100.0, 900.0, 300.0), PROSE);
         let below = (block(1100.0, 400.0, 1900.0, 600.0), PROSE);
         let cells = (block(1100.0, 100.0, 1900.0, 300.0), LABELS);
-        assert!(!has_side_by_side_prose(&[left, below, cells]));
+        assert!(!has_side_by_side_text(&[left, below, cells]));
+    }
+
+    const BILL_TO: &str = "Lone Star Civil Works\n1200 Congress Avenue\nAustin TX 78701";
+    const SHIP_TO: &str = "Lone Star Civil Works\n88 Quarry Road Yard 4\nRound Rock TX 78664";
+
+    #[test]
+    fn should_not_reread_an_invoice_with_billing_and_shipping_addresses_side_by_side() {
+        let [labels, amounts] = split_table();
+        let bill = (block(105.0, 150.0, 640.0, 300.0), BILL_TO);
+        let ship = (block(840.0, 150.0, 1180.0, 300.0), SHIP_TO);
+        assert!(should_reread(&[bill, labels, amounts]));
+        assert!(!should_reread(&[bill, ship, labels, amounts]));
+    }
+
+    #[test]
+    fn should_take_addresses_and_prose_for_text_but_not_columns_of_labels_or_values() {
+        for text in [BILL_TO, SHIP_TO, PROSE] {
+            assert!(is_text_block(text), "{text}");
+        }
+        for other in [
+            LABELS,
+            AMOUNTS,
+            "7\n4\n3",
+            "Anchor Bolts\nAdhesive Tube",
+            "1.5 2.5 3.5\n4 5 6\n7 8 9",
+        ] {
+            assert!(!is_text_block(other), "{other}");
+        }
     }
 
     #[test]
@@ -339,12 +367,12 @@ mod tests {
         assert!(calls.is_empty());
     }
 
-    /// Real tesseract on the rasters of the evalmatch monospace PDFs, committed as PNGs. The PDFs
-    /// name the unembedded font Courier, so rendering them depends on the fonts of the host.
     /// Reads a split table with automatic segmentation and a whole one with PSM 4, so the page
     /// path's wiring is pinned without tesseract, whose output depends on the host's data.
+    #[cfg(feature = "ocr")]
     struct SplitUnlessSingleColumn;
 
+    #[cfg(feature = "ocr")]
     impl Plugin for SplitUnlessSingleColumn {
         fn name(&self) -> &str {
             "split-unless-single-column"
@@ -360,6 +388,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "ocr")]
     #[async_trait::async_trait]
     impl OcrBackend for SplitUnlessSingleColumn {
         fn backend_type(&self) -> OcrBackendType {
@@ -412,7 +441,11 @@ mod tests {
         assert_eq!(read(true).await, "split rows");
     }
 
-    #[cfg(feature = "ocr")]
+    /// Real tesseract on the rasters of the evalmatch monospace PDFs, committed as PNGs. The PDFs
+    /// name the unembedded font Courier, so rendering them depends on the fonts of the host. The
+    /// English model is the bundled one, written to a private directory: the host's own data
+    /// would change what tesseract reads.
+    #[cfg(all(feature = "ocr", feature = "bundle-tessdata-eng"))]
     mod tesseract_pages {
         use super::super::super::{
             SparseRetryPolicy, enable_image_ocr_elements, process_whole_image_ocr_with_sparse_retry,
@@ -454,7 +487,11 @@ mod tests {
 
         async fn read(page: &[u8], whole_page_raster: bool) -> String {
             let backend: Arc<dyn OcrBackend> = Arc::new(crate::ocr::tesseract_backend::TesseractBackend::new());
+            let tessdata = tempfile::tempdir().expect("private tessdata");
+            let model = xberg_tesseract::bundled_eng_traineddata().expect("bundled English model");
+            std::fs::write(tessdata.path().join("eng.traineddata"), model).expect("write the English model");
             let original = OcrConfig {
+                tessdata_path: Some(tessdata.path().to_path_buf()),
                 language: vec!["eng".to_string()],
                 tesseract_config: Some(crate::types::TesseractConfig {
                     language: vec!["eng".to_string()],
