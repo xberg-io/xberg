@@ -22,6 +22,7 @@ const LLM_LOCATIONS: &[(&str, &str)] = &[
     ("/page_classification/llm", "page_classification.llm"),
     ("/chunk_classification/llm", "chunk_classification.llm"),
     ("/captioning/llm", "captioning.llm"),
+    ("/image_classification/llm", "image_classification.llm"),
 ];
 
 /// A setting outside an LLM stage that decides whether the stage runs. A caller who resends the
@@ -59,6 +60,7 @@ const POSTPROCESSOR: StageSelector = StageSelector::Equal("/postprocessor");
 /// - `summarization.llm`: the `extractive` strategy never calls it (`SummarizationProcessor`).
 /// - `chunk_classification.llm`: classifies chunks, which exist only with `chunking`.
 /// - `captioning.llm`: captions extracted images, which exist only with `images.extract_images`.
+/// - `image_classification.llm`: classifies extracted images, on the same condition.
 /// - `structured_extraction.llm`, `chunking.embedding.model.llm`, `translation.llm` and
 ///   `page_classification.llm` run whenever their section is set.
 const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
@@ -87,6 +89,10 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
     ),
     (
         "/captioning/llm",
+        &[StageSelector::Equal("/images/extract_images"), POSTPROCESSOR],
+    ),
+    (
+        "/image_classification/llm",
         &[StageSelector::Equal("/images/extract_images"), POSTPROCESSOR],
     ),
 ];

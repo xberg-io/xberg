@@ -1207,6 +1207,13 @@ impl ExtractionConfig {
 
         self.validate_nested_llm_configs(LlmConfig::validate)?;
 
+        if let Some(ref image_classification) = self.image_classification {
+            validate_unit_interval(
+                "image_classification.classify_below_confidence",
+                image_classification.classify_below_confidence,
+            )?;
+        }
+
         #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
         if let Some(ref keywords) = self.keywords {
             keywords.validate()?;
@@ -2499,7 +2506,45 @@ mod tests {
         );
     }
 
-    /// `wants_own_bytes_in_result` is deliberately narrower and must not start echoing a
+    #[test]
+    fn classify_below_confidence_outside_the_unit_interval_is_rejected() {
+        let build = |threshold: f32| ExtractionConfig {
+            image_classification: Some(crate::core::config::ImageClassificationConfig {
+                llm: crate::core::config::LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                },
+                labels: crate::core::config::ImageClassificationConfig::default_labels(),
+                prompt: None,
+                min_image_area: 1_000,
+                classify_below_confidence: threshold,
+            }),
+            ..Default::default()
+        };
+
+        for valid in [0.0, 0.7, 1.0] {
+            assert!(
+                build(valid).validate().is_ok(),
+                "{valid} is a valid confidence threshold"
+            );
+        }
+
+        // A percentage-style mistake must be caught before any image reaches a provider.
+        let error = build(70.0)
+            .validate()
+            .expect_err("70 is not a confidence in [0.0, 1.0]");
+        assert!(
+            error
+                .to_string()
+                .contains("image_classification.classify_below_confidence"),
+            "the error names the offending field: {error}"
+        );
+        assert!(
+            build(f32::NAN).validate().is_err(),
+            "a non-finite threshold is rejected"
+        );
+    }
+
     #[test]
     fn image_classification_requests_image_bytes_and_keeps_them_in_the_result() {
         let config = ExtractionConfig {
@@ -2519,6 +2564,7 @@ mod tests {
         assert!(config.wants_own_bytes_in_result());
     }
 
+    /// `wants_own_bytes_in_result` is deliberately narrower and must not start echoing a
     /// standalone image's bytes back just because the new opt-in turned embedded-image OCR on.
     #[test]
     fn ocr_embedded_images_does_not_widen_wants_own_bytes_in_result() {
