@@ -4,10 +4,14 @@
 
 use crate::core::config::{ExtractionConfig, ImageExtractionConfig};
 use crate::core::mime::{LEGACY_POWERPOINT_MIME_TYPE, LEGACY_WORD_MIME_TYPE, ODP_MIME_TYPE, ODT_MIME_TYPE};
-use crate::extractors::{doc::DocExtractor, odp::OdpExtractor, odt::OdtExtractor, ppt::PptExtractor};
+use crate::extractors::{
+    doc::DocExtractor, docx::DocxExtractor, odp::OdpExtractor, odt::OdtExtractor, ppt::PptExtractor,
+};
 use crate::plugins::InternalDocumentExtractor;
 use crate::types::internal::InternalDocument;
 use std::path::PathBuf;
+
+const DOCX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 struct Case {
     fixture: &'static str,
@@ -48,6 +52,7 @@ fn digest(document: &InternalDocument) -> String {
 
 fn extractor_for(mime: &str) -> Box<dyn InternalDocumentExtractor> {
     match mime {
+        DOCX => Box::new(DocxExtractor::new()),
         ODT_MIME_TYPE => Box::new(OdtExtractor::new()),
         ODP_MIME_TYPE => Box::new(OdpExtractor::new()),
         LEGACY_WORD_MIME_TYPE => Box::new(DocExtractor::new()),
@@ -266,6 +271,106 @@ const CASES: &[Case] = &[
         tables: 0,
         children: 0,
         digest: "e04f265535ab43199ce6239db91c3c6100658c64ba11c66d0160418c93614527",
+    },
+    Case {
+        fixture: "docx/unit_test_headers.docx",
+        mime: DOCX,
+        extract_images: false,
+        elements: 23,
+        images: 0,
+        tables: 0,
+        children: 0,
+        digest: "639130b7b1c39d8078fd65e8899d7dfad30336dd09807e11e961fcbfc9866dee",
+    },
+    Case {
+        fixture: "docx/unit_test_headers.docx",
+        mime: DOCX,
+        extract_images: true,
+        elements: 23,
+        images: 0,
+        tables: 0,
+        children: 0,
+        digest: "b3ae44921cd6923c5e7232a37cebbb79c2bd16f05d0527acf1c24a04c8a1b388",
+    },
+    Case {
+        fixture: "docx/word_tables.docx",
+        mime: DOCX,
+        extract_images: false,
+        elements: 11,
+        images: 0,
+        tables: 5,
+        children: 0,
+        digest: "576ab2248e250e53ebf68fe0a0dbb34ba9ae884501a0d04f946c81a5bb22be5b",
+    },
+    Case {
+        fixture: "docx/word_tables.docx",
+        mime: DOCX,
+        extract_images: true,
+        elements: 11,
+        images: 0,
+        tables: 5,
+        children: 0,
+        digest: "6ff78cbb83700be32e6ae663005a7beb2606a19ee8da07c740aa73f175c18eb8",
+    },
+    Case {
+        fixture: "docx/word_image_anchors.docx",
+        mime: DOCX,
+        extract_images: false,
+        elements: 7,
+        images: 3,
+        tables: 0,
+        children: 0,
+        digest: "62b24f386a93f9fc1f23cab0ac7336f237593c6c086d8766a34e7a800a30e71a",
+    },
+    Case {
+        fixture: "docx/word_image_anchors.docx",
+        mime: DOCX,
+        extract_images: true,
+        elements: 7,
+        images: 3,
+        tables: 0,
+        children: 0,
+        digest: "f48c17803fd6e160c530b9364d01612e4dad860af815d52dbfaa8069969f97b0",
+    },
+    Case {
+        fixture: "docx/test_emf_docx.docx",
+        mime: DOCX,
+        extract_images: false,
+        elements: 7,
+        images: 3,
+        tables: 0,
+        children: 0,
+        digest: "2cf6518809067c26e2a58e93db7eda9608da679419b308cf16812e1940f7679a",
+    },
+    Case {
+        fixture: "docx/test_emf_docx.docx",
+        mime: DOCX,
+        extract_images: true,
+        elements: 7,
+        images: 3,
+        tables: 0,
+        children: 0,
+        digest: "2c1d72170a1aa6b251e07ec74c200e7e6913e5621ba6072f12a940e7595d49f3",
+    },
+    Case {
+        fixture: "docx/textbox.docx",
+        mime: DOCX,
+        extract_images: false,
+        elements: 18,
+        images: 27,
+        tables: 0,
+        children: 0,
+        digest: "55beccae98fc6bd3f41e12f708f44def62e6f93a9831976d1f39a7ba3f8a89f8",
+    },
+    Case {
+        fixture: "docx/textbox.docx",
+        mime: DOCX,
+        extract_images: true,
+        elements: 18,
+        images: 27,
+        tables: 0,
+        children: 0,
+        digest: "4e6813e8db7ff4331cf98df09e520237c61ccf165bb92012f6c0f3af7fb5b10a",
     },
 ];
 
