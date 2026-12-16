@@ -60,6 +60,15 @@ const LAYOUTS: &[Layout] = &[
     },
 ];
 
+/// Makes ONNX Runtime loadable before any `ort` call. A dynamic build loads the library through
+/// xberg's discovery, which also finds versioned names such as `libonnxruntime.so.1` that ort's
+/// own loader would not.
+fn ensure_ort_runtime() {
+    crate::ort_discovery::ensure_ort_available();
+    #[cfg(ort_dynamic_discovery)]
+    crate::ort_discovery::preload_ort_runtime().expect("ONNX Runtime must load");
+}
+
 fn threads_per_pool() -> usize {
     std::env::var("XBERG_ORT_SESSION_BENCH_THREADS").map_or(8, |v| v.parse().expect("thread count"))
 }
@@ -226,7 +235,7 @@ fn child(description: &str) {
         panic!("malformed child description {description}");
     };
     let sessions: usize = sessions.parse().unwrap();
-    crate::ort_discovery::ensure_ort_available();
+    ensure_ort_runtime();
     let environment = if pool == "global" {
         let options = GlobalThreadPoolOptions::default()
             .with_intra_threads(threads_per_pool())
@@ -408,7 +417,7 @@ fn resident_session_cost() {
     let Ok(model) = std::env::var(MODEL) else {
         panic!("set {MODEL} to an ONNX model");
     };
-    crate::ort_discovery::ensure_ort_available();
+    ensure_ort_runtime();
     let environment = ort::init().build().unwrap();
     let root = TempDir::new().unwrap();
     let saved = root.path().join("model.ort");
