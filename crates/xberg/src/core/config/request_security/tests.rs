@@ -59,6 +59,7 @@ const LLM_PATHS: &[&[&str]] = &[
     &["page_classification", "llm"],
     &["chunk_classification", "llm"],
     &["captioning", "llm"],
+    &["image_classification", "llm"],
 ];
 
 const FORBIDDEN_FIELDS: &[&str] = &[
@@ -308,6 +309,31 @@ fn should_reject_operator_stage_woken_by_a_changed_selector() {
             serde_json::json!({"captioning": {"llm": llm}}),
             serde_json::json!({"captioning": {"llm": llm}, "images": {"extract_images": true}}),
             "captioning.llm",
+        ),
+        (
+            serde_json::json!({"image_classification": {"llm": llm}}),
+            serde_json::json!({"image_classification": {"llm": llm}, "images": {"extract_images": true}}),
+            "image_classification.llm",
+        ),
+        (
+            serde_json::json!({"image_classification": {"llm": llm, "min_image_area": 1000}}),
+            serde_json::json!({"image_classification": {"llm": llm, "min_image_area": 0}}),
+            "image_classification.llm",
+        ),
+        (
+            serde_json::json!({"image_classification": {"llm": llm, "classify_below_confidence": 0.7}}),
+            serde_json::json!({"image_classification": {"llm": llm, "classify_below_confidence": 1.0}}),
+            "image_classification.llm",
+        ),
+        (
+            serde_json::json!({"image_classification": {"llm": llm, "labels": ["logo"]}}),
+            serde_json::json!({"image_classification": {"llm": llm, "labels": ["logo", "chart"]}}),
+            "image_classification.llm",
+        ),
+        (
+            serde_json::json!({"image_classification": {"llm": llm, "prompt": "operator prompt"}}),
+            serde_json::json!({"image_classification": {"llm": llm, "prompt": "caller prompt"}}),
+            "image_classification.llm",
         ),
         (
             serde_json::json!({"translation": {"llm": llm}, "postprocessor": {"enabled": false}}),

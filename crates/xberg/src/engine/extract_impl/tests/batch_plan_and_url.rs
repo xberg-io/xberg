@@ -608,3 +608,412 @@ async fn shared_batch_budget_bounds_combined_concurrency_across_groups() {
 
     assert_eq!(peak.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn streamed_error_output_reports_its_own_summary_counts() {
+    let item = BatchItemResult {
+        index: 3,
+        source: "missing.txt".into(),
+        result: Err(XbergError::Other("boom".into())),
+    };
+
+    let output = batch_item_output(item);
+
+    assert_eq!(output.errors.len(), 1);
+    assert_eq!(output.summary.inputs, 1);
+    assert_eq!(output.summary.errors, 1);
+    assert_eq!(output.summary.results, 0);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_url_config_delivers_bounded_windows_with_global_indices() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempdir().unwrap();
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let inputs: Vec<ExtractInput> = (0..total)
+        .map(|n| {
+            let path = dir.path().join(format!("doc{n}.txt"));
+            File::create(&path)
+                .unwrap()
+                .write_all(format!("body {n}").as_bytes())
+                .unwrap();
+            ExtractInput::from_uri(path.to_string_lossy())
+        })
+        .collect();
+    let mut config = ExtractionConfig::default();
+    config.url.crawl.follow_document_urls = true;
+    config.url.crawl.document_url_depth = Some(1);
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(
+            inputs.into_iter().map(ExtractInputWithOptions::new).collect(),
+            &config,
+            move |item| sink_deliveries.lock().unwrap().push(item),
+        )
+        .await
+        .unwrap();
+
+    let deliveries = deliveries.lock().unwrap();
+    assert_eq!(
+        deliveries.len(),
+        2,
+        "one delivery per window, not one for the whole batch"
+    );
+    let mut indices: Vec<u64> = deliveries
+        .iter()
+        .flat_map(|output| &output.results)
+        .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+        .collect();
+    indices.sort_unstable();
+    assert_eq!(indices, (0..total as u64).collect::<Vec<_>>());
+}
+
+/// Streams `RECURSIVE_STREAM_WINDOW + 4` inputs through windows and returns every error delivered.
+/// `bodies[n]` is the text of the local file at position `n`; positions in `http_inputs` are
+/// replaced by that remote URI instead.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn stream_recursive_errors(
+    bodies: &[(usize, String)],
+    http_inputs: &[(usize, &str)],
+    config: &ExtractionConfig,
+) -> Vec<ExtractionErrorItem> {
+    use std::sync::{Arc, Mutex};
+
+    let dir = tempdir().unwrap();
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let inputs: Vec<ExtractInputWithOptions> = (0..total)
+        .map(|n| {
+            if let Some((_, uri)) = http_inputs.iter().find(|(at, _)| *at == n) {
+                return ExtractInputWithOptions::new(ExtractInput::from_uri(*uri));
+            }
+            let body = bodies
+                .iter()
+                .find(|(at, _)| *at == n)
+                .map_or_else(|| format!("body {n}"), |(_, body)| body.clone());
+            let path = dir.path().join(format!("doc{n}.txt"));
+            File::create(&path).unwrap().write_all(body.as_bytes()).unwrap();
+            ExtractInputWithOptions::new(ExtractInput::from_uri(path.to_string_lossy()))
+        })
+        .collect();
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(inputs, config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .await
+        .unwrap();
+    let deliveries = deliveries.lock().unwrap();
+    deliveries.iter().flat_map(|output| output.errors.clone()).collect()
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+fn recursive_config() -> ExtractionConfig {
+    let mut config = ExtractionConfig::default();
+    config.url.crawl.follow_document_urls = true;
+    config.url.crawl.document_url_depth = Some(1);
+    config
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_error_in_a_later_window_names_its_whole_list_position() {
+    let config = recursive_config();
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let missing = RECURSIVE_STREAM_WINDOW + 2;
+    let mut inputs: Vec<ExtractInputWithOptions> = (0..total)
+        .map(|n| {
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(
+                format!("body {n}").into_bytes(),
+                "text/plain",
+                None,
+            ))
+        })
+        .collect();
+    inputs[missing] = ExtractInputWithOptions::new(ExtractInput::from_uri("/nonexistent/streamed-window-missing.txt"));
+
+    let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink_errors = std::sync::Arc::clone(&errors);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(inputs, &config, move |item| {
+            sink_errors.lock().unwrap().extend(item.errors);
+        })
+        .await
+        .unwrap();
+
+    let errors = errors.lock().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].index, missing);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_follow_flag_without_depth_delivers_one_output_per_input() {
+    use std::sync::{Arc, Mutex};
+
+    let mut config = ExtractionConfig::default();
+    config.url.crawl.follow_document_urls = true;
+    config.url.crawl.document_url_depth = Some(0);
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let inputs: Vec<ExtractInputWithOptions> = (0..total)
+        .map(|n| {
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(
+                format!("body {n}").into_bytes(),
+                "text/plain",
+                None,
+            ))
+        })
+        .collect();
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(inputs, &config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .await
+        .unwrap();
+
+    assert_eq!(deliveries.lock().unwrap().len(), total);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_url_budget_spans_windows() {
+    let mut config = recursive_config();
+    config.url.max_total_urls = Some(1);
+    let bodies = [
+        (0, "see http://127.0.0.1:1/first".to_string()),
+        (RECURSIVE_STREAM_WINDOW, "see http://127.0.0.1:1/second".to_string()),
+    ];
+
+    let errors = stream_recursive_errors(&bodies, &[], &config).await;
+
+    let followed: Vec<_> = errors.iter().map(|error| error.source.as_str()).collect();
+    assert_eq!(followed.len(), 1, "one URL budget for the whole call: {followed:?}");
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_url_is_fetched_once_across_windows() {
+    let config = recursive_config();
+    let link = "see http://127.0.0.1:1/shared".to_string();
+    let bodies = [(0, link.clone()), (RECURSIVE_STREAM_WINDOW, link)];
+
+    let errors = stream_recursive_errors(&bodies, &[], &config).await;
+
+    assert_eq!(errors.len(), 1, "same URL in two windows is one fetch: {errors:?}");
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_recursive_domain_filter_uses_seed_hosts_of_every_window() {
+    let mut config = recursive_config();
+    config.url.crawl.stay_on_domain = true;
+    let bodies = [(0, "see http://localhost:1/off-domain".to_string())];
+    let http_inputs = [(RECURSIVE_STREAM_WINDOW, "http://127.0.0.1:1/seed")];
+
+    let errors = stream_recursive_errors(&bodies, &http_inputs, &config).await;
+
+    assert!(
+        errors.iter().all(|error| !error.source.contains("localhost")),
+        "link off the seed host must be rejected even though window 0 had no seed: {errors:?}"
+    );
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_discovered_url_index_does_not_collide_with_later_inputs() {
+    let config = recursive_config();
+    let bodies = [(0, "see http://127.0.0.1:1/found".to_string())];
+
+    let errors = stream_recursive_errors(&bodies, &[], &config).await;
+
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    assert_eq!(errors.len(), 1);
+    assert_eq!(
+        errors[0].index, total,
+        "discovered URL is numbered after every original input"
+    );
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+fn output_linking_to(urls: &[&str]) -> ExtractionResult {
+    ExtractionResult::single(ExtractedDocument {
+        content: urls.join(" "),
+        ..Default::default()
+    })
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[test]
+fn a_shallower_rediscovery_expands_the_links_of_an_already_fetched_url() {
+    let mut config = ExtractionConfig::default();
+    config.url.crawl.follow_document_urls = true;
+    config.url.crawl.document_url_depth = Some(2);
+    let pattern = None;
+    let mut state = RecursiveUrlState::from_inputs(std::iter::empty());
+    let mut queue = VecDeque::new();
+
+    // Window 0: file 0 links A; A links B at depth 2, so B is fetched but not expanded.
+    enqueue_discovered_urls(
+        &output_linking_to(&["http://h/a"]),
+        &config,
+        &pattern,
+        &mut state,
+        &mut queue,
+        1,
+    );
+    assert_eq!(queue.pop_front(), Some(("http://h/a".to_string(), 1)));
+    let a = output_linking_to(&["http://h/b"]);
+    record_fetched_links(&mut state, "http://h/a", &a, &config);
+    enqueue_discovered_urls(&a, &config, &pattern, &mut state, &mut queue, 2);
+    assert_eq!(queue.pop_front(), Some(("http://h/b".to_string(), 2)));
+    record_fetched_links(&mut state, "http://h/b", &output_linking_to(&["http://h/c"]), &config);
+
+    // Window 1: file 16 links B directly, which puts C within reach.
+    enqueue_discovered_urls(
+        &output_linking_to(&["http://h/b"]),
+        &config,
+        &pattern,
+        &mut state,
+        &mut queue,
+        1,
+    );
+
+    assert_eq!(
+        queue.into_iter().collect::<Vec<_>>(),
+        vec![("http://h/c".to_string(), 2)]
+    );
+}
+
+/// Serves each `(path, links)` page as plain text naming the absolute URL of every linked path.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn linked_pages(pages: &[(&str, &[&str])]) -> wiremock::MockServer {
+    let server = wiremock::MockServer::start().await;
+    for (page, links) in pages {
+        let body = links
+            .iter()
+            .map(|link| format!("see {}{link}", server.uri()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        wiremock::Mock::given(wiremock::matchers::method("GET"))
+            .and(wiremock::matchers::path(*page))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_raw(body, "text/plain"))
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+/// Streams two windows of text inputs, where only the first input of each window has content
+/// that links anywhere, following document URLs on the local server to `depth`.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn stream_two_linking_windows(first: String, second: String, depth: u32) -> Vec<ExtractionResult> {
+    use std::sync::{Arc, Mutex};
+
+    let mut crawl = crawlberg::CrawlConfig::builder()
+        .allow_private_networks(true)
+        .max_concurrent(1)
+        .max_depth(1)
+        .max_pages(8)
+        .respect_robots_txt(false)
+        .build();
+    crawl.download_documents = true;
+    crawl.rate_limit_ms = Some(0);
+    crawl.follow_document_urls = true;
+    crawl.document_url_depth = Some(depth);
+    let mut config = ExtractionConfig::default();
+    config.url.mode = crate::UrlExtractionMode::Document;
+    config.url.crawl = crawl;
+
+    let inputs: Vec<ExtractInputWithOptions> = (0..RECURSIVE_STREAM_WINDOW + 4)
+        .map(|n| {
+            let body = match n {
+                0 => first.clone(),
+                RECURSIVE_STREAM_WINDOW => second.clone(),
+                _ => format!("body {n}"),
+            };
+            ExtractInputWithOptions::new(ExtractInput::from_bytes(body.into_bytes(), "text/plain", None))
+        })
+        .collect();
+
+    let deliveries: Arc<Mutex<Vec<ExtractionResult>>> = Arc::default();
+    let sink_deliveries = Arc::clone(&deliveries);
+    crate::engine::Engine::new_default()
+        .extract_batch_streaming(inputs, &config, move |item| sink_deliveries.lock().unwrap().push(item))
+        .await
+        .unwrap();
+    std::mem::take(&mut *deliveries.lock().unwrap())
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+async fn fetched_paths(server: &wiremock::MockServer) -> Vec<String> {
+    let mut paths: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| request.url.path().to_string())
+        .collect();
+    paths.sort_unstable();
+    paths
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_shallower_link_in_a_later_window_expands_a_fetched_url() {
+    let server = linked_pages(&[("/a", &["/b"]), ("/b", &["/c"]), ("/c", &[])]).await;
+    let link = |page: &str| format!("see {}{page}", server.uri());
+
+    // `/b` is fetched at the maximum depth by the first window; the second links it directly.
+    stream_two_linking_windows(link("/a"), link("/b"), 2).await;
+
+    assert_eq!(fetched_paths(&server).await, ["/a", "/b", "/c"]);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_queued_url_is_expanded_from_its_shallowest_depth() {
+    let server = linked_pages(&[
+        ("/a", &["/b"]),
+        ("/b", &["/c"]),
+        ("/c", &["/d"]),
+        ("/d", &["/e"]),
+        ("/e", &[]),
+        ("/x", &["/d"]),
+    ])
+    .await;
+    let link = |page: &str| format!("see {}{page}", server.uri());
+
+    // The second window queues `/d` at the maximum depth through `/b`, then `/x` links it
+    // one level higher before it is fetched, which brings `/e` within reach.
+    let second = format!("{}\n{}", link("/x"), link("/b"));
+    stream_two_linking_windows(link("/a"), second, 3).await;
+
+    assert_eq!(fetched_paths(&server).await, ["/a", "/b", "/c", "/d", "/e", "/x"]);
+}
+
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn streamed_discovered_url_of_a_later_window_keeps_its_number() {
+    let server = linked_pages(&[("/found", &[])]).await;
+    let second = format!("see {}/found\nsee http://127.0.0.1:1/refused", server.uri());
+
+    let deliveries = stream_two_linking_windows("no links".to_string(), second, 1).await;
+
+    let total = RECURSIVE_STREAM_WINDOW + 4;
+    let source_indices: Vec<u64> = deliveries[1]
+        .results
+        .iter()
+        .map(|result| result.metadata.additional["source_index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        source_indices,
+        [16, 17, 18, 19, total as u64],
+        "inputs are shifted by the window offset, the discovered URL is not"
+    );
+    let error_indices: Vec<usize> = deliveries[1].errors.iter().map(|error| error.index).collect();
+    assert_eq!(error_indices, [total + 1]);
+}
