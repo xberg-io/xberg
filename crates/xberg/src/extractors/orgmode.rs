@@ -223,8 +223,7 @@ impl OrgModeExtractor {
 
             if bytes[i].is_ascii() && Self::is_org_markup_char(bytes[i]) {
                 let marker = bytes[i];
-                let preceded_ok =
-                    i == 0 || bytes[i - 1].is_ascii_whitespace() || bytes[i - 1] == b'(' || bytes[i - 1] == b'"';
+                let preceded_ok = i == 0 || Self::is_org_emphasis_pre(bytes[i - 1]);
                 if preceded_ok
                     && i + 1 < len
                     && !bytes[i + 1].is_ascii_whitespace()
@@ -267,6 +266,22 @@ impl OrgModeExtractor {
         matches!(b, b'*' | b'/' | b'_' | b'=' | b'~' | b'+')
     }
 
+    /// Characters that may come right before an opening emphasis marker
+    /// (the PRE set of Org's `org-emphasis-regexp-components`).
+    fn is_org_emphasis_pre(b: u8) -> bool {
+        b.is_ascii_whitespace() || matches!(b, b'-' | b'(' | b'\'' | b'"' | b'{')
+    }
+
+    /// Characters that may come right after a closing emphasis marker
+    /// (the POST set of Org's `org-emphasis-regexp-components`).
+    fn is_org_emphasis_post(b: u8) -> bool {
+        b.is_ascii_whitespace()
+            || matches!(
+                b,
+                b'-' | b'.' | b',' | b':' | b'!' | b'?' | b';' | b'\'' | b'"' | b')' | b'}' | b'\\' | b'['
+            )
+    }
+
     /// Find the closing position of an Org markup character.
     /// The closing marker must not be preceded by whitespace.
     fn find_org_markup_close(bytes: &[u8], from: usize, marker: u8) -> Option<usize> {
@@ -275,15 +290,7 @@ impl OrgModeExtractor {
             if bytes[j] == marker
                 && j > from
                 && !bytes[j - 1].is_ascii_whitespace()
-                && (j + 1 >= bytes.len()
-                    || bytes[j + 1].is_ascii_whitespace()
-                    || bytes[j + 1] == b'.'
-                    || bytes[j + 1] == b','
-                    || bytes[j + 1] == b';'
-                    || bytes[j + 1] == b':'
-                    || bytes[j + 1] == b')'
-                    || bytes[j + 1] == b']'
-                    || bytes[j + 1] == b'"')
+                && (j + 1 >= bytes.len() || Self::is_org_emphasis_post(bytes[j + 1]) || bytes[j + 1] == b']')
             {
                 return Some(j);
             }
@@ -515,12 +522,23 @@ impl OrgModeExtractor {
                                 }
                             }
                         }
+                        // A priority cookie (`[#A]`, `[#1]`) follows the keyword and is not heading text.
+                        // The space after it is kept so that tags right after it (`[#A] :tag:`) are
+                        // still found by the ` :` search below.
+                        if let Some(rest) = heading_text.strip_prefix("[#")
+                            && let Some(close) = rest.find(']')
+                            && is_priority_cookie(&rest[..close])
+                            && (rest.len() == close + 1 || rest[close + 1..].starts_with(' '))
+                        {
+                            heading_text = &rest[close + 1..];
+                        }
                         if let Some(tag_start) = heading_text.rfind(" :") {
                             let potential_tags = &heading_text[tag_start + 1..];
                             if potential_tags.ends_with(':') && potential_tags.len() > 2 {
-                                heading_text = heading_text[..tag_start].trim_end();
+                                heading_text = &heading_text[..tag_start];
                             }
                         }
+                        let heading_text = heading_text.trim();
                         b.push_heading(level, heading_text, None, None);
                     }
                     i += 1;
@@ -569,6 +587,11 @@ impl OrgModeExtractor {
                     i += 1;
                 }
                 b.push_quote_end();
+                continue;
+            }
+
+            if Self::is_fixed_width_line(trimmed) {
+                Self::push_fixed_width_block(&mut b, &lines, &mut i, 0);
                 continue;
             }
 
@@ -653,6 +676,7 @@ impl OrgModeExtractor {
             if !trimmed.is_empty() && Self::is_org_list_item(trimmed) {
                 let is_ordered = Self::is_org_ordered_item(trimmed);
                 b.push_list(is_ordered);
+                let list_indent = Self::indent_width(lines[i]);
                 while i < lines.len() {
                     let t = lines[i].trim();
                     if t.is_empty() {
@@ -682,6 +706,9 @@ impl OrgModeExtractor {
                         if !joined_item.trim().is_empty() {
                             b.push_list_item(&joined_item, is_ordered, vec![], None, None);
                         }
+                    } else if Self::is_fixed_width_line(t) && Self::indent_width(lines[i]) > list_indent {
+                        // Indented past the list's markers, so part of the item: the list stays open ~keep
+                        Self::push_fixed_width_block(&mut b, &lines, &mut i, list_indent + 1);
                     } else {
                         break;
                     }
@@ -1033,6 +1060,9 @@ impl OrgModeExtractor {
         if Self::is_comment_line(trimmed) {
             return true;
         }
+        if Self::is_fixed_width_line(trimmed) {
+            return true;
+        }
         if trimmed.starts_with('|') && trimmed.ends_with('|') {
             return true;
         }
@@ -1043,6 +1073,38 @@ impl OrgModeExtractor {
             return true;
         }
         false
+    }
+
+    /// Check if a trimmed line is an Org fixed-width line: `:` alone or followed by a space.
+    /// Drawer lines such as `:PROPERTIES:` are not.
+    fn is_fixed_width_line(trimmed: &str) -> bool {
+        trimmed == ":" || trimmed.starts_with(": ")
+    }
+
+    /// Bytes of leading whitespace.
+    fn indent_width(line: &str) -> usize {
+        line.len() - line.trim_start().len()
+    }
+
+    /// Push the consecutive fixed-width lines at `lines[*i]` that are indented at least
+    /// `min_indent` as one example block, without the `: ` prefix, and advance past them.
+    ///
+    /// Empty `:` lines are kept, except at the end of the block, where they add nothing to the
+    /// example. A block of only empty lines is dropped.
+    fn push_fixed_width_block(b: &mut InternalDocumentBuilder, lines: &[&str], i: &mut usize, min_indent: usize) {
+        let mut content = Vec::new();
+        while let Some(line) = lines.get(*i).copied() {
+            if !Self::is_fixed_width_line(line.trim()) || Self::indent_width(line) < min_indent {
+                break;
+            }
+            content.push(line.trim_start().strip_prefix(": ").unwrap_or(""));
+            *i += 1;
+        }
+        let content = content.join("\n");
+        let content = content.trim_end_matches('\n');
+        if !content.is_empty() {
+            b.push_code(content, None, None, None);
+        }
     }
 
     /// Check if a trimmed line is an Org comment: `#` alone or followed by whitespace.
@@ -1131,6 +1193,19 @@ impl OrgModeExtractor {
     /// emitted raw and thereby split into extra columns (xberg-io/xberg#163).
     fn cells_to_markdown(cells: &[Vec<String>]) -> String {
         crate::rendering::common::render_table_markdown(cells)
+    }
+}
+
+/// True for the inside of an Org priority cookie: one uppercase letter (`A`) or an
+/// integer from 0 to 64 (`1`, `64`).
+#[cfg(feature = "office")]
+fn is_priority_cookie(inner: &str) -> bool {
+    match inner.as_bytes() {
+        [c] if c.is_ascii_uppercase() => true,
+        bytes if (1..=2).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_digit) => {
+            inner.parse::<u8>().is_ok_and(|n| n <= 64)
+        }
+        _ => false,
     }
 }
 
@@ -1535,6 +1610,138 @@ mod tests {
             !content.contains("[["),
             "Raw org link syntax should be stripped by inline markup processing"
         );
+    }
+
+    #[test]
+    fn test_heading_drops_the_priority_cookie() {
+        let headings = |src: &str| -> Vec<String> {
+            OrgModeExtractor::build_internal_document(src)
+                .elements
+                .iter()
+                .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Heading { .. }))
+                .map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(headings("* TODO [#A] Task :tag:\n"), ["Task"]);
+        assert_eq!(headings("** [#B] Plain\n"), ["Plain"]);
+        assert_eq!(headings("* DONE [#1] Numbered\n"), ["Numbered"]);
+        assert_eq!(headings("* [#64] Lowest\n"), ["Lowest"]);
+        // Tags right after the cookie are still split off, and a cookie-only heading is empty.
+        assert_eq!(headings("* [#A] :tag:\n"), [""]);
+        assert_eq!(headings("* TODO [#A] :work:urgent:\n"), [""]);
+        assert_eq!(headings("* [#A]\n"), [""]);
+        // Brackets that are not a priority cookie stay.
+        assert_eq!(headings("* [#ABC] not a cookie\n"), ["[#ABC] not a cookie"]);
+        assert_eq!(headings("* [#a] lowercase\n"), ["[#a] lowercase"]);
+        assert_eq!(headings("* [#ab] two letters\n"), ["[#ab] two letters"]);
+        assert_eq!(headings("* [#65] out of range\n"), ["[#65] out of range"]);
+        assert_eq!(headings("* [2024-01-01] dated\n"), ["[2024-01-01] dated"]);
+    }
+
+    #[test]
+    fn test_priority_cookie_values() {
+        for inner in ["A", "Z", "0", "1", "64"] {
+            assert!(is_priority_cookie(inner), "{inner}");
+        }
+        for inner in ["", "a", "ab", "AB", "65", "100", "-1", "1A"] {
+            assert!(!is_priority_cookie(inner), "{inner}");
+        }
+    }
+
+    #[test]
+    fn test_fixed_width_lines_are_an_example_block() {
+        let doc = OrgModeExtractor::build_internal_document("Output:\n: $ ls\n:   a.txt\n:\n: done\nAfter.\n");
+        let elements: Vec<_> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+        assert_eq!(
+            elements,
+            [
+                (crate::types::internal::ElementKind::Paragraph, "Output:"),
+                (crate::types::internal::ElementKind::Code, "$ ls\n  a.txt\n\ndone"),
+                (crate::types::internal::ElementKind::Paragraph, "After."),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_fixed_width_block_keeps_leading_and_drops_trailing_empty_lines() {
+        let code = |src: &str| -> Vec<String> {
+            OrgModeExtractor::build_internal_document(src)
+                .elements
+                .iter()
+                .filter(|e| e.kind == crate::types::internal::ElementKind::Code)
+                .map(|e| e.text.clone())
+                .collect()
+        };
+        assert_eq!(code(":\n: done\n"), ["\ndone"]);
+        assert_eq!(code(":\n:\n: done\n"), ["\n\ndone"]);
+        assert_eq!(code(": done\n:\n:\n"), ["done"]);
+        assert_eq!(code(":\n: done\n:\n"), ["\ndone"]);
+        assert_eq!(code(": x  \n: y\t\n"), ["x  \ny\t"]);
+        assert_eq!(code("1. a\n   : x  \n   : y\t\n"), ["x  \ny\t"]);
+    }
+
+    /// An indented fixed-width block belongs to the item above it, so the list stays open
+    /// and the items after it keep their numbers.
+    #[test]
+    fn test_indented_fixed_width_block_does_not_renumber_the_list() {
+        let doc = OrgModeExtractor::build_internal_document("1. a\n   : $ ls\n   : done\n2. b\n");
+
+        let plain = crate::rendering::render_plain(&doc);
+        assert_eq!(plain.trim_end(), "a\n$ ls\ndone\n\nb");
+        let markdown = crate::rendering::render_markdown(&doc);
+        assert_eq!(
+            markdown.trim_end(),
+            "1. a\n   \n   ```\n   $ ls\n   done\n   ```\n\n2. b"
+        );
+    }
+
+    #[test]
+    fn test_empty_fixed_width_lines_emit_no_code_block() {
+        for source in [":\n", ":\n:\n:\n", "Before.\n:\nAfter.\n", "1. a\n   :\n2. b\n"] {
+            let doc = OrgModeExtractor::build_internal_document(source);
+            assert!(
+                !doc.elements
+                    .iter()
+                    .any(|e| e.kind == crate::types::internal::ElementKind::Code),
+                "{source:?}"
+            );
+            let markdown = crate::rendering::render_markdown(&doc);
+            assert!(!markdown.contains("```"), "{source:?}: {markdown:?}");
+        }
+        let doc = OrgModeExtractor::build_internal_document("1. a\n   :\n2. b\n");
+        assert_eq!(crate::rendering::render_markdown(&doc).trim_end(), "1. a\n2. b");
+    }
+
+    #[test]
+    fn test_colon_without_a_following_space_is_not_fixed_width() {
+        for line in [":LOGBOOK:", ":END:", ":smile:", ":-)", ":\tx"] {
+            assert!(!OrgModeExtractor::is_fixed_width_line(line), "{line:?}");
+        }
+        for line in [":", ": x", ":   indented"] {
+            assert!(OrgModeExtractor::is_fixed_width_line(line), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn test_inline_markup_accepts_org_emphasis_border_characters() {
+        for (raw, text, inner) in [
+            ("Is it *bold*?", "Is it bold?", "bold"),
+            ("Run ~ls~!", "Run ls!", "ls"),
+            ("It's /italic/'s", "It's italic's", "italic"),
+            ("a {*b*} c", "a {b} c", "b"),
+            ("x -*y*- z", "x -y- z", "y"),
+        ] {
+            let (out, annotations) = OrgModeExtractor::parse_inline_markup(raw);
+            assert_eq!(out, text, "{raw}");
+            assert_eq!(annotations.len(), 1, "{raw}");
+            assert_eq!(
+                &out[annotations[0].start as usize..annotations[0].end as usize],
+                inner,
+                "{raw}"
+            );
+        }
+        // A marker inside a word is still literal.
+        assert_eq!(OrgModeExtractor::parse_inline_markup("a*b*c").0, "a*b*c");
     }
 
     #[test]

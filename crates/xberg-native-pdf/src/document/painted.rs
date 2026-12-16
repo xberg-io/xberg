@@ -125,7 +125,7 @@ impl PdfDocument {
             fill: true,
             stroke: true,
         };
-        if !self.paints_resolved_colours(&content, resources.as_ref(), start, &mut audit) {
+        if !self.paints_resolved_colours(&content, resources.as_deref(), start, &mut audit) {
             return None;
         }
         let mut regions: Vec<Rect> = self
@@ -203,7 +203,7 @@ impl PdfDocument {
                 | Operator::CloseFillStrokeEvenOdd => model.fill && model.stroke,
                 Operator::Do { name } => {
                     let reference = xobjects
-                        .as_ref()
+                        .as_deref()
                         .and_then(Object::as_dict)
                         .and_then(|xobjects| xobjects.get(&name))
                         .and_then(Object::as_reference);
@@ -254,7 +254,7 @@ impl PdfDocument {
         audit.form_bytes = remaining;
         let form_resources = dict.get("Resources").and_then(|own| self.deref_object(own));
         audit.forms.push(reference);
-        let resolved = self.paints_resolved_colours(&data, form_resources.as_ref().or(resources), model, audit);
+        let resolved = self.paints_resolved_colours(&data, form_resources.as_deref().or(resources), model, audit);
         audit.forms.pop();
         if form_resources.is_some() {
             audit.verdicts.insert(verdict_key, resolved);

@@ -132,6 +132,7 @@ impl PageRenderer {
                         let form_resources = dict.get("Resources").unwrap_or(resources);
 
                         let old_fonts = self.fonts.clone();
+                        let old_ext_g_state_fonts = self.ext_g_state_fonts.clone();
                         let old_cs = self.color_spaces.clone();
                         self.load_resources(doc, form_resources)?;
 
@@ -159,6 +160,7 @@ impl PageRenderer {
                         }
 
                         self.fonts = old_fonts;
+                        self.ext_g_state_fonts = old_ext_g_state_fonts;
                         self.color_spaces = old_cs;
                     }
                     _ => {}
@@ -228,6 +230,11 @@ impl PageRenderer {
         let mut blit = image_budget::Blit::PreResize;
         let mut canvas = 0;
         let placement = image_budget::Placement::new(transform);
+        if self.source_image_budget.is_some() {
+            // Image admission counts only the canvas and sidecar, and a decode never reserves
+            // workspace, so the kept mask plane is released here rather than coexisting with it. ~keep
+            self.knockout_resources.release_plane();
+        }
         if let Some(budget) = self.source_image_budget.as_mut() {
             let sidecar = self.cmyk_sidecar.as_ref().map_or(0, CmykSidecar::image_buffer_bytes);
             canvas = sidecar
@@ -316,7 +323,7 @@ impl PageRenderer {
         // makes sample 0 opaque, while [1 0] reverses it. ~keep
         if let Some(mask_ref) = mask_obj {
             if let Some(ref_obj) = mask_ref.as_reference() {
-                if let Ok(mask_stream) = doc.load_object(ref_obj) {
+                if let Ok(mask_stream) = doc.load_object_shared(ref_obj) {
                     match extract_image_from_xobject(Some(doc), &mask_stream, Some(ref_obj), Some(&color_space_map)) {
                         Ok(mask_image) => {
                             if let Some(budget) = self.source_image_budget.as_mut() {
@@ -355,7 +362,7 @@ impl PageRenderer {
                             }
                         }
                         Err(_) => {
-                            if let Object::Stream { ref dict, .. } = mask_stream {
+                            if let Object::Stream { ref dict, .. } = *mask_stream {
                                 let mask_dict = dict;
                                 let is_image_mask = mask_dict
                                     .get("ImageMask")
@@ -402,12 +409,15 @@ impl PageRenderer {
                                                     .and_then(|o| o.as_integer())
                                                     .unwrap_or(0);
                                                 if k == -1 {
-                                                    #[allow(deprecated)]
                                                     let ccitt_result =
-                                                        crate::extractors::ccitt_bilevel::decompress_ccitt_group4(
+                                                        crate::extractors::ccitt_bilevel::decompress_ccitt(
                                                             &raw_mask_data,
-                                                            mw,
-                                                            mh,
+                                                            &crate::decoders::CcittParams {
+                                                                columns: mw,
+                                                                rows: Some(mh),
+                                                                k: -1,
+                                                                ..Default::default()
+                                                            },
                                                         );
                                                     match ccitt_result {
                                                         Ok(mut decompressed) => {

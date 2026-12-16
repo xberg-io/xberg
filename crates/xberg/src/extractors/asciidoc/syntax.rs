@@ -69,6 +69,12 @@ pub(super) fn is_delimiter(line: &str, ch: char) -> bool {
     line.len() >= MIN_DELIMITER_RUN && line.chars().all(|c| c == ch)
 }
 
+/// `true` when `line` is a page break (`<<<`) or thematic break (`'''`) of `ch`: Asciidoctor
+/// accepts three or more.
+pub(super) fn is_layout_break(line: &str, ch: char) -> bool {
+    line.len() >= 3 && line.chars().all(|c| c == ch)
+}
+
 /// Section level for a `== Heading` line: the number of leading `=` characters.
 pub(super) fn section_level(line: &str) -> Option<usize> {
     let equals = line.chars().take_while(|c| *c == '=').count();
@@ -132,6 +138,33 @@ pub(super) fn split_inline_admonition(line: &str) -> Option<(&'static str, &str)
     })
 }
 
+/// List marker depth and orderedness of a line that starts a block, where an ordered
+/// item may also be numbered explicitly (`1. first`, `2. second`).
+///
+/// Use this only where a block can start. Inside a running paragraph, a line such as
+/// `2024. Then more text.` continues the paragraph, so the paragraph checks use
+/// [`list_marker`], which does not read numbers.
+pub(super) fn block_list_marker(line: &str) -> Option<(usize, bool)> {
+    numbered_list_label(line)
+        .map(|_| (1, true))
+        .or_else(|| list_marker(line))
+}
+
+/// The marker as written (`14.`) of an explicitly numbered ordered item such as `14. text`.
+///
+/// Callers keep it as the item's source label: prose such as `14. März 2024` reads as an
+/// item too, and must not lose its number.
+pub(super) fn numbered_list_label(line: &str) -> Option<&str> {
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    line[digits..]
+        .strip_prefix(". ")
+        .filter(|rest| !rest.trim().is_empty())
+        .map(|_| &line[..=digits])
+}
+
 /// List marker depth (1-based) and orderedness for `* `, `** `, `- `, `. `, `.. `.
 pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
     let first = line.chars().next()?;
@@ -152,9 +185,16 @@ pub(super) fn list_marker(line: &str) -> Option<(usize, bool)> {
     }
 }
 
-/// Count declared table columns from a `cols` spec such as `">,<,^,"` or `"3*"`.
+/// Count declared table columns from a `cols` spec such as `">,<,^,"`, `"3*"` or `"3"`.
+///
+/// A spec that is a single integer is a column count (`cols=3` is three columns), and
+/// `;` separates column specs like `,` does.
 pub(super) fn count_columns(spec: &str) -> usize {
-    spec.split(',')
+    let spec = spec.trim();
+    if !spec.is_empty() && spec.bytes().all(|b| b.is_ascii_digit()) {
+        return spec.parse::<usize>().unwrap_or(1);
+    }
+    spec.split([',', ';'])
         .map(|item| {
             let item = item.trim();
             match item.split_once('*') {
@@ -162,13 +202,29 @@ pub(super) fn count_columns(spec: &str) -> usize {
                 None => 1,
             }
         })
-        .sum()
+        .fold(0usize, |total, count| total.saturating_add(count))
 }
 
 /// Split a `|a |b |c` table row into cells, discarding cell specifiers such as `2+`.
+///
+/// `\|` is a literal `|` inside a cell, not a cell separator.
 pub(super) fn split_table_row(line: &str) -> Vec<String> {
+    let mut fragments = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' if chars.peek() == Some(&'|') => {
+                chars.next();
+                current.push('|');
+            }
+            '|' => fragments.push(std::mem::take(&mut current)),
+            _ => current.push(ch),
+        }
+    }
+    fragments.push(current);
     let mut cells = Vec::new();
-    for fragment in line.split('|').skip(1) {
+    for fragment in fragments.iter().skip(1) {
         let trimmed = fragment.trim();
         let is_spec = !trimmed.is_empty()
             && trimmed.len() <= 4

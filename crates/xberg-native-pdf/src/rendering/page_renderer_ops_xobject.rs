@@ -25,7 +25,9 @@ impl PageRenderer {
             let _workspaces = self.reserve_do_workspaces(pixmap, &gs_clone, is_form, group_boundary)?;
             let image_mask = !is_form && self.xobject_is_image_mask(name, resources, doc);
             let spot_image = !is_form && !image_mask && self.xobject_paints_spot_colours(name, resources, doc);
-            let mut snapshots = self.xobject_paint_snapshots(pixmap, &gs_clone, doc, group_boundary, image_mask)?;
+            let bounds = do_paint_bounds(pixmap, is_form, transform);
+            let mut snapshots =
+                self.xobject_paint_snapshots(pixmap, &gs_clone, doc, (group_boundary, image_mask), bounds)?;
             let own_colour = !is_form && !image_mask && !spot_image && self.cmyk_sidecar.is_some();
             let stencil = image_mask && self.stencil_writes_process(&gs_clone, doc);
             let ink = ImageInk::of(own_colour, spot_image, stencil);
@@ -198,7 +200,7 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
-        let mut smask = self.paint_mask_snapshots(pixmap, gs_clone)?;
+        let mut smask = self.paint_mask_snapshots(pixmap, gs_clone, image_paint_bounds(pixmap, transform))?;
         let spot_image = synthetic
             .as_dict()
             .and_then(|dict| dict.get("ColorSpace"))
@@ -254,12 +256,13 @@ impl PageRenderer {
             page_num,
             resources,
         } = env;
+        let bounds = image_paint_bounds(pixmap, transform);
         let mut snapshots = PaintModulatorSnapshots {
             process_path: None,
-            cmyk_compose: self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true),
-            overprint: self.overprint_snapshot(pixmap, gs_clone, doc, true),
-            spot: self.spot_paint_snapshot(pixmap, gs_clone, true),
-            smask: self.paint_mask_snapshots(pixmap, gs_clone)?,
+            cmyk_compose: self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true, bounds),
+            overprint: self.overprint_snapshot(pixmap, gs_clone, doc, true, bounds),
+            spot: self.spot_paint_snapshot(pixmap, gs_clone, true, bounds),
+            smask: self.paint_mask_snapshots(pixmap, gs_clone, bounds)?,
         };
         let stencil = self.stencil_writes_process(gs_clone, doc);
         // Overprint and compose-first also write a stencil's process plates. ~keep
@@ -344,8 +347,9 @@ impl PageRenderer {
             // gradient interpolator, not the current colour, so the fill colour is no source for
             // the overprint and compose-first corrections; a process shading writes its own colour
             // into the sidecar instead (#3530). ~keep
-            let mut smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone)?;
-            let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true);
+            let bounds = self.shading_snapshot_bounds(pixmap, &gs_clone, clip);
+            let mut smask_snap = self.paint_mask_snapshots(pixmap, &gs_clone, bounds)?;
+            let spot_snap = self.spot_paint_snapshot(pixmap, &gs_clone, true, bounds);
             let own_colour = self.cmyk_sidecar.is_some() && !self.shading_paints_spot_colours(name, resources, doc);
             self.keep_process_for_mask(&mut smask_snap, own_colour || spot_shading.is_some());
             let backdrop_alpha = self.own_colour_backdrop_alpha(pixmap, &gs_clone, own_colour);
@@ -390,6 +394,19 @@ impl PageRenderer {
         Ok(())
     }
 
+    /// The pixels an `sh` paint snapshots. Finding the clip's extent scans the mask, so only a
+    /// paint that snapshots does it.
+    fn shading_snapshot_bounds(
+        &self,
+        pixmap: &Pixmap,
+        gs: &GraphicsState,
+        clip: Option<&tiny_skia::Mask>,
+    ) -> Option<PixelRect> {
+        (gs.smask.is_some() || self.cmyk_sidecar.is_some())
+            .then(|| clip_paint_bounds(pixmap, clip))
+            .flatten()
+    }
+
     /// A paint that writes the process plates before its soft mask applies keeps their pre-paint
     /// state, so the mask attenuates the write against it (§11.6.5.2). ~keep
     fn keep_process_for_mask(&self, mask: &mut Option<PaintMaskSnapshots>, writes_process: bool) {
@@ -410,8 +427,8 @@ impl PageRenderer {
         pixmap: &mut Pixmap,
         gs_clone: &GraphicsState,
         doc: &PdfDocument,
-        group_boundary: bool,
-        image_mask: bool,
+        (group_boundary, image_mask): (bool, bool),
+        bounds: Option<PixelRect>,
     ) -> Result<PaintModulatorSnapshots> {
         // §11.4.7 + §11.7.4 + §11.4 cycle: the entire
         // XObject paint (Form or Image) sits inside the
@@ -452,21 +469,21 @@ impl PageRenderer {
         let smask_snap = if group_boundary {
             None
         } else {
-            self.paint_mask_snapshots(pixmap, gs_clone)?
+            self.paint_mask_snapshots(pixmap, gs_clone, bounds)?
         };
         // An image that is not a mask paints the colours of its own samples, so the current colour
         // gives it no overprint source, compose-first colour or spot inks (#3530); one in a
         // Separation or DeviceN space writes its own tints into the spot lanes (#3557). ~keep
         let (overprint_snap, cmyk_compose_snap) = if image_mask {
             (
-                self.overprint_snapshot(pixmap, gs_clone, doc, true),
-                self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true),
+                self.overprint_snapshot(pixmap, gs_clone, doc, true, bounds),
+                self.cmyk_compose_snapshot(pixmap, gs_clone, doc, true, bounds),
             )
         } else {
             (None, None)
         };
         let spot_snap = if image_mask {
-            self.spot_paint_snapshot(pixmap, gs_clone, true)
+            self.spot_paint_snapshot(pixmap, gs_clone, true, bounds)
         } else {
             None
         };
@@ -502,5 +519,15 @@ impl PageRenderer {
         if self.cmyk_sidecar.is_some() {
             gs_clone.fill_spot_inks = self.resolve_shading_spot_inks(name, resources, doc).unwrap_or_default();
         }
+    }
+}
+
+/// The pixels a `Do` paint can change: a form paints wherever its own content reaches, an image
+/// stays on its unit square.
+fn do_paint_bounds(pixmap: &Pixmap, is_form: bool, transform: Transform) -> Option<PixelRect> {
+    if is_form {
+        PixelRect::of(pixmap)
+    } else {
+        image_paint_bounds(pixmap, transform)
     }
 }

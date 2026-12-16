@@ -45,11 +45,24 @@ Values are validated against `values.schema.json`. Common keys:
 | `xberg.apiTokenSecret.name` | `""`        | Existing Secret with the API bearer token (`XBERG_API_TOKEN`); required unless `allowUnauthenticated` is true. |
 | `xberg.apiTokenSecret.key`  | `token`     | Key in that Secret.                                      |
 | `xberg.allowUnauthenticated` | `false`    | Start without a token (`XBERG_ALLOW_UNAUTHENTICATED`).   |
+| `xberg.warm` | `""` | Model families to build before the pod is ready (`XBERG_WARM`: `layout`, `embeddings`); the readiness probe hits `GET /ready`, which answers 503 until done. `embeddings` needs startup `chunking.embedding` config (see below). |
 | `cache.enabled`      | `true`             | Persist downloaded models on a PVC (90 MB–1.2 GB each). |
 | `cache.size`         | `2Gi`              | Cache PVC size.                                          |
 | `cache.seedFromImage` | `true`            | Copy the image's `/app/.xberg` models into the cache volume at pod start. |
 
 See [`values.yaml`](values.yaml) for the full, commented list.
+
+## Startup warming
+
+`xberg.warm` sets `XBERG_WARM`: the server builds the listed model sessions at startup and `GET /ready`
+returns 503 until they are done (`/health` stays 200). `layout` needs no extra configuration.
+
+`embeddings` warms the model named by the startup extraction config's `chunking.embedding`. The stock
+config has no `chunking`, and then `serve` exits at startup with a validation error instead of staying at
+503. The chart cannot set `chunking.embedding` itself: `XBERG_CHUNKING_*` variables do not select an
+embedding model and the container args are fixed. Supply it with an `xberg.toml` (or `.yaml`/`.json`) in
+the container's working directory, which `serve` auto-discovers (for example a ConfigMap mounted through a
+derived image or your own deployment overlay), and leave `xberg.warm` empty otherwise.
 
 ## Tesseract models
 
@@ -67,19 +80,19 @@ it, so the default `fast` deployment uses the same `tessdata_fast` models as bef
 
 ## Cache
 
-Embedding, OCR, and layout models range from 90 MB to 1.2 GB and are re-downloaded
-on every pod restart without a persistent cache. `cache.enabled=true` (the default)
-mounts a PVC to keep them across restarts. With `ReadWriteOnce` storage, keep
+Embedding, OCR, and layout models range from 90 MB to 1.2 GB. Those the image does not ship
+are re-downloaded on every pod restart without a persistent cache. `cache.enabled=true` (the
+default) mounts a PVC to keep them across restarts. With `ReadWriteOnce` storage, keep
 `replicaCount: 1` and `strategy.type: Recreate` to avoid Multi-Attach errors.
 
-The cache volume is mounted at `/app/.xberg`, where the full image ships its pre-downloaded
-PaddleOCR and layout models. `cache.seedFromImage=true` (the default) runs a `seed-cache` init
-container from the same image that copies those files into the volume, keeping files the volume
-already holds, so the models are not downloaded again and a PVC is only filled on its first
-start. Without a PVC (`cache.enabled=false`) the emptyDir starts empty on every pod, so each
-start copies the full image's ~1 GB of models and needs that much ephemeral storage on the node.
-Use the PVC (the default) with the full image; with the core image, which ships no models, set
-`cache.seedFromImage=false`.
+The full image keeps its pre-downloaded PaddleOCR and default layout models in a read-only store,
+`/usr/share/xberg/models` (`XBERG_MODEL_PATH`), which the cache volume does not hide, so every
+pod on a node reads the same copy. The cache volume is mounted at `/app/.xberg`, where the image
+also ships its Tesseract language data (~350 MB). `cache.seedFromImage=true` (the default) runs a
+`seed-cache` init container from the same image that copies those files into the volume, keeping
+files the volume already holds. Without a PVC (`cache.enabled=false`) the copy repeats on every
+pod start and needs that much ephemeral storage on the node. With the core image, which ships
+nothing there, set `cache.seedFromImage=false`.
 
 ## Documentation
 

@@ -388,7 +388,9 @@ def run_page_job(args: argparse.Namespace, engine: Engine, item: dict) -> dict:
     record = invoke(argv, args.timeout)
     output = record.pop("output", None)
     if record["status"] == "ok":
-        content = output.get("content")
+        # `extract` nests the document under `result`; `batch` lists documents directly. ~keep
+        document = output.get("result")
+        content = document.get("content") if isinstance(document, dict) else None
         if isinstance(content, str):
             record["hypothesis"] = content
         else:
