@@ -12,17 +12,24 @@
 // cells after about 128 tokens. A real table with this many identical cells in a row is cut too.
 const RUNAWAY_CELL_RUN: usize = 32;
 
+/// The run that counts as a loop when every complete row in it holds the same number of empty
+/// cells: a blank form grid looks like that, and a loop of fixed-length rows is caught earlier
+/// by the token-period guard.
+const RUNAWAY_BLANK_GRID_RUN: usize = 256;
+
 /// Names of the closing tags after which a truncated table can be cut without leaving half a
 /// cell. `</table>` keeps a closed nested table closed, so the appended closers reach the tables
 /// around it.
 const COMPLETE_TAGS: [&str; 6] = ["td", "th", "tr", "thead", "tbody", "table"];
 
 /// The byte offset just past the first cell of the first run of [`RUNAWAY_CELL_RUN`] identical
-/// cells, or `None` when `text` holds no such run.
+/// cells, or `None` when `text` holds no such run. A run of empty cells in rows of one length,
+/// as a blank form grid has, needs [`RUNAWAY_BLANK_GRID_RUN`] cells.
 pub(super) fn runaway_cell_run(text: &str) -> Option<usize> {
     let mut content_start = None;
     let mut previous = None;
     let (mut run, mut first_end) = (0usize, 0usize);
+    let mut rows = RunRows::default();
     for (start, _) in text.match_indices('<') {
         let Some(length) = text[start..].find('>') else {
             break;
@@ -30,7 +37,8 @@ pub(super) fn runaway_cell_run(text: &str) -> Option<usize> {
         let end = start + length + 1;
         let tag = &text[start + 1..end - 1];
         let (closing, tag) = tag.strip_prefix('/').map_or((false, tag), |rest| (true, rest));
-        match tag.split_ascii_whitespace().next() {
+        let name = tag.split_ascii_whitespace().next().map(str::to_ascii_lowercase);
+        match name.as_deref() {
             Some("td" | "th") if !closing => content_start = Some(end),
             Some("td" | "th") => {
                 // ~keep: the content starts after this `<` when this "closing tag" lies inside
@@ -42,21 +50,66 @@ pub(super) fn runaway_cell_run(text: &str) -> Option<usize> {
                 let content = content.trim();
                 if previous == Some(content) {
                     run += 1;
+                    rows.cells += 1;
                 } else {
                     previous = Some(content);
                     run = 1;
                     first_end = end;
+                    rows = RunRows {
+                        cells: 1,
+                        ..RunRows::default()
+                    };
                 }
-                if run >= RUNAWAY_CELL_RUN {
+                let blank_grid = content.is_empty() && rows.is_uniform();
+                let needed = if blank_grid {
+                    RUNAWAY_BLANK_GRID_RUN
+                } else {
+                    RUNAWAY_CELL_RUN
+                };
+                if run >= needed {
                     return Some(first_end);
                 }
             }
-            Some("tr") => content_start = None,
+            Some("tr") => {
+                content_start = None;
+                if closing && run > 0 {
+                    rows.close_row();
+                }
+            }
             Some("table") => (content_start, previous) = (None, None),
             _ => {}
         }
     }
     None
+}
+
+/// The row lengths seen inside the current run of identical cells.
+#[derive(Default)]
+struct RunRows {
+    /// Cells counted in the row being read.
+    cells: usize,
+    /// Rows closed inside the run; the first may have begun before it.
+    closed: usize,
+    /// Length of the second closed row, the one the later rows are compared with.
+    reference: usize,
+    differs: bool,
+}
+
+impl RunRows {
+    fn close_row(&mut self) {
+        self.closed += 1;
+        if self.closed == 2 {
+            self.reference = self.cells;
+        } else if self.closed > 2 && self.cells != self.reference {
+            self.differs = true;
+        }
+        self.cells = 0;
+    }
+
+    /// At least two rows after the first closed, all of one length.
+    fn is_uniform(&self) -> bool {
+        self.closed >= 3 && !self.differs
+    }
 }
 
 /// Whether decoded output is a table-cell loop that [`crate::generation::stop_if_degenerate`] misses.
@@ -65,47 +118,99 @@ pub(super) fn is_runaway(text: &str) -> bool {
 }
 
 /// The output of a generation, repaired when it stopped before an EOS token: a cut-off table is
-/// closed and a finished one is left as the model wrote it.
-pub(super) fn finish_output(text: String, output_ids: &[u32], eos_token_ids: &[u32]) -> String {
+/// closed and a finished one is left as the model wrote it. The flag is whether the repair
+/// changed the text.
+pub(super) fn finish_output(text: String, output_ids: &[u32], eos_token_ids: &[u32]) -> (String, bool) {
     let ended = output_ids.last().is_some_and(|id| eos_token_ids.contains(id));
-    if ended { text } else { repair_truncated_output(&text) }
+    if ended {
+        return (text, false);
+    }
+    let repaired = repair_truncated_output(&text);
+    let changed = repaired != text;
+    (repaired, changed)
 }
 
-/// Byte offsets of the `<name` tags (`</name` when `closing`) in `lower`, an ASCII-lowercased
-/// copy of the text. The name must end at `>`, whitespace or `/`, so `<tablet` is not `<table`.
-fn tag_offsets(lower: &str, name: &str, closing: bool) -> Vec<usize> {
-    let prefix = if closing { "</" } else { "<" };
-    lower
-        .match_indices(prefix)
-        .filter(|(start, _)| {
-            lower[start + prefix.len()..].strip_prefix(name).is_some_and(|rest| {
-                rest.chars()
-                    .next()
-                    .is_none_or(|c| c == '>' || c == '/' || c.is_whitespace())
-            })
-        })
-        .map(|(start, _)| start)
-        .collect()
+/// One tag found by [`scan_tags`].
+struct Tag<'a> {
+    start: usize,
+    /// Byte offset just past the closing `>`, or `None` when the text ends inside the tag.
+    end: Option<usize>,
+    closing: bool,
+    name: &'a str,
+}
+
+/// The tags of `lower`, an ASCII-lowercased copy of the text, in order. A tag reaches to the `>`
+/// outside quotes, so a tag name inside an attribute value is not a tag. A `<` not followed by a
+/// tag name is text.
+fn scan_tags(lower: &str) -> Vec<Tag<'_>> {
+    let mut tags = Vec::new();
+    let mut from = 0;
+    while let Some(found) = lower[from..].find('<') {
+        let start = from + found;
+        let rest = &lower[start + 1..];
+        let (closing, rest) = rest.strip_prefix('/').map_or((false, rest), |after| (true, after));
+        let name_len = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+        if name_len == 0 {
+            from = start + 1;
+            continue;
+        }
+        let name = &rest[..name_len];
+        let body = start + 1 + usize::from(closing) + name_len;
+        let mut quote = None;
+        let mut end = None;
+        for (at, c) in lower[body..].char_indices() {
+            match (quote, c) {
+                (None, '>') => {
+                    end = Some(body + at + 1);
+                    break;
+                }
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), c) if c == open => quote = None,
+                _ => {}
+            }
+        }
+        tags.push(Tag {
+            start,
+            end,
+            closing,
+            name,
+        });
+        match end {
+            Some(end) => from = end,
+            None => break,
+        }
+    }
+    tags
 }
 
 /// Repair output of a generation that stopped before EOS: drop a runaway run of cells but for its
 /// first, then close a table left open after its last complete cell or row. Tag names match in
-/// any case, as the downstream table matcher does.
+/// any case, as the downstream table matcher does, and only a tag that reaches its `>` closes
+/// anything.
 pub(super) fn repair_truncated_output(text: &str) -> String {
     let text = runaway_cell_run(text).map_or(text, |end| &text[..end]);
     let lower = text.to_ascii_lowercase();
-    let opened = tag_offsets(&lower, "table", false);
-    let open = opened.len().saturating_sub(tag_offsets(&lower, "table", true).len());
+    let tags = scan_tags(&lower);
+    let is_table = |tag: &&Tag<'_>| tag.name == "table";
+    let opened: Vec<usize> = tags
+        .iter()
+        .filter(is_table)
+        .filter(|tag| !tag.closing)
+        .map(|tag| tag.start)
+        .collect();
+    let closed = tags
+        .iter()
+        .filter(is_table)
+        .filter(|tag| tag.closing && tag.end.is_some())
+        .count();
+    let open = opened.len().saturating_sub(closed);
     let Some(table_start) = opened.last().copied().filter(|_| open > 0) else {
         return text.to_string();
     };
-    let end = COMPLETE_TAGS
+    let end = tags
         .iter()
-        .filter_map(|name| {
-            let at = *tag_offsets(&lower[table_start..], name, true).last()?;
-            let close = lower[table_start + at..].find('>')?;
-            Some(table_start + at + close + 1)
-        })
+        .filter(|tag| tag.start > table_start && tag.closing && COMPLETE_TAGS.contains(&tag.name))
+        .filter_map(|tag| tag.end)
         .max()
         .unwrap_or(text.len());
     format!("{}{}", &text[..end], "</table>".repeat(open))
@@ -272,15 +377,12 @@ mod tests {
     #[test]
     fn should_repair_output_only_when_the_last_token_is_not_eos() {
         let cut = "<table><tr><td>a</td><td>b".to_string();
-        assert_eq!(
-            finish_output(cut.clone(), &[5, 6], &[0, 7]),
-            "<table><tr><td>a</td></table>"
-        );
-        assert_eq!(finish_output(cut.clone(), &[5, 7], &[0, 7]), cut);
-        assert_eq!(
-            finish_output(cut.clone(), &[], &[0, 7]),
-            "<table><tr><td>a</td></table>"
-        );
+        let repaired = "<table><tr><td>a</td></table>".to_string();
+        assert_eq!(finish_output(cut.clone(), &[5, 6], &[0, 7]), (repaired.clone(), true));
+        assert_eq!(finish_output(cut.clone(), &[5, 7], &[0, 7]), (cut.clone(), false));
+        assert_eq!(finish_output(cut.clone(), &[], &[0, 7]), (repaired, true));
+        let whole = "<table><tr><td>a</td></tr></table>".to_string();
+        assert_eq!(finish_output(whole.clone(), &[5, 6], &[0, 7]), (whole, false));
     }
 
     #[test]
@@ -299,5 +401,61 @@ mod tests {
             repair_truncated_output("<TABLE><TR><TD>a</TD ><TD>b"),
             "<TABLE><TR><TD>a</TD ></table>"
         );
+    }
+
+    #[test]
+    fn should_not_treat_an_unfinished_closing_tag_as_closing_the_table() {
+        assert_eq!(
+            repair_truncated_output("<table><tr><td>a</td></tr></table"),
+            "<table><tr><td>a</td></tr></table>"
+        );
+    }
+
+    #[test]
+    fn should_not_count_table_tags_inside_attribute_values() {
+        for text in [
+            "<table><tr><td title=\"</table>\">a</td></tr></table>\n\nTotal 10",
+            "<table summary='<table>'><tr><td>a</td></tr></table>\n\nTotal 10",
+        ] {
+            assert_eq!(repair_truncated_output(text), text);
+        }
+        assert_eq!(
+            repair_truncated_output("<table><tr><td title=\"</table>\">a</td><td>b"),
+            "<table><tr><td title=\"</table>\">a</td></table>"
+        );
+    }
+
+    #[test]
+    fn should_detect_a_loop_written_in_capitals() {
+        let cells = "<TD></TD>".repeat(RUNAWAY_CELL_RUN);
+        assert!(runaway_cell_run(&format!("<TABLE><TR>{cells}")).is_some());
+    }
+
+    fn blank_grid(rows: usize, columns: usize) -> String {
+        let row = format!("<tr>{}</tr>", "<td></td>".repeat(columns));
+        format!("<table>{}</table>", row.repeat(rows))
+    }
+
+    #[test]
+    fn should_leave_a_blank_form_grid_alone() {
+        let grid = blank_grid(8, 4);
+        assert_eq!(runaway_cell_run(&grid), None);
+        assert_eq!(repair_truncated_output(&grid), grid);
+        assert_eq!(runaway_cell_run(&blank_grid(20, 8)), None);
+    }
+
+    #[test]
+    fn should_still_cut_a_blank_grid_that_never_ends() {
+        assert!(runaway_cell_run(&blank_grid(RUNAWAY_BLANK_GRID_RUN / 4 + 1, 4)).is_some());
+    }
+
+    #[test]
+    fn should_cut_a_grid_whose_rows_change_length_at_the_normal_run() {
+        let rows = format!(
+            "{}{}",
+            blank_grid(6, 4).trim_end_matches("</table>"),
+            empty_rows(&[3, 5, 4, 6, 3])
+        );
+        assert!(runaway_cell_run(&rows).is_some());
     }
 }

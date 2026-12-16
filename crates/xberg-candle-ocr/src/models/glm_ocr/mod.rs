@@ -606,7 +606,7 @@ mod engine {
                 })?
             };
 
-            let output_text = super::table_loop::finish_output(
+            let (output_text, output_repaired) = super::table_loop::finish_output(
                 tokenizer::decode_output(&self.tokenizer, &output_ids)?,
                 &output_ids,
                 &self.special.eos_token_ids,
@@ -627,6 +627,7 @@ mod engine {
                 content: output_text.clone(),
                 is_structured_markdown: Self::detect_structured_markdown(&output_text),
                 confidence: None,
+                output_repaired,
             })
         }
 

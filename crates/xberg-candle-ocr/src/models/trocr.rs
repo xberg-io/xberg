@@ -423,6 +423,7 @@ impl TrocrEngine {
             content: decoded_text,
             is_structured_markdown: false,
             confidence: None,
+            output_repaired: false,
         })
     }
 
