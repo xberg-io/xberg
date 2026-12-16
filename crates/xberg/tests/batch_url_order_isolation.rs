@@ -234,6 +234,7 @@ async fn batch_mixing_bytes_and_urls_keeps_input_slots() {
 
 /// A streamed batch hands a window of shared-URL results to the sink before a slower later
 /// window finishes, instead of holding every URL output until the whole group joins.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes() {
     use std::sync::{Arc, Mutex};
@@ -289,6 +290,7 @@ async fn streamed_shared_urls_are_delivered_before_a_later_slow_window_finishes(
 
 /// Cancelling from the sink after the first window stops later windows from being fetched; the
 /// unfetched inputs still each yield one `Cancelled` error.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
 async fn streamed_shared_urls_stop_fetching_after_cancellation() {
     use std::sync::{Arc, Mutex};

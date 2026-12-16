@@ -304,7 +304,7 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
 
-        /// Write each input's result as soon as it finishes instead of after the whole batch.
+        /// Write results as they finish instead of after the whole batch; URL inputs arrive in windows.
         ///
         /// With `--format json` the output is JSON Lines: one `{"result": ...}` or `{"error": ...}`
         /// object per line in completion order (URL inputs and recursive document-URL following deliver in
