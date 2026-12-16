@@ -1124,6 +1124,12 @@ impl Document {
                 visited += 1;
                 if let Some(style_def) = catalog.styles.get(id) {
                     if let Some(level) = style_def.paragraph_properties.outline_level {
+                        // ISO/IEC 29500-1 (`outlineLvl`): 9 means "no outline level", i.e. body
+                        // text. It also overrides a level inherited through `w:basedOn`, so the
+                        // walk stops here instead of reporting a level-6 heading.
+                        if level >= 9 {
+                            return None;
+                        }
                         // `outline_level` is a document-controlled `u8` (styles.xml's
                         // `w:outlineLvl w:val`) that can legally be as high as 255; a
                         // plain `level + 1` overflows when `level == 255` (panics under
@@ -5879,6 +5885,54 @@ mod tests {
 
         doc.style_catalog = Some(catalog);
         assert_eq!(doc.resolve_heading_level("ChildStyle"), Some(1));
+    }
+
+    // Issue #4355: `w:outlineLvl w:val="9"` marks body text, not a level-6 heading.
+    #[test]
+    fn test_resolve_heading_level_outline_level_nine_is_body_text() {
+        use super::super::styles::{ParagraphProperties, StyleCatalog, StyleDefinition, StyleType};
+
+        let style = |id: &str, based_on: Option<&str>, outline_level: Option<u8>| StyleDefinition {
+            id: id.to_string(),
+            name: Some(id.to_string()),
+            style_type: StyleType::Paragraph,
+            based_on: based_on.map(str::to_string),
+            next_style: None,
+            is_default: false,
+            paragraph_properties: ParagraphProperties {
+                outline_level,
+                ..Default::default()
+            },
+            run_properties: Default::default(),
+        };
+
+        let mut doc = Document::new();
+        let mut catalog = StyleCatalog::default();
+        for def in [
+            style("Heading1Base", None, Some(0)),
+            style("BodyNote", None, Some(9)),
+            style("Heading1Body", Some("Heading1Base"), Some(9)),
+            style("Level9Heading", None, Some(8)),
+            // Values above 9 are also "no outline level"; 255 is the u8 maximum.
+            style("BodyTen", None, Some(10)),
+            style("BodyMax", None, Some(255)),
+            // A style without its own level inherits the 9 from its parent.
+            style("ChildOfBody", Some("BodyNote"), None),
+            style("ChildOfHeadingBody", Some("Heading1Body"), None),
+        ] {
+            catalog.styles.insert(def.id.clone(), def);
+        }
+        doc.style_catalog = Some(catalog);
+
+        assert_eq!(doc.resolve_heading_level("BodyNote"), None);
+        assert_eq!(doc.resolve_heading_level("Heading1Body"), None);
+        assert_eq!(doc.resolve_heading_level("BodyTen"), None);
+        assert_eq!(doc.resolve_heading_level("BodyMax"), None);
+        assert_eq!(doc.resolve_heading_level("ChildOfBody"), None);
+        assert_eq!(doc.resolve_heading_level("ChildOfHeadingBody"), None);
+        assert_eq!(doc.resolve_heading_level("Heading1Base"), Some(1));
+        // Word levels 7-9 stay clamped to the markdown maximum of 6.
+        assert_eq!(doc.resolve_heading_level("Level9Heading"), Some(6));
     }
 
     #[test]
