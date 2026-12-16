@@ -590,7 +590,13 @@ fn execute_chunking_with_memo(
         let failure_mark = crate::chunking::tokenizer_failure_mark();
 
         #[cfg(feature = "tree-sitter")]
-        if let Some(code_chunks) = try_code_chunks(result, &chunking_config.sizing) {
+        if let Some(mut code_chunks) = try_code_chunks(result, &chunking_config.sizing) {
+            // A failing backend leaves no chunk with a count, as in the text chunkers.
+            if crate::chunking::tokenizer_failure_since(failure_mark).is_some() {
+                for chunk in &mut code_chunks {
+                    chunk.metadata.token_count = None;
+                }
+            }
             crate::chunking::report_tokenizer_failure(&mut result.processing_warnings, failure_mark);
             result.chunks = Some(code_chunks);
 
@@ -2309,6 +2315,51 @@ mod tests {
         assert_eq!(chunks[0].metadata.token_count, None);
         assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
         assert!(result.processing_warnings[0].message.contains("failing-code-tokenizer"));
+    }
+
+    #[cfg(all(feature = "tree-sitter", feature = "chunking-tokenizers"))]
+    #[test]
+    fn partially_failing_tokenizer_backend_leaves_every_code_chunk_count_unset() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::types::metadata::{CodeChunkInfo, FormatMetadata};
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(FlakyWordTokenizer {
+            name: "partly-failing-code-tokenizer",
+            fail_on: Some("fn"),
+        }))
+        .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "partly-failing-code-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = make_code_result();
+        let Some(FormatMetadata::Code(code)) = result.metadata.format.as_mut() else {
+            panic!("code metadata");
+        };
+        code.chunks.push(CodeChunkInfo {
+            text: "let value = 1;".to_string(),
+            context_path: vec![],
+            node_types: vec!["let_declaration".to_string()],
+            byte_start: 13,
+            byte_end: 27,
+        });
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("code chunks must be produced");
+        assert_eq!(chunks.len(), 2);
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.token_count.is_none()),
+            "{chunks:#?}"
+        );
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
     }
 
     /// Run chunking twice, as the provisional and final pipeline passes do (#4353).

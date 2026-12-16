@@ -115,8 +115,7 @@ pub(crate) fn report_tokenizer_failure(warnings: &mut Vec<ProcessingWarning>, ma
         source: Cow::Borrowed("chunking"),
         message: Cow::Owned(format!(
             "{TOKENIZER_FAILURE_PREFIX}{backend}' reported zero tokens for non-empty text; \
-             character counts were used for chunk sizing where it failed, and token_count is \
-             unset for chunks it could not count"
+             the document was sized by characters, and token_count is unset on its chunks"
         )),
     };
     if !warnings
