@@ -1016,7 +1016,21 @@ mod tests {
         task_dpis_under(images, placed, ocr, &crate::core::config::ExtractionConfig::default())
     }
 
+    /// A test that replaces the registered `tesseract` backend holds the write side while it runs, so
+    /// no other test reads the replacement. Every other test reads through `task_dpis_under`. ~keep
+    static REGISTRY_SWAP: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
     fn task_dpis_under(
+        images: &[ExtractedImage],
+        placed: &[(u32, f64)],
+        ocr: &OcrConfig,
+        config: &crate::core::config::ExtractionConfig,
+    ) -> Vec<(Vec<usize>, Option<f64>)> {
+        let _read = REGISTRY_SWAP.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        task_dpis_locked(images, placed, ocr, config)
+    }
+
+    fn task_dpis_locked(
         images: &[ExtractedImage],
         placed: &[(u32, f64)],
         ocr: &OcrConfig,
@@ -1192,11 +1206,11 @@ mod tests {
 
     const PLACED_DPI_BACKEND_NAME: &str = "placed-dpi-custom-test-backend";
 
-    struct PlacedDpiBackend;
+    struct PlacedDpiBackend(&'static str);
 
     impl Plugin for PlacedDpiBackend {
         fn name(&self) -> &str {
-            PLACED_DPI_BACKEND_NAME
+            self.0
         }
 
         fn version(&self) -> String {
@@ -1232,7 +1246,8 @@ mod tests {
     /// lose the stamp on the built-in backend, and keep the glyph-bounded stamp on the custom one.
     #[test]
     fn a_custom_backend_keeps_its_source_dpi_where_the_builtin_backend_drops_it() {
-        crate::plugins::register_ocr_backend(Arc::new(PlacedDpiBackend)).expect("register custom OCR backend");
+        crate::plugins::register_ocr_backend(Arc::new(PlacedDpiBackend(PLACED_DPI_BACKEND_NAME)))
+            .expect("register custom OCR backend");
         let _guard = RegistrationGuard(PLACED_DPI_BACKEND_NAME);
         let on = |backend: &str| OcrConfig {
             backend: backend.to_string(),
@@ -1253,6 +1268,45 @@ mod tests {
             task_dpis(&states_density, &[(0, 133.0)], &on(PLACED_DPI_BACKEND_NAME)),
             [(vec![0], Some(72.0))]
         );
+    }
+
+    /// Puts the built-in Tesseract backend back in the registry when a test that replaced it ends.
+    struct BuiltinTesseractRestore(Arc<dyn OcrBackend>);
+
+    impl Drop for BuiltinTesseractRestore {
+        fn drop(&mut self) {
+            let _ = crate::plugins::register_ocr_backend(Arc::clone(&self.0));
+        }
+    }
+
+    /// The suppression is for the built-in Tesseract backend alone, which the registry's identity check
+    /// tells apart from a backend that a caller registers under the same name `tesseract`. The raster
+    /// loses its stamp on the built-in backend and keeps it on the replacement.
+    #[test]
+    fn a_backend_registered_under_the_name_tesseract_keeps_its_source_dpi() {
+        let _swap = REGISTRY_SWAP.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let builtin = crate::plugins::registry::get_ocr_backend_registry()
+            .read()
+            .get("tesseract")
+            .expect("built-in Tesseract");
+        let on_tesseract = OcrConfig {
+            backend: "tesseract".to_string(),
+            ..Default::default()
+        };
+        let shrunk = placed_raster(5000, 2000);
+        let run = || {
+            task_dpis_locked(
+                &shrunk,
+                &[(0, 2000.0)],
+                &on_tesseract,
+                &crate::core::config::ExtractionConfig::default(),
+            )
+        };
+        assert_eq!(run(), [(vec![0], None)]);
+        let _restore = BuiltinTesseractRestore(builtin);
+        crate::plugins::register_ocr_backend(Arc::new(PlacedDpiBackend("tesseract")))
+            .expect("register a replacement under the built-in name");
+        assert_eq!(run(), [(vec![0], Some(72.0))]);
     }
 
     /// The decision decodes the picture under the limits the read gets: the extraction limits when
