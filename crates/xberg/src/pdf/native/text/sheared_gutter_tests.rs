@@ -242,6 +242,28 @@ fn a_gap_with_a_column_of_numbers_on_one_side_is_not_taken() {
 }
 
 #[test]
+fn a_nearer_gap_that_fails_the_column_test_does_not_hide_a_farther_one_that_passes() {
+    // A column of short figures ends at 292 and pairs row for row with the prose to its right, so the gap
+    // after it, 20pt from the split at 312 and crossed by no line, fails the test that both sides read as
+    // columns. The prose is two columns, 305 to 430 and 440 to 550, and the gap between them, 128pt from the
+    // split and crossed by no line, passes. The nearer gap must not win the ranking and hide the farther. ~keep
+    let mut spans = Vec::new();
+    for row in 0..ROWS {
+        let (start, end) = if even(row) { (305.0, 420.0) } else { (313.0, 430.0) };
+        let next = if even(row) { 440.0 } else { 450.0 };
+        spans.push(text_span("12.5", 270.0, row_y(row), 22.0));
+        spans.push(text_span(&prose(end - start), start, row_y(row), end - start));
+        spans.push(text_span(&prose(550.0 - next), next, row_y(row), 550.0 - next));
+    }
+    mark_one_span_sheared(&mut spans);
+    let split = recovered(&spans, 312.0);
+    assert!(
+        (430.0..=440.0).contains(&split),
+        "from 312 the split went to {split}, not to the gap that passes both tests"
+    );
+}
+
+#[test]
 fn a_gap_left_of_the_split_beyond_the_redirect_reach_is_not_taken() {
     // The gap is 165pt from a split at 135, and the reach is a quarter of the page, 153pt. A start at 286 or 288
     // is inside the reach and slides to the gap, which is not. ~keep

@@ -2039,9 +2039,9 @@ fn slide_split_along_its_gutter(
 /// points as a result. A split that `MIN_DENSE_COLUMN_SPLIT_LINES` lines or more cross is then inside
 /// a column, and `slide_split_along_its_gutter` moves it only when enough lines hold a gap around the
 /// split itself. This pass starts the same slide from every point within the redirect reach and takes
-/// the stretch that the fewest lines cross, nearest to the split first. It accepts that stretch only
-/// when at most `MAX_GUTTER_CROSSING_LINES` lines cross it and both sides read as columns, so a page
-/// with no real gutter keeps the split it had. A page with no sheared span keeps it too. ~keep
+/// the stretch that the fewest lines cross, nearest to the split first, among the stretches that at most
+/// `MAX_GUTTER_CROSSING_LINES` lines cross and whose two sides read as columns. A page with no such
+/// stretch keeps the split it had. A page with no sheared span keeps it too. ~keep
 fn recover_split_crossed_by_many_lines(
     spans: &[xberg_native_pdf::layout::TextSpan],
     lines: &[SpanLine],
@@ -2069,22 +2069,19 @@ fn recover_split_crossed_by_many_lines(
         let slid = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, start);
         if slid != start && (slid - split_x).abs() <= reach {
             let (count, distance) = (crossing(slid), (slid - split_x).abs());
-            if best.is_none_or(|(best_count, best_distance, _)| {
+            let ranks_better = best.is_none_or(|(best_count, best_distance, _)| {
                 count < best_count || (count == best_count && distance < best_distance)
-            }) {
+            });
+            if ranks_better
+                && count <= MAX_GUTTER_CROSSING_LINES
+                && both_sides_are_columns(spans, lines, furniture_width, slid)
+            {
                 best = Some((count, distance, slid));
             }
         }
         start += RECOVERY_START_STEP_PTS;
     }
-    match best {
-        Some((count, _, x))
-            if count <= MAX_GUTTER_CROSSING_LINES && both_sides_are_columns(spans, lines, furniture_width, x) =>
-        {
-            x
-        }
-        _ => split_x,
-    }
+    best.map_or(split_x, |(_, _, x)| x)
 }
 
 /// The internal gap of `line`, at least `min_gutter` wide, that holds `x`.
