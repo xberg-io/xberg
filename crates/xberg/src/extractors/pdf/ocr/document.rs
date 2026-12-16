@@ -5847,6 +5847,22 @@ mod tests {
 
         assert!(!restructured_document_retains_prose(&pages, &[], &empty));
     }
+
+    #[cfg(feature = "layout-detection")]
+    #[test]
+    fn recognized_table_keeps_its_first_row_as_the_header() {
+        let recognized = crate::RecognizedTable {
+            detection_bbox: crate::layout::BBox {
+                x1: 0.0,
+                y1: 0.0,
+                x2: 10.0,
+                y2: 10.0,
+            },
+            cells: vec![vec!["h".to_string()], vec!["v".to_string()]],
+            markdown: String::new(),
+        };
+        assert!(recognized_table_to_public_table(&recognized, 1, 0).has_header);
+    }
 }
 
 #[cfg(all(test, feature = "pdf", feature = "ocr"))]

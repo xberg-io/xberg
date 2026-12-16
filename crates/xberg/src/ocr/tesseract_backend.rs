@@ -2948,4 +2948,21 @@ mod probe_tests {
         assert_eq!(check.status, ProbeStatus::Fail);
         assert!(check.message.contains("xx9"));
     }
+
+    #[test]
+    fn converted_ocr_table_keeps_its_first_row_as_the_header() {
+        let table = convert_ocr_table(
+            0,
+            crate::types::OcrTable {
+                cells: vec![
+                    vec!["h1".to_string(), "h2".to_string()],
+                    vec!["a".to_string(), "b".to_string()],
+                ],
+                markdown: String::new(),
+                page_number: 1,
+                bounding_box: None,
+            },
+        );
+        assert!(table.has_header);
+    }
 }

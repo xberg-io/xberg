@@ -412,4 +412,15 @@ mod tests {
             super::super::common::render_table_markdown(&cells)
         );
     }
+
+    #[test]
+    fn plain_cells_without_a_header_render_every_row_as_body() {
+        let cells = vec![
+            vec!["a".to_string(), "b".to_string()],
+            vec!["c".to_string(), "d".to_string()],
+        ];
+        let rendered = EncodedCellAnnotations::default().render_markdown_escaped(&cells, false, true);
+        assert_eq!(rendered, super::super::common::render_headerless_table_markdown(&cells));
+        assert_ne!(rendered, EncodedCellAnnotations::default().render_markdown(&cells));
+    }
 }
