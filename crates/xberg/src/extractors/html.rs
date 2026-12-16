@@ -68,44 +68,28 @@ struct SourceTable {
 }
 
 impl SourceTable {
-    /// `roles` is the same table read from the source markup, where a cell is a
-    /// header exactly when it is a `<th>`; see [`source_table_roles`]. It is
-    /// ignored when it does not describe this table's cells, and a table whose
-    /// header roles cannot be proved keeps none rather than a guessed one.
-    ///
     /// `source_scripts` is, per source cell in document order, the number of `<sub>`/`<sup>`
     /// elements it holds, `None` for a cell that spells a script tag; see [`source_table_scripts`].
-    fn from_grid(
-        grid: &html_to_markdown_rs::types::TableGrid,
-        roles: Option<&TableGrid>,
-        source_scripts: Option<&[Option<usize>]>,
-    ) -> Self {
-        let roles = roles.filter(|roles| roles_describe(grid, roles));
-        let header_positions: std::collections::HashSet<(u32, u32)> = roles
-            .into_iter()
-            .flat_map(|roles| roles.cells.iter())
-            .filter(|role| role.is_header)
-            .map(|role| (role.row, role.col))
-            .collect();
+    fn from_grid(source: &html_to_markdown_rs::types::TableGrid, source_scripts: Option<&[Option<usize>]>) -> Self {
         let (mut cells, mut grid) = crate::extraction::grid_flatten::flatten_positioned_cells_with_roles(
-            grid.rows as usize,
-            grid.cells.iter().map(|cell| {
+            source.rows as usize,
+            source.cells.iter().map(|cell| {
                 (
                     cell.row,
                     cell.row_span,
                     cell.col_span,
-                    header_positions.contains(&(cell.row, cell.col)),
+                    cell.is_header,
                     plain_structure_text(&cell.content, &mut []).into_owned(),
                 )
             }),
         );
         let markdown = crate::rendering::common::render_table_markdown(&cells);
-        let scripts = match (source_scripts, roles) {
-            (Some(source_scripts), Some(roles)) if grid.cells.len() == source_scripts.len() => {
+        let scripts = match source_scripts {
+            Some(source_scripts) if grid.cells.len() == source_scripts.len() => {
                 // The flattening keeps each row's cells in order and the rows in order, so a
                 // stable sort by source row lines its cells up with the source cells. ~keep
                 let mut order: Vec<usize> = (0..source_scripts.len()).collect();
-                order.sort_by_key(|&index| roles.cells[index].row);
+                order.sort_by_key(|&index| source.cells[index].row);
                 // The conversion writes a source's literal `&lt;sub&gt;` text as `<sub>` too, so a
                 // cell's tags are the conversion's own only when its source text spells none. ~keep
                 let expected = order
@@ -113,7 +97,7 @@ impl SourceTable {
                     .zip(&grid.cells)
                     .filter_map(|(&index, placed)| {
                         let count = source_scripts[index]?;
-                        (!names_script_tag(&roles.cells[index].content))
+                        (!names_script_tag(&source.cells[index].text))
                             .then_some(((placed.row as usize, placed.col as usize), count))
                     })
                     .collect();
@@ -219,67 +203,6 @@ fn split_cell_scripts(
         );
     }
     scripts
-}
-
-/// Whether `roles` describes the same cells as the converted `grid`, so its
-/// per-cell header flags can be trusted for it.
-///
-/// The two readings come from separate walks of the same markup, so they are
-/// joined cell by cell and only used when both place every cell at the same
-/// position. Only the positions are compared: the conversion renders a cell's
-/// inline markup to markdown (`[Name](/x)`), which the structure reading keeps as
-/// text (`Name`), and those two spellings are still the same cell.
-fn roles_describe(grid: &html_to_markdown_rs::types::TableGrid, roles: &TableGrid) -> bool {
-    grid.cells.len() == roles.cells.len()
-        && grid
-            .cells
-            .iter()
-            .zip(&roles.cells)
-            .all(|(cell, role)| cell.row == role.row && cell.col == role.col)
-}
-
-/// The `<th>` roles of every table in `html`, in document order.
-///
-/// The conversion's own table grid cannot answer this: `html_to_markdown_rs`
-/// marks the first row of every table as a header, so a table with no `<th>` at
-/// all arrives looking exactly like a headed one. This reads the source markup
-/// through `html_to_markdown_rs`'s document-structure builder instead, which sets
-/// a cell's header flag from its `<th>` tag alone. It parses the document a second
-/// time, so callers must only reach for it when [`declares_header_cells`] says
-/// there is a header cell to read.
-fn source_table_roles(html: &str) -> Vec<TableGrid> {
-    use html_to_markdown_rs::types::NodeContent;
-
-    let Ok(dom) = html_to_markdown_rs::dom::parse(html, html_to_markdown_rs::dom::ParserOptions::new()) else {
-        return Vec::new();
-    };
-    let structure = html_to_markdown_rs::types::build_document_structure(&dom);
-    structure
-        .nodes
-        .iter()
-        .filter_map(|node| match &node.content {
-            NodeContent::Table { grid } => Some(TableGrid {
-                rows: grid.rows,
-                cols: grid.cols,
-                cells: grid
-                    .cells
-                    .iter()
-                    .map(|cell| crate::types::GridCell {
-                        content: cell.content.clone(),
-                        row: cell.row,
-                        col: cell.col,
-                        row_span: cell.row_span,
-                        col_span: cell.col_span,
-                        is_header: cell.is_header,
-                        bbox: None,
-                        heading_level: None,
-                        style_name: None,
-                    })
-                    .collect(),
-            }),
-            _ => None,
-        })
-        .collect()
 }
 
 /// A source table's script element count per cell, `None` for a cell that spells a script tag;
@@ -500,26 +423,17 @@ fn decode_markup_entities(raw: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The source readings of the conversion's `tables` tables: their `<th>` roles, and their script
-/// element counts when the converted text holds a script tag. Each is empty when not needed or
-/// when it reaches a different set of tables.
-fn source_table_readings(html: &str, converted: &str, tables: usize) -> (Vec<TableGrid>, Vec<TableScripts>) {
+/// The script element counts of the conversion's `tables` tables, read from the source when the
+/// converted text holds a script tag. Empty when not needed or when the source reading reaches a
+/// different set of tables.
+fn source_script_readings(html: &str, converted: &str, tables: usize) -> Vec<TableScripts> {
     // A cell's script tags are moved to annotations only against the source reading. ~keep
     let scripted = tables > 0 && (converted.contains("<sub>") || converted.contains("<sup>"));
-    let table_scripts = scripted
+    scripted
         .then(|| source_table_scripts(html))
         .flatten()
         .filter(|scripts| scripts.len() == tables)
-        .unwrap_or_default();
-    let reads_roles = declares_header_cells(html) || !table_scripts.is_empty();
-    let table_roles = (tables > 0 && reads_roles)
-        .then(|| source_table_roles(html))
-        // A second reading that reaches a different set of tables cannot label
-        // them; a table nested in another is emitted as its own table by the
-        // conversion, so the two readings disagree there. ~keep
-        .filter(|roles| roles.len() == tables)
-        .unwrap_or_default();
-    (table_roles, table_scripts)
+        .unwrap_or_default()
 }
 
 /// Number of table nodes the conversion's structure holds.
@@ -529,17 +443,6 @@ fn table_count(structure: &html_to_markdown_rs::types::DocumentStructure) -> usi
         .iter()
         .filter(|node| matches!(node.content, html_to_markdown_rs::types::NodeContent::Table { .. }))
         .count()
-}
-
-/// Whether `html` contains a `<th>` or `<thead>` start tag, in any case.
-///
-/// A document without one has no header cell to preserve, so the tables keep
-/// their data roles without paying for [`source_table_roles`]' second read.
-fn declares_header_cells(html: &str) -> bool {
-    let bytes = html.as_bytes();
-    bytes.windows(3).any(|window| {
-        window[0] == b'<' && window[1].eq_ignore_ascii_case(&b't') && window[2].eq_ignore_ascii_case(&b'h')
-    })
 }
 
 /// Column labels the source shows as its first row, or `None` when the row is
@@ -558,23 +461,19 @@ fn first_row_labels(cells: &[Vec<String>], grid: &TableGrid) -> Option<Vec<Strin
     saw_header_cell.then(|| cells.first().cloned().unwrap_or_default())
 }
 
-/// Cursor over the source-declared table roles, in the order tables are visited.
-struct TableRoles<'a> {
-    roles: &'a [TableGrid],
+/// Cursor over the source script counts, in the order tables are visited.
+struct ScriptCursor<'a> {
     scripts: &'a [TableScripts],
     cursor: usize,
 }
 
-impl<'a> TableRoles<'a> {
-    /// The roles of the next table in document order, when the source reading
+impl<'a> ScriptCursor<'a> {
+    /// The counts of the next table in document order, when the source reading
     /// reached this table at all.
-    fn next(&mut self) -> (Option<&'a TableGrid>, Option<&'a [Option<usize>]>) {
+    fn next(&mut self) -> Option<&'a [Option<usize>]> {
         let index = self.cursor;
         self.cursor = index + 1;
-        (
-            self.roles.get(index),
-            self.scripts.get(index).and_then(Option::as_deref),
-        )
+        self.scripts.get(index).and_then(Option::as_deref)
     }
 }
 
@@ -590,14 +489,12 @@ impl HtmlExtractor {
     /// into a `XbergError::Security` via the `?` operator.
     fn map_document_structure(
         doc_structure: &html_to_markdown_rs::types::DocumentStructure,
-        table_roles: &[TableGrid],
         table_scripts: &[TableScripts],
         inject_placeholders: bool,
         budget: &mut SecurityBudget,
     ) -> crate::Result<InternalDocument> {
         let mut b = InternalDocumentBuilder::new("html");
-        let mut table_roles = TableRoles {
-            roles: table_roles,
+        let mut scripts = ScriptCursor {
             scripts: table_scripts,
             cursor: 0,
         };
@@ -614,7 +511,7 @@ impl HtmlExtractor {
             doc_structure,
             &root_indices,
             &mut b,
-            &mut table_roles,
+            &mut scripts,
             inject_placeholders,
             budget,
         )?;
@@ -629,7 +526,7 @@ impl HtmlExtractor {
         doc: &html_to_markdown_rs::types::DocumentStructure,
         indices: &[usize],
         b: &mut InternalDocumentBuilder,
-        table_roles: &mut TableRoles<'_>,
+        scripts: &mut ScriptCursor<'_>,
         inject_placeholders: bool,
         budget: &mut SecurityBudget,
     ) -> crate::Result<()> {
@@ -664,7 +561,7 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_list(*ordered);
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, table_roles, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
                     b.end_list();
                     budget.leave();
                 }
@@ -683,15 +580,14 @@ impl HtmlExtractor {
 
                     if !node.children.is_empty() {
                         let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                        Self::walk_nodes(doc, &child_indices, b, table_roles, inject_placeholders, budget)?;
+                        Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
                     }
                     budget.leave();
                 }
                 HC::Table { grid } => {
                     let cell_count = grid.cells.len();
                     budget.add_cells(cell_count)?;
-                    let (roles, scripts) = table_roles.next();
-                    SourceTable::from_grid(grid, roles, scripts).push(b);
+                    SourceTable::from_grid(grid, scripts.next()).push(b);
                 }
                 HC::Image { description, src, .. } => {
                     let text = plain_structure_text(description.as_deref().unwrap_or(""), &mut []);
@@ -721,14 +617,14 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_quote_start();
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, table_roles, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
                     b.push_quote_end();
                     budget.leave();
                 }
                 HC::DefinitionList => {
                     budget.enter()?;
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, table_roles, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
                     budget.leave();
                 }
                 HC::DefinitionItem { term, definition } => {
@@ -743,7 +639,7 @@ impl HtmlExtractor {
                     budget.enter()?;
                     b.push_group_start(label.as_deref(), None);
                     let child_indices: Vec<usize> = node.children.iter().map(|&i| i as usize).collect();
-                    Self::walk_nodes(doc, &child_indices, b, table_roles, inject_placeholders, budget)?;
+                    Self::walk_nodes(doc, &child_indices, b, scripts, inject_placeholders, budget)?;
                     b.push_group_end();
                     budget.leave();
                 }
@@ -1482,14 +1378,8 @@ impl SyncExtractor for HtmlExtractor {
             .unwrap_or(true);
 
         let mut doc = if let Some(ref structure) = doc_structure {
-            let (table_roles, table_scripts) = source_table_readings(&html, &content_text, table_count(structure));
-            let mapped = Self::map_document_structure(
-                structure,
-                &table_roles,
-                &table_scripts,
-                inject_placeholders,
-                &mut budget,
-            )?;
+            let table_scripts = source_script_readings(&html, &content_text, table_count(structure));
+            let mapped = Self::map_document_structure(structure, &table_scripts, inject_placeholders, &mut budget)?;
             if mapped.elements.is_empty() && !content_text.is_empty() {
                 let mut b = InternalDocumentBuilder::new("html");
                 b.push_paragraph(&content_text, vec![], None, None);
@@ -1746,16 +1636,11 @@ mod tests {
     fn extract_tables(html: &str) -> Vec<Table> {
         let (_, _, table_data, _, _): (String, _, Vec<html_to_markdown_rs::types::TableData>, _, _) =
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
-        let roles = if declares_header_cells(html) {
-            source_table_roles(html)
-        } else {
-            Vec::new()
-        };
         table_data
             .into_iter()
             .enumerate()
             .map(|(i, t)| {
-                let source = SourceTable::from_grid(&t.grid, roles.get(i), None);
+                let source = SourceTable::from_grid(&t.grid, None);
                 Table {
                     cells: source.cells,
                     markdown: t.markdown,
@@ -1769,8 +1654,8 @@ mod tests {
     }
 
     /// A `<th>` row is the source declaring its column labels; a data row is not,
-    /// even though the conversion's own grid marks the first row of every table as
-    /// a header (GH#2332).
+    /// even though Markdown renders the first row of every table as its header
+    /// (GH#2332).
     #[test]
     fn source_header_roles_come_from_the_markup_not_the_row_index() {
         let headed = extract_tables("<table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>1</td></tr></table>");
@@ -2370,6 +2255,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_keep_header_cells_when_the_conversion_drops_an_earlier_table_gh3861() {
+        let doc = markdown_document(
+            "<nav><table><tr><th>Menu</th></tr><tr><td>Home</td></tr></table></nav>\
+             <table><tr><th>Name</th><th>Score</th></tr><tr><td>A</td><td>1</td></tr></table>",
+        )
+        .await;
+        let columns: Vec<_> = doc.tables.iter().map(|table| table.columns.clone()).collect();
+        assert_eq!(
+            columns,
+            [Some(vec!["Name".to_string(), "Score".to_string()])],
+            "{:?}",
+            table_cells(&doc)
+        );
+    }
+
+    #[tokio::test]
     async fn should_not_read_a_tag_named_like_a_script_as_a_script_tag_gh3546() {
         let doc = markdown_document(r#"<table><tr><td>&lt;subject&gt; H<sub>2</sub>O</td></tr></table>"#).await;
         assert!(has_cell_scripts(&doc), "{:?}", table_cells(&doc));
@@ -2477,7 +2378,7 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], &[], true, &mut budget).unwrap();
+        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
         assert!(!doc.elements.is_empty(), "Should have elements");
     }
 
@@ -2525,7 +2426,7 @@ mod tests {
             ds.expect("should have document structure")
         };
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], &[], true, &mut budget).unwrap();
+        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
 
         for elem in &doc.elements {
             let text = elem.text.as_str();
@@ -2554,7 +2455,7 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], &[], true, &mut budget).unwrap();
+        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], true, &mut budget).unwrap();
         let content = doc.content();
         assert!(
             content.contains("!["),
@@ -2570,7 +2471,7 @@ mod tests {
             crate::extraction::html::convert_html_to_markdown_with_tables(html, None, None).unwrap();
         let doc_structure = doc_structure.expect("should have document structure");
         let mut budget = SecurityBudget::from_limits(&SecurityLimits::default());
-        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], &[], false, &mut budget).unwrap();
+        let doc = HtmlExtractor::map_document_structure(&doc_structure, &[], false, &mut budget).unwrap();
         let content = doc.content();
         assert!(
             !content.contains("!["),
