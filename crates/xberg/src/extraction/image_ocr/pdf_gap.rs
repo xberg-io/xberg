@@ -240,11 +240,7 @@ pub(crate) async fn process(
     check_cancelled(config.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut images = [image];
-    let task = {
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
-        let registry = registry.read();
-        super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &registry).pop_front()
-    };
+    let task = super::pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
         data: bytes,

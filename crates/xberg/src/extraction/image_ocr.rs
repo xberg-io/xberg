@@ -114,11 +114,7 @@ pub(crate) async fn process_images_with_ocr(
     let default_ocr_config = config.ocr_or_default();
     let ocr_config: &crate::core::config::OcrConfig = &default_ocr_config;
     let max_tasks = crate::core::config::concurrency::resolve_thread_budget(config.concurrency.as_ref());
-    let mut pending = {
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
-        let registry = registry.read();
-        build_pending_ocr_tasks(&images, placed_dpis, ocr_config, config, &registry)
-    };
+    let mut pending = pending_ocr_tasks(&images, placed_dpis, ocr_config, config);
 
     let mut join_set: tokio::task::JoinSet<OcrTaskResult> = tokio::task::JoinSet::new();
     while join_set.len() < max_tasks {
@@ -187,6 +183,24 @@ fn extract_metafile_text(
     }
 }
 
+/// Build the pending OCR tasks against the global backend registry. It takes the read guard for one
+/// lookup, drops it, and only then decodes the placed pictures, so a writer never waits on a decode.
+/// Both production callers go through here, so no caller can hand the decision another registry. ~keep
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn pending_ocr_tasks(
+    images: &[ExtractedImage],
+    placed_dpis: &std::collections::HashMap<u32, f64>,
+    ocr_config: &crate::core::config::OcrConfig,
+    config: &crate::core::config::ExtractionConfig,
+) -> std::collections::VecDeque<PendingOcrTask> {
+    let builtin_tesseract = {
+        let registry = crate::plugins::registry::get_ocr_backend_registry();
+        let registry = registry.read();
+        reads_with_builtin_tesseract(ocr_config, &registry)
+    };
+    build_pending_ocr_tasks(images, placed_dpis, ocr_config, config, builtin_tesseract)
+}
+
 /// Build one pending OCR task per image, applying the caller's output format, acceleration, and
 /// security limits onto a per-image `OcrConfig` clone.
 ///
@@ -201,7 +215,7 @@ fn build_pending_ocr_tasks(
     placed_dpis: &std::collections::HashMap<u32, f64>,
     ocr_config: &crate::core::config::OcrConfig,
     config: &crate::core::config::ExtractionConfig,
-    registry: &crate::plugins::registry::OcrBackendRegistry,
+    builtin_tesseract: bool,
 ) -> std::collections::VecDeque<PendingOcrTask> {
     let acceleration = ocr_config.acceleration.clone();
     // The read gets the extraction limits when the caller sets them, and the limits of its own OCR
@@ -238,7 +252,8 @@ fn build_pending_ocr_tasks(
         // The PDF states the placed size of a picture on a page: the read takes that resolution
         // whatever the config sets, unless the glyphs imply a lower one, and a resolution the
         // caller states still wins. ~keep
-        let read_dpi = placed_dpi.and_then(|placed| read_resolution(&image.data, placed, ocr_config, registry));
+        let read_dpi =
+            placed_dpi.and_then(|placed| read_resolution(&image.data, placed, ocr_config, builtin_tesseract));
         let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, read_dpi).into_owned();
         ocr_config_clone.inherit_output_format(&config.output_format);
         ocr_config_clone.acceleration = acceleration.clone();
@@ -274,7 +289,7 @@ fn read_resolution(
     data: &[u8],
     placed_dpi: f64,
     ocr_config: &crate::core::config::OcrConfig,
-    registry: &crate::plugins::registry::OcrBackendRegistry,
+    builtin_tesseract: bool,
 ) -> Option<f64> {
     let limits = ocr_config.security_limits.clone().unwrap_or_default();
     let Ok(rgb) = crate::extraction::image::decode_image_to_rgb8_with_security_limits(data, &limits) else {
@@ -298,7 +313,7 @@ fn read_resolution(
     };
     // Only the built-in Tesseract backend applies the density and preprocessing logic below. A
     // backend that a caller registers keeps the placed resolution bounded by the glyphs alone. ~keep
-    if !reads_with_builtin_tesseract(ocr_config, registry) {
+    if !builtin_tesseract {
         let target_dpi = selected.map_or_else(
             || crate::types::ImagePreprocessingConfig::default().target_dpi,
             |p| p.target_dpi,
@@ -412,6 +427,8 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
         (indices, ocr_result, assembled)
     };
     #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
+    let worker = crate::plugins::registry::inherit_test_ocr_backend(worker);
     let worker = crate::core::extractor::cacheability::inherit(worker);
     join_set.spawn(worker);
 }
@@ -997,8 +1014,7 @@ mod tests {
                 output_format,
                 ..Default::default()
             };
-            let registry = crate::plugins::registry::get_ocr_backend_registry();
-            build_pending_ocr_tasks(&images, &Default::default(), &ocr, &config, &registry.read())[0]
+            pending_ocr_tasks(&images, &Default::default(), &ocr, &config)[0]
                 .config
                 .output_format
                 .clone()
@@ -1034,8 +1050,21 @@ mod tests {
         ocr: &OcrConfig,
         config: &crate::core::config::ExtractionConfig,
     ) -> Vec<(Vec<usize>, Option<f64>)> {
-        let registry = crate::plugins::registry::get_ocr_backend_registry();
-        task_dpis_in(&registry.read(), images, placed, ocr, config)
+        let placed: std::collections::HashMap<u32, f64> = placed.iter().copied().collect();
+        pending_ocr_tasks(images, &placed, ocr, config)
+            .iter()
+            .map(task_dpi)
+            .collect()
+    }
+
+    fn task_dpi(task: &PendingOcrTask) -> (Vec<usize>, Option<f64>) {
+        let dpi = task
+            .config
+            .backend_options
+            .as_ref()
+            .and_then(|options| options.get("source_dpi"))
+            .and_then(serde_json::Value::as_f64);
+        (task.indices.clone(), dpi)
     }
 
     fn task_dpis_in(
@@ -1046,17 +1075,10 @@ mod tests {
         config: &crate::core::config::ExtractionConfig,
     ) -> Vec<(Vec<usize>, Option<f64>)> {
         let placed: std::collections::HashMap<u32, f64> = placed.iter().copied().collect();
-        build_pending_ocr_tasks(images, &placed, ocr, config, registry)
+        let builtin_tesseract = reads_with_builtin_tesseract(ocr, registry);
+        build_pending_ocr_tasks(images, &placed, ocr, config, builtin_tesseract)
             .iter()
-            .map(|task| {
-                let dpi = task
-                    .config
-                    .backend_options
-                    .as_ref()
-                    .and_then(|options| options.get("source_dpi"))
-                    .and_then(serde_json::Value::as_f64);
-                (task.indices.clone(), dpi)
-            })
+            .map(task_dpi)
             .collect()
     }
 
@@ -1102,12 +1124,11 @@ mod tests {
             backend_options: Some(serde_json::json!({ "use_cache": false })),
             ..Default::default()
         };
-        let tasks = build_pending_ocr_tasks(
+        let tasks = pending_ocr_tasks(
             images,
             &[(0, 144.0)].into_iter().collect(),
             &other,
             &crate::core::config::ExtractionConfig::default(),
-            &crate::plugins::registry::get_ocr_backend_registry().read(),
         );
         assert_eq!(
             tasks[0].config.backend_options,
@@ -1307,6 +1328,34 @@ mod tests {
         assert_eq!(run(&registry), [(vec![0], Some(72.0))]);
     }
 
+    /// The decision answers for the default `tesseract` config and for a backend name that a caller
+    /// registers, on a registry the test owns and through the global registry that production reads.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
+    #[tokio::test]
+    async fn the_builtin_scope_follows_the_backend_name_in_an_owned_and_in_the_global_registry() {
+        const CUSTOM: &str = "builtin-scope-custom-test-backend";
+        let on = |backend: &str| OcrConfig {
+            backend: backend.to_string(),
+            ..Default::default()
+        };
+        let mut owned = crate::plugins::registry::OcrBackendRegistry::new();
+        owned
+            .register(Arc::new(PlacedDpiBackend(CUSTOM)))
+            .expect("register a custom backend in the owned registry");
+        assert!(reads_with_builtin_tesseract(&OcrConfig::default(), &owned));
+        assert!(reads_with_builtin_tesseract(&on("tesseract"), &owned));
+        assert!(!reads_with_builtin_tesseract(&on(CUSTOM), &owned));
+
+        let shrunk = placed_raster(5000, 2000);
+        let placed = [(0, 2000.0)];
+        assert_eq!(task_dpis(&shrunk, &placed, &OcrConfig::default()), [(vec![0], None)]);
+        // The custom name is registered in a registry only this test sees, never in the global one.
+        crate::plugins::registry::with_test_ocr_backend(Arc::new(PlacedDpiBackend(CUSTOM)), async {
+            assert_eq!(task_dpis(&shrunk, &placed, &on(CUSTOM)), [(vec![0], Some(72.0))]);
+        })
+        .await;
+    }
+
     const RECORDED_DPI_BACKEND_NAME: &str = "recorded-placed-dpi-test-backend";
 
     struct RecordedDpiBackend(Arc<std::sync::Mutex<Option<Option<f64>>>>);
@@ -1352,12 +1401,11 @@ mod tests {
 
     /// The public entry hands the placed resolution of each picture to the read: a registered custom
     /// backend receives the glyph-bounded stamp that the built-in backend would drop for this raster.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     #[tokio::test]
     async fn the_entry_hands_a_custom_backend_the_placed_resolution_of_its_picture() {
         let seen = Arc::new(std::sync::Mutex::new(None));
-        crate::plugins::register_ocr_backend(Arc::new(RecordedDpiBackend(Arc::clone(&seen))))
-            .expect("register recording OCR backend");
-        let _guard = RegistrationGuard(RECORDED_DPI_BACKEND_NAME);
+        let backend = Arc::new(RecordedDpiBackend(Arc::clone(&seen)));
         let config = crate::core::config::ExtractionConfig {
             ocr: Some(OcrConfig {
                 backend: RECORDED_DPI_BACKEND_NAME.to_string(),
@@ -1369,9 +1417,14 @@ mod tests {
         let placed = std::collections::HashMap::from([(image.image_index, 2000.0)]);
         let mut warnings = Vec::new();
 
-        process_images_with_ocr(vec![image], &config, &placed, &mut warnings, None)
-            .await
-            .expect("embedded-image OCR must succeed");
+        // The backend lives in a registry that only this test and its spawned tasks see, so no other
+        // test can clear it before the read dispatches.
+        crate::plugins::registry::with_test_ocr_backend(
+            backend,
+            process_images_with_ocr(vec![image], &config, &placed, &mut warnings, None),
+        )
+        .await
+        .expect("embedded-image OCR must succeed");
 
         assert!(warnings.is_empty());
         assert_eq!(*seen.lock().unwrap(), Some(Some(72.0)));
