@@ -7,8 +7,9 @@
 //! recovery decides: the clause is named in the test.
 
 use super::{
-    FULL_WIDTH_FURNITURE_FRACTION, MIN_DENSE_COLUMN_GUTTER_FRACTION, MIN_DENSE_COLUMN_GUTTER_PTS,
-    MIN_DENSE_COLUMN_SPLIT_LINES, group_into_lines, recover_split_crossed_by_many_lines, spans_sorted_top_to_bottom,
+    FULL_WIDTH_FURNITURE_FRACTION, MAX_RECOVERY_STARTS, MAX_REDIRECT_DISTANCE_FRACTION,
+    MIN_DENSE_COLUMN_GUTTER_FRACTION, MIN_DENSE_COLUMN_GUTTER_PTS, MIN_DENSE_COLUMN_SPLIT_LINES,
+    RECOVERY_START_STEP_PTS, group_into_lines, recover_split_crossed_by_many_lines, spans_sorted_top_to_bottom,
 };
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
@@ -130,12 +131,26 @@ fn mark_one_span_sheared(spans: &mut [TextSpan]) {
 }
 
 fn recovered(spans: &[TextSpan], split_x: f32) -> f32 {
+    recovered_on_a_page_of_width(spans, PAGE_WIDTH, split_x)
+}
+
+/// The recovery with `page_width` as the width that sets the reach; the furniture width and the minimum gutter
+/// stay those of `PAGE_WIDTH`, so the lines and gaps of the fixture read the same.
+fn recovered_on_a_page_of_width(spans: &[TextSpan], page_width: f32, split_x: f32) -> f32 {
     let order = spans_sorted_top_to_bottom(spans);
     let lines = group_into_lines(spans, &order);
     let furniture_width = PAGE_WIDTH * FULL_WIDTH_FURNITURE_FRACTION;
     let min_gutter = (PAGE_WIDTH * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
-    recover_split_crossed_by_many_lines(spans, &lines, furniture_width, min_gutter, PAGE_WIDTH, split_x)
+    recover_split_crossed_by_many_lines(spans, &lines, furniture_width, min_gutter, page_width, split_x)
 }
+
+/// The width of a page whose reach, either side of the split, needs `starts` starting points.
+fn page_width_for_starts(starts: u32) -> f32 {
+    (starts - 1) as f32 * RECOVERY_START_STEP_PTS / (2.0 * MAX_REDIRECT_DISTANCE_FRACTION)
+}
+
+/// A coordinate at which an f32 holds only every fourth point, so adding the 2pt step to a start does not move it.
+const FAR: f32 = 33_554_432.0;
 
 #[test]
 fn a_split_inside_a_column_moves_to_the_shared_gap_on_a_page_with_a_sheared_span() {
@@ -366,4 +381,59 @@ fn full_width_lines_across_the_gap_are_not_counted_as_crossing_it() {
         (295.0..=305.0).contains(&split),
         "the split stays at {split}, not in the shared gap"
     );
+}
+
+#[test]
+fn the_start_budget_covers_the_widest_page_the_pdf_format_allows() {
+    assert!(
+        page_width_for_starts(MAX_RECOVERY_STARTS) >= 14_400.0,
+        "{MAX_RECOVERY_STARTS} starts cover a page {} wide",
+        page_width_for_starts(MAX_RECOVERY_STARTS)
+    );
+}
+
+#[test]
+fn a_page_whose_reach_needs_more_starts_than_the_budget_keeps_its_split() {
+    // With as many starts as the budget allows the scan runs and finds the shared gap. One start more and the
+    // page keeps its split. ~keep
+    let mut spans = prose_columns();
+    mark_one_span_sheared(&mut spans);
+    let width = page_width_for_starts(MAX_RECOVERY_STARTS);
+    let at_budget = recovered_on_a_page_of_width(&spans, width, SPLIT_IN_A_COLUMN);
+    assert!(
+        (295.0..=305.0).contains(&at_budget),
+        "on a page {width} wide the split stays at {at_budget}, not in the shared gap"
+    );
+    let width = page_width_for_starts(MAX_RECOVERY_STARTS + 1);
+    assert_eq!(
+        recovered_on_a_page_of_width(&spans, width, SPLIT_IN_A_COLUMN),
+        SPLIT_IN_A_COLUMN
+    );
+}
+
+#[test]
+fn a_page_where_the_step_does_not_move_a_start_keeps_its_split() {
+    // The same columns, moved right by `FAR`. The starts there round to every fourth point and repeat. ~keep
+    assert_eq!(FAR + RECOVERY_START_STEP_PTS, FAR);
+    let mut spans = prose_columns();
+    for span in &mut spans {
+        span.bbox.x += FAR;
+    }
+    mark_one_span_sheared(&mut spans);
+    let split = FAR + SPLIT_IN_A_COLUMN;
+    assert_eq!(recovered(&spans, split), split);
+}
+
+#[test]
+fn a_split_or_a_page_width_that_is_not_finite_keeps_the_split() {
+    let mut spans = prose_columns();
+    mark_one_span_sheared(&mut spans);
+    for width in [f32::INFINITY, f32::NAN] {
+        let split = recovered_on_a_page_of_width(&spans, width, SPLIT_IN_A_COLUMN);
+        assert_eq!(split, SPLIT_IN_A_COLUMN, "on a page {width} wide");
+    }
+    for split in [f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(recovered(&spans, split), split);
+    }
+    assert!(recovered(&spans, f32::NAN).is_nan());
 }
