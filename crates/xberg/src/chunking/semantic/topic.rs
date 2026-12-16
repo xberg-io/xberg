@@ -41,6 +41,7 @@ pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 /// * `segment_texts` — ordered slice of segment strings
 /// * `forced_boundaries` — per-segment flags; `true` means a boundary is already
 ///   decided and should not be overridden
+/// * `memo` — receives the segment vectors, for chunks that are exactly one segment
 /// * `embedding_config` — model and batch-size configuration forwarded to
 ///   [`crate::embeddings::embed_texts`]
 /// * `threshold` — similarity below this value triggers a new boundary
@@ -58,6 +59,7 @@ pub(crate) fn detect_topic_boundaries(
     embedding_config: &crate::EmbeddingConfig,
     threshold: f32,
     stop: &dyn Fn() -> bool,
+    memo: &crate::chunking::vectors::EmbeddingMemo,
 ) -> crate::error::Result<Vec<bool>> {
     let window = crate::embeddings::embedding_window(embedding_config, segment_texts.len());
     let sort_by_length = crate::embeddings::embeds_locally(embedding_config);
@@ -68,7 +70,7 @@ pub(crate) fn detect_topic_boundaries(
         window,
         sort_by_length,
         stop,
-        &mut |texts| crate::embeddings::embed_texts(texts, embedding_config),
+        &mut |texts| memo.embed(texts, |texts| crate::embeddings::embed_texts(texts, embedding_config)),
     )
 }
 

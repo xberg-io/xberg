@@ -636,6 +636,27 @@ def test_paddle_ocr_extraction(t: TestRunner) -> None:
         t.fail_test("PaddleOCR extraction", f"Exit code: {r.returncode}, output length: {len(out)}")
 
 
+def test_paddle_ocr_offline(t: TestRunner) -> None:
+    """Prove PaddleOCR reads the image's read-only model store: offline, with an empty cache volume.
+
+    ~keep The network check above passes when a model is downloaded at run time instead, so it
+    cannot tell whether the runtime finds what the image ships.
+    """
+    t.start("PaddleOCR uses the bundled models offline")
+    code, out = run_offline_ocr(
+        t,
+        "--memory",
+        "2g",
+        "--tmpfs",
+        "/app/.xberg:mode=1777",
+        ocr_args=("--ocr-backend", "paddle-ocr", "--no-cache", "true"),
+    )
+    if code == 0 and len(out) > 10:
+        t.pass_test()
+    else:
+        t.fail_test("Offline PaddleOCR", f"Exit code {code}: {out[-300:]}")
+
+
 def test_doc_extraction(t: TestRunner) -> None:
     t.start("Legacy DOC extraction (native OLE/CFB)")
     name = t.container_name()
@@ -1318,6 +1339,7 @@ def run_core_full_tests(t: TestRunner) -> None:
         test_fraktur_model(t)
         test_doc_extraction(t)
         test_paddle_ocr_extraction(t)
+        test_paddle_ocr_offline(t)
 
     test_api_health(t)
     test_jemalloc_preloaded(t)
