@@ -470,8 +470,7 @@ pub(super) fn withhold_unreusable_layout(
     let rasters_pruned = layout
         .images
         .as_deref()
-        .zip(layout.detections.as_deref())
-        .is_some_and(|(images, detections)| super::layout_runner::layout_rasters_pruned(images, detections));
+        .is_some_and(super::layout_runner::layout_rasters_pruned);
     if rasters_pruned || !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations) {
         let native_inputs = (layout.images.take(), layout.detections.take());
         *layout.acceleration_override = None;
