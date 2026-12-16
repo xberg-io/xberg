@@ -174,14 +174,17 @@ impl PdfDocument {
     }
 
     pub(super) fn is_image_xobject(&self, resources: &crate::object::Object, name: &str) -> bool {
-        let xobject = resources
+        let xobjects = resources
             .as_dict()
             .and_then(|resources| resources.get("XObject"))
-            .and_then(|xobjects| self.deref_object(xobjects))
-            .and_then(|xobjects| xobjects.as_dict()?.get(name).and_then(|entry| self.deref_object(entry)));
+            .and_then(|xobjects| self.deref_object(xobjects));
+        let xobject = xobjects
+            .as_deref()
+            .and_then(|xobjects| xobjects.as_dict()?.get(name))
+            .and_then(|entry| self.deref_object(entry));
         matches!(
-            xobject,
-            Some(crate::object::Object::Stream { ref dict, .. })
+            xobject.as_deref(),
+            Some(crate::object::Object::Stream { dict, .. })
                 if dict.get("Subtype").and_then(|subtype| subtype.as_name()) == Some("Image")
         )
     }
@@ -330,11 +333,11 @@ impl PdfDocument {
 
         if let Some(resources) = page_dict.get("Resources") {
             let resolved_resources = if let Some(ref_obj) = resources.as_reference() {
-                self.load_object(ref_obj)?
+                self.load_object_shared(ref_obj)?
             } else {
-                resources.clone()
+                std::sync::Arc::new(resources.clone())
             };
-            extractor.set_resources(resolved_resources);
+            extractor.set_shared_resources(resolved_resources);
         }
 
         let mut apply = |op: Operator| -> ControlFlow<Error> {
@@ -610,7 +613,7 @@ impl PdfDocument {
                 Some(entries) => entries
                     .iter()
                     .find_map(|e| self.deref_object(e).filter(|o| o.as_dict().is_some())),
-                None => Some(ocgs.clone()),
+                None => Some(ResolvedObject::Direct(&ocgs)),
             };
             return self.read_oc_name(first_ocg?.as_dict()?, depth - 1);
         }
@@ -638,7 +641,7 @@ impl PdfDocument {
         }
         extractor.extgstate_container(
             |reference| self.path_reference_available(reference),
-            |reference| self.load_object(reference),
+            |reference| self.load_object_shared(reference),
         );
         let parsed = self.resolve_path_extgstate(name, extractor);
         extractor.cache_path_extgstate(name, parsed);
@@ -692,11 +695,8 @@ impl PdfDocument {
     /// Dereference one level of indirection, loading the target object;
     /// pass direct objects through unchanged. `None` if a reference fails to
     /// load — callers treat that as "unresolvable, leave unlabelled".
-    pub(super) fn deref_object(&self, obj: &crate::object::Object) -> Option<crate::object::Object> {
-        match obj.as_reference() {
-            Some(r) => self.load_object(r).ok(),
-            None => Some(obj.clone()),
-        }
+    pub(super) fn deref_object<'a>(&self, obj: &'a crate::object::Object) -> Option<ResolvedObject<'a>> {
+        self.resolve_borrowed(obj).ok()
     }
 
     /// Extract rectangles from a page.
@@ -743,7 +743,7 @@ impl PdfDocument {
         use crate::extractors::paths::FillRule;
         use crate::layout::Color;
 
-        let xobject_ref = match extractor.resolve_xobject_ref(name, |ref_obj| self.load_object(ref_obj)) {
+        let xobject_ref = match extractor.resolve_xobject_ref(name, |ref_obj| self.load_object_shared(ref_obj)) {
             Some(r) => r,
             None => return Ok(()),
         };
@@ -753,7 +753,7 @@ impl PdfDocument {
         }
         extractor.push_xobject(xobject_ref);
 
-        let xobject = match self.load_object(xobject_ref) {
+        let xobject = match self.load_object_shared(xobject_ref) {
             Ok(obj) => obj,
             Err(e) => {
                 extractor.pop_xobject_failed();
@@ -881,9 +881,10 @@ impl PdfDocument {
         // (O(N!) traversals and unbounded path accumulation). ~keep
         let saved_scope = if let Some(xobj_resources) = xobject_dict.get("Resources") {
             let resolved = if let Some(res_ref) = xobj_resources.as_reference() {
-                self.load_object(res_ref).unwrap_or_else(|_| xobj_resources.clone())
+                self.load_object_shared(res_ref)
+                    .unwrap_or_else(|_| std::sync::Arc::new(xobj_resources.clone()))
             } else {
-                xobj_resources.clone()
+                std::sync::Arc::new(xobj_resources.clone())
             };
             Some(extractor.swap_resources(Some(resolved)))
         } else {
@@ -1123,16 +1124,17 @@ struct PathStateResolver<'a> {
 }
 
 impl crate::rendering::ext_gstate::ObjectResolver for PathStateResolver<'_> {
-    fn resolve_object(&self, obj: &Object) -> Result<Object> {
+    fn resolve_object<'a>(&self, obj: &'a Object) -> Result<ResolvedObject<'a>> {
         let Some(reference) = obj.as_reference() else {
-            return Ok(obj.clone());
+            return Ok(ResolvedObject::Direct(obj));
         };
         self.extractor
             .load_path_object(
                 reference,
                 |reference| self.doc.path_reference_available(reference),
-                |reference| self.doc.load_object(reference),
+                |reference| self.doc.load_object_shared(reference),
             )
+            .map(ResolvedObject::Shared)
             .ok_or_else(|| Error::ParseError {
                 offset: 0,
                 reason: "ExtGState reference could not be loaded".to_string(),
