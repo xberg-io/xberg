@@ -735,3 +735,14 @@ async fn a_prj_that_is_not_well_known_text_warns_and_keeps_the_layer() {
         );
     }
 }
+
+#[tokio::test]
+async fn bundle_reads_the_epsg_code_of_a_wkt2_projected_crs() {
+    let wkt2 = "PROJCRS[\"WGS 84 / UTM zone 33N\",BASEGEOGCRS[\"WGS 84\",ID[\"EPSG\",4326]],ID[\"EPSG\",32633]]";
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", wkt2.as_bytes())]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["layers"][0]["crs"],
+        serde_json::json!({ "type": "projected", "name": "WGS 84 / UTM zone 33N", "epsg": 32633 })
+    );
+}
