@@ -404,11 +404,13 @@ impl LatexExtractor {
 
     /// The text of a `\title`, `\author` or `\date` argument, read like a heading.
     ///
-    /// Inline commands keep their text, a `\thanks` note is dropped, `\and` (or `\And`, `\AND`)
-    /// separates the authors and a `\\` line break, with its optional `[2ex]` length, becomes a space.
+    /// Inline commands keep their text, a `\thanks` or `\footnote` note is dropped, `\texorpdfstring`
+    /// keeps its plain-text argument, `\and` (or `\And`, `\AND`) separates the authors and a `\\` line
+    /// break, with its optional `*` and `[2ex]` length, becomes a space.
     pub(crate) fn metadata_text(raw: &str) -> String {
         let mut source = String::with_capacity(raw.len());
         let mut rest = raw;
+        let mut separator_at: Option<usize> = None;
         while let Some(pos) = rest.find('\\') {
             source.push_str(&rest[..pos]);
             rest = &rest[pos..];
@@ -419,34 +421,67 @@ impl LatexExtractor {
             match &rest[1..1 + name_len] {
                 "and" | "And" | "AND" => {
                     source.truncate(source.trim_end().len());
-                    source.push_str(", ");
+                    if !source.is_empty() {
+                        if !source.ends_with(',') {
+                            source.push(',');
+                        }
+                        separator_at = Some(source.len() - 1);
+                        source.push(' ');
+                    }
                     rest = after.trim_start();
                 }
-                "thanks" => {
+                "thanks" | "footnote" => {
                     let after = after.trim_start();
                     rest = after
                         .strip_prefix('{')
                         .and_then(Self::read_braced_content)
                         .map_or(after, |(_, consumed)| &after[1 + consumed..]);
                 }
+                "texorpdfstring" => {
+                    if let Some((plain, tail)) = Self::read_texorpdfstring(after) {
+                        source.push_str(&plain);
+                        rest = tail;
+                    } else {
+                        source.push_str(&rest[..1 + name_len]);
+                        rest = after;
+                    }
+                }
                 _ => {
                     // Keep the command, or both characters of an escape such as `\\` or `\&`.
                     let keep = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
                     source.push_str(&rest[..keep]);
                     rest = &rest[keep..];
-                    // A `\\[2ex]` line break takes an optional length, which is not text.
-                    if source.ends_with("\\\\")
-                        && let Some(length) = rest.strip_prefix('[')
-                        && let Some(end) = length.find(']')
-                    {
-                        rest = &length[end + 1..];
+                    // A `\\[2ex]` line break takes an optional `*` and length, which are not text.
+                    if source.ends_with("\\\\") {
+                        let starless = rest.strip_prefix('*').unwrap_or(rest);
+                        if let Some(length) = starless.strip_prefix('[')
+                            && let Some(end) = length.find(']')
+                        {
+                            rest = &length[end + 1..];
+                        }
                     }
                 }
             }
         }
         source.push_str(rest);
+        if let Some(at) = separator_at
+            && source.len() >= at + 2
+            && source[at + 2..].trim().is_empty()
+        {
+            source.truncate(at);
+        }
         let (text, _) = Self::strip_inline_commands(&source);
         text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The plain-text argument of `\texorpdfstring{typeset}{plain}` and the input after it, given
+    /// the input after the command name.
+    fn read_texorpdfstring(after: &str) -> Option<(String, &str)> {
+        let after = after.trim_start().strip_prefix('{')?;
+        let (_, first) = Self::read_braced_content(after)?;
+        let after = after[first..].trim_start().strip_prefix('{')?;
+        let (plain, second) = Self::read_braced_content(after)?;
+        Some((plain, &after[second..]))
     }
 
     /// Extract the path from `\includegraphics[opts]{path}` or `\includegraphics{path}`.

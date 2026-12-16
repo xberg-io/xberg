@@ -721,3 +721,45 @@ Body.
     assert_eq!(result.metadata.title.as_deref(), Some("a"));
     assert!(!result.content.contains("secret"), "{}", result.content);
 }
+
+async fn latex_metadata(preamble: &str) -> xberg::ExtractedDocument {
+    let latex =
+        format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n\\maketitle\nBody.\n\\end{{document}}\n");
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.into_bytes(), "application/x-latex", None);
+    LatexExtractor.extract(input, &config).await.expect("LaTeX extraction")
+}
+
+#[tokio::test]
+async fn test_latex_author_footnote_is_dropped_like_thanks() {
+    let result = latex_metadata(r"\author{Ann Lee\footnote{Dept of X} and Bo}").await;
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee and Bo"));
+    assert!(!result.content.contains("Dept of X"), "{}", result.content);
+}
+
+#[tokio::test]
+async fn test_latex_texorpdfstring_keeps_the_plain_argument_without_braces() {
+    let result = latex_metadata(r"\title{\texorpdfstring{A}{B} rest}").await;
+    assert_eq!(result.metadata.title.as_deref(), Some("B rest"));
+}
+
+#[tokio::test]
+async fn test_latex_leading_and_trailing_and_leave_no_stray_commas() {
+    let result = latex_metadata(r"\author{\And Ann Lee \and \and Bo \And}").await;
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee, Bo"));
+}
+
+#[tokio::test]
+async fn test_latex_starred_line_break_skips_its_length() {
+    let result = latex_metadata(r"\title{A\\*[1em] B}").await;
+    assert_eq!(result.metadata.title.as_deref(), Some("A B"));
+}
+
+#[tokio::test]
+async fn test_latex_date_markup_is_read_like_a_heading() {
+    let result = latex_metadata(r"\date{\textbf{May} 2026\thanks{draft}}").await;
+    assert_eq!(result.metadata.created_at.as_deref(), Some("May 2026"));
+}
