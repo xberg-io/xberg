@@ -244,6 +244,8 @@ pub(crate) async fn process(
         min_level: OcrElementLevel::Word,
         ..Default::default()
     });
+    let limits = primary_config.security_limits.clone().unwrap_or_default();
+    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&bytes, &limits);
     let primary = backend.process_image(&bytes, &primary_config).await;
     check_cancelled(config.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
@@ -294,7 +296,9 @@ async fn retry(
         contrast_enhance: true,
         ..Default::default()
     });
-    let result = backend.process_image(&placement.bytes, &config).await;
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&placement.bytes, &limits);
+    let result = backend.process_image(&bytes, &config).await;
     check_cancelled(extraction.cancel_token.as_ref())?;
     match result {
         Ok(result) => Ok(occurrences::insert(primary, &result, placement, native, psm)),
