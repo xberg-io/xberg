@@ -809,7 +809,8 @@ pub const DEFAULT_SCANNED_MIN_CONFIDENCE: f64 = 0.70;
 ///
 /// One value replaces the four 1.x switches (`force_ocr`, `force_ocr_pages`,
 /// `disable_ocr`, `ocr_strategy`), so `ocr_mode` itself cannot hold a contradiction.
-/// The 1.x keys are still read on input and folded through [`OcrMode::from_switches`]; output
+/// The 1.x keys are still read from config files and other input that the Rust core parses, and
+/// folded through [`OcrMode::from_switches`]; config types of other languages do not read them. Output
 /// carries `ocr_mode`, plus an internal `ocr_switches` only when 1.x input set a switch the mode
 /// cannot express (one a stronger switch shadows, or one that contradicts another layer).
 ///
@@ -968,7 +969,8 @@ impl OcrMode {
     }
 
     /// The pages [`OcrMode::ForcePages`] selects, or `None` for every other mode and for an
-    /// empty page list (which selects nothing and is rejected by validation).
+    /// empty page list. An empty list is valid: it selects no page, so PDFs keep their native
+    /// text while images are still OCR'd.
     #[must_use]
     pub fn forced_pages(&self) -> Option<&[u32]> {
         match self {
@@ -1132,7 +1134,7 @@ impl std::str::FromStr for TessdataModel {
 pub struct OcrConfig {
     /// Whether OCR is enabled.
     ///
-    /// Setting `enabled: false` is a shorthand for `disable_ocr: true` on the parent
+    /// Setting `enabled: false` is a shorthand for [`OcrMode::Disabled`] on the parent
     /// [`ExtractionConfig`](crate::core::config::ExtractionConfig). Images return
     /// metadata only; PDFs use native text extraction without OCR fallback.
     ///

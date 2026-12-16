@@ -52,9 +52,10 @@ pub struct ExtractionConfig {
     /// OCR configuration.
     ///
     /// `None` does not run OCR for documents that already have usable text. Under
-    /// `OcrStrategy::Auto`, a PDF with no text layer at all (a scan) is still routed
+    /// [`OcrMode::Auto`], a PDF with no text layer at all (a scan) is still routed
     /// to OCR with default settings so it is not returned empty (#1338). Set
-    /// [`Self::disable_ocr`] to hard-disable OCR regardless of the detected content.
+    /// [`Self::ocr_mode`] to [`OcrMode::Disabled`] to hard-disable OCR regardless of the
+    /// detected content.
     #[serde(default)]
     pub ocr: Option<OcrConfig>,
 
@@ -70,8 +71,10 @@ pub struct ExtractionConfig {
     ///
     /// Defaults to [`OcrMode::Auto`], which OCRs only pages whose native text fails a
     /// quality check. Replaces the 1.x `force_ocr`, `force_ocr_pages`, `disable_ocr` and
-    /// `ocr_strategy` switches, which are still accepted on input. Page selection applies
-    /// to PDF documents; [`OcrMode::Disabled`] applies to every document type.
+    /// `ocr_strategy` switches. Those are still read from config files and other input that the
+    /// Rust core parses; a config object built in another language does not have them, and most
+    /// bindings ignore them without an error. Page selection applies to PDF documents;
+    /// [`OcrMode::Disabled`] applies to every document type.
     #[serde(default)]
     pub ocr_mode: OcrMode,
 
@@ -83,7 +86,7 @@ pub struct ExtractionConfig {
     pub ocr_switches: Option<super::OcrSwitches>,
 
     /// Whether a PDF whose native text layer is empty or near-empty falls back to OCR
-    /// under [`OcrStrategy::Auto`] (GH#1752).
+    /// under [`OcrMode::Auto`] (GH#1752).
     ///
     /// `None` (the default) derives the answer from whether [`Self::ocr`] is set, which is
     /// exactly the behaviour shipped before this field existed: with an `ocr` block the
@@ -99,7 +102,7 @@ pub struct ExtractionConfig {
     #[serde(default)]
     pub ocr_near_empty_fallback: Option<bool>,
 
-    /// Whether [`OcrStrategy::ScannedPages`] folds the per-page text-quality gate into its
+    /// Whether [`OcrMode::ScannedPages`] folds the per-page text-quality gate into its
     /// page selection, on top of the pages scan detection flagged (GH#1752).
     ///
     /// `None` (the default) derives the answer from whether [`Self::ocr`] is set, which is
@@ -1252,11 +1255,11 @@ impl ExtractionConfig {
         Some(config)
     }
 
-    /// Returns the effective disable-OCR value, accounting for both the top-level
-    /// `disable_ocr` flag and the `ocr.enabled` shorthand on [`OcrConfig`].
+    /// Returns the effective disable-OCR value, accounting for both
+    /// [`OcrMode::Disabled`] and the `ocr.enabled` shorthand on [`OcrConfig`].
     ///
     /// Setting `ocr.enabled = false` in configuration is treated as equivalent to
-    /// `disable_ocr = true`. This method is the single source of truth for whether
+    /// [`OcrMode::Disabled`]. This method is the single source of truth for whether
     /// OCR should be skipped.
     pub(crate) fn effective_disable_ocr(&self) -> bool {
         self.ocr_mode.is_disabled() || self.ocr.as_ref().is_some_and(|o| !o.enabled)
@@ -1310,9 +1313,9 @@ impl ExtractionConfig {
     /// `None` derives it from whether an `ocr` block is present, which is what this
     /// condition was before GH#1752 gave the behaviour a setting of its own.
     ///
-    /// `disable_ocr` still wins regardless: it is documented as skipping OCR "for all
+    /// [`OcrMode::Disabled`] still wins regardless: it is documented as skipping OCR "for all
     /// document types", and `ocr_embedded_images` (like the plain presence of an `ocr`
-    /// block before it) is an AUTOMATIC trigger, not an explicit request like `force_ocr` --
+    /// block before it) is an AUTOMATIC trigger, not an explicit request like [`OcrMode::Force`] --
     /// see [`Self::effective_disable_ocr`]'s callers elsewhere (`needs_image_processing`,
     /// `extractors/image.rs`, `engine/extract_impl.rs`) for the same precedent.
     pub fn runs_ocr_on_embedded_images(&self) -> bool {

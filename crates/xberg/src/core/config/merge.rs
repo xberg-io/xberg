@@ -30,7 +30,7 @@ use super::extraction::LegacyOcrSwitches;
 /// let mut base = ExtractionConfig::default();
 /// base.use_cache = true;
 ///
-/// let overrides = r#"{"force_ocr": true}"#;
+/// let overrides = r#"{"ocr_mode": {"mode": "force"}}"#;
 /// let merged = xberg::core::config::merge::merge_config_json(&base, overrides).unwrap();
 /// assert!(merged.use_cache);   // preserved from base
 /// assert!(merged.ocr_mode.forces_all());   // applied from override
