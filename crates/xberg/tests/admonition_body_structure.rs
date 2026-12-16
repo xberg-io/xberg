@@ -185,19 +185,23 @@ async fn should_print_a_bodiless_docbook_admonition_title_once() {
         );
     }
 
-    let styled = ExtractionConfig {
-        output_format: xberg::OutputFormat::Html,
-        html_output: Some(xberg::core::config::HtmlOutputConfig {
-            theme: xberg::core::config::HtmlTheme::GitHub,
-            ..Default::default()
-        }),
-        ..ExtractionConfig::default()
-    };
-    let with_body = br#"<?xml version="1.0"?><article xmlns="http://docbook.org/ns/docbook"><note><title>Before upgrade</title><para>Back up.</para></note></article>"#;
-    for (input, expected) in [(&docbook[..], "Heads up"), (&with_body[..], "Before upgrade")] {
-        let result = extract_bytes_document(input, "application/docbook+xml", &styled)
-            .await
-            .expect("docbook should extract");
-        assert_eq!(result.content.matches(expected).count(), 1, "{:?}", result.content);
+    // `html_output` exists only with the `html` feature, which `xml` does not enable. ~keep
+    #[cfg(feature = "html")]
+    {
+        let styled = ExtractionConfig {
+            output_format: xberg::OutputFormat::Html,
+            html_output: Some(xberg::core::config::HtmlOutputConfig {
+                theme: xberg::core::config::HtmlTheme::GitHub,
+                ..Default::default()
+            }),
+            ..ExtractionConfig::default()
+        };
+        let with_body = br#"<?xml version="1.0"?><article xmlns="http://docbook.org/ns/docbook"><note><title>Before upgrade</title><para>Back up.</para></note></article>"#;
+        for (input, expected) in [(&docbook[..], "Heads up"), (&with_body[..], "Before upgrade")] {
+            let result = extract_bytes_document(input, "application/docbook+xml", &styled)
+                .await
+                .expect("docbook should extract");
+            assert_eq!(result.content.matches(expected).count(), 1, "{:?}", result.content);
+        }
     }
 }
