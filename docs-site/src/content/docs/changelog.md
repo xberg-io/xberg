@@ -235,6 +235,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **docs:** the Open WebUI guide uses the `:core` image tag, sets `XBERG_API_TOKEN` and `EXTERNAL_DOCUMENT_LOADER_API_KEY`, and recommends the External engine because current Open WebUI's Docling engine needs async endpoints Xberg lacks (#4443, #4442).
 - **cli:** The npm CLI wrapper prefers the musl platform package, and the musl release archive for its download fallback, on Linux hosts whose glibc is older than 2.39 (the GNU package is skipped there and the musl archive is downloaded with its `xberg.bin` launcher payload), so `npx @xberg-io/xberg-cli` starts on Debian 12 instead of failing on missing `GLIBC`/`GLIBCXX` symbols (#4438).
 - **docs:** the Unstructured migration example opts in to per-page output with `PageConfig(extract_pages=True)`, and the `cache warm --tessdata-only` and ONNX Runtime 1.24 guidance is labelled 2.0 with the v1.5.5 equivalents (#4439, #4441).
 - **ci:** The word check report treats a GitHub issue without a body as empty instead of crashing (#4436).
