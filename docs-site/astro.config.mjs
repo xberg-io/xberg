@@ -313,6 +313,10 @@ export default defineConfig({
                 label: "Migration",
                 items: [
                   {
+                    label: "From Xberg 1.x",
+                    slug: "migration/from-xberg-v1",
+                  },
+                  {
                     label: "From Kreuzberg v4",
                     slug: "migration/from-kreuzberg-v4",
                   },
