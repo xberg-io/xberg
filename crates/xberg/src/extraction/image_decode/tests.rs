@@ -601,3 +601,18 @@ fn approved_decoder_guard(relative: &str, function: &str, path: &str) -> Option<
         _ => None,
     }
 }
+
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_picks_the_background_that_contrasts_with_the_ink() {
+    for (ink, background) in [(0u8, 255u8), (128, 255), (240, 0)] {
+        let shaped = image::DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_fn(2, 1, |x, _| {
+            image::LumaA([ink, if x == 0 { 255 } else { 0 }])
+        }));
+        let flattened = super::flatten_alpha(&shaped).expect("transparent pixels are flattened");
+        assert_eq!(flattened.color(), image::ColorType::L8);
+        assert_eq!(flattened.into_luma8().into_raw(), [ink, background]);
+    }
+    let opaque = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 255])));
+    assert!(super::flatten_alpha(&opaque).is_none());
+}

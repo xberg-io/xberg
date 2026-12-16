@@ -601,6 +601,81 @@ pub(crate) fn standard_image_is_single_frame(bytes: &[u8], mime_type: &str) -> b
     }
 }
 
+/// Luma at or above which visible ink would vanish on a white background.
+#[cfg(feature = "image-encode")]
+const LIGHT_INK_LUMA: u64 = 192;
+
+/// Bytes per pixel [`flatten_alpha`] holds beside its source: an RGBA copy and an RGB result.
+#[cfg(feature = "image-encode")]
+pub(crate) const FLATTEN_ALPHA_BYTES_PER_PIXEL: u64 = 4 + 3;
+
+/// Composite a transparent image onto a background for a consumer that ignores alpha: white, or
+/// black when the visible ink is light. Dropping alpha instead loses a shape that only the alpha
+/// channel carries, such as a flat color layer under a soft mask. `None` when every pixel is opaque.
+#[cfg(feature = "image-encode")]
+pub(crate) fn flatten_alpha(image: &image::DynamicImage) -> Option<image::DynamicImage> {
+    if !image.color().has_alpha() {
+        return None;
+    }
+    let rgba = image.to_rgba8();
+    if rgba.pixels().all(|pixel| pixel[3] == u8::MAX) {
+        return None;
+    }
+    let (ink, coverage) = rgba.pixels().fold((0u64, 0u64), |(ink, coverage), pixel| {
+        let [r, g, b, a] = pixel.0.map(u64::from);
+        (ink + (299 * r + 587 * g + 114 * b) / 1000 * a, coverage + a)
+    });
+    let background: u16 = if coverage > 0 && ink / coverage >= LIGHT_INK_LUMA {
+        0
+    } else {
+        255
+    };
+    let flattened = image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0.map(u16::from);
+        image::Rgb([r, g, b].map(|channel| ((channel * a + background * (255 - a) + 127) / 255) as u8))
+    });
+    let flattened = image::DynamicImage::ImageRgb8(flattened);
+    Some(if image.color().has_color() {
+        flattened
+    } else {
+        image::DynamicImage::ImageLuma8(flattened.into_luma8())
+    })
+}
+
+/// The bytes an OCR backend should read for an embedded image: a PNG of the flattened image when
+/// it has transparent pixels, and `data` itself otherwise or when it cannot be flattened.
+#[cfg(any(
+    all(feature = "ocr", feature = "tokio-runtime"),
+    all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline"))
+))]
+pub(crate) fn flatten_alpha_for_ocr(data: &bytes::Bytes, limits: &SecurityLimits) -> bytes::Bytes {
+    let budget = ImageDecodeBudget::from_security_limits(limits);
+    if !probe_standard_image(data, budget, None).is_ok_and(|probe| probe.color_type.has_alpha()) {
+        return data.clone();
+    }
+    let flattened = || -> Result<Option<bytes::Bytes>> {
+        let image = decode_standard_image_with_security_limits(data, limits)?;
+        let encoded = u64::try_from(data.len()).unwrap_or(u64::MAX);
+        validate_dynamic_image_additional_live_bytes(&image, limits, FLATTEN_ALPHA_BYTES_PER_PIXEL, encoded)?;
+        let Some(flattened) = flatten_alpha(&image) else {
+            return Ok(None);
+        };
+        let mut png = Vec::new();
+        flattened
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .map_err(|error| XbergError::parsing(format!("Failed to encode flattened image: {error}")))?;
+        Ok(Some(png.into()))
+    };
+    match flattened() {
+        Ok(Some(png)) => png,
+        Ok(None) => data.clone(),
+        Err(error) => {
+            tracing::debug!(%error, "transparent image could not be flattened for OCR");
+            data.clone()
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn bmp_with_declared_dimensions(width: u32, height: u32) -> Vec<u8> {
     use image::ImageEncoder;
