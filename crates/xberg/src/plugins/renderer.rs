@@ -14,9 +14,11 @@ use crate::types::internal::InternalDocument;
 ///
 /// The extraction pipeline reads this to decide whether the OCR text of an embedded picture
 /// goes into the document `content` and the page content. The default is what the plain
-/// rendering keeps: the text of paragraphs and of pictures.
+/// rendering keeps: the text of paragraphs and of pictures. A field left out of the JSON form
+/// takes its default; an unknown field is an error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[serde(default, deny_unknown_fields)]
 pub struct RendererCapabilities {
     /// The output holds the text of the paragraphs of the document.
     pub paragraph_text: bool,
@@ -242,6 +244,40 @@ mod tests {
         fn render(&self, doc: &crate::types::internal::InternalDocument) -> crate::Result<String> {
             Ok(format!("mock-{}-{}", self.format, doc.elements.len()))
         }
+    }
+
+    /// Host-language bridges pass the declaration as JSON. A renderer that names one field keeps
+    /// that declaration instead of losing it to the full default.
+    #[test]
+    fn capabilities_json_keeps_the_declared_field_and_defaults_the_rest() {
+        let parse = |json| serde_json::from_str::<RendererCapabilities>(json).expect("a partial declaration parses");
+
+        assert_eq!(
+            parse(r#"{"picture_text": false}"#),
+            RendererCapabilities {
+                paragraph_text: true,
+                picture_text: false,
+                page_content: false,
+            }
+        );
+        assert_eq!(
+            parse(r#"{"page_content": true}"#),
+            RendererCapabilities {
+                paragraph_text: true,
+                picture_text: true,
+                page_content: true,
+            }
+        );
+        assert_eq!(parse("{}"), RendererCapabilities::default());
+    }
+
+    /// With every field optional, a misspelled name would otherwise read as "declares nothing".
+    #[test]
+    fn capabilities_json_rejects_an_unknown_field() {
+        let error = serde_json::from_str::<RendererCapabilities>(r#"{"pictureText": false}"#)
+            .expect_err("a misspelled field is not a declaration");
+
+        assert!(error.to_string().contains("pictureText"), "{error}");
     }
 
     #[test]
