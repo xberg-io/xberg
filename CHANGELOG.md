@@ -229,6 +229,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (Rust):** `PdfError` no longer converts from lopdf 0.45 errors (`From<lopdf::Error>` of that release); the conversion from the lopdf version xberg depends on remains. The `lopdf` 0.45 dependency is dropped from the lock. (#3873)
 - **deps:** `deny.toml` sets `multiple-versions = "deny"` with a reasoned skip list of the duplicate crate versions that ship today, so a new duplicate fails the license/bans gate (`mise run rust:check:licenses`) instead of arriving unnoticed. (#3873)
 - **Breaking (engine):** `CacheBackend::get` returns `Result<Option<Bytes>>` instead of `Option<Vec<u8>>`, so a backend can report a failed read. The engine logs the error at `warn` and treats it as a cache miss; an extraction never fails because the cache did.
+- **ci:** the Rust unit suite runs as sharded legs in a new `rust-tests` job (three on macOS, two per Linux runner) and `rust` keeps the lint and check steps, because one leg ran 253-359 minutes against the 360 minute job limit. `XBERG_TEST_PHASES` and `XBERG_TEST_SHARD` select a slice in `scripts/ci/rust/run-unit-tests.sh`; unset, it runs everything as before, and `check-test-shards.sh` proves the slices cover every integration target once.
 
 ### Fixed
 

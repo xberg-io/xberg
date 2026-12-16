@@ -7,6 +7,7 @@ REPO_ROOT="${REPO_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
 
 source "$REPO_ROOT/scripts/lib/common.sh"
 source "$REPO_ROOT/scripts/lib/tessdata.sh"
+source "$SCRIPT_DIR/test-shards.sh"
 
 validate_repo_root "$REPO_ROOT" || exit 1
 
@@ -16,7 +17,39 @@ echo "=== Running Rust unit tests ==="
 
 setup_tessdata
 
+# The suite is too long for one hosted-runner job, so CI runs it as shards (ci-rust.yaml `rust-tests`).
+# XBERG_TEST_PHASES picks which parts this invocation runs and XBERG_TEST_SHARD ("<index>/<count>")
+# picks its slice of the xberg integration-test targets. Unset, everything runs, as before.
+#   lib          xberg --lib and --benches, then the JPEG recovery model tests
+#   integration  xberg --test targets, this shard's slice only
+#   workspace    the remaining workspace crates, tesseract exit tests, candle-ocr, gliner
+# The slices come from test-shards.sh; check-test-shards.sh proves they cover every target once. ~keep
+XBERG_TEST_PHASES="${XBERG_TEST_PHASES:-lib,integration,workspace}"
+XBERG_TEST_SHARD="${XBERG_TEST_SHARD:-0/1}"
+validate_test_shard "$XBERG_TEST_SHARD" || exit 1
+for phase in ${XBERG_TEST_PHASES//,/ }; do
+  case "$phase" in
+  lib | integration | workspace) ;;
+  *)
+    echo "XBERG_TEST_PHASES entries must be lib, integration or workspace, got '$phase'" >&2
+    exit 1
+    ;;
+  esac
+done
+has_phase() {
+  case ",$XBERG_TEST_PHASES," in
+  *",$1,"*) return 0 ;;
+  *) return 1 ;;
+  esac
+}
+if [ -z "${XBERG_TEST_PHASES//,/}" ]; then
+  echo "XBERG_TEST_PHASES selects no phase; refusing to run an empty suite" >&2
+  exit 1
+fi
+
 echo "Test environment configuration:"
+echo "  XBERG_TEST_PHASES: $XBERG_TEST_PHASES"
+echo "  XBERG_TEST_SHARD: $XBERG_TEST_SHARD"
 echo "  TESSDATA_PREFIX: ${TESSDATA_PREFIX:-not set}"
 echo "  RUST_BACKTRACE: ${RUST_BACKTRACE:-not set}"
 echo "  CARGO_TERM_COLOR: ${CARGO_TERM_COLOR:-not set}"
@@ -114,6 +147,20 @@ run_xberg_tests_in_chunks() {
     return 91
   fi
   echo "xberg integration-test targets: ${#tests[@]} (chunks of ${chunk_size})"
+  if has_phase integration; then
+    local -a slice=()
+    while IFS= read -r name; do
+      [ -n "$name" ] && slice+=("$name")
+    done < <(printf '%s\n' "${tests[@]}" | select_test_shard "$XBERG_TEST_SHARD")
+    if [ "${#slice[@]}" -eq 0 ]; then
+      echo "ERROR: shard $XBERG_TEST_SHARD selects no integration-test targets; refusing to run an empty shard" >&2
+      return 93
+    fi
+    tests=("${slice[@]}")
+    echo "xberg integration-test targets in shard $XBERG_TEST_SHARD: ${#tests[@]}"
+  else
+    tests=()
+  fi
 
   prune_test_binaries() {
     local pruned=0 found
@@ -132,9 +179,11 @@ run_xberg_tests_in_chunks() {
     [ "$pruned" -gt 0 ]
   }
 
-  RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$features" \
-    --lib --benches --verbose || status=$?
-  df -h "$target_dir" | tail -1 | sed 's/^/disk after lib+benches: /'
+  if has_phase lib; then
+    RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$features" \
+      --lib --benches --verbose || status=$?
+    df -h "$target_dir" | tail -1 | sed 's/^/disk after lib+benches: /'
+  fi
 
   local i=0
   while [ "$i" -lt "${#tests[@]}" ]; do
@@ -187,20 +236,30 @@ if ! {
     echo "Linux aarch64: using full-no-candle (full pulls candle -> gemm-f16 needs fullfp16)"
     xberg_test_features=full-no-candle,formula-recognition,classification-onnx,bundle-tessdata-eng
   fi
-  if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
-    run_xberg_tests_in_chunks "$xberg_test_features" || exit
-  else
-    RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features" --all-targets --verbose || exit
+  if has_phase lib || has_phase integration; then
+    if [ "$(uname -s)" = "Linux" ] || [ "$(uname -s)" = "Darwin" ]; then
+      run_xberg_tests_in_chunks "$xberg_test_features" || exit
+    else
+      RUST_BACKTRACE=full cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features" --all-targets --verbose || exit
+    fi
   fi
 
   # Reuse the warm library before cleanup; every model test must be collected and executed. ~keep
-  bash "$SCRIPT_DIR/run-jpeg-recovery-tests.sh" "$xberg_test_features" || exit
+  if has_phase lib; then
+    bash "$SCRIPT_DIR/run-jpeg-recovery-tests.sh" "$xberg_test_features" || exit
+  fi
+
+  # The workspace phase is last in this block, so a shard without it ends here. `exit` leaves only
+  # the pipeline's subshell: the status 0 reaches the `if !` below and falls through to completion. ~keep
+  has_phase workspace || exit 0
 
   # This leg links hundreds of integration-test binaries and benches. Keeping those completed
   # package outputs beside the different all-features workspace closure exhausted 109 GiB of
   # free space on ubuntu-latest. Remove only xberg's outputs; dependencies stay warm, and the
   # next leg must rebuild xberg with its own feature closure anyway. ~keep
-  cargo clean -p xberg || exit
+  if has_phase lib || has_phase integration; then
+    cargo clean -p xberg || exit
+  fi
 
   echo "=== cargo test --workspace (all features, excluding xberg) ==="
   extra_excludes=()

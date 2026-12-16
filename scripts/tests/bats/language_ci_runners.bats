@@ -20,7 +20,7 @@ setup() {
 	dd if=/dev/zero of="$REPO_ROOT/target/tessdata/osd.traineddata" bs=100000 count=1 2>/dev/null
 	export RUNNER_OS=fixture GITHUB_WORKSPACE="$REPO_ROOT" TMPDIR="$XBERG_WORK/tmp"
 	unset BUNDLE_PATH BUNDLE_GEMFILE PIP_STATUS PYTHON_STATUS BUNDLE_STATUS VENDOR_STATUS WASM_STATUS CC_STATUS POSIX_STATUS \
-		RUST_MIN_STACK CARGO_FAILURE_MATCH CARGO_LINKS_NOTHING JPEG_EMPTY_LIST TESSERACT_LISTED NODE_PATH RUSTFLAGS CARGO_ENCODED_RUSTFLAGS XBERG_PDFIUM_PREBUILT
+		RUST_MIN_STACK XBERG_TEST_PHASES XBERG_TEST_SHARD CARGO_FAILURE_MATCH CARGO_LINKS_NOTHING JPEG_EMPTY_LIST TESSERACT_LISTED NODE_PATH RUSTFLAGS CARGO_ENCODED_RUSTFLAGS XBERG_PDFIUM_PREBUILT
 	export METADATA_FIXTURE="$XBERG_WORK/metadata.json"
 	printf '{"target_directory":"%s/target","packages":[{"name":"xberg","targets":[{"name":"only-case","kind":["test"]}]}]}\n' \
 		"$REPO_ROOT" >"$METADATA_FIXTURE"
@@ -319,4 +319,79 @@ prepare_chunk_metadata() {
 	[ ! -e "$REPO_ROOT/target/debug/deps/second_case-def456" ]
 	xberg_assert_file "$REPO_ROOT/target/debug/deps/first_case-abc123.rlib" 'artifact bytes'
 	xberg_assert_file "$REPO_ROOT/target/debug/deps/unrelated-abc123" 'artifact bytes'
+}
+
+@test "Rust sharded runner should run only its slice of the sorted integration targets" {
+	prepare_chunk_metadata '[{"name":"delta","kind":["test"]},{"name":"alpha","kind":["test"]},{"name":"charlie","kind":["test"]},{"name":"bravo","kind":["test"]}]'
+	export XBERG_TEST_PHASES=integration XBERG_TEST_SHARD=1/2
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 0
+	xberg_assert_output_contains 'xberg integration-test targets in shard 1/2: 2'
+	[ "$(grep -c -- '--test ' "$XBERG_TRACE")" -eq 2 ]
+	grep -Fq -- '--test bravo --verbose' "$XBERG_TRACE"
+	grep -Fq -- '--test delta --verbose' "$XBERG_TRACE"
+	refute_trace_pattern '--lib --benches'
+	refute_trace_pattern '--workspace'
+	refute_trace_pattern '^cargo clean '
+	refute_trace_pattern 'english_recovery_tests'
+	xberg_assert_output_contains '=== Tests complete ==='
+}
+
+@test "Rust sharded runner should select every target exactly once across shards" {
+	prepare_chunk_metadata '[{"name":"delta","kind":["test"]},{"name":"alpha","kind":["test"]},{"name":"charlie","kind":["test"]},{"name":"bravo","kind":["test"]}]'
+	export XBERG_TEST_PHASES=integration
+	for shard in 0/2 1/2; do
+		export XBERG_TEST_SHARD=$shard
+		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+		xberg_assert_status 0
+	done
+	for target in alpha bravo charlie delta; do
+		[ "$(grep -c -- "--test $target --verbose" "$XBERG_TRACE")" -eq 1 ]
+	done
+}
+
+@test "Rust sharded runner should refuse a shard that selects no integration target" {
+	prepare_chunk_metadata '[{"name":"only","kind":["test"]}]'
+	export XBERG_TEST_PHASES=integration XBERG_TEST_SHARD=1/2
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains 'shard 1/2 selects no integration-test targets'
+	refute_trace_pattern '^cargo test '
+}
+
+@test "Rust sharded runner should run the lib phase without integration targets or the workspace" {
+	export XBERG_TEST_PHASES=lib
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 0
+	grep -Fq -- '--lib --benches --verbose' "$XBERG_TRACE"
+	xberg_assert_output_contains 'JPEG recovery model tests expected 9, passed 9'
+	refute_trace_pattern '--test '
+	refute_trace_pattern '--workspace'
+	refute_trace_pattern '^cargo clean '
+}
+
+@test "Rust sharded runner should run the workspace phase without any xberg crate target" {
+	export XBERG_TEST_PHASES=workspace
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 0
+	grep -Fq -- '--workspace' "$XBERG_TRACE"
+	grep -Fq -- '-p xberg-gliner' "$XBERG_TRACE"
+	refute_trace_pattern '-p xberg --features'
+	refute_trace_pattern '^cargo clean '
+	xberg_assert_output_contains '=== Tests complete ==='
+}
+
+@test "Rust sharded runner should reject an unknown phase or a malformed shard before running anything" {
+	export XBERG_TEST_PHASES=integrations
+	run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+	xberg_assert_status 1
+	xberg_assert_output_contains "got 'integrations'"
+	unset XBERG_TEST_PHASES
+	for shard in 2/2 0/0 1 a/b; do
+		export XBERG_TEST_SHARD=$shard
+		run "$BASH" "$REPOSITORY_ROOT/scripts/ci/rust/run-unit-tests.sh"
+		xberg_assert_status 1
+		xberg_assert_output_contains 'XBERG_TEST_SHARD'
+	done
+	[ ! -s "$XBERG_TRACE" ]
 }
