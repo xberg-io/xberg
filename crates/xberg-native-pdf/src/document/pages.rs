@@ -374,7 +374,7 @@ impl PdfDocument {
     /// node later among such kids that miscounts goes unseen here.
     fn page_count_disagreeing_with(&self, declared: usize) -> Option<usize> {
         let root = self
-            .catalog()
+            .catalog_shared()
             .ok()
             .and_then(|catalog| catalog.as_dict()?.get("Pages")?.as_reference())
             .and_then(|pages_ref| self.load_object_shared(pages_ref).ok())?;
@@ -932,7 +932,7 @@ impl PdfDocument {
         let generation = self.page_cache_generation();
         let mut pages = Vec::new();
         let mut damaged = true;
-        if let Ok(catalog) = self.catalog()
+        if let Ok(catalog) = self.catalog_shared()
             && let Some(pages_ref) = catalog
                 .as_dict()
                 .and_then(|catalog| catalog.get("Pages"))
@@ -1019,7 +1019,7 @@ impl PdfDocument {
                 id: obj_num,
                 generation: 0,
             };
-            if let Ok(obj) = self.load_object(obj_ref)
+            if let Ok(obj) = self.load_object_shared(obj_ref)
                 && let Some(dict) = obj.as_dict()
                 && let Some(type_obj) = dict.get("Type")
                 && let Some(type_name) = type_obj.as_name()
@@ -1041,7 +1041,7 @@ impl PdfDocument {
                 id: obj_num,
                 generation: 0,
             };
-            if let Ok(obj) = self.load_object(obj_ref)
+            if let Ok(obj) = self.load_object_shared(obj_ref)
                 && let Some(dict) = obj.as_dict()
             {
                 let has_no_type = dict.get("Type").is_none();
@@ -1064,10 +1064,10 @@ impl PdfDocument {
         }
 
         if pages.is_empty()
-            && let Ok(catalog) = self.catalog()
+            && let Ok(catalog) = self.catalog_shared()
             && let Some(catalog_dict) = catalog.as_dict()
             && let Some(pages_ref) = catalog_dict.get("Pages").and_then(|p| p.as_reference())
-            && let Ok(pages_obj) = self.load_object(pages_ref)
+            && let Ok(pages_obj) = self.load_object_shared(pages_ref)
             && let Some(pages_dict) = pages_obj.as_dict()
             && let Some(kids) = pages_dict.get("Kids").and_then(|k| k.as_array())
         {
@@ -1077,7 +1077,7 @@ impl PdfDocument {
                     if kid_ref == pages_ref {
                         continue;
                     }
-                    if let Ok(kid_obj) = self.load_object(kid_ref)
+                    if let Ok(kid_obj) = self.load_object_shared(kid_ref)
                         && let Some(kid_dict) = kid_obj.as_dict()
                     {
                         let is_pages_node = kid_dict

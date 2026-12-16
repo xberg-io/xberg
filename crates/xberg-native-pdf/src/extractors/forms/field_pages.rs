@@ -1,81 +1,35 @@
 //! Which page each form field sits on.
 
-use super::{FormExtractor, FormField, MAX_FIELD_DEPTH};
+use super::{FormExtractor, FormField};
 use crate::document::PdfDocument;
 use crate::object::{Object, ObjectRef};
 use std::collections::HashMap;
-
-/// The pages that the widgets of one field subtree sit on.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Placement {
-    /// No widget seen yet: the identity of `merge`.
-    Empty,
-    Page(usize),
-    /// A widget on no page, widgets on different pages, or a subtree that could not be read.
-    Unresolved,
-}
-
-impl Placement {
-    fn merge(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Empty, other) => other,
-            (this, Self::Empty) => this,
-            (this, other) if this == other => this,
-            _ => Self::Unresolved,
-        }
-    }
-}
 
 struct PageLookup<'a> {
     doc: &'a PdfDocument,
     pages: HashMap<ObjectRef, usize>,
     /// Built on the first widget placed.
     annotated: Option<HashMap<ObjectRef, usize>>,
-    /// Also ends a `/Kids` cycle: a field reads as `Unresolved` while its subtree is walked, so a
-    /// field that reaches itself through its kids gets no page.
-    placements: HashMap<ObjectRef, Placement>,
 }
 
 impl PageLookup<'_> {
-    fn place(&mut self, field: ObjectRef, depth: usize) -> Placement {
-        if let Some(placement) = self.placements.get(&field) {
-            return *placement;
-        }
-        if depth > MAX_FIELD_DEPTH {
-            return Placement::Unresolved;
-        }
-        self.placements.insert(field, Placement::Unresolved);
-        let placement = self.read_placement(field, depth);
-        self.placements.insert(field, placement);
-        placement
-    }
-
-    fn read_placement(&mut self, field: ObjectRef, depth: usize) -> Placement {
-        let Ok(object) = self.doc.load_object_shared(field) else {
-            return Placement::Unresolved;
-        };
-        let Some(dict) = object.as_dict() else {
-            return Placement::Unresolved;
-        };
-        let kids = dict
+    fn place(&mut self, field: ObjectRef) -> Option<usize> {
+        let object = self.doc.load_object_shared(field).ok()?;
+        let dict = object.as_dict()?;
+        // A field with kids has no widget of its own, so it has no page; each kid is its own row.
+        let has_kids = dict
             .get("Kids")
-            .and_then(|kids| FormExtractor::resolve_object(self.doc, kids).ok());
-        if let Some(kids) = kids.as_ref().and_then(Object::as_array).filter(|kids| !kids.is_empty()) {
-            return kids
-                .iter()
-                .filter_map(Object::as_reference)
-                .fold(Placement::Empty, |placement, kid| {
-                    placement.merge(self.place(kid, depth + 1))
-                });
+            .and_then(|kids| FormExtractor::resolve_object(self.doc, kids).ok())
+            .is_some_and(|kids| kids.as_array().is_some_and(|kids| !kids.is_empty()));
+        if has_kids {
+            return None;
         }
         // `/P` is optional and some writers set it to the wrong page, so it only backs up `/Annots`.
-        self.annotated_page(field)
-            .or_else(|| {
-                dict.get("P")
-                    .and_then(Object::as_reference)
-                    .and_then(|page| self.pages.get(&page).copied())
-            })
-            .map_or(Placement::Unresolved, Placement::Page)
+        self.annotated_page(field).or_else(|| {
+            dict.get("P")
+                .and_then(Object::as_reference)
+                .and_then(|page| self.pages.get(&page).copied())
+        })
     }
 
     /// The first page whose `/Annots` holds `widget`.
@@ -111,7 +65,7 @@ impl FormExtractor {
     /// The 0-based page of each field in `fields`, in the same order.
     ///
     /// A widget is on the page whose `/Annots` holds it, otherwise on the page its `/P` names. A
-    /// field with several widgets has a page only when they all share it.
+    /// field with kids has no widget of its own and no page.
     pub fn field_page_indices(doc: &PdfDocument, fields: &[FormField]) -> Vec<Option<usize>> {
         if fields.is_empty() {
             return Vec::new();
@@ -120,14 +74,7 @@ impl FormExtractor {
             doc,
             pages: doc.page_indices_by_ref(),
             annotated: None,
-            placements: HashMap::new(),
         };
-        fields
-            .iter()
-            .map(|field| match lookup.place(field.object_ref?, 0) {
-                Placement::Page(index) => Some(index),
-                Placement::Empty | Placement::Unresolved => None,
-            })
-            .collect()
+        fields.iter().map(|field| lookup.place(field.object_ref?)).collect()
     }
 }
