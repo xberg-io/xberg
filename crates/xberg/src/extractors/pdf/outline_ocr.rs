@@ -45,7 +45,7 @@ pub(super) fn candidates(
     }
     let mut raster = super::ocr::VisibleRasterProof::new(config);
     let mut pages = OutlinedPages::default();
-    for (page, margin_only) in boundaries
+    for (page, margin_only, hidden) in boundaries
         .iter()
         .take_while(|_| config.cancel_token.as_ref().is_none_or(|token| !token.is_cancelled()))
         .filter_map(|boundary| {
@@ -69,21 +69,20 @@ pub(super) fn candidates(
             // judges the picture and refuses it when text that paints lies on its ink. An outlined page
             // qualifies without the picture, so it does not spend the pixel budget that the raster proof
             // shares between the pages. ~keep
-            // Hidden text that no OCR read can hold goes to the band rule, which puts each such line
-            // before the read once, so the layer words and the picture words both reach the output. ~keep
+            // A layer that paints nothing is judged first by the hidden-layer probe; the band rule reads
+            // only a page the probe leaves, and puts each hidden line that the read lacks before it once. ~keep
             let scan = !outlined && raster.has_prose_picture(doc, index);
-            (outlined || scan).then(|| {
-                (
-                    page,
-                    margin_only || (scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index)),
-                )
-            })
+            let hidden = scan && super::ocr::VisibleRasterProof::paints_no_text(doc, index);
+            (outlined || scan).then_some((page, margin_only || hidden, hidden))
         })
     {
         if margin_only {
             pages.margin_only.push(page);
         } else {
             pages.sparse_body.push(page);
+        }
+        if hidden {
+            pages.hidden_layer.push(page);
         }
     }
     pages
@@ -835,10 +834,15 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_of_prose_whose_text_layer_paints_nothing_takes_the_band_rule() {
+    fn a_picture_of_prose_whose_text_layer_paints_nothing_goes_to_the_probe_then_the_band_rule() {
         let hidden = |content: String| content.replace("BT /F1 12 Tf", "BT /F1 12 Tf 3 Tr");
         let pages = pages_of(&scanned_page_edited(hidden, ""), SCAN_TEXT);
         assert_eq!(pages.margin_only, vec![1], "{:?}", pages.sparse_body);
+        assert_eq!(
+            pages.hidden_layer,
+            vec![1],
+            "the hidden-layer probe judges the page first"
+        );
         assert!(pages.sparse_body.is_empty());
     }
 
@@ -872,6 +876,7 @@ mod tests {
             let (page, text) = scan_with_layer_of(total);
             let pages = pages_of(&page, &text);
             assert_eq!(pages.margin_only, listed, "a layer of {total} characters");
+            assert!(pages.hidden_layer.is_empty(), "a painted layer is not a hidden one");
             assert!(pages.sparse_body.is_empty());
         }
     }

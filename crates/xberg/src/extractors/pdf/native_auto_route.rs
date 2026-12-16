@@ -58,6 +58,8 @@ pub(super) async fn route_auto_fallback(
     native_text: String,
     scope: GateScope,
 ) -> Result<(String, ExtractionMethod)> {
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    let hidden_layers = judge_hidden_layers_first(route, &native_text).await?;
     let (outcome, gate) = evaluate_auto_gate(route, routing, &native_text, scope).await?;
     let (total_chars, alnum_ws_chars, alnum_ws_ratio) = (gate.total_chars, gate.alnum_ws_chars, gate.alnum_ws_ratio);
     let routed = match outcome {
@@ -88,8 +90,12 @@ pub(super) async fn route_auto_fallback(
         #[cfg(not(all(feature = "ocr", not(target_arch = "wasm32"))))]
         ocr::OcrGateOutcome::UseNative => (native_text, ExtractionMethod::Native),
         #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
-        ocr::OcrGateOutcome::UseNative => probe_hidden_layers(route, routing, native_text).await?,
+        ocr::OcrGateOutcome::UseNative => {
+            probe_hidden_layers(route, routing, native_text, &hidden_layers.judged).await?
+        }
     };
+    #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+    let routed = put_hidden_layer_reads(route.boundaries, routing, routed, hidden_layers.reads);
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     let routed = read_picture_pages(route, routing, routed, &gate).await?;
     Ok(routed)
@@ -976,37 +982,132 @@ async fn probe_hidden_layers(
     route: &OcrRouteInputs<'_>,
     routing: &mut OcrRoutingState,
     native_text: String,
+    judged: &[u32],
 ) -> Result<(String, ExtractionMethod)> {
     let (content, config, pdf_metadata, boundaries) =
         (route.content, route.config, route.pdf_metadata, route.boundaries);
-    let probe = ocr::probe_incomplete_hidden_layers(
-        &native_text,
-        boundaries.unwrap_or(&[]),
-        pdf_metadata.pdf_specific.scanned_pages.as_deref().unwrap_or(&[]),
-        content,
-        config,
-    )
-    .await?;
+    let scanned: Vec<u32> = pdf_metadata
+        .pdf_specific
+        .scanned_pages
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .copied()
+        .filter(|page| !judged.contains(page))
+        .collect();
+    let probe =
+        ocr::probe_incomplete_hidden_layers(&native_text, boundaries.unwrap_or(&[]), &scanned, content, config).await?;
     Ok(if let Some(mixed_run) = probe {
-        let (text, replacements, _, _, _, _, preprocessing, confidence, warnings, page_failures) = mixed_run.output;
+        let (text, reads) = HiddenLayerReads::from_run(mixed_run);
+        let replacements = reads.adopt(routing);
         let method = extraction_method_after_mixed_ocr(&replacements);
-        routing.preprocessing_by_page.extend(
-            preprocessing
-                .into_iter()
-                .filter(|(page, _)| replacements.contains_key(page)),
-        );
-        routing.confidence_by_page.extend(
-            confidence
-                .into_iter()
-                .filter(|(page, _)| replacements.contains_key(page)),
-        );
-        routing.fallback_warnings.extend(warnings);
-        routing.page_failures.extend(page_failures);
         routing.results_map = Some(replacements);
         (text, method)
     } else {
         (native_text, ExtractionMethod::Native)
     })
+}
+
+/// What a run of the hidden-layer probe put in place of the layers it replaced, kept apart from the routing
+/// state until the route decides which of those pages keep the probe's read.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct HiddenLayerReads {
+    pages: ahash::AHashMap<u32, String>,
+    preprocessing: ahash::AHashMap<u32, crate::types::ImagePreprocessingMetadata>,
+    confidence: ahash::AHashMap<u32, crate::types::page::PageOcrConfidence>,
+    warnings: Vec<crate::types::ProcessingWarning>,
+    page_failures: Vec<crate::types::OcrPageFailure>,
+}
+
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+impl HiddenLayerReads {
+    /// The probe's text and its reads. The probe publishes text only, so the tables of its read are dropped.
+    fn from_run(run: ocr::MixedOcrRun) -> (String, Self) {
+        let (text, pages, _, _, _, _, preprocessing, confidence, warnings, page_failures) = run.output;
+        let reads = Self {
+            pages,
+            preprocessing,
+            confidence,
+            warnings,
+            page_failures,
+        };
+        (text, reads)
+    }
+
+    /// Moves the warnings, the page failures and the per-page OCR facts of the kept pages into `routing`,
+    /// and returns the kept pages' reads.
+    fn adopt(self, routing: &mut OcrRoutingState) -> ahash::AHashMap<u32, String> {
+        let pages = self.pages;
+        routing.preprocessing_by_page.extend(
+            self.preprocessing
+                .into_iter()
+                .filter(|(page, _)| pages.contains_key(page)),
+        );
+        routing
+            .confidence_by_page
+            .extend(self.confidence.into_iter().filter(|(page, _)| pages.contains_key(page)));
+        routing.fallback_warnings.extend(self.warnings);
+        routing.page_failures.extend(self.page_failures);
+        pages
+    }
+}
+
+/// The pages the hidden-layer probe judged before the band rule, and the reads it put in place of their layers.
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+struct HiddenLayerJudgement {
+    judged: Vec<u32>,
+    reads: HiddenLayerReads,
+}
+
+/// Lets the hidden-layer probe judge the pages whose text layer paints nothing before the band rule reads
+/// them. A page whose layer the probe completes or replaces leaves the margin-only list; the band rule
+/// reads the others: a font the probe cannot audit, or a layer that holds words the read lacks. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+async fn judge_hidden_layers_first(route: &mut OcrRouteInputs<'_>, native_text: &str) -> Result<HiddenLayerJudgement> {
+    let judged = std::mem::take(&mut route.outlined_ocr_pages.hidden_layer);
+    let probe = ocr::probe_incomplete_hidden_layers(
+        native_text,
+        route.boundaries.unwrap_or(&[]),
+        &judged,
+        route.content,
+        route.config,
+    )
+    .await?;
+    let reads = probe.map(|run| HiddenLayerReads::from_run(run).1).unwrap_or_default();
+    route
+        .outlined_ocr_pages
+        .margin_only
+        .retain(|page| !reads.pages.contains_key(page));
+    Ok(HiddenLayerJudgement { judged, reads })
+}
+
+/// Puts the probe's reads in place of their pages in the routed text. A page the route read itself keeps
+/// that read with its tables, and a whole-document read holds every page. ~keep
+#[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
+fn put_hidden_layer_reads(
+    boundaries: Option<&[crate::types::PageBoundary]>,
+    routing: &mut OcrRoutingState,
+    (text, method): (String, ExtractionMethod),
+    mut reads: HiddenLayerReads,
+) -> (String, ExtractionMethod) {
+    if method == ExtractionMethod::Ocr {
+        return (text, method);
+    }
+    if let Some(read) = routing.results_map.as_ref() {
+        reads.pages.retain(|page, _| !read.contains_key(page));
+    }
+    let Some(bounds) = boundaries.filter(|_| !reads.pages.is_empty()) else {
+        return (text, method);
+    };
+    let current = routing.results_map.as_ref().map_or_else(
+        || bounds.to_vec(),
+        |accepted| ocr::boundaries_after_replacements(bounds, accepted),
+    );
+    let pages = reads.adopt(routing);
+    let text = ocr::apply_ocr_page_replacements(&text, &current, &pages);
+    routing.results_map.get_or_insert_with(Default::default).extend(pages);
+    (text, ExtractionMethod::Mixed)
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -1074,7 +1175,7 @@ mod outlined_pages_tests {
         OutlinedPages {
             sparse_body: sparse_body.to_vec(),
             margin_only: margin_only.to_vec(),
-            band_kept: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -1238,5 +1339,60 @@ mod held_inputs_tests {
     #[test]
     fn the_automatic_route_holds_nothing_when_no_page_keeps_native_text() {
         assert_eq!(held_provider(Vec::new()), None);
+    }
+}
+
+#[cfg(all(test, feature = "ocr", not(target_arch = "wasm32")))]
+mod hidden_layer_reads_tests {
+    use super::*;
+
+    const NATIVE: &str = "aaa\n\nbbb";
+
+    fn bounds() -> Vec<crate::types::PageBoundary> {
+        [(0, 3, 1), (5, 8, 2)]
+            .map(|(byte_start, byte_end, page_number)| crate::types::PageBoundary {
+                byte_start,
+                byte_end,
+                page_number,
+            })
+            .to_vec()
+    }
+
+    fn reads(pages: &[(u32, &str)]) -> HiddenLayerReads {
+        HiddenLayerReads {
+            pages: pages.iter().map(|&(page, text)| (page, text.to_owned())).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_probe_read_takes_the_place_of_its_page_in_native_text() {
+        let mut routing = OcrRoutingState::default();
+        let routed = (NATIVE.to_owned(), ExtractionMethod::Native);
+        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(2, "XYZW")]));
+        assert_eq!(put, ("aaa\n\nXYZW".to_owned(), ExtractionMethod::Mixed));
+        assert_eq!(routing.results_map.unwrap().get(&2).map(String::as_str), Some("XYZW"));
+    }
+
+    #[test]
+    fn a_page_the_route_read_keeps_that_read_and_shifts_the_next_page() {
+        let mut routing = OcrRoutingState {
+            results_map: Some([(1, "AAAAA".to_owned())].into_iter().collect()),
+            ..Default::default()
+        };
+        let routed = ("AAAAA\n\nbbb".to_owned(), ExtractionMethod::Mixed);
+        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(1, "q"), (2, "XYZW")]));
+        assert_eq!(put, ("AAAAA\n\nXYZW".to_owned(), ExtractionMethod::Mixed));
+        let map = routing.results_map.unwrap();
+        assert_eq!((map[&1].as_str(), map[&2].as_str()), ("AAAAA", "XYZW"));
+    }
+
+    #[test]
+    fn a_whole_document_read_takes_no_probe_read() {
+        let mut routing = OcrRoutingState::default();
+        let routed = ("whole read".to_owned(), ExtractionMethod::Ocr);
+        let put = put_hidden_layer_reads(Some(&bounds()), &mut routing, routed, reads(&[(2, "XYZW")]));
+        assert_eq!(put, ("whole read".to_owned(), ExtractionMethod::Ocr));
+        assert!(routing.results_map.is_none());
     }
 }
