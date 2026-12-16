@@ -2219,7 +2219,11 @@ impl TableContext {
     /// Pad each row that lost a deleted cell out to the widest row, so a cell deleted from one
     /// row leaves it as wide as its neighbours while a column deleted from every row leaves no
     /// empty column behind.
-    fn pad_rows_with_deleted_cells(&mut self, budget: &mut SecurityBudget, retained: bool) -> Result<(), SecurityError> {
+    fn pad_rows_with_deleted_cells(
+        &mut self,
+        budget: &mut SecurityBudget,
+        retained: bool,
+    ) -> Result<(), SecurityError> {
         let width = |row: &TableRow| -> u32 {
             row.cells
                 .iter()
@@ -3615,7 +3619,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<(Vec<String>, BodyHyperlinks), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true)?;
+        let mut out = self.parse_body_elements(&mut reader, None, budget, &mut document.warnings, true, true)?;
         insert_missing_inline_drawing_page_breaks(
             &mut out.elements,
             &out.drawings,
@@ -3662,6 +3666,7 @@ impl<R: Read + Seek> DocxParser<R> {
         budget: &mut SecurityBudget,
         warnings: &mut Vec<crate::types::ProcessingWarning>,
         track_hyperlinks: bool,
+        retains_tables: bool,
     ) -> Result<BodyParseOutputs, DocxParseError> {
         use crate::types::revisions::{
             DiffLine, DocumentRevision, PropertyChange, RevisionAnchor, RevisionDelta, RevisionKind,
@@ -4489,7 +4494,8 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:tbl" => {
                             if let Some(mut completed_ctx) = table_stack.pop() {
-                                completed_ctx.pad_rows_with_deleted_cells(budget, table_stack.is_empty())?;
+                                completed_ctx
+                                    .pad_rows_with_deleted_cells(budget, retains_tables && table_stack.is_empty())?;
                                 let completed_table = completed_ctx.table;
                                 let completed_note_refs = completed_ctx.note_refs;
                                 if let Some(parent_ctx) = table_stack.last_mut() {
@@ -4838,7 +4844,7 @@ impl<R: Read + Seek> DocxParser<R> {
     ) -> Result<(), DocxParseError> {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(false);
-        let out = self.parse_body_elements(&mut reader, None, budget, warnings, false)?;
+        let out = self.parse_body_elements(&mut reader, None, budget, warnings, false, true)?;
         header_footer.paragraphs = out.paragraphs;
         header_footer.tables = out.tables;
         Ok(())
@@ -4882,7 +4888,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                     }
                     let stop_tag = e.name().as_ref().to_string();
-                    let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false)?;
+                    let out = self.parse_body_elements(&mut reader, Some(stop_tag), budget, warnings, false, false)?;
 
                     if !is_separator && id != "-1" && id != "0" {
                         let mut paragraphs = out.paragraphs;
@@ -4938,8 +4944,14 @@ impl<R: Read + Seek> DocxParser<R> {
                             _ => {}
                         }
                     }
-                    let out =
-                        self.parse_body_elements(&mut reader, Some("w:comment".to_string()), budget, warnings, false)?;
+                    let out = self.parse_body_elements(
+                        &mut reader,
+                        Some("w:comment".to_string()),
+                        budget,
+                        warnings,
+                        false,
+                        false,
+                    )?;
                     let mut paragraphs = out.paragraphs;
                     for table in out.tables {
                         for row in table.rows {
@@ -7469,6 +7481,32 @@ mod tests {
         let table = wrap_body(&format!("<w:tbl><w:tr><w:tc>{inner}<w:p/></w:tc></w:tr></w:tbl>"));
 
         assert!(try_parse_xml_with_budget(&table, &mut budget).is_ok());
+    }
+
+    /// Footnotes, endnotes and comments are read as text only; the extractor builds no grid for
+    /// their tables, so padding their rows is not charged against `max_table_cells`.
+    #[test]
+    fn test_note_table_row_padding_is_not_charged() {
+        let xml = r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="2"><w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:footnote></w:footnotes>"#;
+        let parser_struct = DocxParser {
+            archive: zip::ZipArchive::new(std::io::Cursor::new(create_minimal_zip())).unwrap(),
+            relationships: AHashMap::new(),
+            styles: None,
+            theme: None,
+            namespace_failures: Vec::new(),
+            options: ParseOptions::default(),
+        };
+        let mut notes = Vec::new();
+        // Two physical cells; the second row would add one padded position.
+        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_table_cells: 2,
+            ..Default::default()
+        });
+        let mut warnings = Vec::new();
+
+        let parsed = parser_struct.parse_notes(xml, &mut notes, NoteType::Footnote, &mut budget, &mut warnings);
+
+        assert!(parsed.is_ok(), "{parsed:?}");
     }
 
     #[test]
