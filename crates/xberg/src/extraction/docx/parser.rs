@@ -2219,7 +2219,7 @@ impl TableContext {
     /// Pad each row that lost a deleted cell out to the widest row, so a cell deleted from one
     /// row leaves it as wide as its neighbours while a column deleted from every row leaves no
     /// empty column behind.
-    fn pad_rows_with_deleted_cells(&mut self, budget: &mut SecurityBudget) -> Result<(), SecurityError> {
+    fn pad_rows_with_deleted_cells(&mut self, budget: &mut SecurityBudget, retained: bool) -> Result<(), SecurityError> {
         let width = |row: &TableRow| -> u32 {
             row.cells
                 .iter()
@@ -2235,12 +2235,9 @@ impl TableContext {
                 row.cells.push(TableCell::grid_padding(missing));
             }
         }
-        // The extractor pads the rows of a merged table to the widest row, so those cells count too.
-        let merged = self.table.rows.iter().flat_map(|row| &row.cells).any(|cell| {
-            cell.properties
-                .as_ref()
-                .is_some_and(|p| p.grid_span.is_some_and(|span| span > 1) || p.v_merge.is_some())
-        });
+        // The extractor pads the rows of a retained table it reads as merged to the widest row, so
+        // those cells count too. A nested table is flattened into paragraphs and is never padded.
+        let merged = retained && self.table.merged_cell_spans().is_some();
         if merged {
             let missing = self
                 .table
@@ -4492,7 +4489,7 @@ impl<R: Read + Seek> DocxParser<R> {
                         }
                         "w:tbl" => {
                             if let Some(mut completed_ctx) = table_stack.pop() {
-                                completed_ctx.pad_rows_with_deleted_cells(budget)?;
+                                completed_ctx.pad_rows_with_deleted_cells(budget, table_stack.is_empty())?;
                                 let completed_table = completed_ctx.table;
                                 let completed_note_refs = completed_ctx.note_refs;
                                 if let Some(parent_ctx) = table_stack.last_mut() {
@@ -7443,6 +7440,35 @@ mod tests {
             "<w:tbl>{single}<w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl>"
         ));
         assert!(try_parse_xml_with_budget(&ragged, &mut budget_for(102 + 2)).is_ok());
+    }
+
+    /// A `vMerge` start with no continuation merges nothing, so the extractor leaves the table
+    /// ragged and the parser charges no padding for it.
+    #[test]
+    fn test_lone_vertical_merge_start_charges_no_row_padding() {
+        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_table_cells: 4,
+            ..Default::default()
+        });
+        let restart = r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr>"#;
+        let wide = "<w:tr><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc><w:tc><w:p/></w:tc></w:tr>";
+        let table = wrap_body(&format!("<w:tbl>{restart}{wide}</w:tbl>"));
+
+        assert!(try_parse_xml_with_budget(&table, &mut budget).is_ok());
+    }
+
+    /// A nested table is flattened into its outer cell's paragraphs, so its rows are not padded
+    /// and the padding is not charged.
+    #[test]
+    fn test_nested_table_row_padding_is_not_charged() {
+        let mut budget = SecurityBudget::from_limits(&crate::extractors::security::SecurityLimits {
+            max_table_cells: 5,
+            ..Default::default()
+        });
+        let inner = r#"<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#;
+        let table = wrap_body(&format!("<w:tbl><w:tr><w:tc>{inner}<w:p/></w:tc></w:tr></w:tbl>"));
+
+        assert!(try_parse_xml_with_budget(&table, &mut budget).is_ok());
     }
 
     #[test]
