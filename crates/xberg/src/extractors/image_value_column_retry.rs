@@ -341,6 +341,77 @@ mod tests {
 
     /// Real tesseract on the rasters of the evalmatch monospace PDFs, committed as PNGs. The PDFs
     /// name the unembedded font Courier, so rendering them depends on the fonts of the host.
+    /// Reads a split table with automatic segmentation and a whole one with PSM 4, so the page
+    /// path's wiring is pinned without tesseract, whose output depends on the host's data.
+    struct SplitUnlessSingleColumn;
+
+    impl Plugin for SplitUnlessSingleColumn {
+        fn name(&self) -> &str {
+            "split-unless-single-column"
+        }
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for SplitUnlessSingleColumn {
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let psm = config.tesseract_config.as_ref().and_then(|tesseract| tesseract.psm);
+            Ok(match psm {
+                Some(4) => document("whole rows", &[]),
+                _ => document("split rows", &split_table()),
+            })
+        }
+    }
+
+    #[cfg(feature = "ocr")]
+    #[tokio::test]
+    async fn should_reread_a_split_page_only_when_it_is_not_a_whole_page_raster() {
+        use super::super::{SparseRetryPolicy, process_whole_image_ocr_with_sparse_retry};
+
+        let backend: Arc<dyn OcrBackend> = Arc::new(SplitUnlessSingleColumn);
+        let config = OcrConfig {
+            backend: "tesseract".into(),
+            ..Default::default()
+        };
+        let read = |whole_page_raster| {
+            let backend = backend.clone();
+            let config = config.clone();
+            async move {
+                process_whole_image_ocr_with_sparse_retry(
+                    &backend,
+                    Arc::new(vec![1]),
+                    &config,
+                    &config,
+                    SparseRetryPolicy {
+                        whole_page_raster,
+                        allow_standard_retry: false,
+                    },
+                    None,
+                )
+                .await
+                .expect("OCR must succeed")
+                .content
+            }
+        };
+
+        assert_eq!(read(false).await, "whole rows");
+        assert_eq!(read(true).await, "split rows");
+    }
+
     #[cfg(feature = "ocr")]
     mod tesseract_pages {
         use super::super::super::{
