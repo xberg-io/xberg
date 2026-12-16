@@ -7,9 +7,8 @@
 //! recovery decides: the clause is named in the test.
 
 use super::{
-    FULL_WIDTH_FURNITURE_FRACTION, MAX_GUTTER_CROSSING_LINES, MIN_DENSE_COLUMN_GUTTER_FRACTION,
-    MIN_DENSE_COLUMN_GUTTER_PTS, MIN_DENSE_COLUMN_SPLIT_LINES, group_into_lines, recover_split_crossed_by_many_lines,
-    spans_sorted_top_to_bottom,
+    FULL_WIDTH_FURNITURE_FRACTION, MIN_DENSE_COLUMN_GUTTER_FRACTION, MIN_DENSE_COLUMN_GUTTER_PTS,
+    MIN_DENSE_COLUMN_SPLIT_LINES, group_into_lines, recover_split_crossed_by_many_lines, spans_sorted_top_to_bottom,
 };
 use xberg_native_pdf::geometry::Rect;
 use xberg_native_pdf::layout::TextSpan;
@@ -84,15 +83,28 @@ fn prose_columns() -> Vec<TextSpan> {
     )
 }
 
-/// The same columns with the rows 1.8pt apart in where they end: the shared gap is 287.1 to 306.3, and a start
-/// reaches it only from the 1.8pt before 287.1 or the 1.8pt after 306.3.
-fn prose_columns_with_a_narrow_window() -> Vec<TextSpan> {
+/// The same columns with the rows a little apart in where they end: the left text of the rows ends at `left_ends.0`
+/// or `left_ends.1` and the right text starts at `right_starts.0` or `right_starts.1`. A start reaches the shared
+/// gap only from inside one of those two windows.
+fn prose_columns_with_a_narrow_window(left_ends: (f32, f32), right_starts: (f32, f32)) -> Vec<TextSpan> {
     two_columns(
         None,
-        |row| if even(row) { 285.3 } else { 287.1 },
-        |row| if even(row) { 306.3 } else { 308.1 },
+        |row| if even(row) { left_ends.0 } else { left_ends.1 },
+        |row| if even(row) { right_starts.0 } else { right_starts.1 },
         |_| 550.0,
     )
+}
+
+/// Three columns with a heading, narrower than the furniture width, over the left gap and none over the right gap.
+fn three_columns_with_a_heading_over_the_left_gap() -> Vec<TextSpan> {
+    let mut spans = three_columns();
+    spans.push(text_span(
+        "a heading set over the left gutter",
+        150.0,
+        row_y(ROWS),
+        110.0,
+    ));
+    spans
 }
 
 /// Three columns, 60 to 200, 210 to 390 and 400 to 550, with a shared gap of 10pt between each pair (200 to 210
@@ -180,10 +192,10 @@ fn a_split_that_fewer_lines_cross_than_a_column_needs_is_kept() {
 }
 
 #[test]
-fn a_gap_that_more_than_the_crossing_limit_of_lines_cross_is_not_taken() {
+fn a_gap_that_two_lines_cross_is_not_taken() {
     let mut spans = prose_columns();
     mark_one_span_sheared(&mut spans);
-    for extra in 0..=MAX_GUTTER_CROSSING_LINES {
+    for extra in 0..2 {
         // A line set across the shared gap, narrower than the furniture width.
         spans.push(text_span(
             "a heading set across the gutter of the page",
@@ -196,10 +208,10 @@ fn a_gap_that_more_than_the_crossing_limit_of_lines_cross_is_not_taken() {
 }
 
 #[test]
-fn the_crossing_limit_admits_the_gap_when_exactly_that_many_lines_cross_it() {
+fn a_gap_that_one_line_crosses_is_taken() {
     let mut spans = prose_columns();
     mark_one_span_sheared(&mut spans);
-    for extra in 0..MAX_GUTTER_CROSSING_LINES {
+    for extra in 0..1 {
         spans.push(text_span(
             "a heading set across the gutter of the page",
             200.0,
@@ -269,14 +281,67 @@ fn of_two_gaps_with_the_same_crossing_the_nearer_is_taken() {
 
 #[test]
 fn a_gap_that_only_a_narrow_window_of_starts_reaches_is_found() {
-    // A start finds the gap only from 285.3 to 287.1 or from 306.3 to 308.1. The starts of the scan lie a
+    // A start finds the gap only from 285.3 to 287.1 or from 301.3 to 302.9. The starts of the scan lie a
     // step apart from 153pt left of the split, so from 240. A start every 2pt lands in each window, at 286
-    // and at 308. A step of 3, 5, 12 or 40pt lands in neither.
-    let mut spans = prose_columns_with_a_narrow_window();
+    // and at 302. A step of 3, 4, 5, 8, 12 or 40pt lands in neither. ~keep
+    let mut spans = prose_columns_with_a_narrow_window((285.3, 287.1), (301.3, 302.9));
     mark_one_span_sheared(&mut spans);
     let split = recovered(&spans, 393.0);
     assert!(
-        (287.1..=306.3).contains(&split),
+        (287.1..=301.3).contains(&split),
+        "the split stays at {split}, not in the shared gap"
+    );
+}
+
+#[test]
+fn a_gap_that_lies_between_two_starts_is_not_found() {
+    // The windows, 286.2 to 287.8 and 306.2 to 307.8, hold no point of the 2pt grid from 240: the scan has
+    // that resolution, and a start every 1pt would land in each window, at 287 and at 307. ~keep
+    let mut spans = prose_columns_with_a_narrow_window((286.2, 287.8), (306.2, 307.8));
+    mark_one_span_sheared(&mut spans);
+    assert_eq!(recovered(&spans, 393.0), 393.0);
+}
+
+#[test]
+fn of_two_gaps_the_same_distance_away_the_left_is_taken() {
+    // The shared gaps of the three columns, 200 to 210 and 390 to 400, are centred at 205 and 395: 95pt from
+    // a split at 300 on each side, with no line across either. The scan meets the left one first and keeps it. ~keep
+    let mut spans = three_columns();
+    mark_one_span_sheared(&mut spans);
+    let split = recovered(&spans, 300.0);
+    assert!((200.0..=210.0).contains(&split), "from 300 the split went to {split}");
+}
+
+#[test]
+fn a_gap_that_fewer_lines_cross_is_taken_over_a_nearer_one() {
+    // A heading crosses the left gap, 85pt from a split at 290; no line crosses the right gap, 105pt away. ~keep
+    let mut spans = three_columns_with_a_heading_over_the_left_gap();
+    mark_one_span_sheared(&mut spans);
+    let split = recovered(&spans, 290.0);
+    assert!(
+        (390.0..=400.0).contains(&split),
+        "from 290 the split went to {split}, not to the gap that no line crosses"
+    );
+}
+
+#[test]
+fn full_width_lines_across_the_gap_are_not_counted_as_crossing_it() {
+    // Two lines as wide as the page text, over the furniture width, run through the gap. They are headers or
+    // footers, not text of a column, so they do not keep the shared gap from being taken. ~keep
+    let mut spans = prose_columns();
+    mark_one_span_sheared(&mut spans);
+    for extra in 0..2 {
+        spans.push(text_span(
+            "a running line set across the whole width of the page",
+            60.0,
+            row_y(ROWS + extra),
+            490.0,
+        ));
+    }
+    assert!(spans[spans.len() - 1].bbox.width >= PAGE_WIDTH * FULL_WIDTH_FURNITURE_FRACTION);
+    let split = recovered(&spans, SPLIT_IN_A_COLUMN);
+    assert!(
+        (295.0..=305.0).contains(&split),
         "the split stays at {split}, not in the shared gap"
     );
 }
