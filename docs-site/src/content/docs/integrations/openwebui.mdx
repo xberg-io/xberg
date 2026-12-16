@@ -136,7 +136,7 @@ Open WebUI v0.13.5 and later call `POST /v1/convert/file/async`, `GET /v1/status
 </Tabs>
 
 :::tip
-If Xberg runs on a different host or port, replace `http://xberg:8000` with the actual address. Inside Docker Compose, use the service name (`xberg`). Outside Docker, use `localhost` on the same machine. For another host, use an `https://` address, such as a reverse proxy with TLS, because Open WebUI sends the API token with every request and plain HTTP exposes it.
+If Xberg runs on a different host or port, replace `http://xberg:8000` with the actual address. Inside Docker Compose, use the service name (`xberg`). Outside Docker, use `localhost` when Open WebUI runs directly on the same machine. If Open WebUI runs in a container and Xberg runs on the host, `localhost` is the container itself, so use `http://host.docker.internal:8000`; on Linux, add `extra_hosts: ["host.docker.internal:host-gateway"]` to the Open WebUI service (`--add-host=host.docker.internal:host-gateway` with `docker run`). For another host, use an `https://` address, such as a reverse proxy with TLS, because Open WebUI sends the API token with every request and plain HTTP exposes it.
 :::
 
 ## Verify it works
