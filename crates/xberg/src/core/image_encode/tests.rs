@@ -378,3 +378,22 @@ fn should_reject_oversized_heic_dimensions_before_reencoding_decode() {
         "unexpected error: {error}"
     );
 }
+
+/// A flat color layer whose shape lives only in the alpha channel must survive JPEG, which has none.
+#[test]
+fn jpeg_reencode_composites_alpha_onto_a_contrasting_background() {
+    for (ink, background) in [(0u8, 255u8), (255, 0)] {
+        let shaped = image::RgbaImage::from_fn(16, 8, |x, _| image::Rgba([ink, ink, ink, if x < 8 { 255 } else { 0 }]));
+        let mut png = Vec::new();
+        shaped
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .expect("encode PNG");
+        let mut image = make_image(Bytes::from(png), "png");
+
+        re_encode_default(&mut image, ImageOutputFormat::Jpeg { quality: 95 }).expect("re-encode to JPEG");
+
+        let decoded = image::load_from_memory(&image.data).expect("decode JPEG").into_luma8();
+        assert!(decoded.get_pixel(2, 4)[0].abs_diff(ink) < 8);
+        assert!(decoded.get_pixel(13, 4)[0].abs_diff(background) < 8);
+    }
+}

@@ -377,6 +377,19 @@ mod tests {
     }
 
     #[test]
+    fn a_reservation_within_the_limit_keeps_the_plane() {
+        let mut resources = KnockoutResources::default();
+        resources.reset(Some(32));
+        resources.canvas(8);
+        assert!(resources.keep_plane(Arc::new(vec![0.0; 2])));
+        let under = resources.reserve(Some(8)).expect("24 of 32 bytes");
+        assert_eq!(resources.plane_bytes(), 8, "room to spare leaves the plane");
+        let exact = resources.reserve(Some(8)).expect("32 of 32 bytes");
+        assert_eq!(resources.plane_bytes(), 8, "an exact fit leaves the plane");
+        drop((under, exact));
+    }
+
+    #[test]
     fn a_refusal_the_plane_cannot_fix_still_reports_the_same_shortfall() {
         let mut resources = KnockoutResources::default();
         resources.reset(Some(24));
