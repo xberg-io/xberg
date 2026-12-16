@@ -849,7 +849,9 @@ def cmd_report(a: argparse.Namespace) -> int:
         return 0
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
-    files = [p / "findings.json" for p in a.parts if (p / "findings.json").exists()]
+    # download-artifact keeps one folder for each artifact, except when the pattern matches a single artifact: it then
+    # unpacks the file straight into `parts`, so the glob `parts/*` names the file itself. ~keep
+    files = [f for f in (p if p.is_file() else p / "findings.json" for p in a.parts) if f.is_file()]
     data = [json.loads(f.read_text(encoding="utf-8")) for f in files]
     refs = {d["reference"]["commit"] for d in data}
     if data and refs == {None}:
