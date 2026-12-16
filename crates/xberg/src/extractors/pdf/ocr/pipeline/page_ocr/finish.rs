@@ -81,6 +81,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
                 fallback_pdf_state: _,
+            #[cfg(feature = "pdf")]
+                page_reopen: _,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",

@@ -591,6 +591,8 @@ pub(super) async fn prepare<'a>(
     // Opened on first blank page only; see `fallback_render_document`.
     #[cfg(feature = "pdf")]
     let fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>> = None;
+    #[cfg(feature = "pdf")]
+    let page_reopen = pdf_reopen(config);
 
     // Judged per page just before the OCR text is accepted, so a drawing page contributes
     // nothing instead of contributing invented words. See `is_ocr_recognition_noise`.
@@ -720,6 +722,8 @@ pub(super) async fn prepare<'a>(
         external_image_page_geometry,
         #[cfg(feature = "pdf")]
         fallback_pdf_state,
+        #[cfg(feature = "pdf")]
+        page_reopen,
         #[cfg(all(
             feature = "pdf",
             feature = "ocr",

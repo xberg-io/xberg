@@ -109,6 +109,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
             mut fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -878,7 +880,7 @@ impl PageOcrContext<'_> {
             let render_doc = match lazy_pdf_render_state.as_ref() {
                 Some((doc, _, _)) => Some(doc.as_ref()),
                 None => xobject_document
-                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, &pdf_reopen(config))),
+                    .or_else(|| fallback_render_document(&mut fallback_pdf_state, content, &page_reopen)),
             };
             if let Some(render_doc) = render_doc
                 && let Some(recovery) = recover_page_text_from_image_xobjects(
@@ -1551,6 +1553,8 @@ impl PageOcrContext<'_> {
                 external_image_page_geometry,
                 #[cfg(feature = "pdf")]
                 fallback_pdf_state,
+                #[cfg(feature = "pdf")]
+                page_reopen,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",
@@ -1877,6 +1881,8 @@ impl PageOcrContext<'_> {
             external_image_page_geometry,
             #[cfg(feature = "pdf")]
             fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",

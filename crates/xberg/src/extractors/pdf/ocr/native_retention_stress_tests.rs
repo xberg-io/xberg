@@ -2760,3 +2760,7 @@ fn a_letter_by_letter_page_that_fails_another_clause_still_goes_to_ocr() {
         "a page with a second failing clause has a broken layer: OCR text replaces it"
     );
 }
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+#[path = "reopen_password_route_tests.rs"]
+mod reopen_password_route_tests;

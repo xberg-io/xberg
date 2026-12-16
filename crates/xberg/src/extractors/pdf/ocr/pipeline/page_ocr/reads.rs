@@ -88,6 +88,8 @@ impl PageOcrContext<'_> {
             mut external_image_page_geometry,
             #[cfg(feature = "pdf")]
             mut fallback_pdf_state,
+            #[cfg(feature = "pdf")]
+            page_reopen,
             #[cfg(all(
                 feature = "pdf",
                 feature = "ocr",
@@ -335,7 +337,7 @@ impl PageOcrContext<'_> {
                                 lazy_pdf_render_state.as_ref(),
                                 &mut fallback_pdf_state,
                                 content,
-                                &pdf_reopen(config),
+                                &page_reopen,
                                 *page_idx,
                             )
                         },
@@ -352,7 +354,7 @@ impl PageOcrContext<'_> {
                     lazy_pdf_render_state.as_ref(),
                     &mut fallback_pdf_state,
                     content,
-                    &pdf_reopen(config),
+                    &page_reopen,
                     *page_idx,
                 );
                 #[cfg(not(feature = "pdf"))]
@@ -932,7 +934,7 @@ impl PageOcrContext<'_> {
                                 lazy_pdf_render_state.as_ref(),
                                 &mut fallback_pdf_state,
                                 content,
-                                &pdf_reopen(config),
+                                &page_reopen,
                                 *page_idx,
                             )
                         },
@@ -949,7 +951,7 @@ impl PageOcrContext<'_> {
                     lazy_pdf_render_state.as_ref(),
                     &mut fallback_pdf_state,
                     content,
-                    &pdf_reopen(config),
+                    &page_reopen,
                     *page_idx,
                 );
                 #[cfg(not(feature = "pdf"))]
@@ -1109,6 +1111,8 @@ impl PageOcrContext<'_> {
                 external_image_page_geometry,
                 #[cfg(feature = "pdf")]
                 fallback_pdf_state,
+                #[cfg(feature = "pdf")]
+                page_reopen,
                 #[cfg(all(
                     feature = "pdf",
                     feature = "ocr",

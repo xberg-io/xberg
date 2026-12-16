@@ -26,6 +26,16 @@ mod native_finalize;
 mod native_routing;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod picture_layer;
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "tokio-runtime",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+mod reopen_password_layout_tests;
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+mod reopen_password_tests;
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 mod unreadable_script;
 #[cfg(all(test, feature = "pdf", feature = "layout-detection", feature = "tokio-runtime"))]

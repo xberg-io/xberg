@@ -134,6 +134,10 @@ pub(super) struct PageOcrContext<'a> {
     external_image_page_geometry: Option<rendering::PreRenderedPageGeometry>,
     #[cfg(feature = "pdf")]
     fallback_pdf_state: Option<Option<xberg_native_pdf::PdfDocument>>,
+    /// How every open of the source bytes that backs `fallback_pdf_state` and the rendered-page
+    /// geometry authenticates; derived once so no site can drop the configured passwords.
+    #[cfg(feature = "pdf")]
+    page_reopen: crate::pdf::native::PdfReopen,
 
     // Per-page OCR output and the evidence that decides whether to keep it.
     #[cfg(all(
