@@ -926,6 +926,12 @@ mod tests {
             ..probe(0.0, 1.0)
         };
         assert!(!Matrix::shears_upright_run(&noise, &identity), "shear 5e-4");
+        // A shear of 2e-4 of the advance is over the threshold: a slant that slight still counts. ~keep
+        let slight = Matrix {
+            c: 2e-3,
+            ..probe(0.0, 1.0)
+        };
+        assert!(Matrix::shears_upright_run(&slight, &identity), "shear 2e-3");
         // A quarter turn is a turned run, sheared or not.
         let turned = Matrix {
             a: 0.0,
