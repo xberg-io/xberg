@@ -870,6 +870,24 @@ fn estimate_png_encode_page_peak_bytes_matches_hand_computed_accounting() {
     assert_eq!(bytes, 15_000 + 15_000 + 282_144);
 }
 
+/// An `images` block that sets no render DPI field renders like no block (#4346), so it reserves
+/// the same working set; a set field still raises it.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+#[test]
+fn working_set_ignores_an_images_block_that_sets_no_render_dpi() {
+    let unset = crate::core::config::ImageExtractionConfig {
+        inject_placeholders: false,
+        ..Default::default()
+    };
+    let set = crate::core::config::ImageExtractionConfig {
+        target_dpi: Some(300),
+        ..Default::default()
+    };
+    let none = ocr_page_working_set_bytes(612.0, 792.0, None);
+    assert_eq!(ocr_page_working_set_bytes(612.0, 792.0, Some(&unset)), none);
+    assert!(ocr_page_working_set_bytes(612.0, 792.0, Some(&set)) > none);
+}
+
 /// #1666 review: the batch bound has to follow what a page actually costs. A fixed
 /// per-page figure under-reserves by several times on a high-DPI page, and the batch
 /// width is the only thing between a wide thread budget and that peak.

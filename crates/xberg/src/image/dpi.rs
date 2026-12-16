@@ -178,13 +178,45 @@ pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::Im
     let Some(images) = images_config else {
         return false;
     };
-    match (
-        serde_json::to_value(images),
-        serde_json::to_value(crate::core::config::ImageExtractionConfig::default()),
-    ) {
-        (Ok(actual), Ok(default)) => actual != default,
-        _ => true,
-    }
+    let default = crate::core::config::ImageExtractionConfig::default();
+    // Destructured so a new field fails to compile here until it is compared. ~keep
+    let crate::core::config::ImageExtractionConfig {
+        extract_images,
+        target_dpi,
+        max_image_dimension,
+        inject_placeholders,
+        auto_adjust_dpi,
+        min_dpi,
+        max_dpi,
+        max_images_per_page,
+        classify,
+        include_page_rasters,
+        run_ocr_on_images,
+        ocr_text_only,
+        append_ocr_text,
+        output_format,
+        include_data_base64,
+        #[cfg(feature = "svg")]
+        svg,
+    } = images;
+    let unchanged = *extract_images == default.extract_images
+        && *target_dpi == default.target_dpi
+        && *max_image_dimension == default.max_image_dimension
+        && *inject_placeholders == default.inject_placeholders
+        && *auto_adjust_dpi == default.auto_adjust_dpi
+        && *min_dpi == default.min_dpi
+        && *max_dpi == default.max_dpi
+        && *max_images_per_page == default.max_images_per_page
+        && *classify == default.classify
+        && *include_page_rasters == default.include_page_rasters
+        && *run_ocr_on_images == default.run_ocr_on_images
+        && *ocr_text_only == default.ocr_text_only
+        && *append_ocr_text == default.append_ocr_text
+        && *output_format == default.output_format
+        && *include_data_base64 == default.include_data_base64;
+    #[cfg(feature = "svg")]
+    let unchanged = unchanged && *svg == default.svg;
+    !unchanged
 }
 
 /// The DPI to render `page_idx` of `doc` at for OCR.
