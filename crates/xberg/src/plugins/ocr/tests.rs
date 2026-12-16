@@ -216,6 +216,102 @@ fn should_report_declared_semantics_through_a_trait_object() {
     }
 }
 
+/// `capabilities()` of a backend that overrides only the given old hook.
+macro_rules! capabilities_of_a_backend_overriding {
+    ($hook:ident -> $ty:ty = $value:expr) => {{
+        struct OldHookBackend;
+
+        impl Plugin for OldHookBackend {
+            fn name(&self) -> &str {
+                "old-hook"
+            }
+
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+
+            fn initialize(&self) -> Result<()> {
+                Ok(())
+            }
+
+            fn shutdown(&self) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        #[async_trait]
+        impl OcrBackend for OldHookBackend {
+            async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> Result<ExtractedDocument> {
+                unreachable!("this backend exists only to declare one capability")
+            }
+
+            fn backend_type(&self) -> OcrBackendType {
+                OcrBackendType::Custom
+            }
+
+            fn supports_language(&self, _lang: &str) -> bool {
+                true
+            }
+
+            fn $hook(&self) -> $ty {
+                $value
+            }
+        }
+
+        let backend: &dyn OcrBackend = &OldHookBackend;
+        backend.capabilities()
+    }};
+}
+
+/// A generated host-language bridge overrides the old hooks and inherits `capabilities()`.
+/// Each case overrides exactly one hook, so a mapping that is dropped or crossed fails.
+#[test]
+fn should_map_each_overridden_old_hook_into_capabilities() {
+    let semantics = ConfidenceSemantics::Legibility { scale_max: 255.0 };
+    let orientation = PageOrientationHandling::RecognisesRotatedText;
+    let none = OcrCapabilities::default();
+
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(supports_table_detection -> bool = true),
+        OcrCapabilities {
+            table_detection: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(supports_document_processing -> bool = true),
+        OcrCapabilities {
+            document_processing: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(emits_structured_markdown -> bool = true),
+        OcrCapabilities {
+            emits_structured_markdown: true,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(
+            confidence_semantics -> ConfidenceSemantics = ConfidenceSemantics::Legibility { scale_max: 255.0 }
+        ),
+        OcrCapabilities {
+            confidence_semantics: semantics,
+            ..none
+        }
+    );
+    assert_eq!(
+        capabilities_of_a_backend_overriding!(
+            page_orientation_handling -> PageOrientationHandling = PageOrientationHandling::RecognisesRotatedText
+        ),
+        OcrCapabilities {
+            page_orientation_handling: orientation,
+            ..none
+        }
+    );
+}
+
 /// Regression guard for the rotation-handling capability: a backend that does not declare
 /// `page_orientation_handling` must default to `RequiresUpright`, never to `SelfCorrecting`.
 /// Defaulting to `SelfCorrecting` would let a new backend that cannot self-correct silently
