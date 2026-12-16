@@ -1149,9 +1149,11 @@ impl ServerHandler for XbergMcp {
             .with_server_info(server_info)
             .with_instructions(
                 "Extract content from documents in various formats. Supports PDFs, Word documents, \
-                 Excel spreadsheets, images (with OCR), HTML, emails, and more. Use enable_ocr=true \
-                 for scanned documents, force_ocr=true to always use OCR even if text extraction \
-                 succeeds. Use disable_ocr=true to skip OCR entirely (images return metadata only).",
+                 Excel spreadsheets, images (with OCR), HTML, emails, and more. Scanned \
+                 documents are OCR'd automatically. Pass config={\"ocr_mode\":{\"mode\":\"force\"}} to \
+                 always use OCR even if text extraction succeeds, or \
+                 config={\"ocr_mode\":{\"mode\":\"disabled\"}} to skip OCR entirely (images return \
+                 metadata only).",
             )
     }
 
@@ -1979,6 +1981,29 @@ mod tests {
         assert!(instructions.contains("extract") || instructions.contains("Extract"));
         assert!(instructions.contains("OCR") || instructions.contains("ocr"));
         assert!(instructions.contains("document"));
+    }
+
+    #[test]
+    fn the_configs_the_instructions_name_are_accepted_by_the_tools() {
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let instructions = server.get_info().instructions.expect("instructions");
+
+        let modes: Vec<_> = instructions
+            .split("config=")
+            .skip(1)
+            .map(|rest| {
+                let config = serde_json::Deserializer::from_str(rest)
+                    .into_iter::<serde_json::Value>()
+                    .next()
+                    .expect("a config follows")
+                    .expect("the config is JSON");
+                super::super::format::build_config(&server.default_config, Some(config))
+                    .expect("the tools accept the config")
+                    .ocr_mode
+            })
+            .collect();
+
+        assert_eq!(modes, [crate::OcrMode::Force, crate::OcrMode::Disabled]);
     }
 
     #[tokio::test]
