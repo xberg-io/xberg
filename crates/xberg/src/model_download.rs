@@ -614,12 +614,20 @@ pub(crate) fn hf_resolve_file_with_progress(
     }
 
     let api = hf_client(cache_dir)?;
-    let cached = hf_cached_revision_with_client(&api, repo_id, remote_filename, revision)?;
-    let cached_is_valid = match (&cached, expected_sha256) {
+    let mut cached = hf_cached_revision_with_client(&api, repo_id, remote_filename, revision)?;
+    let mut cached_is_valid = match (&cached, expected_sha256) {
         (Some(path), Some(expected)) => verify_sha256(path, expected, remote_filename).is_ok(),
         (Some(_), None) => true,
         (None, _) => false,
     };
+    if !cached_is_valid
+        && let (Some(failed), Some(expected)) = (cached.as_deref(), expected_sha256)
+        && let Some(repaired) =
+            hf_writable_replacement(&api, repo_id, remote_filename, revision, failed, (None, expected))
+    {
+        cached = Some(repaired);
+        cached_is_valid = true;
+    }
     if cached_is_valid {
         return cached.ok_or_else(|| "validated Hugging Face cache entry disappeared".to_string());
     }
@@ -654,7 +662,13 @@ pub(crate) fn hf_resolve_file_with_progress(
             match expected.as_deref() {
                 Some(sha) if verify_sha256(path, sha, &filename).is_ok() => return Ok(path.to_path_buf()),
                 None => return Ok(path.to_path_buf()),
-                Some(_) => {}
+                Some(sha) => {
+                    if let Some(repaired) =
+                        hf_writable_replacement(&api, &repo, &filename, revision.as_deref(), path, (None, sha))
+                    {
+                        return Ok(repaired);
+                    }
+                }
             }
         }
 
@@ -663,7 +677,9 @@ pub(crate) fn hf_resolve_file_with_progress(
         let force = force_download || current.is_some();
         #[cfg(windows)]
         let quarantined = match (current.as_deref(), expected.as_deref()) {
-            (Some(path), Some(sha)) if force => quarantine_hf_cache_entry(path, None, sha, &filename)?,
+            (Some(path), Some(sha)) if force && !in_model_store(path, &crate::cache_dir::model_store_roots()) => {
+                quarantine_hf_cache_entry(path, None, sha, &filename)?
+            }
             _ => Vec::new(),
         };
 
@@ -806,11 +822,6 @@ pub(crate) fn hf_force_download_revision(
     expected_sha256: &str,
     label: &str,
 ) -> Result<PathBuf, String> {
-    if hf_offline_mode() {
-        return Err(format!(
-            "Hugging Face offline mode is enabled; cannot refresh '{remote_filename}' from {repo_id}@{revision}"
-        ));
-    }
     let artifact_key = format!("{repo_id}/{remote_filename}@{revision}");
     let file_lock = download_lock(&artifact_key);
     let artifact_file_lock = hf_artifact_lock_path(repo_id, None, expected_sha256)?;
@@ -832,11 +843,30 @@ pub(crate) fn hf_force_download_revision(
         if let Some(path) = verified_cached_path(cached.as_deref(), expected_size, &expected_sha256, &model_label) {
             return Ok(path);
         }
+        if let Some(failed) = cached.as_deref()
+            && let Some(repaired) = hf_writable_replacement(
+                &api,
+                &repo_id,
+                &filename,
+                Some(revision.as_str()),
+                failed,
+                (Some(expected_size), &expected_sha256),
+            )
+        {
+            return Ok(repaired);
+        }
+        if hf_offline_mode() {
+            return Err(format!(
+                "Hugging Face offline mode is enabled; cannot refresh '{filename}' from {repo_id}@{revision}"
+            ));
+        }
 
         #[cfg(windows)]
         let quarantined = match cached.as_deref() {
-            Some(path) => quarantine_hf_cache_entry(path, Some(expected_size), &expected_sha256, &model_label)?,
-            None => Vec::new(),
+            Some(path) if !in_model_store(path, &crate::cache_dir::model_store_roots()) => {
+                quarantine_hf_cache_entry(path, Some(expected_size), &expected_sha256, &model_label)?
+            }
+            Some(_) | None => Vec::new(),
         };
 
         let (owner, name) = hf_hub::split_id(&repo_id);
@@ -1096,8 +1126,78 @@ pub(crate) fn hf_cached_revision(
     hf_cached_revision_with_client(&api, repo_id, remote_filename, Some(revision))
 }
 
+/// Look an artifact up in the read-only model store ([`crate::cache_dir::MODEL_PATH_ENV`])
+/// before the writable cache `api` points at. A store root that cannot be inspected is skipped
+/// with a warning, so a broken store degrades to the writable cache instead of failing.
 #[cfg(model_download)]
 pub(crate) fn hf_cached_revision_with_client(
+    api: &hf_hub::HFClientSync,
+    repo_id: &str,
+    remote_filename: &str,
+    revision: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
+    let roots = crate::cache_dir::model_store_roots();
+    if let Some(path) = hf_model_store_lookup(&roots, repo_id, remote_filename, revision) {
+        return Ok(Some(path));
+    }
+    hf_cached_in_client(api, repo_id, remote_filename, revision)
+}
+
+/// First hit for the artifact across `roots`, each an hf-hub cache root consulted local-only.
+#[cfg(model_download)]
+fn hf_model_store_lookup(
+    roots: &[PathBuf],
+    repo_id: &str,
+    remote_filename: &str,
+    revision: Option<&str>,
+) -> Option<PathBuf> {
+    roots.iter().find_map(|root| {
+        let found =
+            hf_client(Some(root)).and_then(|client| hf_cached_in_client(&client, repo_id, remote_filename, revision));
+        match found {
+            Ok(path) => path,
+            Err(error) => {
+                tracing::warn!(root = %root.display(), %error, "Skipping unreadable model store root");
+                None
+            }
+        }
+    })
+}
+
+/// The artifact in the writable cache `api` points at, when `failed` came from the model store,
+/// is not it, and it verifies. A store file that fails verification is left untouched and a
+/// refresh lands in the writable cache, so without this the store hit would shadow the repaired
+/// copy on every later call.
+#[cfg(model_download)]
+fn hf_writable_replacement(
+    api: &hf_hub::HFClientSync,
+    repo_id: &str,
+    remote_filename: &str,
+    revision: Option<&str>,
+    failed: &Path,
+    (expected_size, expected_sha256): (Option<u64>, &str),
+) -> Option<PathBuf> {
+    if !in_model_store(failed, &crate::cache_dir::model_store_roots()) {
+        return None;
+    }
+    let found = hf_cached_in_client(api, repo_id, remote_filename, revision)
+        .ok()
+        .flatten()?;
+    (found != failed && verify_cached_artifact(&found, expected_size, expected_sha256, remote_filename).is_ok())
+        .then_some(found)
+}
+
+/// Whether `path` lies under a read-only model store root, so it must never be moved or rewritten.
+#[cfg(model_download)]
+fn in_model_store(path: &Path, roots: &[PathBuf]) -> bool {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    roots
+        .iter()
+        .any(|root| path.starts_with(std::fs::canonicalize(root).unwrap_or_else(|_| root.clone())))
+}
+
+#[cfg(model_download)]
+fn hf_cached_in_client(
     api: &hf_hub::HFClientSync,
     repo_id: &str,
     remote_filename: &str,
@@ -1221,6 +1321,40 @@ fn portable_artifact_component(component: &str) -> bool {
 /// [`VerifiedStamp`] is unchanged; a failed check is never remembered.
 #[cfg(model_download)]
 pub(crate) fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<(), String> {
+    verify_sha256_with(
+        path,
+        expected,
+        label,
+        &crate::cache_dir::model_store_roots(),
+        StoreTrust::current(),
+    )
+}
+
+/// Who the model store manifest is trusted to be written by; there is no store off Unix.
+#[cfg(all(model_download, unix))]
+use crate::model_store::Trust as StoreTrust;
+
+#[cfg(all(model_download, not(unix)))]
+#[derive(Clone, Copy)]
+struct StoreTrust;
+
+#[cfg(all(model_download, not(unix)))]
+impl StoreTrust {
+    fn current() -> Self {
+        Self
+    }
+}
+
+/// [`verify_sha256`] against explicit store `roots` and `trust`, so a test can stand in for root.
+#[cfg(model_download)]
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn verify_sha256_with(
+    path: &Path,
+    expected: &str,
+    label: &str,
+    roots: &[PathBuf],
+    trust: StoreTrust,
+) -> Result<(), String> {
     if expected.is_empty() {
         return Ok(());
     }
@@ -1232,6 +1366,32 @@ pub(crate) fn verify_sha256(path: &Path, expected: &str, label: &str) -> Result<
         #[cfg(all(unix, inference_ort, model_download, any(layout_detection, auto_rotate)))]
         record_pinned_file(expected, FileIdentity::of(&metadata));
         tracing::trace!(label, "Checksum verified earlier in this process; file unchanged");
+        return Ok(());
+    }
+
+    // The metadata is that of the file the manifest vouched for, not a stat taken before the
+    // vouching resolved the path, so what is recorded below is what was checked.
+    #[cfg(unix)]
+    if let Some(metadata) = crate::model_store::vouches(path, expected, roots, trust) {
+        #[cfg(all(inference_ort, model_download, any(layout_detection, auto_rotate)))]
+        record_pinned_file(expected, FileIdentity::of(&metadata));
+        // A snapshot consumer needs the record a hash would have left, or it would reject a file
+        // this process never hashed.
+        if let Some(stamp) = VerifiedStamp::of(&metadata) {
+            let reusable = stamp.reusable();
+            remember_verified(
+                path,
+                Verified {
+                    stamp,
+                    sha256: expected.to_ascii_lowercase(),
+                    reusable,
+                },
+            );
+        }
+        tracing::trace!(
+            label,
+            "Checksum vouched for by the model store manifest; file unchanged"
+        );
         return Ok(());
     }
 
@@ -2531,6 +2691,12 @@ pub(crate) fn vendored_model_manifests() -> Vec<(&'static str, &'static str)> {
         crate::candle_ocr::model_stager::PADDLEOCR_VL_16_SHA256_MANIFEST,
     ));
 
+    #[cfg(feature = "candle-paddleocr-vl")]
+    manifests.push((
+        "paddleocr-vl-1.8",
+        crate::candle_ocr::model_stager::PADDLEOCR_VL_18_SHA256_MANIFEST,
+    ));
+
     #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
     manifests.push((
         "deepseek-ocr",
@@ -2821,3 +2987,260 @@ mod vendored_manifest_registry_tests {
 ))]
 #[path = "model_download/manifest_validation_tests.rs"]
 mod manifest_validation_tests;
+
+#[cfg(all(test, unix, model_download))]
+mod model_store_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const STORE_ROOT: &str = "XBERG_MODEL_STORE_TEST_ROOT";
+    const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
+    const GOOD: &[u8] = b"warmed model bytes";
+
+    fn sha256(payload: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(payload))
+    }
+
+    fn store_file(root: &Path) -> PathBuf {
+        root.join("models--owner--repo")
+            .join("snapshots")
+            .join(REVISION)
+            .join("model.onnx")
+    }
+
+    fn set_modes(root: &Path, dir_mode: u32, file_mode: u32) {
+        for entry in std::fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                set_modes(&path, dir_mode, file_mode);
+            } else {
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(file_mode)).unwrap();
+            }
+        }
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(dir_mode)).unwrap();
+    }
+
+    fn tree(root: &Path) -> Vec<(PathBuf, u64)> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(root).unwrap() {
+            let path = entry.unwrap().path();
+            let metadata = std::fs::symlink_metadata(&path).unwrap();
+            entries.push((path.clone(), metadata.len()));
+            if metadata.is_dir() {
+                entries.extend(tree(&path));
+            }
+        }
+        entries.sort();
+        entries
+    }
+
+    fn run_child(test: &str, store: &Path, writable: &Path) {
+        crate::utils::test_support::run_child_test(test, STORE_ROOT, store, |command| {
+            command
+                .env("XBERG_MODEL_PATH", store)
+                .env("HF_HUB_CACHE", writable)
+                .env("HF_HUB_OFFLINE", "1")
+                .env_remove("HUGGINGFACE_HUB_OFFLINE");
+        });
+    }
+
+    fn read_only_store(payload: &[u8]) -> tempfile::TempDir {
+        let store = tempfile::TempDir::new().unwrap();
+        let file = store_file(store.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, payload).unwrap();
+        set_modes(store.path(), 0o555, 0o444);
+        store
+    }
+
+    #[test]
+    fn a_model_resolves_from_the_read_only_store_without_writing_or_downloading() {
+        let store = read_only_store(GOOD);
+        let writable = tempfile::TempDir::new().unwrap();
+        let before = tree(store.path());
+
+        run_child(
+            "model_download::model_store_tests::resolve_from_store_child",
+            store.path(),
+            writable.path(),
+        );
+
+        assert_eq!(tree(store.path()), before, "the store must not gain or change an entry");
+        assert_eq!(std::fs::read_dir(writable.path()).unwrap().count(), 0);
+        set_modes(store.path(), 0o755, 0o644);
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_model_resolves_from_the_read_only_store_without_writing_or_downloading"]
+    fn resolve_from_store_child() {
+        let Some(store) = crate::utils::test_support::child_test_root(STORE_ROOT) else {
+            return;
+        };
+        let resolved = hf_resolve_file("owner/repo", "model.onnx", Some(REVISION), None, Some(&sha256(GOOD))).unwrap();
+        assert_eq!(resolved, store_file(&store));
+    }
+
+    #[test]
+    fn a_corrupted_store_file_fails_verification_and_is_left_untouched() {
+        let store = read_only_store(b"bit-rotted bytes");
+        let writable = tempfile::TempDir::new().unwrap();
+        let before = tree(store.path());
+
+        run_child(
+            "model_download::model_store_tests::corrupted_store_child",
+            store.path(),
+            writable.path(),
+        );
+
+        assert_eq!(tree(store.path()), before);
+        assert_eq!(std::fs::read(store_file(store.path())).unwrap(), b"bit-rotted bytes");
+        set_modes(store.path(), 0o755, 0o644);
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_corrupted_store_file_fails_verification_and_is_left_untouched"]
+    fn corrupted_store_child() {
+        if crate::utils::test_support::child_test_root(STORE_ROOT).is_none() {
+            return;
+        }
+        let error = hf_resolve_file("owner/repo", "model.onnx", Some(REVISION), None, Some(&sha256(GOOD))).unwrap_err();
+        assert!(error.contains("failed checksum verification"), "{error}");
+    }
+
+    fn sealed_store(payload: &[u8]) -> tempfile::TempDir {
+        let store = tempfile::TempDir::new().unwrap();
+        let file = store_file(store.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, payload).unwrap();
+        crate::model_store::seal_model_store(store.path()).unwrap();
+        store
+    }
+
+    fn hashed() -> usize {
+        HASHED_FILES.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn a_file_the_manifest_vouches_for_is_not_hashed_and_leaves_a_verification_record() {
+        let store = sealed_store(GOOD);
+        let file = store_file(store.path());
+        let roots = [store.path().to_path_buf()];
+        let trust = crate::model_store::Trust::standing_in_for_root();
+        let before = hashed();
+
+        verify_sha256_with(&file, &sha256(GOOD), "model.onnx", &roots, trust).unwrap();
+
+        assert_eq!(hashed(), before, "a vouched file must not be hashed");
+        let recorded = VERIFIED_FILES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&memo_key(&file))
+            .map(|verified| (verified.stamp.clone(), verified.sha256.clone()));
+        assert_eq!(
+            recorded,
+            Some((current_stamp(&file).unwrap(), sha256(GOOD))),
+            "a snapshot of a vouched file needs the record a hash would leave"
+        );
+    }
+
+    #[test]
+    fn a_file_the_manifest_does_not_vouch_for_is_hashed() {
+        let store = sealed_store(GOOD);
+        let file = store_file(store.path());
+        std::fs::write(&file, b"tampered model bytes").unwrap();
+        let roots = [store.path().to_path_buf()];
+        let trust = crate::model_store::Trust::standing_in_for_root();
+        let before = hashed();
+
+        let error = verify_sha256_with(&file, &sha256(GOOD), "model.onnx", &roots, trust).unwrap_err();
+
+        assert_eq!(hashed(), before + 1);
+        assert!(error.contains("Checksum mismatch"), "{error}");
+    }
+
+    #[test]
+    fn a_repaired_writable_copy_supersedes_a_corrupt_store_file() {
+        let store = read_only_store(b"bit-rotted bytes");
+        let writable = tempfile::TempDir::new().unwrap();
+        let repaired = store_file(writable.path());
+        std::fs::create_dir_all(repaired.parent().unwrap()).unwrap();
+        std::fs::write(&repaired, GOOD).unwrap();
+
+        run_child(
+            "model_download::model_store_tests::repaired_copy_child",
+            store.path(),
+            writable.path(),
+        );
+
+        set_modes(store.path(), 0o755, 0o644);
+    }
+
+    #[test]
+    #[ignore = "run in an isolated subprocess by a_repaired_writable_copy_supersedes_a_corrupt_store_file"]
+    fn repaired_copy_child() {
+        let Some(store) = crate::utils::test_support::child_test_root(STORE_ROOT) else {
+            return;
+        };
+        let resolved = hf_resolve_file("owner/repo", "model.onnx", Some(REVISION), None, Some(&sha256(GOOD))).unwrap();
+        assert_ne!(resolved, store_file(&store));
+        assert_eq!(std::fs::read(&resolved).unwrap(), GOOD);
+        assert_eq!(std::fs::read(store_file(&store)).unwrap(), b"bit-rotted bytes");
+    }
+
+    #[cfg(layout_detection)]
+    #[test]
+    fn an_offline_refresh_returns_the_repaired_writable_copy_of_a_corrupt_store_file() {
+        let store = read_only_store(b"bit-rotted bytes");
+        let writable = tempfile::TempDir::new().unwrap();
+        let repaired = store_file(writable.path());
+        std::fs::create_dir_all(repaired.parent().unwrap()).unwrap();
+        std::fs::write(&repaired, GOOD).unwrap();
+
+        run_child(
+            "model_download::model_store_tests::offline_refresh_child",
+            store.path(),
+            writable.path(),
+        );
+
+        set_modes(store.path(), 0o755, 0o644);
+    }
+
+    #[cfg(layout_detection)]
+    #[test]
+    #[ignore = "run in an isolated subprocess by an_offline_refresh_returns_the_repaired_writable_copy_of_a_corrupt_store_file"]
+    fn offline_refresh_child() {
+        let Some(store) = crate::utils::test_support::child_test_root(STORE_ROOT) else {
+            return;
+        };
+        let size = GOOD.len() as u64;
+        let refreshed =
+            hf_force_download_revision("owner/repo", "model.onnx", REVISION, size, &sha256(GOOD), "model").unwrap();
+        assert_ne!(refreshed, store_file(&store));
+        assert_eq!(std::fs::read(&refreshed).unwrap(), GOOD);
+
+        let error = hf_force_download_revision("owner/repo", "absent.onnx", REVISION, size, &sha256(GOOD), "model")
+            .unwrap_err();
+        assert!(error.contains("cannot refresh"), "{error}");
+    }
+
+    #[test]
+    fn store_roots_are_searched_in_order_and_a_missing_root_is_skipped() {
+        let first = tempfile::TempDir::new().unwrap();
+        let second = tempfile::TempDir::new().unwrap();
+        for (root, payload) in [(&first, b"first".as_slice()), (&second, b"second".as_slice())] {
+            let file = store_file(root.path());
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, payload).unwrap();
+        }
+        let missing = first.path().join("absent");
+
+        let roots = [missing.clone(), second.path().to_path_buf(), first.path().to_path_buf()];
+        let found = hf_model_store_lookup(&roots, "owner/repo", "model.onnx", Some(REVISION));
+
+        assert_eq!(found, Some(store_file(second.path())));
+        assert!(!missing.exists(), "a lookup must not create the root");
+        assert!(in_model_store(&store_file(second.path()), &roots));
+        assert!(!in_model_store(Path::new("/elsewhere/model.onnx"), &roots));
+    }
+}

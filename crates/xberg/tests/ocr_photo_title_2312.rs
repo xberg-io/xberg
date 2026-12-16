@@ -367,12 +367,12 @@ struct CountedCache {
 
 #[async_trait::async_trait]
 impl xberg::engine::seams::CacheBackend for CountedCache {
-    async fn get(&self, key: &str) -> Option<Vec<u8>> {
+    async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
         let value = self.entries.lock().unwrap().get(key).cloned();
         if value.is_some() {
             self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        value
+        Ok(value.map(bytes::Bytes::from))
     }
 
     async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {

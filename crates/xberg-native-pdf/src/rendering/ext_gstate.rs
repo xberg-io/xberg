@@ -6,7 +6,7 @@
 //! drift between the three readers.
 
 use crate::content::graphics_state::{GraphicsState, SoftMaskForm, SoftMaskSubtype};
-use crate::document::PdfDocument;
+use crate::document::{PdfDocument, ResolvedObject};
 use crate::error::Result;
 use crate::object::Object;
 
@@ -14,12 +14,12 @@ use crate::object::Object;
 /// extraction resolves through its failure ledger, so a failed load is recorded and not
 /// repeated until recovery publishes the object.
 pub(crate) trait ObjectResolver {
-    fn resolve_object(&self, obj: &Object) -> Result<Object>;
+    fn resolve_object<'a>(&self, obj: &'a Object) -> Result<ResolvedObject<'a>>;
 }
 
 impl ObjectResolver for PdfDocument {
-    fn resolve_object(&self, obj: &Object) -> Result<Object> {
-        PdfDocument::resolve_object(self, obj)
+    fn resolve_object<'a>(&self, obj: &'a Object) -> Result<ResolvedObject<'a>> {
+        self.resolve_borrowed(obj)
     }
 }
 
@@ -58,6 +58,44 @@ pub(crate) struct ParsedExtGState {
     /// Dash pattern (ExtGState `/D`, Table 57): on/off lengths and phase.
     /// `None` when the entry is absent or malformed.
     pub(crate) dash: Option<(Vec<f32>, f32)>,
+    /// Text font and size (ExtGState `/Font [fontRef size]`, Table 58). `None` when the
+    /// entry is absent or malformed. Readers load the font and select it as `Tf` does.
+    pub(crate) font: Option<ExtGStateFont>,
+}
+
+/// The `/Font` entry of an ExtGState: an indirect reference to a font dictionary and a size.
+#[derive(Clone, Debug)]
+pub(crate) struct ExtGStateFont {
+    pub(crate) reference: Object,
+    pub(crate) size: f32,
+}
+
+impl ExtGStateFont {
+    /// The preferred key under which readers register the font in a map keyed by resource name.
+    /// A resource can be named the same (`/~gs#205#200` decodes to `~gs 5 0`), so a reader
+    /// registers the font under the first key from [`Self::free_key`] that is not another
+    /// font's.
+    pub(crate) fn key(&self) -> Option<String> {
+        let reference = self.reference.as_reference()?;
+        Some(format!("~gs {} {}", reference.id, reference.generation))
+    }
+
+    /// The key to register this font under: [`Self::key`], extended until it names nothing in
+    /// `fonts` but this font. `Some((key, true))` means the key is free and must be inserted.
+    pub(crate) fn free_key<T>(
+        &self,
+        registered: impl Fn(&str) -> Option<std::sync::Arc<T>>,
+        font: &std::sync::Arc<T>,
+    ) -> Option<(String, bool)> {
+        let mut key = self.key()?;
+        loop {
+            match registered(&key) {
+                Some(existing) if std::sync::Arc::ptr_eq(&existing, font) => return Some((key, false)),
+                Some(_) => key.push('\''),
+                None => return Some((key, true)),
+            }
+        }
+    }
 }
 
 impl ParsedExtGState {
@@ -112,10 +150,7 @@ pub(crate) fn parse_ext_g_state_inner(state_obj: &Object, doc: &impl ObjectResol
     // default. Resolve every value once before classifying. `/SMask` has
     // its own resolve below because its dict entries need the same
     // treatment. ~keep
-    let read = |key: &str| -> Option<Object> {
-        let raw = state_dict.get(key)?;
-        doc.resolve_object(raw).ok()
-    };
+    let read = |key: &str| doc.resolve_object(state_dict.get(key)?).ok();
 
     if let Some(ca) = read("ca") {
         out.fill_alpha = ca
@@ -130,6 +165,7 @@ pub(crate) fn parse_ext_g_state_inner(state_obj: &Object, doc: &impl ObjectResol
             .or_else(|| ca_upper.as_integer().map(|v| v as f32));
     }
     out.dash = read("D").and_then(|d| parse_dash(&d, doc));
+    out.font = read("Font").and_then(|font| parse_font(&font, doc));
     if let Some(bm) = read("BM") {
         out.blend_mode = Some(parse_blend_mode(&bm, doc));
     }
@@ -167,6 +203,26 @@ fn finite_number(obj: &Object, doc: &impl ObjectResolver) -> Option<f32> {
     let obj = doc.resolve_object(obj).ok()?;
     let n = obj.as_real().or_else(|| obj.as_integer().map(|i| i as f64))? as f32;
     n.is_finite().then_some(n)
+}
+
+/// Classify an ExtGState `/Font` value: `[fontRef size]`, the font an indirect reference to a
+/// dictionary. Anything else is ignored, leaving the font in force. ~keep
+fn parse_font(font: &Object, doc: &impl ObjectResolver) -> Option<ExtGStateFont> {
+    let parsed = (|| {
+        let [reference, size] = font.as_array()?.as_slice() else {
+            return None;
+        };
+        reference.as_reference()?;
+        doc.resolve_object(reference).ok()?.as_dict()?;
+        Some(ExtGStateFont {
+            reference: reference.clone(),
+            size: finite_number(size, doc)?,
+        })
+    })();
+    if parsed.is_none() {
+        tracing::debug!(target: crate::LOG_TARGET_ROOT, "ignoring a malformed ExtGState /Font entry");
+    }
+    parsed
 }
 
 /// Classify an ExtGState `/D` value: `[dashArray phase]` with non-negative
@@ -216,8 +272,10 @@ fn parse_blend_mode(bm: &Object, doc: &impl ObjectResolver) -> String {
 /// Form-XObject reference, which leaves the current mask untouched.
 fn parse_smask(smask_obj: &Object, doc: &impl ObjectResolver) -> Option<SoftMaskValue> {
     // Resolve through references before classifying. ~keep
-    let resolved = doc.resolve_object(smask_obj).unwrap_or(smask_obj.clone());
-    let mask_dict = match &resolved {
+    let resolved = doc
+        .resolve_object(smask_obj)
+        .unwrap_or(ResolvedObject::Direct(smask_obj));
+    let mask_dict = match &*resolved {
         Object::Name(n) if n == "None" => return Some(SoftMaskValue::None),
         Object::Dictionary(mask_dict) => mask_dict,
         _ => return None,
@@ -230,15 +288,12 @@ fn parse_smask(smask_obj: &Object, doc: &impl ObjectResolver) -> Option<SoftMask
     // /S, /BC, and /TR entries are values that the spec
     // allows to be direct OR indirect — resolve before
     // reading. ~keep
-    let resolve_in_smask = |key: &str| -> Option<Object> {
-        let raw = mask_dict.get(key)?;
-        doc.resolve_object(raw).ok()
-    };
+    let resolve_in_smask = |key: &str| doc.resolve_object(mask_dict.get(key)?).ok();
 
     // Subtype: /S /Alpha or /S /Luminosity (default Alpha
     // per spec). Anything else falls through to None — a
     // malformed mask must not silently mis-render. ~keep
-    let subtype = match resolve_in_smask("S").as_ref().and_then(Object::as_name) {
+    let subtype = match resolve_in_smask("S").as_deref().and_then(Object::as_name) {
         Some("Alpha") => SoftMaskSubtype::Alpha,
         Some("Luminosity") => SoftMaskSubtype::Luminosity,
         _ => SoftMaskSubtype::Alpha,
@@ -279,7 +334,7 @@ fn parse_smask(smask_obj: &Object, doc: &impl ObjectResolver) -> Option<SoftMask
     // 12 0 R` pointing at a Function dict) is now
     // resolved at parse time rather than at every
     // per-pixel call. ~keep
-    let transfer = resolve_in_smask("TR");
+    let transfer = resolve_in_smask("TR").map(|resolved| Object::clone(&resolved));
 
     Some(SoftMaskValue::Form(SoftMaskForm {
         form_ref,

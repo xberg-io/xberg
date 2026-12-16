@@ -179,7 +179,13 @@
 /// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 76;
+/// Invalidate cached PDFs for the golden-output set gaining the `cm`-wrapped marked-content page (#3697). ~keep
+/// Invalidate cached PDF images whose `/SMask` was returned as a second image and left out of the image it masks (#4344). ~keep
+/// Invalidate cached PDFs with no text layer whose document node boxes were left in OCR raster pixels (#4347). ~keep
+/// Invalidate cached Markdown reads of those PDFs whose node boxes the document-global heading pass left in pixels (#4347). ~keep
+/// Invalidate cached HTML results whose tables lost their header roles or script annotations because a second source reading did not line up with the conversion (#3861). ~keep
+/// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 82;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -388,6 +394,7 @@ mod tests {
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
+        (77, "13459af6d083ed98a7430abe81517833ba0b5dde6436ce92683fe6f7b50dee26"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
