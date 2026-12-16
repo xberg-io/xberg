@@ -942,7 +942,7 @@ volumes:
 
 Path to a custom ONNX Runtime shared library. Set this to use a GPU-enabled ONNX Runtime instead of the bundled CPU-only version.
 
-The library must be ONNX Runtime 1.24 or newer.
+From 2.0 the library must be ONNX Runtime 1.24 or newer; v1.5.5 artifacts need 1.18 or newer.
 
 Required for GPU acceleration (`cuda`, `tensorrt`) with PaddleOCR, layout detection, embeddings, and document orientation detection.
 
