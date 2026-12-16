@@ -201,6 +201,18 @@ jobs:
         run: mise run rust:test:vlm-auto-gate
         shell: bash
 
+      # ~keep The arm64 runner shut down mid-compile in the test step, most likely out of memory.
+      # Swap keeps full build parallelism: capping it at two jobs ran past the 6h job limit.
+      - name: Add swap on arm64 Linux
+        if: matrix.os == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          sudo fallocate -l 16G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          free -h
+
       - name: Run tests
         # ~keep `mise run rust:test:ci` is gated on its exit code alone, which cannot distinguish a
         # real pass from a run that executed nothing: a feature-gating typo that drops an entire

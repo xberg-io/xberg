@@ -15,12 +15,12 @@ use crate::core::config::extraction::ImageOutputFormat;
 #[cfg(feature = "svg")]
 use crate::core::config::extraction::SvgOptions;
 use crate::error::XbergError;
+use crate::extraction::image_decode::{
+    FLATTEN_ALPHA_BYTES_PER_PIXEL, decode_standard_image_with_format_and_security_limits,
+    decode_standard_image_with_security_limits, flatten_alpha, validate_dynamic_image_additional_live_bytes,
+};
 #[cfg(feature = "heic")]
 use crate::extraction::image_decode::{ImageDecodeBudget, decoded_byte_count, image_dimension_error};
-use crate::extraction::image_decode::{
-    decode_standard_image_with_format_and_security_limits, decode_standard_image_with_security_limits,
-    validate_dynamic_image_additional_live_bytes,
-};
 use crate::extractors::security::SecurityLimits;
 use crate::types::ExtractedImage;
 
@@ -180,6 +180,9 @@ fn validate_reencode_peak(
     let additional_bytes_per_pixel = match target {
         ImageOutputFormat::Native => 0,
         ImageOutputFormat::Png | ImageOutputFormat::Webp { .. } => PNG_WEBP_ENCODE_BYTES_PER_PIXEL,
+        ImageOutputFormat::Jpeg { .. } if image.color().has_alpha() => {
+            JPEG_ENCODE_BYTES_PER_PIXEL + FLATTEN_ALPHA_BYTES_PER_PIXEL
+        }
         ImageOutputFormat::Jpeg { .. } => JPEG_ENCODE_BYTES_PER_PIXEL,
         ImageOutputFormat::Heif { .. } => HEIF_ENCODE_LIVE_BYTES_PER_PIXEL,
         #[cfg(feature = "svg")]
@@ -561,15 +564,19 @@ fn encode_png(img: &DynamicImage) -> Result<Vec<u8>, EncodeWarning> {
     Ok(buf)
 }
 
-/// Encode `img` as JPEG at the given quality (1–100).
+/// Encode `img` as JPEG at the given quality (1–100). JPEG has no alpha, so transparent pixels
+/// are composited onto a background first.
 fn encode_jpeg(img: &DynamicImage, quality: u8) -> Result<Vec<u8>, EncodeWarning> {
     use image::codecs::jpeg::JpegEncoder;
     let mut buf: Vec<u8> = Vec::new();
     let mut encoder = JpegEncoder::new_with_quality(&mut buf, quality);
-    encoder.encode_image(img).map_err(|err| EncodeWarning::EncodeFailed {
-        target_format: "jpeg",
-        message: err.to_string(),
-    })?;
+    let flattened = flatten_alpha(img);
+    encoder
+        .encode_image(flattened.as_ref().unwrap_or(img))
+        .map_err(|err| EncodeWarning::EncodeFailed {
+            target_format: "jpeg",
+            message: err.to_string(),
+        })?;
     Ok(buf)
 }
 
