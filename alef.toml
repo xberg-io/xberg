@@ -2369,7 +2369,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.go]
-module = "github.com/xberg-io/xberg/packages/go"
+module = "github.com/xberg-io/xberg/packages/go/v2"
 package_name = "xberg"
 # Must match `[crates.ffi].features`; all four host bindings link the same
 # generated native library, and Alef filters cfg-gated glue by this literal list. ~keep
@@ -3677,7 +3677,7 @@ options_type = "ExtractionConfig"
 result_enum_fields = { outputFormat = "OutputFormat", "metadata.format" = "FormatMetadata" }
 
 [crates.e2e.call.overrides.go]
-module = "github.com/xberg-io/xberg/packages/go"
+module = "github.com/xberg-io/xberg/packages/go/v2"
 function = "Extract"
 alias = "xberg"
 options_type = "ExtractionConfig"
@@ -5457,7 +5457,7 @@ name = "@xberg-io/xberg"
 path = "../../crates/xberg-node"
 
 [crates.e2e.packages.go]
-module = "github.com/xberg-io/xberg/packages/go"
+module = "github.com/xberg-io/xberg/packages/go/v2"
 path = "../../packages/go"
 
 [crates.e2e.packages.csharp]
@@ -5612,7 +5612,7 @@ snippets = { basic_extraction = "getting-started/basic_usage.md", async_extracti
 template = "go.md"
 output_path = "packages/go/README.md"
 name = "Go"
-package_name = "github.com/xberg-io/xberg/packages/go"
+package_name = "github.com/xberg-io/xberg/packages/go/v2"
 badge_url = "https://img.shields.io/github/v/tag/xberg-io/xberg?label=Go&color=007ec6"
 docs_url = "https://xberg.io/"
 description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Go bindings with context-aware async support, idiomatic Go API, and CGO-based native performance."
