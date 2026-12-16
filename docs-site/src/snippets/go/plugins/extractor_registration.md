@@ -4,7 +4,7 @@ package main
 import (
 	"log"
 
-	"github.com/xberg-io/xberg/packages/go"
+	"github.com/xberg-io/xberg/packages/go/v2"
 )
 
 // jsonExtractor is a minimal custom xberg.DocumentExtractor for JSON documents.
