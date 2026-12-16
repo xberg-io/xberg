@@ -204,13 +204,14 @@ pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
                 let (previous, next) = (&line[index - 1], &line[index]);
                 previous.is_monospace != next.is_monospace
                     && flag_after(previous) == flag_after(next)
-                    && match (
+                    && (is_note_number(previous, next)
+                        || match (
                         previous.text.split_whitespace().last(),
                         next.text.split_whitespace().next(),
                     ) {
-                        (Some(last), Some(first)) => segments_need_space(previous, last, next, first),
-                        _ => false,
-                    }
+                            (Some(last), Some(first)) => segments_need_space(previous, last, next, first),
+                            _ => false,
+                        })
             })
             .collect();
         line.iter_mut()
@@ -222,6 +223,16 @@ pub(super) fn demote_inline_monospace(segments: &mut [SegmentData]) {
             }
         }
     }
+}
+
+/// A note or footnote number set against the monospace text it numbers: the page draws no gap
+/// between them, but they are words of their own. ~keep
+fn is_note_number(previous: &SegmentData, next: &SegmentData) -> bool {
+    let number = previous.text.trim();
+    !previous.is_monospace
+        && next.is_monospace
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The listing's text, one printed line per line, each segment placed in its character column.
