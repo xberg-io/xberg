@@ -448,7 +448,7 @@ impl PdfDocument {
     /// Every node is loaded and classified by its `/Type` (or, without one, by
     /// whether it has `/Kids`), and a branch that fails is skipped.
     pub(crate) fn all_page_refs(&self) -> Result<Vec<ObjectRef>> {
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = catalog.as_dict().ok_or_else(|| Error::InvalidObjectType {
             expected: "Dictionary".to_string(),
             found: catalog.type_name().to_string(),
@@ -484,7 +484,7 @@ impl PdfDocument {
         if !visited.insert(node_ref) {
             return Ok(());
         }
-        let node = self.load_object(node_ref)?;
+        let node = self.load_object_shared(node_ref)?;
         let dict = match node.as_dict() {
             Some(d) => d,
             None => return Ok(()),
