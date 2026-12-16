@@ -1236,7 +1236,7 @@ mod tests {
         let witnesses = WordWitnesses::default();
         for (split, joined) in [
             ("la of icina del of icial", "la oficina del oficial"),
-            ("a of icina dos of iciais", "a oficina dos oficiais"),
+            ("uma of icina das of iciais", "uma oficina das oficiais"),
             ("il of idio della valle", "il ofidio della valle"),
         ] {
             assert_eq!(repair_ligature_spaces(split, &witnesses), joined);
