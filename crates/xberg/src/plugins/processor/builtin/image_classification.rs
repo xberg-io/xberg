@@ -158,6 +158,21 @@ fn resolve_labels(result: &mut ExtractedDocument, config: &ImageClassificationCo
     labels
 }
 
+const KNOWN_KINDS: [ImageKind; 12] = [
+    ImageKind::Photograph,
+    ImageKind::Diagram,
+    ImageKind::Chart,
+    ImageKind::Drawing,
+    ImageKind::TextBlock,
+    ImageKind::Decoration,
+    ImageKind::Logo,
+    ImageKind::Icon,
+    ImageKind::TileFragment,
+    ImageKind::Mask,
+    ImageKind::PageRaster,
+    ImageKind::Unknown,
+];
+
 /// Parse one `ImageKind` wire name, tolerating the spellings a model answers with
 /// (`"Text Block"`, `"text-block"`).
 fn kind_from_label(label: &str) -> Option<ImageKind> {
@@ -222,8 +237,8 @@ fn build_prompt(labels: &[ImageKind]) -> String {
 ///
 /// The response is expected to be the bare label, but models wrap answers in punctuation,
 /// code fences or a short sentence, so a configured label that appears as a whole token
-/// counts. A response naming two different labels, or one that negates or declines
-/// ("not", "no", "unknown"), is ambiguous and yields no kind.
+/// counts. A response naming two different labels, configured or not, or one that negates or
+/// declines ("not", "no", "unknown"), is ambiguous and yields no kind.
 fn parse_kind(response: &str, labels: &[ImageKind]) -> Option<ImageKind> {
     let normalized: String = response
         .to_ascii_lowercase()
@@ -239,21 +254,15 @@ fn parse_kind(response: &str, labels: &[ImageKind]) -> Option<ImageKind> {
         return None;
     }
 
-    let mut found: Option<ImageKind> = None;
-    for kind in labels {
+    let mut named = KNOWN_KINDS.iter().copied().filter(|kind| {
         let label = label_for_kind(*kind);
-        let hit = match label.split_once('_') {
+        match label.split_once('_') {
             Some((head, tail)) => tokens.windows(2).any(|pair| pair[0] == head && pair[1] == tail),
             None => tokens.contains(&label),
-        };
-        if hit {
-            if found.is_some_and(|prev| prev != *kind) {
-                return None;
-            }
-            found = Some(*kind);
         }
-    }
-    found
+    });
+    let kind = named.next()?;
+    (named.next().is_none() && labels.contains(&kind)).then_some(kind)
 }
 
 /// Whether the heuristic's verdict for this image is weak enough to spend a model call on.
@@ -652,6 +661,14 @@ mod tests {
     }
 
     #[test]
+    fn a_second_label_outside_the_configured_set_makes_the_response_ambiguous() {
+        let labels = vec![ImageKind::Logo];
+        assert_eq!(parse_kind("chart or logo", &labels), None);
+        assert_eq!(parse_kind("a logo inside a text block", &labels), None);
+        assert_eq!(parse_kind("logo, definitely a logo", &labels), Some(ImageKind::Logo));
+    }
+
+    #[test]
     fn the_prompt_names_every_configured_label() {
         let prompt = build_prompt(&[ImageKind::Logo, ImageKind::TextBlock]);
         assert!(prompt.contains("logo"));
@@ -660,20 +677,7 @@ mod tests {
 
     #[test]
     fn label_names_round_trip_through_both_mappings() {
-        for kind in [
-            ImageKind::Photograph,
-            ImageKind::Diagram,
-            ImageKind::Chart,
-            ImageKind::Drawing,
-            ImageKind::TextBlock,
-            ImageKind::Decoration,
-            ImageKind::Logo,
-            ImageKind::Icon,
-            ImageKind::TileFragment,
-            ImageKind::Mask,
-            ImageKind::PageRaster,
-            ImageKind::Unknown,
-        ] {
+        for kind in KNOWN_KINDS {
             assert_eq!(kind_from_label(label_for_kind(kind)), Some(kind));
         }
     }
