@@ -39,6 +39,7 @@ mod placed_form_size;
 mod placed_form_verdicts;
 mod placed_forms;
 mod raw_span_cache;
+mod reader_copies;
 mod reading_order;
 mod redaction;
 mod span_cache_actual_text;

@@ -1025,6 +1025,14 @@ fn build_type3_rect_pdf_showing(content: &[u8]) -> Vec<u8> {
 /// [`build_type3_rect_pdf_showing`] with, when `form` is given, a Form XObject `/Fm` (object 9,
 /// `/BBox [0 0 100 100]`) holding that content stream and the Type 3 font as its own resource.
 fn build_type3_rect_pdf_with_form(content: &[u8], form: Option<(&str, &[u8])>) -> Vec<u8> {
+    build_type3_pdf(TYPE3_RECT_GLYPH, content, form, "")
+}
+
+const TYPE3_RECT_GLYPH: &[u8] = b"700 0 0 0 700 700 d1 0 0 700 700 re f";
+
+/// [`build_type3_rect_pdf_with_form`] with the glyph procedure `glyph` and `form_entries` added to
+/// the form's dictionary.
+fn build_type3_pdf(glyph: &[u8], content: &[u8], form: Option<(&str, &[u8])>, form_entries: &str) -> Vec<u8> {
     let mut pdf = Vec::new();
     let mut offsets: Vec<usize> = Vec::new();
     pdf.extend_from_slice(b"%PDF-1.4\n");
@@ -1065,7 +1073,6 @@ fn build_type3_rect_pdf_with_form(content: &[u8], form: Option<(&str, &[u8])>) -
     offsets.push(pdf.len());
     pdf.extend_from_slice(b"7 0 obj\n<< /rect 8 0 R >>\nendobj\n\n");
 
-    let glyph = b"700 0 0 0 700 700 d1 0 0 700 700 re f";
     offsets.push(pdf.len());
     let ghdr = format!("8 0 obj\n<< /Length {} >>\nstream\n", glyph.len());
     pdf.extend_from_slice(ghdr.as_bytes());
@@ -1075,7 +1082,7 @@ fn build_type3_rect_pdf_with_form(content: &[u8], form: Option<(&str, &[u8])>) -
     if let Some((bbox, stream)) = form {
         offsets.push(pdf.len());
         let fhdr = format!(
-            "9 0 obj\n<< /Type /XObject /Subtype /Form /BBox {bbox} /Resources << /Font << /T3 5 0 R >> >> /Length {} >>\nstream\n",
+            "9 0 obj\n<< /Type /XObject /Subtype /Form /BBox {bbox} {form_entries} /Resources << /Font << /T3 5 0 R >> >> /Length {} >>\nstream\n",
             stream.len()
         );
         pdf.extend_from_slice(fhdr.as_bytes());
@@ -1462,17 +1469,44 @@ fn type3_glyph_in_a_form_is_bounded_by_the_form_bbox() {
     assert_eq!(rows, (60..80).collect::<Vec<_>>());
 }
 
+/// A `/BBox` also bounds a Type 3 glyph where the form is a transparency or knockout group.
+#[test]
+fn type3_glyph_in_a_group_form_is_bounded_by_the_form_bbox() {
+    for group in ["/Group << /S /Transparency >>", "/Group << /S /Transparency /K true >>"] {
+        let pdf = build_type3_pdf(
+            TYPE3_RECT_GLYPH,
+            b"/Fm Do",
+            Some(("[20 20 40 40]", b"BT /T3 100 Tf 1 0 0 rg 10 10 Td (A) Tj ET")),
+            group,
+        );
+        let (columns, rows) = type3_red_footprint_of(pdf, &[]);
+        assert_eq!(columns, (20..40).collect::<Vec<_>>(), "{group}");
+        assert_eq!(rows, (60..80).collect::<Vec<_>>(), "{group}");
+    }
+}
+
 /// The caller's clip at `Do` bounds a Type 3 glyph inside the form, and the glyph's own `W n`
 /// narrows it further.
 #[test]
 fn type3_glyph_in_a_form_is_bounded_by_the_caller_clip_and_its_own_clip() {
-    let pdf = build_type3_rect_pdf_with_form(
-        b"q 20 20 40 40 re W n /Fm Do Q",
-        Some(("[0 0 100 100]", b"BT /T3 100 Tf 1 0 0 rg 10 10 Td (A) Tj ET")),
-    );
-    let (columns, rows) = type3_red_footprint_of(pdf, &[]);
-    assert_eq!(columns, (20..60).collect::<Vec<_>>());
-    assert_eq!(rows, (40..80).collect::<Vec<_>>());
+    // The glyph clips itself to page x and y 20..50, which the caller's 30..70 only partly covers.
+    let footprint = |glyph: &[u8]| {
+        let pdf = build_type3_pdf(
+            glyph,
+            b"q 30 30 40 40 re W n /Fm Do Q",
+            Some(("[0 0 100 100]", b"BT /T3 100 Tf 1 0 0 rg 10 10 Td (A) Tj ET")),
+            "",
+        );
+        type3_red_footprint_of(pdf, &[])
+    };
+    let (columns, rows) = footprint(b"700 0 0 0 700 700 d1 100 100 300 300 re W n 0 0 700 700 re f");
+    assert_eq!(columns, (30..50).collect::<Vec<_>>());
+    assert_eq!(rows, (50..70).collect::<Vec<_>>());
+
+    // Its own clip ends at `Q`; a further, unmatched `Q` leaves the caller's clip in force.
+    let (columns, rows) = footprint(b"700 0 0 0 700 700 d1 q 100 100 300 300 re W n Q Q 0 0 700 700 re f");
+    assert_eq!(columns, (30..70).collect::<Vec<_>>());
+    assert_eq!(rows, (30..70).collect::<Vec<_>>());
 }
 
 /// Every glyph of a string shown under one clip enters its procedure with a handle on that mask
