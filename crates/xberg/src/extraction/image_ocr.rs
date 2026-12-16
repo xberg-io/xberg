@@ -259,7 +259,8 @@ fn build_pending_ocr_tasks(
 /// a scan resolution) is read at that one: the placement fills in only where the raster states none. ~keep
 ///
 /// A resolution whose read would normalize the picture to fewer pixels than it has is not
-/// stamped: a raster of unknown resolution reads at the size its workspace admits, and a stamped
+/// stamped, and a raster that the read passes through unchanged is never normalized, so it is
+/// always stamped: a raster of unknown resolution reads at the size its workspace admits, and a stamped
 /// shrink either refuses a large figure outright or reads its small text too coarsely. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn read_resolution(
@@ -279,12 +280,20 @@ fn read_resolution(
     // default image settings whatever the caller set. The decision here takes the same settings
     // from the same function. ~keep
     let default_preprocessing = crate::types::ImagePreprocessingConfig::default();
-    let preprocessing = ocr_config
+    let selected = ocr_config
         .tesseract_config
         .as_ref()
-        .and_then(|tesseract| tesseract.preprocessing.as_ref())
-        .unwrap_or(&default_preprocessing);
-    let dpi_config = crate::ocr::processor::ocr_dpi_config(preprocessing, None);
+        .and_then(|tesseract| tesseract.preprocessing.as_ref());
+    // The read passes the raster through unchanged when this decision is `None`: nothing resizes it. ~keep
+    let decided = crate::ocr::processor::ocr_preprocessing_decision(
+        rgb.as_raw(),
+        rgb.width(),
+        rgb.height(),
+        selected,
+        crate::ocr::TesseractBackend::known_full_page_scan_from_backend_options(ocr_config),
+        ocr_config.effective_tessdata_model(),
+    );
+    let dpi_config = crate::ocr::processor::ocr_dpi_config(decided.as_deref().unwrap_or(&default_preprocessing), None);
     let target_dpi = dpi_config.target_dpi;
     let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
     let available = limits.max_content_size.saturating_sub(retained) as u64;
@@ -296,6 +305,9 @@ fn read_resolution(
         available,
     )
     .map_or(placed_dpi, |implied| placed_dpi.min(implied));
+    if decided.is_none() {
+        return Some(dpi);
+    }
     let (width, height) =
         crate::image::preprocessing::normalized_image_dimensions(rgb.width(), rgb.height(), &dpi_config, Some(dpi));
     (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
@@ -1098,6 +1110,36 @@ mod tests {
     fn a_placed_picture_whose_raster_states_no_resolution_keeps_its_source_dpi() {
         let tasks = task_dpis(&placed_raster(1200, 900), &[(0, 133.0)], &OcrConfig::default());
         assert_eq!(tasks, [(vec![0], Some(72.0))]);
+    }
+
+    /// A PNG raster of one dark grey, which is not page-like and states no resolution.
+    fn dark_png(width: u32, height: u32) -> Bytes {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(width, height, image::Rgb([20, 20, 20])))
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .expect("encode PNG");
+        Bytes::from(bytes)
+    }
+
+    /// The read passes a dark raster that is not page-like through unchanged, so it never resizes it:
+    /// a stamp cannot shrink it, and the picture keeps its stamp however large it is.
+    #[test]
+    fn a_large_dark_picture_that_the_read_passes_through_keeps_its_source_dpi() {
+        let images = [ExtractedImage {
+            data: dark_png(5000, 2000),
+            image_index: 0,
+            ..Default::default()
+        }];
+        let tasks = task_dpis(&images, &[(0, 2000.0)], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0], Some(72.0))]);
+    }
+
+    /// The control: the same size on white paper is a page the read normalizes and shrinks, so it
+    /// gets no stamp.
+    #[test]
+    fn a_large_page_like_picture_that_the_read_shrinks_gets_no_source_dpi() {
+        let tasks = task_dpis(&placed_raster(5000, 2000), &[(0, 2000.0)], &OcrConfig::default());
+        assert_eq!(tasks, [(vec![0], None)]);
     }
 
     /// An OCR config whose Tesseract preprocessing asks for `target_dpi`.
