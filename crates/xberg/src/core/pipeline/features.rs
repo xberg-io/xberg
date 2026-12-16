@@ -1095,6 +1095,43 @@ mod tests {
         assert_eq!(last.metadata.heading_path, ["Alpha"], "{chunks:#?}");
     }
 
+    /// A PDF whose second page opens with a heading, chunked from a registered renderer's output:
+    /// the page-1 title does not reach the chunk that opens page 2.
+    #[test]
+    fn chunk_opening_a_pdf_page_with_a_heading_drops_the_previous_page_title() {
+        let page_one = "General part\n\nThe supplier sends a weekly report.";
+        let page_two = "Organisation\n\nMeetings are held on Mondays.";
+        let mut result = ExtractedDocument {
+            content: format!("{page_one}\n\n{page_two}"),
+            formatted_content: Some(
+                "# General part\n\nThe supplier sends a weekly report.\n\n## Organisation\n\nMeetings are held on Mondays."
+                    .to_string(),
+            ),
+            mime_type: std::borrow::Cow::Borrowed("application/pdf"),
+            pages: Some(vec![make_page(1, page_one.to_string()), make_page(2, page_two.to_string())]),
+            ..Default::default()
+        };
+        let config = crate::core::config::ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Markdown,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 50,
+                overlap: 0,
+                chunker_type: crate::chunking::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        execute_chunking(&mut result, &config, None).unwrap();
+
+        let chunks = result.chunks.expect("chunks");
+        let opening = chunks
+            .iter()
+            .find(|chunk| chunk.content.starts_with("## Organisation"))
+            .unwrap_or_else(|| panic!("a chunk must open at the second heading: {chunks:#?}"));
+        assert_eq!(opening.metadata.heading_path, ["Organisation"], "{chunks:#?}");
+    }
+
     #[test]
     fn normalize_page_content_borrows_when_already_normal_and_matches_reference() {
         let reference = |raw: &str| -> String {

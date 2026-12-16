@@ -111,10 +111,19 @@ pub(crate) fn resolve_heading_context(
     heading_map: &HeadingMap,
     pages: Option<&PageIndex<'_>>,
 ) -> Option<HeadingContext> {
-    let page_start = pages.and_then(|pages| pages.page_start(byte_start));
     let entries = &heading_map.entries;
 
     let preceding = entries.partition_point(|&(offset, _, _)| offset <= byte_start);
+    // A chunk that starts in a heading line holding the start of the next page, as when the page
+    // was located by the heading's text behind its `# `, opens that page (#4359). ~keep
+    let page_start = pages.and_then(|pages| {
+        preceding
+            .checked_sub(1)
+            .map(|index| heading_map.ends[index])
+            .filter(|&line_end| byte_start < line_end)
+            .and_then(|line_end| pages.page_start_inside(byte_start, line_end))
+            .or_else(|| pages.page_start(byte_start))
+    });
     let mut cursor = preceding.checked_sub(1);
     let mut stack: Vec<HeadingLevel> = Vec::new();
     while let Some(index) = cursor {
@@ -191,8 +200,76 @@ mod tests {
         // A page starting behind the marker of `## Beta` leaves `# Alpha` on the previous page.
         let beta = md.find("Beta").expect("heading");
         assert_eq!(path(&map, beta), ["Beta", "Gamma"]);
+        // A page starting where the heading line ends leaves `# Alpha` on the previous page.
+        assert_eq!(path(&map, map.ends[0]), ["Beta", "Gamma"]);
+        // A chunk that starts at `## Beta` with the page starting behind its marker opens that page.
+        let beta_line = md.find("## Beta").expect("heading");
+        let two_pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: beta_line - 2,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: beta_line + 3,
+                byte_end: md.len(),
+                page_number: 2,
+            },
+        ];
+        let opening = resolve(beta_line, &build_heading_map(md), Some(&two_pages)).expect("heading context");
+        let opening: Vec<String> = opening.headings.into_iter().map(|h| h.text).collect();
+        assert_eq!(opening, ["Beta"]);
         // Offsets of another rendering only say where a heading starts.
         assert_eq!(path(&build_foreign_heading_map(md), 2), ["Beta", "Gamma"]);
+    }
+
+    /// With a heading source apart from the chunked text, its heading offsets and ends belong to
+    /// another rendering, so a heading from a previous page stays out of a later page (#1289)
+    /// even when its end in that rendering lies past the page start.
+    #[test]
+    fn should_scope_a_separate_heading_source_by_where_its_headings_start() {
+        use crate::chunking::{HeadingScope, chunk_text_with_heading_source};
+        use crate::core::config::processing::{ChunkerType, ChunkingConfig};
+
+        let text = "Intro paragraph one.\n\nSecond page body text.";
+        let page_start = text.find("Second").expect("second paragraph");
+        let pages = [
+            PageBoundary {
+                byte_start: 0,
+                byte_end: page_start,
+                page_number: 1,
+            },
+            PageBoundary {
+                byte_start: page_start,
+                byte_end: text.len(),
+                page_number: 2,
+            },
+        ];
+        let source = "# A heading line that runs on far beyond the end of the first page\n\nBody.";
+        let config = ChunkingConfig {
+            max_characters: 25,
+            overlap: 0,
+            chunker_type: ChunkerType::Markdown,
+            ..Default::default()
+        };
+
+        let result = chunk_text_with_heading_source(
+            text,
+            &config,
+            Some(&pages),
+            Some(source),
+            HeadingScope::Page,
+            &|| false,
+            &crate::chunking::vectors::EmbeddingMemo::default(),
+        )
+        .expect("chunking");
+
+        let on_page_two = result
+            .chunks
+            .iter()
+            .find(|chunk| chunk.metadata.byte_start >= page_start)
+            .expect("a chunk on page 2");
+        assert!(on_page_two.metadata.heading_context.is_none(), "{on_page_two:#?}");
     }
 
     #[test]
@@ -360,7 +437,24 @@ mod tests {
         map: &HeadingMap,
         page_boundaries: Option<&[PageBoundary]>,
     ) -> Option<HeadingContext> {
-        let page_start = page_boundaries.and_then(|boundaries| page_start_for_offset(byte_start, boundaries));
+        let page_start = page_boundaries.and_then(|boundaries| {
+            let line_end = map
+                .entries
+                .iter()
+                .zip(&map.ends)
+                .rev()
+                .find(|((offset, _, _), _)| *offset <= byte_start)
+                .map(|(_, &end)| end)
+                .filter(|&end| byte_start < end);
+            line_end
+                .and_then(|end| {
+                    boundaries
+                        .iter()
+                        .map(|b| b.byte_start)
+                        .find(|&start| start > byte_start && start < end)
+                })
+                .or_else(|| page_start_for_offset(byte_start, boundaries))
+        });
         let mut stack: Vec<HeadingLevel> = Vec::new();
         for (&(offset, level, ref text), &end) in map.entries.iter().zip(&map.ends) {
             if offset > byte_start {
