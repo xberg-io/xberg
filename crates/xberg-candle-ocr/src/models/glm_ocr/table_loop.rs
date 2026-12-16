@@ -12,9 +12,10 @@
 // cells after about 128 tokens. A real table with this many identical cells in a row is cut too.
 const RUNAWAY_CELL_RUN: usize = 32;
 
-/// Closing tags after which a truncated table can be cut without leaving half a cell. `</table>`
-/// keeps a closed nested table closed, so the appended closers reach the tables around it.
-const COMPLETE_TAGS: [&str; 6] = ["</td>", "</th>", "</tr>", "</thead>", "</tbody>", "</table>"];
+/// Names of the closing tags after which a truncated table can be cut without leaving half a
+/// cell. `</table>` keeps a closed nested table closed, so the appended closers reach the tables
+/// around it.
+const COMPLETE_TAGS: [&str; 6] = ["td", "th", "tr", "thead", "tbody", "table"];
 
 /// The byte offset just past the first cell of the first run of [`RUNAWAY_CELL_RUN`] identical
 /// cells, or `None` when `text` holds no such run.
@@ -70,20 +71,41 @@ pub(super) fn finish_output(text: String, output_ids: &[u32], eos_token_ids: &[u
     if ended { text } else { repair_truncated_output(&text) }
 }
 
+/// Byte offsets of the `<name` tags (`</name` when `closing`) in `lower`, an ASCII-lowercased
+/// copy of the text. The name must end at `>`, whitespace or `/`, so `<tablet` is not `<table`.
+fn tag_offsets(lower: &str, name: &str, closing: bool) -> Vec<usize> {
+    let prefix = if closing { "</" } else { "<" };
+    lower
+        .match_indices(prefix)
+        .filter(|(start, _)| {
+            lower[start + prefix.len()..].strip_prefix(name).is_some_and(|rest| {
+                rest.chars()
+                    .next()
+                    .is_none_or(|c| c == '>' || c == '/' || c.is_whitespace())
+            })
+        })
+        .map(|(start, _)| start)
+        .collect()
+}
+
 /// Repair output of a generation that stopped before EOS: drop a runaway run of cells but for its
-/// first, then close a table left open after its last complete cell or row.
+/// first, then close a table left open after its last complete cell or row. Tag names match in
+/// any case, as the downstream table matcher does.
 pub(super) fn repair_truncated_output(text: &str) -> String {
     let text = runaway_cell_run(text).map_or(text, |end| &text[..end]);
-    let open = text
-        .matches("<table")
-        .count()
-        .saturating_sub(text.matches("</table>").count());
-    let Some(table_start) = text.rfind("<table").filter(|_| open > 0) else {
+    let lower = text.to_ascii_lowercase();
+    let opened = tag_offsets(&lower, "table", false);
+    let open = opened.len().saturating_sub(tag_offsets(&lower, "table", true).len());
+    let Some(table_start) = opened.last().copied().filter(|_| open > 0) else {
         return text.to_string();
     };
     let end = COMPLETE_TAGS
         .iter()
-        .filter_map(|tag| text[table_start..].rfind(tag).map(|at| table_start + at + tag.len()))
+        .filter_map(|name| {
+            let at = *tag_offsets(&lower[table_start..], name, true).last()?;
+            let close = lower[table_start + at..].find('>')?;
+            Some(table_start + at + close + 1)
+        })
         .max()
         .unwrap_or(text.len());
     format!("{}{}", &text[..end], "</table>".repeat(open))
@@ -258,6 +280,24 @@ mod tests {
         assert_eq!(
             finish_output(cut.clone(), &[], &[0, 7]),
             "<table><tr><td>a</td></table>"
+        );
+    }
+
+    #[test]
+    fn should_treat_a_table_closed_in_capitals_or_with_spaces_as_closed() {
+        for text in [
+            "<table><tr><td>a</td></tr></TABLE>\n\nTotal 10",
+            "<TABLE><TR><TD>a</TD></TR></Table >\n\nTotal 10",
+        ] {
+            assert_eq!(repair_truncated_output(text), text);
+        }
+    }
+
+    #[test]
+    fn should_close_an_open_table_written_in_capitals_after_its_last_complete_cell() {
+        assert_eq!(
+            repair_truncated_output("<TABLE><TR><TD>a</TD ><TD>b"),
+            "<TABLE><TR><TD>a</TD ></table>"
         );
     }
 }
