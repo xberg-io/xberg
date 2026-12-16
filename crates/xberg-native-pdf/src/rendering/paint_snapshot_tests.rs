@@ -30,7 +30,7 @@ fn paint_document_with_mask(
     } else {
         "<< /Type /Catalog /Pages 2 0 R >>"
     };
-    let icc = super::super::own_colour_mirror_tests::constant_cmyk_icc();
+    let icc = super::super::super::own_colour_mirror_tests::constant_cmyk_icc();
     let mut profile = format!("<< /N 4 /Length {} >>\nstream\n", icc.len()).into_bytes();
     profile.extend_from_slice(&icc);
     profile.extend_from_slice(b"\nendstream");
