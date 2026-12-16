@@ -6,7 +6,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { bundledPackageNames, isMusl, isNonCliArtifact, resolveBundledBinary, selectArchiveName } from "./install.js";
+import {
+  bundledPackageNames,
+  glibcTooOld,
+  hostGnuUsable,
+  isMusl,
+  isNonCliArtifact,
+  preferMusl,
+  resolveBundledBinary,
+  safeExtract,
+  selectArchiveName,
+} from "./install.js";
 
 const TRIPLE = "aarch64-apple-darwin";
 
@@ -82,6 +92,101 @@ test("isMusl reads the glibc runtime from the process report", () => {
   assert.equal(isMusl({ platform: "linux", report: () => ({ header: { glibcVersionRuntime: "2.39" } }) }), false);
   assert.equal(isMusl({ platform: "linux", report: () => ({ header: {} }) }), true);
   assert.equal(isMusl({ platform: "darwin", report: () => ({ header: {} }) }), false);
+});
+
+test("preferMusl selects the musl build on a glibc older than the GNU binary requires", () => {
+  const report = (glibcVersionRuntime) => () => ({ header: glibcVersionRuntime ? { glibcVersionRuntime } : {} });
+  assert.equal(preferMusl({ platform: "linux", report: report("2.36") }), true);
+  assert.equal(preferMusl({ platform: "linux", report: report("2.39") }), false);
+  assert.equal(preferMusl({ platform: "linux", report: report("2.41") }), false);
+  assert.equal(preferMusl({ platform: "linux", report: report(undefined) }), true);
+  assert.equal(preferMusl({ platform: "darwin", report: report("2.36") }), false);
+  assert.equal(glibcTooOld("2.9"), true);
+  assert.equal(glibcTooOld("3.0"), false);
+  assert.equal(glibcTooOld(undefined), false);
+});
+
+test("hostGnuUsable is false only for a glibc older than the GNU binary requires", () => {
+  const report = (glibcVersionRuntime) => () => ({ header: glibcVersionRuntime ? { glibcVersionRuntime } : {} });
+  assert.equal(hostGnuUsable({ platform: "linux", report: report("2.36") }), false);
+  assert.equal(hostGnuUsable({ platform: "linux", report: report("2.39") }), true);
+  assert.equal(hostGnuUsable({ platform: "linux", report: report(undefined) }), true);
+  assert.equal(hostGnuUsable({ platform: "darwin", report: report("2.36") }), true);
+});
+
+test("resolveBundledBinary skips the GNU package when the host glibc is too old for it", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg-bundled-"));
+  try {
+    const gnu = fakePlatformPackage(root, "@xberg-io/xberg-cli-linux-x64-gnu", "xberg");
+    const resolve = (id) => {
+      const file = path.join(root, "node_modules", ...id.split("/"));
+      if (!fs.existsSync(file)) throw new Error(`Cannot find module ${id}`);
+      return file;
+    };
+    assert.equal(resolveBundledBinary({ platform: "linux", arch: "x64", musl: true, gnuUsable: false, resolve }), null);
+    assert.equal(resolveBundledBinary({ platform: "linux", arch: "x64", musl: false, gnuUsable: true, resolve }), gnu);
+    const musl = fakePlatformPackage(root, "@xberg-io/xberg-cli-linux-x64-musl", "xberg");
+    assert.equal(resolveBundledBinary({ platform: "linux", arch: "x64", musl: true, gnuUsable: false, resolve }), musl);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test(
+  "safeExtract keeps the musl launcher's xberg.bin and lib/ next to xberg",
+  { skip: process.platform === "win32" },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg-extract-"));
+    try {
+      const stage = path.join(root, "src", "xberg-cli-x86_64-unknown-linux-musl");
+      fs.mkdirSync(path.join(stage, "lib"), { recursive: true });
+      fs.writeFileSync(path.join(stage, "xberg"), "#!/bin/sh\n");
+      fs.writeFileSync(path.join(stage, "xberg.bin"), "payload");
+      fs.writeFileSync(path.join(stage, "lib", "ld-musl-x86_64.so.1"), "loader");
+      const archive = path.join(root, "cli.tar.gz");
+      const packed = spawnSync("tar", ["-czf", archive, "-C", path.join(root, "src"), path.basename(stage)]);
+      assert.equal(packed.status, 0);
+      const dest = path.join(root, "bin");
+      fs.mkdirSync(dest);
+      safeExtract(archive, "cli.tar.gz", dest);
+      assert.equal(fs.readFileSync(path.join(dest, "xberg.bin"), "utf8"), "payload");
+      assert.equal(fs.readFileSync(path.join(dest, "lib", "ld-musl-x86_64.so.1"), "utf8"), "loader");
+      assert.notEqual(fs.statSync(path.join(dest, "xberg.bin")).mode & 0o111, 0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "safeExtract leaves no launcher behind when the payload cannot be installed",
+  { skip: process.platform === "win32" },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg-extract-"));
+    try {
+      const stage = path.join(root, "src", "xberg-cli-x86_64-unknown-linux-musl");
+      fs.mkdirSync(path.join(stage, "lib"), { recursive: true });
+      fs.writeFileSync(path.join(stage, "xberg"), "#!/bin/sh\n");
+      fs.writeFileSync(path.join(stage, "xberg.bin"), "payload");
+      fs.writeFileSync(path.join(stage, "lib", "ld-musl-x86_64.so.1"), "loader");
+      const archive = path.join(root, "cli.tar.gz");
+      assert.equal(spawnSync("tar", ["-czf", archive, "-C", path.join(root, "src"), path.basename(stage)]).status, 0);
+      const dest = path.join(root, "bin");
+      fs.mkdirSync(dest);
+      fs.writeFileSync(path.join(dest, "lib"), "a file where the lib directory must go");
+      assert.throws(() => safeExtract(archive, "cli.tar.gz", dest));
+      assert.equal(fs.existsSync(path.join(dest, "xberg")), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test("selectArchiveName prefers the bundled musl archive over the single-binary binstall archive", () => {
+  const triple = "x86_64-unknown-linux-musl";
+  const names = [`xberg-cli-binstall-${triple}.tar.gz`, `xberg-cli-${triple}.tar.gz`];
+  assert.equal(selectArchiveName(names, triple), `xberg-cli-${triple}.tar.gz`);
+  assert.equal(selectArchiveName(names.toReversed(), triple), `xberg-cli-${triple}.tar.gz`);
 });
 
 test("resolveBundledBinary returns the platform package binary and skips a missing or empty package", () => {

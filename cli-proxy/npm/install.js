@@ -22,8 +22,9 @@ function targetTriple() {
     throw new Error(`unsupported Windows arch: ${arch}`);
   }
   if (type === "Linux") {
-    if (arch === "x64") return "x86_64-unknown-linux-gnu";
-    if (arch === "arm64") return "aarch64-unknown-linux-gnu";
+    const libc = preferMusl() ? "musl" : "gnu";
+    if (arch === "x64") return `x86_64-unknown-linux-${libc}`;
+    if (arch === "arm64") return `aarch64-unknown-linux-${libc}`;
     throw new Error(`unsupported Linux arch: ${arch}`);
   }
   if (type === "Darwin") {
@@ -57,10 +58,47 @@ export function isMusl({ platform = process.platform, report = () => process.rep
   }
 }
 
+// The GNU CLI binary references GLIBC_2.39 symbols, so an older glibc (Debian 12 ships 2.36) cannot
+// load it; the statically linked musl build runs there.
+export const MIN_GNU_GLIBC = [2, 39];
+
+export function glibcTooOld(version, min = MIN_GNU_GLIBC) {
+  if (!version) return false;
+  const parts = String(version).split(".").map(Number);
+  if (parts.some((part) => Number.isNaN(part))) return false;
+  for (let i = 0; i < min.length; i++) {
+    const have = parts[i] ?? 0;
+    if (have !== min[i]) return have < min[i];
+  }
+  return false;
+}
+
+export function preferMusl({ platform = process.platform, report = () => process.report?.getReport?.() } = {}) {
+  if (platform !== "linux") return false;
+  if (isMusl({ platform, report })) return true;
+  try {
+    return glibcTooOld(report()?.header?.glibcVersionRuntime);
+  } catch {
+    return false;
+  }
+}
+
+// False only when a glibc is detected and is too old for the GNU binary. npm skips the musl package
+// on a glibc host, so the GNU package is what it installs there; running it would fail on missing
+// GLIBC symbols, so it must be passed over for the musl download.
+export function hostGnuUsable({ platform = process.platform, report = () => process.report?.getReport?.() } = {}) {
+  if (platform !== "linux") return true;
+  try {
+    return !glibcTooOld(report()?.header?.glibcVersionRuntime);
+  } catch {
+    return true;
+  }
+}
+
 // ~keep Candidate platform packages in preference order. npm installs only the one whose `libc`
 // field matches the host, but a manager that ignores `libc` may install both, so the detected libc
 // comes first and the other variant is the fallback.
-export function bundledPackageNames(platform = process.platform, arch = process.arch, musl = isMusl({ platform })) {
+export function bundledPackageNames(platform = process.platform, arch = process.arch, musl = preferMusl({ platform })) {
   const suffixes = BUNDLED_PLATFORMS[`${platform}-${arch}`] ?? [];
   const ordered = musl ? suffixes.toReversed() : suffixes;
   return ordered.map((suffix) => `${SCOPE_PACKAGE}-${suffix}`);
@@ -71,10 +109,12 @@ export function bundledPackageNames(platform = process.platform, arch = process.
 export function resolveBundledBinary({
   platform = process.platform,
   arch = process.arch,
-  musl = isMusl({ platform }),
+  musl = preferMusl({ platform }),
+  gnuUsable = hostGnuUsable({ platform }),
   resolve = createRequire(import.meta.url).resolve,
 } = {}) {
   for (const name of bundledPackageNames(platform, arch, musl)) {
+    if (!gnuUsable && name.endsWith("-gnu")) continue;
     let manifest;
     try {
       manifest = resolve(`${name}/package.json`);
@@ -162,6 +202,7 @@ export function assetScore(name) {
   let score = 0;
   if (n.includes("cli")) score += 2;
   if (n.includes(BIN_NAME.toLowerCase())) score += 1;
+  if (n.includes("binstall")) score -= 4;
   return score;
 }
 
@@ -352,7 +393,7 @@ function findDir(dir, name) {
   return null;
 }
 
-function safeExtract(archivePath, archiveName, dest) {
+export function safeExtract(archivePath, archiveName, dest) {
   const isZip = archiveName.toLowerCase().endsWith(".zip");
   const entries = isZip ? listZipEntries(archivePath) : listTarEntries(archivePath);
   for (const entry of entries) {
@@ -375,12 +416,21 @@ function safeExtract(archivePath, archiveName, dest) {
       throw new CliUnavailableError(`archive ${archiveName} did not contain expected CLI binary ${binName}`);
     }
     const finalBin = path.join(dest, binName);
-    fs.copyFileSync(extractedBin, finalBin);
 
+    // The musl archive's `xberg` is a launcher script that execs the sibling `xberg.bin` through
+    // `lib/`. The launcher is copied last: later runs treat an existing launcher as a complete
+    // install, so a failure while copying the payload must not leave one behind.
     const libDir = findDir(tmpDir, "lib");
     if (libDir) {
       fs.cpSync(libDir, path.join(dest, "lib"), { recursive: true });
     }
+    const payload = findBinary(tmpDir, `${binName}.bin`);
+    if (payload) {
+      const finalPayload = path.join(dest, `${binName}.bin`);
+      fs.copyFileSync(payload, finalPayload);
+      if (os.type() !== "Windows_NT") fs.chmodSync(finalPayload, 0o755);
+    }
+    fs.copyFileSync(extractedBin, finalBin);
     return finalBin;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
