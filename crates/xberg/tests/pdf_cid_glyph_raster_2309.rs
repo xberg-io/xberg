@@ -51,7 +51,11 @@ fn assert_real_ocr_returns_the_source_words(fixtures: &[(&str, &[u8])]) {
         for force_ocr in [false, true] {
             let config = ExtractionConfig {
                 use_cache: false,
-                force_ocr,
+                ocr_mode: if force_ocr {
+                    xberg::OcrMode::Force
+                } else {
+                    xberg::OcrMode::Auto
+                },
                 output_format: OutputFormat::Plain,
                 pages: Some(PageConfig {
                     extract_pages: true,

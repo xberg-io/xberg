@@ -60,8 +60,13 @@ fn automatic_ocr_preserves_the_mapped_expression_on_the_nist_checklist() {
         let extract = |disable_ocr, force_ocr| {
             let config = ExtractionConfig {
                 use_cache: false,
-                disable_ocr,
-                force_ocr,
+                ocr_mode: if disable_ocr {
+                    xberg::OcrMode::Disabled
+                } else if force_ocr {
+                    xberg::OcrMode::Force
+                } else {
+                    xberg::OcrMode::Auto
+                },
                 output_format: format.clone(),
                 ocr: Some(OcrConfig {
                     tessdata_path: Some(models.path().to_path_buf()),

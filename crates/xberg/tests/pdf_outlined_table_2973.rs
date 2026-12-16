@@ -50,8 +50,13 @@ async fn read(pdf: &[u8], output_format: OutputFormat, force_ocr: bool, disable_
         ExtractInput::from_bytes(pdf.to_vec(), "application/pdf", None),
         &ExtractionConfig {
             output_format,
-            force_ocr,
-            disable_ocr,
+            ocr_mode: if disable_ocr {
+                xberg::OcrMode::Disabled
+            } else if force_ocr {
+                xberg::OcrMode::Force
+            } else {
+                xberg::OcrMode::Auto
+            },
             use_cache: false,
             pages: Some(PageConfig {
                 extract_pages: true,

@@ -193,7 +193,7 @@ fn automatic_english_ocr_reads_the_scanned_page_and_keeps_the_khmer_page() {
 fn forced_ocr_still_replaces_the_page_so_the_automatic_result_is_the_routing() {
     let models = english_model();
     let forced = extract(KHMER_THEN_SCANNED_ENGLISH, models.path(), |config| {
-        config.force_ocr = true
+        config.ocr_mode = xberg::OcrMode::Force
     });
     assert_eq!(forced.extraction_method, Some(ExtractionMethod::Ocr));
     assert_eq!(khmer_count(&forced.content), 0);
@@ -287,7 +287,11 @@ fn hidden_budget_heading_cannot_claim_the_painted_budget_paragraph() {
     let source = with_positioned_english_lines(&source, &["Budget"], 0, 8, 24, "VisibleBudget");
     let read = |disable_ocr| {
         extract(&source, models.path(), |config| {
-            config.disable_ocr = disable_ocr;
+            config.ocr_mode = if disable_ocr {
+                xberg::OcrMode::Disabled
+            } else {
+                xberg::OcrMode::Auto
+            };
             config.output_format = OutputFormat::Markdown;
             config.include_document_structure = true;
         })

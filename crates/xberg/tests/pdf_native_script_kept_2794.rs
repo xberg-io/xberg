@@ -170,7 +170,11 @@ fn read_with(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> 
             pipeline: Some(serde_json::from_value(pipeline).unwrap()),
             ..Default::default()
         }),
-        disable_ocr,
+        ocr_mode: if disable_ocr {
+            xberg::OcrMode::Disabled
+        } else {
+            xberg::OcrMode::Auto
+        },
         ..Default::default()
     };
     helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap()
@@ -381,7 +385,11 @@ fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: 
             ..Default::default()
         }),
         ocr: Some(OcrConfig::default()),
-        disable_ocr,
+        ocr_mode: if disable_ocr {
+            xberg::OcrMode::Disabled
+        } else {
+            xberg::OcrMode::Auto
+        },
         ..Default::default()
     };
     helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap()
