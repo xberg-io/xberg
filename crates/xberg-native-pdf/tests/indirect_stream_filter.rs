@@ -159,3 +159,24 @@ fn filter_reference_to_null_leaves_the_content_undecoded() {
     ]);
     assert_eq!(page_text(pdf), "Indirect filter");
 }
+
+#[test]
+fn filter_member_resolving_to_an_array_is_not_taken_for_no_filter() {
+    // Plain content: were the nested array skipped as a non-name member, the stream would decode
+    // as unfiltered and show its text. A member that is not a name refuses the stream instead.
+    let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
+    let pdf = build_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!(
+            "<< /Filter [6 0 R] /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "[/ASCIIHexDecode]".to_string(),
+    ]);
+    assert_eq!(extraction_result(pdf), Ok(String::new()));
+}
