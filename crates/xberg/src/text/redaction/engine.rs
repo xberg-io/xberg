@@ -1149,12 +1149,16 @@ impl<'a> RedactionPass<'a> {
     /// cell is written as literal text so its visible text cannot turn into markup again. ~keep
     fn redact_table(&mut self, table: &mut crate::types::tables::Table) {
         let mut rewritten = ahash::AHashSet::new();
+        let before = (!table.cell_annotations.is_empty()).then(|| table.cells.clone());
         for (row_index, row) in table.cells.iter_mut().enumerate() {
             for (col_index, cell) in row.iter_mut().enumerate() {
                 if self.redact_table_text(cell) {
                     rewritten.insert((row_index, col_index));
                 }
             }
+        }
+        if let Some(before) = before {
+            table.drop_stale_cell_annotations(&before);
         }
         if let Some(columns) = table.columns.as_mut() {
             for column in columns.iter_mut() {
@@ -2678,6 +2682,24 @@ mod tests {
             doc.tables[0].markdown,
             crate::rendering::common::render_table_markdown(&[vec!["Jane \\*Doe\\* \\[REDACTED\\]".to_string()]])
         );
+    }
+
+    #[test]
+    fn should_drop_the_annotations_of_a_redacted_cell_only() {
+        let mut doc = table_doc(vec![vec!["Zarnak Quorlim".into(), "x2".into()]], None);
+        doc.tables[0].cell_annotations = [0, 1]
+            .map(|col| crate::types::TableCellAnnotation {
+                row: 0,
+                col,
+                annotation: crate::types::builder::superscript(1, 2),
+            })
+            .to_vec();
+
+        redact_person(&mut doc).expect("redaction must succeed");
+
+        assert_eq!(doc.tables[0].cells[0], ["[REDACTED]", "x2"]);
+        let kept: Vec<_> = doc.tables[0].cell_annotations.iter().map(|record| record.col).collect();
+        assert_eq!(kept, [1]);
     }
 
     fn table_doc(cells: Vec<Vec<String>>, columns: Option<Vec<String>>) -> ExtractedDocument {

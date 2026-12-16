@@ -272,6 +272,21 @@ fn all_text_csv_renders_first_row_as_header_not_blank() {
 }
 
 #[test]
+fn a_headerless_csv_table_reports_no_header_and_renders_like_its_markdown() {
+    let config = ExtractionConfig::default();
+    let headerless = extract_csv_document(b"1,2\n3,4\n", "text/csv", &config).unwrap();
+    let table = &headerless.tables[0];
+    assert!(!table.has_header);
+    assert_eq!(table.columns, None);
+    assert_eq!(crate::table_to_markdown(table), table.markdown);
+
+    let headed = extract_csv_document(b"a,b\n1,2\n", "text/csv", &config).unwrap();
+    let table = &headed.tables[0];
+    assert!(table.has_header);
+    assert_eq!(crate::table_to_markdown(table), table.markdown);
+}
+
+#[test]
 fn test_detect_header_numeric_first_row() {
     let rows = vec![
         vec!["1".to_string(), "2".to_string(), "3".to_string()],

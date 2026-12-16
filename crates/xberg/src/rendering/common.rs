@@ -557,6 +557,12 @@ pub(crate) fn render_table_markdown_into(out: &mut String, cells: &[Vec<String>]
     render_table_markdown_rows(out, cells, true);
 }
 
+pub(crate) fn render_cells_markdown(cells: &[Vec<String>], has_header: bool) -> String {
+    let mut out = String::new();
+    render_table_markdown_rows(&mut out, cells, has_header);
+    out
+}
+
 #[cfg(feature = "pdf")]
 pub(crate) fn render_headerless_table_markdown(cells: &[Vec<String>]) -> String {
     let mut out = String::new();

@@ -1821,6 +1821,10 @@ xberg-child-test = { workspace = true }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 
 [[test]]
+name = "table_markdown_corpus_golden"
+required-features = ["formats"]
+
+[[test]]
 name = "bounded_jpeg_peak"
 required-features = ["ocr"]
 
