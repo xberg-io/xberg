@@ -1488,6 +1488,11 @@ const MAX_GUTTER_CROSSING_LINES: usize = 1;
 // step can lie between two starts, and then the scan misses the shared gap. ~keep
 const RECOVERY_START_STEP_PTS: f32 = 2.0;
 
+// The most starting points the gutter recovery tries on one page. The widest page the PDF format allows in
+// default user space, 14,400pt, needs 3,601 starts at `RECOVERY_START_STEP_PTS` across its reach. A page whose
+// reach needs more starts keeps its split, so the work of the scan has a fixed ceiling. ~keep
+const MAX_RECOVERY_STARTS: u32 = 4096;
+
 /// The largest share of the lines *outside* the band the corridor search is scoped to that may
 /// disagree with the incoming split and still leave it read as the page's own gutter.
 ///
@@ -2041,7 +2046,11 @@ fn slide_split_along_its_gutter(
 /// split itself. This pass starts the same slide from every point within the redirect reach and takes
 /// the stretch that the fewest lines cross, nearest to the split first, among the stretches that at most
 /// `MAX_GUTTER_CROSSING_LINES` lines cross and whose two sides read as columns. A page with no such
-/// stretch keeps the split it had. A page with no sheared span keeps it too. ~keep
+/// stretch keeps the split it had. A page with no sheared span keeps it too.
+///
+/// Each start is a whole number of steps from the first, and the scan tries at most `MAX_RECOVERY_STARTS`
+/// of them. A page whose reach needs more starts, whose split or width is not finite, or whose coordinates
+/// are too large for a step to move a start keeps the split. ~keep
 fn recover_split_crossed_by_many_lines(
     spans: &[xberg_native_pdf::layout::TextSpan],
     lines: &[SpanLine],
@@ -2063,9 +2072,21 @@ fn recover_split_crossed_by_many_lines(
         return split_x;
     }
     let reach = page_width * MAX_REDIRECT_DISTANCE_FRACTION;
+    let first = split_x - reach;
+    let steps = ((split_x + reach - first) / RECOVERY_START_STEP_PTS).floor();
+    // The comparison is false for NaN, so a split or a width that is not finite keeps the split too. ~keep
+    if !(..MAX_RECOVERY_STARTS as f32).contains(&steps) {
+        return split_x;
+    }
     let mut best: Option<(usize, f32, f32)> = None;
-    let mut start = split_x - reach;
-    while start <= split_x + reach {
+    let mut previous = f32::NEG_INFINITY;
+    for index in 0..=steps as u32 {
+        let start = first + index as f32 * RECOVERY_START_STEP_PTS;
+        if start <= previous {
+            // At this coordinate an f32 is coarser than the step, so the starts no longer advance. ~keep
+            return split_x;
+        }
+        previous = start;
         let slid = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, start);
         if slid != start && (slid - split_x).abs() <= reach {
             let (count, distance) = (crossing(slid), (slid - split_x).abs());
@@ -2079,7 +2100,6 @@ fn recover_split_crossed_by_many_lines(
                 best = Some((count, distance, slid));
             }
         }
-        start += RECOVERY_START_STEP_PTS;
     }
     best.map_or(split_x, |(_, _, x)| x)
 }
