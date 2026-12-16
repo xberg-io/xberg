@@ -514,19 +514,21 @@ mod tests {
 
     #[test]
     #[cfg(feature = "api")]
-    fn should_declare_499_501_504_on_the_synchronous_extract_operation() {
+    fn should_declare_422_499_501_504_on_the_openweb_extraction_operations() {
         let document: serde_json::Value =
             serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
-        let responses = &document["paths"]["/extract"]["post"]["responses"];
 
-        for status in ["422", "499", "501", "504"] {
-            let mut refs = Vec::new();
-            collect_refs(&responses[status], &mut refs);
-            assert_eq!(
-                refs,
-                vec!["#/components/schemas/ErrorResponse"],
-                "/extract must declare {status} with an ErrorResponse body"
-            );
+        for (path, method) in [("/process", "put"), ("/v1/convert/file", "post")] {
+            let responses = &document["paths"][path][method]["responses"];
+            for status in ["422", "499", "501", "504"] {
+                let mut refs = Vec::new();
+                collect_refs(&responses[status], &mut refs);
+                assert_eq!(
+                    refs,
+                    vec!["#/components/schemas/ErrorResponse"],
+                    "{method} {path} must declare {status} with an ErrorResponse body"
+                );
+            }
         }
     }
 
