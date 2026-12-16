@@ -1147,12 +1147,12 @@ Higher DPI improves accuracy but increases processing time and memory.
 
 ### PDF Render Density
 
-`preprocessing.target_dpi` is the density Tesseract normalizes an image to. The density a PDF page is rendered at before that step is separate. Without an `images` block, a full-page scan renders at its own density, kept between 150 and 300 DPI, and other pages render at 150 DPI. The exception is a one-page document whose page is small enough and carries at least 32 letters of 8 pt or smaller text: it renders at 300 DPI. Backends that process the whole document themselves never use the render density.
+`preprocessing.target_dpi` is the density Tesseract normalizes an image to. The density a PDF page is rendered at before that step is separate. Without an `images` block, a full-page scan renders at its own density, kept between 150 and 300 DPI, and other pages render at 150 DPI. The exception is a one-page document whose page is small enough and carries at least 32 letters of 8 pt or smaller text: it renders at 300 DPI. A backend that reads the whole document from the file itself does not use the render density; it falls back to rendered pages when layout detection or page margins are set.
 
 To render at 300 DPI, use one of these:
 
 - Set it on the `images` block: `{"images": {"extract_images": false, "target_dpi": 300, "auto_adjust_dpi": false}}`. It applies to every rendered page, scans included, and the render stays within `security_limits.max_content_size`. With `auto_adjust_dpi` left on, the target is lowered to fit `max_image_dimension`. An `images` block also turns off some automatic OCR recovery reads that only run without one.
-- For built-in Tesseract with `force_ocr` and no `images` block, set a `tesseract_config.preprocessing` block with `target_dpi` above 150 (its default is 300), as in the Python, Rust, Go and Java examples above (the TypeScript and Ruby examples do not set one). The render is then at least 150 and at most that target. Full-page scans keep their own density.
+- With built-in Tesseract, set `force_ocr` in addition to a `tesseract_config.preprocessing` block whose `target_dpi` is above 150 (its default is 300). The examples above set only the preprocessing block, so they change the normalization density and not the render. This needs the default OCR pipeline and no `images` block, and active layout detection can keep the 150 DPI render. The render is at the target, lowered only to stay within `security_limits.max_content_size`. Full-page scans keep their own density.
 
 The default stays at 150 DPI because a 300 DPI render changes what OCR reads and allocates four times the pixels.
 
