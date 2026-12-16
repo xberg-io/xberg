@@ -48,6 +48,24 @@ fn page(content: &str, resources: &str, extra: Vec<(u32, String)>) -> Vec<u8> {
     build_pdf_from_objects(&objects)
 }
 
+/// [`page`] with the widget annotation object 9 on it.
+fn page_with_annots(content: &str, resources: &str, extra: Vec<(u32, String)>) -> Vec<u8> {
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R /Annots [9 0 R] \
+                 /Resources << {resources} >> >>"
+            ),
+        ),
+        stream(4, "", content),
+    ];
+    objects.extend(extra);
+    build_pdf_from_objects(&objects)
+}
+
 /// `/GS0` selects font 5 at `size`; `/F1` is font 7.
 fn two_font_page(content: &str, size: u32) -> Vec<u8> {
     page(
@@ -180,6 +198,20 @@ fn redaction_restores_the_font_an_ext_g_state_replaced_inside_q() {
     let (removed, out) = redact_last_glyph(content, resources);
     assert_eq!(removed, 1, "{out}");
     assert!(out.contains("(SECRE)"), "{out}");
+}
+
+#[test]
+fn redaction_refuses_a_stream_that_nests_q_past_the_text_state_stack() {
+    let resources = "/Font << /F1 7 0 R >>";
+    let content = format!("{}BT /F1 12 Tf 20 100 Td (SECRET) Tj ET", "q ".repeat(257));
+    let doc = open(page(&content, resources, vec![helvetica(7, "/P /Q /R")]));
+    let mut regions = RegionSet::new(0);
+    regions.push(RedactionRegion::from_rect(0.0, 0.0, 200.0, 150.0, None));
+    let page_resources = doc.get_page_resources(0).expect("page resources");
+    let metrics = FontInfoMetrics::new(page_fonts(&doc, &page_resources));
+    let error = redact_content_stream(content.as_bytes(), &regions, &RedactionOptions::default(), &metrics)
+        .expect_err("a stream nesting q 257 deep is refused, not redacted");
+    assert!(error.to_string().contains("nests q too deeply"), "{error}");
 }
 
 /// `content` with enough path painting at the marker `|` to take the large-stream path.
@@ -346,4 +378,107 @@ fn an_ext_g_state_type3_font_still_paints_after_a_nested_scope_reloads_it() {
         "the control paints the glyph"
     );
     assert_eq!(raster(build("/GS0 gs 0 0 5 5 re f")), without_gs);
+}
+
+/// The ExtGState Type 3 font `/GS0` selects, 600 other fonts to evict it from the document's font
+/// cache, and `fonts`, the resource entries naming those 600.
+fn evicting_fonts() -> (String, Vec<(u32, String)>) {
+    let ids: Vec<u32> = (100..700).collect();
+    let fonts = ids.iter().map(|id| format!("/O{id} {id} 0 R ")).collect();
+    (fonts, ids.iter().map(|&id| helvetica(id, "/X")).collect())
+}
+
+fn type3_font_objects() -> Vec<(u32, String)> {
+    vec![
+        (
+            5,
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
+             /CharProcs << /A 6 0 R >> /Encoding << /Type /Encoding /Differences [65 /A] >> \
+             /FirstChar 65 /LastChar 65 /Widths [1000] >>"
+                .to_string(),
+        ),
+        stream(6, "", "1000 0 d0 0 0 1000 1000 re f"),
+    ]
+}
+
+fn dark_pixels(raster: &[u8]) -> usize {
+    raster.chunks(4).filter(|pixel| pixel[0] < 128).count()
+}
+
+/// The page selects the Type 3 font only through `/GS0`. A nested scope that loads the 600 fonts
+/// and selects `/GS0` itself loads the font again as a second object, so what the page selected
+/// paints only if the scope puts the page's own font record back.
+fn assert_scope_keeps_the_page_ext_g_state_font(build: impl Fn(&str) -> Vec<u8>) {
+    let control = raster(build(""));
+    assert!(dark_pixels(&control) > 1000, "the control paints the glyph");
+    assert_eq!(raster(build("/GS0 gs ")), control);
+}
+
+#[test]
+fn an_ext_g_state_font_still_paints_after_a_form_selects_it_again() {
+    assert_scope_keeps_the_page_ext_g_state_font(|inner| {
+        let (fonts, mut extra) = evicting_fonts();
+        extra.extend(type3_font_objects());
+        extra.push(stream(
+            8,
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << {fonts}>> \
+                 /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >>"
+            ),
+            inner,
+        ));
+        page(
+            "/GS0 gs /Fm Do 0 g BT 100 60 Td (A) Tj ET",
+            "/ExtGState << /GS0 << /Font [5 0 R 40] >> >> /XObject << /Fm 8 0 R >>",
+            extra,
+        )
+    });
+}
+
+#[test]
+fn an_ext_g_state_font_still_paints_after_an_annotation_selects_it_again() {
+    assert_scope_keeps_the_page_ext_g_state_font(|inner| {
+        let (fonts, mut extra) = evicting_fonts();
+        extra.extend(type3_font_objects());
+        extra.push(stream(
+            8,
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Font << {fonts}>> \
+                 /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >>"
+            ),
+            inner,
+        ));
+        extra.push((
+            9,
+            "<< /Type /Annot /Subtype /Widget /Rect [0 0 10 10] /F 4 /AP << /N 8 0 R >> >>".to_string(),
+        ));
+        page_with_annots(
+            "/GS0 gs 0 g BT 100 60 Td (A) Tj ET",
+            "/ExtGState << /GS0 << /Font [5 0 R 40] >> >>",
+            extra,
+        )
+    });
+}
+
+#[test]
+fn an_ext_g_state_font_still_paints_after_a_type3_glyph_selects_it_again() {
+    assert_scope_keeps_the_page_ext_g_state_font(|inner| {
+        let (fonts, mut extra) = evicting_fonts();
+        extra.extend(type3_font_objects());
+        extra.push((
+            11,
+            format!(
+                "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.001 0 0 0.001 0 0] \
+                 /CharProcs << /A 12 0 R >> /Encoding << /Type /Encoding /Differences [65 /A] >> \
+                 /FirstChar 65 /LastChar 65 /Widths [1000] \
+                 /Resources << /Font << {fonts}>> /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >> >>"
+            ),
+        ));
+        extra.push(stream(12, "", &format!("1000 0 d0 {inner}0 0 1 1 re f")));
+        page(
+            "/GS0 gs q BT /T 10 Tf 0 0 Td (A) Tj ET Q 0 g BT 100 60 Td (A) Tj ET",
+            "/Font << /T 11 0 R >> /ExtGState << /GS0 << /Font [5 0 R 40] >> >>",
+            extra,
+        )
+    });
 }
