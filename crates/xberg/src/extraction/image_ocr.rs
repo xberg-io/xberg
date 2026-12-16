@@ -199,7 +199,14 @@ fn build_pending_ocr_tasks(
     config: &crate::core::config::ExtractionConfig,
 ) -> std::collections::VecDeque<PendingOcrTask> {
     let acceleration = ocr_config.acceleration.clone();
-    let security_limits = config.security_limits.clone();
+    // The read gets the extraction limits when the caller sets them, and the limits of its own OCR
+    // config otherwise (GH#1651: a directly-set `OcrConfig::security_limits` is not replaced by
+    // `None`). The placed-resolution decision decodes the picture under the same limits. ~keep
+    let mut read_config = ocr_config.clone();
+    if let Some(limits) = config.security_limits.clone() {
+        read_config.security_limits = Some(limits);
+    }
+    let ocr_config = &read_config;
 
     let mut pending: std::collections::VecDeque<PendingOcrTask> =
         std::collections::VecDeque::with_capacity(images.len());
@@ -226,15 +233,10 @@ fn build_pending_ocr_tasks(
         // The PDF states the placed size of a picture on a page: the read takes that resolution
         // whatever the config sets, unless the glyphs imply a lower one, and a resolution the
         // caller states still wins. ~keep
-        let read_dpi = placed_dpi.and_then(|placed| read_resolution(&image.data, placed, ocr_config, config));
+        let read_dpi = placed_dpi.and_then(|placed| read_resolution(&image.data, placed, ocr_config));
         let mut ocr_config_clone = crate::core::config::ocr::with_source_dpi(ocr_config, read_dpi).into_owned();
         ocr_config_clone.inherit_output_format(&config.output_format);
         ocr_config_clone.acceleration = acceleration.clone();
-        // Conditional for the same reason as the standalone-image route (GH#1651): do not
-        // replace a directly-set `OcrConfig::security_limits` with `None`. ~keep
-        if let Some(limits) = security_limits.clone() {
-            ocr_config_clone.security_limits = Some(limits);
-        }
         groups.entry(key).or_default().push(pending.len());
         pending.push_back(PendingOcrTask {
             indices: vec![idx],
@@ -263,16 +265,36 @@ fn build_pending_ocr_tasks(
 /// always stamped: a raster of unknown resolution reads at the size its workspace admits, and a stamped
 /// shrink either refuses a large figure outright or reads its small text too coarsely. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-fn read_resolution(
-    data: &[u8],
-    placed_dpi: f64,
-    ocr_config: &crate::core::config::OcrConfig,
-    config: &crate::core::config::ExtractionConfig,
-) -> Option<f64> {
-    let limits = config.security_limits.clone().unwrap_or_default();
+fn read_resolution(data: &[u8], placed_dpi: f64, ocr_config: &crate::core::config::OcrConfig) -> Option<f64> {
+    let limits = ocr_config.security_limits.clone().unwrap_or_default();
     let Ok(rgb) = crate::extraction::image::decode_image_to_rgb8_with_security_limits(data, &limits) else {
         return Some(placed_dpi);
     };
+    let selected = ocr_config
+        .tesseract_config
+        .as_ref()
+        .and_then(|tesseract| tesseract.preprocessing.as_ref());
+    let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
+    let available = limits.max_content_size.saturating_sub(retained) as u64;
+    let bounded = |target_dpi| {
+        crate::image::preprocessing::bounded_unknown_raster_dpi(
+            rgb.as_raw(),
+            rgb.width() as usize,
+            rgb.height() as usize,
+            target_dpi,
+            available,
+        )
+        .map_or(placed_dpi, |implied| placed_dpi.min(implied))
+    };
+    // Only the built-in Tesseract backend applies the density and preprocessing logic below. A
+    // backend that a caller registers keeps the placed resolution bounded by the glyphs alone. ~keep
+    if !reads_with_builtin_tesseract(ocr_config) {
+        let target_dpi = selected.map_or_else(
+            || crate::types::ImagePreprocessingConfig::default().target_dpi,
+            |p| p.target_dpi,
+        );
+        return Some(bounded(target_dpi));
+    }
     if crate::extraction::image::resolve_known_source_dpi(None, data, rgb.width(), rgb.height()).is_some() {
         return None;
     }
@@ -280,10 +302,6 @@ fn read_resolution(
     // default image settings whatever the caller set. The decision here takes the same settings
     // from the same function. ~keep
     let default_preprocessing = crate::types::ImagePreprocessingConfig::default();
-    let selected = ocr_config
-        .tesseract_config
-        .as_ref()
-        .and_then(|tesseract| tesseract.preprocessing.as_ref());
     // The read passes the raster through unchanged when this decision is `None`: nothing resizes it. ~keep
     let decided = crate::ocr::processor::ocr_preprocessing_decision(
         rgb.as_raw(),
@@ -294,23 +312,32 @@ fn read_resolution(
         ocr_config.effective_tessdata_model(),
     );
     let dpi_config = crate::ocr::processor::ocr_dpi_config(decided.as_deref().unwrap_or(&default_preprocessing), None);
-    let target_dpi = dpi_config.target_dpi;
-    let retained = data.len().saturating_mul(2).saturating_add(rgb.as_raw().len());
-    let available = limits.max_content_size.saturating_sub(retained) as u64;
-    let dpi = crate::image::preprocessing::bounded_unknown_raster_dpi(
-        rgb.as_raw(),
-        rgb.width() as usize,
-        rgb.height() as usize,
-        target_dpi,
-        available,
-    )
-    .map_or(placed_dpi, |implied| placed_dpi.min(implied));
+    let dpi = bounded(dpi_config.target_dpi);
     if decided.is_none() {
         return Some(dpi);
     }
     let (width, height) =
         crate::image::preprocessing::normalized_image_dimensions(rgb.width(), rgb.height(), &dpi_config, Some(dpi));
     (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
+}
+
+/// Whether the registry resolves the OCR config's backend to the built-in Tesseract backend, by the
+/// same lookup and identity check the read uses to choose its row-repair route.
+#[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
+fn reads_with_builtin_tesseract(ocr_config: &crate::core::config::OcrConfig) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let registry = crate::plugins::registry::get_ocr_backend_registry();
+        let registry = registry.read();
+        registry
+            .get(&ocr_config.backend)
+            .is_ok_and(|backend| registry.builtin_tesseract_for(&backend).is_some())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ocr_config;
+        false
+    }
 }
 
 /// Spawn one OCR task onto `join_set`, resolving the backend from the registry at spawn time.
@@ -1140,6 +1167,136 @@ mod tests {
     fn a_large_page_like_picture_that_the_read_shrinks_gets_no_source_dpi() {
         let tasks = task_dpis(&placed_raster(5000, 2000), &[(0, 2000.0)], &OcrConfig::default());
         assert_eq!(tasks, [(vec![0], None)]);
+    }
+
+    /// The check asks the read's own preprocessing decision with the page's full-page-scan hint. A
+    /// dark raster that the read passes through when the hint is false is a page it normalizes and
+    /// shrinks when the hint is true, so the hint alone decides whether this picture gets a stamp.
+    #[test]
+    fn the_full_page_scan_hint_decides_whether_a_large_dark_picture_gets_a_source_dpi() {
+        let images = [ExtractedImage {
+            data: dark_png(5000, 2000),
+            image_index: 0,
+            ..Default::default()
+        }];
+        let with_hint = |hint: bool| OcrConfig {
+            backend_options: Some(serde_json::json!({ "known_full_page_scan": hint })),
+            ..Default::default()
+        };
+        assert_eq!(
+            task_dpis(&images, &[(0, 2000.0)], &with_hint(false)),
+            [(vec![0], Some(72.0))]
+        );
+        assert_eq!(task_dpis(&images, &[(0, 2000.0)], &with_hint(true)), [(vec![0], None)]);
+    }
+
+    const PLACED_DPI_BACKEND_NAME: &str = "placed-dpi-custom-test-backend";
+
+    struct PlacedDpiBackend;
+
+    impl Plugin for PlacedDpiBackend {
+        fn name(&self) -> &str {
+            PLACED_DPI_BACKEND_NAME
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl OcrBackend for PlacedDpiBackend {
+        async fn process_image(&self, _image_bytes: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            Ok(ExtractedDocument::default())
+        }
+
+        fn supports_language(&self, _lang: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+    }
+
+    /// A backend that a caller registers does not run the built-in Tesseract preprocessing or density
+    /// logic, so the new stamp suppression never removes its placed resolution: both rasters below
+    /// lose the stamp on the built-in backend, and keep the glyph-bounded stamp on the custom one.
+    #[test]
+    fn a_custom_backend_keeps_its_source_dpi_where_the_builtin_backend_drops_it() {
+        crate::plugins::register_ocr_backend(Arc::new(PlacedDpiBackend)).expect("register custom OCR backend");
+        let _guard = RegistrationGuard(PLACED_DPI_BACKEND_NAME);
+        let on = |backend: &str| OcrConfig {
+            backend: backend.to_string(),
+            ..Default::default()
+        };
+        let shrunk = placed_raster(5000, 2000);
+        let states_density = placed_raster(3300, 2550);
+        assert_eq!(task_dpis(&shrunk, &[(0, 2000.0)], &on("tesseract")), [(vec![0], None)]);
+        assert_eq!(
+            task_dpis(&states_density, &[(0, 133.0)], &on("tesseract")),
+            [(vec![0], None)]
+        );
+        assert_eq!(
+            task_dpis(&shrunk, &[(0, 2000.0)], &on(PLACED_DPI_BACKEND_NAME)),
+            [(vec![0], Some(72.0))]
+        );
+        assert_eq!(
+            task_dpis(&states_density, &[(0, 133.0)], &on(PLACED_DPI_BACKEND_NAME)),
+            [(vec![0], Some(72.0))]
+        );
+    }
+
+    /// The decision decodes the picture under the limits the read gets: the extraction limits when
+    /// the caller sets them, the OCR config's own limits otherwise. A limit too small for the raster
+    /// stops the decode, the picture keeps its placed resolution, and a large one lets the decision
+    /// run and drop the stamp.
+    #[test]
+    fn the_stamp_decision_decodes_under_the_limits_of_the_read() {
+        let limits = |max_content_size| crate::extractors::security::SecurityLimits {
+            max_content_size,
+            ..Default::default()
+        };
+        let ocr_with = |limits| OcrConfig {
+            security_limits: limits,
+            ..Default::default()
+        };
+        let extraction_with = |limits| crate::core::config::ExtractionConfig {
+            security_limits: limits,
+            ..Default::default()
+        };
+        let raster = placed_raster(5000, 2000);
+        let placed = [(0, 2000.0)];
+        let (small, large) = (limits(1_000_000), limits(500_000_000));
+        let run = |ocr: &OcrConfig, config: &crate::core::config::ExtractionConfig| {
+            task_dpis_under(&raster, &placed, ocr, config)
+        };
+        let none = extraction_with(None);
+        // control: no limit anywhere, the default limits admit the raster and the stamp drops
+        assert_eq!(run(&ocr_with(None), &none), [(vec![0], None)]);
+        // the OCR config's limits apply when the extraction sets none
+        assert_eq!(run(&ocr_with(Some(small.clone())), &none), [(vec![0], Some(2000.0))]);
+        // the extraction limits apply when the caller sets them, and win over the OCR config's
+        assert_eq!(
+            run(&ocr_with(None), &extraction_with(Some(small.clone()))),
+            [(vec![0], Some(2000.0))]
+        );
+        assert_eq!(
+            run(&ocr_with(Some(large)), &extraction_with(Some(small.clone()))),
+            [(vec![0], Some(2000.0))]
+        );
+        assert_eq!(
+            run(&ocr_with(Some(small)), &extraction_with(Some(limits(500_000_000)))),
+            [(vec![0], None)]
+        );
     }
 
     /// An OCR config whose Tesseract preprocessing asks for `target_dpi`.
