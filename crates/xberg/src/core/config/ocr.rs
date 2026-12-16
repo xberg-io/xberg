@@ -11,6 +11,8 @@ use crate::core::config_validation::validate_ocr_backend;
 use crate::error::XbergError;
 use crate::types::OcrElementConfig;
 
+mod wire;
+
 /// Deserialize a language field that accepts either a string or a list of strings.
 ///
 /// This helper enables backward compatibility: old configs with `language: "eng"`
@@ -515,7 +517,7 @@ fn default_min_reliable_language_chunk_ratio() -> f64 {
 
 /// A single backend stage in the OCR pipeline.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "wire::OcrPipelineStageWire")]
 pub struct OcrPipelineStage {
     /// Backend name: "tesseract", "paddleocr", "paddle-ocr", "sceptre", "vlm", or a custom registered name.
     /// Sceptre uses ONNX Runtime on desktop/server and tract on Android/iOS; browser WebAssembly has a separate
@@ -545,7 +547,8 @@ pub struct OcrPipelineStage {
 
     /// Typed PaddleOCR config for this stage.
     ///
-    /// When both PaddleOCR fields are set, this typed field takes precedence.
+    /// The 1.x key `paddle_ocr_config` is still read from JSON, TOML and YAML input and sets this
+    /// field; when both keys are present, `paddle_ocr_settings` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paddle_ocr_settings: Option<crate::paddle_ocr::PaddleOcrConfig>,
 
@@ -956,7 +959,7 @@ impl std::str::FromStr for TessdataModel {
 
 /// OCR configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "wire::OcrConfigWire")]
 pub struct OcrConfig {
     /// Whether OCR is enabled.
     ///
@@ -1009,6 +1012,10 @@ pub struct OcrConfig {
     /// model_version = "pp-ocrv5"
     /// model_tier = "server"
     /// ```
+    ///
+    /// The 1.x key `paddle_ocr_config` is still read from JSON, TOML and YAML input and sets this
+    /// field, with camelCase keys accepted and unknown keys ignored; when both keys are present,
+    /// `paddle_ocr_settings` wins.
     ///
     /// The `XBERG_OCR_MODEL_VERSION` / `XBERG_OCR_MODEL_TIER` environment variables set the same two
     /// keys for env-configured servers (issue #1279).
@@ -2259,21 +2266,116 @@ mod tests {
         assert_eq!(paddle.det_db_box_thresh, defaults.det_db_box_thresh);
     }
 
-    #[test]
-    fn should_reject_the_removed_paddle_ocr_config_field_on_the_config_and_on_a_stage() {
-        let config = serde_json::from_value::<OcrConfig>(serde_json::json!({
-            "backend": "paddle-ocr",
-            "paddle_ocr_config": {"model_tier": "server"},
-        }))
-        .expect_err("the removed paddle_ocr_config field must not deserialize");
-        assert!(config.to_string().contains("paddle_ocr_config"), "{config}");
+    /// The config and a pipeline stage read from the same engine keys.
+    fn engines_from(engine: serde_json::Value) -> (OcrConfig, OcrPipelineStage) {
+        (
+            serde_json::from_value(engine.clone()).expect("the config must deserialize"),
+            serde_json::from_value(engine).expect("the stage must deserialize"),
+        )
+    }
 
-        let stage = serde_json::from_value::<OcrPipelineStage>(serde_json::json!({
+    #[test]
+    fn the_1x_paddle_ocr_config_key_maps_to_paddle_ocr_settings_and_is_never_written() {
+        let (config, stage) = engines_from(serde_json::json!({
             "backend": "paddleocr",
+            "paddle_ocr_config": {
+                "modelTier": "server",
+                "detDbBoxThresh": 0.97,
+                "use_angle_cls": true,
+                "vendor_extension": {"enabled": true},
+            },
+        }));
+        let expected = crate::paddle_ocr::PaddleOcrConfig {
+            det_db_box_thresh: 0.97,
+            use_angle_cls: true,
+            ..crate::paddle_ocr::PaddleOcrConfig::default().with_model_tier("server")
+        };
+
+        assert_eq!(config.paddle_ocr_settings.as_ref(), Some(&expected));
+        assert_eq!(stage.paddle_ocr_settings.as_ref(), Some(&expected));
+        for written in [
+            serde_json::to_value(&config).unwrap(),
+            serde_json::to_value(&stage).unwrap(),
+        ] {
+            assert_eq!(written["paddle_ocr_settings"]["model_tier"], "server");
+            assert!(written.get("paddle_ocr_config").is_none(), "{written}");
+        }
+    }
+
+    #[test]
+    fn paddle_ocr_settings_win_over_the_1x_key_even_when_that_is_invalid() {
+        let (config, stage) = engines_from(serde_json::json!({
+            "backend": "paddleocr",
+            "paddle_ocr_settings": {"model_tier": "tiny"},
+            "paddle_ocr_config": {"model_tier": 42},
+        }));
+
+        assert_eq!(config.paddle_ocr_settings.unwrap().model_tier, "tiny");
+        assert_eq!(stage.paddle_ocr_settings.unwrap().model_tier, "tiny");
+    }
+
+    #[test]
+    fn a_null_paddle_key_counts_as_absent() {
+        let (config, stage) = engines_from(serde_json::json!({
+            "backend": "paddleocr",
+            "paddle_ocr_settings": null,
             "paddle_ocr_config": {"model_tier": "server"},
-        }))
-        .expect_err("the removed paddle_ocr_config field must not deserialize on a stage");
-        assert!(stage.to_string().contains("paddle_ocr_config"), "{stage}");
+        }));
+        assert_eq!(config.paddle_ocr_settings.unwrap().model_tier, "server");
+        assert_eq!(stage.paddle_ocr_settings.unwrap().model_tier, "server");
+
+        let (config, stage) = engines_from(serde_json::json!({"backend": "paddleocr", "paddle_ocr_config": null}));
+        assert_eq!(config.paddle_ocr_settings, None);
+        assert_eq!(stage.paddle_ocr_settings, None);
+    }
+
+    #[test]
+    fn an_invalid_known_value_under_the_1x_paddle_key_names_the_key() {
+        let engine = serde_json::json!({"backend": "paddleocr", "paddle_ocr_config": {"det_db_thresh": "high"}});
+        let errors = [
+            serde_json::from_value::<OcrConfig>(engine.clone())
+                .expect_err("config")
+                .to_string(),
+            serde_json::from_value::<OcrPipelineStage>(engine)
+                .expect_err("stage")
+                .to_string(),
+        ];
+        for error in errors {
+            assert!(
+                error.contains("paddle_ocr_config") && error.contains("expected f32"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_1x_config_file_sets_paddle_ocr_settings() {
+        let config: crate::ExtractionConfig = toml::from_str(
+            r#"
+[ocr]
+backend = "paddleocr"
+paddle_ocr_config = { modelTier = "server" }
+
+[[ocr.pipeline.stages]]
+backend = "paddleocr"
+paddle_ocr_config = { enable_table_detection = true }
+"#,
+        )
+        .expect("a 1.x TOML config must load");
+        let ocr = config.ocr.expect("an ocr block");
+
+        assert_eq!(ocr.paddle_ocr_settings.unwrap().model_tier, "server");
+        let stage = &ocr.pipeline.unwrap().stages[0];
+        assert!(stage.paddle_ocr_settings.as_ref().unwrap().enable_table_detection);
+    }
+
+    #[test]
+    fn an_unknown_ocr_key_is_still_rejected_on_the_config_and_on_a_stage() {
+        let engine = serde_json::json!({"backend": "paddleocr", "paddle_ocr_unknown": {}});
+        let config = serde_json::from_value::<OcrConfig>(engine.clone()).expect_err("config");
+        let stage = serde_json::from_value::<OcrPipelineStage>(engine).expect_err("stage");
+        assert!(config.to_string().contains("paddle_ocr_unknown"), "{config}");
+        assert!(stage.to_string().contains("paddle_ocr_unknown"), "{stage}");
     }
 
     #[test]
