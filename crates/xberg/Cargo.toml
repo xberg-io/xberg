@@ -1829,6 +1829,10 @@ name = "bounded_jpeg_peak"
 required-features = ["ocr"]
 
 [[test]]
+name = "docx_path_input_allocation"
+required-features = ["office", "tokio-runtime"]
+
+[[test]]
 name = "captioning_smoke"
 required-features = ["captioning", "pdf"]
 
