@@ -82,9 +82,9 @@ impl PdfDocument {
 
         let mut removed_count = 0;
         for page_idx in 0..page_count {
-            let spans = self.extract_spans(page_idx)?;
-            for span in spans {
-                if let Some(ArtifactType::Pagination(subtype)) = span.artifact_type {
+            let spans = self.extract_spans_shared(page_idx)?;
+            for span in spans.iter() {
+                if let Some(ArtifactType::Pagination(subtype)) = &span.artifact_type {
                     let is_match = match (area, subtype) {
                         (PageArea::Header, PaginationSubtype::Header) => true,
                         (PageArea::Footer, PaginationSubtype::Footer) => true,
@@ -278,8 +278,8 @@ impl PdfDocument {
             PageArea::Footer => height * 0.15,
         };
 
-        let spans = self.extract_spans(page_index)?;
-        for span in spans {
+        let spans = self.extract_spans_shared(page_index)?;
+        for span in spans.iter() {
             let is_in_zone = match area {
                 PageArea::Header => span.bbox.y > zone,
                 PageArea::Footer => (span.bbox.y + span.bbox.height) < zone,

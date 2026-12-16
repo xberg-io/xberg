@@ -71,7 +71,7 @@ impl VisibleRasterProof {
 
         let size = preview_size(frame, &source, self.byte_limit)?;
         self.pixels_left = self.pixels_left.checked_sub(pixels)?;
-        if doc.get_page_content_data(index).ok()? != audited {
+        if *doc.get_page_content_shared(index).ok()? != audited {
             return None;
         }
         drop(audited);

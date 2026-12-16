@@ -185,6 +185,7 @@ pub use extractor::{
     DocumentExtractor, InternalDocumentExtractor, clear_document_extractors, list_document_extractors,
     register_document_extractor, unregister_document_extractor,
 };
+#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
 pub(crate) use ocr::shared_image_bytes;
 pub use ocr::{
     ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, PageOrientationHandling,

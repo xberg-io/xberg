@@ -252,7 +252,8 @@ pub(super) fn has_visible_native_line(doc: &PdfDocument, layer: &str, byte_limit
         let Object::Stream { dict, .. } = doc.resolve_object(xobjects.as_dict()?.get(&image)?).ok()? else {
             return None;
         };
-        if dict.get("Subtype").and_then(Object::as_name) != Some("Image") || doc.get_page_content_data(0).ok()? != bytes
+        if dict.get("Subtype").and_then(Object::as_name) != Some("Image")
+            || *doc.get_page_content_shared(0).ok()? != bytes
         {
             return None;
         }

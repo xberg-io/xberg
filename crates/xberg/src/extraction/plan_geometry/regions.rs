@@ -59,7 +59,7 @@ pub(crate) fn attach_plan_regions(
         };
         let page_index = page.page_number.saturating_sub(1) as usize;
         geometry.regions = close_page_regions(&mut geometry.paths, config, keep_paths, || {
-            doc.extract_spans(page_index)
+            doc.extract_spans_shared(page_index)
         });
     }
 }
@@ -70,11 +70,11 @@ pub(crate) fn attach_plan_regions(
 /// The raw paths are dropped on every exit when `keep_paths` is false, including
 /// the error path, so the documented contract holds whatever the native text
 /// pass does.
-fn close_page_regions(
+fn close_page_regions<Spans: std::ops::Deref<Target = [xberg_native_pdf::layout::TextSpan]>>(
     paths: &mut Vec<VectorPath>,
     config: &PlanRegionConfig,
     keep_paths: bool,
-    read_spans: impl FnOnce() -> xberg_native_pdf::Result<Vec<xberg_native_pdf::layout::TextSpan>>,
+    read_spans: impl FnOnce() -> xberg_native_pdf::Result<Spans>,
 ) -> Vec<PlanRegion> {
     let Some(segments) = prepare_segments(paths, config) else {
         clear_unrequested_paths(paths, keep_paths);
