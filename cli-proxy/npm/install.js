@@ -416,20 +416,21 @@ export function safeExtract(archivePath, archiveName, dest) {
       throw new CliUnavailableError(`archive ${archiveName} did not contain expected CLI binary ${binName}`);
     }
     const finalBin = path.join(dest, binName);
-    fs.copyFileSync(extractedBin, finalBin);
 
-    // The musl archive's `xberg` is a launcher script that execs the sibling `xberg.bin`.
+    // The musl archive's `xberg` is a launcher script that execs the sibling `xberg.bin` through
+    // `lib/`. The launcher is copied last: later runs treat an existing launcher as a complete
+    // install, so a failure while copying the payload must not leave one behind.
+    const libDir = findDir(tmpDir, "lib");
+    if (libDir) {
+      fs.cpSync(libDir, path.join(dest, "lib"), { recursive: true });
+    }
     const payload = findBinary(tmpDir, `${binName}.bin`);
     if (payload) {
       const finalPayload = path.join(dest, `${binName}.bin`);
       fs.copyFileSync(payload, finalPayload);
       if (os.type() !== "Windows_NT") fs.chmodSync(finalPayload, 0o755);
     }
-
-    const libDir = findDir(tmpDir, "lib");
-    if (libDir) {
-      fs.cpSync(libDir, path.join(dest, "lib"), { recursive: true });
-    }
+    fs.copyFileSync(extractedBin, finalBin);
     return finalBin;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -158,6 +158,30 @@ test(
   },
 );
 
+test(
+  "safeExtract leaves no launcher behind when the payload cannot be installed",
+  { skip: process.platform === "win32" },
+  () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "xberg-extract-"));
+    try {
+      const stage = path.join(root, "src", "xberg-cli-x86_64-unknown-linux-musl");
+      fs.mkdirSync(path.join(stage, "lib"), { recursive: true });
+      fs.writeFileSync(path.join(stage, "xberg"), "#!/bin/sh\n");
+      fs.writeFileSync(path.join(stage, "xberg.bin"), "payload");
+      fs.writeFileSync(path.join(stage, "lib", "ld-musl-x86_64.so.1"), "loader");
+      const archive = path.join(root, "cli.tar.gz");
+      assert.equal(spawnSync("tar", ["-czf", archive, "-C", path.join(root, "src"), path.basename(stage)]).status, 0);
+      const dest = path.join(root, "bin");
+      fs.mkdirSync(dest);
+      fs.writeFileSync(path.join(dest, "lib"), "a file where the lib directory must go");
+      assert.throws(() => safeExtract(archive, "cli.tar.gz", dest));
+      assert.equal(fs.existsSync(path.join(dest, "xberg")), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
 test("selectArchiveName prefers the bundled musl archive over the single-binary binstall archive", () => {
   const triple = "x86_64-unknown-linux-musl";
   const names = [`xberg-cli-binstall-${triple}.tar.gz`, `xberg-cli-${triple}.tar.gz`];
