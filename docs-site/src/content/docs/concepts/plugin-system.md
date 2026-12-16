@@ -219,7 +219,7 @@ declares a name and provides a render method.
 pub trait Renderer: Send + Sync {
     fn name(&self) -> &str;
     fn render_result(&self, result: &ExtractedDocument) -> Result<String>;
-    fn capabilities(&self) -> RendererCapabilities;
+    fn capabilities(&self) -> RendererCapabilities { /* default: paragraph and picture text */ }
 }
 ```
 

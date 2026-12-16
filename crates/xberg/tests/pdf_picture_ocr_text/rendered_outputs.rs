@@ -378,6 +378,56 @@ fn page_content_has_no_picture_words_when_a_custom_renderer_keeps_paragraphs_onl
     }
 }
 
+/// A registered custom renderer that writes one fixed line and declares it keeps the text of a
+/// picture but not the text of a paragraph.
+struct PictureTextWithoutParagraphsRenderer;
+
+impl xberg::plugins::Plugin for PictureTextWithoutParagraphsRenderer {
+    fn name(&self) -> &str {
+        "pdf-picture-text-without-paragraphs"
+    }
+}
+
+impl xberg::plugins::Renderer for PictureTextWithoutParagraphsRenderer {
+    fn render_result(&self, _result: &xberg::types::ExtractedDocument) -> xberg::Result<String> {
+        Ok(FIXED_LINE.to_string())
+    }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            paragraph_text: false,
+            picture_text: true,
+            page_content: false,
+        }
+    }
+}
+
+/// Keeping picture text without paragraph text is not enough to get the picture words into the
+/// pages: the choice needs both, so page 1 has no more words than `content` (#4231).
+#[test]
+fn page_content_has_no_picture_words_when_a_custom_renderer_declares_picture_text_without_paragraphs() {
+    register_renderer(Arc::new(PictureTextWithoutParagraphsRenderer)).expect("the renderer registers");
+    let backends = [
+        "picture-text-without-paragraphs-append-on",
+        "picture-text-without-paragraphs-append-off",
+    ];
+    for ((setting, append_ocr_text), backend) in APPEND_ON_AND_OFF.into_iter().zip(backends) {
+        let run = extract_with_page_content_built_from_elements(
+            backend,
+            OutputFormat::Custom("pdf-picture-text-without-paragraphs".to_string()),
+            append_ocr_text,
+        );
+        assert_eq!(run.document.content, FIXED_LINE, "{setting}");
+        assert_eq!(
+            words_in(run.page_content(1)),
+            words_in(&run.document.content),
+            "{setting}: page 1 {:?}, content {:?}",
+            run.page_content(1),
+            run.document.content
+        );
+    }
+}
+
 /// A registered renderer that writes the pages of the document and declares only that.
 struct PageContentOnlyRenderer;
 
