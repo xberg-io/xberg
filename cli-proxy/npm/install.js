@@ -22,8 +22,9 @@ function targetTriple() {
     throw new Error(`unsupported Windows arch: ${arch}`);
   }
   if (type === "Linux") {
-    if (arch === "x64") return "x86_64-unknown-linux-gnu";
-    if (arch === "arm64") return "aarch64-unknown-linux-gnu";
+    const libc = preferMusl() ? "musl" : "gnu";
+    if (arch === "x64") return `x86_64-unknown-linux-${libc}`;
+    if (arch === "arm64") return `aarch64-unknown-linux-${libc}`;
     throw new Error(`unsupported Linux arch: ${arch}`);
   }
   if (type === "Darwin") {
@@ -57,10 +58,35 @@ export function isMusl({ platform = process.platform, report = () => process.rep
   }
 }
 
+// The GNU CLI binary references GLIBC_2.39 symbols, so an older glibc (Debian 12 ships 2.36) cannot
+// load it; the statically linked musl build runs there.
+export const MIN_GNU_GLIBC = [2, 39];
+
+export function glibcTooOld(version, min = MIN_GNU_GLIBC) {
+  if (!version) return false;
+  const parts = String(version).split(".").map(Number);
+  if (parts.some((part) => Number.isNaN(part))) return false;
+  for (let i = 0; i < min.length; i++) {
+    const have = parts[i] ?? 0;
+    if (have !== min[i]) return have < min[i];
+  }
+  return false;
+}
+
+export function preferMusl({ platform = process.platform, report = () => process.report?.getReport?.() } = {}) {
+  if (platform !== "linux") return false;
+  if (isMusl({ platform, report })) return true;
+  try {
+    return glibcTooOld(report()?.header?.glibcVersionRuntime);
+  } catch {
+    return false;
+  }
+}
+
 // ~keep Candidate platform packages in preference order. npm installs only the one whose `libc`
 // field matches the host, but a manager that ignores `libc` may install both, so the detected libc
 // comes first and the other variant is the fallback.
-export function bundledPackageNames(platform = process.platform, arch = process.arch, musl = isMusl({ platform })) {
+export function bundledPackageNames(platform = process.platform, arch = process.arch, musl = preferMusl({ platform })) {
   const suffixes = BUNDLED_PLATFORMS[`${platform}-${arch}`] ?? [];
   const ordered = musl ? suffixes.toReversed() : suffixes;
   return ordered.map((suffix) => `${SCOPE_PACKAGE}-${suffix}`);
@@ -71,7 +97,7 @@ export function bundledPackageNames(platform = process.platform, arch = process.
 export function resolveBundledBinary({
   platform = process.platform,
   arch = process.arch,
-  musl = isMusl({ platform }),
+  musl = preferMusl({ platform }),
   resolve = createRequire(import.meta.url).resolve,
 } = {}) {
   for (const name of bundledPackageNames(platform, arch, musl)) {

@@ -6,7 +6,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { bundledPackageNames, isMusl, isNonCliArtifact, resolveBundledBinary, selectArchiveName } from "./install.js";
+import {
+  bundledPackageNames,
+  glibcTooOld,
+  isMusl,
+  isNonCliArtifact,
+  preferMusl,
+  resolveBundledBinary,
+  selectArchiveName,
+} from "./install.js";
 
 const TRIPLE = "aarch64-apple-darwin";
 
@@ -82,6 +90,18 @@ test("isMusl reads the glibc runtime from the process report", () => {
   assert.equal(isMusl({ platform: "linux", report: () => ({ header: { glibcVersionRuntime: "2.39" } }) }), false);
   assert.equal(isMusl({ platform: "linux", report: () => ({ header: {} }) }), true);
   assert.equal(isMusl({ platform: "darwin", report: () => ({ header: {} }) }), false);
+});
+
+test("preferMusl selects the musl build on a glibc older than the GNU binary requires", () => {
+  const report = (glibcVersionRuntime) => () => ({ header: glibcVersionRuntime ? { glibcVersionRuntime } : {} });
+  assert.equal(preferMusl({ platform: "linux", report: report("2.36") }), true);
+  assert.equal(preferMusl({ platform: "linux", report: report("2.39") }), false);
+  assert.equal(preferMusl({ platform: "linux", report: report("2.41") }), false);
+  assert.equal(preferMusl({ platform: "linux", report: report(undefined) }), true);
+  assert.equal(preferMusl({ platform: "darwin", report: report("2.36") }), false);
+  assert.equal(glibcTooOld("2.9"), true);
+  assert.equal(glibcTooOld("3.0"), false);
+  assert.equal(glibcTooOld(undefined), false);
 });
 
 test("resolveBundledBinary returns the platform package binary and skips a missing or empty package", () => {
