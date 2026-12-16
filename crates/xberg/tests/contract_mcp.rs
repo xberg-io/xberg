@@ -41,9 +41,14 @@ fn test_mcp_basic_config_json_matches_rust_core() {
         "MCP enable_quality_processing must match Rust core"
     );
     assert_eq!(
-        rust_json.get("force_ocr"),
-        mcp_serialized.get("force_ocr"),
-        "MCP force_ocr must match Rust core"
+        rust_json.get("ocr_mode"),
+        mcp_serialized.get("ocr_mode"),
+        "MCP ocr_mode must match Rust core"
+    );
+    assert_eq!(
+        mcp_serialized.get("ocr_mode"),
+        Some(&json!({"mode": "auto"})),
+        "a 1.x force_ocr=false reads as the automatic mode"
     );
     assert_eq!(
         rust_json.get("output_format"),
@@ -142,10 +147,11 @@ fn test_mcp_full_config_preserves_all_fields() {
         "use_cache should survive roundtrip"
     );
     assert_eq!(
-        roundtrip_json.get("force_ocr"),
-        full_config_json.get("force_ocr"),
-        "force_ocr should survive roundtrip"
+        roundtrip_json.get("ocr_mode"),
+        Some(&json!({"mode": "force"})),
+        "a 1.x force_ocr=true is written as the force mode"
     );
+    assert_eq!(roundtrip_json.get("force_ocr"), None, "the 1.x key is not written back");
     assert_eq!(
         roundtrip_json.get("max_concurrent_extractions"),
         full_config_json.get("max_concurrent_extractions"),
@@ -173,9 +179,14 @@ fn test_mcp_default_config_matches_rust_core_defaults() {
         "enable_quality_processing default should match"
     );
     assert_eq!(
-        mcp_json_serialized.get("force_ocr"),
-        rust_json.get("force_ocr"),
-        "force_ocr default should match"
+        mcp_json_serialized.get("ocr_mode"),
+        rust_json.get("ocr_mode"),
+        "ocr_mode default should match"
+    );
+    assert_eq!(
+        mcp_json_serialized.get("ocr_mode"),
+        Some(&json!({"mode": "auto"})),
+        "the default OCR mode is automatic"
     );
     assert_eq!(
         mcp_json_serialized.get("result_format"),
