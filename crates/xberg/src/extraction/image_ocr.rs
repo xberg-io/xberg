@@ -297,12 +297,8 @@ fn read_resolution(
         target_dpi,
         ..config.images.as_ref().map(Into::into).unwrap_or_default()
     };
-    let (width, height) = crate::image::preprocessing::normalized_image_dimensions(
-        rgb.width(),
-        rgb.height(),
-        &dpi_config,
-        Some(dpi),
-    );
+    let (width, height) =
+        crate::image::preprocessing::normalized_image_dimensions(rgb.width(), rgb.height(), &dpi_config, Some(dpi));
     (width >= rgb.width() && height >= rgb.height()).then_some(dpi)
 }
 
