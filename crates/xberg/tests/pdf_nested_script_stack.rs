@@ -25,7 +25,7 @@ fn page_markdown(name: &str) -> Option<String> {
         "{name}.pdf is missing. The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py"
     );
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,
@@ -240,7 +240,7 @@ fn should_restore_the_script_markup_on_algebra_page_1555() {
         "for_computer_science_and_machine_learning_2019_math_deep.pdf"
     ));
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

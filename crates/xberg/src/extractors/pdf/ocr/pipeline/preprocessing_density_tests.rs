@@ -2,7 +2,7 @@ use super::*;
 
 fn configuration() -> ExtractionConfig {
     ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(crate::core::config::OcrConfig {
             tesseract_config: Some(crate::types::TesseractConfig {
                 preprocessing: Some(Default::default()),
@@ -21,7 +21,7 @@ fn configured_density_requires_builtin_forced_ocr() {
     assert_eq!(configured_preprocessing_render_dpi(&config, ocr, true), Some(300));
     assert_eq!(configured_preprocessing_render_dpi(&config, ocr, false), None);
     let automatic = ExtractionConfig {
-        force_ocr: false,
+        ocr_mode: crate::OcrMode::Auto,
         ..config.clone()
     };
     assert_eq!(configured_preprocessing_render_dpi(&automatic, ocr, true), None);

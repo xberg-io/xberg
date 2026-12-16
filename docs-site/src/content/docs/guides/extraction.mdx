@@ -192,7 +192,7 @@ inputs = [
     ExtractInput(
         kind="uri",
         uri="scan.tiff",
-        config=FileExtractionConfig(force_ocr=True),
+        config=FileExtractionConfig(ocr_mode="force"),
     ),
     ExtractInput(
         kind="uri",
@@ -216,7 +216,7 @@ const output = await extractBatch(
     {
       kind: ExtractInputKind.Uri,
       uri: "scan.tiff",
-      config: { forceOcr: true },
+      config: { ocrMode: { mode: "force" } },
     },
     {
       kind: ExtractInputKind.Uri,
@@ -234,7 +234,7 @@ const output = await extractBatch(
 ```rust title="mixed_batch.rs"
 use xberg::{
     extract_batch, ExtractInput, ExtractInputKind, ExtractionConfig,
-    FileExtractionConfig, OutputFormat,
+    FileExtractionConfig, OcrMode, OutputFormat,
 };
 
 let config = ExtractionConfig {
@@ -248,7 +248,7 @@ let inputs = vec![
         kind: ExtractInputKind::Uri,
         uri: Some("scan.tiff".to_string()),
         config: Some(FileExtractionConfig {
-            force_ocr: Some(true),
+            ocr_mode: Some(OcrMode::Force),
             ..Default::default()
         }),
         ..Default::default()

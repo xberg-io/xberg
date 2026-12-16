@@ -15,7 +15,7 @@ async def test_pdf_page_limit_reaches_native_extraction() -> None:
             ExtractInputWithOptions(input=source, pdf_page_limit=2),
             ExtractInputWithOptions(input=source),
         ],
-        ExtractionConfig(disable_ocr=True, use_cache=False),
+        ExtractionConfig(ocr_mode="disabled", use_cache=False),
     )
     assert not result.errors
     preview, full = result.results

@@ -1,10 +1,10 @@
 ```rust title="Rust"
-use xberg::{extract, ExtractionConfig, ExtractInput, OcrConfig};
+use xberg::{extract, ExtractionConfig, ExtractInput, OcrConfig, OcrMode};
 
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "tesseract".to_string(),
             language: vec!["eng".to_string()],

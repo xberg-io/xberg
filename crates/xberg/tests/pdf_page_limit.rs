@@ -704,8 +704,8 @@ fn truncated_pdf_only_sends_the_first_render_to_ocr() {
     let backend = Arc::new(RecordingBackend(AtomicUsize::new(0)));
     register_ocr_backend(backend.clone()).unwrap();
     let mut cfg = config("native");
-    cfg.disable_ocr = false;
-    cfg.force_ocr = true;
+    cfg.ocr_mode = xberg::OcrMode::Auto;
+    cfg.ocr_mode = xberg::OcrMode::Force;
     cfg.ocr = Some(OcrConfig {
         backend: backend.name().into(),
         ..Default::default()

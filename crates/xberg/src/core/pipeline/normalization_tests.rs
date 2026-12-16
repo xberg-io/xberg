@@ -20,7 +20,7 @@ fn config() -> ExtractionConfig {
         output_format: OutputFormat::Markdown,
         enable_quality_processing: false,
         use_cache: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     }
 }

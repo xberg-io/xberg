@@ -37,7 +37,7 @@ fn engine_batch_classifies_all_markdown_pdfs_for_single_layout_worker() {
         }),
         layout: Some(Default::default()),
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("document.pdf"); 4];
@@ -58,7 +58,7 @@ fn engine_batch_classifies_disabled_layout_as_none_when_ocr_is_disabled() {
         }),
         layout: Some(Default::default()),
         use_layout_for_markdown: false,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("document.pdf"); 4];
@@ -76,7 +76,7 @@ fn engine_batch_classifies_partial_input_layout_override_as_mixed() {
             max_concurrent_ocr: None,
         }),
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     let layout_input = ExtractInput {
@@ -109,7 +109,6 @@ fn engine_batch_classifies_ocr_capable_layout_as_mixed() {
         }),
         layout: Some(Default::default()),
         use_layout_for_markdown: false,
-        disable_ocr: false,
         ..Default::default()
     };
     let inputs = vec![ExtractInput::from_uri("image.png"); 4];

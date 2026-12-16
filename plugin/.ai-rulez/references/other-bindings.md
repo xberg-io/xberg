@@ -209,17 +209,10 @@ $result = $output->results[0];
 **With OCR:**
 
 ```php
-use Xberg\OcrConfig;
-
-$ocrConfig = new OcrConfig(
-    enabled: true,
-    backend: 'tesseract',
-    language: ['eng'],
-    autoRotate: true,
-    vlmFallback: false,
-);
-
-$config = new ExtractionConfig(forceOcr: true, ocr: $ocrConfig);
+$config = ExtractionConfig::from_json(json_encode([
+    'ocr_mode' => ['mode' => 'force'],
+    'ocr' => ['backend' => 'tesseract', 'language' => ['eng'], 'auto_rotate' => true],
+]));
 
 $output = XbergApi::extract(ExtractInput::fromUri('scanned.pdf'), $config);
 $result = $output->results[0];
@@ -292,7 +285,7 @@ console.log(result.results[0].content);
 **With OCR:**
 
 ```typescript
-const config = { force_ocr: true, ocr: { backend: "tesseract", language: ["eng"] } };
+const config = { ocrMode: { mode: "force" }, ocr: { backend: "tesseract", language: ["eng"] } };
 const result = await extract({ kind: "bytes", bytes: data, mimeType: "application/pdf" }, config);
 console.log(result.results[0].content);
 ```

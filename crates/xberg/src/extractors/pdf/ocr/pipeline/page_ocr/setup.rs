@@ -67,7 +67,9 @@ pub(super) async fn prepare<'a>(
         {
             page_ocr_hints
                 .as_ref()
-                .filter(|_| config.force_ocr && has_layout_detections && base_ocr_config.auto_rotate.is_none())
+                .filter(|_| {
+                    config.ocr_mode.forces_all() && has_layout_detections && base_ocr_config.auto_rotate.is_none()
+                })
                 .and_then(|hints| hints.layout_rasters_in_page_frame.as_deref())
         }
         #[cfg(not(feature = "pdf"))]

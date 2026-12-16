@@ -107,7 +107,8 @@ interface ExtractionConfig {
 
   // OCR
   ocr?: OcrConfig;
-  forceOcr?: boolean; // default: false
+  // { mode: "auto" | "force" | "disabled" }, { mode: "scanned_pages", minConfidence }, { mode: "force_pages", pages }
+  ocrMode?: OcrMode; // default: { mode: "auto" }
 
   // Document processing
   chunking?: ChunkingConfig;

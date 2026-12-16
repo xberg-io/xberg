@@ -1990,7 +1990,7 @@ mod tests {
     async fn should_thread_per_input_config_override_into_core_input() {
         let body = serde_json::json!({
             "inputs": [
-                {"uri": "https://example.com/scanned.pdf", "config": {"force_ocr": true}, "pdf_page_limit": 2},
+                {"uri": "https://example.com/scanned.pdf", "config": {"ocr_mode": {"mode": "force"}}, "pdf_page_limit": 2},
                 {"uri": "https://example.com/plain.pdf"}
             ]
         });
@@ -2017,8 +2017,12 @@ mod tests {
         assert_eq!(core_inputs[1].pdf_page_limit, None);
         assert_eq!(core_inputs.len(), 2, "both inputs must survive parsing");
         assert_eq!(
-            core_inputs[0].input.config.as_ref().and_then(|config| config.force_ocr),
-            Some(true),
+            core_inputs[0]
+                .input
+                .config
+                .as_ref()
+                .and_then(|config| config.ocr_mode.clone()),
+            Some(crate::OcrMode::Force),
             "the first input's force_ocr override must reach ExtractInput::config"
         );
         assert!(

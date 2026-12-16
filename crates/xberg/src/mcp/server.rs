@@ -1149,9 +1149,11 @@ impl ServerHandler for XbergMcp {
             .with_server_info(server_info)
             .with_instructions(
                 "Extract content from documents in various formats. Supports PDFs, Word documents, \
-                 Excel spreadsheets, images (with OCR), HTML, emails, and more. Use enable_ocr=true \
-                 for scanned documents, force_ocr=true to always use OCR even if text extraction \
-                 succeeds. Use disable_ocr=true to skip OCR entirely (images return metadata only).",
+                 Excel spreadsheets, images (with OCR), HTML, emails, and more. Scanned \
+                 documents are OCR'd automatically. Pass config={\"ocr_mode\":{\"mode\":\"force\"}} to \
+                 always use OCR even if text extraction succeeds, or \
+                 config={\"ocr_mode\":{\"mode\":\"disabled\"}} to skip OCR entirely (images return \
+                 metadata only).",
             )
     }
 
@@ -1612,14 +1614,14 @@ mod tests {
     #[test]
     fn test_with_config_stores_provided_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ..Default::default()
         };
 
         let server = XbergMcp::with_config(custom_config);
 
-        assert!(server.default_config.force_ocr);
+        assert!(server.default_config.ocr_mode.forces_all());
         assert!(!server.default_config.use_cache);
     }
 
@@ -1981,6 +1983,29 @@ mod tests {
         assert!(instructions.contains("document"));
     }
 
+    #[test]
+    fn the_configs_the_instructions_name_are_accepted_by_the_tools() {
+        let server = XbergMcp::with_config(ExtractionConfig::default());
+        let instructions = server.get_info().instructions.expect("instructions");
+
+        let modes: Vec<_> = instructions
+            .split("config=")
+            .skip(1)
+            .map(|rest| {
+                let config = serde_json::Deserializer::from_str(rest)
+                    .into_iter::<serde_json::Value>()
+                    .next()
+                    .expect("a config follows")
+                    .expect("the config is JSON");
+                super::super::format::build_config(&server.default_config, Some(config))
+                    .expect("the tools accept the config")
+                    .ocr_mode
+            })
+            .collect();
+
+        assert_eq!(modes, [crate::OcrMode::Force, crate::OcrMode::Disabled]);
+    }
+
     #[tokio::test]
     async fn test_all_tools_are_registered() {
         let router = XbergMcp::tool_router();
@@ -2111,7 +2136,7 @@ mod tests {
     #[test]
     fn test_server_creation_with_custom_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             use_cache: false,
             ocr: Some(crate::OcrConfig {
                 backend: "tesseract".to_string(),
@@ -2123,21 +2148,27 @@ mod tests {
 
         let server = XbergMcp::with_config(custom_config.clone());
 
-        assert_eq!(server.default_config.force_ocr, custom_config.force_ocr);
+        assert_eq!(
+            server.default_config.ocr_mode.forces_all(),
+            custom_config.ocr_mode.forces_all()
+        );
         assert_eq!(server.default_config.use_cache, custom_config.use_cache);
     }
 
     #[test]
     fn test_server_clone_preserves_config() {
         let custom_config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..Default::default()
         };
 
         let server1 = XbergMcp::with_config(custom_config);
         let server2 = server1.clone();
 
-        assert_eq!(server1.default_config.force_ocr, server2.default_config.force_ocr);
+        assert_eq!(
+            server1.default_config.ocr_mode.forces_all(),
+            server2.default_config.ocr_mode.forces_all()
+        );
     }
 
     #[tokio::test]

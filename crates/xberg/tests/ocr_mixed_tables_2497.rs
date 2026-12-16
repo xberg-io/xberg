@@ -106,7 +106,7 @@ async fn automatic_two_tables_and_heading_preserve_every_source_word() {
             }),
             ..Default::default()
         };
-        assert!(!config.force_ocr && config.ocr.is_none());
+        assert!(!config.ocr_mode.forces_all() && config.ocr.is_none());
         let mut unset = config.clone();
         unset.ocr = Some(xberg::OcrConfig::default());
         assert_eq!(unset.ocr.as_ref().unwrap().auto_rotate, None);
@@ -235,7 +235,7 @@ async fn automatic_upright_tables_stay_in_source_drawing_regions() {
         }),
         ..Default::default()
     };
-    assert!(!config.force_ocr && config.ocr.is_none());
+    assert!(!config.ocr_mode.forces_all() && config.ocr.is_none());
     let output = xberg::extract(ExtractInput::from_bytes(pdf, "application/pdf", None), &config)
         .await
         .unwrap();
@@ -288,7 +288,7 @@ async fn detached_mixed_tables_keep_source_words_structure_and_frames() {
         for ocr in [None, Some(xberg::OcrConfig::default())] {
             let config = ExtractionConfig {
                 ocr,
-                force_ocr: true,
+                ocr_mode: xberg::OcrMode::Force,
                 use_cache: false,
                 include_document_structure: true,
                 pages: Some(xberg::core::config::PageConfig {

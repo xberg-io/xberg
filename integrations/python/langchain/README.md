@@ -63,7 +63,7 @@ from xberg import ExtractionConfig, OcrConfig
 config = ExtractionConfig(
     output_format="markdown",
     ocr=OcrConfig(backend="tesseract"),
-    force_ocr=True,
+    ocr_mode="force",
     max_concurrent_extractions=8,
 )
 docs = XbergLoader(file_path="./corpus/", config=config).load()

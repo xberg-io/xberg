@@ -44,7 +44,7 @@ xberg extract --config xberg.toml document.pdf
 xberg extract document.pdf
 
 # Inline JSON (field-level merge over the discovered/loaded config)
-xberg extract --config-json '{"force_ocr": true}' document.pdf
+xberg extract --config-json '{"ocr_mode": {"mode": "force"}}' document.pdf
 xberg extract --config-json-base64 "$B64" document.pdf
 ```
 
@@ -57,7 +57,7 @@ from xberg import extract, ExtractInput
 
 result = await extract(
     ExtractInput(uri="document.pdf"),
-    config={"force_ocr": True, "chunking": {"max_characters": 1000}},
+    config={"ocr_mode": "force", "chunking": {"max_characters": 1000}},
 )
 ```
 
@@ -72,8 +72,7 @@ The Node binding likewise takes a config object passed to `extract` — file loa
 ```toml
 use_cache = true
 enable_quality_processing = true
-force_ocr = false
-disable_ocr = false
+ocr_mode = { mode = "auto" }
 output_format = "plain"
 result_format = "unified"
 extraction_timeout_secs = 600
@@ -84,9 +83,7 @@ max_archive_depth = 3
 | ---------------------------- | ---------------- | ------------- | -------------------------------------------------------------------------------------------- |
 | `use_cache`                  | boolean          | `true`        | Enable caching of extraction results                                                         |
 | `enable_quality_processing`  | boolean          | `true`        | Enable quality post-processing                                                               |
-| `force_ocr`                  | boolean          | `false`       | Force OCR even for searchable PDFs                                                            |
-| `force_ocr_pages`            | array of int     | unset         | Force OCR only on these 1-indexed pages (PDF only). Ignored when `force_ocr = true`          |
-| `disable_ocr`                | boolean          | `false`       | Disable OCR entirely, even for images (cannot be `true` together with `force_ocr`)           |
+| `ocr_mode`                   | table            | `{ mode = "auto" }` | Which pages get OCR'd: `auto`, `scanned_pages` (with `min_confidence`), `force_pages` (with 1-indexed `pages`, PDF only), `force`, or `disabled` (also for images) |
 | `output_format`              | string           | `"plain"`     | Content render format: `plain`, `markdown`, `djot`, `html`, `json`, `doctags`, or a registered custom renderer |
 | `result_format`              | string           | `"unified"`   | Result shape: `unified` or `element_based`                                                   |
 | `extraction_timeout_secs`    | int \| null      | `600`         | Per-file timeout in seconds for batch extraction (10 minutes). `null` disables the timeout   |
@@ -113,7 +110,7 @@ auto_rotate = true
 
 | Option         | Type             | Default     | Description                                                            |
 | -------------- | ---------------- | ----------- | --------------------------------------------------------------------- |
-| `enabled`      | boolean          | `true`      | Whether OCR is enabled. Setting `false` is equivalent to `disable_ocr` |
+| `enabled`      | boolean          | `true`      | Whether OCR is enabled. Setting `false` is equivalent to the `disabled` `ocr_mode` |
 | `backend`      | string           | `"tesseract"` | OCR backend: `tesseract`, `paddleocr`/`paddle-ocr`, or `vlm`         |
 | `language`     | string or array  | `["eng"]`   | Language code(s). Accepts `"eng"` or `["eng", "deu"]`. Tesseract joins with `+` |
 | `auto_rotate`  | boolean \| null  | `null`      | `true` always rotates, `false` never rotates or retries, unset keeps the orientation retry |
@@ -436,14 +433,14 @@ from xberg import extract_batch, ExtractInput, FileExtractionConfig
 
 result = await extract_batch(
     [
-        ExtractInput(uri="scan.pdf", config=FileExtractionConfig(force_ocr=True)),
+        ExtractInput(uri="scan.pdf", config=FileExtractionConfig(ocr_mode="force")),
         ExtractInput(uri="report.docx"),  # uses batch defaults
     ],
     config={"chunking": {"max_characters": 1000}},  # batch-level default
 )
 ```
 
-**Overridable fields:** `enable_quality_processing`, `ocr`, `force_ocr`, `force_ocr_pages`, `disable_ocr`, `xberg-chunking`, `content_filter`, `images`, `pdf_options`, `token_reduction`, `language_detection`, `pages`, `keywords`, `postprocessor`, `html_output` (and `html_options`), `result_format`, `output_format`, `include_document_structure`, `layout`, `transcription`, `timeout_secs`, `tree_sitter`, `structured_extraction`, `url`, `ner`, `redaction`, `summarization`, `translation`, `page_classification`, `captioning`, `qr_codes`.
+**Overridable fields:** `enable_quality_processing`, `ocr`, `ocr_mode`, `xberg-chunking`, `content_filter`, `images`, `pdf_options`, `token_reduction`, `language_detection`, `pages`, `keywords`, `postprocessor`, `html_output` (and `html_options`), `result_format`, `output_format`, `include_document_structure`, `layout`, `transcription`, `timeout_secs`, `tree_sitter`, `structured_extraction`, `url`, `ner`, `redaction`, `summarization`, `translation`, `page_classification`, `captioning`, `qr_codes`.
 
 **Batch-level only (not overridable per input):** `max_concurrent_extractions`, `use_cache`, `acceleration`, `security_limits`.
 
@@ -476,7 +473,7 @@ When switching between languages:
 | `XBERG_CHUNKING_MAX_OVERLAP`   | `chunking.overlap`                        | Non-negative integer                               |
 | `XBERG_CHUNKING_TOKENIZER`     | `chunking.sizing` (tokenizer)             | Requires the `chunking-tokenizers` feature         |
 | `XBERG_CACHE_ENABLED`          | `use_cache`                               | `true` / `false`                                   |
-| `XBERG_DISABLE_OCR`            | `disable_ocr`                             | `true`/`1` or `false`/`0`                           |
+| `XBERG_DISABLE_OCR`            | `ocr_mode`                                | `true`/`1` disables OCR, `false`/`0` undoes it      |
 | `XBERG_TOKEN_REDUCTION_MODE`   | `token_reduction.mode`                    | `off`, `light`, `moderate`, `aggressive`, `maximum` |
 | `XBERG_OUTPUT_FORMAT`          | `output_format`                           | `plain`, `markdown`, `djot`, `html`, ...           |
 | `XBERG_LLM_MODEL`              | `structured_extraction.llm.model`         | e.g. `openai/gpt-4o`                               |
@@ -517,7 +514,7 @@ language = ["eng"]
 
 ```toml
 use_cache = true
-force_ocr = false
+ocr_mode = { mode = "auto" }
 
 [ocr]
 backend = "tesseract"

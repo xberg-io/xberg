@@ -120,7 +120,7 @@ Main extraction configuration. All fields are optional and use sensible defaults
 | `use_cache`                 | bool                              | True        | Cache extraction results to speed up repeated extractions.          |
 | `enable_quality_processing` | bool                              | True        | Quality post-processing to clean and normalize extracted text.      |
 | `ocr`                       | OcrConfig \| None                 | None        | OCR configuration. None = OCR disabled.                             |
-| `force_ocr`                 | bool                              | False       | Force OCR even for searchable PDFs that contain extractable text.   |
+| `ocr_mode`                  | OcrMode \| str                    | "auto"      | Which pages get OCR'd: `"auto"`, `"force"`, `"disabled"`, `OcrMode.scanned_pages(min_confidence)` or `OcrMode.force_pages(pages)`. |
 | `xberg-chunking`                  | ChunkingConfig \| None            | None        | Text chunking configuration. None = disabled.                      |
 | `images`                    | ImageExtractionConfig \| None     | None        | Extract images FROM documents. None = no image extraction.         |
 | `pdf_options`               | PdfConfig \| None                 | None        | PDF-specific options.                                              |
@@ -161,7 +161,7 @@ scanned = ExtractInput(
     kind="uri",
     uri="scanned.pdf",
     config=FileExtractionConfig(
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(backend="tesseract", language=["deu"]),
     ),
 )

@@ -126,7 +126,7 @@ async fn whole_document_vlm_read_renders_its_markdown_structure() {
     let _restore = RestoreBuiltin;
     let pdf = build_minimal_two_page_pdf(612.0, 792.0);
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig {
             backend: "vlm".into(),
             ..Default::default()

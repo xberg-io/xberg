@@ -62,7 +62,7 @@ def test_default_config_is_none() -> None:
 def test_custom_config_passthrough() -> None:
     custom_config = ExtractionConfig(
         output_format="html",
-        force_ocr=True,
+        ocr_mode="force",
         ocr=OcrConfig(backend="paddleocr"),
     )
     loader = XbergLoader(file_path="test.pdf", config=custom_config)

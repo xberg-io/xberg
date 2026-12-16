@@ -67,7 +67,7 @@ the shared config for that file only:
 
 ```json
 {
-  "scan.pdf": { "force_ocr": true },
+  "scan.pdf": { "ocr_mode": {"mode": "force"} },
   "report.pdf": { "output_format": "markdown" },
   "data.xlsx": { "output_format": "json" }
 }

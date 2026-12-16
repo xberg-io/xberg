@@ -1788,6 +1788,9 @@ public func ocrBoundingGeometryFromJson<GenericIntoRustString: IntoRustString>(_
 public func ocrElementLevelFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrElementLevel {
     try { let val = __swift_bridge__$ocr_element_level_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrElementLevel(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func ocrModeFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrMode {
+    try { let val = __swift_bridge__$ocr_mode_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrMode(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func ocrStrategyFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> OcrStrategy {
     try { let val = __swift_bridge__$ocr_strategy_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return OcrStrategy(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2648,6 +2651,9 @@ public func __alef_phantom_vec_ocr_bounding_geometry() -> RustVec<OcrBoundingGeo
 }
 public func __alef_phantom_vec_ocr_element_level() -> RustVec<OcrElementLevel> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_element_level())
+}
+public func __alef_phantom_vec_ocr_mode() -> RustVec<OcrMode> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_mode())
 }
 public func __alef_phantom_vec_ocr_strategy() -> RustVec<OcrStrategy> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_ocr_strategy())
@@ -11896,6 +11902,11 @@ public class ExtractionConfig: ExtractionConfigRefMut {
         }
     }
 }
+extension ExtractionConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ mime_detection_policy: MimeDetectionPolicy, _ use_cache: Bool, _ enable_quality_processing: Bool, _ ocr: Optional<OcrConfig>, _ tessdata_model: Optional<TessdataModel>, _ ocr_mode: OcrMode, _ ocr_near_empty_fallback: Optional<Bool>, _ ocr_scanned_page_quality_gate: Optional<Bool>, _ ocr_embedded_images: Optional<Bool>, _ chunking: Optional<ChunkingConfig>, _ content_filter: Optional<ContentFilterConfig>, _ images: Optional<ImageExtractionConfig>, _ pdf_options: Optional<PdfConfig>, _ token_reduction: Optional<TokenReductionOptions>, _ language_detection: Optional<LanguageDetectionConfig>, _ pages: Optional<PageConfig>, _ keywords: Optional<KeywordConfig>, _ postprocessor: Optional<PostProcessorConfig>, _ html_options: Optional<ConversionOptions>, _ html_output: Optional<HtmlOutputConfig>, _ extraction_timeout_secs: Optional<UInt64>, _ max_concurrent_extractions: Optional<UInt>, _ result_format: ResultFormat, _ security_limits: Optional<SecurityLimits>, _ max_embedded_file_bytes: Optional<UInt64>, _ output_format: OutputFormat, _ escape_markdown: Bool, _ table_anchors: Bool, _ jupyter_cell_rendering: JupyterCellRendering, _ apply_notebook_cell_tags: Bool, _ layout: Optional<LayoutDetectionConfig>, _ transcription: Optional<TranscriptionConfig>, _ use_layout_for_markdown: Bool, _ include_document_structure: Bool, _ strict_parse: Bool, _ acceleration: Optional<AccelerationConfig>, _ cache_namespace: Optional<GenericIntoRustString>, _ cache_ttl_secs: Optional<UInt64>, _ email: Optional<EmailConfig>, _ csv: Optional<CsvConfig>, _ geojson: Optional<GeoJsonExtractionConfig>, _ concurrency: Optional<ConcurrencyConfig>, _ url: UrlExtractionConfig, _ max_archive_depth: UInt, _ tree_sitter: Optional<TreeSitterConfig>, _ structured_extraction: Optional<StructuredExtractionConfig>, _ ner: Optional<NerConfig>, _ redaction: Optional<RedactionConfig>, _ summarization: Optional<SummarizationConfig>, _ translation: Optional<TranslationConfig>, _ page_classification: Optional<PageClassificationConfig>, _ chunk_classification: Optional<ChunkClassificationConfig>, _ captioning: Optional<CaptioningConfig>, _ qr_codes: Optional<Bool>, _ spreadsheet_options: Optional<SpreadsheetConfig>) {
+        self.init(ptr: __swift_bridge__$ExtractionConfig$new({mime_detection_policy.isOwned = false; return mime_detection_policy.ptr;}(), use_cache, enable_quality_processing, { if let val = ocr { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = tessdata_model { val.isOwned = false; return val.ptr } else { return nil } }(), {ocr_mode.isOwned = false; return ocr_mode.ptr;}(), ocr_near_empty_fallback.intoFfiRepr(), ocr_scanned_page_quality_gate.intoFfiRepr(), ocr_embedded_images.intoFfiRepr(), { if let val = chunking { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = images { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pdf_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = token_reduction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = language_detection { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pages { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = keywords { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = postprocessor { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_output { val.isOwned = false; return val.ptr } else { return nil } }(), extraction_timeout_secs.intoFfiRepr(), max_concurrent_extractions.intoFfiRepr(), {result_format.isOwned = false; return result_format.ptr;}(), { if let val = security_limits { val.isOwned = false; return val.ptr } else { return nil } }(), max_embedded_file_bytes.intoFfiRepr(), {output_format.isOwned = false; return output_format.ptr;}(), escape_markdown, table_anchors, {jupyter_cell_rendering.isOwned = false; return jupyter_cell_rendering.ptr;}(), apply_notebook_cell_tags, { if let val = layout { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = transcription { val.isOwned = false; return val.ptr } else { return nil } }(), use_layout_for_markdown, include_document_structure, strict_parse, { if let val = acceleration { val.isOwned = false; return val.ptr } else { return nil } }(), { if let rustString = optionalStringIntoRustString(cache_namespace) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), cache_ttl_secs.intoFfiRepr(), { if let val = email { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = csv { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = geojson { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = concurrency { val.isOwned = false; return val.ptr } else { return nil } }(), {url.isOwned = false; return url.ptr;}(), max_archive_depth, { if let val = tree_sitter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = structured_extraction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = ner { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = redaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = summarization { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = translation { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = page_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = chunk_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = captioning { val.isOwned = false; return val.ptr } else { return nil } }(), qr_codes.intoFfiRepr(), { if let val = spreadsheet_options { val.isOwned = false; return val.ptr } else { return nil } }()))
+    }
+}
 public class ExtractionConfigRefMut: ExtractionConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -11929,20 +11940,8 @@ extension ExtractionConfigRef {
         { let val = __swift_bridge__$ExtractionConfig$tessdata_model(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
-    public func forceOcr() -> Bool {
-        __swift_bridge__$ExtractionConfig$force_ocr(ptr)
-    }
-
-    public func ocrStrategy() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractionConfig$ocr_strategy(ptr))
-    }
-
-    public func forceOcrPages() -> RustString {
-        RustString(ptr: __swift_bridge__$ExtractionConfig$force_ocr_pages(ptr))
-    }
-
-    public func disableOcr() -> Bool {
-        __swift_bridge__$ExtractionConfig$disable_ocr(ptr)
+    public func ocrMode() -> RustString {
+        RustString(ptr: __swift_bridge__$ExtractionConfig$ocr_mode(ptr))
     }
 
     public func ocrNearEmptyFallback() -> Optional<Bool> {
@@ -12708,6 +12707,11 @@ public class FileExtractionConfig: FileExtractionConfigRefMut {
         }
     }
 }
+extension FileExtractionConfig {
+    public convenience init(_ mime_detection_policy: Optional<MimeDetectionPolicy>, _ enable_quality_processing: Optional<Bool>, _ ocr: Optional<OcrConfig>, _ ocr_mode: Optional<OcrMode>, _ chunking: Optional<ChunkingConfig>, _ content_filter: Optional<ContentFilterConfig>, _ images: Optional<ImageExtractionConfig>, _ pdf_options: Optional<PdfConfig>, _ token_reduction: Optional<TokenReductionOptions>, _ language_detection: Optional<LanguageDetectionConfig>, _ pages: Optional<PageConfig>, _ keywords: Optional<KeywordConfig>, _ postprocessor: Optional<PostProcessorConfig>, _ html_options: Optional<ConversionOptions>, _ html_output: Optional<HtmlOutputConfig>, _ result_format: Optional<ResultFormat>, _ output_format: Optional<OutputFormat>, _ include_document_structure: Optional<Bool>, _ strict_parse: Optional<Bool>, _ layout: Optional<LayoutDetectionConfig>, _ transcription: Optional<TranscriptionConfig>, _ timeout_secs: Optional<UInt64>, _ tree_sitter: Optional<TreeSitterConfig>, _ structured_extraction: Optional<StructuredExtractionConfig>, _ url: Optional<UrlExtractionConfig>, _ ner: Optional<NerConfig>, _ redaction: Optional<RedactionConfig>, _ summarization: Optional<SummarizationConfig>, _ translation: Optional<TranslationConfig>, _ page_classification: Optional<PageClassificationConfig>, _ chunk_classification: Optional<ChunkClassificationConfig>, _ captioning: Optional<CaptioningConfig>, _ qr_codes: Optional<Bool>, _ spreadsheet_options: Optional<SpreadsheetConfig>) {
+        self.init(ptr: __swift_bridge__$FileExtractionConfig$new({ if let val = mime_detection_policy { val.isOwned = false; return val.ptr } else { return nil } }(), enable_quality_processing.intoFfiRepr(), { if let val = ocr { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = ocr_mode { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = chunking { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = content_filter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = images { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pdf_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = token_reduction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = language_detection { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = pages { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = keywords { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = postprocessor { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_options { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = html_output { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = result_format { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = output_format { val.isOwned = false; return val.ptr } else { return nil } }(), include_document_structure.intoFfiRepr(), strict_parse.intoFfiRepr(), { if let val = layout { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = transcription { val.isOwned = false; return val.ptr } else { return nil } }(), timeout_secs.intoFfiRepr(), { if let val = tree_sitter { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = structured_extraction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = url { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = ner { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = redaction { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = summarization { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = translation { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = page_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = chunk_classification { val.isOwned = false; return val.ptr } else { return nil } }(), { if let val = captioning { val.isOwned = false; return val.ptr } else { return nil } }(), qr_codes.intoFfiRepr(), { if let val = spreadsheet_options { val.isOwned = false; return val.ptr } else { return nil } }()))
+    }
+}
 public class FileExtractionConfigRefMut: FileExtractionConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -12733,20 +12737,8 @@ extension FileExtractionConfigRef {
         { let val = __swift_bridge__$FileExtractionConfig$ocr(ptr); if val != nil { return OcrConfig(ptr: val!) } else { return nil } }()
     }
 
-    public func forceOcr() -> Optional<Bool> {
-        __swift_bridge__$FileExtractionConfig$force_ocr(ptr).intoSwiftRepr()
-    }
-
-    public func ocrStrategy() -> Optional<RustString> {
-        { let val = __swift_bridge__$FileExtractionConfig$ocr_strategy(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
-    }
-
-    public func forceOcrPages() -> RustString {
-        RustString(ptr: __swift_bridge__$FileExtractionConfig$force_ocr_pages(ptr))
-    }
-
-    public func disableOcr() -> Optional<Bool> {
-        __swift_bridge__$FileExtractionConfig$disable_ocr(ptr).intoSwiftRepr()
+    public func ocrMode() -> Optional<RustString> {
+        { let val = __swift_bridge__$FileExtractionConfig$ocr_mode(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
     }
 
     public func chunking() -> Optional<ChunkingConfig> {
@@ -35843,6 +35835,86 @@ extension OcrElementLevel: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_OcrElementLevel$len(vecPtr)
+    }
+}
+
+
+public class OcrMode: OcrModeRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$OcrMode$_free(ptr)
+        }
+    }
+}
+public class OcrModeRefMut: OcrModeRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class OcrModeRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension OcrModeRef {
+    public func to_string() -> RustString {
+        RustString(ptr: __swift_bridge__$OcrMode$to_string(ptr))
+    }
+}
+extension OcrMode: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_OcrMode$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_OcrMode$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: OcrMode) {
+        __swift_bridge__$Vec_OcrMode$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_OcrMode$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (OcrMode(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrModeRef> {
+        let pointer = __swift_bridge__$Vec_OcrMode$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrModeRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<OcrModeRefMut> {
+        let pointer = __swift_bridge__$Vec_OcrMode$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return OcrModeRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<OcrModeRef> {
+        UnsafePointer<OcrModeRef>(OpaquePointer(__swift_bridge__$Vec_OcrMode$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_OcrMode$len(vecPtr)
     }
 }
 

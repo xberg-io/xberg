@@ -125,7 +125,7 @@ async fn run_with_quality(
     let _guard = Unregister(name);
     let config = ExtractionConfig {
         use_cache: false,
-        force_ocr_pages: Some(vec![1]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![1] },
         output_format: OutputFormat::Plain,
         result_format,
         pages: Some(PageConfig {

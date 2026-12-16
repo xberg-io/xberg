@@ -734,7 +734,7 @@ pub(crate) fn extract_all_from_native_document(
         ocr_inline_images,
         config.content_filter.is_some(),
     );
-    if needs_structured && !config.force_ocr {
+    if needs_structured && !config.ocr_mode.forces_all() {
         // The structure pass reads every page again in preserved script geometry; the text pass's
         // content run of each page then serves that read too. ~keep
         doc.doc.expect_preserved_script_geometry();
@@ -804,7 +804,7 @@ pub(crate) fn extract_all_from_native_document(
         skipped_stages.push("document structure");
     }
     let needs_structured = needs_structured && !cut_short;
-    let retain_hierarchy_segments = needs_structured && !config.force_ocr;
+    let retain_hierarchy_segments = needs_structured && !config.ocr_mode.forces_all();
 
     // The text passes are done; table ruling decodes the Forms it walks on its own. ~keep
     doc.doc.release_form_stream_cache();
@@ -1082,7 +1082,7 @@ pub(crate) fn extract_all_from_native_document(
         .map(|metadata| metadata.complete_table)
         .collect();
     let verified_schemas = repeated_schema_header::verify(&doc.doc, &tables, ruled_count);
-    let mut pre_rendered_doc = if needs_structured && !config.force_ocr {
+    let mut pre_rendered_doc = if needs_structured && !config.ocr_mode.forces_all() {
         let k = hierarchy_cluster_count(config);
 
         // `HierarchyConfig::include_bbox` (default `true`): when explicitly disabled,

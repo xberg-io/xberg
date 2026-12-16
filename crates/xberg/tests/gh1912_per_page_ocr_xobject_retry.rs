@@ -169,7 +169,7 @@ fn per_page_config(with_pipeline: bool) -> ExtractionConfig {
             pipeline,
             ..Default::default()
         }),
-        force_ocr_pages: Some(vec![2]),
+        ocr_mode: xberg::OcrMode::ForcePages { pages: vec![2] },
         ocr_embedded_images: Some(false),
         use_cache: false,
         ..Default::default()

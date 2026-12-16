@@ -137,7 +137,7 @@ pub struct ExtractionConfig {
     pub use_cache: bool,                   // default: true
     pub enable_quality_processing: bool,   // default: true
     pub ocr: Option<OcrConfig>,            // None = OCR disabled
-    pub force_ocr: bool,                   // default: false
+    pub ocr_mode: OcrMode,                 // Auto (default) | ScannedPages | ForcePages | Force | Disabled
     pub chunking: Option<ChunkingConfig>,  // None = disabled
     pub images: Option<ImageExtractionConfig>,
     pub pdf_options: Option<PdfConfig>,

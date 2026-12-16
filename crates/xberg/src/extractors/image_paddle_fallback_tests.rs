@@ -470,7 +470,7 @@ fn a_container_whose_child_photos_may_take_the_fallback_keys_the_models() {
         "an Office file with no depth left extracts no children"
     );
     let disabled = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         ..Default::default()
     };
     assert!(model_request(&disabled, Some("application/zip")).is_none());

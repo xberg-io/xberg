@@ -308,7 +308,7 @@ impl ExtractionConfig {
 
     fn apply_env_parse_flags_overrides(&mut self) -> Result<()> {
         if let Ok(val) = std::env::var("XBERG_DISABLE_OCR") {
-            self.disable_ocr = match val.to_lowercase().as_str() {
+            let disable = match val.to_lowercase().as_str() {
                 "true" | "1" => true,
                 "false" | "0" => false,
                 _ => {
@@ -321,6 +321,9 @@ impl ExtractionConfig {
                     });
                 }
             };
+            let mut switches = self.ocr_switches();
+            switches.disable_ocr = disable;
+            self.set_ocr_switches(switches);
         }
 
         if let Ok(val) = std::env::var("XBERG_STRICT_PARSE") {

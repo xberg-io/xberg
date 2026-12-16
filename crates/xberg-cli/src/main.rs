@@ -318,7 +318,7 @@ enum Commands {
 
         /// Path to a JSON file mapping file paths to per-file extraction config overrides.
         /// The JSON should be an object where keys are file paths and values are FileExtractionConfig objects.
-        /// Example: {"doc1.pdf": {"force_ocr": true}, "doc2.pdf": {"output_format": "markdown"}}
+        /// Example: {"doc1.pdf": {"ocr_mode": {"mode": "force"}}, "doc2.pdf": {"output_format": "markdown"}}
         #[arg(long)]
         file_configs: Option<PathBuf>,
     },
@@ -1642,7 +1642,7 @@ mod feature_profile_tests {
         overrides.apply(&mut config);
 
         assert!(
-            config.disable_ocr,
+            config.ocr_mode.is_disabled(),
             "--ocr false should hard-disable implicit OCR fallback"
         );
         assert!(config.ocr.is_none(), "--ocr false should clear OCR backend settings");

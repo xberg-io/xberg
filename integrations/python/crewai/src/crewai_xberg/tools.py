@@ -100,7 +100,7 @@ def _build_config(options: _ExtractionOptions) -> dict[str, Any]:
     """
     config: dict[str, Any] = {"output_format": options.output_format}
     if options.force_ocr:
-        config["force_ocr"] = True
+        config["ocr_mode"] = {"mode": "force"}
     if options.chunk:
         config["chunking"] = {}
     if options.extract_keywords:

@@ -369,7 +369,7 @@ async fn full_document_per_page_pipeline_errors_when_every_stage_fails() {
 
     let pdf = build_minimal_two_page_pdf_with_sizes((612.0, 792.0), (306.0, 792.0));
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: crate::OcrMode::Force,
         ocr: Some(OcrConfig::default()),
         ..Default::default()
     };
@@ -465,7 +465,7 @@ async fn full_document_per_page_pipeline_preserves_structured_partial_failure() 
     let result = super::super::super::super::run_ocr_with_layout(
         &bytes::Bytes::copy_from_slice(&pdf),
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ocr: Some(OcrConfig::default()),
             ..Default::default()
         },

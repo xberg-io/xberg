@@ -1,8 +1,8 @@
 ```typescript title="TypeScript"
-import { ExtractInputKind, extract } from "@xberg-io/xberg";
+import { type ExtractionConfig, ExtractInputKind, extract } from "@xberg-io/xberg";
 
-const config = {
-  forceOcr: true,
+const config: ExtractionConfig = {
+  ocrMode: { mode: "force" },
   ocr: {
     backend: "vlm",
     vlmConfig: {

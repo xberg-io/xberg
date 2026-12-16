@@ -67,7 +67,7 @@ pipeline = XbergPipeline(
     config=ExtractionConfig(
         output_format="markdown",
         ocr=OcrConfig(language="eng"),
-        force_ocr=True,
+        ocr_mode="force",
         max_concurrent_extractions=8,
     ),
 )

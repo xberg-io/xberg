@@ -97,7 +97,7 @@ fn test_ocr_backend_document_processing_fallback() {
 
     let config = ExtractionConfig {
         ocr: Some(ocr_config),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 
@@ -169,7 +169,7 @@ fn test_ocr_backend_document_processing_override() {
     // this test exercises the document override it is named for. ~keep
     let config = ExtractionConfig {
         ocr: Some(ocr_config),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         pdf_options: Some(PdfConfig {
             top_margin_fraction: Some(0.0),
             bottom_margin_fraction: Some(0.0),
@@ -236,7 +236,7 @@ fn test_ocr_backend_document_processing_missing_path_fallback() {
 
     let config = ExtractionConfig {
         ocr: Some(ocr_config),
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     };
 

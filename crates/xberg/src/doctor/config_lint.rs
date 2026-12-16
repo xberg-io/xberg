@@ -21,10 +21,10 @@ pub(super) fn lint_config(config: &ExtractionConfig) -> Vec<DoctorCheck> {
         }
     };
 
-    if config.force_ocr && config.effective_disable_ocr() {
+    if config.requests_forced_ocr() && config.effective_disable_ocr() {
         checks.push(DoctorCheck::fail(
             "config.ocr",
-            "force_ocr and disable_ocr cannot both be true",
+            "ocr_mode forces OCR, but OCR is disabled",
         ));
     }
 
@@ -147,22 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn force_ocr_with_top_level_disable_is_a_configuration_failure() {
-        let config = ExtractionConfig {
-            force_ocr: true,
-            disable_ocr: true,
-            ..Default::default()
-        };
-        let checks = lint_config(&config);
-        assert_eq!(checks.len(), 1);
-        assert_eq!(checks[0].name, "config.ocr");
-        assert_eq!(checks[0].status, crate::doctor::ProbeStatus::Fail);
-    }
-
-    #[test]
     fn force_ocr_with_disabled_ocr_object_is_a_configuration_failure() {
         let config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ocr: Some(OcrConfig {
                 enabled: false,
                 ..Default::default()

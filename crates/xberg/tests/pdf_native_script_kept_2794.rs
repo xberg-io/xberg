@@ -8,7 +8,7 @@ mod helpers;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
@@ -170,8 +170,11 @@ fn read_with(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: bool) -> 
             pipeline: Some(serde_json::from_value(pipeline).unwrap()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
-        disable_ocr,
+        ocr_mode: if disable_ocr {
+            xberg::OcrMode::Disabled
+        } else {
+            xberg::OcrMode::Auto
+        },
         ..Default::default()
     };
     helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap()
@@ -382,8 +385,11 @@ fn read_default_route(source: &[u8], backend: Arc<dyn OcrBackend>, disable_ocr: 
             ..Default::default()
         }),
         ocr: Some(OcrConfig::default()),
-        ocr_strategy: OcrStrategy::Auto,
-        disable_ocr,
+        ocr_mode: if disable_ocr {
+            xberg::OcrMode::Disabled
+        } else {
+            xberg::OcrMode::Auto
+        },
         ..Default::default()
     };
     helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap()

@@ -53,7 +53,7 @@ fn markdown(bytes: &[u8]) -> String {
 fn markdown_with_tables(bytes: &[u8], extract_tables: bool) -> String {
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
@@ -290,7 +290,7 @@ fn should_preserve_scripts_inside_a_detected_ruled_pdf_table_gh2275() {
     content.push_str("BT /F1 12 Tf 1 0 0 1 210 670 Tm (H) Tj /F1 8 Tf -2 Ts (2) Tj /F1 12 Tf 0 Ts (O) Tj ET\n");
     let config = ExtractionConfig {
         output_format: OutputFormat::Markdown,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         pdf_options: Some(PdfConfig {
             backend: PdfBackend::Native,
@@ -400,7 +400,7 @@ fn regression_page_markdown(name: &str) -> Option<String> {
         "{name}.pdf is missing. The corpus is fetched with: python3 test_documents/scripts/fetch_corpus.py"
     );
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         enable_quality_processing: false,
         output_format: OutputFormat::Markdown,

@@ -799,33 +799,40 @@ impl<'de> Deserialize<'de> for VlmFallbackPolicy {
     }
 }
 
-/// Default confidence a page must reach before [`OcrStrategy::ScannedPages`] OCRs it.
+/// Default confidence a page must reach before [`OcrMode::ScannedPages`] OCRs it.
 ///
 /// A slide with a full-bleed background image scores `0.50`, so a threshold of
 /// `0.50` or lower also sends such slides to OCR.
 pub const DEFAULT_SCANNED_MIN_CONFIDENCE: f64 = 0.70;
 
-/// Which pages of a PDF get OCR'd when neither `force_ocr` nor `force_ocr_pages` applies.
+/// Which pages of a document get OCR'd, and whether OCR runs at all.
+///
+/// One value replaces the four 1.x switches (`force_ocr`, `force_ocr_pages`,
+/// `disable_ocr`, `ocr_strategy`), so `ocr_mode` itself cannot hold a contradiction.
+/// The 1.x keys are still read from config files and other input that the Rust core parses, and
+/// folded through [`OcrMode::from_switches`]; config types of other languages do not read them. Output
+/// carries `ocr_mode`, plus an internal `ocr_switches` only when 1.x input set a switch the mode
+/// cannot express (one a stronger switch shadows, or one that contradicts another layer).
 ///
 /// # Examples
 ///
 /// ```
-/// use xberg::{ExtractionConfig, OcrStrategy};
+/// use xberg::{ExtractionConfig, OcrMode};
 ///
 /// // OCR pages that look like scans; keep native text everywhere else.
 /// let config = ExtractionConfig {
-///     ocr_strategy: OcrStrategy::ScannedPages { min_confidence: 0.7 },
+///     ocr_mode: OcrMode::ScannedPages { min_confidence: 0.7 },
 ///     ..Default::default()
 /// };
-/// assert!(matches!(config.ocr_strategy, OcrStrategy::ScannedPages { .. }));
+/// assert_eq!(config.ocr_mode.scanned_min_confidence(), Some(0.7));
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
-pub enum OcrStrategy {
+pub enum OcrMode {
     /// OCR only when the native text layer fails a quality check (default).
     ///
     /// A scanner's invisible OCR sidecar passes that check, so scanned pages
-    /// carrying one are extracted natively. Use [`OcrStrategy::ScannedPages`]
+    /// carrying one are extracted natively. Use [`OcrMode::ScannedPages`]
     /// to OCR them instead.
     #[default]
     Auto,
@@ -845,6 +852,187 @@ pub enum OcrStrategy {
         /// for how to pick one.
         min_confidence: f64,
     },
+
+    /// OCR exactly these pages regardless of text-layer quality; other pages keep native text.
+    ///
+    /// Page numbers are 1-indexed, must be at least 1 and are deduplicated. Only applies to
+    /// PDF documents.
+    ForcePages {
+        /// The 1-indexed pages to OCR.
+        pages: Vec<u32>,
+    },
+
+    /// OCR every page even when the document has a searchable text layer.
+    Force,
+
+    /// Skip OCR for every document type. Images return metadata only and PDFs use native
+    /// text extraction without an OCR fallback.
+    Disabled,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+enum OcrModeWire {
+    Auto {},
+    ScannedPages { min_confidence: f64 },
+    ForcePages { pages: Vec<u32> },
+    Force {},
+    Disabled {},
+}
+
+impl<'de> Deserialize<'de> for OcrMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        Ok(match OcrModeWire::deserialize(deserializer)? {
+            OcrModeWire::Auto {} => Self::Auto,
+            OcrModeWire::ScannedPages { min_confidence } => Self::ScannedPages { min_confidence },
+            OcrModeWire::ForcePages { pages } => Self::ForcePages {
+                pages: dedupe_pages(pages),
+            },
+            OcrModeWire::Force {} => Self::Force,
+            OcrModeWire::Disabled {} => Self::Disabled,
+        })
+    }
+}
+
+fn dedupe_pages(pages: Vec<u32>) -> Vec<u32> {
+    let mut seen = std::collections::HashSet::with_capacity(pages.len());
+    pages.into_iter().filter(|page| seen.insert(*page)).collect()
+}
+
+impl OcrMode {
+    /// Fold the four 1.x OCR switches into one mode.
+    ///
+    /// Precedence matches the 1.x runtime: `disable_ocr` over `force_ocr` over `force_ocr_pages`
+    /// over `strategy`. An empty `force_ocr_pages` list selects no pages: PDFs keep their native
+    /// text while images are still OCR'd.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`XbergError::Validation`] when `disable_ocr` is combined with `force_ocr` or with
+    /// a scanned-pages strategy, or when `force_ocr_pages` lists page `0`.
+    #[allow(deprecated)]
+    pub fn from_switches(
+        force_ocr: bool,
+        force_ocr_pages: Option<Vec<u32>>,
+        disable_ocr: bool,
+        strategy: OcrStrategy,
+    ) -> Result<Self, XbergError> {
+        if disable_ocr && force_ocr {
+            return Err(XbergError::validation("force_ocr and disable_ocr cannot both be true"));
+        }
+        if disable_ocr && matches!(strategy, OcrStrategy::ScannedPages { .. }) {
+            return Err(XbergError::validation(
+                "ocr_strategy selects scanned pages for OCR, but disable_ocr is true",
+            ));
+        }
+        if disable_ocr {
+            return Ok(Self::Disabled);
+        }
+        if force_ocr {
+            return Ok(Self::Force);
+        }
+        if let Some(pages) = force_ocr_pages {
+            if pages.contains(&0) {
+                return Err(XbergError::validation(
+                    "force_ocr_pages is 1-indexed: page 0 is not a valid page",
+                ));
+            }
+            return Ok(Self::ForcePages {
+                pages: dedupe_pages(pages),
+            });
+        }
+        Ok(match strategy {
+            OcrStrategy::Auto => Self::Auto,
+            OcrStrategy::ScannedPages { min_confidence } => Self::ScannedPages { min_confidence },
+        })
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), XbergError> {
+        match self {
+            Self::ScannedPages { min_confidence } => {
+                validate_quality_value("ocr_mode", "min_confidence", *min_confidence, 0.0, 1.0)
+            }
+            Self::ForcePages { pages } if pages.contains(&0) => Err(XbergError::validation(
+                "ocr_mode force_pages is 1-indexed: page 0 is not a valid page",
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether every page is OCR'd ([`OcrMode::Force`]).
+    #[must_use]
+    pub fn forces_all(&self) -> bool {
+        matches!(self, Self::Force)
+    }
+
+    /// The pages [`OcrMode::ForcePages`] selects, or `None` for every other mode and for an
+    /// empty page list. An empty list is valid: it selects no page, so PDFs keep their native
+    /// text while images are still OCR'd.
+    #[must_use]
+    pub fn forced_pages(&self) -> Option<&[u32]> {
+        match self {
+            Self::ForcePages { pages } if !pages.is_empty() => Some(pages),
+            _ => None,
+        }
+    }
+
+    /// Whether OCR is switched off ([`OcrMode::Disabled`]).
+    #[must_use]
+    pub fn is_disabled(&self) -> bool {
+        matches!(self, Self::Disabled)
+    }
+
+    /// The configured scan-confidence threshold of [`OcrMode::ScannedPages`], unclamped.
+    #[must_use]
+    pub fn scanned_min_confidence(&self) -> Option<f64> {
+        match self {
+            Self::ScannedPages { min_confidence } => Some(*min_confidence),
+            _ => None,
+        }
+    }
+
+    /// Whether this mode selects pages by scan detection ([`OcrMode::ScannedPages`]).
+    #[must_use]
+    pub fn selects_scanned_pages(&self) -> bool {
+        matches!(self, Self::ScannedPages { .. })
+    }
+
+    /// Confidence a page must reach to count as a scan.
+    ///
+    /// Modes other than [`OcrMode::ScannedPages`] use the default: they do not select pages by
+    /// scan confidence, but `scanned_pages` metadata still needs a threshold. Finite direct
+    /// values are defensively clamped to `[0.0, 1.0]`; non-finite values use the default.
+    #[must_use]
+    pub fn effective_min_confidence(&self) -> f64 {
+        match self {
+            Self::ScannedPages { min_confidence } if min_confidence.is_finite() => min_confidence.clamp(0.0, 1.0),
+            _ => DEFAULT_SCANNED_MIN_CONFIDENCE,
+        }
+    }
+}
+
+/// The 1.x page-selection strategy, kept so [`OcrMode::from_switches`] can fold 1.x configuration.
+///
+/// Superseded by [`OcrMode`]; removed in v3.
+#[deprecated(
+    since = "2.0.0",
+    note = "use `OcrMode`; `OcrStrategy` remains only for `OcrMode::from_switches`"
+)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum OcrStrategy {
+    /// OCR only when the native text layer fails a quality check (default).
+    #[default]
+    Auto,
+
+    /// Additionally OCR every page that looks like a scan.
+    ScannedPages {
+        /// Minimum scan confidence, in `[0.0, 1.0]`.
+        min_confidence: f64,
+    },
 }
 
 #[derive(Deserialize)]
@@ -854,6 +1042,7 @@ enum OcrStrategyWire {
     ScannedPages { min_confidence: f64 },
 }
 
+#[allow(deprecated)]
 impl<'de> Deserialize<'de> for OcrStrategy {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -863,29 +1052,6 @@ impl<'de> Deserialize<'de> for OcrStrategy {
             OcrStrategyWire::Auto {} => Self::Auto,
             OcrStrategyWire::ScannedPages { min_confidence } => Self::ScannedPages { min_confidence },
         })
-    }
-}
-
-impl OcrStrategy {
-    pub(crate) fn validate(&self) -> Result<(), XbergError> {
-        if let Self::ScannedPages { min_confidence } = self {
-            validate_quality_value("ocr_strategy", "min_confidence", *min_confidence, 0.0, 1.0)?;
-        }
-        Ok(())
-    }
-
-    /// Confidence a page must reach to count as a scan.
-    ///
-    /// [`OcrStrategy::Auto`] uses the default: it does not select pages by scan
-    /// confidence, but `scanned_pages` metadata still needs a threshold. Finite direct
-    /// values are defensively clamped to `[0.0, 1.0]`; non-finite values use the default.
-    #[must_use]
-    pub fn effective_min_confidence(&self) -> f64 {
-        match self {
-            Self::Auto => DEFAULT_SCANNED_MIN_CONFIDENCE,
-            Self::ScannedPages { min_confidence } if min_confidence.is_finite() => min_confidence.clamp(0.0, 1.0),
-            Self::ScannedPages { .. } => DEFAULT_SCANNED_MIN_CONFIDENCE,
-        }
     }
 }
 
@@ -968,7 +1134,7 @@ impl std::str::FromStr for TessdataModel {
 pub struct OcrConfig {
     /// Whether OCR is enabled.
     ///
-    /// Setting `enabled: false` is a shorthand for `disable_ocr: true` on the parent
+    /// Setting `enabled: false` is a shorthand for [`OcrMode::Disabled`] on the parent
     /// [`ExtractionConfig`](crate::core::config::ExtractionConfig). Images return
     /// metadata only; PDFs use native text extraction without OCR fallback.
     ///
@@ -2762,24 +2928,21 @@ model_tier = "server"
 
     #[test]
     fn auto_strategy_reports_the_default_scan_threshold() {
-        assert_eq!(
-            OcrStrategy::Auto.effective_min_confidence(),
-            DEFAULT_SCANNED_MIN_CONFIDENCE
-        );
+        assert_eq!(OcrMode::Auto.effective_min_confidence(), DEFAULT_SCANNED_MIN_CONFIDENCE);
     }
 
     #[test]
     fn scanned_pages_strategy_clamps_its_threshold_into_the_unit_interval() {
         assert_eq!(
-            OcrStrategy::ScannedPages { min_confidence: -0.5 }.effective_min_confidence(),
+            OcrMode::ScannedPages { min_confidence: -0.5 }.effective_min_confidence(),
             0.0
         );
         assert_eq!(
-            OcrStrategy::ScannedPages { min_confidence: 1.5 }.effective_min_confidence(),
+            OcrMode::ScannedPages { min_confidence: 1.5 }.effective_min_confidence(),
             1.0
         );
         assert_eq!(
-            OcrStrategy::ScannedPages { min_confidence: 0.42 }.effective_min_confidence(),
+            OcrMode::ScannedPages { min_confidence: 0.42 }.effective_min_confidence(),
             0.42
         );
     }
@@ -2788,7 +2951,7 @@ model_tier = "server"
     fn scanned_pages_strategy_uses_the_default_for_non_finite_direct_values() {
         for min_confidence in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert_eq!(
-                OcrStrategy::ScannedPages { min_confidence }.effective_min_confidence(),
+                OcrMode::ScannedPages { min_confidence }.effective_min_confidence(),
                 DEFAULT_SCANNED_MIN_CONFIDENCE
             );
         }
@@ -2798,12 +2961,12 @@ model_tier = "server"
     fn should_reject_invalid_typed_scanned_pages_confidence_at_the_public_boundary() {
         for min_confidence in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
             let config = crate::ExtractionConfig {
-                ocr_strategy: OcrStrategy::ScannedPages { min_confidence },
+                ocr_mode: OcrMode::ScannedPages { min_confidence },
                 ..Default::default()
             };
             let error = config.validate().unwrap_err();
             assert!(
-                error.to_string().contains("ocr_strategy.min_confidence"),
+                error.to_string().contains("ocr_mode.min_confidence"),
                 "unexpected error for {min_confidence}: {error}"
             );
         }
@@ -2811,10 +2974,10 @@ model_tier = "server"
 
     #[test]
     fn should_reject_invalid_json_scanned_pages_confidence_at_the_public_boundary() {
-        let json = r#"{"ocr_strategy":{"mode":"scanned_pages","min_confidence":1.1}}"#;
+        let json = r#"{"ocr_mode":{"mode":"scanned_pages","min_confidence":1.1}}"#;
         let config: crate::ExtractionConfig = serde_json::from_str(json).unwrap();
         let error = config.validate().unwrap_err();
-        assert!(error.to_string().contains("ocr_strategy.min_confidence"));
+        assert!(error.to_string().contains("ocr_mode.min_confidence"));
     }
 
     #[test]
@@ -3596,8 +3759,8 @@ model_tier = "server"
 }
 #[test]
 fn tagged_ocr_policies_reject_fields_for_unit_variants() {
-    let strategy = r#"{"mode":"auto","min_confidence":0.95}"#;
-    assert!(serde_json::from_str::<OcrStrategy>(strategy).is_err());
+    let mode = r#"{"mode":"auto","min_confidence":0.95}"#;
+    assert!(serde_json::from_str::<OcrMode>(mode).is_err());
 
     let fallback = r#"{"mode":"disabled","quality_threshold":0.8}"#;
     assert!(serde_json::from_str::<VlmFallbackPolicy>(fallback).is_err());

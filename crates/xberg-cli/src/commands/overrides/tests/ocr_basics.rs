@@ -54,7 +54,7 @@ fn test_ocr_default_language_sceptre() {
 /// `--ocr true`) silently ran tesseract instead of sceptre, because
 /// `apply_ocr` only materialised `config.ocr` on `--ocr true`, so
 /// `apply_ocr_fields` — which assigns `backend` — never ran, while
-/// `--ocr-scanned-pages` set `config.ocr_strategy` unconditionally and
+/// `--ocr-scanned-pages` set `config.ocr_mode` unconditionally and
 /// triggered OCR to run anyway with the default backend. Before the fix
 /// (i.e. reverting `has_ocr_field_flag` back to just `self.ocr ==
 /// Some(true)`), `config.ocr` stays `None` here — `ocr.backend` is never
@@ -76,8 +76,8 @@ fn test_ocr_backend_flag_selects_backend_without_ocr_true_flag() {
         .expect("--ocr-backend must materialise an OCR config even without --ocr true");
     assert_eq!(ocr.backend, "sceptre");
     assert_eq!(
-        config.ocr_strategy,
-        xberg::OcrStrategy::ScannedPages {
+        config.ocr_mode,
+        xberg::OcrMode::ScannedPages {
             min_confidence: xberg::core::config::DEFAULT_SCANNED_MIN_CONFIDENCE
         }
     );

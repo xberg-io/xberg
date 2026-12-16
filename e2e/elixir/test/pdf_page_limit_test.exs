@@ -19,7 +19,7 @@ defmodule Xberg.PdfPageLimitTest do
   test "a positive integer page limit reaches the extractor" do
     input = %Xberg.ExtractInput{kind: :uri, uri: @pdf}
     options = %Xberg.ExtractInputWithOptions{input: input, pdf_page_limit: 2}
-    config = %{disable_ocr: true, use_cache: false}
+    config = %{ocr_mode: :disabled, use_cache: false}
 
     assert {:ok, %{results: [preview], errors: []}} =
              Xberg.extract_batch_with_input_options(inputs: [options], config: config)

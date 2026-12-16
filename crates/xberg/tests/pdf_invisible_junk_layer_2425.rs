@@ -56,7 +56,7 @@ fn words(document: &xberg::ExtractedDocument) -> Vec<&str> {
 #[tokio::test]
 async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     let native = read(ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..Default::default()
     })
     .await;
@@ -67,7 +67,7 @@ async fn automatic_ocr_replaces_the_junk_invisible_layer_over_the_ccitt_scan() {
     );
 
     let forced = read(ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         ..Default::default()
     })
     .await;
@@ -117,7 +117,11 @@ async fn the_other_audited_naca_1135_layers_keep_their_native_text() {
             .unwrap_or_else(|e| panic!("NACA 1135 p{page} fixture {path:?} is missing ({e}). {FETCH_HINT}"));
         let extract = |disable_ocr| {
             let config = ExtractionConfig {
-                disable_ocr,
+                ocr_mode: if disable_ocr {
+                    xberg::OcrMode::Disabled
+                } else {
+                    xberg::OcrMode::Auto
+                },
                 use_cache: false,
                 ocr: Some(OcrConfig::default()),
                 ..Default::default()

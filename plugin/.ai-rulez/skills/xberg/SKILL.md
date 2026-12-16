@@ -286,7 +286,7 @@ config = ExtractionConfig(ocr=OcrConfig(language=["eng", "deu"]))   # Multiple
 ### Force OCR
 
 ```python
-config = ExtractionConfig(force_ocr=True)  # OCR even if text is extractable
+config = ExtractionConfig(ocr_mode="force")  # OCR even if text is extractable
 ```
 
 ## Result Envelope and Document Fields

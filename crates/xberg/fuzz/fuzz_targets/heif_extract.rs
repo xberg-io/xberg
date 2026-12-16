@@ -22,7 +22,7 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 });
 
 static CONFIG: LazyLock<ExtractionConfig> = LazyLock::new(|| ExtractionConfig {
-    disable_ocr: true,
+    ocr_mode: xberg::OcrMode::Disabled,
     security_limits: Some(SecurityLimits {
         // Under the 100 MB default, yet enough for the 2048×1440 seeds (about 36 MB of live image
         // bytes): larger files fail at the pre-decode budget, before their pixels are decoded.

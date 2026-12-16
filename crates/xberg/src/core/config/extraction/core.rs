@@ -9,7 +9,7 @@ use super::super::acceleration::AccelerationConfig;
 use super::super::content_filter::ContentFilterConfig;
 use super::super::formats::{JupyterCellRendering, OutputFormat};
 use super::super::llm::LlmConfig;
-use super::super::ocr::{OcrConfig, OcrStrategy};
+use super::super::ocr::{OcrConfig, OcrMode};
 use super::super::page::PageConfig;
 use super::super::processing::{ChunkingConfig, PostProcessorConfig};
 use super::file_config::FileExtractionConfig;
@@ -34,7 +34,7 @@ use super::types::{
 /// // let config = ExtractionConfig::from_toml_file("xberg.toml")?;
 /// ```
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "super::wire::ExtractionConfigWire")]
 pub struct ExtractionConfig {
     /// ~keep: Controls whether MIME inference prefers content, a supported extension, or content alone.
     #[serde(default)]
@@ -52,9 +52,10 @@ pub struct ExtractionConfig {
     /// OCR configuration.
     ///
     /// `None` does not run OCR for documents that already have usable text. Under
-    /// `OcrStrategy::Auto`, a PDF with no text layer at all (a scan) is still routed
+    /// [`OcrMode::Auto`], a PDF with no text layer at all (a scan) is still routed
     /// to OCR with default settings so it is not returned empty (#1338). Set
-    /// [`Self::disable_ocr`] to hard-disable OCR regardless of the detected content.
+    /// [`Self::ocr_mode`] to [`OcrMode::Disabled`] to hard-disable OCR regardless of the
+    /// detected content.
     #[serde(default)]
     pub ocr: Option<OcrConfig>,
 
@@ -66,40 +67,26 @@ pub struct ExtractionConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tessdata_model: Option<super::super::ocr::TessdataModel>,
 
-    /// Force OCR even for searchable PDFs
+    /// Which pages get OCR'd, and whether OCR runs at all.
+    ///
+    /// Defaults to [`OcrMode::Auto`], which OCRs only pages whose native text fails a
+    /// quality check. Replaces the 1.x `force_ocr`, `force_ocr_pages`, `disable_ocr` and
+    /// `ocr_strategy` switches. Those are still read from config files and other input that the
+    /// Rust core parses; a config object built in another language does not have them, and most
+    /// bindings ignore them without an error. Page selection applies to PDF documents;
+    /// [`OcrMode::Disabled`] applies to every document type.
     #[serde(default)]
-    pub force_ocr: bool,
+    pub ocr_mode: OcrMode,
 
-    /// Which pages get OCR'd when neither `force_ocr` nor `force_ocr_pages` applies.
-    ///
-    /// Defaults to [`OcrStrategy::Auto`], which OCRs only pages whose native text
-    /// fails a quality check. Only applies to PDF documents. Cannot be
-    /// [`OcrStrategy::ScannedPages`] while `disable_ocr` is `true`.
-    #[serde(default, deserialize_with = "super::super::processing::deserialize_null_default")]
-    pub ocr_strategy: OcrStrategy,
-
-    /// Force OCR on specific pages only (1-indexed page numbers, must be >= 1).
-    ///
-    /// When set, only the listed pages are OCR'd regardless of text layer quality.
-    /// Unlisted pages use native text extraction. Ignored when `force_ocr` is `true`.
-    /// Only applies to PDF documents. Duplicates are automatically deduplicated.
-    /// An `ocr` config is recommended for backend/language selection; defaults are used if absent.
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub force_ocr_pages: Option<Vec<u32>>,
-
-    /// Disable OCR entirely, even for images.
-    ///
-    /// When `true`, OCR is skipped for all document types. Images return metadata
-    /// only (dimensions, format, EXIF) without text extraction. PDFs use only
-    /// native text extraction without OCR fallback.
-    ///
-    /// Cannot be `true` simultaneously with `force_ocr`.
-    #[serde(default)]
-    pub disable_ocr: bool,
+    /// 1.x switches `ocr_mode` cannot express: ones a stronger switch shadows, or ones that
+    /// contradict each other across layers. Internal state; use [`Self::ocr_mode`].
+    #[doc(hidden)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(alef, alef(skip))]
+    pub ocr_switches: Option<super::OcrSwitches>,
 
     /// Whether a PDF whose native text layer is empty or near-empty falls back to OCR
-    /// under [`OcrStrategy::Auto`] (GH#1752).
+    /// under [`OcrMode::Auto`] (GH#1752).
     ///
     /// `None` (the default) derives the answer from whether [`Self::ocr`] is set, which is
     /// exactly the behaviour shipped before this field existed: with an `ocr` block the
@@ -115,7 +102,7 @@ pub struct ExtractionConfig {
     #[serde(default)]
     pub ocr_near_empty_fallback: Option<bool>,
 
-    /// Whether [`OcrStrategy::ScannedPages`] folds the per-page text-quality gate into its
+    /// Whether [`OcrMode::ScannedPages`] folds the per-page text-quality gate into its
     /// page selection, on top of the pages scan detection flagged (GH#1752).
     ///
     /// `None` (the default) derives the answer from whether [`Self::ocr`] is set, which is
@@ -643,10 +630,8 @@ impl Default for ExtractionConfig {
             enable_quality_processing: true,
             ocr: None,
             tessdata_model: None,
-            force_ocr: false,
-            ocr_strategy: OcrStrategy::Auto,
-            force_ocr_pages: None,
-            disable_ocr: false,
+            ocr_mode: OcrMode::Auto,
+            ocr_switches: None,
             ocr_near_empty_fallback: None,
             ocr_scanned_page_quality_gate: None,
             ocr_embedded_images: None,
@@ -842,21 +827,19 @@ impl ExtractionConfig {
     ///
     /// let base = ExtractionConfig::default();
     /// let override_config = FileExtractionConfig {
-    ///     force_ocr: Some(true),
+    ///     ocr_mode: Some(xberg::OcrMode::Force),
     ///     ..Default::default()
     /// };
     /// let resolved = base.with_file_overrides(&override_config);
-    /// assert!(resolved.force_ocr);
+    /// assert!(resolved.ocr_mode.forces_all());
     /// ```
     pub(crate) fn with_file_overrides(&self, overrides: &FileExtractionConfig) -> Self {
         let FileExtractionConfig {
             ref mime_detection_policy,
             ref enable_quality_processing,
             ref ocr,
-            ref force_ocr,
-            ref ocr_strategy,
-            ref force_ocr_pages,
-            ref disable_ocr,
+            ref ocr_mode,
+            ref legacy_ocr_switches,
             ref chunking,
             ref content_filter,
             ref images,
@@ -914,17 +897,11 @@ impl ExtractionConfig {
                 .or_else(|| self.ocr.as_ref().and_then(|base| base.tessdata_model));
             config.ocr = Some(ocr);
         }
-        if let Some(v) = force_ocr {
-            config.force_ocr = *v;
-        }
-        if let Some(v) = ocr_strategy {
-            config.ocr_strategy = v.clone();
-        }
-        if let Some(v) = force_ocr_pages {
-            config.force_ocr_pages = Some(v.clone());
-        }
-        if let Some(v) = disable_ocr {
-            config.disable_ocr = *v;
+        if let Some(v) = ocr_mode {
+            config.ocr_mode = v.clone();
+            config.ocr_switches = None;
+        } else if let Some(switches) = legacy_ocr_switches {
+            config.set_ocr_switches(switches.overlay_onto(self.ocr_switches()));
         }
         if let Some(v) = chunking {
             config.chunking = Some(v.clone());
@@ -1182,7 +1159,8 @@ impl ExtractionConfig {
         if let Some(ref ocr) = self.ocr {
             ocr.validate()?;
         }
-        self.ocr_strategy.validate()?;
+        self.ocr_mode.validate()?;
+        self.requested_strategy_mode().validate()?;
 
         #[cfg(feature = "pdf")]
         if let Some(ref pdf_options) = self.pdf_options {
@@ -1277,14 +1255,14 @@ impl ExtractionConfig {
         Some(config)
     }
 
-    /// Returns the effective disable-OCR value, accounting for both the top-level
-    /// `disable_ocr` flag and the `ocr.enabled` shorthand on [`OcrConfig`].
+    /// Returns the effective disable-OCR value, accounting for both
+    /// [`OcrMode::Disabled`] and the `ocr.enabled` shorthand on [`OcrConfig`].
     ///
     /// Setting `ocr.enabled = false` in configuration is treated as equivalent to
-    /// `disable_ocr = true`. This method is the single source of truth for whether
+    /// [`OcrMode::Disabled`]. This method is the single source of truth for whether
     /// OCR should be skipped.
     pub(crate) fn effective_disable_ocr(&self) -> bool {
-        self.disable_ocr || self.ocr.as_ref().is_some_and(|o| !o.enabled)
+        self.ocr_mode.is_disabled() || self.ocr.as_ref().is_some_and(|o| !o.enabled)
     }
 
     /// Check if image processing is needed by examining OCR and image extraction settings.
@@ -1335,9 +1313,9 @@ impl ExtractionConfig {
     /// `None` derives it from whether an `ocr` block is present, which is what this
     /// condition was before GH#1752 gave the behaviour a setting of its own.
     ///
-    /// `disable_ocr` still wins regardless: it is documented as skipping OCR "for all
+    /// [`OcrMode::Disabled`] still wins regardless: it is documented as skipping OCR "for all
     /// document types", and `ocr_embedded_images` (like the plain presence of an `ocr`
-    /// block before it) is an AUTOMATIC trigger, not an explicit request like `force_ocr` --
+    /// block before it) is an AUTOMATIC trigger, not an explicit request like [`OcrMode::Force`] --
     /// see [`Self::effective_disable_ocr`]'s callers elsewhere (`needs_image_processing`,
     /// `extractors/image.rs`, `engine/extract_impl.rs`) for the same precedent.
     pub fn runs_ocr_on_embedded_images(&self) -> bool {
@@ -1372,7 +1350,7 @@ impl ExtractionConfig {
     /// image decompression can improve CPU utilization by 5-10% by avoiding wasteful
     /// image I/O and processing when results won't be used.
     pub fn needs_image_processing(&self) -> bool {
-        let ocr_enabled = !self.effective_disable_ocr() && (self.ocr.is_some() || self.force_ocr);
+        let ocr_enabled = !self.effective_disable_ocr() && (self.ocr.is_some() || self.ocr_mode.forces_all());
 
         #[cfg(feature = "layout-detection")]
         let layout_enabled = self.layout.is_some();
@@ -1407,7 +1385,7 @@ fn validate_nested_llm(
     })
 }
 
-fn default_true() -> bool {
+pub(super) fn default_true() -> bool {
     true
 }
 
@@ -1610,28 +1588,27 @@ mod tests {
     }
 
     /// Polyglot bindings serialize a zero-valued mirror struct with every field
-    /// present, so `ocr_strategy` arrives as an explicit `null`. `#[serde(default)]`
+    /// present, so `ocr_mode` arrives as an explicit `null`. `#[serde(default)]`
     /// only covers a *missing* key; an internally-tagged enum rejects `null`.
     /// Caught by the Go e2e suite: "invalid type: null, expected internally tagged
-    /// enum OcrStrategy".
+    /// enum OcrMode".
     #[test]
-    fn ocr_strategy_accepts_an_explicit_null() {
-        let config: ExtractionConfig =
-            serde_json::from_str(r#"{"ocr_strategy": null}"#).expect("null must deserialize");
-        assert_eq!(config.ocr_strategy, OcrStrategy::Auto);
+    fn ocr_mode_accepts_an_explicit_null() {
+        let config: ExtractionConfig = serde_json::from_str(r#"{"ocr_mode": null}"#).expect("null must deserialize");
+        assert_eq!(config.ocr_mode, OcrMode::Auto);
     }
 
     #[test]
-    fn ocr_strategy_accepts_a_missing_key() {
+    fn ocr_mode_accepts_a_missing_key() {
         let config: ExtractionConfig = serde_json::from_str("{}").expect("missing key must deserialize");
-        assert_eq!(config.ocr_strategy, OcrStrategy::Auto);
+        assert_eq!(config.ocr_mode, OcrMode::Auto);
     }
 
     #[test]
-    fn ocr_strategy_round_trips_its_payload_variant() {
-        let json = r#"{"ocr_strategy": {"mode": "scanned_pages", "min_confidence": 0.7}}"#;
+    fn ocr_mode_round_trips_its_payload_variant() {
+        let json = r#"{"ocr_mode": {"mode": "scanned_pages", "min_confidence": 0.7}}"#;
         let config: ExtractionConfig = serde_json::from_str(json).expect("payload variant must deserialize");
-        assert_eq!(config.ocr_strategy, OcrStrategy::ScannedPages { min_confidence: 0.7 });
+        assert_eq!(config.ocr_mode, OcrMode::ScannedPages { min_confidence: 0.7 });
     }
 
     /// Regression test for task #709: without an internal fallback token, the
@@ -2072,7 +2049,7 @@ mod tests {
     #[test]
     fn test_effective_disable_ocr_from_top_level_flag() {
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert!(config.effective_disable_ocr());
@@ -2471,7 +2448,7 @@ mod tests {
         let config = ExtractionConfig {
             ocr: None,
             ocr_embedded_images: Some(true),
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
         assert!(

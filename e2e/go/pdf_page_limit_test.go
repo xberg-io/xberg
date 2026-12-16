@@ -22,7 +22,7 @@ func TestExtractBatchWithPageLimits(t *testing.T) {
 	input := xberg.ExtractInputWithOptions{Input: &xberg.ExtractInput{Kind: &kind, Bytes: pdf, MimeType: &mime}}
 	limit := int64(1)
 	useCache := false
-	config := xberg.ExtractionConfig{DisableOcr: true, UseCache: &useCache}
+	config := xberg.ExtractionConfig{OcrMode: xberg.OcrModeDisabled{}, UseCache: &useCache}
 	batch := []xberg.ExtractInputWithPageLimit{{ExtractInputWithOptions: input, PdfPageLimit: &limit}, {ExtractInputWithOptions: input}}
 	result, err := xberg.ExtractBatchWithPageLimits(batch, config)
 	if err != nil {
