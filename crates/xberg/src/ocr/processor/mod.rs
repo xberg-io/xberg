@@ -32,7 +32,7 @@ pub(crate) mod validation;
 
 pub(crate) use api_pool::tesseract_api_capacity;
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
-pub(crate) use execution::ocr_dpi_config;
+pub(crate) use execution::{ocr_dpi_config, ocr_preprocessing_decision};
 #[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) use execution::render_inline_ocr_table_content;
 #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]

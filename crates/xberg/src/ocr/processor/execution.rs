@@ -1542,7 +1542,7 @@ use encoded_image::prepare_encoded_ocr_image;
 
 /// The preprocessing that OCR applies to this raster, or `None` when the raster passes through
 /// unchanged. The one place that decides it; the default check scans every pixel.
-fn ocr_preprocessing_decision<'a>(
+pub(crate) fn ocr_preprocessing_decision<'a>(
     rgb_data: &[u8],
     width: u32,
     height: u32,
