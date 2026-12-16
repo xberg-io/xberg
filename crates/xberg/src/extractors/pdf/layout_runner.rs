@@ -2373,13 +2373,10 @@ mod tests {
 
     #[test]
     fn a_failed_render_is_never_kept_as_a_reusable_raster() {
-        let side = FAILED_RENDER_PLACEHOLDER_SIDE;
-        let detected = crate::layout::DetectionResult::new(side, side, Vec::new());
-
         let mut layout = super::ChunkedLayout::with_capacity(1, false);
         let page = layout.retain_raster(super::render_failure_placeholder(), &[], true);
 
-        assert!(super::layout_rasters_pruned(&[page], std::slice::from_ref(&detected)));
+        assert!(super::layout_rasters_pruned(&[page]));
     }
 
     #[test]
@@ -2414,7 +2411,7 @@ mod tests {
     /// Whether a markdown-pass page holding one region of `class_name` keeps its raster.
     fn keeps_raster_for(class_name: crate::pdf::structure::types::LayoutHintClass) -> bool {
         let mut layout = super::ChunkedLayout::with_capacity(1, true);
-        let kept = layout.retain_raster(image::RgbImage::new(100, 100), &[hint(class_name)]);
+        let kept = layout.retain_raster(image::RgbImage::new(100, 100), &[hint(class_name)], false);
         !super::layout_rasters_pruned(&[kept])
     }
 
