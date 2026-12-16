@@ -701,7 +701,17 @@ fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
         if validated_table_grid_occupancy(table, &grid).is_none() || !grid.cells.iter().any(|cell| cell.row == 0) {
             continue;
         }
-        table.has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
+        let has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
+        if table.has_header == has_header {
+            continue;
+        }
+        // A producer's stored Markdown that is the plain rendering follows the flag; one it
+        // customised stays as written. ~keep
+        let followed = table.markdown == crate::types::tables::table_to_markdown(table);
+        table.has_header = has_header;
+        if followed {
+            table.markdown = crate::types::tables::table_to_markdown(table);
+        }
     }
 }
 

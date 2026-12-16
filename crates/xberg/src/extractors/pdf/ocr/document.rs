@@ -5848,7 +5848,7 @@ mod tests {
         assert!(!restructured_document_retains_prose(&pages, &[], &empty));
     }
 
-    #[cfg(feature = "layout-detection")]
+    #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-wasm")))]
     #[test]
     fn recognized_table_keeps_its_first_row_as_the_header() {
         let recognized = crate::RecognizedTable {

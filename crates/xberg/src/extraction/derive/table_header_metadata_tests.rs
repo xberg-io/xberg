@@ -205,3 +205,53 @@ fn headed_flag_over_a_grid_without_header_roles_is_published_as_headerless() {
     let rendered = crate::table_to_markdown(table);
     assert_eq!(rendered, "|  |  |\n| --- | --- |\n| A1 | B1 |\n| A2 | B2 |\n");
 }
+
+#[test]
+fn stored_markdown_follows_the_header_decision_a_retained_grid_makes() {
+    use crate::types::document_structure::{GridCell, TableGrid};
+    use crate::types::internal_builder::InternalDocumentBuilder;
+
+    let cells = vec![
+        vec!["A1".to_owned(), "B1".to_owned()],
+        vec!["A2".to_owned(), "B2".to_owned()],
+    ];
+    let grid_cell = |row: u32, col: u32| GridCell {
+        content: cells[row as usize][col as usize].clone(),
+        row,
+        col,
+        row_span: 1,
+        col_span: 1,
+        is_header: row == 1,
+        bbox: None,
+        heading_level: None,
+        style_name: None,
+    };
+    let grid = TableGrid {
+        rows: 2,
+        cols: 2,
+        cells: vec![grid_cell(0, 0), grid_cell(0, 1), grid_cell(1, 0), grid_cell(1, 1)],
+    };
+    let mut builder = InternalDocumentBuilder::new("html");
+    let element = builder.push_table(
+        Table {
+            markdown: crate::table_to_markdown(&Table {
+                cells: cells.clone(),
+                ..Default::default()
+            }),
+            cells,
+            ..Default::default()
+        },
+        Some(1),
+        None,
+    );
+    builder.merge_attribute(
+        element,
+        crate::types::internal::NATIVE_TABLE_GRID_ATTRIBUTE,
+        serde_json::to_string(&grid).unwrap(),
+    );
+    let result = derive_extraction_result(builder.build(), false, OutputFormat::Markdown);
+
+    let table = &result.tables[0];
+    assert!(!table.has_header, "row 0 holds no header cell");
+    assert_eq!(crate::table_to_markdown(table), table.markdown);
+}
