@@ -3256,6 +3256,28 @@ mod tests {
     }
 
     #[test]
+    fn a_large_upright_heading_beside_a_diagonal_watermark_is_kept() {
+        let segments = vec![
+            seg("Statement of account for the month", 36.0, 766.0, 16.0, true),
+            seg("ATM WDL 62144121 CARD PAYMENT", 36.0, 748.0, 8.0, false),
+            seg("Closing balance carried forward", 36.0, 730.0, 8.0, false),
+            rotated(seg("SPECIMEN", 64.0, 187.0, 30.0, false), 45.0),
+        ];
+        let kept: Vec<String> = super::without_oblique_watermarks(segments)
+            .into_iter()
+            .map(|segment| segment.text)
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "Statement of account for the month",
+                "ATM WDL 62144121 CARD PAYMENT",
+                "Closing balance carried forward"
+            ]
+        );
+    }
+
+    #[test]
     fn large_diagonal_text_over_upright_body_is_dropped_as_a_watermark() {
         let segments = vec![
             seg("Narration", 36.0, 766.0, 8.0, true),

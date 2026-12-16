@@ -631,4 +631,99 @@ mod tests {
 
         assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), Some(11));
     }
+    fn split_primary() -> ExtractedDocument {
+        let gap = SPACE + SPACE / 4;
+        read(
+            &[
+                &[
+                    (100, "Landlord: Brazos"),
+                    (after(100, "Landlord: Brazos", gap), "Partners LP"),
+                ],
+                &[
+                    (100, "Tenant: Lone"),
+                    (after(100, "Tenant: Lone", gap), "Star Cold Chain"),
+                ],
+                &[(100, "Year 1"), (after(100, "Year 1", gap), "Monthly Base Rent: due")],
+            ],
+            0.85,
+        )
+    }
+
+    const WHOLE_ROWS: [&str; 3] = [
+        "Landlord: Brazos Partners LP",
+        "Tenant: Lone Star Cold Chain",
+        "Year 1 Monthly Base Rent: due",
+    ];
+
+    #[tokio::test]
+    async fn a_less_confident_single_column_read_leaves_the_first_read() {
+        let primary = split_primary();
+        let first = primary.ocr_elements.as_ref().map(Vec::len);
+        let candidate = whole(&WHOLE_ROWS, 0.5);
+        assert_ne!(candidate.ocr_elements.as_ref().map(Vec::len), first);
+
+        let selected = retry_split_lines(None, async || Ok(candidate), primary).await.unwrap();
+
+        assert_eq!(selected.ocr_elements.as_ref().map(Vec::len), first);
+    }
+
+    struct CountingBackend {
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::plugins::Plugin for CountingBackend {
+        fn name(&self) -> &str {
+            "counting"
+        }
+        fn version(&self) -> String {
+            "1.0.0".into()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl OcrBackend for CountingBackend {
+        fn backend_type(&self) -> crate::plugins::OcrBackendType {
+            crate::plugins::OcrBackendType::Custom
+        }
+        fn supports_language(&self, _: &str) -> bool {
+            true
+        }
+        async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(whole(&WHOLE_ROWS, 0.93))
+        }
+    }
+
+    /// A page mode the caller chose is not re-read; one xberg chose is.
+    #[tokio::test]
+    async fn only_an_implicit_whole_image_read_is_sent_back_to_the_backend() {
+        use super::super::{WHOLE_IMAGE_TESSERACT_PSM, retry_split_sparse_lines};
+        let tesseract = |psm: Option<i32>| OcrConfig {
+            backend: "tesseract".into(),
+            tesseract_config: psm.map(|psm| crate::types::TesseractConfig {
+                psm: Some(psm),
+                ..Default::default()
+            }),
+            ..OcrConfig::default()
+        };
+        let effective = tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM));
+        for (original, expected_calls) in [(tesseract(None), 1), (tesseract(Some(WHOLE_IMAGE_TESSERACT_PSM)), 0)] {
+            let backend = Arc::new(CountingBackend {
+                calls: std::sync::atomic::AtomicUsize::new(0),
+            });
+            let erased: Arc<dyn OcrBackend> = backend.clone();
+
+            retry_split_sparse_lines(&erased, Arc::new(vec![1]), (&original, &effective), None, split_primary())
+                .await
+                .unwrap();
+
+            assert_eq!(backend.calls.load(std::sync::atomic::Ordering::SeqCst), expected_calls);
+        }
+    }
 }
