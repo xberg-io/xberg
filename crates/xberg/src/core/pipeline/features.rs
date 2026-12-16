@@ -4,6 +4,8 @@
 //! embedding generation, and language detection.
 
 use crate::Result;
+#[cfg(feature = "chunking")]
+use crate::chunking::vectors::EmbeddingMemo;
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "chunking")]
 use crate::types::PageBoundary;
@@ -476,16 +478,20 @@ fn attach_chunk_vectors(
     result: &mut ExtractedDocument,
     chunking_config: &crate::core::config::ChunkingConfig,
     config: &ExtractionConfig,
+    memo: &EmbeddingMemo,
 ) {
-    let _ = config;
+    let _ = (config, memo);
 
     #[cfg(feature = "embeddings")]
     if let Some(ref embedding_config) = chunking_config.embedding
         && let Some(ref mut chunks) = result.chunks
     {
-        match crate::embeddings::generate_embeddings_for_chunks(chunks, embedding_config, &|| {
-            time_limit_reached(config)
-        }) {
+        match crate::embeddings::generate_embeddings_for_chunks(
+            chunks,
+            embedding_config,
+            &|| time_limit_reached(config),
+            memo,
+        ) {
             Ok(true) => {}
             Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "chunk embeddings"),
             Err(e) => {
@@ -593,6 +599,27 @@ pub(super) fn execute_chunking(
     let _ = heading_source_override;
 
     #[cfg(feature = "chunking")]
+    execute_chunking_with_memo(result, config, heading_source_override, &EmbeddingMemo::default())?;
+
+    #[cfg(not(feature = "chunking"))]
+    if config.chunking.is_some() {
+        result.processing_warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("chunking"),
+            message: Cow::Borrowed("Chunking feature not enabled"),
+        });
+    }
+
+    Ok(())
+}
+
+/// [`execute_chunking`] that shares already computed dense vectors through `memo`.
+#[cfg(feature = "chunking")]
+fn execute_chunking_with_memo(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    heading_source_override: Option<&str>,
+    memo: &EmbeddingMemo,
+) -> Result<()> {
     if let Some(ref chunking_config) = config.chunking {
         // Synchronous stage — `entered()` is safe here because no `.await` follows.
         #[cfg(feature = "otel")]
@@ -623,7 +650,7 @@ pub(super) fn execute_chunking(
                     )),
                 });
             }
-            attach_chunk_vectors(result, &resolved_config, config);
+            attach_chunk_vectors(result, &resolved_config, config, memo);
 
             return Ok(());
         }
@@ -700,6 +727,7 @@ pub(super) fn execute_chunking(
             effective_page_boundaries,
             heading_source,
             &|| time_limit_reached(config),
+            memo,
         ) {
             Ok(chunking_result) => {
                 result.chunks = Some(chunking_result.chunks);
@@ -757,7 +785,7 @@ pub(super) fn execute_chunking(
                     crate::chunking::page_spans::populate_page_span_bboxes(chunks, structure);
                 }
 
-                attach_chunk_vectors(result, chunking_config, config);
+                attach_chunk_vectors(result, chunking_config, config, memo);
             }
             Err(crate::XbergError::Cancelled) => report_stage_cut(&mut result.processing_warnings, config, "chunking"),
             Err(e) => {
@@ -767,14 +795,6 @@ pub(super) fn execute_chunking(
                 });
             }
         }
-    }
-
-    #[cfg(not(feature = "chunking"))]
-    if config.chunking.is_some() {
-        result.processing_warnings.push(ProcessingWarning {
-            source: Cow::Borrowed("chunking"),
-            message: Cow::Borrowed("Chunking feature not enabled"),
-        });
     }
 
     Ok(())
@@ -788,6 +808,8 @@ pub(super) fn execute_chunking(
 pub(super) struct ProvisionalChunks {
     fingerprint: Option<Vec<ChunkFingerprint>>,
     vector_stages: Option<ChunkVectorSplit>,
+    /// Dense vectors from the provisional pass, so the final pass does not embed them again.
+    memo: EmbeddingMemo,
 }
 
 #[cfg(not(feature = "chunking"))]
@@ -893,11 +915,13 @@ pub(super) fn execute_provisional_chunking(
     {
         let vector_stages = split_chunk_vectors(config);
         let pass_config = vector_stages.as_ref().map_or(config, |split| &split.chunking_pass);
-        execute_chunking(result, pass_config, heading_source_override)?;
+        let memo = EmbeddingMemo::default();
+        execute_chunking_with_memo(result, pass_config, heading_source_override, &memo)?;
         let fingerprint = result.chunks.as_deref().map(chunk_fingerprints);
         Ok(Some(ProvisionalChunks {
             fingerprint,
             vector_stages,
+            memo,
         }))
     }
     #[cfg(not(feature = "chunking"))]
@@ -925,7 +949,7 @@ pub(super) fn execute_final_chunking(
             .vector_stages
             .as_ref()
             .map_or(config, |split| &split.chunking_pass);
-        execute_chunking(result, pass_config, heading_source_override)?;
+        execute_chunking_with_memo(result, pass_config, heading_source_override, &provisional.memo)?;
         if let Some(mut processed) = processed {
             match result.chunks.as_mut() {
                 Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
@@ -938,7 +962,7 @@ pub(super) fn execute_final_chunking(
         if let Some(split) = provisional.vector_stages
             && let Some(chunking) = split.deferred.chunking.as_ref()
         {
-            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred);
+            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred, &provisional.memo);
         }
         return Ok(());
     }

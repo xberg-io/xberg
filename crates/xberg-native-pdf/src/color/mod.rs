@@ -33,6 +33,9 @@
 #![forbid(unsafe_code)]
 
 pub mod backend;
+mod document_cache;
+
+pub(crate) use document_cache::DocumentIccCache;
 
 use std::sync::Arc;
 

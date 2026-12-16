@@ -2691,6 +2691,12 @@ pub(crate) fn vendored_model_manifests() -> Vec<(&'static str, &'static str)> {
         crate::candle_ocr::model_stager::PADDLEOCR_VL_16_SHA256_MANIFEST,
     ));
 
+    #[cfg(feature = "candle-paddleocr-vl")]
+    manifests.push((
+        "paddleocr-vl-1.8",
+        crate::candle_ocr::model_stager::PADDLEOCR_VL_18_SHA256_MANIFEST,
+    ));
+
     #[cfg(all(feature = "candle-deepseek-ocr", not(target_arch = "wasm32")))]
     manifests.push((
         "deepseek-ocr",
