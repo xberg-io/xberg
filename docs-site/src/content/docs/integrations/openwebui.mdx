@@ -4,7 +4,7 @@ title: "Open WebUI"
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-Open WebUI supports pluggable content extraction backends. Xberg implements two of those backend APIs — the **docling-serve** endpoint and the **external document loader** endpoint, so it works as a drop-in replacement without patching Open WebUI.
+Open WebUI supports pluggable content extraction backends. Xberg implements two of those backend APIs — a **docling-serve** endpoint and the **external document loader** endpoint. Use the **External** engine with current Open WebUI: since v0.13.5 its Docling engine calls asynchronous endpoints that Xberg does not provide yet ([#4442](https://github.com/xberg-io/xberg/issues/4442)).
 
 ## How it works
 
@@ -28,10 +28,12 @@ This is the fastest way to get both services running together.
 ```yaml title="docker-compose.yaml"
 services:
   xberg:
-    image: ghcr.io/xberg-io/xberg:latest-core
+    image: ghcr.io/xberg-io/xberg:core
     ports:
       - "8000:8000"
     command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      XBERG_API_TOKEN: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN to a secret}"
     volumes:
       - xberg-cache:/app/.xberg
     healthcheck:
@@ -45,8 +47,9 @@ services:
     ports:
       - "3000:8080"
     environment:
-      CONTENT_EXTRACTION_ENGINE: "docling"
-      DOCLING_SERVER_URL: "http://xberg:8000"
+      CONTENT_EXTRACTION_ENGINE: "external"
+      EXTERNAL_DOCUMENT_LOADER_URL: "http://xberg:8000"
+      EXTERNAL_DOCUMENT_LOADER_API_KEY: "${XBERG_API_TOKEN:?set XBERG_API_TOKEN to a secret}"
     depends_on:
       xberg:
         condition: service_healthy
@@ -55,9 +58,10 @@ volumes:
   xberg-cache:
 ```
 
-Start both services in detached mode:
+Xberg refuses to listen on `0.0.0.0` without authentication, so set `XBERG_API_TOKEN` to a secret of your choice. Open WebUI sends the same value as a bearer token. Start both services in detached mode:
 
 ```bash
+export XBERG_API_TOKEN="$(openssl rand -hex 32)"
 docker compose up -d
 ```
 
@@ -78,8 +82,9 @@ Start Xberg separately, then point Open WebUI to that Xberg URL.
 docker run -d \
   --name xberg \
   -p 8000:8000 \
+  -e XBERG_API_TOKEN="$XBERG_API_TOKEN" \
   -v xberg-cache:/app/.xberg \
-  ghcr.io/xberg-io/xberg:latest-core \
+  ghcr.io/xberg-io/xberg:core \
   serve --host 0.0.0.0 --port 8000
 ```
 
@@ -87,7 +92,7 @@ docker run -d \
 <TabItem label="CLI (Homebrew / Cargo)">
 
 ```bash
-xberg serve --host 0.0.0.0 --port 8000
+XBERG_API_TOKEN="$XBERG_API_TOKEN" xberg serve --host 0.0.0.0 --port 8000
 ```
 
 </TabItem>
@@ -97,39 +102,35 @@ Then configure Open WebUI using one of the two engine modes below.
 
 ## Choosing an engine mode
 
-Xberg exposes two Open WebUI–compatible APIs. Both return the same extracted content. So pick whichever fits your setup.
+Xberg exposes two Open WebUI–compatible APIs that return the same extracted content.
 
-|                    | **Docling** (recommended) | **External**                   |
-| ------------------ | ------------------------- | ------------------------------ |
-| **Endpoint**       | `POST /v1/convert/file`   | `PUT /process`                 |
-| **Engine setting** | `docling`                 | `external`                     |
-| **URL variable**   | `DOCLING_SERVER_URL`      | `EXTERNAL_DOCUMENT_LOADER_URL` |
+|                    | **External** (recommended) | **Docling** (not working)          |
+| ------------------ | -------------------------- | ---------------------------------- |
+| **Endpoint**       | `PUT /process`             | `POST /v1/convert/file`            |
+| **Engine setting** | `external`                 | `docling`                          |
+| **URL variable**   | `EXTERNAL_DOCUMENT_LOADER_URL` | `DOCLING_SERVER_URL`           |
+| **Key variable**   | `EXTERNAL_DOCUMENT_LOADER_API_KEY` | none usable with a token   |
 
 <Tabs syncKey="lang">
-<TabItem label="Docling (recommended)">
+<TabItem label="External (recommended)">
 
-Set these environment variables on the Open WebUI container:
-
-```yaml
-environment:
-  CONTENT_EXTRACTION_ENGINE: "docling"
-  DOCLING_SERVER_URL: "http://xberg:8000"
-```
-
-Or via the Admin UI: **Settings → Documents → Content Extraction Engine** → select **Docling** → set server URL to `http://xberg:8000`.
-
-</TabItem>
-<TabItem label="External">
-
-Set these environment variables on the Open WebUI container:
+Set these environment variables on the Open WebUI container. Open WebUI only uses the External engine when the API key is set, and it sends the key as a bearer token, so it must equal `XBERG_API_TOKEN`:
 
 ```yaml
 environment:
   CONTENT_EXTRACTION_ENGINE: "external"
   EXTERNAL_DOCUMENT_LOADER_URL: "http://xberg:8000"
+  EXTERNAL_DOCUMENT_LOADER_API_KEY: "<the value of XBERG_API_TOKEN>"
 ```
 
-Or via the Admin UI: **Settings → Documents → Content Extraction Engine** → select **External** → set URL to `http://xberg:8000`.
+Or via the Admin UI: **Settings → Documents → Content Extraction Engine** → select **External** → set the URL to `http://xberg:8000` and **API Key** to the token.
+
+</TabItem>
+<TabItem label="Docling">
+
+:::caution
+Open WebUI v0.13.5 and later call `POST /v1/convert/file/async`, `GET /v1/status/poll/{task_id}` and `GET /v1/result/{task_id}`, and send its key as `X-Api-Key`. Xberg implements none of these, so every upload fails. Use the External engine until [#4442](https://github.com/xberg-io/xberg/issues/4442) is resolved. Older Open WebUI versions call the synchronous endpoint, which works.
+:::
 
 </TabItem>
 </Tabs>
@@ -145,8 +146,11 @@ Test the endpoints directly before debugging through Open WebUI.
 <Tabs syncKey="lang">
 <TabItem label="Docling endpoint">
 
+This checks only the synchronous endpoint. Passing does not mean current Open WebUI can use the Docling engine (see above).
+
 ```bash
-curl -s -F "files=@invoice.pdf" http://localhost:8000/v1/convert/file | jq .
+curl -s -H "Authorization: Bearer $XBERG_API_TOKEN" \
+  -F "files=@invoice.pdf" http://localhost:8000/v1/convert/file | jq .
 ```
 
 ```json title="Expected response"
@@ -163,6 +167,7 @@ curl -s -F "files=@invoice.pdf" http://localhost:8000/v1/convert/file | jq .
 
 ```bash
 curl -s -X PUT \
+  -H "Authorization: Bearer $XBERG_API_TOKEN" \
   -H "Content-Type: application/pdf" \
   -H "X-Filename: invoice.pdf" \
   --data-binary @invoice.pdf \
