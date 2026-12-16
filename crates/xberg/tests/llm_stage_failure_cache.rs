@@ -1,0 +1,441 @@
+//! A post-processing stage whose provider call fails keeps the document and records a warning.
+//! That degraded document must not be stored in the extraction cache, or a short provider outage
+//! would be served until the entry expires.
+//!
+//! Each test drives `extract` against a stub provider that fails its first request and answers
+//! every later one. The first extraction must come back with a warning, the second must call the
+//! provider again, and the third (now complete) must be served from the cache without a call:
+//! the third step shows the second run was not merely uncacheable for another reason.
+#![cfg(all(feature = "liter-llm", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::Once;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use xberg::core::config::{ExtractInput, ExtractionConfig, LlmConfig};
+
+static CACHE_DIR: Once = Once::new();
+
+/// `std::env::set_var` is `unsafe` in edition 2024; it runs once, before any extraction starts.
+#[allow(unsafe_code)]
+fn use_temp_cache() {
+    CACHE_DIR.call_once(|| {
+        let dir = std::env::temp_dir().join(format!("xberg-llm-stage-cache-{}", std::process::id()));
+        unsafe { std::env::set_var("XBERG_CACHE_DIR", dir) };
+    });
+}
+
+/// An OpenAI-compatible provider that fails its first request and answers the rest with `reply`.
+struct StubProvider {
+    addr: SocketAddr,
+    requests: Arc<AtomicUsize>,
+}
+
+impl StubProvider {
+    async fn start(reply: &'static str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("stub provider binds");
+        let addr = listener.local_addr().expect("stub provider has an address");
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&requests);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let counter = Arc::clone(&counter);
+                tokio::spawn(async move {
+                    if read_request(&mut socket).await.is_none() {
+                        return;
+                    }
+                    let nth = counter.fetch_add(1, Ordering::SeqCst) + 1;
+                    let status = if nth == 1 { 500 } else { 200 };
+                    let _ = socket.write_all(response(reply, status).as_bytes()).await;
+                    let _ = socket.flush().await;
+                });
+            }
+        });
+        Self { addr, requests }
+    }
+
+    fn llm(&self) -> LlmConfig {
+        LlmConfig {
+            model: "openai/cache-stub".to_string(),
+            api_key: Some("test-key".to_string()),
+            base_url: Some(format!("http://{}", self.addr)),
+            load_env: Some(false),
+            timeout_secs: Some(10),
+            max_retries: Some(0),
+            ..Default::default()
+        }
+    }
+
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+}
+
+async fn read_request(socket: &mut tokio::net::TcpStream) -> Option<()> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    loop {
+        let read = socket.read(&mut chunk).await.ok()?;
+        if read == 0 {
+            return None;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        let Some(head_end) = buffer.windows(4).position(|w| w == b"\r\n\r\n").map(|at| at + 4) else {
+            continue;
+        };
+        let length = String::from_utf8_lossy(&buffer[..head_end])
+            .lines()
+            .find_map(|line| {
+                line.to_ascii_lowercase()
+                    .strip_prefix("content-length:")?
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+            .unwrap_or(0);
+        if buffer.len() >= head_end + length {
+            return Some(());
+        }
+    }
+}
+
+fn response(reply: &str, status: u16) -> String {
+    let body = serde_json::json!({
+        "id": "chatcmpl-cache-stub",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "cache-stub",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": reply},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 11, "completion_tokens": 3, "total_tokens": 14}
+    })
+    .to_string();
+    format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n{body}",
+        reason = if status == 200 { "OK" } else { "Internal Server Error" },
+        len = body.len(),
+    )
+}
+
+async fn extract_once(path: &std::path::Path, config: &ExtractionConfig) -> xberg::ExtractedDocument {
+    let mut results = xberg::extract(ExtractInput::from_uri(path.to_string_lossy()), config)
+        .await
+        .expect("a provider failure is a warning, not an extraction error")
+        .results;
+    assert_eq!(results.len(), 1, "one document in, one document out");
+    results.remove(0)
+}
+
+fn warnings(document: &xberg::ExtractedDocument) -> Vec<String> {
+    document
+        .processing_warnings
+        .iter()
+        .map(|warning| format!("{}: {}", warning.source, warning.message))
+        .collect()
+}
+
+/// Run the three-step check for one stage.
+async fn assert_failure_is_not_cached(stub: &StubProvider, text: &str, config: ExtractionConfig, stage: &str) {
+    assert_file_failure_is_not_cached(stub, "document.txt", text.as_bytes(), config, stage).await;
+}
+
+async fn assert_file_failure_is_not_cached(
+    stub: &StubProvider,
+    file_name: &str,
+    bytes: &[u8],
+    config: ExtractionConfig,
+    stage: &str,
+) {
+    use_temp_cache();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join(file_name);
+    std::fs::write(&path, bytes).expect("write document");
+    let config = ExtractionConfig {
+        use_cache: true,
+        ..config
+    };
+
+    let first = extract_once(&path, &config).await;
+    assert_eq!(
+        stub.requests(),
+        1,
+        "{stage}: the first extraction calls the provider once"
+    );
+    let second = extract_once(&path, &config).await;
+    assert!(
+        stub.requests() > 1,
+        "{stage}: the second extraction was served from the cache without retrying the failed call: {:?}",
+        first.processing_warnings
+    );
+    // A build without an EXIF reader warns on every run, so compare the runs with each other.
+    let (failed, retried) = (warnings(&first), warnings(&second));
+    assert!(
+        failed.iter().any(|warning| !retried.contains(warning)),
+        "{stage}: the failed call is a warning on the first run only: {failed:?} / {retried:?}"
+    );
+    assert!(
+        retried.iter().all(|warning| failed.contains(warning)),
+        "{stage}: the successful retry adds no warning: {failed:?} / {retried:?}"
+    );
+
+    let calls = stub.requests();
+    let third = extract_once(&path, &config).await;
+    assert_eq!(
+        stub.requests(),
+        calls,
+        "{stage}: a complete result is still cached, so the third extraction makes no call"
+    );
+    assert_eq!(
+        warnings(&third),
+        retried,
+        "{stage}: the cached result is the complete one"
+    );
+}
+
+#[cfg(feature = "summarization-llm")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_abstractive_summary_is_not_cached() {
+    use xberg::core::config::SummarizationConfig;
+
+    let stub = StubProvider::start("A short summary.").await;
+    let config = ExtractionConfig {
+        summarization: Some(SummarizationConfig {
+            strategy: xberg::types::SummaryStrategy::Abstractive,
+            max_tokens: None,
+            llm: Some(stub.llm()),
+        }),
+        ..Default::default()
+    };
+    assert_failure_is_not_cached(
+        &stub,
+        "Summarise this document about quarterly revenue.",
+        config,
+        "summarization",
+    )
+    .await;
+}
+
+#[cfg(feature = "translation")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_translation_is_not_cached() {
+    use xberg::core::config::TranslationConfig;
+
+    let stub = StubProvider::start("[\"Hallo Welt\"]").await;
+    let config = ExtractionConfig {
+        translation: Some(TranslationConfig {
+            target_lang: "de".to_string(),
+            source_lang: None,
+            preserve_markup: false,
+            llm: stub.llm(),
+        }),
+        ..Default::default()
+    };
+    assert_failure_is_not_cached(
+        &stub,
+        "Hello world, this is the translation fixture.",
+        config,
+        "translation",
+    )
+    .await;
+}
+
+#[cfg(feature = "classification")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_page_classification_is_not_cached() {
+    use xberg::core::config::PageClassificationConfig;
+
+    let stub = StubProvider::start("{\"label\":\"invoice\",\"confidence\":0.9}").await;
+    let config = ExtractionConfig {
+        page_classification: Some(PageClassificationConfig {
+            prompt_template: None,
+            labels: vec!["invoice".to_string(), "memo".to_string()],
+            multi_label: false,
+            llm: stub.llm(),
+        }),
+        ..Default::default()
+    };
+    assert_failure_is_not_cached(
+        &stub,
+        "Invoice number 4711 for the page classification fixture.",
+        config,
+        "page classification",
+    )
+    .await;
+}
+
+#[cfg(all(feature = "classification", feature = "chunking"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_chunk_classification_is_not_cached() {
+    use xberg::core::config::{ChunkClassificationConfig, ChunkClassificationDefinition, ChunkingConfig};
+
+    let stub =
+        StubProvider::start("{\"results\":[{\"index\":0,\"labels\":[{\"label\":\"invoice\",\"confidence\":0.9}]}]}")
+            .await;
+    let config = ExtractionConfig {
+        chunking: Some(ChunkingConfig::default()),
+        chunk_classification: Some(ChunkClassificationConfig {
+            prompt_template: None,
+            definitions: vec![ChunkClassificationDefinition {
+                label: "invoice".to_string(),
+                description: "An invoice".to_string(),
+            }],
+            llm: stub.llm(),
+            batch_size: ChunkClassificationConfig::default_batch_size(),
+            max_concurrency: ChunkClassificationConfig::default_max_concurrency(),
+        }),
+        ..Default::default()
+    };
+    assert_failure_is_not_cached(
+        &stub,
+        "Invoice number 4712 for the chunk classification fixture.",
+        config,
+        "chunk classification",
+    )
+    .await;
+}
+
+/// One failed batch of several leaves the stage successful with a warning, which takes a different
+/// path from a stage that fails outright.
+#[cfg(all(feature = "classification", feature = "chunking"))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_partly_failed_chunk_classification_is_not_cached() {
+    use xberg::core::config::{ChunkClassificationConfig, ChunkClassificationDefinition, ChunkingConfig};
+
+    let stub =
+        StubProvider::start("{\"results\":[{\"index\":0,\"labels\":[{\"label\":\"invoice\",\"confidence\":0.9}]}]}")
+            .await;
+    let config = ExtractionConfig {
+        chunking: Some(ChunkingConfig {
+            max_characters: 60,
+            overlap: 0,
+            ..Default::default()
+        }),
+        chunk_classification: Some(ChunkClassificationConfig {
+            prompt_template: None,
+            definitions: vec![ChunkClassificationDefinition {
+                label: "invoice".to_string(),
+                description: "An invoice".to_string(),
+            }],
+            llm: stub.llm(),
+            batch_size: 1,
+            max_concurrency: 1,
+        }),
+        use_cache: true,
+        ..Default::default()
+    };
+    use_temp_cache();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("document.txt");
+    std::fs::write(
+        &path,
+        "Invoice number 4713 is due at the end of the month.\n\nInvoice number 4714 was paid in the first week.\n",
+    )
+    .expect("write document");
+
+    let first = extract_once(&path, &config).await;
+    let calls = stub.requests();
+    assert!(calls > 1, "the fixture must span several batches, got {calls} call(s)");
+    assert!(
+        warnings(&first).iter().any(|warning| warning.contains("failed")),
+        "the failed batch is recorded: {:?}",
+        warnings(&first)
+    );
+
+    let second = extract_once(&path, &config).await;
+    assert_eq!(
+        stub.requests(),
+        calls * 2,
+        "the partial result must not be served from the cache"
+    );
+    assert!(warnings(&second).is_empty(), "{:?}", warnings(&second));
+
+    extract_once(&path, &config).await;
+    assert_eq!(stub.requests(), calls * 2, "the complete result is cached");
+}
+
+#[cfg(feature = "ner-llm")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_llm_ner_is_not_cached() {
+    use xberg::core::config::{NerBackendKind, NerConfig};
+
+    let stub = StubProvider::start("{\"entities\":[{\"text\":\"Alice\",\"category\":\"person\"}]}").await;
+    let config = ExtractionConfig {
+        ner: Some(NerConfig {
+            backend: NerBackendKind::Llm,
+            llm: Some(stub.llm()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    assert_failure_is_not_cached(&stub, "Alice works at Acme in the NER fixture.", config, "ner").await;
+}
+
+#[cfg(feature = "structured")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_structured_extraction_is_not_cached() {
+    use xberg::core::config::StructuredExtractionConfig;
+
+    let stub = StubProvider::start("{\"title\":\"Fixture\"}").await;
+    let config = ExtractionConfig {
+        structured_extraction: Some(StructuredExtractionConfig {
+            schema: serde_json::json!({
+                "type": "object",
+                "properties": {"title": {"type": "string"}},
+                "required": ["title"],
+                "additionalProperties": false
+            }),
+            schema_name: "doc".to_string(),
+            schema_description: None,
+            strict: false,
+            prompt: None,
+            llm: stub.llm(),
+        }),
+        ..Default::default()
+    };
+    assert_failure_is_not_cached(
+        &stub,
+        "Title: Fixture for the structured extraction cache test.",
+        config,
+        "structured extraction",
+    )
+    .await;
+}
+
+#[cfg(feature = "captioning")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_image_caption_is_not_cached() {
+    use xberg::core::config::{CaptioningConfig, ImageExtractionConfig};
+
+    let image = image::RgbImage::from_fn(48, 48, |x, y| image::Rgb([(x * 5) as u8, (y * 5) as u8, 90]));
+    let mut png = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut png, image::ImageFormat::Png)
+        .expect("fixture encodes as PNG");
+
+    let stub = StubProvider::start("A gradient.").await;
+    let config = ExtractionConfig {
+        images: Some(ImageExtractionConfig {
+            extract_images: true,
+            ..Default::default()
+        }),
+        captioning: Some(CaptioningConfig {
+            llm: stub.llm(),
+            prompt: None,
+            min_image_area: 0,
+            alt_text: Default::default(),
+        }),
+        // The image only has to reach the captioning stage; no OCR engine is needed for that.
+        ..serde_json::from_value(serde_json::json!({"disable_ocr": true})).expect("valid config")
+    };
+    assert_file_failure_is_not_cached(&stub, "fixture.png", &png.into_inner(), config, "captioning").await;
+}

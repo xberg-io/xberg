@@ -190,10 +190,19 @@ pub(crate) fn can_publish_outer_result() -> bool {
         .is_none_or(|context| context.is_cacheable() && !context.0.outer_publication_blocked.load(Ordering::Acquire))
 }
 
-#[cfg(feature = "ocr")]
 pub(crate) fn block_outer_result_publication() {
     if let Some(context) = current() {
         context.0.outer_publication_blocked.store(true, Ordering::Release);
+    }
+}
+
+/// Keep a result out of the extraction cache when a stage failed and the document was returned
+/// without its output: a provider outage or a failed model download would otherwise be served
+/// until the entry expires. A missing cargo feature fails the same way on every run, so it does
+/// not turn caching off.
+pub(crate) fn block_publication_after_stage_failure(error: &crate::XbergError) {
+    if !matches!(error, crate::XbergError::MissingDependency(_)) {
+        block_outer_result_publication();
     }
 }
 
