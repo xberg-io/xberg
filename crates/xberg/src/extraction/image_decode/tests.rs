@@ -653,3 +653,25 @@ fn flatten_alpha_keeps_dark_marks_in_a_transparent_margin_on_white() {
         "the opaque interior is unchanged"
     );
 }
+
+/// The background follows the ink next to the transparency, not the share of dark ink in the whole
+/// image: 12 dark marks are 3% of the visible pixels of a 24x24 image around a large white interior,
+/// but 14% of the ink bordering its transparent margin.
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_judges_the_background_by_the_ink_bordering_transparency() {
+    let mut plot = image::RgbaImage::from_pixel(24, 24, image::Rgba([0, 0, 0, 0]));
+    for y in 2..22 {
+        for x in 2..22 {
+            plot.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+        }
+    }
+    for y in (0..24).step_by(2) {
+        plot.put_pixel(0, y, image::Rgba([0, 0, 0, 255]));
+    }
+    let flattened = super::flatten_alpha(&image::DynamicImage::ImageRgba8(plot))
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 0).0, [0, 0, 0], "the dark mark is kept");
+    assert_eq!(flattened.get_pixel(1, 0).0, [255, 255, 255], "the margin is white");
+}
