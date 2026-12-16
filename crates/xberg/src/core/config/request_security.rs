@@ -60,7 +60,9 @@ const POSTPROCESSOR: StageSelector = StageSelector::Equal("/postprocessor");
 /// - `summarization.llm`: the `extractive` strategy never calls it (`SummarizationProcessor`).
 /// - `chunk_classification.llm`: classifies chunks, which exist only with `chunking`.
 /// - `captioning.llm`: captions extracted images, which exist only with `images.extract_images`.
-/// - `image_classification.llm`: classifies extracted images, on the same condition.
+/// - `image_classification.llm`: classifies extracted images, on the same condition; its area and
+///   confidence gates, labels and prompt decide how many images are sent and what the model is
+///   asked, so they must be the operator's too.
 /// - `structured_extraction.llm`, `chunking.embedding.model.llm`, `translation.llm` and
 ///   `page_classification.llm` run whenever their section is set.
 const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
@@ -93,7 +95,14 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
     ),
     (
         "/image_classification/llm",
-        &[StageSelector::Equal("/images/extract_images"), POSTPROCESSOR],
+        &[
+            StageSelector::Equal("/images/extract_images"),
+            POSTPROCESSOR,
+            StageSelector::Equal("/image_classification/min_image_area"),
+            StageSelector::Equal("/image_classification/classify_below_confidence"),
+            StageSelector::Equal("/image_classification/labels"),
+            StageSelector::Equal("/image_classification/prompt"),
+        ],
     ),
 ];
 

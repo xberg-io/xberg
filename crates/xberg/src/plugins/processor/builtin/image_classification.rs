@@ -319,7 +319,7 @@ fn apply_classification_outcome(
                     tracing::debug!(
                         target: "xberg::image_classification",
                         index = images[idx].image_index,
-                        response = %text.trim(),
+                        response_len = text.trim().len(),
                         "no configured label in the model response; image keeps its heuristic kind"
                     );
                 }

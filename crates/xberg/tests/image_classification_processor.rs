@@ -76,9 +76,9 @@ impl StubProvider {
 
                     tokio::time::sleep(HOLD).await;
 
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
                     let _ = socket.write_all(response(reply, status).as_bytes()).await;
                     let _ = socket.flush().await;
-                    in_flight.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
