@@ -48,7 +48,7 @@ Xberg's default output provides richer metadata than Unstructured:
 }
 ```
 
-`metadata.format.page_count` is the document's page count and is always present. The per-page `pages` array is opt-in: it is returned only when you set `pages.extract_pages` (`PageConfig(extract_pages=True)` in Python), as in the examples below.
+`metadata.format.page_count` is the document's page count for PDF input; other formats, such as HTML, do not provide it. The per-page `pages` array is opt-in: set `pages.extract_pages` (`PageConfig(extract_pages=True)` in Python), as in the examples below. Xberg also turns it on for you when `result_format=element_based` or chunking is enabled.
 
 ### Element-Based Output
 
