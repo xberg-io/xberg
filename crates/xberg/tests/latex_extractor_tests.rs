@@ -763,3 +763,21 @@ async fn test_latex_date_markup_is_read_like_a_heading() {
     let result = latex_metadata(r"\date{\textbf{May} 2026\thanks{draft}}").await;
     assert_eq!(result.metadata.created_at.as_deref(), Some("May 2026"));
 }
+
+#[tokio::test]
+async fn test_latex_empty_formatted_author_entries_leave_no_stray_commas() {
+    let leading = latex_metadata(r"\author{\textbf{} \and Bo}").await;
+    assert_eq!(leading.metadata.created_by.as_deref(), Some("Bo"));
+    let trailing = latex_metadata(r"\author{Ann \and \textbf{}}").await;
+    assert_eq!(trailing.metadata.created_by.as_deref(), Some("Ann"));
+    let literal = latex_metadata(r"\author{Doe, Ann \and \emph{} \and Bo}").await;
+    assert_eq!(literal.metadata.created_by.as_deref(), Some("Doe, Ann, Bo"));
+}
+
+#[tokio::test]
+async fn test_latex_line_break_star_without_length_is_consumed() {
+    let result = latex_metadata(r"\title{A\\* B}").await;
+    assert_eq!(result.metadata.title.as_deref(), Some("A B"));
+    let spaced = latex_metadata(r"\title{A\\ [x] B}").await;
+    assert_eq!(spaced.metadata.title.as_deref(), Some("A [x] B"));
+}

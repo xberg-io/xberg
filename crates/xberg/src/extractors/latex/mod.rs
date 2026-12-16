@@ -408,9 +408,9 @@ impl LatexExtractor {
     /// keeps its plain-text argument, `\and` (or `\And`, `\AND`) separates the authors and a `\\` line
     /// break, with its optional `*` and `[2ex]` length, becomes a space.
     pub(crate) fn metadata_text(raw: &str) -> String {
+        const AUTHOR_SEPARATOR: char = '\u{1}';
         let mut source = String::with_capacity(raw.len());
         let mut rest = raw;
-        let mut separator_at: Option<usize> = None;
         while let Some(pos) = rest.find('\\') {
             source.push_str(&rest[..pos]);
             rest = &rest[pos..];
@@ -420,14 +420,7 @@ impl LatexExtractor {
             let after = &rest[1 + name_len..];
             match &rest[1..1 + name_len] {
                 "and" | "And" | "AND" => {
-                    source.truncate(source.trim_end().len());
-                    if !source.is_empty() {
-                        if !source.ends_with(',') {
-                            source.push(',');
-                        }
-                        separator_at = Some(source.len() - 1);
-                        source.push(' ');
-                    }
+                    source.push(AUTHOR_SEPARATOR);
                     rest = after.trim_start();
                 }
                 "thanks" | "footnote" => {
@@ -453,8 +446,8 @@ impl LatexExtractor {
                     rest = &rest[keep..];
                     // A `\\[2ex]` line break takes an optional `*` and length, which are not text.
                     if source.ends_with("\\\\") {
-                        let starless = rest.strip_prefix('*').unwrap_or(rest);
-                        if let Some(length) = starless.strip_prefix('[')
+                        rest = rest.strip_prefix('*').unwrap_or(rest);
+                        if let Some(length) = rest.strip_prefix('[')
                             && let Some(end) = length.find(']')
                         {
                             rest = &length[end + 1..];
@@ -464,14 +457,20 @@ impl LatexExtractor {
             }
         }
         source.push_str(rest);
-        if let Some(at) = separator_at
-            && source.len() >= at + 2
-            && source[at + 2..].trim().is_empty()
-        {
-            source.truncate(at);
-        }
         let (text, _) = Self::strip_inline_commands(&source);
-        text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
+        // Separators are judged on the stripped text, so an entry that formats to nothing adds none.
+        let mut joined = String::new();
+        for entry in text.split(AUTHOR_SEPARATOR) {
+            let entry = entry.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+            if entry.is_empty() {
+                continue;
+            }
+            if !joined.is_empty() {
+                joined.push_str(if joined.ends_with(',') { " " } else { ", " });
+            }
+            joined.push_str(&entry);
+        }
+        joined
     }
 
     /// The plain-text argument of `\texorpdfstring{typeset}{plain}` and the input after it, given
