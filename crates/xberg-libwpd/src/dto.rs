@@ -347,6 +347,10 @@ pub fn decode(bytes: &[u8]) -> Result<WpdDocument, WpdError> {
     for _ in 0..event_count {
         events.push(decode_event(&mut r)?);
     }
+    // Trailing bytes mean the reported buffer length and the content disagree. ~keep
+    if r.remaining() != 0 {
+        return Err(WpdError::Internal);
+    }
 
     Ok(WpdDocument { events, metadata })
 }
@@ -434,6 +438,16 @@ mod tests {
     fn decode_rejects_truncated_input() {
         assert!(matches!(decode(&[1]), Err(WpdError::Internal)));
         assert!(matches!(decode(&[1, 0, 0]), Err(WpdError::Internal)));
+    }
+
+    #[test]
+    fn decode_rejects_trailing_bytes() {
+        let mut bytes = vec![WIRE_VERSION];
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // metadata_count
+        bytes.extend_from_slice(&0u32.to_le_bytes()); // event_count
+        assert!(decode(&bytes).is_ok());
+        bytes.push(0);
+        assert!(matches!(decode(&bytes), Err(WpdError::Internal)));
     }
 
     #[test]

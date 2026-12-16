@@ -180,8 +180,13 @@
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
 /// Invalidate cached PDFs for the golden-output set gaining the `cm`-wrapped marked-content page (#3697). ~keep
+/// Invalidate cached PDF images whose `/SMask` was returned as a second image and left out of the image it masks (#4344). ~keep
+/// Invalidate cached PDFs with no text layer whose document node boxes were left in OCR raster pixels (#4347). ~keep
+/// Invalidate cached Markdown reads of those PDFs whose node boxes the document-global heading pass left in pixels (#4347). ~keep
+/// Invalidate cached HTML results whose tables lost their header roles or script annotations because a second source reading did not line up with the conversion (#3861). ~keep
+/// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
 /// Invalidate cached PDFs whose forced OCR read a table's amount column apart from its row labels (#4258). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 78;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 83;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

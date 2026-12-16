@@ -619,9 +619,9 @@ impl<'doc> TextExtractor<'doc> {
         let res_dict = res_dict.as_dict()?;
         let cs_dict_obj = res_dict.get("ColorSpace")?;
         let cs_dict = if let Some(r) = cs_dict_obj.as_reference() {
-            self.document?.load_object(r).ok()?
+            self.document?.load_object_shared(r).ok()?
         } else {
-            cs_dict_obj.clone()
+            std::sync::Arc::new(cs_dict_obj.clone())
         };
         let cs_dict = cs_dict.as_dict()?;
         let cs_obj = cs_dict.get(name)?;
