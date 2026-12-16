@@ -259,19 +259,16 @@ pub(crate) fn accepted_mixed_ocr_coordinate_frames(
 ///
 /// Measured, so the comment does not outlive the fact: over the 488 PDFs in
 /// `test_documents/`, exactly one defeats the `xberg_native_pdf` count — `corrupt_truncated.pdf`,
-/// which `lopdf` also cannot read and which fails extraction anyway. Encrypted documents
-/// are *not* among the failures: a PDF's page tree is structure, not string or stream
-/// data, so `xberg_native_pdf` counts an AES-256 document's pages without ever authenticating.
-/// No password handling is needed here, and adding it would buy nothing.
+/// which `lopdf` also cannot read and which fails extraction anyway. An encrypted document
+/// whose page tree sits in encrypted object streams is counted only after authenticating, so
+/// the count authenticates with the configured passwords like every other reopen.
 ///
-/// A document neither parser can count is let through rather than rejected. `max_pages`
-/// is opt-in (`SecurityLimits` defaults it to `None`, the fast path below), and
-/// failing closed on "cannot tell" would turn a parse failure into a spurious
-/// `TooManyPages`, masking the real error on documents the extraction path may still
-/// recover.
+/// A document neither parser can count is rejected when `max_pages` is set: letting it through
+/// would skip the limit for exactly the documents an attacker can shape to defeat the count.
+/// `max_pages` is opt-in (`SecurityLimits` defaults it to `None`, the fast path below).
 #[cfg(feature = "pdf")]
 fn enforce_page_limit(content: &PdfSource<'_>, config: &ExtractionConfig) -> Result<()> {
-    enforce_page_limit_with(content, config, || native_page_count(content))
+    enforce_page_limit_with(content, config, || native_page_count(content, config))
 }
 
 /// [`enforce_page_limit`] with the `xberg_native_pdf` count supplied by a caller that has
@@ -288,7 +285,10 @@ fn enforce_page_limit_with(
     };
 
     let Some(page_count) = native_count().or_else(|| lopdf_page_count(content)) else {
-        return Ok(());
+        return Err(crate::XbergError::validation(format!(
+            "cannot count the pages of this PDF to enforce max_pages ({max_pages}); \
+             if it is encrypted, set pdf_options.passwords"
+        )));
     };
 
     Ok(crate::extractors::security::enforce_page_count(
@@ -332,18 +332,44 @@ fn keeps_white_text(config: &ExtractionConfig) -> bool {
 /// Page count via `xberg_native_pdf`. `None` when it cannot open or count the document,
 /// in which case the caller falls back to [`lopdf_page_count`].
 #[cfg(feature = "pdf")]
-fn native_page_count(content: &PdfSource<'_>) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_shared())
-        .ok()?
-        .page_count()
-        .ok()
+fn native_page_count(content: &PdfSource<'_>, config: &ExtractionConfig) -> Option<usize> {
+    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_shared()).ok()?;
+    authenticate_for_count(&document, configured_passwords(config));
+    document.page_count().ok()
+}
+
+/// The passwords `pdf_options.passwords` configures, in order.
+#[cfg(feature = "pdf")]
+fn configured_passwords(config: &ExtractionConfig) -> &[String] {
+    config
+        .pdf_options
+        .as_ref()
+        .and_then(|options| options.passwords.as_deref())
+        .unwrap_or_default()
+}
+
+/// Authenticates `document` with the empty password, then each of `passwords`, so a page tree held
+/// in encrypted object streams can be read to count the pages. A password nothing accepts leaves
+/// the document as it was: the count then fails and the caller decides what that means.
+#[cfg(feature = "pdf")]
+fn authenticate_for_count(document: &xberg_native_pdf::PdfDocument, passwords: &[String]) {
+    if document.authenticate(b"").unwrap_or(false) {
+        return;
+    }
+    for password in passwords {
+        if document.authenticate(password.as_bytes()).unwrap_or(false) {
+            return;
+        }
+    }
 }
 
 /// Page count via `lopdf`, for documents `xberg_native_pdf` could not open or count.
 #[cfg(feature = "pdf")]
 fn lopdf_page_count(content: &[u8]) -> Option<usize> {
     let document = lopdf::Document::load_mem(content).ok()?;
-    Some(document.get_pages().len())
+    // lopdf reads the page tree of an encrypted object-stream document as empty, and a count of
+    // zero would pass every `max_pages`. ~keep
+    Some(document.get_pages().len()).filter(|&count| count > 0)
 }
 
 #[cfg(feature = "pdf")]
@@ -3836,7 +3862,7 @@ impl crate::core::layout_pages::LayoutPagesExtractor for PdfExtractor {
             ));
         }
         let content = PdfSource::Borrowed(content).into_copied();
-        let native_count = native_page_count(&content);
+        let native_count = native_page_count(&content, config);
         enforce_page_limit_with(&content, config, || native_count)?;
         let page_count = native_count.ok_or_else(|| {
             crate::XbergError::validation("unable to count PDF pages for explicit layout selection".to_string())

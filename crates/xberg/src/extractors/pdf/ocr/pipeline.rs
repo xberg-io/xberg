@@ -8785,14 +8785,14 @@ struct PipelineStageInputs<'a> {
 /// route, else every passed image and every page of the PDF in `content`. `None` when they cannot
 /// be counted.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<usize>> {
+fn stage_run_pages(inputs: &PipelineStageInputs<'_>, config: &ExtractionConfig) -> Option<std::ops::Range<usize>> {
     let start = inputs.page_index_offset;
     if inputs.detached_page.is_some() {
         return Some(start..start + 1);
     }
     let images = inputs.images.map_or(0, <[image::DynamicImage]>::len);
     let document_pages = match inputs.content {
-        Some(content) => pdf_page_count(content)?,
+        Some(content) => pdf_page_count(content, config)?,
         None => 0,
     };
     let pages = images.max(document_pages);
@@ -8800,11 +8800,10 @@ fn stage_run_pages(inputs: &PipelineStageInputs<'_>) -> Option<std::ops::Range<u
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-fn pdf_page_count(content: &[u8]) -> Option<usize> {
-    xberg_native_pdf::PdfDocument::from_bytes(content.to_vec())
-        .ok()?
-        .page_count()
-        .ok()
+fn pdf_page_count(content: &[u8], config: &ExtractionConfig) -> Option<usize> {
+    let document = xberg_native_pdf::PdfDocument::from_bytes(content.to_vec()).ok()?;
+    super::super::authenticate_for_count(&document, super::super::configured_passwords(config));
+    document.page_count().ok()
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -9171,7 +9170,7 @@ async fn run_ocr_pipeline_stages(
             config.vlm_escalation_budget.as_deref(),
             first_requested,
             &stage.backend,
-            || stage_run_pages(&inputs),
+            || stage_run_pages(&inputs, config),
         ) {
             tracing::debug!(
                 backend = %stage.backend,

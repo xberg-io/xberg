@@ -90,10 +90,22 @@ pub(crate) struct NativeDocument {
 /// and truncated to the page limit, so it sees the document the main extraction sees. A reopen
 /// that skipped authentication read a user-password PDF as pages with no text.
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct PdfReopen {
     pub(crate) passwords: Vec<String>,
     pub(crate) page_limit: Option<usize>,
+}
+
+/// Prints how many passwords there are, never the passwords: a `{:?}` of a config that holds one
+/// reaches logs and error chains.
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
+impl std::fmt::Debug for PdfReopen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PdfReopen")
+            .field("passwords", &format_args!("[{} redacted]", self.passwords.len()))
+            .field("page_limit", &self.page_limit)
+            .finish()
+    }
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline", feature = "layout-detection"))]
@@ -218,6 +230,13 @@ mod reopen_tests {
 
     fn text_of(doc: &xberg_native_pdf::PdfDocument) -> String {
         format!("{:?}", doc.extract_page_text(0).expect("page 0 reads"))
+    }
+
+    #[test]
+    fn debug_output_never_holds_a_password() {
+        let shown = format!("{:?}", reopen(&["hunter2-secret", "other"], Some(3)));
+        assert!(!shown.contains("hunter2") && !shown.contains("other"), "{shown}");
+        assert!(shown.contains("2 redacted") && shown.contains("Some(3)"), "{shown}");
     }
 
     #[test]
