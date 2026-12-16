@@ -810,6 +810,31 @@ class OrderTests(Base):
         self.ok(part(ok=[overlapping, *self.paths(outside)]), commit=H4)
         assert self.issue(group)["state"] == "closed"
 
+    def test_should_keep_only_protected_docs_when_a_late_full_run_changes_reference(self) -> None:
+        previous = docs(2)
+        overlapping, outside = self.paths(previous)
+        self.ok(part(previous), commit=H1)
+        old_group = self.group_of()
+        newer = row(overlapping, words=(("newer", 3),))
+        self.ok(part([newer], scope="only"), commit=H3, event="push")
+
+        new_reference = "ab" * 20
+        self.ok(part(previous, ref=new_reference), commit=H2)
+        groups = self.groups()
+        assert len(groups) == 2
+        new_group = next(n for n in groups if n != old_group)
+        assert self.listed(old_group) == [f"{overlapping}: lost 3 words: newer x3"]
+        assert self.count(old_group) == 1
+        assert f"First red commit: {H1}" in self.issue(old_group)["body"]
+        assert self.listed(new_group) == [f"{outside}: lost 2 words: alpha x2"]
+        assert f"Last green commit: {new_reference}" in self.issue(new_group)["body"]
+        assert f"First red commit: {H2}" in self.issue(new_group)["body"]
+
+        at = self.mark()
+        self.ok(part(previous, ref=new_reference), commit=H2)
+        assert self.writes(at) == []
+        assert self.groups() == groups
+
     def test_should_not_open_a_late_regression_for_a_document_only_seen_clean_by_focus(self) -> None:
         self.ok(part(ok=["clean.pdf"], scope="only"), commit=H3, event="push")
         self.ok(part([row("clean.pdf", PDF), row("other.pdf", PDF)]), commit=H2)

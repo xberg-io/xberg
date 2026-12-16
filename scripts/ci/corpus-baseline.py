@@ -614,7 +614,7 @@ def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
     return {p: line for p in paths for line in listed if line.startswith(f"{p}: ")}
 
 
-def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:
+def group_body(run_url: str, mime: str, lines: dict[str, str], state: Record) -> str:
     """The body of a group issue in the form of the bug template.
 
     The state names every document of the group; `lines` holds the line of each document that is listed. The list
@@ -630,7 +630,7 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
         shown = listed[:limit]
         if docs > limit:
             shown.append(f"and {docs - limit} more documents")
-        files = "\n".join([*shown, CONFIG_LINE, f"run: {a.run_url}"])
+        files = "\n".join([*shown, CONFIG_LINE, f"run: {run_url}"])
         body = (
             f"### Description\n\n{docs} documents of the format {mime} regress against the "
             f"reference. Last green commit: {state['ref']}. First red commit: {state['red']}. "
@@ -761,7 +761,32 @@ class Reporter:
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
-            self.call("PATCH", f"issues/{issue['number']}", {"body": group_body(self.a, state["mime"], listed, new)})
+            self.call(
+                "PATCH", f"issues/{issue['number']}", {"body": group_body(self.a.run_url, state["mime"], listed, new)}
+            )
+
+    def replace_group_reference(self, issue: Record, state: Record, ref: str, protected: set[str]) -> set[str]:
+        kept = protected.intersection(state["docs"])
+        old = str(state.get("ref"))[:7]
+        text = f"The reference changed to {ref[:7]}; the check no longer compares with {old}."
+        if not kept:
+            self.close(issue, text, "not_planned")
+            return kept
+        if kept == state["docs"].keys():
+            return kept
+
+        self.comment(issue, f"{text} Only documents with newer focused evidence still use the old reference.")
+        retained = {
+            **state,
+            "docs": {path: state["docs"][path] for path in kept},
+            "rows": {path: state["rows"][path] for path in kept if path in state["rows"]},
+        }
+        listed = listed_lines(issue["body"], sorted(kept))
+        files = issue["body"].partition(FILES_HEAD)[2]
+        previous_run = files.partition(f"\n{CONFIG_LINE}\nrun: ")[2].partition("\n")[0]
+        body = group_body(previous_run or self.a.run_url, state["mime"], listed, retained)
+        self.call("PATCH", f"issues/{issue['number']}", {"body": body})
+        return kept
 
     def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
         """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
@@ -778,7 +803,7 @@ class Reporter:
             }
             title = group_title(mime, group, self.a.commit)
             listed = {r["path"]: doc_line(r) for r in group}
-            self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
+            self.opened.append(self.file(title, group_body(self.a.run_url, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
 
     def commits_between(self, low: str, high: str) -> Any:
@@ -860,14 +885,12 @@ class Reporter:
         owner = {}
         for issue in groups:
             state = decode_state(issue["body"])
+            paths = set(state["docs"])
             if state.get("ref") == ref:
                 active.append((issue, state))
-            elif not self.focused and protected.isdisjoint(state["docs"]):
-                old = str(state.get("ref"))[:7]
-                text = f"The reference changed to {ref[:7]}; the check no longer compares with {old}."
-                self.close(issue, text, "not_planned")
-                continue
-            owner.update(dict.fromkeys(state["docs"], issue["number"]))
+            elif not self.focused:
+                paths = self.replace_group_reference(issue, state, ref, protected)
+            owner.update(dict.fromkeys(paths, issue["number"]))
         for issue, state in active:
             self.update_group(issue, state, owner, previous_full)
         fresh: dict[str, list[Record]] = {}
