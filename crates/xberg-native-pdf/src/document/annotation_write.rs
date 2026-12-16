@@ -204,12 +204,20 @@ struct PageUpdate<'a> {
 }
 
 impl PageUpdate<'_> {
-    /// The highest object number the page's `/Annots` array or one of its entries uses.
+    /// The highest object number the page's dictionary values, its `/Annots` array or one of its
+    /// entries uses. A page's `/Contents` can name a stream the xref omits, which a new number must
+    /// not replace.
     fn highest_referenced_id(&self) -> u32 {
+        use crate::object::Object;
+
+        let direct = self.dict.values().flat_map(|value| match value {
+            Object::Array(items) => items.iter().collect::<Vec<_>>(),
+            other => vec![other],
+        });
         self.annots
             .iter()
-            .chain(self.dict.get("Annots"))
-            .filter_map(crate::object::Object::as_reference)
+            .chain(direct)
+            .filter_map(Object::as_reference)
             .map(|reference| reference.id)
             .max()
             .unwrap_or(0)
