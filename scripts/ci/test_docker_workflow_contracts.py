@@ -161,6 +161,11 @@ def assert_publish_docker_builds_full_beside_core(text: str) -> None:
         assert order == sorted(order), f"{push_name} runs before its image is checked"
         for name in (build_name, test_name, verify_name):
             assert named_step(steps, name)["if"] == f"${{{{ steps.gate.outputs.{output} == 'true' }}}}", name
+        publish_if = f"${{{{ steps.gate.outputs.{output} == 'true' && needs.prepare.outputs.dry_run != 'true' }}}}"
+        label = "full best" if suffix else "full"
+        for name in (push_name, f"Export {label} digest", f"Upload {label} digest"):
+            step_if = named_step(steps, name)["if"]
+            assert step_if == publish_if, f"{name} must publish only with its own gate on, never on a dry run: {step_if}"
         image = f"xberg-publish:full{suffix}-test"
         assert f"--variant full{suffix} " in str(named_step(steps, test_name)["run"])
         assert VERIFIER in str(named_step(steps, verify_name)["run"])
