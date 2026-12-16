@@ -347,9 +347,12 @@ on your own documents.
 - `ocr.paddle_ocr_settings.det_limit_side_len` (default `1024`): PaddleOCR shrinks a page whose long side is larger
   before detection. Raising it to the page's long side can recover small text, costs memory, and can also lose text on
   some pages.
-- `ocr.backend_options = {"deskew": true}` (default off): PaddleOCR and Sceptre level a page skewed by 0.5 to 5 degrees
-  before recognition. The returned bounding boxes are then relative to the leveled image, which keeps the input's
-  dimensions. The Tesseract backend deskews through `tesseract_config.preprocessing` instead.
+- `ocr.backend_options = {"deskew": true}` (default off): PaddleOCR and Sceptre level an image skewed by 0.5 to 5
+  degrees before recognition. The returned bounding boxes are then relative to the leveled image, which keeps the
+  input's dimensions, so PDF input refuses the option with an error. In one measurement on synthetic skewed pages it
+  raised PaddleOCR word F1 (0.974 to 0.997 at 1.3 degrees) and lowered Sceptre word F1 (0.905 to 0.831), so use it with
+  Sceptre only after comparing your own documents. A value that is not a boolean is ignored with a warning, and
+  Tesseract ignores the option (it deskews through `tesseract_config.preprocessing`).
 
 ### Sceptre
 

@@ -28,33 +28,71 @@ const DESKEW_OPTION: &str = "deskew";
 /// the returned geometry is then in the leveled frame, and the measured accuracy gain is
 /// mixed across pages.
 pub(crate) fn requested(config: &OcrConfig) -> bool {
-    config
-        .backend_options
-        .as_ref()
-        .and_then(|options| options.get(DESKEW_OPTION))
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
+    options_request_deskew(config.backend_options.as_ref())
+}
+
+fn options_request_deskew(options: Option<&serde_json::Value>) -> bool {
+    match options.and_then(|options| options.get(DESKEW_OPTION)) {
+        None => false,
+        Some(serde_json::Value::Bool(enabled)) => *enabled,
+        Some(other) => {
+            tracing::warn!(value = %other, "Ignoring OCR backend option `deskew`: it must be a boolean");
+            false
+        }
+    }
+}
+
+/// Backend names that read the raster through [`deskew_if`], including the aliases the
+/// registry accepts.
+fn reads_deskewed_raster(backend: &str) -> bool {
+    matches!(backend, "paddle-ocr" | "paddleocr" | "sceptre")
+}
+
+/// Refuses a PDF extraction that asks PaddleOCR or Sceptre to deskew. The PDF route maps
+/// boxes back to the page frame, margins and points, and knows only the quarter-turn it
+/// applied, not the leveling angle, so the boxes would land off the text.
+pub(crate) fn reject_for_pdf(config: &OcrConfig) -> crate::Result<()> {
+    let stage_requests = config.pipeline.as_ref().is_some_and(|pipeline| {
+        pipeline.stages.iter().any(|stage| {
+            reads_deskewed_raster(&stage.backend) && options_request_deskew(stage.backend_options.as_ref())
+        })
+    });
+    if (reads_deskewed_raster(&config.backend) && requested(config)) || stage_requests {
+        return Err(crate::XbergError::validation(
+            "ocr.backend_options.deskew is not supported for PDF input: the boxes would stay in the leveled \
+             page frame. Use it on image input, or remove the option for PDFs"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// The rotation in degrees that levels the text rows, positive counter-clockwise on screen,
 /// or `None` when the raster shows no skew worth correcting.
 pub(crate) fn correction_angle(image: &RgbImage) -> Option<f32> {
-    let ink = ink_pixels(image);
+    correction_angle_of_ink(&ink_pixels(image))
+}
+
+fn correction_angle_of_ink(ink: &[(f32, f32)]) -> Option<f32> {
     if ink.len() < MIN_INK_PIXELS {
         return None;
     }
-    let level = profile_sharpness(&ink, 0.0);
+    let level = profile_sharpness(ink, 0.0);
     let steps = (MAX_SKEW_DEGREES / COARSE_STEP_DEGREES) as i32;
-    let coarse = sharpest(&ink, (-steps..=steps).map(|step| step as f32 * COARSE_STEP_DEGREES));
+    let coarse = sharpest(ink, (-steps..=steps).map(|step| step as f32 * COARSE_STEP_DEGREES));
     let fine_steps = (COARSE_STEP_DEGREES / FINE_STEP_DEGREES).round() as i32;
     let angle = sharpest(
-        &ink,
+        ink,
         (-fine_steps..=fine_steps).map(|step| coarse.0 + step as f32 * FINE_STEP_DEGREES),
     );
 
-    let trusted =
-        angle.0.abs() >= MIN_SKEW_DEGREES && angle.0.abs() < MAX_SKEW_DEGREES && angle.1 >= level * MIN_PROFILE_GAIN;
-    trusted.then_some(angle.0)
+    is_trusted(angle.0, angle.1, level).then_some(angle.0)
+}
+
+fn is_trusted(degrees: f32, sharpness: f64, level_sharpness: f64) -> bool {
+    degrees.abs() >= MIN_SKEW_DEGREES
+        && degrees.abs() < MAX_SKEW_DEGREES
+        && sharpness >= level_sharpness * MIN_PROFILE_GAIN
 }
 
 /// [`deskew`] when `enabled`, otherwise `image` unchanged.
@@ -205,6 +243,110 @@ mod tests {
         assert!(requested(&config(Some(serde_json::json!({ "deskew": true })))));
         assert_eq!(deskew_if(false, ruled_page(1.3)), ruled_page(1.3));
         assert_ne!(deskew_if(true, ruled_page(1.3)), ruled_page(1.3));
+    }
+
+    /// `lines` text rows of `length` pixels each, sloping by `degrees`, in sample coordinates.
+    fn ink_lines(lines: u32, length: u32, degrees: f32) -> Vec<(f32, f32)> {
+        let slope = degrees.to_radians().tan();
+        (0..lines)
+            .flat_map(|line| (0..length).map(move |x| (x as f32, 100.0 + 40.0 * line as f32 + x as f32 * slope)))
+            .collect()
+    }
+
+    #[test]
+    fn estimates_to_the_fine_step_not_the_coarse_one() {
+        for skew in [1.4_f32, -2.1, 3.6] {
+            let angle = correction_angle_of_ink(&ink_lines(10, 900, skew)).expect("a skewed page has an angle");
+            assert!((angle - skew).abs() <= 0.06, "skew {skew} estimated as {angle}");
+        }
+    }
+
+    #[test]
+    fn needs_at_least_the_minimum_ink_pixels() {
+        let lines = |count: usize| ink_lines(10, 400, 1.3).into_iter().take(count).collect::<Vec<_>>();
+        let first_line = |count: u32| ink_lines(1, count, 1.3);
+
+        assert!(correction_angle_of_ink(&first_line(199)).is_none());
+        assert!(correction_angle_of_ink(&first_line(200)).is_some());
+        assert!(correction_angle_of_ink(&lines(200)).is_some());
+    }
+
+    #[test]
+    fn trusts_only_angles_between_the_bounds_and_a_sharper_profile() {
+        assert!(!is_trusted(0.49, 2.0, 1.0));
+        assert!(is_trusted(0.5, 2.0, 1.0));
+        assert!(is_trusted(-0.5, 2.0, 1.0));
+        assert!(is_trusted(4.99, 2.0, 1.0));
+        assert!(!is_trusted(5.0, 2.0, 1.0));
+        assert!(!is_trusted(-5.0, 2.0, 1.0));
+        assert!(!is_trusted(1.0, 1.04, 1.0));
+        assert!(is_trusted(1.0, 1.05, 1.0));
+    }
+
+    #[test]
+    fn estimates_on_a_sample_no_larger_than_the_long_side() {
+        let page = RgbImage::from_fn(3000, 2000, |x, y| {
+            image::Rgb([if (x + y) % 7 == 0 { 0 } else { 255 }; 3])
+        });
+        let ink = ink_pixels(&page);
+        let max_x = ink.iter().map(|point| point.0).fold(0.0, f32::max);
+        let max_y = ink.iter().map(|point| point.1).fold(0.0, f32::max);
+
+        assert!((990.0..=999.0).contains(&max_x), "x reaches {max_x}");
+        assert!((655.0..=667.0).contains(&max_y), "y reaches {max_y}");
+    }
+
+    #[test]
+    fn rotation_exposes_white_corners_not_black_ones() {
+        let black = RgbImage::from_pixel(200, 200, image::Rgb([0; 3]));
+        let turned = rotate(&black, 4.0);
+
+        assert_eq!(turned.get_pixel(0, 0).0, [255; 3]);
+        assert_eq!(turned.get_pixel(199, 199).0, [255; 3]);
+        assert_eq!(turned.get_pixel(100, 100).0, [0; 3]);
+    }
+
+    #[test]
+    fn warns_and_stays_off_for_a_non_boolean_option() {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.reopen().unwrap())
+            .with_ansi(false)
+            .finish();
+        let asked = tracing::subscriber::with_default(subscriber, || {
+            ["yes", "true"]
+                .map(|value| options_request_deskew(Some(&serde_json::json!({ "deskew": value }))))
+                .into_iter()
+                .chain([options_request_deskew(Some(&serde_json::json!({ "deskew": 1 })))])
+                .any(|asked| asked)
+        });
+
+        assert!(!asked);
+        let log = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(log.matches("must be a boolean").count(), 3, "{log}");
+    }
+
+    #[test]
+    fn pdf_input_refuses_deskew_for_the_backends_that_would_honor_it() {
+        let config = |backend: &str, deskew: bool| OcrConfig {
+            backend: backend.to_string(),
+            backend_options: Some(serde_json::json!({ "deskew": deskew })),
+            ..OcrConfig::default()
+        };
+        let staged: OcrConfig = serde_json::from_value(serde_json::json!({
+            "backend": "tesseract",
+            "pipeline": { "stages": [
+                { "backend": "tesseract" },
+                { "backend": "sceptre", "backend_options": { "deskew": true } }
+            ]}
+        }))
+        .unwrap();
+
+        assert!(reject_for_pdf(&config("paddle-ocr", true)).is_err());
+        assert!(reject_for_pdf(&config("sceptre", true)).is_err());
+        assert!(reject_for_pdf(&config("paddle-ocr", false)).is_ok());
+        assert!(reject_for_pdf(&config("tesseract", true)).is_ok());
+        assert!(reject_for_pdf(&staged).is_err());
     }
 
     #[test]
