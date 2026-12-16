@@ -48,6 +48,13 @@ pub(crate) fn recompute_boundaries_from_pages(content: &str, pages: &[crate::typ
 #[cfg(feature = "chunking")]
 const PAGE_SEARCH_SLACK: usize = 64 * 1024;
 
+/// Whole-text exact-block retries [`locate_page_boundaries`] may spend, as a multiple of the
+/// content length, on pages the window did not find. More than the slack of text that belongs to
+/// no page can separate two pages, and a retry finds the page there; the budget keeps documents
+/// with many unplaceable pages linear. ~keep
+#[cfg(feature = "chunking")]
+const PAGE_RETRY_SCANS: usize = 4;
+
 /// Paragraph-normalise a page's raw content: trim each `"\n\n"`-separated segment
 /// and drop empty segments, matching the rendering pipeline's paragraph trimming.
 #[cfg(feature = "chunking")]
@@ -75,6 +82,7 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
     let mut unplaced = 0usize;
     let mut located = Vec::with_capacity(pages.len());
     let mut search_offset = 0usize;
+    let mut retry_budget = content.len().saturating_mul(PAGE_RETRY_SCANS);
 
     for page in pages {
         if page.content.trim().is_empty() {
@@ -102,6 +110,16 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
             unplaced = (boundary.byte_start + normalized.len()).saturating_sub(search_offset);
             located.push(Some(boundary));
             continue;
+        }
+
+        let remaining = content.len().saturating_sub(search_offset);
+        if window.len() < content.len() && remaining <= retry_budget {
+            retry_budget -= remaining;
+            if let Some(boundary) = locate_exact_block(content, &normalized, page.page_number, &mut search_offset) {
+                unplaced = 0;
+                located.push(Some(boundary));
+                continue;
+            }
         }
 
         tracing::debug!(
@@ -1117,6 +1135,53 @@ mod tests {
             "page 2 must stay before page 3, got {:?}",
             boundaries[1]
         );
+    }
+
+    /// A page that follows more than the slack of text that belongs to no page is still found.
+    #[test]
+    fn recompute_boundaries_finds_a_page_past_the_search_window() {
+        let p1 = "x".repeat(100);
+        let p2 = "second page text";
+        let gap = "unpaged ".repeat(PAGE_SEARCH_SLACK / 8 + 1000);
+        let content = format!("{p1}\n\n{gap}\n\n{p2}");
+
+        let pages = vec![make_page(1, p1.clone()), make_page(2, p2)];
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+        assert_eq!(&content[boundaries[0].byte_start..boundaries[0].byte_end], p1);
+        assert_eq!(&content[boundaries[1].byte_start..boundaries[1].byte_end], p2);
+    }
+
+    /// The retry on the whole text is budgeted: once pages that match nowhere have used it up, an
+    /// exact page beyond the window is interpolated instead of searched for.
+    #[test]
+    fn recompute_boundaries_retry_budget_bounds_the_search_for_a_far_page() {
+        let target = "the far page";
+        let content = format!("{}\n\n{target}", "filler line\n".repeat(PAGE_SEARCH_SLACK));
+        let mut pages: Vec<PageContent> = (1..=PAGE_RETRY_SCANS as u32 + 1)
+            .map(|n| make_page(n, format!("absent-{n}")))
+            .collect();
+        let far = PAGE_RETRY_SCANS as u32 + 2;
+        pages.push(make_page(far, target));
+
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
+        let last = boundaries.last().unwrap();
+        assert_eq!(last.page_number, far);
+        assert_ne!(&content[last.byte_start..last.byte_end], target);
+    }
+
+    /// The window end can fall inside a multi-byte character.
+    #[test]
+    fn recompute_boundaries_window_end_inside_a_multibyte_character() {
+        let p1 = "a";
+        let window_end = 2 * p1.len() + PAGE_SEARCH_SLACK;
+        let content = format!("{p1}{}{}", "x".repeat(window_end - 1 - p1.len()), "\u{20ac}".repeat(10));
+        assert!(!content.is_char_boundary(window_end));
+
+        let boundaries = recompute_boundaries_from_pages(&content, &[make_page(1, p1)]);
+
+        assert_eq!(&content[boundaries[0].byte_start..boundaries[0].byte_end], p1);
     }
 
     /// A page the first-line fallback anchored advances the cursor by one line only, so the
