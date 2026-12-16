@@ -23,10 +23,12 @@ The step that joins the shards stops when a shard holds fewer rows than its head
 
 | file | content |
 |---|---|
-| `manifest.tsv` | `path status words ocr noise cost_s` for each document, the commit and the `test_documents` commit; the lists of one shard also hold its row count (`# documents`) and the document count of the corpus (`# universe`) |
+| `manifest.tsv` | `path status words ocr noise cost_s mime` per document, and header lines (commits, `# documents`) |
 | `words/<path>.tsv` | `count<TAB>word`, sorted; one file for each document that reads `ok` |
 | `commit.txt` | the commit of the run that wrote the lists |
 
+`mime` is the `mime_type` that the CLI reports for the document, or `-` when the document does not read.
+A manifest of six cells, written before `mime` existed, still loads.
 A word is a run of Unicode word characters in the NFC form of `result.content`, with no case folding.
 Every run reads each document twice. A document marked `noise 1` differed between the two reads: only its stable core is compared, and only a lost word fails.
 A document reads `ok` only when both reads succeed. If one read fails, the document has status `error` or `timeout` and no word list.
@@ -42,6 +44,7 @@ The extraction config and the tooling rules are in `scripts/ci/corpus-baseline/`
 | `STATUS <path> baseline=ok now=<b>` | yes | the document read `ok` before and ends in `error` or `timeout` now |
 | `STALE <path>` | yes | the reference lists a document that the run does not read any more, for example a path added to `tooling.json` |
 | `MISSING <path>` | yes | a listed file is not on disk |
+| `UNKNOWN <path> ...` | yes | the `--only` file names a document that neither the corpus nor the reference holds |
 | `INCOMPLETE <path>` | yes | the reference lists the document as `ok` and holds no word list for it, or its word list does not add up to the word total of the manifest |
 | `UNREAD only <n> of <m> documents read ok` | yes | the shard holds no document, or fewer than 90% of its documents read `ok` |
 | `SHRUNK the shard holds <n> of the <m> reference documents of its slot` | yes | the shard holds fewer than 90% of the reference documents that the reference assigns to it; a new document does not count |
@@ -62,6 +65,67 @@ A later loss of another word, or of the same word from other counts, fails.
 A document that stops being read has the word `*`, the word total of the reference and `0`.
 A document that read `ok` and now ends in `error` or `timeout` is never accepted.
 After the reference holds the loss, the line has no effect while the word stays out of the document. If the word comes back and a later run loses it again from the same count, the line accepts that loss too. Remove the line when the reference holds the change.
+
+## Choosing the documents of a change
+
+The job `corpus-words` of `ci-focused-pr.yaml` checks the documents that a push to main can change.
+It runs after the merge, because CI runs on main only: no check runs before the merge of a pull request.
+It reads the paths that changed since the commit of the reference and compares the selected documents with the
+reference. A newer push cancels the run of an older push, so the range starts at the reference and not at the push:
+the commits of a cancelled run stay in the range of the newest run. A reference whose commit is not in the history
+gives the full check. A loss shows on the commit that caused it or on a later one, not at the next nightly run.
+The reference must be of an ancestor of the pushed commit. When it is not, for example when the job of an older push
+runs again after a later nightly run, the job prints the commit of the reference, runs no check and ends green. The
+lists of that reference are of another commit, and the nightly run reads every document. When git cannot answer the
+ancestor question, the job fails with the error of git.
+
+A push starts the job only when it changes a path of the `on.push.paths` filter of the workflow. A path outside the
+filter starts no check, and the next push that passes the filter checks it. `test_corpus_words_job.py` fails when a
+file of the repository, at any depth, that `reach.json` lists under `everything` is outside the filter.
+
+A change to one extractor does not need every document.
+`scripts/ci/corpus-reach.py select` reads the changed paths and the reference, and prints the documents that the
+change can reach. The reference is the newest live artifact, as for a full run. The job passes the changed paths
+split by NUL, as `git diff -z` writes them, so each path arrives whole: a line end, a space or a quote is a part of
+the name. A path that is not UTF-8 gives the full check. It chooses the documents from the changed paths:
+
+- A path in no rule of `scripts/ci/corpus-baseline/reach.json`, a pinned path (the check itself, `.github/actions/`,
+  `scripts/ci/install-system-deps/`, `mise.toml`) or a shared helper of the extractors gives the full check, the same
+  documents as the nightly run.
+- A path in `docs/`, `e2e/`, `packages/`, the tests of a crate, or a crate that the CLI does not depend on gives no
+  check, so nothing needs a build.
+- A file of one extractor gives the documents whose MIME type that extractor lists in `supported_mime_types`, plus
+  the documents of each extractor that names it in code, directly or through other extractors. A name is
+  `extractors::<name>`, `super::<name>` or a type that `extractors/mod.rs` re-exports. A name in a comment is no
+  call. The `archive`, `email` and `ppt` extractors read their members with the whole registry, so any extractor
+  change selects their documents too. The job also reads the extractor sources at the start of the pushed range
+  (`--base-rev`), because the reference was read with those sources. A format that the push removes from a list keeps
+  its documents in the check. If git cannot read those sources, or the history lacks the commit of the reference,
+  the job runs the full check against that reference.
+- A change of the ledger selects the documents that it names. The selection reads the ledger with the parser of the
+  check, so a malformed line fails the job before any verdict.
+
+The selection uses the `mime` cell of the reference and not the file extension, because the content can override the
+extension. A reference with no `mime` cell gives the full check. No reference gives no check for an extractor
+change, because the run would compare nothing.
+
+`scripts/ci/test_corpus_reach.py` fails when an extractor has no entry in `reach.json` (`NOENTRY`), an entry has no
+extractor (`STALE`), an extractor lists no MIME type (`NOMIME`), or a MIME type name cannot be resolved
+(`UNRESOLVED`). Add the new extractor to `reach.json` with the value `own`. The formats of an extractor come from
+its source, never from the map.
+
+`scripts/ci/test_corpus_words_job.py` runs the job against stubs, with each condition, `env:` and `with:` of the
+workflow read as data: the range of commits, the reference download, the run flag, the `--only` list, and the steps
+that run for each event. A list of the steps is a literal in the test. Each `uses:` step and each stubbed command can
+fail, a tool on one line of a step alone, and the job must end red at that step: a `continue-on-error` on any step or
+on the job fails a test. A `|| true` on a stubbed command fails a test when no other line of the same step ends the
+job red for that failure. A tool called by its path fails a test, because no stub stands before it. The job sets
+`shell: bash`, so every step stops on a failure inside a pipe, and the test runs each step in the shell that the
+workflow gives it.
+
+`corpus-baseline.py run --only FILE` reads and compares the documents named in FILE and no others. The 90% floors
+count those documents. A lost word in another document is not read. A name in FILE that neither the corpus nor the
+reference holds fails the run with `UNKNOWN`.
 
 ## Local run
 

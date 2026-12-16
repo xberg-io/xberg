@@ -51,7 +51,9 @@ jobs:
           submodules: false
 
       - name: Test the baseline script
-        run: python3 -m unittest scripts/ci/test_corpus_baseline.py
+        run: >-
+          python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
+          scripts/ci/test_corpus_reach.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -166,7 +168,7 @@ jobs:
           echo "documents on disk: $on_disk"
           test "$on_disk" -gt 0
           if [ -s reference/manifest.tsv ]; then
-            listed="$(awk -F'\t' 'NF == 6' reference/manifest.tsv | wc -l)"
+            listed="$(awk -F'\t' 'NF == 6 || NF == 7' reference/manifest.tsv | wc -l)"
             echo "documents in the reference: $listed"
             test $((on_disk * 100)) -ge $((listed * 90))
           fi

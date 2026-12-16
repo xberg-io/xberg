@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Whole-document word check of every test document. Standard library only.
 
-  corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--ledger F] [--jobs N]
+  corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
+                         [--ledger F] [--jobs N]
   corpus-baseline.py merge --out DIR --commit SHA PART...
 
 A document is one test file read whole. Its text reduces to a word multiset: NFC text, runs of unicode word
 characters, no case folding. `run` reads the documents and writes their word lists to `--out`: `manifest.tsv`
-(`path status words ocr noise cost_s`) and one `words/<path>.tsv` (`count<TAB>word`, sorted) per readable document.
+(`path status words ocr noise cost_s mime`) and one `words/<path>.tsv` (`count<TAB>word`, sorted) per readable
+document. `mime` is the MIME type the CLI detected, `-` when the document did not read. A manifest written before
+that cell existed has six cells and still loads. `--only F` reads and compares the documents that the lines of the
+file F name and no others: the floors count those documents, and a lost word of any other document is not read.
+A name in F that neither the corpus nor the reference holds fails the run.
 With `--reference` (the lists of an earlier run) it also compares the new lists with those. A lost word, a document that
 read `ok` before and does not now, and a missing document fail the run; a gained word, a document that reads now and a
 new document print and pass. Every run prints the count of documents by read status and fails when it holds no
@@ -46,6 +51,9 @@ DEFAULT_LEDGER = str(HERE.parents[1] / "crates/xberg/tests/fixtures/corpus_basel
 # The floor, in percent, for three counts: the documents of a shard that read ok, the documents a shard holds
 # against the reference, and the documents a merge holds against the corpus. ~keep
 MIN_PERCENT = 90
+# The seventh manifest cell of a document that did not read, or whose output names no MIME type.
+NO_MIME = "-"
+MANIFEST_WIDTHS = (6, 7)
 
 # The floor, in percent, for the documents that read ok and hold a word, when there is no reference to compare with
 # (the first run, a rebaseline, or a reference that holds no words). ~keep
@@ -127,12 +135,14 @@ def extract_once(a: argparse.Namespace, rel: str) -> Record:
         out, err = proc.communicate()
         status, detail = "timeout", f"timeout after {a.timeout:g}s"
     rec: Record = {"path": rel, "status": status, "cost": round(time.time() - t0), "ocr": 0, "words": Counter()}
+    rec["mime"] = NO_MIME
     if status == "ok":
         try:
             result = json.loads(out).get("result", {})
             if isinstance(result.get("content"), str):
                 rec["ocr"] = int(bool(result.get("metadata", {}).get("ocr_used")))
                 rec["words"] = words_of(result["content"])
+                rec["mime"] = str(result.get("mime_type") or NO_MIME)
             else:
                 rec["status"], detail = "error", "no text content in the output"
         except (ValueError, AttributeError):
@@ -164,21 +174,25 @@ def run_all(a: argparse.Namespace, files: list[str]) -> dict[str, Record]:
 def manifest_cells(line: str) -> list[str] | None:
     """The cells of a document row; none for a blank line or a header. A name may start with `#`; a header has no tab."""
     cells = line.split("\t")
-    if len(cells) == 6:
+    if len(cells) in MANIFEST_WIDTHS:
         return cells
     return None if not line.strip() or line.startswith("#") else cells
 
 
 def load_manifest(folder: Path) -> dict[str, Record]:
+    """The rows of a manifest. `mime` is none for a six-cell row, written before the seventh cell existed."""
     man: dict[str, Record] = {}
     for line in (folder / "manifest.tsv").read_text(encoding="utf-8").split("\n"):
         cells = manifest_cells(line)
         if cells is None:
             continue
-        if len(cells) != 6:
-            sys.exit(f"manifest {folder / 'manifest.tsv'}: expected six cells split by tabs, got {line[:80]!r}")
-        p, status, words, ocr, noise, cost = cells
+        if len(cells) not in MANIFEST_WIDTHS:
+            sys.exit(
+                f"manifest {folder / 'manifest.tsv'}: expected six or seven cells split by tabs, got {line[:80]!r}"
+            )
+        p, status, words, ocr, noise, cost, *mime = cells
         man[p] = {"status": status, "words": int(words or 0), "ocr": int(ocr), "noise": int(noise), "cost": int(cost)}
+        man[p]["mime"] = mime[0] if mime else None
     return man
 
 
@@ -248,7 +262,7 @@ def write_lists(out: Path, files: list[str], runs: list[dict[str, Record]], pin:
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_text(tsv_of(core), encoding="utf-8")
         cells = [f, first["status"], str(sum(core.values())), str(first["ocr"]), str(int(not same)), str(first["cost"])]
-        rows.append("\t".join(cells))
+        rows.append("\t".join([*cells, first["mime"]]))
     (out / "manifest.tsv").write_text("\n".join(rows) + "\n", encoding="utf-8")
     return noisy
 
@@ -286,8 +300,11 @@ def judge(
     files: list[str],
     everyone: list[str],
     runs: list[dict[str, Record]],
+    scope: set[str] | None = None,
 ) -> tuple[list[str], list[str], list[str]]:
     """The findings of a run against its reference: (failures, accepted losses, notes that pass).
+
+    With a `scope` (the documents of `--only`) a reference document outside it is not read, so it is not stale either.
 
     A lost word fails unless a ledger line names its document, the word and both counts, so a line accepts the one loss
     it was written for and nothing later. A document that read `ok` in the reference and reads `error` or `timeout` now
@@ -327,7 +344,7 @@ def judge(
                     found.append(f"LOST {f} {w} x{want[w] - core[w]}")
         if same and not ref[f]["noise"]:
             notes += [f"GAINED {f} {w} x{core[w] - want[w]}" for w in sorted(core) if core[w] > want[w]]
-    for f in sorted(set(ref) - set(everyone)):
+    for f in sorted(f for f in set(ref) - set(everyone) if scope is None or f in scope):
         if (f, "*", ref[f]["words"], 0) in ledger:
             accepted.append(f"ACCEPTED {f} * {ref[f]['words']}->0 (ledger line)")
         else:
@@ -339,6 +356,7 @@ def shrunk_shard(ref: dict[str, Record], slot: list[str], mine: list[str]) -> li
     """A shard that holds fewer than 90% of the reference documents of its slot lost documents from the corpus.
 
     Only a document that the reference lists counts as held, so a new document never stands in for a dropped one.
+    With `--only` the slot holds the chosen documents alone, so the floor counts those.
     """
     want = sum(f in ref for f in slot)
     held = sum(f in ref for f in mine)
@@ -383,11 +401,12 @@ def cmd_run(a: argparse.Namespace) -> int:
     if ref is None and a.require_reference:
         sys.exit(f"no reference lists in {a.reference}; run the write task first, or restore the folder")
     everyone = universe(a.root, tooling_rules(a.tooling))
+    scope = {ln for ln in a.only.read_text(encoding="utf-8").split("\n") if ln} if a.only else None
     costs = {f: r["cost"] for f, r in (ref or {}).items()}
     # a reference document that left the corpus keeps its place in the split, so its leaving moves no other document
     # to another shard; the shard reads only the documents of its slot that are in the corpus today ~keep
     left = set(costs) - set(everyone)
-    split = [*everyone, *sorted(left)]
+    split = [f for f in [*everyone, *sorted(left)] if scope is None or f in scope]
     slot = shard_of(costs, split, a.shard) if a.shard else split
     mine = [f for f in slot if f not in left]
     gone = missing_files(a.root, mine)
@@ -395,6 +414,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone))
     found = [f"MISSING {f}" for f in gone]
+    if scope is not None:
+        found += [
+            f"UNKNOWN {f} is in the --only file, and neither the corpus nor the reference holds it"
+            for f in sorted(scope - {*everyone, *(ref or {})})
+        ]
     reads = Counter(stable_core(runs, f)[0]["status"] for f in mine)
     print(f"READ ok={reads['ok']} error={reads['error']} timeout={reads['timeout']}")
     # a broken extractor must never become the reference; a shard with no document reads nothing
@@ -406,7 +430,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     if ref is None:
         print("NOREFERENCE no reference existed: the lists were written, nothing was compared")
     else:
-        judged, accepted, notes = judge(ref, a, ledger, files=mine, everyone=everyone, runs=runs)
+        judged, accepted, notes = judge(ref, a, ledger, files=mine, everyone=everyone, runs=runs, scope=scope)
         found += judged
         for line in (*notes, *accepted):
             print(line)
@@ -477,6 +501,7 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--timeout", type=float, default=900)
     s.add_argument("--shard", help="I/N: this process reads shard I of N")
     s.add_argument("--noise-passes", type=int, default=2)
+    s.add_argument("--only", type=Path, help="a file with one document path on each line: read and compare only these")
     m = sub.add_parser("merge")
     m.add_argument("--out", required=True, type=Path)
     m.add_argument("--commit", required=True)

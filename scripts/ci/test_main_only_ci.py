@@ -35,6 +35,8 @@ PYTHON_CALLBACK_SMOKE_GUARD = (
     "github.event_name == 'workflow_dispatch' && inputs.python_callback_smoke"
 )
 FOCUSED_PR_GUARDS = ("github.repository == 'xberg-io/xberg'",)
+# The word check of the changed formats downloads the artifact of a nightly run, so it alone holds actions: read.
+CORPUS_WORDS_JOB = "corpus-words"
 
 
 def requires_main(expression: str) -> bool:
@@ -125,8 +127,80 @@ def focused_pr_violations(workflow: dict) -> list[str]:
             is_checkout = str(step.get("uses", "")).startswith("actions/checkout@")
             if is_checkout and step.get("with", {}).get("persist-credentials") is not False:
                 violations.append(f"{name}: checkout must not persist credentials")
+            if not checks_out_main_source(step):
+                violations.append(f"{name}: checkout must use the commit that started the run")
+    violations.extend(corpus_words_violations(workflow["jobs"].get(CORPUS_WORDS_JOB)))
     return violations
 
+
+def corpus_words_violations(job: dict | None) -> list[str]:
+    """Keep the word check of the changed formats read-only, skipped on the smoke dispatch, and on the selection."""
+    if job is None:
+        return [f"{CORPUS_WORDS_JOB}: the job is missing"]
+    violations = []
+    if job.get("permissions") != {"actions": "read", "contents": "read"}:
+        violations.append(f"{CORPUS_WORDS_JOB}: permissions must stay actions: read and contents: read")
+    if "!inputs.python_callback_smoke" not in job.get("if", ""):
+        violations.append(f"{CORPUS_WORDS_JOB}: a dispatch for the Python callback smoke must not run it")
+    if any(str(step.get("uses", "")).startswith("actions/upload-artifact@") for step in job["steps"]):
+        violations.append(f"{CORPUS_WORDS_JOB}: the job must not upload word lists, only the nightly run does")
+    runs = [step.get("run", "") for step in job["steps"] if "corpus-baseline.py run" in step.get("run", "")]
+    if len(runs) != 1:
+        violations.append(f"{CORPUS_WORDS_JOB}: exactly one step must run the word check")
+    elif "--reference reference" not in runs[0] or "--only selected.txt" not in runs[0]:
+        violations.append(f"{CORPUS_WORDS_JOB}: the run must compare with the reference and read the selection only")
+    return violations
+
+
+def grant_job_write(workflow: dict) -> None:
+    workflow["jobs"]["corpus-words"]["permissions"]["actions"] = "write"
+
+
+def drop_job_permissions(workflow: dict) -> None:
+    del workflow["jobs"]["corpus-words"]["permissions"]
+
+
+def run_on_smoke_dispatch(workflow: dict) -> None:
+    job = workflow["jobs"]["corpus-words"]
+    job["if"] = job["if"].replace("!inputs.python_callback_smoke", "true")
+
+
+def upload_word_lists(workflow: dict) -> None:
+    workflow["jobs"]["corpus-words"]["steps"].append(
+        {"uses": "actions/upload-artifact@v4", "with": {"name": "corpus-words", "path": "words"}}
+    )
+
+
+def read_every_document(workflow: dict) -> None:
+    step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "--only" in s.get("run", ""))
+    step["run"] = step["run"].replace("--only selected.txt", "")
+
+
+def drop_reference(workflow: dict) -> None:
+    step = next(s for s in workflow["jobs"]["corpus-words"]["steps"] if "--only" in s.get("run", ""))
+    step["run"] = step["run"].replace("--reference reference", "")
+
+
+def add_full_run(workflow: dict) -> None:
+    workflow["jobs"]["corpus-words"]["steps"].append(
+        {"run": "python3 scripts/ci/corpus-baseline.py run --exe cli/xberg --reference reference --only a"}
+    )
+
+
+def remove_job(workflow: dict) -> None:
+    del workflow["jobs"]["corpus-words"]
+
+
+CORPUS_WORDS_MUTATIONS = (
+    grant_job_write,
+    drop_job_permissions,
+    run_on_smoke_dispatch,
+    upload_word_lists,
+    read_every_document,
+    drop_reference,
+    add_full_run,
+    remove_job,
+)
 
 CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 # The nightly run and a manual run that asks to rebaseline write the reference; no other run does.
@@ -185,7 +259,7 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-baseline.py run" in s.get("run", ""))
         text = step["run"].replace("${{ matrix.shard }}", "0/2")
 
-        def run_step(on_disk: int, listed: int | None) -> tuple[int, bool]:
+        def run_step(on_disk: int, listed: int | None, cells: int = 6) -> tuple[int, bool]:
             """The step with `on_disk` files, a reference of `listed` rows (none: no reference) and a fake python3."""
             with tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -199,7 +273,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
                     (root / "test_documents" / f"d{n}.txt").write_text("x\n")
                 if listed is not None:
                     (root / "reference").mkdir()
-                    rows = "".join(f"d{n}.txt\tok\t1\t0\t0\t1\n" for n in range(listed))
+                    tail = "\ttext/plain" if cells == 7 else ""
+                    rows = "".join(f"d{n}.txt\tok\t1\t0\t0\t1{tail}\n" for n in range(listed))
                     (root / "reference" / "manifest.tsv").write_text("# test_documents pin\n" + rows)
                 script = root / "step.sh"
                 script.write_text(text)
@@ -214,6 +289,9 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         assert run_step(90, 100) == (0, True)  # 90% of the reference is the floor
         assert run_step(89, 100) == (1, False)
         assert run_step(0, 0) == (1, False)  # an empty reference does not excuse an empty folder
+        # a reference of seven cells (with the mime cell) counts as much as one of six
+        assert run_step(90, 100, cells=7) == (0, True)
+        assert run_step(89, 100, cells=7) == (1, False)
 
     @staticmethod
     def check_step(name: str) -> dict:
@@ -451,6 +529,16 @@ class MainOnlyCiTests(unittest.TestCase):
         workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
         assert focused_pr_violations(workflow) == []
 
+    def test_focused_pr_checkout_of_the_word_check_uses_the_commit_that_started_the_run(self) -> None:
+        def checked_out_at(ref: str) -> list[str]:
+            workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
+            steps = workflow["jobs"][CORPUS_WORDS_JOB]["steps"]
+            next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]["ref"] = ref
+            return focused_pr_violations(workflow)
+
+        assert checked_out_at("main") == [f"{CORPUS_WORDS_JOB}: checkout must use the commit that started the run"]
+        assert checked_out_at("${{ github.sha }}") == []
+
     def test_focused_pr_license_job_uses_pinned_cargo_deny_and_the_repo_task(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / FOCUSED_PR_WORKFLOW).read_text())
         job = workflow["jobs"]["licenses"]
@@ -518,6 +606,7 @@ class MainOnlyCiTests(unittest.TestCase):
             )["with"]["persist-credentials"] = True
 
         for change in [
+            *CORPUS_WORDS_MUTATIONS,
             add_target_trigger,
             add_pr_trigger,
             admit_non_main_dispatch,
