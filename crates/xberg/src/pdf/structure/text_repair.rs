@@ -1229,6 +1229,23 @@ mod tests {
         );
     }
 
+    /// With no witness at all, `of` before an `i`-word is English only when the text is: Spanish,
+    /// Portuguese and Italian words that carry a decomposed `fi` weld, English `of inbound` does not.
+    #[test]
+    fn test_repair_ligature_spaces_welds_of_before_i_in_text_that_is_not_english() {
+        let witnesses = WordWitnesses::default();
+        for (split, joined) in [
+            ("la of icina del of icial", "la oficina del oficial"),
+            ("a of icina dos of iciais", "a oficina dos oficiais"),
+            ("il of idio della valle", "il ofidio della valle"),
+        ] {
+            assert_eq!(repair_ligature_spaces(split, &witnesses), joined);
+        }
+        for kept in ["the of inbound call", "60% of inbound PDFs if late", "of lines"] {
+            assert_eq!(repair_ligature_spaces(kept, &witnesses), kept);
+        }
+    }
+
     /// A decomposed `fi` splits Spanish `oficina` into `of icina`; the joined word attested
     /// elsewhere in the document tells it from the English boundary in `of inbound`.
     #[test]
