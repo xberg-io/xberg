@@ -530,6 +530,7 @@ impl PdfDocument {
                 &std::sync::Arc::new(color_spaces.clone()),
             ) {
                 handle.referenced_mask = true;
+                handle.referenced_soft_mask = key == "SMask";
                 handles.push(handle);
                 *paint_order += 1;
             }

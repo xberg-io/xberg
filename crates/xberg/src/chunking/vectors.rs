@@ -27,6 +27,50 @@
 use crate::error::{Result, XbergError};
 use crate::types::Chunk;
 
+/// Dense vectors already computed for one document, keyed by the exact text the model was
+/// given. The semantic chunker embeds its segments to find topic boundaries, and a chunk that
+/// is one of those segments takes the vector from here. A preset with a document prefix gives
+/// the model a different text for the chunk, so it never matches.
+///
+/// One value serves one embedding configuration: the key does not name the model.
+#[derive(Default)]
+pub(crate) struct EmbeddingMemo {
+    #[cfg(feature = "embeddings")]
+    vectors: std::cell::RefCell<std::collections::HashMap<String, Vec<f32>>>,
+}
+
+#[cfg(feature = "embeddings")]
+impl EmbeddingMemo {
+    /// One vector per text, in order. Only the texts without a stored vector reach `embed`.
+    pub(crate) fn embed<T: AsRef<str>>(
+        &self,
+        texts: &[T],
+        embed: impl FnOnce(&[&str]) -> Result<Vec<Vec<f32>>>,
+    ) -> Result<Vec<Vec<f32>>> {
+        let mut vectors = self.vectors.borrow_mut();
+        let missing: Vec<&str> = texts
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|text| !vectors.contains_key(*text))
+            .collect();
+        if !missing.is_empty() {
+            let embedded = embed(&missing)?;
+            if embedded.len() != missing.len() {
+                return Err(XbergError::validation(format!(
+                    "Embedding returned {got} vectors for {expected} texts",
+                    got = embedded.len(),
+                    expected = missing.len(),
+                )));
+            }
+            vectors.extend(missing.iter().map(|&text| text.to_string()).zip(embedded));
+        }
+        Ok(texts
+            .iter()
+            .filter_map(|text| vectors.get(text.as_ref()).cloned())
+            .collect())
+    }
+}
+
 /// Embed `texts` `window` at a time through `embed`, asking `stop` before every window.
 /// `None` when `stop` ended the run: no partial vector list is returned.
 ///
@@ -225,6 +269,27 @@ pub(crate) fn generate_late_interaction_vectors_for_chunks(
 mod tests {
     use super::*;
     use crate::types::{ChunkMetadata, ChunkType};
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn the_memo_sends_only_texts_it_has_not_seen_and_keeps_their_order() {
+        let memo = EmbeddingMemo::default();
+        let mut sent = Vec::new();
+        let mut embed = |texts: &[&str]| {
+            sent.push(texts.join("|"));
+            Ok(texts.iter().map(|text| vec![text.len() as f32]).collect())
+        };
+
+        let segments = memo.embed(&["solar", "qubits"], &mut embed).unwrap();
+        // The second text is what a document prefix makes of a stored one: a different input.
+        let chunks = memo.embed(&["qubits", "passage: solar", "solar"], &mut embed).unwrap();
+        let repeated = memo.embed(&["solar"], &mut embed).unwrap();
+
+        assert_eq!(segments, [vec![5.0], vec![6.0]]);
+        assert_eq!(chunks, [vec![6.0], vec![14.0], vec![5.0]]);
+        assert_eq!(repeated, [vec![5.0]]);
+        assert_eq!(sent, ["solar|qubits", "passage: solar"]);
+    }
 
     fn test_chunk(content: &str) -> Chunk {
         Chunk {
