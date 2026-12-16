@@ -3,7 +3,7 @@
 //! Parses StructTreeRoot and StructElem dictionaries according to PDF spec Section 14.7.
 
 use super::types::{StructChild, StructElem, StructTreeRoot, StructType};
-use crate::document::PdfDocument;
+use crate::document::{PdfDocument, ResolvedObject};
 use crate::error::Error;
 use crate::object::Object;
 use std::collections::{HashMap, HashSet};
@@ -166,11 +166,8 @@ fn decode_pdf_text_string(bytes: &[u8]) -> String {
 }
 
 /// Helper function to resolve an object (handles both direct objects and references).
-fn resolve_object(document: &PdfDocument, obj: &Object) -> Result<Object, Error> {
-    match obj {
-        Object::Reference(obj_ref) => document.load_object(*obj_ref),
-        _ => Ok(obj.clone()),
-    }
+fn resolve_object<'a>(document: &PdfDocument, obj: &'a Object) -> Result<ResolvedObject<'a>, Error> {
+    document.resolve_borrowed(obj)
 }
 
 /// Build a mapping from page object IDs to page indices.
@@ -238,7 +235,7 @@ fn parse_structure_tree_checked(
     let parse_start = Timer::now();
     deadline.check(0)?;
 
-    let catalog = document.catalog()?;
+    let catalog = document.catalog_shared()?;
 
     let catalog_dict = catalog
         .as_dict()
@@ -290,13 +287,13 @@ fn parse_structure_tree_checked(
     if let Some(k_obj) = struct_tree_dict.get("K") {
         let k_obj = resolve_object(document, k_obj)?;
 
-        match k_obj {
+        match &*k_obj {
             Object::Array(arr) => {
                 for elem_obj in arr {
                     deadline.check(element_count)?;
                     // Record root element IDs before descending so that a back-reference
                     // from any descendant to this root is detectable as a cycle. ~keep
-                    if let Object::Reference(obj_ref) = &elem_obj
+                    if let Object::Reference(obj_ref) = elem_obj
                         && !visited.insert(obj_ref.id)
                     {
                         tracing::warn!(
@@ -307,7 +304,7 @@ fn parse_structure_tree_checked(
                     }
                     if let Some(elem) = parse_struct_elem(
                         document,
-                        &elem_obj,
+                        elem_obj,
                         &struct_tree.role_map,
                         &page_map,
                         deadline,
@@ -319,10 +316,10 @@ fn parse_structure_tree_checked(
                     }
                 }
             }
-            _ => {
+            k_obj => {
                 if let Some(elem) = parse_struct_elem(
                     document,
-                    &k_obj,
+                    k_obj,
                     &struct_tree.role_map,
                     &page_map,
                     deadline,
@@ -415,7 +412,7 @@ fn parse_struct_elem(
                     );
                     return Ok(None);
                 }
-                match document.load_object(obj_ref) {
+                match document.load_object_shared(obj_ref) {
                     Ok(resolved) => {
                         let objr_page = dict_page(dict, page_map).or(scope.page);
                         return parse_struct_elem(
@@ -499,7 +496,7 @@ fn parse_struct_elem(
         // Load it here while we still have the reference ID, insert into visited,
         // and short-circuit if it has already been visited. ~keep
         if let Object::Reference(r) = k_obj_raw {
-            let k_resolved = match document.load_object(*r) {
+            let k_resolved = match document.load_object_shared(*r) {
                 Ok(obj) => obj,
                 Err(error) => {
                     tracing::warn!(
@@ -600,7 +597,7 @@ fn parse_k_children(
 
                 let child_obj = resolve_object(document, child_obj)?;
 
-                match &child_obj {
+                match &*child_obj {
                     Object::Integer(mcid) => {
                         if let Some(mcid) = checked_mcid(*mcid) {
                             let page = page_ctx;
@@ -643,7 +640,7 @@ fn parse_k_children(
                             );
                             continue;
                         }
-                        match document.load_object(*obj_ref) {
+                        match document.load_object_shared(*obj_ref) {
                             Ok(resolved) => {
                                 match parse_struct_elem(
                                     document,
@@ -714,7 +711,7 @@ fn parse_k_children(
                 );
                 return Ok(());
             }
-            match document.load_object(*obj_ref) {
+            match document.load_object_shared(*obj_ref) {
                 Ok(resolved) => {
                     match parse_struct_elem(
                         document,
@@ -852,7 +849,7 @@ fn resolve_mcr_scope(
         }
     };
 
-    let stm_obj = match document.load_object(stm_ref) {
+    let stm_obj = match document.load_object_shared(stm_ref) {
         Ok(o) => o,
         Err(error) => {
             tracing::warn!(
@@ -867,7 +864,7 @@ fn resolve_mcr_scope(
     };
 
     // For both streams and dictionaries, locate the dict-half. ~keep
-    let stream_dict: &HashMap<String, Object> = match &stm_obj {
+    let stream_dict: &HashMap<String, Object> = match &*stm_obj {
         Object::Stream { dict, .. } => dict,
         Object::Dictionary(d) => d,
         _ => {
@@ -978,7 +975,7 @@ mod tests {
             PdfDocument::from_bytes(pdf).unwrap()
         };
         let result = resolve_object(&doc, &obj).unwrap();
-        assert_eq!(result, Object::Integer(42));
+        assert_eq!(*result, Object::Integer(42));
     }
 
     fn minimal_test_doc() -> PdfDocument {

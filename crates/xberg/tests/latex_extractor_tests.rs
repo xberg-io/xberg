@@ -582,3 +582,202 @@ async fn test_latex_empty_document_handling() {
         result.content
     );
 }
+
+#[tokio::test]
+async fn test_latex_title_and_author_markup_is_read_like_a_heading() {
+    let latex = br"\documentclass{article}
+\title{Growth of \textit{E. coli}\\ at Low Oxygen}
+\author{Ann Lee\thanks{MIT} \and Bo Chen}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(
+        result.metadata.title.as_deref(),
+        Some("Growth of E. coli at Low Oxygen")
+    );
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee, Bo Chen"));
+    assert!(
+        result.content.contains("Growth of E. coli at Low Oxygen"),
+        "the whole title stays in the content: {}",
+        result.content
+    );
+    assert!(
+        result.content.contains("Ann Lee, Bo Chen"),
+        "authors without their markup: {}",
+        result.content
+    );
+    assert!(!result.content.contains("textit") && !result.content.contains("thanks"));
+}
+
+#[tokio::test]
+async fn test_latex_thanks_note_with_space_before_brace_is_dropped() {
+    let latex = br"\documentclass{article}
+\title{Notes}
+\author{Ann Lee\thanks {MIT} \and Bo Chen}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee, Bo Chen"));
+    assert!(
+        !result.content.contains("MIT"),
+        "the note is dropped: {}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn test_latex_and_variants_separate_authors() {
+    let latex = br"\documentclass{article}
+\title{Notes}
+\author{Ann Lee \And Bo Chen \AND Cy Doe \and Di Eng}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(
+        result.metadata.created_by.as_deref(),
+        Some("Ann Lee, Bo Chen, Cy Doe, Di Eng")
+    );
+}
+
+#[tokio::test]
+async fn test_latex_title_line_break_skips_optional_length() {
+    let latex = br"\documentclass{article}
+\title{A\\[2ex] B\\ [not a length]}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(result.metadata.title.as_deref(), Some("A B [not a length]"));
+    assert!(
+        !result.content.contains("2ex"),
+        "the length is dropped: {}",
+        result.content
+    );
+}
+
+#[tokio::test]
+async fn test_latex_escaped_brace_in_thanks_note_does_not_end_it() {
+    let latex = br"\documentclass{article}
+\title{a\\}
+\author{Ann\thanks {note \} secret} \and Bo}
+\begin{document}
+\maketitle
+Body.
+\end{document}
+";
+
+    let extractor = LatexExtractor;
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.to_vec(), "application/x-latex", None);
+    let result = extractor.extract(input, &config).await.expect("LaTeX extraction");
+
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann, Bo"));
+    assert_eq!(result.metadata.title.as_deref(), Some("a"));
+    assert!(!result.content.contains("secret"), "{}", result.content);
+}
+
+async fn latex_metadata(preamble: &str) -> xberg::ExtractedDocument {
+    let latex =
+        format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n\\maketitle\nBody.\n\\end{{document}}\n");
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::Markdown,
+        ..ExtractionConfig::default()
+    };
+    let input = ExtractInput::from_bytes(latex.into_bytes(), "application/x-latex", None);
+    LatexExtractor.extract(input, &config).await.expect("LaTeX extraction")
+}
+
+#[tokio::test]
+async fn test_latex_author_footnote_is_dropped_like_thanks() {
+    let result = latex_metadata(r"\author{Ann Lee\footnote{Dept of X} and Bo}").await;
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee and Bo"));
+    assert!(!result.content.contains("Dept of X"), "{}", result.content);
+}
+
+#[tokio::test]
+async fn test_latex_texorpdfstring_keeps_the_plain_argument_without_braces() {
+    let result = latex_metadata(r"\title{\texorpdfstring{A}{B} rest}").await;
+    assert_eq!(result.metadata.title.as_deref(), Some("B rest"));
+}
+
+#[tokio::test]
+async fn test_latex_leading_and_trailing_and_leave_no_stray_commas() {
+    let result = latex_metadata(r"\author{\And Ann Lee \and \and Bo \And}").await;
+    assert_eq!(result.metadata.created_by.as_deref(), Some("Ann Lee, Bo"));
+}
+
+#[tokio::test]
+async fn test_latex_starred_line_break_skips_its_length() {
+    let result = latex_metadata(r"\title{A\\*[1em] B}").await;
+    assert_eq!(result.metadata.title.as_deref(), Some("A B"));
+}
+
+#[tokio::test]
+async fn test_latex_date_markup_is_read_like_a_heading() {
+    let result = latex_metadata(r"\date{\textbf{May} 2026\thanks{draft}}").await;
+    assert_eq!(result.metadata.created_at.as_deref(), Some("May 2026"));
+}
+
+#[tokio::test]
+async fn test_latex_empty_formatted_author_entries_leave_no_stray_commas() {
+    let leading = latex_metadata(r"\author{\textbf{} \and Bo}").await;
+    assert_eq!(leading.metadata.created_by.as_deref(), Some("Bo"));
+    let trailing = latex_metadata(r"\author{Ann \and \textbf{}}").await;
+    assert_eq!(trailing.metadata.created_by.as_deref(), Some("Ann"));
+    let literal = latex_metadata(r"\author{Doe, Ann \and \emph{} \and Bo}").await;
+    assert_eq!(literal.metadata.created_by.as_deref(), Some("Doe, Ann, Bo"));
+}
+
+#[tokio::test]
+async fn test_latex_line_break_star_without_length_is_consumed() {
+    let result = latex_metadata(r"\title{A\\* B}").await;
+    assert_eq!(result.metadata.title.as_deref(), Some("A B"));
+    let spaced = latex_metadata(r"\title{A\\ [x] B}").await;
+    assert_eq!(spaced.metadata.title.as_deref(), Some("A [x] B"));
+}

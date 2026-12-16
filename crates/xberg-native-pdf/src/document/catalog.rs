@@ -43,7 +43,10 @@ impl PdfDocument {
     /// # Ok::<(), xberg_native_pdf::error::Error>(())
     /// ```
     pub fn catalog(&self) -> Result<Object> {
-        self.catalog_shared().map(Arc::unwrap_or_clone)
+        self.catalog_shared().map(|catalog| {
+            self.count_cached_object_clone(None);
+            Arc::unwrap_or_clone(catalog)
+        })
     }
 
     /// Like [`Self::catalog`] but shares the cached catalog, which every page lookup reads.
@@ -421,7 +424,7 @@ impl PdfDocument {
     /// # Ok::<(), xberg_native_pdf::error::Error>(())
     /// ```
     pub fn mark_info(&self) -> Result<crate::structure::MarkInfo> {
-        let catalog = self.catalog()?;
+        let catalog = self.catalog_shared()?;
         let catalog_dict = match catalog.as_dict() {
             Some(d) => d,
             None => return Ok(crate::structure::MarkInfo::default()),
@@ -432,11 +435,7 @@ impl PdfDocument {
             None => return Ok(crate::structure::MarkInfo::default()),
         };
 
-        let mark_info_obj = if let Some(r) = mark_info_obj.as_reference() {
-            self.load_object(r)?
-        } else {
-            mark_info_obj.clone()
-        };
+        let mark_info_obj = self.resolve_borrowed(mark_info_obj)?;
 
         let mark_info_dict = match mark_info_obj.as_dict() {
             Some(d) => d,
