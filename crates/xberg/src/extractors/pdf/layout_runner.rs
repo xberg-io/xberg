@@ -302,7 +302,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     if let Some(selection) = pages
         && let Ok(detection) = TEST_SELECTED_PAGE_DETECTIONS.try_with(Clone::clone)
     {
-        return Ok(test_selected_page_layout(selection, detection));
+        return Ok(test_selected_page_layout(selection, detection, gated_handling));
     }
     #[cfg(feature = "tokio-runtime")]
     {
@@ -371,6 +371,7 @@ pub(crate) fn inherit_test_selected_page_detections<F: std::future::Future>(
 fn test_selected_page_layout(
     selection: &crate::core::layout_pages::LayoutPageSelection,
     detection: crate::layout::DetectionResult,
+    gated_handling: GatedPageHandling,
 ) -> (LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>) {
     assert!(selection.contains_index(0), "the actual test PDF page must be selected");
     let page = RenderedLayoutPage {
@@ -385,13 +386,13 @@ fn test_selected_page_layout(
         inference_crop: None,
     };
     let page = assemble_layout_page(page, Some(detection));
+    let image = ChunkedLayout::with_capacity(1, gated_handling.prunes_unread_rasters()).retain_raster(
+        page.image,
+        &page.hints,
+        page.render_failed,
+    );
     let output = LayoutRunOutput {
-        data: Some((
-            vec![std::sync::Arc::new(page.image)],
-            vec![page.result],
-            vec![page.hints],
-            vec![page.detection],
-        )),
+        data: Some((vec![image], vec![page.result], vec![page.hints], vec![page.detection])),
         gate_decisions: Some(explicit_page_decisions(selection, 1)),
         raster_dpis: Default::default(),
         rendered_pages: vec![true],
@@ -2314,6 +2315,53 @@ mod tests {
             raster_after(&ocr_off),
             (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE)
         );
+    }
+
+    async fn markdown_layout_raster(config: &crate::core::config::ExtractionConfig) -> (u32, u32) {
+        let detection = crate::layout::DetectionResult::new(100, 120, Vec::new());
+        let selection = crate::core::layout_pages::LayoutPageSelection::new(vec![1]);
+        let config = crate::core::config::ExtractionConfig {
+            use_layout_for_markdown: true,
+            layout: Some(Default::default()),
+            ..config.clone()
+        };
+        let (images, ..) = super::TEST_SELECTED_PAGE_DETECTIONS
+            .scope(
+                detection,
+                super::maybe_run_layout_for_markdown_with_pages(bytes::Bytes::new(), &config, Some(&selection)),
+            )
+            .await;
+        let images = images.expect("the selected page is laid out");
+        assert_eq!(images.len(), 1);
+        images[0].dimensions()
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn the_markdown_layout_pass_prunes_rasters_only_when_ocr_cannot_run() {
+        let placeholder = (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE);
+        let ocr_off = crate::core::config::ExtractionConfig {
+            disable_ocr: true,
+            ..Default::default()
+        };
+        assert_eq!(markdown_layout_raster(&ocr_off).await, placeholder);
+
+        let ocr_disabled_in_its_config = crate::core::config::ExtractionConfig {
+            ocr: Some(crate::core::config::OcrConfig {
+                enabled: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(markdown_layout_raster(&ocr_disabled_in_its_config).await, placeholder);
+
+        let ocr_default = crate::core::config::ExtractionConfig::default();
+        let expected = if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) {
+            (100, 120)
+        } else {
+            placeholder
+        };
+        assert_eq!(markdown_layout_raster(&ocr_default).await, expected);
     }
 
     #[test]
