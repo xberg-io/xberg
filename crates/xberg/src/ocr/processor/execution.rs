@@ -1620,7 +1620,7 @@ fn known_full_page_scan_preprocessing(
 /// precedence when explicitly set. The dimension/auto-adjust limits have no home in
 /// `ImagePreprocessingConfig`, so they come from the real `ImageExtractionConfig` when the caller
 /// has one, instead of being silently defaulted (issue #209).
-fn ocr_dpi_config(
+pub(crate) fn ocr_dpi_config(
     preprocessing: &crate::types::ImagePreprocessingConfig,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::types::ImageDpiConfig {
