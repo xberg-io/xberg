@@ -234,6 +234,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **docs:** the Unstructured migration example opts in to per-page output with `PageConfig(extract_pages=True)`, and the `cache warm --tessdata-only` and ONNX Runtime 1.24 guidance is labelled 2.0 with the v1.5.5 equivalents (#4439, #4441).
 - **html:** tables keep their `<th>` column headers when the page also holds a table the conversion leaves out, such as one inside `<nav>`. Before, one such table removed the header roles from every table in the document (#3861).
 - **docker:** the full image ships its PaddleOCR and layout models in the read-only store `/usr/share/xberg/models` (`XBERG_MODEL_PATH`). The build put the PaddleOCR models in a directory the runtime never read, so they were downloaded again on first use and PaddleOCR failed offline; a volume over `/app/.xberg` no longer hides or copies any of these models (#3847).
 - **orgmode:** consecutive fixed-width lines (`: text`, or `:` alone) are read as one example block without the leading `:` and the space after it, instead of as paragraph text. Empty `:` lines inside the block, including at its start, are kept as empty lines; those at its end are dropped, and a block of only empty lines is dropped whole. A block indented under a list item stays in that item, so the items after it keep their numbers (#4240).

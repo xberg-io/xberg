@@ -44,10 +44,11 @@ Xberg's default output provides richer metadata than Unstructured:
     }
   },
   "tables": [...],
-  "images": [...],
-  "pages": [...]
+  "images": [...]
 }
 ```
+
+`metadata.format.page_count` is the document's page count and is always present. The per-page `pages` array is opt-in: it is returned only when you set `pages.extract_pages` (`PageConfig(extract_pages=True)` in Python), as in the examples below.
 
 ### Element-Based Output
 
@@ -153,7 +154,7 @@ for element in elements:
 ```python
 import asyncio
 
-from xberg import ExtractInput, ExtractionConfig, extract
+from xberg import ExtractInput, ExtractionConfig, PageConfig, extract
 
 
 async def main(pdf_bytes: bytes) -> None:
@@ -169,9 +170,10 @@ async def main(pdf_bytes: bytes) -> None:
         if element.metadata.page_number:
             print(f"  Page: {element.metadata.page_number}")
 
-    # Option 2: Unified output (default, richer metadata)
+    # Option 2: Unified output with per-page content (pages are opt-in)
+    config = ExtractionConfig(pages=PageConfig(extract_pages=True))
     output = await extract(
-        ExtractInput(kind="bytes", bytes=pdf_bytes, mime_type="application/pdf")
+        ExtractInput(kind="bytes", bytes=pdf_bytes, mime_type="application/pdf"), config
     )
     result = output.results[0]
     print(result.content)  # Full text
