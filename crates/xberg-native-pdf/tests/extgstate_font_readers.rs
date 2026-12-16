@@ -48,15 +48,15 @@ fn page(content: &str, resources: &str, extra: Vec<(u32, String)>) -> Vec<u8> {
     build_pdf_from_objects(&objects)
 }
 
-/// [`page`] with the widget annotation object 9 on it.
-fn page_with_annots(content: &str, resources: &str, extra: Vec<(u32, String)>) -> Vec<u8> {
+/// [`page`] with `annots` (references) as the page's `/Annots`.
+fn page_with_annots(content: &str, resources: &str, annots: &str, extra: Vec<(u32, String)>) -> Vec<u8> {
     let mut objects = vec![
         (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
         (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
         (
             3,
             format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R /Annots [9 0 R] \
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 150] /Contents 4 0 R /Annots [{annots}] \
                  /Resources << {resources} >> >>"
             ),
         ),
@@ -380,16 +380,13 @@ fn an_ext_g_state_type3_font_still_paints_after_a_nested_scope_reloads_it() {
     assert_eq!(raster(build("/GS0 gs 0 0 5 5 re f")), without_gs);
 }
 
-/// The ExtGState Type 3 font `/GS0` selects, 600 other fonts to evict it from the document's font
-/// cache, and `fonts`, the resource entries naming those 600.
-fn evicting_fonts() -> (String, Vec<(u32, String)>) {
+/// Form 8 loads 600 fonts, which evicts the Type 3 font `/GS0` selects from the document's font
+/// cache of 512; a scope that names the font under the key the renderer gives an ExtGState font
+/// (`~gs 5 0`) then loads it again as a second object.
+fn evicting_objects() -> Vec<(u32, String)> {
     let ids: Vec<u32> = (100..700).collect();
-    let fonts = ids.iter().map(|id| format!("/O{id} {id} 0 R ")).collect();
-    (fonts, ids.iter().map(|&id| helvetica(id, "/X")).collect())
-}
-
-fn type3_font_objects() -> Vec<(u32, String)> {
-    vec![
+    let fonts: String = ids.iter().map(|id| format!("/O{id} {id} 0 R ")).collect();
+    let mut objects = vec![
         (
             5,
             "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0] \
@@ -398,16 +395,26 @@ fn type3_font_objects() -> Vec<(u32, String)> {
                 .to_string(),
         ),
         stream(6, "", "1000 0 d0 0 0 1000 1000 re f"),
-    ]
+        stream(
+            8,
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << {fonts}>> >>"),
+            "",
+        ),
+    ];
+    objects.extend(ids.iter().map(|&id| helvetica(id, "/X")));
+    objects
 }
+
+const GS0: &str = "/ExtGState << /GS0 << /Font [5 0 R 40] >> >>";
+const SELECTED_KEY_FONT: &str = "/Font << /~gs#205#200 5 0 R >>";
 
 fn dark_pixels(raster: &[u8]) -> usize {
     raster.chunks(4).filter(|pixel| pixel[0] < 128).count()
 }
 
-/// The page selects the Type 3 font only through `/GS0`. A nested scope that loads the 600 fonts
-/// and selects `/GS0` itself loads the font again as a second object, so what the page selected
-/// paints only if the scope puts the page's own font record back.
+/// The page selects the Type 3 font only through `/GS0`. A nested scope that names it again after
+/// the eviction, and selects `/GS0` itself, holds a second object of it; the page's font paints
+/// afterwards only if the scope puts the page's own font record back.
 fn assert_scope_keeps_the_page_ext_g_state_font(build: impl Fn(&str) -> Vec<u8>) {
     let control = raster(build(""));
     assert!(dark_pixels(&control) > 1000, "the control paints the glyph");
@@ -417,19 +424,15 @@ fn assert_scope_keeps_the_page_ext_g_state_font(build: impl Fn(&str) -> Vec<u8>)
 #[test]
 fn an_ext_g_state_font_still_paints_after_a_form_selects_it_again() {
     assert_scope_keeps_the_page_ext_g_state_font(|inner| {
-        let (fonts, mut extra) = evicting_fonts();
-        extra.extend(type3_font_objects());
+        let mut extra = evicting_objects();
         extra.push(stream(
-            8,
-            &format!(
-                "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /Font << {fonts}>> \
-                 /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >>"
-            ),
+            10,
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << {SELECTED_KEY_FONT} {GS0} >>"),
             inner,
         ));
         page(
-            "/GS0 gs /Fm Do 0 g BT 100 60 Td (A) Tj ET",
-            "/ExtGState << /GS0 << /Font [5 0 R 40] >> >> /XObject << /Fm 8 0 R >>",
+            "/GS0 gs /Evict Do /Fm Do 0 g BT 100 60 Td (A) Tj ET",
+            &format!("{GS0} /XObject << /Evict 8 0 R /Fm 10 0 R >>"),
             extra,
         )
     });
@@ -437,24 +440,33 @@ fn an_ext_g_state_font_still_paints_after_a_form_selects_it_again() {
 
 #[test]
 fn an_ext_g_state_font_still_paints_after_an_annotation_selects_it_again() {
+    // The second annotation shows text with the key's font and no resources of its own, so what
+    // it paints is what the first one left in the renderer.
     assert_scope_keeps_the_page_ext_g_state_font(|inner| {
-        let (fonts, mut extra) = evicting_fonts();
-        extra.extend(type3_font_objects());
-        extra.push(stream(
-            8,
-            &format!(
-                "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Font << {fonts}>> \
-                 /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >>"
-            ),
+        let mut extra = evicting_objects();
+        let appearance = |id: u32, resources: &str, content: &str| {
+            stream(
+                id,
+                &format!("/Type /XObject /Subtype /Form /BBox [0 0 40 40] {resources}"),
+                content,
+            )
+        };
+        extra.push(appearance(
+            10,
+            &format!("/Resources << {SELECTED_KEY_FONT} {GS0} >>"),
             inner,
         ));
-        extra.push((
-            9,
-            "<< /Type /Annot /Subtype /Widget /Rect [0 0 10 10] /F 4 /AP << /N 8 0 R >> >>".to_string(),
-        ));
+        extra.push(appearance(11, "", "0 g BT /~gs#205#200 40 Tf (A) Tj ET"));
+        for (id, rect, appearance) in [(12, "[0 0 1 1]", 10), (13, "[100 60 140 100]", 11)] {
+            extra.push((
+                id,
+                format!("<< /Type /Annot /Subtype /Widget /Rect {rect} /F 4 /AP << /N {appearance} 0 R >> >>"),
+            ));
+        }
         page_with_annots(
-            "/GS0 gs 0 g BT 100 60 Td (A) Tj ET",
-            "/ExtGState << /GS0 << /Font [5 0 R 40] >> >>",
+            "/GS0 gs /Evict Do",
+            &format!("{GS0} /XObject << /Evict 8 0 R >>"),
+            "12 0 R 13 0 R",
             extra,
         )
     });
@@ -463,21 +475,19 @@ fn an_ext_g_state_font_still_paints_after_an_annotation_selects_it_again() {
 #[test]
 fn an_ext_g_state_font_still_paints_after_a_type3_glyph_selects_it_again() {
     assert_scope_keeps_the_page_ext_g_state_font(|inner| {
-        let (fonts, mut extra) = evicting_fonts();
-        extra.extend(type3_font_objects());
+        let mut extra = evicting_objects();
         extra.push((
             11,
             format!(
                 "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 10 10] /FontMatrix [0.001 0 0 0.001 0 0] \
                  /CharProcs << /A 12 0 R >> /Encoding << /Type /Encoding /Differences [65 /A] >> \
-                 /FirstChar 65 /LastChar 65 /Widths [1000] \
-                 /Resources << /Font << {fonts}>> /ExtGState << /GS0 << /Font [5 0 R 40] >> >> >> >>"
+                 /FirstChar 65 /LastChar 65 /Widths [1000] /Resources << {SELECTED_KEY_FONT} {GS0} >> >>"
             ),
         ));
         extra.push(stream(12, "", &format!("1000 0 d0 {inner}0 0 1 1 re f")));
         page(
-            "/GS0 gs q BT /T 10 Tf 0 0 Td (A) Tj ET Q 0 g BT 100 60 Td (A) Tj ET",
-            "/Font << /T 11 0 R >> /ExtGState << /GS0 << /Font [5 0 R 40] >> >>",
+            "/GS0 gs /Evict Do q BT /T 10 Tf 0 0 Td (A) Tj ET Q 0 g BT 100 60 Td (A) Tj ET",
+            &format!("/Font << /T 11 0 R >> {GS0} /XObject << /Evict 8 0 R >>"),
             extra,
         )
     });
