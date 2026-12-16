@@ -1483,8 +1483,9 @@ const MAX_REDIRECT_DISTANCE_FRACTION: f32 = 0.25;
 const MAX_GUTTER_CROSSING_LINES: usize = 1;
 
 // The step, in points, between the starting points of the gutter recovery on a page with a sheared
-// span. It is the resolution of the scan: a start inside the gap that the lines share slides to the
-// same stretch, so a step below the width of that gap finds it. ~keep
+// span. It is the resolution of the scan. A start slides to the shared gap only from inside the
+// stretch where six or more lines each hold a gap as wide as a gutter. A stretch narrower than the
+// step can lie between two starts, and then the scan misses the shared gap. ~keep
 const RECOVERY_START_STEP_PTS: f32 = 2.0;
 
 /// The largest share of the lines *outside* the band the corridor search is scoped to that may
