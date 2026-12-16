@@ -2,8 +2,11 @@
 //! #3844). Pages that point at one large `/Resources` dictionary would otherwise copy it once or
 //! more per page.
 
+use std::collections::HashSet;
+
 use super::PageRenderer;
-use crate::document::PdfDocument;
+use crate::document::{PdfDocument, ReadingOrder};
+use crate::object::ObjectRef;
 use crate::rendering::RenderOptions;
 
 fn stream(dict: &str, data: &str) -> String {
@@ -51,7 +54,7 @@ fn two_pages_sharing_resources() -> PdfDocument {
         "<< /P0 19 0 R >>".to_string(),
         stream(
             "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 4 4] /XStep 4 /YStep 4 \
-             /Resources << >>",
+             /Resources 4 0 R",
             "0 0 2 2 re f",
         ),
         "<< /Type /Annot /Subtype /Square /Rect [1 1 9 9] /AP << /N 22 0 R >> >>".to_string(),
@@ -64,6 +67,10 @@ fn two_pages_sharing_resources() -> PdfDocument {
         "<< /MC0 25 0 R >>".to_string(),
         "<< /MCID 0 >>".to_string(),
     ];
+    build(&objects)
+}
+
+fn build(objects: &[String]) -> PdfDocument {
     let mut bytes = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -83,6 +90,35 @@ fn two_pages_sharing_resources() -> PdfDocument {
 /// The catalog, page tree, pages, `/Resources` and its sub-dictionaries, and the `/Annots` array.
 const CONTAINERS: [u32; 13] = [1, 2, 3, 4, 6, 7, 10, 12, 14, 16, 18, 21, 24];
 
+/// Object numbers of the cached objects `read` copies. Reading the catalog, a page or a page's
+/// resources by value copies too but leaves no number, so any of those fails here. The structure
+/// tree and the output intent read the catalog by value once per document, so they are read first.
+fn copied_by(doc: &PdfDocument, operation: &str, read: impl FnOnce()) -> Vec<u32> {
+    doc.struct_tree_trustworthy();
+    doc.output_intent_cmyk_profile();
+    doc.take_cached_object_clone_ids();
+    let before = doc.cached_object_clone_count();
+    read();
+    let copied = doc.cached_object_clone_count() - before;
+    let mut ids = doc.take_cached_object_clone_ids();
+    assert_eq!(
+        copied,
+        ids.len(),
+        "{operation}: a catalog, page or /Resources was read by value"
+    );
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Loads the objects `1..=count`. A first load is not a copy, so a cold cache would hide the copy
+/// made of an object nothing read before.
+fn cache_objects(doc: &PdfDocument, count: u32) {
+    for number in 1..=count {
+        doc.load_object_shared(ObjectRef::new(number, 0)).expect("object");
+    }
+}
+
 #[test]
 fn reading_pages_that_share_resources_copies_no_shared_dictionary() {
     let doc = two_pages_sharing_resources();
@@ -90,17 +126,17 @@ fn reading_pages_that_share_resources_copies_no_shared_dictionary() {
     let pages = 0..2;
     let mut copies = Vec::new();
     let mut count = |operation: &'static str, read: &mut dyn FnMut()| {
-        doc.take_cached_object_clone_ids();
-        read();
-        let mut ids = doc.take_cached_object_clone_ids();
-        ids.sort_unstable();
-        ids.dedup();
-        copies.push((operation, ids));
+        copies.push((operation, copied_by(&doc, operation, read)));
     };
 
     count("render", &mut || {
         for page in pages.clone() {
             renderer.render_page(&doc, page).expect("render");
+        }
+    });
+    count("budgeted png", &mut || {
+        for page in pages.clone() {
+            crate::rendering::render_png_page_with_budget(&doc, page, 72, 64 << 20).expect("png");
         }
     });
     count("spans", &mut || {
@@ -145,6 +181,7 @@ fn reading_pages_that_share_resources_copies_no_shared_dictionary() {
     });
     count("inks", &mut || {
         for page in pages.clone() {
+            assert_eq!(doc.get_page_inks(page).expect("inks"), ["Spot"]);
             doc.get_page_inks_deep(page).expect("inks");
         }
     });
@@ -178,10 +215,111 @@ fn reading_pages_that_share_resources_copies_no_shared_dictionary() {
     // annotation (20) and its appearance stream (22).
     let single_entries = vec![
         ("render", vec![15, 17, 19, 20, 22]),
+        ("budgeted png", vec![15, 17, 19, 20, 22]),
         ("image handles", vec![15]),
         ("annotations", vec![20]),
         ("separations", vec![15]),
         ("inks", vec![15]),
     ];
     assert_eq!(copies, single_entries);
+}
+
+/// The first text read of a document hashes each font it loads to share it between documents.
+/// The test above renders first, which caches the font and never reaches that hash.
+#[test]
+fn hashing_a_font_on_the_first_text_read_copies_no_font() {
+    let doc = two_pages_sharing_resources();
+
+    let copied = copied_by(&doc, "spans", || {
+        assert!(!doc.extract_spans(0).expect("spans").is_empty());
+    });
+
+    assert_eq!(copied, Vec::<u32>::new());
+}
+
+/// Leaving out an ink looks up the colour space each `cs` names. The colour space (15) and
+/// the font (11) are still copied, the dictionaries that hold them (14 and 6) are not.
+#[test]
+fn leaving_out_an_ink_copies_no_color_space_dictionary() {
+    let doc = two_pages_sharing_resources();
+    cache_objects(&doc, 25);
+
+    let copied = copied_by(&doc, "spans without an ink", || {
+        let inks = HashSet::from(["Spot".to_string()]);
+        let spans = doc
+            .extract_spans_filtered_with_reading_order(0, ReadingOrder::TopToBottom, HashSet::new(), inks)
+            .expect("spans");
+        assert!(!spans.is_empty());
+    });
+
+    assert_eq!(copied, [11, 15]);
+}
+
+/// A page without fonts is searched for forms that could hold text.
+#[test]
+fn searching_a_page_for_forms_with_text_copies_no_xobject_dictionary() {
+    let doc = build(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources 4 0 R /Contents 5 0 R >>".to_string(),
+        "<< /XObject 6 0 R >>".to_string(),
+        stream("", "/Im Do"),
+        "<< /Im 7 0 R >>".to_string(),
+        stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8",
+            "a",
+        ),
+    ]);
+    cache_objects(&doc, 7);
+
+    let copied = copied_by(&doc, "spans", || {
+        assert!(doc.extract_spans(0).expect("spans").is_empty());
+    });
+
+    assert_eq!(copied, Vec::<u32>::new());
+}
+
+/// A shading pattern painted through glyphs (page 0) and through an image mask (page 1). The
+/// pattern (8) is still copied, the `/Pattern` dictionary (7) that holds it is not.
+#[test]
+fn painting_a_shading_pattern_copies_no_pattern_dictionary() {
+    let page = |contents: u32| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources 5 0 R /Contents {contents} 0 R >>")
+    };
+    let doc = build(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string(),
+        page(10),
+        page(11),
+        "<< /Font << /F1 6 0 R >> /Pattern 7 0 R /XObject << /Mask 9 0 R >> >>".to_string(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "<< /P0 8 0 R >>".to_string(),
+        "<< /Type /Pattern /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 100 0] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> /Extend [true true] >> >>"
+            .to_string(),
+        stream(
+            "/Type /XObject /Subtype /Image /ImageMask true /Width 8 /Height 1 /BitsPerComponent 1 /Decode [1 0]",
+            "\x7f",
+        ),
+        stream("", "/Pattern cs /P0 scn BT /F1 60 Tf 10 30 Td (H) Tj ET"),
+        stream("", "/Pattern cs /P0 scn q 80 0 0 80 10 10 cm /Mask Do Q"),
+    ]);
+    cache_objects(&doc, 11);
+
+    for (page, operation) in [(0, "glyphs"), (1, "image mask")] {
+        let mut renderer = PageRenderer::new(RenderOptions::with_dpi(72).as_raw());
+        let copied = copied_by(&doc, operation, || {
+            let image = renderer.render_page(&doc, page).expect("render");
+            assert!(
+                image.data.as_chunks::<4>().0.contains(&[255, 0, 0, 255]),
+                "{operation}: the red pattern must be painted"
+            );
+        });
+        assert!(!copied.contains(&6), "{operation}: the font was copied: {copied:?}");
+        assert!(!copied.contains(&7), "{operation}: {copied:?}");
+        assert!(
+            copied.contains(&8),
+            "{operation}: the pattern must be looked up: {copied:?}"
+        );
+    }
 }
