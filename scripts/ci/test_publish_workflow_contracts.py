@@ -1447,7 +1447,38 @@ def test_xberg_unit_artifacts_are_reclaimed_before_workspace_tests() -> None:
     xberg = script.index('cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features"')
     workspace = script.index('echo "=== cargo test --workspace (all features, excluding xberg) ==="', xberg)
     between = script[xberg:workspace]
-    assert re.search(r"(?m)^  cargo clean -p xberg \|\| exit$", between) is not None
+    assert re.search(r"(?m)^ +cargo clean -p xberg \|\| exit$", between) is not None
+
+
+def test_rust_unit_shards_cover_every_phase_and_integration_slice_once_per_os() -> None:
+    workflow_text = (WORKFLOW.parent / "ci-rust.yaml").read_text()
+    jobs = yaml.safe_load(workflow_text)["jobs"]
+    legs = jobs["rust-tests"]["strategy"]["matrix"]["include"]
+    assert legs, "the rust-tests matrix lists no legs"
+    counts = set()
+    for os_name in sorted({leg["os"] for leg in legs}):
+        own = [leg for leg in legs if leg["os"] == os_name]
+        phases = [phase for leg in own for phase in leg["phases"].split(",")]
+        assert sorted(phases.count(p) for p in ("lib", "workspace")) == [1, 1], (os_name, phases)
+        assert set(phases) == {"lib", "integration", "workspace"}, (os_name, phases)
+        assert len({leg["leg"] for leg in own}) == len(own), f"{os_name} repeats a leg name"
+        assert sum(1 for leg in own if leg["doctests"]) == 1, f"{os_name} must run doctests in exactly one leg"
+        specs = [leg["shard"] for leg in own if "integration" in leg["phases"].split(",")]
+        parsed = [tuple(map(int, spec.split("/"))) for spec in specs]
+        count = parsed[0][1]
+        assert {c for _, c in parsed} == {count}, (os_name, specs)
+        assert sorted(i for i, _ in parsed) == list(range(count)), f"{os_name} integration shards {specs}"
+        counts.add(count)
+    checked = re.search(r"check-test-shards\.sh ([0-9 ]+)$", jobs["rust-test-shard-coverage"]["steps"][-1]["run"])
+    assert checked is not None
+    assert counts == set(map(int, checked[1].split())), "the coverage job must check every shard count in the matrix"
+    step = [s for s in jobs["rust-tests"]["steps"] if s.get("name", "").startswith("Run tests")]
+    assert len(step) == 1
+    assert step[0]["env"]["XBERG_TEST_PHASES"] == "${{ matrix.phases }}"
+    assert step[0]["env"]["XBERG_TEST_SHARD"] == "${{ matrix.shard }}"
+    assert not any(s.get("name") in ("Run tests", "Run doctests") for s in jobs["rust"]["steps"]), (
+        "the lint job must not repeat the unit suite or the doctests"
+    )
 
 
 def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
