@@ -682,3 +682,93 @@ fn extractors_expose_their_mime_types() {
     );
     assert_eq!(ShpExtractor::new().name(), "shp-extractor");
 }
+
+const UTM_PRJ: &str = "PROJCS[\"WGS_1984_UTM_Zone_33N\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],UNIT[\"Meter\",1.0]]";
+
+#[tokio::test]
+async fn bundle_records_each_layer_crs_from_its_prj() {
+    let ogc = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",AUTHORITY[\"EPSG\",\"6326\"]],AUTHORITY[\"EPSG\",\"4326\"]]";
+    let archive = bundle(&[
+        ("a.shp", &points_shp()),
+        ("A.PRJ", UTM_PRJ.as_bytes()),
+        ("b.shp", &points_shp()),
+        ("b.prj", ogc.as_bytes()),
+        ("c.shp", &points_shp()),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    assert_eq!(
+        layers[0]["crs"],
+        serde_json::json!({ "type": "projected", "name": "WGS_1984_UTM_Zone_33N" })
+    );
+    assert_eq!(
+        layers[1]["crs"],
+        serde_json::json!({ "type": "geographic", "name": "WGS 84", "epsg": 4326 })
+    );
+    assert_eq!(layers[2]["crs"], serde_json::Value::Null);
+    let blocks: Vec<&str> = doc
+        .elements
+        .iter()
+        .filter(|element| element.text.starts_with("Geometry type:"))
+        .map(|element| element.text.as_str())
+        .collect();
+    assert!(blocks[0].ends_with("\nCRS: WGS_1984_UTM_Zone_33N"), "{blocks:?}");
+    assert!(blocks[1].ends_with("\nCRS: WGS 84 (EPSG:4326)"), "{blocks:?}");
+    assert!(!blocks[2].contains("CRS"), "{blocks:?}");
+}
+
+#[tokio::test]
+async fn a_prj_that_is_not_well_known_text_warns_and_keeps_the_layer() {
+    let oversized = format!("GEOGCS[\"x\"]{}", " ".repeat(70_000));
+    for bad in ["not a projection", "GEOGCS[\"unterminated", oversized.as_str()] {
+        let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", bad.as_bytes())]);
+        let doc = extract_bundle_doc(&archive).await.unwrap();
+        let layer = &doc.metadata.additional["shapefile_summary"]["layers"][0];
+        assert_eq!(layer["geometry"]["feature_count"], 2);
+        assert_eq!(layer["crs"], serde_json::Value::Null);
+        assert!(
+            doc.processing_warnings
+                .iter()
+                .any(|warning| warning.message.starts_with("Skipped projection file `a.prj`:")),
+            "{:?}",
+            doc.processing_warnings
+        );
+    }
+}
+
+#[tokio::test]
+async fn bundle_reads_the_epsg_code_of_a_wkt2_projected_crs() {
+    let wkt2 = "PROJCRS[\"WGS 84 / UTM zone 33N\",BASEGEOGCRS[\"WGS 84\",ID[\"EPSG\",4326]],ID[\"EPSG\",32633]]";
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", wkt2.as_bytes())]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["layers"][0]["crs"],
+        serde_json::json!({ "type": "projected", "name": "WGS 84 / UTM zone 33N", "epsg": 32633 })
+    );
+}
+
+#[tokio::test]
+async fn bundle_pairs_sidecars_that_differ_only_in_case_with_their_own_shp() {
+    let ogc = "GEOGCS[\"WGS 84\",AUTHORITY[\"EPSG\",\"4326\"]]";
+    let archive = bundle(&[
+        ("a.shp", &points_shp()),
+        ("a.prj", UTM_PRJ.as_bytes()),
+        ("A.shp", &points_shp()),
+        ("A.prj", ogc.as_bytes()),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    assert_eq!(layers[0]["crs"]["name"], "WGS_1984_UTM_Zone_33N");
+    assert_eq!(layers[1]["crs"]["name"], "WGS 84");
+}
+
+#[tokio::test]
+async fn bundle_decodes_doubled_quotes_in_a_crs_name() {
+    let wkt = "PROJCS[\"Local \"\"grid\"\"\",UNIT[\"Meter\",1.0]]";
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", wkt.as_bytes())]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["layers"][0]["crs"]["name"],
+        "Local \"grid\""
+    );
+}
