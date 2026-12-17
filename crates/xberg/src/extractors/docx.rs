@@ -662,12 +662,14 @@ fn merged_table_grid(
 ) -> TableGrid {
     // `columns` is the header row's text, so this is `Table::has_header_row`. ~keep
     let has_header_row = columns.is_some_and(|columns| columns.iter().any(|column| !column.trim().is_empty()));
+    let mut styles: AHashMap<(u32, u32), &crate::types::TableCellStyle> = AHashMap::with_capacity(cell_styles.len());
+    for style in cell_styles {
+        styles.entry((style.row, style.col)).or_insert(style);
+    }
     let grid_cells = spans
         .iter()
         .map(|span| {
-            let style = cell_styles
-                .iter()
-                .find(|style| style.row == span.row && style.col == span.col);
+            let style = styles.get(&(span.row, span.col)).copied();
             GridCell {
                 content: cells[span.row as usize][span.col as usize].clone(),
                 row: span.row,
