@@ -849,18 +849,20 @@ def cmd_report(a: argparse.Namespace) -> int:
         return 0
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
-    files = [p / "findings.json" for p in a.parts if (p / "findings.json").exists()]
+    # download-artifact keeps one folder for each artifact, except when the pattern matches a single artifact: it then
+    # unpacks the file straight into `parts`, so the glob `parts/*` names the file itself. ~keep
+    files = [f for f in (p if p.is_file() else p / "findings.json" for p in a.parts) if f.is_file()]
     data = [json.loads(f.read_text(encoding="utf-8")) for f in files]
     refs = {d["reference"]["commit"] for d in data}
-    if data and refs == {None}:
-        print("SKIP no reference: nothing was compared")
-        return 0
     failures = [f["text"] for d in data for f in d["run"]]
     want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
     if len(data) < want:
         failures.append(f"only {len(data)} of {want} shards wrote findings")
     if len(refs) > 1:
         failures.append("the shards compared with different references")
+    if not failures and refs == {None}:  # a run that failed as a whole files its failure, whatever the survivors hold
+        print("SKIP no reference: nothing was compared")
+        return 0
     try:
         Reporter(a, data).sync(failures, "" if failures else refs.pop())
     except GhError as err:
