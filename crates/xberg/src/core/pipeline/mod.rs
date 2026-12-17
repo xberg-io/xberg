@@ -1100,11 +1100,18 @@ async fn run_pipeline_impl(
 
     // Chunking runs last, after every step above that rewrites `content` — see the
     // ordering note on this function's doc comment (#213).
+    // The rendering holds the text as it was before redaction, and a term a redaction masked in
+    // the content may be written differently there (escaped, or split by markup), so no
+    // redaction of the rendering can be trusted to find it. Once anything was masked, chunking
+    // reads headings from the redacted content, which for plain text holds none.
+    let redaction_masked = redaction_masked_text(&result);
+    let heading_source = chunker_heading_source.as_deref().filter(|_| !redaction_masked);
     features::execute_final_chunking(
         &mut result,
         config,
-        chunker_heading_source.as_deref(),
+        heading_source,
         provisional_chunks,
+        redaction_masked,
     )?;
 
     populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
@@ -1122,6 +1129,14 @@ async fn run_pipeline_impl(
     drop_unrequested_pages(&mut result, config);
 
     Ok(result)
+}
+
+/// Whether the redaction post-processor masked anything in `result`.
+fn redaction_masked_text(result: &ExtractedDocument) -> bool {
+    result
+        .redaction_report
+        .as_ref()
+        .is_some_and(|report| report.total_redacted > 0)
 }
 
 /// Pages are always derived because confidence, counts, chunk page ranges and element output read
