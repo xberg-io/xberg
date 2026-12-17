@@ -665,6 +665,32 @@ fn test_get_page_rotation_status_inherited_from_pages_node() {
     assert_eq!(doc.get_page_rotation_status(0).unwrap(), PageRotation::Valid(90));
 }
 
+/// An ICC profile read before authentication comes from ciphertext, and the failed parse is
+/// remembered. The right password drops it so the profile is decoded again; a wrong one does not.
+#[test]
+fn test_authentication_drops_the_icc_profiles_read_before_it() {
+    let doc = PdfDocument::open("tests/fixtures/encrypted_needs_password.pdf").expect("open should succeed");
+    let reference = ObjectRef::new(900, 0);
+    let decodes = std::cell::Cell::new(0);
+    let decode = || {
+        decodes.set(decodes.get() + 1);
+        None
+    };
+    doc.icc_cache.profile(reference, 4, decode);
+
+    assert!(!doc.authenticate(b"wrong").expect("authenticate"));
+    doc.icc_cache.profile(reference, 4, decode);
+    assert_eq!(decodes.get(), 1, "a wrong password changes nothing that was read");
+
+    assert!(doc.authenticate(b"secret").expect("authenticate"));
+    doc.icc_cache.profile(reference, 4, decode);
+    assert_eq!(
+        decodes.get(),
+        2,
+        "the profile is decoded again once it can be decrypted"
+    );
+}
+
 /// Every per-page cache filled before authentication is dropped by it, so the
 /// reads after it equal a document authenticated before its first read.
 #[test]
