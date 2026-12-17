@@ -28,7 +28,7 @@ impl TjBuffer {
     pub(super) fn mark_draw(&mut self, e: f32, f: f32, pen: f32) {
         let m = self.start_matrix;
         let axis = m.a.hypot(m.b);
-        let ctm_scale = self.user_h_scale.abs() / m.a.hypot(m.c);
+        let ctm_scale = self.user_h_scale.abs() / axis;
         let across = if axis > 0.0 && ctm_scale.is_finite() {
             ((f - m.f) * m.a - (e - m.e) * m.b) / axis * ctm_scale
         } else {

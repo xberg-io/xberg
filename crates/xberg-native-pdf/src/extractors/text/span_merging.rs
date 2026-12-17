@@ -483,12 +483,14 @@ impl<'doc> TextExtractor<'doc> {
                 );
                 current.text.push('.');
                 current.text.push_str(&span.text);
-            } else if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step) {
+            } else if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
                 // Mid-word font/weight change (including a small-capitals
                 // initial): concatenate without any space or space-heuristic —
                 // these are same-word character runs. A size step under 10% is
                 // a line-height wobble, not small capitals, and keeps the
-                // space heuristic. ~keep
+                // space heuristic. Small capitals append only when the merge
+                // does (same marked-content sequence): runs in different
+                // sequences stay two spans, so the rest is not printed twice. ~keep
                 current.text.push_str(&span.text);
             } else if should_merge {
                 // Check if next span is entirely whitespace-only OR marked as offset_semantic space
@@ -657,6 +659,8 @@ impl<'doc> TextExtractor<'doc> {
                 // A merged span is logical-draw RTL if any of its glyph runs was
                 // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
                 current.rtl_draw_logical |= span.rtl_draw_logical;
+                // A merged run is sheared if any of its glyph runs was. ~keep
+                current.sheared |= span.sheared;
                 // The merged run is no longer one glyph. ~keep
                 current.ligature_glyph = false;
                 let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;

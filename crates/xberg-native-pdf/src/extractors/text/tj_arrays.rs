@@ -127,6 +127,7 @@ impl<'doc> TextExtractor<'doc> {
             text_rise: buffer.text_rise,
             rtl_draw_logical: false,
             ligature_glyph,
+            sheared: buffer.sheared,
             mirrored: buffer.mirrored,
             page_rotation_applied: 0,
             ink_extent: None,
