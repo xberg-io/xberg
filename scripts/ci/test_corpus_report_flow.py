@@ -889,6 +889,24 @@ class MixedScopeTests(Base):
         assert self.comments(since=at) == []
         assert self.patches(failure[0], at) == []
 
+    def test_should_not_comment_on_a_nightly_failure_when_a_push_loses_every_shard(self) -> None:
+        self.ok(part([], run=UNREAD), commit=H1)
+        failure = self.by_title(RUN_TITLE)[0]
+        before, at = self.issue(failure), self.mark()
+        self.ok(commit=H2, event="push", extra=("--expect", "1"))
+        assert self.issue(failure) == before
+        assert self.writes(at) == []
+
+    def test_should_preserve_unfiled_nightly_formats_across_unrelated_pushes(self) -> None:
+        self.ok(part(formats(4)), commit=H1, extra=("--limit", "2"))
+        epic = self.epic()
+        before = self.issue(epic)["body"]
+        assert before.count("not filed yet") == 2
+        self.push(part([], ok=["other.epub"], scope="only"), commit=H2)
+        assert self.issue(epic)["body"] == before
+        self.ok(part([], ok=["other.epub"]), commit=H3)
+        assert "not filed yet" not in self.issue(epic)["body"]
+
     def test_should_close_a_nightly_run_failure_when_a_later_whole_run_succeeds(self) -> None:
         self.ok(part([], run=UNREAD), commit=H1)
         failure = self.by_title(RUN_TITLE)[0]

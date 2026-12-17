@@ -645,12 +645,12 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
 class Reporter:
     """Keeps the issues of one repository in step with the findings of one run, through `gh api`."""
 
-    def __init__(self, a: argparse.Namespace, data: list[Record]) -> None:
+    def __init__(self, a: argparse.Namespace, data: list[Record], *, push: bool = False) -> None:
         self.a = a
         self.rows = [r for d in data for r in d["rows"]]
         self.ok = {p for d in data for p in d["ok"]}
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
-        self.partial = any(d.get("scope") == "only" for d in data)
+        self.partial = push or any(d.get("scope") == "only" for d in data)
         self.epic: Record | None = None
         self.opened: list[Record] = []
         self.newer_cache: dict[str, bool] = {}
@@ -792,7 +792,18 @@ class Reporter:
         groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
         lines = [f"- #{i['number']} {i['title']}" for i in groups]
         cap = f"limit of {self.a.limit} new issues for a run"
-        lines += [f"- not filed yet ({cap}): {m}, {len(fresh[m])} documents" for m in left]
+        overflow: dict[str, str] = {}
+        if self.partial and self.epic:
+            # Partial results cannot establish that an existing overflow entry is complete or resolved. ~keep
+            for line in self.epic["body"].splitlines():
+                match = re.fullmatch(
+                    r"- not filed yet [(]limit of [0-9]+ new issues for a run[)]: (.+), [0-9]+ documents", line
+                )
+                if match:
+                    overflow[match[1]] = line
+        for mime in left:
+            overflow.setdefault(mime, f"- not filed yet ({cap}): {mime}, {len(fresh[mime])} documents")
+        lines.extend(overflow.values())
         body = "Open word regressions of main.\n\n" + "\n".join(lines) + "\n"
         if applied:
             body += f"\nLast checked: {applied[:7]}\n<!-- corpus-regression-epic: last {applied} -->\n"
@@ -863,7 +874,8 @@ def cmd_report(a: argparse.Namespace) -> int:
     `findings.json`; a run that lacks a shard, reads nothing or compares with two references fails as a whole.
     """
     on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
-    if os.environ.get("GITHUB_EVENT_NAME") not in ("schedule", "push") or not on_main:
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    if event not in ("schedule", "push") or not on_main:
         print("SKIP the report files only for a nightly or post-push run on main")
         return 0
     if not os.environ.get("GH_TOKEN"):
@@ -883,7 +895,7 @@ def cmd_report(a: argparse.Namespace) -> int:
         print("SKIP no reference: nothing was compared")
         return 0
     try:
-        Reporter(a, data).sync(failures, "" if failures else refs.pop())
+        Reporter(a, data, push=event == "push").sync(failures, "" if failures else refs.pop())
     except GhError as err:
         sys.exit(str(err))
     return 0
