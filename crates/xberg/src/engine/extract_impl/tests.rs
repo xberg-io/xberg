@@ -11,6 +11,8 @@ use crate::core::config::concurrency::LayoutBatchWorkload;
 
 #[path = "tests/batch_plan_and_url.rs"]
 mod batch_plan_and_url;
+#[path = "tests/late_size_probe.rs"]
+mod late_size_probe;
 
 #[test]
 fn extraction_cache_namespaces_invalidate_pre_f32_pdf_results() {
@@ -379,7 +381,10 @@ fn should_map_every_variant_to_its_canonical_code_and_type() {
     }
 }
 
-#[tokio::test]
+/// The size probe of a local file runs on the blocking pool under a 25 ms budget. The clock is
+/// paused so a loaded host cannot spend the budget: it does not advance while a blocking task is
+/// pending. The probe therefore always finishes here; `late_size_probe` covers one that does not.
+#[tokio::test(start_paused = true)]
 async fn batch_scheduler_prioritizes_larger_inputs() {
     let directory = tempdir().unwrap();
     let large_path = directory.path().join("large.pdf");
