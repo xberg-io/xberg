@@ -462,10 +462,6 @@ fn scanned_pages_failed(
 // These values exist only with layout detection; keep the reuse gate in the same cfg block. ~keep
 #[cfg(feature = "layout-detection")]
 pub(super) fn withhold_unreusable_layout(
-    #[cfg_attr(
-        not(any(feature = "formula-recognition", feature = "liter-llm")),
-        allow(unused_variables)
-    )]
     config: &ExtractionConfig,
     content: &bytes::Bytes,
     markdown_layout_gate_decisions: Option<&[crate::pdf::layout_gate::PageGateDecision]>,
@@ -486,9 +482,12 @@ pub(super) fn withhold_unreusable_layout(
     let rasters_pruned = layout
         .images
         .as_deref()
-        .zip(layout.detections.as_deref())
-        .is_some_and(|(images, detections)| super::layout_runner::layout_rasters_pruned(images, detections));
-    if rasters_pruned || !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations) {
+        .is_some_and(super::layout_runner::layout_rasters_pruned);
+    // The markdown rasters ignore the `images` block (#4300); OCR renders at the DPI it asks for. ~keep
+    if config.images.is_some()
+        || rasters_pruned
+        || !markdown_layout_reusable_for_ocr(markdown_layout_gate_decisions, &markdown_page_rotations)
+    {
         // The held rasters keep the provider that their layout run ended on; OCR reuses neither. ~keep
         let native_inputs = (
             layout.images.take(),

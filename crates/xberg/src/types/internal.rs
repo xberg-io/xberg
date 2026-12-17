@@ -92,6 +92,11 @@ const MEASURED_FONT_SIZE_ATTRIBUTE: &str = "xberg:internal:font-size-pt";
 pub(crate) const DOC_NESTED_TABLE_PARENT_ATTRIBUTE: &str = "xberg:internal:doc-nested-table-parent";
 
 pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-table-grid";
+
+/// Set on an admonition element whose text is a body an extractor wrote, as opposed to the
+/// label `push_admonition` stores there. A body can equal its label (`.. note:: note`), so
+/// the text cannot tell the two apart.
+pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
 pub(crate) const NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE: &str = "xberg:internal:native-pdf-headerless-table";
 
 /// One OCR page's authoritative processed-raster coordinate frame (GH#1645).
@@ -873,6 +878,13 @@ impl InternalElement {
             .insert(LIST_ITEM_SOURCE_LABEL_ATTRIBUTE.to_string(), label);
     }
 
+    /// The body of an admonition whose extractor wrote one (see [`ADMONITION_BODY_ATTRIBUTE`]).
+    /// `None` for a bodiless admonition, whose text is only its label.
+    pub(crate) fn admonition_body(&self) -> Option<&str> {
+        let has_body = self.attributes.as_ref()?.contains_key(ADMONITION_BODY_ATTRIBUTE);
+        has_body.then_some(self.text.as_str())
+    }
+
     /// The literal source list-marker text, if one was captured (see
     /// [`set_list_item_source_label`](Self::set_list_item_source_label)).
     ///
@@ -948,6 +960,7 @@ fn is_internal_only_attribute(key: &str) -> bool {
         || key == IMAGE_OCR_TEXT_ANCHOR_ATTRIBUTE
         || key == MEASURED_FONT_SIZE_ATTRIBUTE
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
+        || key == ADMONITION_BODY_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
         || key == NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE
         || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE

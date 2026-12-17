@@ -5566,8 +5566,11 @@ fn is_table_model_available(
     }
 }
 
+/// The warning for tables read without the model that failed to load, which also keeps the
+/// document out of the extraction cache.
 #[cfg(feature = "layout-detection")]
 fn table_model_load_failed_warning(model_name: &str) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("pdf_tables"),
         message: std::borrow::Cow::Owned(format!(

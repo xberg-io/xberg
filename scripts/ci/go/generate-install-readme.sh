@@ -29,7 +29,7 @@ export DYLD_FALLBACK_LIBRARY_PATH="$HOME/.local/lib:$DYLD_FALLBACK_LIBRARY_PATH"
 ## Using with Go:
 ```bash
 pkg-config --modversion xberg-ffi  # Verify installation
-go get github.com/xberg-io/xberg/packages/go@latest
+go get github.com/xberg-io/xberg/packages/go/v2@latest
 ```
 EOF
 

@@ -7,31 +7,48 @@ use crate::error::McpErrorCategory;
 use rmcp::ErrorData as McpError;
 use std::fmt::Write;
 
+/// Server-defined JSON-RPC code for a document that could not be parsed.
+pub(crate) const MCP_DOCUMENT_PARSE_ERROR: i32 = -32001;
+
+/// JSON-RPC code for a cancelled request.
+const MCP_REQUEST_CANCELLED: i32 = -32800;
+
 /// Map Xberg errors to MCP error responses with appropriate error codes.
 ///
 /// This function ensures different error types are properly differentiated in MCP responses:
 /// - `Validation` errors → `INVALID_PARAMS` (-32602)
 /// - `UnsupportedFormat` errors → `INVALID_PARAMS` (-32602)
-/// - `Parsing` errors → `PARSE_ERROR` (-32700)
+/// - `Parsing` errors → `MCP_DOCUMENT_PARSE_ERROR` (-32001); -32700 is reserved for a malformed JSON-RPC message
 /// - `Io` errors → `INTERNAL_ERROR` (-32603) with context preserved
 /// - `Cancelled` errors → `REQUEST_CANCELLED` (-32800)
 /// - All other errors → `INTERNAL_ERROR` (-32603)
+///
+/// Every error carries `data: {"code": <numeric code>, "error_type": <snake_case label>}`, taken from
+/// [`XbergError::extraction_error_code`] and [`XbergError::extraction_error_type`].
 ///
 /// The error message and source chain are preserved to aid debugging.
 #[doc(hidden)]
 pub(crate) fn map_xberg_error_to_mcp(error: XbergError) -> McpError {
     let category = error.mcp_error_category();
+    let data = Some(serde_json::json!({
+        "code": error.extraction_error_code(),
+        "error_type": error.extraction_error_type(),
+    }));
     let message = mcp_error_message(error);
 
     match category {
-        McpErrorCategory::InvalidParams => McpError::invalid_params(message, None),
-        McpErrorCategory::ParseError => McpError::parse_error(message, None),
-        McpErrorCategory::Cancelled => McpError {
-            code: rmcp::model::ErrorCode(-32800),
+        McpErrorCategory::InvalidParams => McpError::invalid_params(message, data),
+        McpErrorCategory::DocumentParse => McpError {
+            code: rmcp::model::ErrorCode(MCP_DOCUMENT_PARSE_ERROR),
             message: message.into(),
-            data: None,
+            data,
         },
-        McpErrorCategory::Internal => McpError::internal_error(message, None),
+        McpErrorCategory::Cancelled => McpError {
+            code: rmcp::model::ErrorCode(MCP_REQUEST_CANCELLED),
+            message: message.into(),
+            data,
+        },
+        McpErrorCategory::Internal => McpError::internal_error(message, data),
     }
 }
 
@@ -147,11 +164,11 @@ mod tests {
     }
 
     #[test]
-    fn test_map_parsing_error_to_parse_error() {
+    fn test_map_parsing_error_to_document_parse_error() {
         let error = XbergError::parsing("corrupt PDF file");
         let mcp_error = map_xberg_error_to_mcp(error);
 
-        assert_eq!(mcp_error.code.0, -32700);
+        assert_eq!(mcp_error.code.0, -32001);
         assert!(mcp_error.message.contains("Parsing error"));
         assert!(mcp_error.message.contains("corrupt PDF file"));
     }
@@ -162,7 +179,7 @@ mod tests {
         let error = XbergError::parsing_with_source("failed to parse document", source);
         let mcp_error = map_xberg_error_to_mcp(error);
 
-        assert_eq!(mcp_error.code.0, -32700);
+        assert_eq!(mcp_error.code.0, -32001);
         assert!(mcp_error.message.contains("Parsing error"));
         assert!(mcp_error.message.contains("failed to parse document"));
         assert!(mcp_error.message.contains("caused by"));
@@ -323,7 +340,7 @@ mod tests {
         let io_mcp = map_xberg_error_to_mcp(io);
 
         assert_eq!(val_mcp.code.0, -32602);
-        assert_eq!(parse_mcp.code.0, -32700);
+        assert_eq!(parse_mcp.code.0, -32001);
         assert_eq!(io_mcp.code.0, -32603);
 
         assert_ne!(val_mcp.code.0, parse_mcp.code.0);
@@ -378,6 +395,82 @@ mod tests {
             assert!(mcp_error.code.0 < 0, "Error code should be negative");
 
             assert!(!mcp_error.message.is_empty());
+        }
+    }
+
+    #[test]
+    fn parsing_error_maps_to_minus_32001_with_code_and_error_type() {
+        let mcp_error = map_xberg_error_to_mcp(XbergError::parsing("corrupt"));
+
+        assert_eq!(mcp_error.code.0, -32001);
+        assert_eq!(
+            mcp_error.data,
+            Some(serde_json::json!({"code": 1001, "error_type": "parsing"}))
+        );
+    }
+
+    #[test]
+    fn parsing_message_keeps_its_prefix() {
+        let mcp_error = map_xberg_error_to_mcp(XbergError::parsing("corrupt"));
+
+        assert_eq!(mcp_error.message, "Parsing error: corrupt");
+    }
+
+    #[test]
+    fn cancelled_keeps_minus_32800() {
+        let mcp_error = map_xberg_error_to_mcp(XbergError::Cancelled);
+
+        assert_eq!(mcp_error.code.0, -32800);
+        assert_eq!(
+            mcp_error.data,
+            Some(serde_json::json!({"code": 1015, "error_type": "cancelled"}))
+        );
+    }
+
+    #[test]
+    fn every_mapped_error_carries_its_numeric_code_and_error_type() {
+        let cases: Vec<(XbergError, i32, u32, &str)> = vec![
+            (XbergError::validation("t"), -32602, 1003, "validation"),
+            (
+                XbergError::UnsupportedFormat("t".into()),
+                -32602,
+                1010,
+                "unsupported_format",
+            ),
+            (
+                XbergError::MissingDependency("t".into()),
+                -32602,
+                1007,
+                "missing_dependency",
+            ),
+            (XbergError::security("t"), -32602, 1016, "security"),
+            (XbergError::parsing("t"), -32001, 1001, "parsing"),
+            (XbergError::Io(std::io::Error::other("t")), -32603, 1000, "io"),
+            (XbergError::ocr("t"), -32603, 1002, "ocr"),
+            (XbergError::cache("t"), -32603, 1004, "cache"),
+            (
+                XbergError::Timeout {
+                    elapsed_ms: 2,
+                    limit_ms: 1,
+                },
+                -32603,
+                1014,
+                "timeout",
+            ),
+            (XbergError::Other("t".into()), -32603, 1017, "other"),
+            (XbergError::Cancelled, -32800, 1015, "cancelled"),
+        ];
+
+        for (error, rpc_code, code, error_type) in cases {
+            let label = error.extraction_error_type();
+            let mcp_error = map_xberg_error_to_mcp(error);
+
+            assert_eq!(mcp_error.code.0, rpc_code, "{label}");
+            assert_eq!(
+                mcp_error.data,
+                Some(serde_json::json!({"code": code, "error_type": error_type})),
+                "{label}"
+            );
         }
     }
 }

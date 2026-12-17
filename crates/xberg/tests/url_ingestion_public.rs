@@ -177,6 +177,51 @@ async fn public_url_recursive_document_links_followed_from_page() {
     }));
 }
 
+/// A chain of pages, each linking only to the next, is followed `document_url_depth` links past
+/// the seed and no further: the page at the maximum depth is read, its own link is not.
+#[tokio::test]
+async fn public_url_recursive_follow_stops_at_the_maximum_depth() {
+    for max_depth in [1, 2] {
+        let server = MockServer::start().await;
+        for page in 0..4 {
+            let next = format!("{}/page-{}.html", server.uri(), page + 1);
+            Mock::given(method("GET"))
+                .and(path(format!("/page-{page}.html")))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_string(format!(
+                            r#"<html><body><h1>Page {page}</h1><a href="{next}">next</a></body></html>"#
+                        ))
+                        .append_header("content-type", "text/html"),
+                )
+                .mount(&server)
+                .await;
+        }
+        let mut config = recursive_url_config();
+        config.url.crawl.document_url_depth = Some(max_depth);
+        config.url.max_total_urls = Some(100);
+
+        let output = extract(ExtractInput::from_uri(format!("{}/page-0.html", server.uri())), &config)
+            .await
+            .expect("recursive URL extraction must succeed");
+
+        assert!(output.errors.is_empty(), "unexpected URL errors: {:?}", output.errors);
+        let mut requested: Vec<String> = server
+            .received_requests()
+            .await
+            .expect("request recording is on")
+            .iter()
+            .map(|request| request.url.path().to_string())
+            .filter(|path| path.starts_with("/page-"))
+            .collect();
+        requested.sort_unstable();
+        requested.dedup();
+        let expected: Vec<String> = (0..=max_depth).map(|page| format!("/page-{page}.html")).collect();
+        assert_eq!(requested, expected, "maximum depth {max_depth}");
+        assert_eq!(output.results.len(), expected.len(), "maximum depth {max_depth}");
+    }
+}
+
 #[cfg(feature = "pdf")]
 #[tokio::test]
 async fn crawl_pdf_page_limit_applies_only_to_the_seed() {

@@ -187,7 +187,7 @@ jobs:
         run: scripts/publish/check-docker-tag.sh
 
   build-docker:
-    name: Build ${{ matrix.variant }} (${{ matrix.platform.name }})
+    name: Build ${{ matrix.variant == 'core' && 'core and full' || matrix.variant }} (${{ matrix.platform.name }})
     needs:
       - prepare
       - check-docker
@@ -203,7 +203,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [core, full, cli]
+        variant: [core, cli]
         platform:
           - { name: amd64, docker: linux/amd64, runner: ubuntu-latest }
           - { name: arm64, docker: linux/arm64, runner: ubuntu-24.04-arm }
@@ -213,13 +213,6 @@ jobs:
               dockerfile: docker/Dockerfile.core,
               image: ghcr.io/xberg-io/xberg,
               tag_suffix: "-core",
-              best: true,
-            }
-          - {
-              variant: full,
-              dockerfile: docker/Dockerfile.full,
-              image: ghcr.io/xberg-io/xberg,
-              tag_suffix: "",
               best: true,
             }
           - {
@@ -292,31 +285,38 @@ jobs:
         run: |
           go=false
           go_best=false
+          go_full=false
+          go_full_best=false
           if [ "$FORCE" = "true" ]; then
             go=true
-            case "$VARIANT" in core|full) go_best=true ;; esac
+            if [ "$VARIANT" = "core" ]; then go_best=true; go_full=true; go_full_best=true; fi
           else
             case "$VARIANT" in
               core)
                 if [ "$CORE_EXISTS" != "true" ]; then go=true; fi
-                if [ "$CORE_BEST_EXISTS" != "true" ]; then go_best=true; fi ;;
-              full)
-                if [ "$FULL_EXISTS" != "true" ]; then go=true; fi
-                if [ "$FULL_BEST_EXISTS" != "true" ]; then go_best=true; fi ;;
+                if [ "$CORE_BEST_EXISTS" != "true" ]; then go_best=true; fi
+                if [ "$FULL_EXISTS" != "true" ]; then go_full=true; fi
+                if [ "$FULL_BEST_EXISTS" != "true" ]; then go_full_best=true; fi ;;
               cli)  if [ "$CLI_EXISTS"  != "true" ]; then go=true; fi ;;
             esac
           fi
-          echo "go=$go" >> "$GITHUB_OUTPUT"
-          echo "go_best=$go_best" >> "$GITHUB_OUTPUT"
+          {
+            echo "go=$go"
+            echo "go_best=$go_best"
+            echo "go_full=$go_full"
+            echo "go_full_best=$go_full_best"
+          } >> "$GITHUB_OUTPUT"
           if [ "$go" != "true" ]; then
             echo "Docker tag already exists for variant $VARIANT; skipping build." >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "$go_best" != "true" ] && [ "$VARIANT" != "cli" ]; then
-            echo "Docker tag already exists for variant $VARIANT-best; skipping its build." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$VARIANT" = "core" ]; then
+            if [ "$go_best" != "true" ]; then echo "Docker tag core-best already exists; skipping its build." >> "$GITHUB_STEP_SUMMARY"; fi
+            if [ "$go_full" != "true" ]; then echo "Docker tag full already exists; skipping its build." >> "$GITHUB_STEP_SUMMARY"; fi
+            if [ "$go_full_best" != "true" ]; then echo "Docker tag full-best already exists; skipping its build." >> "$GITHUB_STEP_SUMMARY"; fi
           fi
 
       - name: Set up Docker Buildx
-        if: ${{ steps.gate.outputs.go == 'true' || steps.gate.outputs.go_best == 'true' }}
+        if: ${{ steps.gate.outputs.go == 'true' || steps.gate.outputs.go_best == 'true' || steps.gate.outputs.go_full == 'true' || steps.gate.outputs.go_full_best == 'true' }}
         uses: docker/setup-buildx-action@v4
 
       # The one compile. Built with buildx and loaded into the local daemon so the tests run
@@ -354,7 +354,7 @@ jobs:
         run: python3 scripts/ci/docker/verify_image_notices.py --image xberg-publish:${{ matrix.variant }}-test
 
       - name: Log in to GitHub Container Registry
-        if: ${{ (steps.gate.outputs.go == 'true' || steps.gate.outputs.go_best == 'true') && needs.prepare.outputs.dry_run != 'true' }}
+        if: ${{ (steps.gate.outputs.go == 'true' || steps.gate.outputs.go_best == 'true' || steps.gate.outputs.go_full == 'true' || steps.gate.outputs.go_full_best == 'true') && needs.prepare.outputs.dry_run != 'true' }}
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -398,6 +398,73 @@ jobs:
           # the `<variant>-best` digests. ~keep
           name: digest-${{ matrix.platform.name }}-${{ matrix.variant }}
           path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+      # Full is the core runtime plus its own layers, built in this job on this builder: the
+      # release compile runs once and both images carry the same shared layers. Separate jobs
+      # would install the packages twice and publish two different sets of layers. ~keep
+      - name: Build full test image
+        if: ${{ steps.gate.outputs.go_full == 'true' }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile.full
+          platforms: ${{ matrix.platform.docker }}
+          build-args: |
+            XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
+            CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_FAST_LANGS=${{ github.event.inputs.tessdata_fast_langs }}
+          load: true
+          provenance: false
+          tags: xberg-publish:full-test
+          cache-from: type=gha,scope=publish-docker-${{ matrix.variant }}-${{ matrix.platform.name }}
+          # ignore-error: a transient GitHub Actions cache-export failure (buildx `not_found`)
+          # must not fail the build. ~keep
+          cache-to: type=gha,mode=max,ignore-error=true,scope=publish-docker-${{ matrix.variant }}-${{ matrix.platform.name }}
+
+      - name: Run full Docker tests
+        if: ${{ steps.gate.outputs.go_full == 'true' }}
+        run: python3 scripts/ci/docker/test_docker.py --image xberg-publish:full-test --variant full --verbose
+
+      - name: Verify full image notices
+        if: ${{ steps.gate.outputs.go_full == 'true' }}
+        run: python3 scripts/ci/docker/verify_image_notices.py --image xberg-publish:full-test
+
+      - name: Build and push full by digest
+        id: build_full
+        if: ${{ steps.gate.outputs.go_full == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile.full
+          platforms: ${{ matrix.platform.docker }}
+          build-args: |
+            XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
+            CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_FAST_LANGS=${{ github.event.inputs.tessdata_fast_langs }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=Xberg document intelligence - full variant
+            org.opencontainers.image.licenses=MIT AND BSD-2-Clause AND BSD-3-Clause AND MPL-2.0 AND Apache-2.0
+          outputs: type=image,name=${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=publish-docker-${{ matrix.variant }}-${{ matrix.platform.name }}
+
+      - name: Export full digest
+        if: ${{ steps.gate.outputs.go_full == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+        run: |
+          mkdir -p /tmp/digests-full
+          digest="${{ steps.build_full.outputs.digest }}"
+          touch "/tmp/digests-full/${digest#sha256:}"
+
+      - name: Upload full digest
+        if: ${{ steps.gate.outputs.go_full == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          # Platform first: merge-docker matches `digest-*-<variant>`, which must not also match
+          # the `<variant>-best` digests. ~keep
+          name: digest-${{ matrix.platform.name }}-full
+          path: /tmp/digests-full/*
           if-no-files-found: error
           retention-days: 1
 
@@ -467,6 +534,69 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Build full best test image
+        if: ${{ steps.gate.outputs.go_full_best == 'true' }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile.full
+          target: best
+          platforms: ${{ matrix.platform.docker }}
+          build-args: |
+            XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
+            CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}
+          load: true
+          provenance: false
+          tags: xberg-publish:full-best-test
+          cache-from: type=gha,scope=publish-docker-${{ matrix.variant }}-${{ matrix.platform.name }}
+          cache-to: type=gha,mode=max,ignore-error=true,scope=publish-docker-${{ matrix.variant }}-${{ matrix.platform.name }}
+
+      - name: Run full best Docker tests
+        if: ${{ steps.gate.outputs.go_full_best == 'true' }}
+        run: python3 scripts/ci/docker/test_docker.py --image xberg-publish:full-best-test --variant full-best --verbose
+
+      - name: Verify full best image notices
+        if: ${{ steps.gate.outputs.go_full_best == 'true' }}
+        run: python3 scripts/ci/docker/verify_image_notices.py --image xberg-publish:full-best-test
+
+      - name: Build and push full best by digest
+        id: build_full_best
+        if: ${{ steps.gate.outputs.go_full_best == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile.full
+          target: best
+          platforms: ${{ matrix.platform.docker }}
+          build-args: |
+            XBERG_BUILD_ID=${{ steps.build_id.outputs.value }}
+            CARGO_PROFILE_RELEASE_LTO=${{ matrix.platform.name == 'arm64' && 'thin' || 'fat' }}
+            XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=Xberg document intelligence - full-best variant
+            org.opencontainers.image.licenses=MIT AND BSD-2-Clause AND BSD-3-Clause AND MPL-2.0 AND Apache-2.0
+          outputs: type=image,name=${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=publish-docker-${{ matrix.variant }}-${{ matrix.platform.name }}
+
+      - name: Export full best digest
+        if: ${{ steps.gate.outputs.go_full_best == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+        env:
+          DIGEST: ${{ steps.build_full_best.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests-full-best
+          touch "/tmp/digests-full-best/${DIGEST#sha256:}"
+
+      - name: Upload full best digest
+        if: ${{ steps.gate.outputs.go_full_best == 'true' && needs.prepare.outputs.dry_run != 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.platform.name }}-full-best
+          path: /tmp/digests-full-best/*
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Docker dry-run summary
         if: ${{ steps.gate.outputs.go == 'true' && needs.prepare.outputs.dry_run == 'true' && matrix.platform.name == 'amd64' }}
         env:
@@ -483,9 +613,25 @@ jobs:
           TAG_SUFFIX: ${{ matrix.tag_suffix }}-best
         run: scripts/publish/docker/dry-run-summary.sh
 
+      - name: Docker full dry-run summary
+        if: ${{ steps.gate.outputs.go_full == 'true' && needs.prepare.outputs.dry_run == 'true' && matrix.platform.name == 'amd64' }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG_SUFFIX: ""
+        run: scripts/publish/docker/dry-run-summary.sh
+
+      - name: Docker full best dry-run summary
+        if: ${{ steps.gate.outputs.go_full_best == 'true' && needs.prepare.outputs.dry_run == 'true' && matrix.platform.name == 'amd64' }}
+        env:
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG_SUFFIX: -best
+        run: scripts/publish/docker/dry-run-summary.sh
+
       - name: Clean up local Docker images
         if: ${{ always() }}
-        run: docker rmi xberg-publish:${{ matrix.variant }}-test xberg-publish:${{ matrix.variant }}-best-test || true
+        run: docker rmi xberg-publish:${{ matrix.variant }}-test xberg-publish:${{ matrix.variant }}-best-test xberg-publish:full-test xberg-publish:full-best-test || true
 
   merge-docker:
     name: Publish ${{ matrix.variant }} manifest

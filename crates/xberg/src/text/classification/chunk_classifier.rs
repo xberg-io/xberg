@@ -316,6 +316,7 @@ pub async fn classify_chunks(result: &mut ExtractedDocument, config: &ChunkClass
     }
 
     if let Some(err) = &first_error {
+        crate::core::extractor::cacheability::block_publication_after_stage_failure(err);
         let message = partial_batch_failure_message(failed_batches, total_batches, err);
         crate::core::diagnostics::push_warning(
             &mut result.processing_warnings,

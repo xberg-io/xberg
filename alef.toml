@@ -828,7 +828,6 @@ traineddata = "traineddata"
 "crates/xberg-cli/src/main.rs" = ["file-too-long", "function-too-long", "type-too-long"]
 "crates/xberg-native-pdf/src/content/operators.rs" = ["file-too-long", "type-too-long"]
 "crates/xberg-native-pdf/src/content/parser.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
-"crates/xberg-native-pdf/src/converters/text_post_processor.rs" = ["function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/document/annotations.rs" = [
   "cyclomatic-complexity",
   "function-too-long",
@@ -883,7 +882,6 @@ traineddata = "traineddata"
 ]
 "crates/xberg-native-pdf/src/elements/path.rs" = ["too-many-parameters"]
 "crates/xberg-native-pdf/src/encryption/algorithms.rs" = ["too-many-parameters"]
-"crates/xberg-native-pdf/src/encryption/mod.rs" = ["function-too-long"]
 "crates/xberg-native-pdf/src/extractors/images.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
@@ -975,8 +973,6 @@ traineddata = "traineddata"
 ]
 "crates/xberg-native-pdf/src/structure/table_extractor.rs" = ["file-too-long", "function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/structure/traversal.rs" = ["file-too-long", "function-too-long"]
-"crates/xberg-native-pdf/src/text/bidi.rs" = ["cyclomatic-complexity"]
-"crates/xberg-native-pdf/src/xfa/parser.rs" = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 "crates/xberg-native-pdf/src/xref.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 "crates/xberg-paddle-ocr/src/ocr_lite.rs" = ["too-many-parameters"]
 "crates/xberg-pdfium-render/src/bindgen/pdfium_7678.rs" = ["file-too-long"]
@@ -1043,7 +1039,6 @@ traineddata = "traineddata"
   "nesting-too-deep",
   "too-many-parameters",
 ]
-"crates/xberg/src/extractors/email.rs" = ["cyclomatic-complexity", "function-too-long"]
 "crates/xberg/src/extractors/epub/mod.rs" = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 "crates/xberg/src/extractors/excel.rs" = ["file-too-long", "function-too-long", "nesting-too-deep"]
 "crates/xberg/src/extractors/fictionbook.rs" = [
@@ -1070,7 +1065,6 @@ traineddata = "traineddata"
   "nesting-too-deep",
   "too-many-parameters",
 ]
-"crates/xberg/src/extractors/latex/commands.rs" = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 "crates/xberg/src/extractors/latex/mod.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
@@ -1083,7 +1077,6 @@ traineddata = "traineddata"
   "function-too-long",
   "nesting-too-deep",
 ]
-"crates/xberg/src/extractors/myst.rs" = ["too-many-parameters"]
 "crates/xberg/src/extractors/odp.rs" = [
   "cyclomatic-complexity",
   "function-too-long",
@@ -1130,7 +1123,6 @@ traineddata = "traineddata"
   "function-too-long",
   "nesting-too-deep",
 ]
-"crates/xberg/src/extractors/rtf/mod.rs" = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 "crates/xberg/src/extractors/typst.rs" = [
   "cyclomatic-complexity",
   "file-too-long",
@@ -1207,7 +1199,6 @@ traineddata = "traineddata"
   "function-too-long",
   "nesting-too-deep",
 ]
-"crates/xberg/src/rendering/djot.rs" = ["cyclomatic-complexity", "function-too-long"]
 "crates/xberg/src/reranking/mod.rs" = ["file-too-long", "function-too-long", "too-many-parameters"]
 "crates/xberg/src/table_core.rs" = ["file-too-long", "function-too-long"]
 "crates/xberg/src/text/redaction/engine.rs" = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
@@ -2371,7 +2362,7 @@ features = ["windows-target", "simd-utf8"]
 default_features = false
 
 [crates.go]
-module = "github.com/xberg-io/xberg/packages/go"
+module = "github.com/xberg-io/xberg/packages/go/v2"
 package_name = "xberg"
 # Must match `[crates.ffi].features`; all four host bindings link the same
 # generated native library, and Alef filters cfg-gated glue by this literal list. ~keep
@@ -3679,7 +3670,7 @@ options_type = "ExtractionConfig"
 result_enum_fields = { outputFormat = "OutputFormat", "metadata.format" = "FormatMetadata" }
 
 [crates.e2e.call.overrides.go]
-module = "github.com/xberg-io/xberg/packages/go"
+module = "github.com/xberg-io/xberg/packages/go/v2"
 function = "Extract"
 alias = "xberg"
 options_type = "ExtractionConfig"
@@ -5459,7 +5450,7 @@ name = "@xberg-io/xberg"
 path = "../../crates/xberg-node"
 
 [crates.e2e.packages.go]
-module = "github.com/xberg-io/xberg/packages/go"
+module = "github.com/xberg-io/xberg/packages/go/v2"
 path = "../../packages/go"
 
 [crates.e2e.packages.csharp]
@@ -5614,7 +5605,7 @@ snippets = { basic_extraction = "getting-started/basic_usage.md", async_extracti
 template = "go.md"
 output_path = "packages/go/README.md"
 name = "Go"
-package_name = "github.com/xberg-io/xberg/packages/go"
+package_name = "github.com/xberg-io/xberg/packages/go/v2"
 badge_url = "https://img.shields.io/github/v/tag/xberg-io/xberg?label=Go&color=007ec6"
 docs_url = "https://xberg.io/"
 description = "Extract text, tables, images, metadata, and code intelligence from 112 file formats and 426 programming languages including PDF, Office documents, images, and audio/video transcripts where native transcription is available. Go bindings with context-aware async support, idiomatic Go API, and CGO-based native performance."
