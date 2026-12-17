@@ -15,8 +15,8 @@
 //! - **Breaks**: `<<<` becomes a page break and the `'''` thematic break is dropped.
 //! - **Admonitions**: both the inline `NOTE: text` form and the `[NOTE]` + `====` block
 //!   form.
-//! - **Tables**: `|===` delimited tables, including multi-line rows, become structured
-//!   tables rather than pipe-noise paragraphs.
+//! - **Tables**: `|===` delimited tables, including multi-line rows and cell specifiers
+//!   (`2+|`, `.2+|`, `a|`), become structured tables rather than pipe-noise paragraphs.
 //! - **Inline markup**: constrained `*strong*`, `_emphasis_`, `` `mono` `` and the
 //!   `link:target[text]` / `https://url[text]` macros become text annotations.
 //!
@@ -41,10 +41,10 @@ use std::borrow::Cow;
 
 mod syntax;
 use syntax::{
-    MathNotation, block_list_marker, can_close_macro, count_columns, is_delimiter, is_layout_break, list_marker,
-    macro_delimiters, numbered_list_label, parse_attribute_entry, parse_block_attributes, parse_block_title,
-    parse_constrained_span, parse_inline_macro, parse_link_macro, parse_math_macro, parse_passthrough, section_level,
-    single_attribute, split_inline_admonition, split_table_row,
+    MathNotation, TableCell, block_list_marker, can_close_macro, count_columns, is_delimiter, is_layout_break,
+    list_marker, macro_delimiters, numbered_list_label, parse_attribute_entry, parse_block_attributes,
+    parse_block_title, parse_constrained_span, parse_inline_macro, parse_link_macro, parse_math_macro,
+    parse_passthrough, section_level, single_attribute, split_inline_admonition, split_table_row, starts_table_row,
 };
 
 /// Inline admonition labels recognised in the `LABEL: text` form.
@@ -485,7 +485,7 @@ impl<'a> AsciiDocParser<'a> {
         let title = self.pending_title.take();
         self.index += 1;
 
-        let mut cells: Vec<String> = Vec::new();
+        let mut cells: Vec<TableCell> = Vec::new();
         let mut first_row_width = 0usize;
         let mut terminated = false;
         while let Some(raw) = self.lines.get(self.index).copied() {
@@ -498,15 +498,21 @@ impl<'a> AsciiDocParser<'a> {
             if trimmed.is_empty() {
                 continue;
             }
-            if trimmed.starts_with('|') {
+            if starts_table_row(trimmed) {
                 let row = split_table_row(trimmed);
                 if first_row_width == 0 {
-                    first_row_width = row.len();
+                    first_row_width = row
+                        .iter()
+                        .map(|cell| cell.col_span.saturating_mul(cell.repeat))
+                        .fold(0usize, usize::saturating_add);
                 }
-                cells.extend(row.into_iter().map(|c| self.render_cell(&c)));
+                cells.extend(row.into_iter().map(|cell| TableCell {
+                    text: self.render_cell(&cell.text),
+                    ..cell
+                }));
             } else if let Some(last) = cells.last_mut() {
-                last.push(' ');
-                last.push_str(trimmed);
+                last.text.push(' ');
+                last.text.push_str(trimmed);
             }
         }
         if !terminated {
@@ -514,7 +520,7 @@ impl<'a> AsciiDocParser<'a> {
         }
 
         let columns = expected_columns.unwrap_or(first_row_width).max(1);
-        let grid: Vec<Vec<String>> = cells.chunks(columns).map(<[String]>::to_vec).collect();
+        let grid = lay_out_table_cells(cells, columns);
         if grid.is_empty() {
             self.pending_attrs.clear();
             return;
@@ -832,6 +838,75 @@ impl<'a> AsciiDocParser<'a> {
 
         (out, annotations)
     }
+}
+
+/// Cells that spans and duplications may add to one table, on top of its source cells.
+/// An added empty position costs 1 and a duplicated cell costs 1 plus its length; the
+/// limit matches the default `max_table_cells` security limit.
+const MAX_TABLE_SPAN_BUDGET: usize = 100_000;
+
+/// Lay a table's cells out row by row on a grid `columns` wide.
+///
+/// A cell that spans columns or rows (`3+|`, `.2+|`) takes its first position and the
+/// positions it covers stay empty, so the cells after it keep their columns. A duplicated
+/// cell (`2*|`) fills that many positions with its text. Once spans and duplications
+/// have used up [`MAX_TABLE_SPAN_BUDGET`], further ones are laid out as single cells, so a
+/// huge span number cannot grow the grid without bound. Every source cell is kept.
+fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize) -> Vec<Vec<String>> {
+    let mut grid = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    // Per column, how many more rows a row span from above still covers.
+    let mut covered: Vec<usize> = Vec::new();
+    let mut budget = MAX_TABLE_SPAN_BUDGET;
+
+    for cell in cells {
+        for copy in 0..cell.repeat {
+            if copy > 0 {
+                let cost = cell.text.len().saturating_add(1);
+                if cost > budget {
+                    break;
+                }
+                budget -= cost;
+            }
+            // Close full rows and fill the positions a row span from above covers.
+            loop {
+                if row.len() >= columns {
+                    grid.push(std::mem::take(&mut row));
+                    continue;
+                }
+                match covered.get_mut(row.len()) {
+                    Some(rows) if *rows > 0 => {
+                        *rows -= 1;
+                        row.push(String::new());
+                    }
+                    _ => break,
+                }
+            }
+            let start = row.len();
+            let mut col_span = cell.col_span.min(columns - start).max(1);
+            let mut row_span = cell.row_span;
+            let cost = col_span.saturating_mul(row_span) - 1;
+            if cost > budget {
+                (col_span, row_span) = (1, 1);
+            } else {
+                budget -= cost;
+            }
+            row.push(cell.text.clone());
+            row.resize(start + col_span, String::new());
+            if row_span > 1 {
+                if covered.len() < start + col_span {
+                    covered.resize(start + col_span, 0);
+                }
+                for rows in &mut covered[start..start + col_span] {
+                    *rows = (*rows).max(row_span - 1);
+                }
+            }
+        }
+    }
+    if !row.is_empty() {
+        grid.push(row);
+    }
+    grid
 }
 
 impl Plugin for AsciiDocExtractor {

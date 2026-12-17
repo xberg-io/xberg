@@ -494,3 +494,66 @@ fn should_keep_an_escaped_pipe_inside_a_table_cell() {
     let doc = parse("|===\n|a \\| b |c\n|`x \\| y` |d\n|===\n");
     assert_eq!(doc.tables[0].cells, vec![vec!["a | b", "c"], vec!["x | y", "d"]]);
 }
+
+/// A row line may open with a cell specifier (`3+|`, `h|`, `a|`) instead of a bare `|`.
+/// Such a line starts new cells; it is not more text for the previous cell.
+#[test]
+fn should_start_cells_at_a_row_line_that_opens_with_a_cell_specifier() {
+    let doc = parse(
+        "[cols=\"1,1,1\"]\n|===\n|Model |CPU |RAM\n\n|Basic |2 cores |4 GB\n\
+         |Pro |8 cores |32 GB\n3+|Prices include VAT\nh|Max |64 cores |1 TB\n|===\n",
+    );
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![
+            vec!["Model", "CPU", "RAM"],
+            vec!["Basic", "2 cores", "4 GB"],
+            vec!["Pro", "8 cores", "32 GB"],
+            vec!["Prices include VAT", "", ""],
+            vec!["Max", "64 cores", "1 TB"],
+        ]
+    );
+}
+
+/// A specifier before a `|` mid-line belongs to the next cell, and the positions a
+/// column or row span covers stay empty so later cells keep their columns.
+#[test]
+fn should_keep_columns_aligned_across_column_and_row_spans() {
+    let doc = parse("|===\n|Region |Q1 |Q2\n\n.2+|North |10 |11\n|12 |13\n|South 2+|n/a\n|===\n");
+    assert_eq!(
+        doc.tables[0].cells,
+        vec![
+            vec!["Region", "Q1", "Q2"],
+            vec!["North", "10", "11"],
+            vec!["", "12", "13"],
+            vec!["South", "n/a", ""],
+        ]
+    );
+
+    let doc = parse("[cols=2]\n|===\n2*|same\n|a |b\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["same", "same"], vec!["a", "b"]]);
+
+    // A row span that runs past the last row adds no empty rows.
+    let doc = parse("|===\n|a\n.3+|b\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["a"], vec!["b"]]);
+}
+
+/// Cell text that merely ends in something specifier-like stays text: a specifier must
+/// follow whitespace and touch the `|`.
+#[test]
+fn should_keep_cell_text_that_only_looks_like_a_cell_specifier() {
+    let doc = parse("|===\n|Plan a |Size 3\n|x2+|y\n|===\n");
+    assert_eq!(doc.tables[0].cells, vec![vec!["Plan a", "Size 3"], vec!["x2+", "y"]]);
+}
+
+/// A span far larger than any real table is laid out as a single cell instead of
+/// allocating its whole grid.
+#[test]
+fn should_bound_the_grid_a_huge_cell_span_asks_for() {
+    for spec in ["999999999999+", ".999999999999+", "999999999999*", "1000.1000+"] {
+        let doc = parse(&format!("|===\n{spec}|x\n|y\n|===\n"));
+        let cells: usize = doc.tables[0].cells.iter().map(Vec::len).sum();
+        assert!(cells <= MAX_TABLE_SPAN_BUDGET + 2, "{spec}: {cells} cells");
+        assert!(doc.tables[0].cells.concat().contains(&"y".to_string()), "{spec}");
+    }
+}
