@@ -311,7 +311,7 @@ fn reference_carries(table: &TableCoverage, text: &str) -> bool {
     }
     let text_words: Vec<String> = text
         .split_whitespace()
-        .map(normalize_for_table_coverage)
+        .map(table_coverage_word)
         .filter(|word| !word.is_empty())
         .collect();
     if normalized.chars().count() < MIN_CROSS_CELL_RUN_GLYPHS {
