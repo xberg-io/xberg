@@ -651,6 +651,12 @@ impl PdfImage {
     /// RGB or DeviceGray raster is moved into the result instead of copied. Every other
     /// image kind decodes exactly as `to_dynamic_image` does.
     pub fn into_dynamic_image(mut self) -> Result<image::DynamicImage> {
+        self.take_dynamic_image()
+    }
+
+    /// [`into_dynamic_image`](Self::into_dynamic_image) for a caller that still needs the
+    /// image's metadata. A moved raster leaves [`data`](Self::data) empty.
+    pub(crate) fn take_dynamic_image(&mut self) -> Result<image::DynamicImage> {
         let tinted = self.devicen_tints.is_some() || self.separation_tints.is_some();
         if !tinted && let ImageData::Raw { pixels, format } = &mut self.data {
             let pixels = std::mem::take(pixels);
