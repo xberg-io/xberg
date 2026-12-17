@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:dacb4d7def21681b8b237603d2c7b89beaf18b8ee4110175b6ea5593022f3229
-Source-Hash: blake3:79222f4e59c89eb0f7307041ed1a9898c31ac97abde72598ddeac46bedf7fb8f
+Content-Hash: blake3:06120c16c4b8d2f8a05da19cdd315690803d2a23855b28b9c52ad147bbc53906
+Source-Hash: blake3:921e26ccae675008493d36dade1165d756dd07920074e9a01ff58214a8bd328f
 Schema-Version: v1
 -->
 
@@ -16,7 +16,7 @@ Every binding shares the same shape: build an **`ExtractInput`** (from a URI or 
 **Installation:**
 
 ```bash
-go get github.com/xberg-io/xberg/packages/go
+go get github.com/xberg-io/xberg/packages/go/v2
 ```
 
 **Basic Extraction:**
@@ -28,7 +28,7 @@ import (
     "fmt"
     "log"
 
-    "github.com/xberg-io/xberg/packages/go"
+    "github.com/xberg-io/xberg/packages/go/v2"
 )
 
 func main() {
