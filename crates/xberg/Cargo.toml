@@ -1852,6 +1852,20 @@ required-features = ["structured", "pdf"]
 name = "llm_response_byte_cap"
 required-features = ["structured"]
 
+# Each test in this target needs one stage feature. Naming them here makes `--test` fail instead of
+# running zero tests when a feature set loses one. ~keep
+[[test]]
+name = "llm_stage_failure_cache"
+required-features = [
+    "captioning",
+    "chunking",
+    "classification",
+    "ner-llm",
+    "structured",
+    "summarization-llm",
+    "translation",
+]
+
 [[test]]
 name = "sqlite_input_copy_peak"
 required-features = ["sqlite"]

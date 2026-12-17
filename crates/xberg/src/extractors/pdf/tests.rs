@@ -10014,6 +10014,25 @@ async fn auto_gate_skipping_a_page_keeps_formula_recognition_on_the_pages_it_ran
     );
 }
 
+/// The native pass runs on a blocking worker, and a model that fails to load there must keep the
+/// document out of the cache of the task that waits for it.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn a_stage_failure_on_the_native_worker_reaches_the_calling_task() {
+    use crate::core::extractor::cacheability;
+
+    cacheability::scope(async {
+        super::spawn_pdf_blocking(|| {
+            cacheability::block_publication_after_untyped_stage_failure();
+            Ok(())
+        })
+        .await
+        .expect("the worker succeeds");
+        assert!(!cacheability::can_publish_outer_result());
+    })
+    .await;
+}
+
 /// ~keep A mixed PDF whose native page and scanned page each hold a table, extracted with the layout
 /// model and without the table model. The native pass and the OCR pass each raise the
 /// `pdf_tables` warning, and the returned document must carry it once.
@@ -11080,6 +11099,43 @@ mod inline_vlm_tables {
         assert_eq!(*LAST_OUTPUT_FORMAT.lock().unwrap(), Some(OutputFormat::Plain));
         let ocr_result = images[0].ocr_result.as_ref().expect("ocr result");
         assert!(ocr_result.ocr_internal_document.is_none());
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+mod inline_image_alpha {
+    use super::*;
+    use crate::core::config::OcrConfig;
+    use crate::extraction::image_ocr::test_support::{
+        PIXELS_BACKEND_NAME, PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png,
+    };
+
+    /// The inline-image route hands the backend a transparent image composited onto a
+    /// background, not the raw RGBA a backend reads without its alpha.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_reaches_ocr_composited_onto_a_background() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        crate::plugins::register_ocr_backend(backend.clone()).expect("register pixels OCR backend");
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: PIXELS_BACKEND_NAME.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage {
+            data: bytes::Bytes::from(shaped_png()),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let outcome = apply_inline_image_ocr(&mut images, &config).await;
+        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
+        outcome.expect("inline image OCR");
+
+        let read = images[0].ocr_result.as_ref().expect("ocr result");
+        assert_eq!(read.content, SHAPED_PIXELS_FLATTENED);
     }
 }
 

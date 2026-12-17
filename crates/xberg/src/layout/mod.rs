@@ -595,7 +595,8 @@ pub(crate) fn take_or_create_slanet(
 }
 
 /// ~keep The processing warning for a document whose layout pass found table regions while the table model
-/// is not available. `source` names the extraction path that skipped table recognition.
+/// is not available. `source` names the extraction path that skipped table recognition. Also keeps
+/// the document out of the extraction cache.
 #[cfg(all(
     feature = "layout-detection",
     any(feature = "pdf", feature = "ocr", feature = "ocr-wasm")
@@ -604,6 +605,7 @@ pub(crate) fn table_model_unavailable_warning(
     source: &'static str,
     model_name: &str,
 ) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed(source),
         message: std::borrow::Cow::Owned(format!(
