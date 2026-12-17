@@ -499,7 +499,10 @@ pub struct ImagePreprocessingConfig {
     /// pipeline and a block that only sets another option: omitted `target_dpi` defaults to 300.
     /// Without a preprocessing block, the default PDF render remains 150 DPI.
     ///
-    /// Explicit `images` settings and detected full-page scan density take precedence.
+    /// Precedence, highest first: an `images` block that sets any of `target_dpi`, `min_dpi`,
+    /// `max_dpi`, `max_image_dimension` or `auto_adjust_dpi`, even to its default value; the
+    /// detected full-page scan density; this value. An `images` block that sets none of them
+    /// leaves the render alone.
     /// Selected-page OCR, prepared rasters, custom backends, explicit OCR pipelines and VLM
     /// fallback retain their source-render policy. Mixed native-and-OCR routes likewise keep
     /// the source render while layout detection is active or a hidden text layer is being

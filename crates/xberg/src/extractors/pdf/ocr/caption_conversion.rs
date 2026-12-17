@@ -25,7 +25,7 @@ pub(super) fn eligible(config: &ExtractionConfig) -> bool {
     !config.use_cache
         && config.output_format == OutputFormat::Plain
         && config.redaction.is_none()
-        && config.images.is_none()
+        && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && config.ocr.as_ref().is_some_and(|ocr| {
             ocr.tesseract_config.is_none()
                 && ocr.element_config.is_none()

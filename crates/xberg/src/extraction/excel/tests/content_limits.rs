@@ -134,9 +134,8 @@ async fn should_apply_the_xlsx_text_budget_to_file_extraction_gh2321() {
         ..Default::default()
     };
     let document = extractor.extract_path(&path, XLSX_MIME, &exact).await.unwrap();
-    let pages = document.prebuilt_pages.unwrap();
-    assert_eq!(pages.len(), 1);
-    assert_eq!(pages[0].tables[0].cells, [vec![text.clone(), text]]);
+    assert_eq!(document.prebuilt_pages.unwrap().len(), 1);
+    assert_eq!(document.tables[0].cells, [vec![text.clone(), text]]);
 
     let low = ExtractionConfig {
         security_limits: Some(content_limits(WORKBOOK_TEXT_BYTES - 1)),
@@ -172,9 +171,8 @@ async fn should_apply_the_ods_formatted_text_budget_to_file_extraction_gh2321() 
         ..Default::default()
     };
     let document = extractor.extract_path(&path, ODS_MIME, &exact).await.unwrap();
-    let pages = document.prebuilt_pages.unwrap();
-    assert_eq!(pages.len(), 1);
-    assert_eq!(pages[0].tables[0].cells, [vec!["1000000".to_owned()]]);
+    assert_eq!(document.prebuilt_pages.unwrap().len(), 1);
+    assert_eq!(document.tables[0].cells, [vec!["1000000".to_owned()]]);
 
     let low = ExtractionConfig {
         security_limits: Some(content_limits(FORMATTED_BYTES - 1)),

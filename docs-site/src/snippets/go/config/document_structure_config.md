@@ -3,7 +3,7 @@ package main
 
 import (
     "fmt"
-    xberg "github.com/xberg-io/xberg/packages/go"
+    xberg "github.com/xberg-io/xberg/packages/go/v2"
 )
 
 func main() {

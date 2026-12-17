@@ -111,7 +111,7 @@ See [Rust README](https://github.com/xberg-io/xberg/tree/main/crates/xberg) for 
 <summary><strong>Go</strong></summary>
 
 ```sh
-go get github.com/xberg-io/xberg/packages/go@latest
+go get github.com/xberg-io/xberg/packages/go/v2@latest
 ```
 
 > ⚠️ The repository root is not a Go module — `go get github.com/xberg-io/xberg` will fail.
