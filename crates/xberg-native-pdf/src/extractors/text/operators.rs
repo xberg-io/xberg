@@ -28,7 +28,7 @@ pub(crate) fn ext_g_state_font(doc: &PdfDocument, resources: &Object, dict_name:
     let state = loaded_state.as_deref().unwrap_or(state).as_dict()?;
     // Only `/Font` is read: the full state parse rebuilds `/D` on every call, which a scan that
     // asks once per `gs` would repeat for every use of one large state. ~keep
-    let font = doc.resolve_object(state.get("Font")?).ok()?;
+    let font = doc.resolve_borrowed(state.get("Font")?).ok()?;
     crate::rendering::ext_gstate::parse_font(&font, doc)
 }
 
