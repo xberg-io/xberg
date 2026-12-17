@@ -47,7 +47,7 @@ permissions:
 
 jobs:
   toolchain:
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check')
     name: Toolchain baseline
     runs-on: ubuntu-latest
     steps:
@@ -55,7 +55,7 @@ jobs:
       - uses: xberg-io/actions/check-toolchain@v1
 
   governance-validation:
-    if: github.ref == 'refs/heads/main'
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check')
     name: AI governance validation
     runs-on: ubuntu-latest
     steps:
@@ -71,7 +71,7 @@ jobs:
 
   benchmark-scripts:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Benchmark script regressions
     runs-on: ubuntu-latest
     env:
@@ -114,7 +114,7 @@ jobs:
 
   plugin-freshness:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Plugin bundle freshness
     runs-on: ubuntu-latest
     env:
@@ -179,7 +179,7 @@ jobs:
 
   submodule-gitlinks:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Submodule gitlinks reachable
     runs-on: ubuntu-latest
     steps:
@@ -198,7 +198,7 @@ jobs:
 
   ruby-windows-features:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Ruby Windows feature agreement
     runs-on: ubuntu-latest
     steps:
@@ -215,7 +215,7 @@ jobs:
 
   ffi-declaration-parity:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Hand-declared FFI surfaces match the emitted header
     runs-on: ubuntu-latest
     steps:
@@ -238,7 +238,7 @@ jobs:
 
   alef-readme-paths:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Alef readme/docs paths resolve
     runs-on: ubuntu-latest
     env:
@@ -308,7 +308,7 @@ jobs:
 
   alef-bindings-freshness:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Alef-generated bindings freshness
     runs-on: ubuntu-latest
     env:
@@ -456,7 +456,7 @@ jobs:
 
   e2e-freshness:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Generated e2e suites freshness
     runs-on: ubuntu-latest
     env:
@@ -569,7 +569,7 @@ jobs:
 
   docs-snippets:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     name: Docs snippets gate
     runs-on: ubuntu-latest
     steps:
@@ -671,7 +671,7 @@ jobs:
 
   validate:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.event.pull_request.draft != true) }}
     uses: xberg-io/actions/.github/workflows/reusable-validate.yml@v1
     with:
       # ~keep On Ubuntu 26.04 bindgen pairs the default Clang 21 headers with libclang 22.

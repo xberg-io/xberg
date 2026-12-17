@@ -78,7 +78,7 @@ env:
 
 jobs:
   python-callback-smoke:
-    if: github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.python_callback_smoke
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && github.repository == 'xberg-io/xberg' && github.event_name == 'workflow_dispatch' && inputs.python_callback_smoke
     name: Python OCR callback smoke
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -123,7 +123,7 @@ jobs:
 
   licenses:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && github.repository == 'xberg-io/xberg' &&
           (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     name: Shipped license graphs
     runs-on: ubuntu-latest
@@ -151,7 +151,7 @@ jobs:
 
   regressions:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && github.repository == 'xberg-io/xberg' &&
           (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.python_callback_smoke)) }}
     name: Focused ${{ matrix.suite }}
     runs-on: ubuntu-latest
@@ -332,7 +332,7 @@ jobs:
   # like every job of this workflow. The reference is the newest live corpus-words artifact of main. ~keep
   corpus-words:
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && github.repository == 'xberg-io/xberg' &&
           (github.event_name == 'push' ||
           (github.event_name == 'workflow_dispatch' && !inputs.python_callback_smoke)) }}
     name: Word check of the changed formats
@@ -517,7 +517,7 @@ jobs:
   # report. ~keep
   corpus-report:
     if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+      ${{ !cancelled() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && github.repository == 'xberg-io/xberg' &&
       github.event_name == 'push' && needs.corpus-words.outputs.run == 'true' &&
       (needs.corpus-words.result == 'success' || needs.corpus-words.result == 'failure') }}
     needs: [corpus-words]

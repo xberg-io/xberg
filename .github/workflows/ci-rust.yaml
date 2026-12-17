@@ -57,7 +57,7 @@ jobs:
   rust:
     name: Rust (${{ matrix.os }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ${{ matrix.os }}
     # Lint, check and qualification steps only: the unit suite and doctests moved to `rust-tests`,
     # because this job ran 253-359 minutes with them against the 360 minute limit. Without them the
@@ -273,7 +273,7 @@ jobs:
   rust-tests:
     name: Rust tests (${{ matrix.os }}, ${{ matrix.leg }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 300
     strategy:
@@ -508,7 +508,7 @@ jobs:
   rust-test-shard-coverage:
     name: Rust test shard coverage
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -557,7 +557,7 @@ jobs:
   windows-static-embeddings-link:
     name: Rust (windows-latest, static-embeddings link)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: windows-latest
     timeout-minutes: 360
     steps:
@@ -596,7 +596,7 @@ jobs:
   clippy-windows:
     name: Rust (windows-latest)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: windows-latest
     timeout-minutes: 360
     steps:
@@ -653,7 +653,7 @@ jobs:
   rust-tract-no-ort:
     name: Rust tract-only (no-ORT)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     env:
@@ -738,7 +738,7 @@ jobs:
   narrow-feature-legs:
     name: Narrow feature leg (${{ matrix.name }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -809,7 +809,7 @@ jobs:
   chunking-scaling:
     name: Chunking scaling guard
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -842,7 +842,7 @@ jobs:
   crate-packages:
     name: Crate package verification
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -882,7 +882,7 @@ jobs:
   wasm-target-check:
     name: Narrow feature leg (wasm-target, wasm32)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -924,7 +924,7 @@ jobs:
   xberg-cli-feature-legs:
     name: xberg-cli feature leg (${{ matrix.name }})
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:
@@ -1010,7 +1010,7 @@ jobs:
   ort-discovery:
     name: Dynamic ONNX Runtime discovery
     if: >-
-      ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -1071,7 +1071,7 @@ jobs:
   pdfium-engine:
     name: Rust pdfium engine (real library)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -1146,7 +1146,7 @@ jobs:
   pdfium-gating:
     name: Rust pdfium gating (no library)
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1192,7 +1192,7 @@ jobs:
   live-hf:
     name: Live HF preset tests
     if: >-
-      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+      ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/r2b-check') && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 360
     steps:
