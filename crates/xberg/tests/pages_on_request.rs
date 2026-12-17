@@ -2,7 +2,7 @@
 //! counts, confidence, quality and metadata page boundaries do not depend on it.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
-#![cfg(all(feature = "pdf", feature = "office", feature = "chunking"))]
+#![cfg(all(feature = "pdf", feature = "office", feature = "chunking", feature = "heuristics"))]
 
 mod helpers;
 
