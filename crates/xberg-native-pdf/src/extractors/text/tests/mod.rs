@@ -24,6 +24,7 @@ mod primary_tracked_gaps;
 mod redraw;
 mod run_continuation_bounds;
 mod script_gap_merge;
+mod small_caps_fold;
 mod space_span_weight;
 mod tj_array_scans;
 mod turned_runs;
