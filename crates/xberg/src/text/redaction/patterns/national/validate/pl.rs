@@ -1,5 +1,7 @@
 //! Polish identifier validators.
 
+use super::days_in_month;
+
 /// PESEL, eleven digits, per the Ministerstwo Cyfryzacji description and the ustawa o ewidencji
 /// ludności: `YYMMDD`, four serial digits and a check digit. The month carries the century as an
 /// offset (+80 for 1800-1899, +0 for 1900-1999, +20 for 2000-2099). The first ten digits are
@@ -40,15 +42,6 @@ pub(crate) fn nip(raw: &str) -> bool {
     let digits: Vec<u32> = compact.iter().map(|b| u32::from(b - b'0')).collect();
     let remainder = digits.iter().zip(WEIGHTS).map(|(d, w)| d * w).sum::<u32>() % 11;
     remainder != 10 && remainder == digits[9]
-}
-
-fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
 }
 
 #[cfg(test)]

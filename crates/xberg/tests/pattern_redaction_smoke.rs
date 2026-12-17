@@ -372,7 +372,8 @@ fn country_without_detectors_fails_validation_and_lists_supported_codes() {
     };
     let err = redaction.validate().expect_err("US has no detectors yet");
     assert!(
-        err.to_string().contains("supported: AT, DE, ES, FR, IT, NL, PL"),
+        err.to_string()
+            .contains("supported: AT, BE, DE, ES, FI, FR, IT, NL, PL, SE"),
         "{err}"
     );
 }
