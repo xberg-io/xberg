@@ -428,6 +428,8 @@ fn spawn_ocr_task(join_set: &mut tokio::task::JoinSet<OcrTaskResult>, task: Pend
             let _ = (repair_rows, resolved);
             None
         };
+        let limits = ocr_config.security_limits.clone().unwrap_or_default();
+        let image_data = crate::extraction::image_decode::flatten_alpha_for_ocr(&image_data, &limits);
 
         #[cfg(not(target_arch = "wasm32"))]
         let mut ocr_result = match &row_backend {
@@ -495,6 +497,81 @@ fn apply_ocr_result(
                 images[idx].ocr_result = None;
             }
         }
+    }
+}
+
+/// A capturing OCR backend and a transparent image shared by the tests of every OCR call site.
+#[cfg(all(test, feature = "ocr", feature = "tokio-runtime"))]
+pub(crate) mod test_support {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+
+    use crate::core::config::OcrConfig;
+    use crate::plugins::{OcrBackend, OcrBackendType, Plugin};
+    use crate::types::ExtractedDocument;
+
+    pub(crate) const PIXELS_BACKEND_NAME: &str = "decoded-pixels-ocr-test-backend";
+
+    /// Answers with the RGB samples of the image it is handed and keeps every set it was handed.
+    #[derive(Default)]
+    pub(crate) struct PixelsBackend {
+        pub(crate) seen: Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl Plugin for PixelsBackend {
+        fn name(&self) -> &str {
+            PIXELS_BACKEND_NAME
+        }
+
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl OcrBackend for PixelsBackend {
+        async fn process_image(&self, image_bytes: &[u8], _config: &OcrConfig) -> crate::Result<ExtractedDocument> {
+            let pixels = image::load_from_memory(image_bytes)
+                .expect("decode OCR input")
+                .into_rgb8()
+                .into_raw();
+            self.seen.lock().expect("seen lock").push(pixels.clone());
+            Ok(ExtractedDocument {
+                content: format!("{pixels:?}"),
+                ..Default::default()
+            })
+        }
+
+        fn supports_language(&self, _lang: &str) -> bool {
+            true
+        }
+
+        fn backend_type(&self) -> OcrBackendType {
+            OcrBackendType::Custom
+        }
+    }
+
+    /// What [`PixelsBackend`] reads from [`shaped_png`] once the alpha is composited onto white
+    /// for the black ink: a black pixel and a white one.
+    pub(crate) const SHAPED_PIXELS_FLATTENED: &str = "[0, 0, 0, 255, 255, 255]";
+
+    /// A flat black layer shaped only by its alpha: one opaque pixel and one transparent one.
+    pub(crate) fn shaped_png() -> Vec<u8> {
+        let shaped = image::GrayAlphaImage::from_fn(2, 1, |x, _| image::LumaA([0, if x == 0 { 255 } else { 0 }]));
+        let mut png = Vec::new();
+        shaped
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("encode PNG");
+        png
     }
 }
 
@@ -822,6 +899,37 @@ mod tests {
         fn backend_type(&self) -> OcrBackendType {
             OcrBackendType::Custom
         }
+    }
+
+    /// A soft-masked PDF image can be a flat black color layer whose shape is only in its alpha.
+    /// A backend drops alpha, so it must be handed the shape on a contrasting background.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn transparent_image_reaches_ocr_composited_onto_a_background() {
+        crate::plugins::register_ocr_backend(Arc::new(test_support::PixelsBackend::default()))
+            .expect("register pixels OCR backend");
+        let _registration = RegistrationGuard(test_support::PIXELS_BACKEND_NAME);
+        let png = test_support::shaped_png();
+        let config = crate::core::config::ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: test_support::PIXELS_BACKEND_NAME.to_string(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let images = vec![ExtractedImage {
+            data: Bytes::from(png.clone()),
+            format: Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let images = process_images_with_ocr(images, &config, &Default::default(), &mut Vec::new(), None)
+            .await
+            .expect("embedded-image OCR must succeed");
+
+        let read = images[0].ocr_result.as_ref().expect("OCR result");
+        assert_eq!(read.content, test_support::SHAPED_PIXELS_FLATTENED);
+        assert_eq!(images[0].data, png, "the returned image keeps its alpha");
     }
 
     /// Issue #3260: a PDF paints one image XObject on every page, and extraction yields one

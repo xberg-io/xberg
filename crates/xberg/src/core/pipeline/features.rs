@@ -4,6 +4,8 @@
 //! embedding generation, and language detection.
 
 use crate::Result;
+#[cfg(feature = "chunking")]
+use crate::chunking::vectors::EmbeddingMemo;
 use crate::core::config::ExtractionConfig;
 #[cfg(feature = "chunking")]
 use crate::types::PageBoundary;
@@ -437,19 +439,24 @@ fn attach_chunk_vectors(
     result: &mut ExtractedDocument,
     chunking_config: &crate::core::config::ChunkingConfig,
     config: &ExtractionConfig,
+    memo: &EmbeddingMemo,
 ) {
-    let _ = config;
+    let _ = (config, memo);
 
     #[cfg(feature = "embeddings")]
     if let Some(ref embedding_config) = chunking_config.embedding
         && let Some(ref mut chunks) = result.chunks
     {
-        match crate::embeddings::generate_embeddings_for_chunks(chunks, embedding_config, &|| {
-            time_limit_reached(config)
-        }) {
+        match crate::embeddings::generate_embeddings_for_chunks(
+            chunks,
+            embedding_config,
+            &|| time_limit_reached(config),
+            memo,
+        ) {
             Ok(true) => {}
             Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "chunk embeddings"),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 tracing::warn!("Embedding generation failed: {e}. Check that ONNX Runtime is installed.");
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("embedding"),
@@ -480,6 +487,7 @@ fn attach_chunk_vectors(
             Ok(true) => {}
             Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "sparse chunk embeddings"),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 tracing::warn!("Sparse-embedding generation failed: {e}. Check that ONNX Runtime is installed.");
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("sparse_embedding"),
@@ -514,6 +522,7 @@ fn attach_chunk_vectors(
                 "late-interaction chunk vectors",
             ),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 tracing::warn!("Late-interaction generation failed: {e}. Check that ONNX Runtime is installed.");
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("late_interaction"),
@@ -554,6 +563,27 @@ pub(super) fn execute_chunking(
     let _ = heading_source_override;
 
     #[cfg(feature = "chunking")]
+    execute_chunking_with_memo(result, config, heading_source_override, &EmbeddingMemo::default())?;
+
+    #[cfg(not(feature = "chunking"))]
+    if config.chunking.is_some() {
+        result.processing_warnings.push(ProcessingWarning {
+            source: Cow::Borrowed("chunking"),
+            message: Cow::Borrowed("Chunking feature not enabled"),
+        });
+    }
+
+    Ok(())
+}
+
+/// [`execute_chunking`] that shares already computed dense vectors through `memo`.
+#[cfg(feature = "chunking")]
+fn execute_chunking_with_memo(
+    result: &mut ExtractedDocument,
+    config: &ExtractionConfig,
+    heading_source_override: Option<&str>,
+    memo: &EmbeddingMemo,
+) -> Result<()> {
     if let Some(ref chunking_config) = config.chunking {
         // Synchronous stage — `entered()` is safe here because no `.await` follows.
         #[cfg(feature = "otel")]
@@ -584,7 +614,7 @@ pub(super) fn execute_chunking(
                     )),
                 });
             }
-            attach_chunk_vectors(result, &resolved_config, config);
+            attach_chunk_vectors(result, &resolved_config, config, memo);
 
             return Ok(());
         }
@@ -661,6 +691,7 @@ pub(super) fn execute_chunking(
             effective_page_boundaries,
             heading_source,
             &|| time_limit_reached(config),
+            memo,
         ) {
             Ok(chunking_result) => {
                 result.chunks = Some(chunking_result.chunks);
@@ -718,24 +749,17 @@ pub(super) fn execute_chunking(
                     crate::chunking::page_spans::populate_page_span_bboxes(chunks, structure);
                 }
 
-                attach_chunk_vectors(result, chunking_config, config);
+                attach_chunk_vectors(result, chunking_config, config, memo);
             }
             Err(crate::XbergError::Cancelled) => report_stage_cut(&mut result.processing_warnings, config, "chunking"),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("chunking"),
                     message: Cow::Owned(e.to_string()),
                 });
             }
         }
-    }
-
-    #[cfg(not(feature = "chunking"))]
-    if config.chunking.is_some() {
-        result.processing_warnings.push(ProcessingWarning {
-            source: Cow::Borrowed("chunking"),
-            message: Cow::Borrowed("Chunking feature not enabled"),
-        });
     }
 
     Ok(())
@@ -749,6 +773,8 @@ pub(super) fn execute_chunking(
 pub(super) struct ProvisionalChunks {
     fingerprint: Option<Vec<ChunkFingerprint>>,
     vector_stages: Option<ChunkVectorSplit>,
+    /// Dense vectors from the provisional pass, so the final pass does not embed them again.
+    memo: EmbeddingMemo,
 }
 
 #[cfg(not(feature = "chunking"))]
@@ -854,11 +880,13 @@ pub(super) fn execute_provisional_chunking(
     {
         let vector_stages = split_chunk_vectors(config);
         let pass_config = vector_stages.as_ref().map_or(config, |split| &split.chunking_pass);
-        execute_chunking(result, pass_config, heading_source_override)?;
+        let memo = EmbeddingMemo::default();
+        execute_chunking_with_memo(result, pass_config, heading_source_override, &memo)?;
         let fingerprint = result.chunks.as_deref().map(chunk_fingerprints);
         Ok(Some(ProvisionalChunks {
             fingerprint,
             vector_stages,
+            memo,
         }))
     }
     #[cfg(not(feature = "chunking"))]
@@ -878,6 +906,7 @@ pub(super) fn execute_final_chunking(
     config: &ExtractionConfig,
     heading_source_override: Option<&str>,
     provisional: Option<ProvisionalChunks>,
+    redaction_masked: bool,
 ) -> Result<()> {
     #[cfg(feature = "chunking")]
     if let Some(provisional) = provisional {
@@ -886,10 +915,21 @@ pub(super) fn execute_final_chunking(
             .vector_stages
             .as_ref()
             .map_or(config, |split| &split.chunking_pass);
-        execute_chunking(result, pass_config, heading_source_override)?;
+        execute_chunking_with_memo(result, pass_config, heading_source_override, &provisional.memo)?;
         if let Some(mut processed) = processed {
             match result.chunks.as_mut() {
                 Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
+                    // Fresh chunking reads redacted content when anything was masked, so keep its
+                    // heading metadata even when processor edits let the provisional chunks stay.
+                    if redaction_masked {
+                        for (chunk, fresh_chunk) in processed.iter_mut().zip(fresh.iter()) {
+                            chunk.metadata.heading_context = fresh_chunk.metadata.heading_context.clone();
+                            chunk
+                                .metadata
+                                .heading_path
+                                .clone_from(&fresh_chunk.metadata.heading_path);
+                        }
+                    }
                     result.chunks = Some(processed);
                 }
                 Some(fresh) => carry_classifications(&processed, fresh),
@@ -899,12 +939,12 @@ pub(super) fn execute_final_chunking(
         if let Some(split) = provisional.vector_stages
             && let Some(chunking) = split.deferred.chunking.as_ref()
         {
-            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred);
+            attach_chunk_vectors(result, &chunking.resolve_preset(), &split.deferred, &provisional.memo);
         }
         return Ok(());
     }
     #[cfg(not(feature = "chunking"))]
-    let _ = provisional;
+    let _ = (provisional, redaction_masked);
     execute_chunking(result, config, heading_source_override)
 }
 
@@ -2213,6 +2253,52 @@ mod tests {
             chunks[0].metadata.token_count,
             Some(code_text.split_whitespace().count()),
             "code chunk token_count must be populated from the registered tokenizer backend"
+        );
+    }
+
+    #[test]
+    fn retained_provisional_chunks_take_fresh_headings_when_redaction_masked_anything() {
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                chunker_type: crate::core::config::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: "Contact Jane Doe\nBody".to_string(),
+            ..Default::default()
+        };
+        let heading_source = "# Contact Jane Doe\n\nBody";
+        let provisional = execute_provisional_chunking(&mut result, &config, Some(heading_source), true)
+            .expect("provisional chunking succeeds")
+            .expect("provisional chunks are active");
+        let provisional_chunks = result.chunks.as_ref().expect("provisional chunks exist");
+        assert_eq!(provisional_chunks[0].metadata.heading_path, ["Contact Jane Doe"]);
+
+        result.redaction_report = Some(crate::types::redaction::RedactionReport {
+            findings: vec![],
+            total_redacted: 1,
+        });
+        execute_final_chunking(&mut result, &config, None, Some(provisional), true).expect("final chunking succeeds");
+
+        let chunks = result.chunks.as_ref().expect("final chunks exist");
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.heading_context.is_none()),
+            "{:?}",
+            chunks
+                .iter()
+                .map(|chunk| &chunk.metadata.heading_context)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.heading_path.is_empty()),
+            "{:?}",
+            chunks
+                .iter()
+                .map(|chunk| &chunk.metadata.heading_path)
+                .collect::<Vec<_>>()
         );
     }
 }

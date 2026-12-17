@@ -26,7 +26,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::document::PdfDocument;
+use crate::document::{PdfDocument, ResolvedObject};
 use crate::object::Object;
 
 /// Compute the document's default-off OCG names per ISO 32000-1 §8.11.4.
@@ -46,7 +46,7 @@ use crate::object::Object;
 /// `default_off | excluded_layers` to get the effective "off" set for filtering.
 pub fn compute_default_off_ocgs(doc: &PdfDocument) -> HashSet<String> {
     let mut off = HashSet::new();
-    let catalog = match doc.catalog() {
+    let catalog = match doc.catalog_shared() {
         Ok(c) => c,
         Err(_) => return off,
     };
@@ -89,12 +89,8 @@ pub fn compute_default_off_ocgs(doc: &PdfDocument) -> HashSet<String> {
     off
 }
 
-fn resolve_indirect(obj: Option<&Object>, doc: &PdfDocument) -> Option<Object> {
-    let obj = obj?;
-    match obj.as_reference() {
-        Some(r) => doc.load_object(r).ok(),
-        None => Some(obj.clone()),
-    }
+fn resolve_indirect<'a>(obj: Option<&'a Object>, doc: &PdfDocument) -> Option<ResolvedObject<'a>> {
+    doc.resolve_borrowed(obj?).ok()
 }
 
 fn collect_ocg_name_set(arr_obj: Option<&Object>, doc: &PdfDocument) -> HashSet<String> {
@@ -108,12 +104,8 @@ fn collect_ocg_name_set(arr_obj: Option<&Object>, doc: &PdfDocument) -> HashSet<
         None => return names,
     };
     for item in arr {
-        let resolved = match item.as_reference() {
-            Some(r) => match doc.load_object(r) {
-                Ok(o) => o,
-                Err(_) => continue,
-            },
-            None => item.clone(),
+        let Ok(resolved) = doc.resolve_borrowed(item) else {
+            continue;
         };
         if let Some(d) = resolved.as_dict() {
             if let Some(Object::Name(n)) = d.get("Name") {
@@ -243,13 +235,8 @@ fn collect_ocmd_ocg_names(ocgs_obj: &Object, doc: &PdfDocument) -> Vec<Object> {
 
     let mut names = Vec::with_capacity(refs.len());
     for obj in refs {
-        let resolved = if let Some(r) = obj.as_reference() {
-            match doc.load_object(r) {
-                Ok(o) => o,
-                Err(_) => continue,
-            }
-        } else {
-            obj.clone()
+        let Ok(resolved) = doc.resolve_borrowed(obj) else {
+            continue;
         };
         if let Some(d) = resolved.as_dict()
             && let Some(name_obj) = d.get("Name")
@@ -316,10 +303,7 @@ fn evaluate_visibility_expression(expr: &Object, doc: &PdfDocument, excluded: &H
             return true; // permissive: don't suppress on malformed/circular input ~keep
         }
 
-        let resolved = match expr.as_reference() {
-            Some(r) => doc.load_object(r).unwrap_or_else(|_| expr.clone()),
-            None => expr.clone(),
-        };
+        let resolved = doc.resolve_borrowed(expr).unwrap_or(ResolvedObject::Direct(expr));
 
         if let Some(d) = resolved.as_dict() {
             if let Some(name) = d.get("Name") {
@@ -387,13 +371,8 @@ pub fn annotation_is_excluded(oc_obj: &Object, doc: &PdfDocument, excluded: &Has
     if excluded.is_empty() {
         return false;
     }
-    let resolved = if let Some(r) = oc_obj.as_reference() {
-        match doc.load_object(r) {
-            Ok(o) => o,
-            Err(_) => return false,
-        }
-    } else {
-        oc_obj.clone()
+    let Ok(resolved) = doc.resolve_borrowed(oc_obj) else {
+        return false;
     };
     let dict = match resolved.as_dict() {
         Some(d) => d,

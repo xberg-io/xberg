@@ -7,10 +7,12 @@
 //! - **Document header**: `= Title`, the implicit author line, and `:attribute: value`
 //!   entries (attributes are also substituted into body text as `{name}` references).
 //! - **Sections**: `== `, `=== ` … `====== ` become real headings at the matching level.
-//! - **Lists**: `*`/`-` unordered and `.` ordered items, including nesting depth.
+//! - **Lists**: `*`/`-` unordered and `.` ordered items, including nesting depth, and
+//!   explicitly numbered ordered items (`1.`), which keep their source number.
 //! - **Delimited blocks**: `----` listing blocks (with the language from a preceding
 //!   `[source,lang]` attribute line), `....` literal blocks, `____` quote blocks and
 //!   `====` example blocks.
+//! - **Breaks**: `<<<` becomes a page break and the `'''` thematic break is dropped.
 //! - **Admonitions**: both the inline `NOTE: text` form and the `[NOTE]` + `====` block
 //!   form.
 //! - **Tables**: `|===` delimited tables, including multi-line rows, become structured
@@ -39,9 +41,10 @@ use std::borrow::Cow;
 
 mod syntax;
 use syntax::{
-    MathNotation, can_close_macro, count_columns, is_delimiter, list_marker, macro_delimiters, parse_attribute_entry,
-    parse_block_attributes, parse_block_title, parse_constrained_span, parse_inline_macro, parse_link_macro,
-    parse_math_macro, parse_passthrough, section_level, single_attribute, split_inline_admonition, split_table_row,
+    MathNotation, block_list_marker, can_close_macro, count_columns, is_delimiter, is_layout_break, list_marker,
+    macro_delimiters, numbered_list_label, parse_attribute_entry, parse_block_attributes, parse_block_title,
+    parse_constrained_span, parse_inline_macro, parse_link_macro, parse_math_macro, parse_passthrough, section_level,
+    single_attribute, split_inline_admonition, split_table_row,
 };
 
 /// Inline admonition labels recognised in the `LABEL: text` form.
@@ -86,6 +89,8 @@ struct AsciiDocParser<'a> {
     builder: InternalDocumentBuilder,
     /// Open list nesting: one entry per level, `true` when that level is ordered.
     list_stack: Vec<bool>,
+    /// Whether the open run of lists holds an explicitly numbered item.
+    in_numbered_list: bool,
     /// Document attributes from `:name: value` entries, used for `{name}` substitution.
     attributes: AHashMap<String, String>,
     /// Comma-separated values of the most recent `[...]` block attribute line.
@@ -107,6 +112,7 @@ impl<'a> AsciiDocParser<'a> {
             index: 0,
             builder: InternalDocumentBuilder::new("asciidoc"),
             list_stack: Vec::new(),
+            in_numbered_list: false,
             attributes: AHashMap::new(),
             pending_attrs: Vec::new(),
             pending_title: None,
@@ -228,6 +234,9 @@ impl<'a> AsciiDocParser<'a> {
             self.index += 1;
             return;
         }
+        if self.parse_break(trimmed) {
+            return;
+        }
         if let Some(entry) = parse_attribute_entry(trimmed) {
             self.attributes.insert(entry.0, entry.1);
             self.index += 1;
@@ -275,11 +284,30 @@ impl<'a> AsciiDocParser<'a> {
             self.index += 1;
             return;
         }
-        if let Some((depth, ordered)) = list_marker(trimmed) {
+        if let Some((depth, ordered)) = block_list_marker(trimmed) {
             self.parse_list_item(depth, ordered, trimmed);
             return;
         }
         self.parse_paragraph();
+    }
+
+    /// Consume a `<<<` page break or `'''` thematic break line, returning whether it was one.
+    ///
+    /// Break lines are honored only where a block starts: inside a paragraph or a list
+    /// item Asciidoctor keeps them as text. ~keep
+    fn parse_break(&mut self, trimmed: &str) -> bool {
+        let page_break = is_layout_break(trimmed, '<');
+        if !page_break && !is_layout_break(trimmed, '\'') {
+            return false;
+        }
+        self.close_lists();
+        if page_break {
+            self.builder.push_page_break();
+        }
+        self.index += 1;
+        self.pending_attrs.clear();
+        self.pending_title = None;
+        true
     }
 
     fn parse_section_heading(&mut self, level: usize, trimmed: &str) {
@@ -441,7 +469,7 @@ impl<'a> AsciiDocParser<'a> {
         let idx = self.builder.push_admonition(kind, None, None);
         let (text, annotations) = self.parse_inline(body.trim());
         if !text.is_empty() {
-            self.builder.set_text(idx, &text);
+            self.builder.set_admonition_body(idx, &text);
         }
         if !annotations.is_empty() {
             self.builder.set_annotations(idx, annotations);
@@ -500,6 +528,8 @@ impl<'a> AsciiDocParser<'a> {
 
     fn parse_list_item(&mut self, depth: usize, ordered: bool, trimmed: &str) {
         self.open_lists(depth, ordered);
+        let label = numbered_list_label(trimmed);
+        self.in_numbered_list |= label.is_some();
         let content = trimmed
             .split_once(char::is_whitespace)
             .map_or("", |(_, rest)| rest)
@@ -508,7 +538,12 @@ impl<'a> AsciiDocParser<'a> {
         self.index += 1;
         while let Some(next) = self.lines.get(self.index).copied() {
             let next_trimmed = next.trim();
-            if next_trimmed.is_empty() || list_marker(next_trimmed).is_some() || section_level(next_trimmed).is_some() {
+            // Outside a numbered list, a wrapped line such as `2024. It grew.` is item text ~keep
+            if next_trimmed.is_empty()
+                || list_marker(next_trimmed).is_some()
+                || (self.in_numbered_list && numbered_list_label(next_trimmed).is_some())
+                || section_level(next_trimmed).is_some()
+            {
                 break;
             }
             text.push(' ');
@@ -516,7 +551,10 @@ impl<'a> AsciiDocParser<'a> {
             self.index += 1;
         }
         let (text, annotations) = self.parse_inline(&text);
-        self.builder.push_list_item(&text, ordered, annotations, None, None);
+        let index = self.builder.push_list_item(&text, ordered, annotations, None, None);
+        if let Some(label) = label {
+            self.builder.set_list_item_source_label(index, label);
+        }
         self.pending_attrs.clear();
         self.pending_title = None;
     }
@@ -617,6 +655,7 @@ impl<'a> AsciiDocParser<'a> {
             self.builder.end_list();
             self.list_stack.pop();
         }
+        self.in_numbered_list = false;
     }
 
     fn pending_source_language(&self) -> Option<String> {

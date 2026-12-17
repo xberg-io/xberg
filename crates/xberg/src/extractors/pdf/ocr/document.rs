@@ -3044,6 +3044,56 @@ pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::Internal
     flip_document_bboxes_to_bottom_left(doc, height);
 }
 
+/// Scale the elements a whole-document OCR run assembled from raster-pixel paragraphs into page
+/// points (#4347). `page_scale` returns `None` for a page whose boxes are already in points.
+/// Table elements are skipped: their boxes come from the page's tables, placed in points earlier.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(super) fn scale_assembled_ocr_bboxes(
+    doc: &mut crate::types::internal::InternalDocument,
+    page_scale: impl Fn(u32) -> Option<(f64, f64)>,
+) {
+    for element in &mut doc.elements {
+        if matches!(element.kind, crate::types::internal::ElementKind::Table { .. }) {
+            continue;
+        }
+        if let Some((scale_x, scale_y)) = element.page.and_then(&page_scale)
+            && let Some(bbox) = element.bbox.as_mut()
+        {
+            bbox.x0 *= scale_x;
+            bbox.x1 *= scale_x;
+            bbox.y0 *= scale_y;
+            bbox.y1 *= scale_y;
+        }
+    }
+}
+
+/// Points per raster pixel, per axis, for `page` of a whole-document OCR run (#4347); `None` when
+/// the page's boxes need no scaling. That is a page whose structured OCR document is already in
+/// points (`in_points`), a page outside the run, one with no recorded raster or one with an empty
+/// raster. `page_size_pt` returns the width and height in points of the zero-based page index.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(super) fn assembled_page_scale(
+    page: u32,
+    in_points: bool,
+    page_index_offset: usize,
+    rasters: &[Option<(u32, u32)>],
+    page_size_pt: impl FnOnce(usize) -> (f32, f32),
+) -> Option<(f64, f64)> {
+    if in_points {
+        return None;
+    }
+    let index = (page as usize).checked_sub(page_index_offset + 1)?;
+    let (width_px, height_px) = rasters.get(index).copied().flatten()?;
+    if width_px == 0 || height_px == 0 {
+        return None;
+    }
+    let (width_pt, height_pt) = page_size_pt(index);
+    Some((
+        f64::from(width_pt) / f64::from(width_px),
+        f64::from(height_pt) / f64::from(height_px),
+    ))
+}
+
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 fn flip_document_bboxes_to_bottom_left(doc: &mut crate::types::internal::InternalDocument, height: f64) {
     for element in &mut doc.elements {

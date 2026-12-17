@@ -973,14 +973,26 @@ fn has_rtl_content(previous: &xberg_native_pdf::layout::TextSpan, span: &xberg_n
         || span.rtl_draw_logical
 }
 
+/// What one page fixes about its line and paragraph breaks.
+#[derive(Clone, Copy)]
+struct PageBreaks {
+    paragraph_gap_threshold: f32,
+    allow_ltr_row_resets: bool,
+    body: column_change::LineType,
+}
+
 fn append_span_separator(
     text: &mut String,
     previous: &xberg_native_pdf::layout::TextSpan,
     current: OrderedSpan<'_>,
-    paragraph_gap_threshold: f32,
-    allow_ltr_row_resets: bool,
+    breaks: PageBreaks,
     notes: &HashMap<&str, &xberg_native_pdf::layout::TextSpan>,
 ) {
+    let PageBreaks {
+        paragraph_gap_threshold,
+        allow_ltr_row_resets,
+        body,
+    } = breaks;
     if current.glue_to_previous {
         return;
     }
@@ -1007,7 +1019,7 @@ fn append_span_separator(
 
     let reset_threshold = previous.font_size.max(span.font_size) * ROW_RESET_MIN_BACKTRACK_EMS;
     if allow_ltr_row_resets && is_ltr_pair(previous, span) && span_start < previous_start - reset_threshold {
-        if baseline_gap > paragraph_gap_threshold {
+        if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body) {
             text.push_str("\n\n");
         } else {
             text.push('\n');
@@ -1043,7 +1055,8 @@ fn append_span_separator(
         } else {
             append_visual_word_gap(text, visual_gap, span.font_size);
         }
-    } else if baseline_gap > paragraph_gap_threshold {
+    } else if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body)
+    {
         text.push_str("\n\n");
     } else {
         text.push('\n');
@@ -1192,6 +1205,7 @@ fn assemble_ordered_page_text<'a>(
         heights[heights.len() / 2]
     };
     let paragraph_gap_threshold = median_height * 1.5;
+    let body = column_change::LineType::body_of(spans);
 
     tracing::debug!(
         span_count = spans.len(),
@@ -1213,8 +1227,11 @@ fn assemble_ordered_page_text<'a>(
                 &mut text,
                 prev,
                 current,
-                paragraph_gap_threshold,
-                allow_ltr_row_resets,
+                PageBreaks {
+                    paragraph_gap_threshold,
+                    allow_ltr_row_resets,
+                    body,
+                },
                 notes,
             );
         }
@@ -1481,6 +1498,17 @@ const MAX_REDIRECT_DISTANCE_FRACTION: f32 = 0.25;
 // inside a table. Consulted only for a split that `MIN_DENSE_COLUMN_SPLIT_LINES` lines already
 // run through, i.e. one that demonstrably sits inside a column. ~keep
 const MAX_GUTTER_CROSSING_LINES: usize = 1;
+
+// The step, in points, between the starting points of the gutter recovery on a page with a sheared
+// span. It is the resolution of the scan. A start slides to the shared gap only from inside the
+// stretch where six or more lines each hold a gap as wide as a gutter. A stretch narrower than the
+// step can lie between two starts, and then the scan misses the shared gap. ~keep
+const RECOVERY_START_STEP_PTS: f32 = 2.0;
+
+// The most starting points the gutter recovery tries on one page. The widest page the PDF format allows in
+// default user space, 14,400pt, needs 3,601 starts at `RECOVERY_START_STEP_PTS` across its reach. A page whose
+// reach needs more starts keeps its split, so the work of the scan has a fixed ceiling. ~keep
+const MAX_RECOVERY_STARTS: u32 = 4096;
 
 /// The largest share of the lines *outside* the band the corridor search is scoped to that may
 /// disagree with the incoming split and still leave it read as the page's own gutter.
@@ -2027,6 +2055,72 @@ fn slide_split_along_its_gutter(
     }
 }
 
+/// Recover the gutter on a page that holds a sheared span, when the split sits inside a column.
+///
+/// The width of a sheared span follows its advance, and a vote for the split can shift by a few
+/// points as a result. A split that `MIN_DENSE_COLUMN_SPLIT_LINES` lines or more cross is then inside
+/// a column, and `slide_split_along_its_gutter` moves it only when enough lines hold a gap around the
+/// split itself. This pass starts the same slide from every point within the redirect reach and takes
+/// the stretch that the fewest lines cross, nearest to the split first, among the stretches that at most
+/// `MAX_GUTTER_CROSSING_LINES` lines cross and whose two sides read as columns. A page with no such
+/// stretch keeps the split it had. A page with no sheared span keeps it too.
+///
+/// Each start is a whole number of steps from the first, and the scan tries at most `MAX_RECOVERY_STARTS`
+/// of them. A page whose reach needs more starts, whose split or width is not finite, or whose coordinates
+/// are too large for a step to move a start keeps the split. ~keep
+fn recover_split_crossed_by_many_lines(
+    spans: &[xberg_native_pdf::layout::TextSpan],
+    lines: &[SpanLine],
+    furniture_width: f32,
+    min_gutter: f32,
+    page_width: f32,
+    split_x: f32,
+) -> f32 {
+    if !spans.iter().any(|span| span.sheared) {
+        return split_x;
+    }
+    let body_lines: Vec<&SpanLine> = lines
+        .iter()
+        .filter(|line| !line_has_width_furniture(spans, line, furniture_width))
+        .collect();
+    let crossing = |x: f32| body_lines.iter().filter(|line| line_crosses(spans, line, x)).count();
+    let crossing_now = crossing(split_x);
+    if crossing_now < MIN_DENSE_COLUMN_SPLIT_LINES {
+        return split_x;
+    }
+    let reach = page_width * MAX_REDIRECT_DISTANCE_FRACTION;
+    let first = split_x - reach;
+    let steps = ((split_x + reach - first) / RECOVERY_START_STEP_PTS).floor();
+    // The comparison is false for NaN, so a split or a width that is not finite keeps the split too. ~keep
+    if !(..MAX_RECOVERY_STARTS as f32).contains(&steps) {
+        return split_x;
+    }
+    let mut best: Option<(usize, f32, f32)> = None;
+    let mut previous = f32::NEG_INFINITY;
+    for index in 0..=steps as u32 {
+        let start = first + index as f32 * RECOVERY_START_STEP_PTS;
+        if start <= previous {
+            // At this coordinate an f32 is coarser than the step, so the starts no longer advance. ~keep
+            return split_x;
+        }
+        previous = start;
+        let slid = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, start);
+        if slid != start && (slid - split_x).abs() <= reach {
+            let (count, distance) = (crossing(slid), (slid - split_x).abs());
+            let ranks_better = best.is_none_or(|(best_count, best_distance, _)| {
+                count < best_count || (count == best_count && distance < best_distance)
+            });
+            if ranks_better
+                && count <= MAX_GUTTER_CROSSING_LINES
+                && both_sides_are_columns(spans, lines, furniture_width, slid)
+            {
+                best = Some((count, distance, slid));
+            }
+        }
+    }
+    best.map_or(split_x, |(_, _, x)| x)
+}
+
 /// The internal gap of `line`, at least `min_gutter` wide, that holds `x`.
 fn gap_around(
     spans: &[xberg_native_pdf::layout::TextSpan],
@@ -2109,6 +2203,7 @@ fn redirect_split_out_of_content(
     let furniture_width = page_width * FULL_WIDTH_FURNITURE_FRACTION;
     let min_gutter = (page_width * MIN_DENSE_COLUMN_GUTTER_FRACTION).max(MIN_DENSE_COLUMN_GUTTER_PTS);
     let split_x = slide_split_along_its_gutter(spans, lines, furniture_width, min_gutter, split_x);
+    let split_x = recover_split_crossed_by_many_lines(spans, lines, furniture_width, min_gutter, page_width, split_x);
     let cuts_a_span = spans
         .iter()
         .any(|span| span.bbox.left() < split_x && span.bbox.right() > split_x);
@@ -3892,6 +3987,9 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
     cleaned
 }
 
+#[path = "text/column_change.rs"]
+pub(crate) mod column_change;
+
 #[path = "text/line_wrap_hyphens.rs"]
 mod line_wrap_hyphens;
 
@@ -3905,6 +4003,10 @@ mod span_carrier_tests;
 #[cfg(test)]
 #[path = "text/script_break_tests.rs"]
 mod script_break_tests;
+
+#[cfg(test)]
+#[path = "text/sheared_gutter_tests.rs"]
+mod sheared_gutter_tests;
 
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "text/time_limit_tests.rs"]
@@ -4966,7 +5068,7 @@ mod tests {
 
         assert_eq!(
             assemble_page_text(&spans),
-            "left-top\n\nleft-bottom\n\nright-top\n\nright-bottom"
+            "left-top\n\nleft-bottom\nright-top\n\nright-bottom"
         );
     }
 
@@ -5122,8 +5224,10 @@ mod tests {
     fn dense_two_column_spans() -> Vec<TextSpan> {
         const LEFT_X: f32 = 60.0;
         const RIGHT_X: f32 = 320.0;
-        let left_heading = span_with_width("Funding", LEFT_X, 830.0, 70.0, 11.0, 11.0);
-        let right_heading = span_with_width("References", RIGHT_X, 830.0, 90.0, 11.0, 11.0);
+        let mut left_heading = span_with_width("Funding", LEFT_X, 830.0, 70.0, 11.0, 11.0);
+        let mut right_heading = span_with_width("References", RIGHT_X, 830.0, 90.0, 11.0, 11.0);
+        left_heading.font_weight = xberg_native_pdf::layout::FontWeight::Bold;
+        right_heading.font_weight = xberg_native_pdf::layout::FontWeight::Bold;
         let left_body = [
             "The committee reviewed annual budget totals",
             "and approved new funding for the coming year",

@@ -272,6 +272,7 @@ fn cached_whole_image_after_layout_error(
             )));
         }
     };
+    crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
     tracing::warn!(
         %error,
         "Layout-region OCR failed after whole-image OCR succeeded; retaining whole-image output"
@@ -1120,6 +1121,7 @@ async fn recognize_assembled_formula_regions(
             Err(crate::formula_recognition::FormulaError::Cancelled) => return,
             Err(error) => {
                 tracing::warn!(error = %error, "cached-path formula recognition failed; keeping OCR text");
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                 doc.processing_warnings
                     .push(crate::ort_discovery::provider_failure_warning(
                         "formula_recognition",
@@ -1228,6 +1230,7 @@ async fn extract_layout_regions(
                 Ok((None, recovery)) => processing_warnings.extend(recovery),
                 Err(error) => {
                     tracing::warn!(error = %error, "formula recognition failed; using OCR text for the region");
+                    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                     // The source keeps its published spelling: clients filter warnings by it. ~keep
                     processing_warnings.push(crate::ort_discovery::provider_failure_warning(
                         "formula-recognition",
@@ -3155,6 +3158,7 @@ async fn recognize_cached_image_tables(
             has_table_region.then(|| crate::layout::table_model_unavailable_warning("image_tables", "TATR")),
         ),
         Err(error) => {
+            crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
             tracing::warn!(%error, "Image table recognition worker failed; retaining OCR fallback");
             (crate::ocr::layout_assembly::RecognizedTablesOutcome::default(), None)
         }
@@ -8904,6 +8908,23 @@ mod tests {
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[tokio::test]
+    async fn should_not_cache_the_whole_image_read_after_a_layout_failure() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            cached_whole_image_after_layout_error(
+                &Ok(image_ocr_document("cached whole-image text")),
+                crate::XbergError::Other("layout model download failed".to_string()),
+                None,
+            )
+            .expect("cached whole-image OCR must remain usable");
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
     #[test]
     fn should_name_the_explicit_provider_in_the_layout_ocr_warning() {
         let accel = crate::core::config::AccelerationConfig {
@@ -10076,6 +10097,30 @@ mod tests {
             assert!(warnings[0].contains("coreml") && warnings[0].contains("no CPU retry"));
             assert!(warnings_from(&doc, "formula_recognition").is_empty());
             assert_eq!(calls_of(13), [ExecutionProviderType::CoreMl]);
+        }
+
+        /// Both image routes, and a recovered region as the control: that document is complete.
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn a_failed_formula_region_is_not_cached_on_either_path() {
+            use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+
+            let region = |kind, provider| {
+                scope(async move {
+                    region_document(kind, provider).await;
+                    can_publish_outer_result()
+                })
+            };
+            let cached = |kind, provider| {
+                scope(async move {
+                    cached_document(kind, provider).await;
+                    can_publish_outer_result()
+                })
+            };
+            assert!(!region(15, ExecutionProviderType::CoreMl).await);
+            assert!(!cached(15, ExecutionProviderType::CoreMl).await);
+            assert!(region(19, ExecutionProviderType::Auto).await);
+            assert!(cached(19, ExecutionProviderType::Auto).await);
         }
 
         #[tokio::test]

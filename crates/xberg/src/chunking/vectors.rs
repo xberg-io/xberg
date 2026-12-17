@@ -27,6 +27,50 @@
 use crate::error::{Result, XbergError};
 use crate::types::Chunk;
 
+/// Dense vectors already computed for one document, keyed by the exact text the model was
+/// given. The semantic chunker embeds its segments to find topic boundaries, and a chunk that
+/// is one of those segments takes the vector from here. A preset with a document prefix gives
+/// the model a different text for the chunk, so it never matches.
+///
+/// One value serves one embedding configuration: the key does not name the model.
+#[derive(Default)]
+pub(crate) struct EmbeddingMemo {
+    #[cfg(feature = "embeddings")]
+    vectors: std::cell::RefCell<std::collections::HashMap<String, Vec<f32>>>,
+}
+
+#[cfg(feature = "embeddings")]
+impl EmbeddingMemo {
+    /// One vector per text, in order. Only the texts without a stored vector reach `embed`.
+    pub(crate) fn embed<T: AsRef<str>>(
+        &self,
+        texts: &[T],
+        embed: impl FnOnce(&[&str]) -> Result<Vec<Vec<f32>>>,
+    ) -> Result<Vec<Vec<f32>>> {
+        let mut vectors = self.vectors.borrow_mut();
+        let missing: Vec<&str> = texts
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|text| !vectors.contains_key(*text))
+            .collect();
+        if !missing.is_empty() {
+            let embedded = embed(&missing)?;
+            if embedded.len() != missing.len() {
+                return Err(XbergError::validation(format!(
+                    "Embedding returned {got} vectors for {expected} texts",
+                    got = embedded.len(),
+                    expected = missing.len(),
+                )));
+            }
+            vectors.extend(missing.iter().map(|&text| text.to_string()).zip(embedded));
+        }
+        Ok(texts
+            .iter()
+            .filter_map(|text| vectors.get(text.as_ref()).cloned())
+            .collect())
+    }
+}
+
 /// Embed `texts` `window` at a time through `embed`, asking `stop` before every window.
 /// `None` when `stop` ended the run: no partial vector list is returned.
 ///
@@ -225,6 +269,102 @@ pub(crate) fn generate_late_interaction_vectors_for_chunks(
 mod tests {
     use super::*;
     use crate::types::{ChunkMetadata, ChunkType};
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn the_memo_sends_only_texts_it_has_not_seen_and_keeps_their_order() {
+        let memo = EmbeddingMemo::default();
+        let mut sent = Vec::new();
+        let mut embed = |texts: &[&str]| {
+            sent.push(texts.join("|"));
+            Ok(texts.iter().map(|text| vec![text.len() as f32]).collect())
+        };
+
+        let segments = memo.embed(&["solar", "qubits"], &mut embed).unwrap();
+        // The second text is what a document prefix makes of a stored one: a different input.
+        let chunks = memo.embed(&["qubits", "passage: solar", "solar"], &mut embed).unwrap();
+        let repeated = memo.embed(&["solar"], &mut embed).unwrap();
+
+        assert_eq!(segments, [vec![5.0], vec![6.0]]);
+        assert_eq!(chunks, [vec![6.0], vec![14.0], vec![5.0]]);
+        assert_eq!(repeated, [vec![5.0]]);
+        assert_eq!(sent, ["solar|qubits", "passage: solar"]);
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn should_embed_texts_that_differ_only_in_whitespace_separately() {
+        let embed = |sent: &mut Vec<String>, texts: &[&str]| {
+            sent.extend(texts.iter().map(ToString::to_string));
+            Ok(texts.iter().map(|text| vec![text.len() as f32]).collect())
+        };
+
+        let one_call = EmbeddingMemo::default();
+        let mut sent = Vec::new();
+        let vectors = one_call.embed(&["a", "a "], |texts| embed(&mut sent, texts)).unwrap();
+        assert_eq!(vectors, [vec![1.0], vec![2.0]]);
+        assert_eq!(sent, ["a", "a "]);
+
+        let two_calls = EmbeddingMemo::default();
+        let mut sent = Vec::new();
+        for (text, vector) in [("a", vec![1.0]), ("a ", vec![2.0]), (" a ", vec![3.0])] {
+            let vectors = two_calls.embed(&[text], |texts| embed(&mut sent, texts)).unwrap();
+            assert_eq!(vectors, [vector], "{text:?}");
+        }
+        assert_eq!(sent, ["a", "a ", " a "]);
+    }
+
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn should_reject_a_vector_count_that_differs_from_the_texts_sent() {
+        for returned in [1, 3] {
+            let memo = EmbeddingMemo::default();
+            let error = memo
+                .embed(&["solar", "qubits"], |_| Ok(vec![vec![0.5]; returned]))
+                .expect_err("a wrong vector count must not be zipped onto the texts");
+            assert!(matches!(error, XbergError::Validation { .. }), "got: {error:?}");
+            assert!(
+                error.to_string().contains(&format!("{returned} vectors for 2 texts")),
+                "got: {error}"
+            );
+
+            let mut sent = Vec::new();
+            memo.embed(&["solar", "qubits"], |texts| {
+                sent.extend(texts.iter().map(ToString::to_string));
+                Ok(vec![vec![0.5]; texts.len()])
+            })
+            .unwrap();
+            assert_eq!(sent, ["solar", "qubits"], "a rejected call stores no vector");
+        }
+    }
+
+    /// The store already holds a vector for the chunk's text and one for the text a prefix preset
+    /// sends for it, so the model is never loaded and the vector attached tells which was looked up.
+    #[cfg(feature = "embeddings")]
+    #[test]
+    fn should_not_give_a_prefixed_chunk_the_vector_of_the_unprefixed_text() {
+        let preset = crate::embeddings::get_preset("multilingual").expect("built-in preset");
+        let prefix = preset.document_prefix.expect("the preset has a document prefix");
+        let prefixed = format!("{prefix}solar");
+        let memo = EmbeddingMemo::default();
+        memo.embed(&["solar", prefixed.as_str()], |_| Ok(vec![vec![1.0], vec![2.0]]))
+            .unwrap();
+        let mut chunks = [test_chunk("solar")];
+
+        let finished = crate::embeddings::generate_embeddings_for_chunks(
+            &mut chunks,
+            &crate::EmbeddingConfig {
+                model: crate::EmbeddingModelType::Preset { name: preset.name },
+                ..Default::default()
+            },
+            &|| false,
+            &memo,
+        )
+        .unwrap();
+
+        assert!(finished);
+        assert_eq!(chunks[0].embedding, Some(vec![2.0]));
+    }
 
     fn test_chunk(content: &str) -> Chunk {
         Chunk {

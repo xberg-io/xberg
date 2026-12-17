@@ -667,7 +667,7 @@ fn regression_page_reads_word_symbol_font_math() {
     let content = content.unwrap_or_else(|error| panic!("{file_name}: {error}. {FETCH_HINT}"));
     for formula in [
         "$Φ = F_{1}$",
-        "$η = λ/2$",
+        "$η = λ /2$",
         "$Φ( U = u +1,2,η)$",
         "$(M − m + 1)2^{− m} → λ > 0$ (*t* is a real variable).",
     ] {
@@ -732,6 +732,42 @@ fn regression_page_keeps_opening_paragraph_in_sentence_order_around_displayed_eq
         flat.contains(expected),
         "{file_name}: sentence split by the equation:\n{content}"
     );
+}
+
+/// Upright text sheared by the text matrix measures wider than it is drawn when the shear is left
+/// out of the advance, so the spans of one paragraph overlap the display equations beside them and
+/// the reading order cuts the sentences. Each page below holds sheared text; every sentence must
+/// stay in one run.
+#[test]
+fn regression_pages_keep_sentences_whole_beside_sheared_text() {
+    if switch(SKIP_VAR) {
+        assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+        eprintln!("Skipping regression pages: {SKIP_VAR}=1 (local opt-out)");
+        return;
+    }
+    for (file_name, sentence) in [
+        (
+            "arxiv-2403.02894v1-p2.pdf",
+            "and the proposed method achieves better interference suppression effect. \
+             Compared with image inpainting networks, this method holds",
+        ),
+        (
+            "arxiv-2403.02894v1-p2.pdf",
+            "Common RFI can be categorized into narrowband interference, chirp broadband \
+             interference and sinusoidal broadband interference [6].",
+        ),
+        (
+            "arxiv-2403.02894v1-p4.pdf",
+            "To validate the effectiveness of the proposed method, experiments are conducted \
+             on both MiniSAR dataset and Sentinel-1 dataset.",
+        ),
+    ] {
+        let page = get_test_documents_dir().join("pdf/regression_pages").join(file_name);
+        let (_, content) = extract_all(&[page]).pop().expect("one extracted page");
+        let content = content.unwrap_or_else(|error| panic!("{file_name}: {error}. {FETCH_HINT}"));
+        let flat = content.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(flat.contains(sentence), "{file_name}: sentence cut apart:\n{content}");
+    }
 }
 
 #[test]

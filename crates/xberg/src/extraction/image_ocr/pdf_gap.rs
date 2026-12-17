@@ -255,6 +255,8 @@ pub(crate) async fn process(
         min_level: OcrElementLevel::Word,
         ..Default::default()
     });
+    let limits = primary_config.security_limits.clone().unwrap_or_default();
+    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&bytes, &limits);
     let primary = backend.process_image(&bytes, &primary_config).await;
     check_cancelled(config.cancel_token.as_ref())?;
     let addition = if let Ok(primary) = &primary {
@@ -305,7 +307,9 @@ async fn retry(
         contrast_enhance: true,
         ..Default::default()
     });
-    let result = backend.process_image(&placement.bytes, &config).await;
+    let limits = config.security_limits.clone().unwrap_or_default();
+    let bytes = crate::extraction::image_decode::flatten_alpha_for_ocr(&placement.bytes, &limits);
+    let result = backend.process_image(&bytes, &config).await;
     check_cancelled(extraction.cancel_token.as_ref())?;
     match result {
         Ok(result) => Ok(occurrences::insert(primary, &result, placement, native, psm)),
@@ -451,5 +455,131 @@ mod tests {
         config.force_ocr = false;
         config.force_ocr_pages = Some(vec![1]);
         assert!(!eligible(&config));
+    }
+
+    use crate::extraction::image_ocr::test_support::{PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png};
+    use crate::types::{
+        ExtractedDocument, FormatMetadata, OcrBoundingGeometry, OcrConfidence, OcrElement, OcrMetadata,
+    };
+
+    fn flattened_pixels() -> Vec<u8> {
+        vec![0, 0, 0, 255, 255, 255]
+    }
+
+    fn rectangle(left: u32, top: u32, width: u32, height: u32) -> OcrBoundingGeometry {
+        OcrBoundingGeometry::Rectangle {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    fn tesseract_element(text: &str, level: OcrElementLevel, geometry: OcrBoundingGeometry) -> OcrElement {
+        OcrElement {
+            text: text.to_string(),
+            geometry,
+            confidence: OcrConfidence {
+                detection: None,
+                recognition: 0.99,
+            },
+            level,
+            page_number: 1,
+            backend_metadata: [("backend".to_string(), serde_json::json!("tesseract-iterator"))].into(),
+            ..Default::default()
+        }
+    }
+
+    /// A two-line primary read of a 10x10 frame that `occurrences::has_primary` accepts.
+    fn two_line_primary() -> ExtractedDocument {
+        let mut doc = ExtractedDocument {
+            content: "a\nb\n".to_string(),
+            ocr_elements: Some(vec![
+                tesseract_element("a", OcrElementLevel::Line, rectangle(0, 0, 10, 2)),
+                tesseract_element("a", OcrElementLevel::Word, rectangle(0, 0, 4, 2)),
+                tesseract_element("b", OcrElementLevel::Line, rectangle(0, 5, 10, 2)),
+                tesseract_element("b", OcrElementLevel::Word, rectangle(0, 5, 4, 2)),
+            ]),
+            ..Default::default()
+        };
+        doc.metadata.format = Some(FormatMetadata::Ocr(OcrMetadata {
+            language: "eng".to_string(),
+            psm: TessPageSegMode::PSM_AUTO as i32,
+            output_format: "text".to_string(),
+            table_count: 0,
+            table_rows: None,
+            table_cols: None,
+        }));
+        for (key, value) in [
+            (crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY, 10),
+            (crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY, 10),
+            ("word_count", 2),
+        ] {
+            doc.metadata.additional.insert(key.into(), serde_json::json!(value));
+        }
+        doc
+    }
+
+    fn shaped_placement() -> Placement {
+        Placement {
+            page: 1,
+            bytes: bytes::Bytes::from(shaped_png()),
+            dimensions: (10, 10),
+            scaled: (20, 20),
+            dpi: 72.0,
+        }
+    }
+
+    /// The primary gap-recovery read hands the backend the transparent image composited onto a
+    /// background, not the raw RGBA a backend reads without its alpha.
+    #[tokio::test]
+    async fn primary_read_gets_the_transparent_image_composited() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        let resolved = super::super::ResolvedOcrBackend {
+            backend: Ok(backend.clone() as std::sync::Arc<dyn OcrBackend>),
+            #[cfg(not(target_arch = "wasm32"))]
+            builtin_tesseract: None,
+        };
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
+        let image = ExtractedImage {
+            data: bytes::Bytes::from(shaped_png()),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        };
+
+        let (image, _) = process(image, shaped_placement(), resolved, &config, "", &mut Vec::new())
+            .await
+            .expect("primary read");
+
+        assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
+        assert_eq!(image.ocr_result.expect("ocr result").content, SHAPED_PIXELS_FLATTENED);
+    }
+
+    /// The recovery retry hands the backend the transparent placement composited onto a background.
+    #[tokio::test]
+    async fn retry_read_gets_the_transparent_image_composited() {
+        let backend = PixelsBackend::default();
+        let primary = two_line_primary();
+        let placement = shaped_placement();
+        assert!(
+            occurrences::has_primary(&primary, placement.dimensions, TessPageSegMode::PSM_AUTO as i32),
+            "the primary read must reach the retry"
+        );
+
+        retry(
+            &placement,
+            &backend,
+            OcrConfig::default(),
+            &primary,
+            "",
+            &ExtractionConfig::default(),
+        )
+        .await
+        .expect("retry read");
+
+        assert_eq!(*backend.seen.lock().unwrap(), [flattened_pixels()]);
     }
 }

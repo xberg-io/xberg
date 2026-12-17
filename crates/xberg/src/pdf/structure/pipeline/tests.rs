@@ -141,6 +141,32 @@ fn table_warnings(document: &crate::types::internal::InternalDocument) -> Vec<&s
         .collect()
 }
 
+/// Tables read without the model are not cached, whether the preflight or a later load missed it.
+/// The pass runs on the native PDF worker, so the context is carried there as that route does.
+#[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "pdf")))]
+#[tokio::test]
+async fn tables_read_without_their_model_are_not_cached() {
+    use crate::core::config::layout::TableModel;
+    use crate::core::extractor::cacheability;
+
+    async fn publishable(model: TableModel, loaders: TableModelLoaders, rasters: bool) -> bool {
+        cacheability::scope(async {
+            tokio::task::spawn_blocking(cacheability::blocking(move || {
+                table_hint_document_with(model, LayoutHintClass::Table, loaders, rasters);
+            }))
+            .await
+            .expect("the structure pass does not panic");
+            cacheability::can_publish_outer_result()
+        })
+        .await
+    }
+
+    assert!(publishable(TableModel::Disabled, NO_TABLE_MODELS, true).await);
+    assert!(!publishable(TableModel::Tatr, NO_TABLE_MODELS, false).await);
+    assert!(!publishable(TableModel::Tatr, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
+    assert!(!publishable(TableModel::SlanetWired, LOADS_FAIL_AFTER_PREFLIGHT, true).await);
+}
+
 /// Counts availability probes made by [`COUNTING_TABLE_MODELS`]; only `table_model_is_not_probed_without_table_pages`
 /// uses it, so parallel tests cannot disturb the count.
 #[cfg(feature = "layout-detection")]

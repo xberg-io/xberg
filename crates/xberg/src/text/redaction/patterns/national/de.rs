@@ -754,7 +754,7 @@ mod tests {
         for (countries, message) in [
             (
                 &["US"][..],
-                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: AT, DE, ES, FR, IT, NL, PL",
+                "RedactionConfig.countries[0]: `US` has no national identifier detectors; supported: AT, BE, DE, ES, FI, FR, IT, NL, PL, SE",
             ),
             (
                 &["DE", "uk"][..],

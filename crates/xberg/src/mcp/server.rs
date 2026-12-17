@@ -2313,7 +2313,10 @@ mod tests {
         let error = || crate::XbergError::parsing("cannot open /srv/xberg/models/layout.onnx: truncated");
 
         let http = http_server_without_local_paths().xberg_error(error());
-        assert_eq!(http.code, rmcp::model::ErrorCode::PARSE_ERROR);
+        assert_eq!(
+            http.code,
+            rmcp::model::ErrorCode(crate::mcp::errors::MCP_DOCUMENT_PARSE_ERROR)
+        );
         assert_eq!(http.message, "Parsing error: cannot open <path>: truncated");
 
         let stdio = XbergMcp::with_config(ExtractionConfig::default()).xberg_error(error());

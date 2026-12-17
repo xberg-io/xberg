@@ -102,6 +102,7 @@ fn span(text: &str, x: f32, y: f32, width: f32, height: f32) -> xberg_native_pdf
         text_rise: 0.0,
         rtl_draw_logical: false,
         ligature_glyph: false,
+        sheared: false,
         mirrored: false,
         page_rotation_applied: 0,
         ink_extent: None,

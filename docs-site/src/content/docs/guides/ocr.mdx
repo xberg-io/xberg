@@ -63,9 +63,9 @@ All four Candle backends drop an output line that reads as noise rather than rec
 | ---------------- | -------------------- | ----------------------------------- | --------------------------- | ------------------ | ---------------- | ----------------------- | ----------------------- | ------------------------ |
 | **Speed**        | Fast                 | Model-dependent                     | Fast on CPU                 | Moderate           | Moderate         | Moderate                | Moderate                | Slow (API latency)       |
 | **Accuracy**     | Good                 | Excellent                           | Good                        | Excellent          | Good             | Excellent               | Excellent               | Highest                  |
-| **Languages**    | 100+                 | 80+ (11 script families)            | 8 EasyOCR gen2 groups       | All               | 100+             | 20+ (CJK + Latin)       | 20+ (CJK + Latin)       | All (provider-dependent) |
+| **Languages**    | 100+                 | 80+ (11 script families)            | 8 EasyOCR gen2 groups       | All               | English          | 20+ (CJK + Latin)       | 20+ (CJK + Latin)       | All (provider-dependent) |
 | **Installation** | System package       | Built-in (native) or Python package | Built-in or Cargo feature   | Built-in           | Built-in         | Built-in                | Built-in                | API key only             |
-| **Model size**   | ~10 MB               | Mobile ~8 MB, Server ~120 MB        | Downloaded on first use     | ~3 GB              | ~250 MB          | ~4 GB                   | ~2.5 GB                 | None (cloud-hosted)      |
+| **Model size**   | ~10 MB               | Mobile ~8 MB, Server ~120 MB        | Downloaded on first use     | ~3 GB              | ~1.3-2.4 GB      | ~4 GB                   | ~2.5 GB                 | None (cloud-hosted)      |
 | **GPU support**  | No                   | Yes                                 | No (CPU-only in Xberg 1.1) | Yes (Metal/CUDA)   | Yes (Metal/CUDA) | Yes (Metal/CUDA)        | Yes (Metal/CUDA)        | N/A (server-side)        |
 | **Platform**     | All (including Wasm) | All except Wasm                     | Native desktop/server only  | Native only        | Native only      | Native only             | Native only             | All                      |
 | **Cost**         | Free                 | Free                                | Free                        | Free               | Free             | Free                    | Free                    | Per-token API cost       |
@@ -81,10 +81,27 @@ All four Candle backends drop an output line that reads as noise rather than rec
 The remaining backends cover larger-model and hosted use cases:
 
 - **Candle GLM-OCR** — Excellent accuracy with VLM-level reasoning on 0.9B-param GLM model. Pure Rust, GPU-accelerated (Metal on macOS, CUDA on Linux). Region-aware layout dispatch. First download ~3 GB.
-- **Candle TrOCR** — Smaller model footprint (~250 MB) with solid accuracy across languages. Pure Rust, GPU-accelerated. Good balance of speed and quality.
+- **Candle TrOCR** — Reads one cropped text line per image, in English only, with printed or handwritten checkpoints (~1.3 GB base, ~2.2-2.4 GB large). Full pages are unsupported; images taller than 300 px are rejected. See [Handwriting](#handwriting).
 - **Candle DeepSeek-OCR** — Deep learning-based OCR combining SAM + CLIP + Qwen2 + DeepSeek MoE. Multilingual with strong CJK coverage. Pure Rust, GPU-accelerated. First download 6.7 GB (BF16 weights).
 - **Candle PaddleOCR-VL** — SigLIP vision encoder + Ernie-4.5 text decoder. Lightweight multilingual model with CJK and Latin support. Pure Rust, GPU-accelerated. First download ~2.5 GB.
 - **VLM** — Best for handwritten text, poor scans, Arabic/Farsi, and complex layouts. Requires an API key and incurs per-token costs. See [LLM Integration](/guides/llm-integration/) for full details.
+
+## Handwriting
+
+No OCR backend here has a measured handwriting accuracy, so test on your own pages before relying on one.
+
+| Input | What works today |
+| --- | --- |
+| One cropped English line, at most 300 px tall | `candle-trocr` with `variant` set to `base-handwritten` or `large-handwritten` |
+| A full page | TrOCR does not support it and rejects images taller than 300 px; a shorter page image is not detected, so crop each text line first, as xberg does not do it for you. The other backends accept pages but are unmeasured on handwriting. The [VLM backend](/guides/llm-integration/#vlm-ocr) sends the page to the model provider you configure. |
+| German or another language | No handwriting-specific model ships. |
+
+Both handwritten TrOCR checkpoints are fine-tuned on English. The `candle-trocr` default is `base-printed`, so set the variant:
+
+```bash title="Terminal"
+xberg extract line.png --force-ocr true \
+  --config-json '{"ocr":{"backend":"candle-trocr","backend_options":{"variant":"base-handwritten"}}}'
+```
 
 ## Installation
 
@@ -186,7 +203,13 @@ and size, and never kept when the digest differs. `frk` is fetched from the same
 `deu_latf` file but stored as its own `frk.traineddata`, so warm the name you request. The Docker
 images already ship German and the other Debian `tesseract-ocr-*` languages, and their `best`
 target adds the `tessdata_best` models. On a host without network access, fetch the languages once
-where a network is reachable:
+where a network is reachable.
+
+:::note[Version]
+`xberg cache warm --tessdata-only` is not in the stable CLI (v1.5.5) and ships with 2.0. On v1.5.5, stage the files by hand: download the pinned `<language>.traineddata` files for the set you use, name each file after the language you request (`frk.traineddata` for `frk`, even though it is the upstream `deu_latf` file), put them in one directory, and point `TESSDATA_PREFIX` or `ocr.tessdata_path` at it. See [#3723](https://github.com/xberg-io/xberg/issues/3723) for the verified German and Fraktur behavior.
+:::
+
+From 2.0:
 
 ```bash title="Terminal"
 xberg cache warm --tessdata-only --tessdata-model fast --tessdata-languages deu,deu_latf
@@ -1128,6 +1151,17 @@ Higher DPI improves accuracy but increases processing time and memory.
 </TabItem>
 </Tabs>
 
+### PDF Render Density
+
+`preprocessing.target_dpi` is the density Tesseract normalizes an image to. The density a PDF page is rendered at before that step is separate. Without an `images` block, a full-page scan renders at its own density, kept between 150 and 300 DPI, and other pages render at 150 DPI. The exception is a one-page document whose page is small enough and carries at least 32 letters of 8 pt or smaller text: it can render at 300 DPI. Some documents that meet this, such as encrypted ones or those with a crop box that differs from the media box, still render at 150 DPI. A backend that reads the whole document from the file itself does not use the render density; it falls back to rendered pages when layout detection or page margins are set.
+
+To render at 300 DPI, use one of these:
+
+- Set it on the `images` block: `{"images": {"extract_images": false, "target_dpi": 300, "auto_adjust_dpi": false}}`. It applies to every rendered page, scans included, and the render stays within `security_limits.max_content_size`. With `auto_adjust_dpi` left on, the target is lowered to fit `max_image_dimension`. An `images` block also turns off some automatic OCR recovery reads that only run without one.
+- With built-in Tesseract, set `force_ocr` in addition to a `tesseract_config.preprocessing` block whose `target_dpi` is above 150 (its default is 300). The examples above set only the preprocessing block, so they change the normalization density and not the render. This needs the default OCR pipeline and no `images` block, and active layout detection can keep the 150 DPI render. The render is at the target, lowered only to stay within `security_limits.max_content_size`. Full-page scans keep their own density.
+
+The default stays at 150 DPI because a 300 DPI render changes what OCR reads and allocates four times the pixels.
+
 ## Advanced OCR Configuration
 
 Beyond backend and DPI selection, `OcrConfig` and `ExtractionConfig` expose finer control over when OCR runs, page orientation correction, the native-text-to-OCR fallback decision, multi-backend fallback, and structured element output. See the [OcrConfig reference](/reference/configuration/#ocrconfig) for every field.
@@ -1783,6 +1817,8 @@ can change a recognized comma or period. These switches leave Tesseract, scan ro
 ### PaddleOCR-VL 1.6 (candle backend)
 
 The `candle-paddleocr-vl` backend now defaults to PaddleOCR-VL 1.6 (SigLIP vision encoder + Ernie-4.5 text decoder), auto-downloading `xberg-io/paddleocr-vl-1.6` — a checksum-pinned mirror of `PaddlePaddle/PaddleOCR-VL-1.6` — on first use. It runs one of four tasks via `backend_options.task`: `ocr` (default), `table`, `formula`, or `chart`. See [Candle PaddleOCR-VL](#candle-paddleocr-vl) above for installation and usage.
+
+To use PaddleOCR-VL 1.8 instead, set `backend_options.model_id` to `PaddlePaddle/PaddleOCR-VL-1.8`. The revision is pinned and every file is checksum-verified, so no `hf_revision` is needed.
 
 ## PaddleOCR Script Families
 

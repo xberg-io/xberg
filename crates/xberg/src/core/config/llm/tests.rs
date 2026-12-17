@@ -884,3 +884,15 @@ fn test_credential_provider_omitted_from_json_when_none() {
     let json = serde_json::to_string(&cfg).expect("serialize");
     assert_eq!(json, r#"{"model":"openai/gpt-4o"}"#);
 }
+
+#[test]
+fn structured_extraction_default_matches_the_values_of_omitted_fields() {
+    let omitted: StructuredExtractionConfig =
+        serde_json::from_value(serde_json::json!({ "schema": null, "llm": { "model": "" } }))
+            .expect("only required fields are set");
+
+    assert_eq!(
+        serde_json::to_value(StructuredExtractionConfig::default()).unwrap(),
+        serde_json::to_value(omitted).unwrap()
+    );
+}

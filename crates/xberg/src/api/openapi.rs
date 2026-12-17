@@ -512,6 +512,26 @@ mod tests {
         }
     }
 
+    #[test]
+    #[cfg(feature = "api")]
+    fn should_declare_422_499_501_504_on_the_openweb_extraction_operations() {
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_json()).expect("OpenAPI document must be valid JSON");
+
+        for (path, method) in [("/process", "put"), ("/v1/convert/file", "post")] {
+            let responses = &document["paths"][path][method]["responses"];
+            for status in ["422", "499", "501", "504"] {
+                let mut refs = Vec::new();
+                collect_refs(&responses[status], &mut refs);
+                assert_eq!(
+                    refs,
+                    vec!["#/components/schemas/ErrorResponse"],
+                    "{method} {path} must declare {status} with an ErrorResponse body"
+                );
+            }
+        }
+    }
+
     /// Every `$ref` in the document must resolve to a node that actually exists.
     ///
     /// utoipa only emits a component schema for a type listed in `components(schemas(..))`.

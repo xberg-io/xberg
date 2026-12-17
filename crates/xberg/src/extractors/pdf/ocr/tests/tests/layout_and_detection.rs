@@ -612,6 +612,20 @@ fn missing_table_model_on_the_force_ocr_route_warns_once_per_cause() {
     assert!(tatr_unavailable_warning(&config(TableModel::Disabled), Some(&table_pages), false).is_none());
     assert!(tatr_unavailable_warning(&config(TableModel::Tatr), Some(&pages(LayoutClass::Text)), false).is_none());
     assert!(tatr_unavailable_warning(&config(TableModel::Tatr), None, false).is_none());
+
+    let publishable_after = |model_held| {
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+        let (config, pages) = (config(TableModel::Tatr), table_pages.clone());
+        tokio_test::block_on(scope(async move {
+            let _ = tatr_unavailable_warning(&config, Some(&pages), model_held);
+            can_publish_outer_result()
+        }))
+    };
+    assert!(publishable_after(true));
+    assert!(
+        !publishable_after(false),
+        "tables read without the model are not cached"
+    );
 }
 
 #[cfg(feature = "layout-detection")]
@@ -1250,6 +1264,137 @@ fn rescale_ocr_bboxes_scales_element_bbox_without_flipping() {
     assert_eq!(bbox.y0, 72.0);
     assert_eq!(bbox.x1, 108.0);
     assert_eq!(bbox.y1, 144.0);
+}
+
+/// #4347 — paragraph-derived boxes leave the raster per page; table elements and pages already
+/// in points keep theirs.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_ocr_bbox_scaling_skips_tables_and_pages_already_in_points() {
+    use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let raw = BoundingBox {
+        x0: 100.0,
+        y0: 200.0,
+        x1: 300.0,
+        y1: 400.0,
+    };
+    let mut doc = InternalDocument::new("pdf");
+    for (kind, page) in [
+        (ElementKind::Paragraph, 1),
+        (ElementKind::Table { table_index: 0 }, 1),
+        (ElementKind::Paragraph, 2),
+    ] {
+        let mut element = InternalElement::text(kind, "text", 0);
+        element.page = Some(page);
+        element.bbox = Some(raw);
+        doc.push_element(element);
+    }
+
+    scale_assembled_ocr_bboxes(&mut doc, |page| (page == 1).then_some((0.5, 0.25)));
+
+    assert_eq!(
+        doc.elements[0].bbox,
+        Some(BoundingBox {
+            x0: 50.0,
+            y0: 50.0,
+            x1: 150.0,
+            y1: 100.0,
+        })
+    );
+    assert_eq!(doc.elements[1].bbox, Some(raw), "a table element is already in points");
+    assert_eq!(doc.elements[2].bbox, Some(raw), "a page without a scale is left alone");
+}
+
+/// #4347 — the factor comes from the page's own size: a Letter page at 1700x2200 pixels scales by
+/// 612/1700 and 792/2200, not by A4's.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_page_scale_takes_the_page_own_size() {
+    let rasters = [Some((1700, 2200)), Some((1000, 500))];
+    let sizes = [(612.0_f32, 792.0_f32), (200.0, 250.0)];
+
+    let letter = assembled_page_scale(1, false, 0, &rasters, |index| sizes[index]).expect("page 1 scales");
+    assert!((letter.0 - 612.0 / 1700.0).abs() < 1e-9, "x factor {letter:?}");
+    assert!((letter.1 - 792.0 / 2200.0).abs() < 1e-9, "y factor {letter:?}");
+
+    let second = assembled_page_scale(2, false, 0, &rasters, |index| sizes[index]).expect("page 2 scales");
+    assert_eq!(second, (0.2, 0.5), "each page uses its own size and raster");
+
+    let offset = assembled_page_scale(3, false, 2, &rasters, |index| sizes[index]).expect("offset page scales");
+    assert_eq!(offset, letter, "the run's page offset maps page 3 to index 0");
+}
+
+/// #4347 — in a document whose first page is already in points and whose second holds raster
+/// pixels, only the second page's boxes are scaled.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_page_scale_leaves_a_page_already_in_points_alone() {
+    use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let raw = BoundingBox {
+        x0: 100.0,
+        y0: 200.0,
+        x1: 300.0,
+        y1: 400.0,
+    };
+    let mut doc = InternalDocument::new("pdf");
+    for page in [1, 2] {
+        let mut element = InternalElement::text(ElementKind::Paragraph, "text", 0);
+        element.page = Some(page);
+        element.bbox = Some(raw);
+        doc.push_element(element);
+    }
+    let rasters = [Some((1000, 1000)), Some((1000, 1000))];
+
+    scale_assembled_ocr_bboxes(&mut doc, |page| {
+        assembled_page_scale(page, page == 1, 0, &rasters, |_| (500.0, 500.0))
+    });
+
+    assert_eq!(doc.elements[0].bbox, Some(raw), "page 1 holds points already");
+    assert_eq!(
+        doc.elements[1].bbox,
+        Some(BoundingBox {
+            x0: 50.0,
+            y0: 100.0,
+            x1: 150.0,
+            y1: 200.0,
+        })
+    );
+}
+
+/// #4347 — a page with no raster, an empty raster or no place in the run keeps its box rather
+/// than dividing by zero.
+#[cfg(feature = "pdf")]
+#[test]
+fn assembled_page_scale_skips_an_empty_or_missing_raster() {
+    use crate::types::extraction::BoundingBox;
+    use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+
+    let rasters = [Some((0, 800)), Some((600, 0)), None];
+    for page in 1..=3 {
+        assert_eq!(assembled_page_scale(page, false, 0, &rasters, |_| (612.0, 792.0)), None);
+    }
+    assert_eq!(assembled_page_scale(9, false, 0, &rasters, |_| (612.0, 792.0)), None);
+    assert_eq!(assembled_page_scale(1, false, 1, &rasters, |_| (612.0, 792.0)), None);
+
+    let raw = BoundingBox {
+        x0: 10.0,
+        y0: 20.0,
+        x1: 30.0,
+        y1: 40.0,
+    };
+    let mut doc = InternalDocument::new("pdf");
+    let mut element = InternalElement::text(ElementKind::Paragraph, "text", 0);
+    element.page = Some(1);
+    element.bbox = Some(raw);
+    doc.push_element(element);
+    scale_assembled_ocr_bboxes(&mut doc, |page| {
+        assembled_page_scale(page, false, 0, &rasters, |_| (612.0, 792.0))
+    });
+    assert_eq!(doc.elements[0].bbox, Some(raw));
 }
 
 /// #1423 — table bboxes get the full pixel->point conversion *and* the top-left ->
