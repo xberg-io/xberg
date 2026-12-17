@@ -536,32 +536,32 @@ impl OcrBackend for GlmOcrBackend {
         let dtype = self.dtype;
         let cache_dir = opts.cache_dir.unwrap_or_else(hf_hub::resolve_cache_dir);
 
-        let (content, formulas, table_bboxes) = match opts.layout_mode {
+        let (content, formulas, table_bboxes, output_repaired) = match opts.layout_mode {
             LayoutMode::WholePage => {
                 let task = opts.task;
                 let device = opts.device;
                 let image_bytes = Arc::clone(&image_bytes);
-                let content = tokio::task::spawn_blocking(inherit_ocr_context(move || {
+                let (content, output_repaired) = tokio::task::spawn_blocking(inherit_ocr_context(move || {
                     let img = decode_glm_rgb(&image_bytes, &limits, "GLM-OCR")?;
                     let revision = GlmOcrEngine::revision().to_string();
                     let engine = get_or_init_engine(device, dtype, cache_dir, revision)?;
                     let output = engine
                         .process_rgb_image_with_task(&img, task, &ocr_stop_requested)
                         .map_err(|e| engine_error("GLM-OCR inference failed", e))?;
-                    Ok::<String, crate::XbergError>(output.content)
+                    Ok::<(String, bool), crate::XbergError>((output.content, output.output_repaired))
                 }))
                 .await
                 .map_err(|e| crate::XbergError::Ocr {
                     message: format!("GLM-OCR task execution failed: {e}"),
                     source: None,
                 })??;
-                (content, Vec::new(), Vec::new())
+                (content, Vec::new(), Vec::new(), output_repaired)
             }
 
             #[cfg(feature = "layout-detection")]
             LayoutMode::Paired => {
                 let enable_chart_understanding = opts.enable_chart_understanding;
-                process_paired(
+                let (content, formulas, table_bboxes) = process_paired(
                     Arc::clone(&image_bytes),
                     opts.device,
                     dtype,
@@ -569,7 +569,8 @@ impl OcrBackend for GlmOcrBackend {
                     cache_dir,
                     limits,
                 )
-                .await?
+                .await?;
+                (content, formulas, table_bboxes, false)
             }
         };
 
@@ -590,6 +591,9 @@ impl OcrBackend for GlmOcrBackend {
                 plain_text_task,
             },
         )?;
+        if output_repaired {
+            document.processing_warnings.push(repaired_output_warning());
+        }
         #[cfg(feature = "layout-detection")]
         merge_document_table_bounding_boxes(&mut document, &table_bboxes);
         #[cfg(not(feature = "layout-detection"))]
@@ -632,6 +636,17 @@ impl OcrBackend for GlmOcrBackend {
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
     // `RequiresUpright` default.
+}
+
+/// The warning for a read whose table the engine stopped or closed.
+fn repaired_output_warning() -> crate::types::ProcessingWarning {
+    crate::types::ProcessingWarning {
+        source: Cow::Borrowed("candle-glm-ocr"),
+        message: Cow::Borrowed(
+            "GLM-OCR stopped a looping table or closed a table cut off before the end of its answer; \
+             rows after that point may be missing",
+        ),
+    }
 }
 
 #[cfg(feature = "layout-detection")]
