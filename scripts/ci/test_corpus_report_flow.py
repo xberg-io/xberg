@@ -1012,6 +1012,18 @@ class MixedScopeTests(Base):
         assert [w for w in self.writes(at) if w["path"] != f"/issues/{self.epic()}"] == []
         assert self.by_title(EPIC_TITLE)
 
+    def test_should_keep_a_nightly_run_failure_and_the_marker_when_a_whole_corpus_push_succeeds(self) -> None:
+        self.ok(part(docs(1)), commit=H1)
+        self.ok(part([], ok=["a"]), commit=H2, extra=("--expect", "2"))
+        failure = self.by_title(RUN_TITLE)[0]
+        before, at = self.issue(failure), self.mark()
+        assert self.marker() == H1
+        self.ok(part([], ok=["a.epub"]), commit=H3, event="push", extra=("--expect", "1"))
+        assert self.issue(failure) == before
+        assert self.issue(failure)["state"] == "open"
+        assert self.comments(since=at) == []
+        assert self.marker() == H1
+
 
 class FindingsTests(FIXTURE.CheckCase, Reporting):
     """The shard side: the real `run` writes findings.json, and `report` files from it."""

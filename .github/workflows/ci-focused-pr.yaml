@@ -497,9 +497,10 @@ jobs:
           if-no-files-found: ignore
 
   # The only job of this workflow that writes to GitHub. It runs after a red word check too, because a lost word is
-  # what it reports, and only for a push that selected documents. It files only new groups; the nightly report
-  # updates and closes. A push no longer comments on or closes existing groups or run issues. It shares its queue
-  # with the nightly report. ~keep
+  # what it reports. It runs for every push that read documents, whether it selected some or read the full corpus.
+  # Every push report only adds, whatever its scope: it files new groups, and the nightly report updates and closes.
+  # A push never comments on or closes existing groups or run issues. It shares its queue with the nightly
+  # report. ~keep
   corpus-report:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
