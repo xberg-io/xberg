@@ -1325,13 +1325,78 @@ class NightTests(Base):
         self.night("2026-11-02T03:00:00Z")  # a day that is not today, so a fallback to today would show
         self.ok(part(docs(1)))
         epic = self.night_of("bug(ci): nightly corpus regressions of 2 Nov 2026")
+        # a second open summary, of another day and another run, comes first in the list: only the run id picks the right one
+        self.night("2026-11-01T03:00:00Z")
+        other = "https://github.com/o/r/actions/runs/777"
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H2, extra=("--run-url", other))
+        decoy = self.night_of("bug(ci): nightly corpus regressions of 1 Nov 2026")
         self.seed(fail_next={"GET /actions/runs/424242": 1})
         at = self.mark()
-        done = self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H2)
+        done = self.ok(part([*docs(1), *docs(1, PDF, "pdf"), *docs(1, DOCX, "docx")]), commit=H3)
         assert "WARN" in done.stdout, done.stdout
-        assert self.nights() == [epic], "the report makes no second summary for the run"
-        assert self.parent(self.group_of(PDF)) == epic
+        assert self.nights() == [epic, decoy], "the report makes no third summary for the run"
+        assert self.parent(self.group_of(DOCX)) == epic
         assert len(self.creates(at)) == 1, "only the new group is filed"
+
+    def test_should_stop_before_a_write_when_the_day_of_the_run_is_unknown_and_no_summary_names_the_run(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1), scope="only"), commit=H3, event="push")  # the push run makes the summary of 17 Dec
+        later = "https://github.com/o/r/actions/runs/555"
+        self.seed(fail_next={"GET /actions/runs/555": 1})
+        at = self.mark()
+        done = self.report(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H4, extra=("--run-url", later))
+        assert done.returncode != 0 and "555" in done.stderr, done.stderr
+        assert self.writes(at) == [], "a report that cannot place the day files nothing, so a re-run files it right"
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H4, extra=("--run-url", later))
+        assert self.parent(self.group_of(PDF)) == self.night_of(NIGHT17)
+
+    def test_should_attach_a_group_that_a_failed_attach_left_to_the_summary_of_its_own_day(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1)))
+        first, group = self.night_of(NIGHT17), self.group_of()
+        state = self.state()
+        state["parents"].pop(str(group))
+        self.seed(**state)
+        self.night(DEC18)
+        at = self.mark()
+        self.ok(part(docs(1)), commit=H2)
+        assert self.parent(group) == first, "the group joins the night that it was found on, not the night of the retry"
+        assert self.nights() == [first]
+        assert self.creates(at) == []
+
+    def test_should_keep_a_summary_open_while_a_group_of_its_night_awaits_its_attach(self) -> None:
+        self.night(DEC17)
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]))
+        first, epub, pdf = self.night_of(NIGHT17), self.group_of(EPUB), self.group_of(PDF)
+        state = self.state()
+        state["parents"].pop(str(pdf))
+        state["issues"][str(epub)]["state"] = "closed"
+        state["fail_next"] = {f"POST /issues/{first}/sub_issues": 9}  # the attach keeps failing
+        self.seed(**state)
+        self.night(DEC18)
+        self.ok(part(docs(1, PDF, "pdf"), ok=["books/b0.epub"]), commit=H2)
+        assert self.issue(first)["state"] == "open", (
+            "the one child that the summary holds is closed, the other regresses"
+        )
+        state = self.state()
+        state["fail_next"] = {}
+        self.seed(**state)
+        self.ok(part(docs(1, PDF, "pdf"), ok=["books/b0.epub"]), commit=H3)
+        assert self.parent(pdf) == first
+        assert self.issue(first)["state"] == "open"
+
+    def test_should_reuse_a_summary_that_a_person_closed_for_a_later_report_of_the_same_day(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1)))
+        first = self.night_of(NIGHT17)
+        state = self.state()
+        state["issues"][str(first)]["state"] = "closed"
+        self.seed(**state)
+        at = self.mark()
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H2)
+        assert self.nights() == [first], "the report makes no second summary with the same day"
+        assert self.parent(self.group_of(PDF)) == first
+        assert self.patches(first, at) == [], "a closed summary is not rewritten"
 
 
 # The migration of the open groups that the root held before the epics of the night, in the form that the report
@@ -1361,6 +1426,7 @@ class MigrationTests(Base):
         for n, title in zip(
             groups,
             ["bug(epub): 2 documents lose words since 2b3c4d5", "bug(pdf): 1 document loses words since 2b3c4d5"],
+            strict=True,
         ):
             state["issues"][str(n)]["title"] = title
             state["parents"][str(n)] = root
@@ -1376,7 +1442,7 @@ class MigrationTests(Base):
         epic = self.gh("-X", "POST", "repos/o/r/issues", "--input", "-", stdin=json.dumps(MIGRATION_EPIC))
         self.gh("-X", "POST", f"repos/o/r/issues/{root}/sub_issues", "-F", f"sub_issue_id={epic['id']}")
         titles = ["bug(epub): 2 EPUB documents lose words", "bug(pdf): 1 PDF document loses words"]
-        for n, title in zip(groups, titles):
+        for n, title in zip(groups, titles, strict=True):
             kid = ID_BASE + n * 13
             self.gh(
                 "-X",

@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +25,8 @@ count = len(open(log).readlines()) if os.path.exists(log) else 0
 open(log, "a").write(json.dumps({"argv": args, "input": body}) + "\\n")
 if args[2] == "GET":
     out = {"total_commits": 4} if "/compare/" in args[3] else []
+    if "/actions/runs/" in args[3]:
+        out = {"created_at": "2026-12-17T23:59:59Z"}
     out = [out] if "--paginate" in args else out
 else:
     out = {"id": 7000 + count, "number": count + 1, "state": "open", "body": (body or {}).get("body", "")}
@@ -71,7 +72,7 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         return out
 
     def report(self, out: Path, **env: str) -> subprocess.CompletedProcess[str]:
-        args = ["--repo", "o/r", "--commit", "a" * 40, "--run-url", "https://example.test/run/1", "--pause", "0"]
+        args = ["--repo", "o/r", "--commit", "a" * 40, "--run-url", "https://example.test/runs/1", "--pause", "0"]
         return FIXTURE.run_full("report", *args, str(out), env={**self.env, **env})
 
     def calls(self) -> list[dict[str, Any]]:
@@ -95,8 +96,7 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         writes = self.writes()
         filed = [w["input"] for w in writes if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")]
         titles = [i["title"] for i in filed]
-        day = datetime.now(UTC).date()
-        night = f"bug(ci): nightly corpus regressions of {day.day} {day:%b} {day.year}"
+        night = "bug(ci): nightly corpus regressions of 17 Dec 2026"  # the day of the fixed `created_at` of the run
         assert titles == ["bug(ci): word regressions on main", night, "bug(txt): 1 TXT document loses words"]
         assert "a.txt: lost 1 words: possible x1" in filed[2]["body"]
         attached = [w for w in writes if w["argv"][3].endswith("/sub_issues")]

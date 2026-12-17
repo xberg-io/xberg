@@ -617,6 +617,11 @@ def night_day(issue: Record) -> str | None:
     return m[1] if m else None
 
 
+def parentless(issue: Record) -> bool:
+    """Whether an issue has no parent. GitHub sends `parent_issue_url` as null or leaves the key out."""
+    return not issue.get("parent_issue_url")
+
+
 def commit_link(repo: str, sha: str) -> str:
     return f"[{sha[:7]}](https://github.com/{repo}/commit/{sha})"
 
@@ -727,8 +732,8 @@ class Reporter:
         data = json.loads(done.stdout or "null")
         return [x for page in data for x in page] if paginate else data
 
-    def open_issues(self, label: str) -> list[Record]:
-        found = self.call("GET", f"issues?state=open&labels={label}&per_page=100", paginate=True)
+    def open_issues(self, label: str, state: str = "open") -> list[Record]:
+        found = self.call("GET", f"issues?state={state}&labels={label}&per_page=100", paginate=True)
         # GitHub sends `"body": null` for an issue that has no body
         return [{**i, "body": i.get("body") or ""} for i in found if "pull_request" not in i]
 
@@ -742,20 +747,23 @@ class Reporter:
         """The UTC day on which the GitHub run was created, so a re-run keeps the day of its run.
 
         When the lookup fails, the day is that of the summary that this run made before, found by the run id in its
-        marker; with no such summary, the day is today.
+        marker. With no such summary the day is unknown: the report stops before it writes, and a later run of it
+        files under the right day, where today could be the next day. A run URL with no run id has no such lookup, so
+        its day is today.
         """
         run = None
         if self.run_id:
             try:
                 run = self.call("GET", f"actions/runs/{self.run_id}")
             except GhError as err:
-                print(
-                    f"WARN the day of the run is unknown, so the report looks for its summary, else uses today: {err}"
-                )
                 marks = (NIGHT_MARK.search(n["body"]) for n in self.nights)
                 made = next((m for m in marks if m and m[3] == self.run_id), None)
-                if made:
-                    return made[1]
+                if not made:
+                    sys.exit(
+                        f"the day of run {self.run_id} is unknown, so the report writes nothing; run it again: {err}"
+                    )
+                print(f"WARN the day of the run is unknown, so the report uses the day of its own summary: {err}")
+                return made[1]
         created = run.get("created_at") if isinstance(run, dict) else None
         return str(created)[:10] if created else datetime.now(UTC).date().isoformat()
 
@@ -814,16 +822,26 @@ class Reporter:
     def comment(self, issue: Record, text: str) -> None:
         self.call("POST", f"issues/{issue['number']}/comments", {"body": text})
 
+    def filing_night(self, issue: Record) -> Record:
+        """The summary that an issue belongs to: that of the day it was filed, else that of this run.
+
+        A group records its filing day. An issue with no such day, or whose summary is gone, joins this run's summary.
+        """
+        day = decode_state(issue["body"]).get("night") if "<!-- corpus-regression: " in issue["body"] else None
+        found = next((n for n in self.nights if night_day(n) == day), None) if day else None
+        return found or self.need_night()
+
     def adopt_unattached(self, issues: list[Record]) -> None:
-        """An issue with no parent, which a failed attach left, joins the summary of this day on the next run.
+        """An issue with no parent, which a failed attach left, joins the summary of its day on the next run.
 
         An issue that has a parent keeps it, whichever issue that is, so no run moves a regression to another day.
+        GitHub leaves `parent_issue_url` out of an issue with no parent, so a missing key means no parent.
         """
         for issue in issues:
-            if issue.get("parent_issue_url", "") is None:
-                self.attach(issue, self.need_night()["number"])
+            if parentless(issue):
+                self.attach(issue, self.filing_night(issue)["number"])
         for night in self.nights:  # a summary that a failed attach left joins the root
-            if night.get("parent_issue_url", "") is None:
+            if parentless(night):
                 self.attach(night, self.need_epic()["number"])
 
     def earlier(self, issue: Record, day: str) -> bool:
@@ -871,16 +889,20 @@ class Reporter:
         """
         mine = self.created
         nights = [n for n in self.nights if n is mine] if created_only or self.partial else list(self.nights)
+        nights = [n for n in nights if n.get("state") != "closed"]  # a summary that was closed stays as it is
         if not nights:
             return
         groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
+        # a group that no summary holds yet, by the day it was filed: its summary stays open until it joins
+        waiting = {decode_state(g["body"]).get("night") for g in groups if parentless(g)}
         for night in nights:
             mark = NIGHT_MARK.search(night["body"])
             day = mark[1]
             if night is not mine and self.newer_than_run(mark[2]):
                 continue
             kids = self.kids(night["number"])
-            if night is not mine and day < self.day and kids and all(k["state"] == "closed" for k in kids):
+            done = kids and all(k["state"] == "closed" for k in kids) and day not in waiting
+            if night is not mine and day < self.day and done:
                 self.close(night, "Every regression of this night is closed.", "completed")
                 continue
             held = {k["number"] for k in kids}
@@ -1016,7 +1038,8 @@ class Reporter:
             print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
             return
         # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
-        self.nights = [i for i in labelled if night_day(i)]
+        # A closed summary still names its day and its run, so a later report of that day finds it and makes no second. ~keep
+        self.nights = [i for i in self.open_issues("epic", "all") if night_day(i)]
         self.day = self.run_day()
         self.tonight = next((i for i in self.nights if night_day(i) == self.day), None)
         self.adopt_unattached([*groups, *run_issues])
