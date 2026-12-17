@@ -565,20 +565,22 @@ impl PdfDocument {
         let Object::Stream { dict, data } = stream_obj else {
             return Ok(None);
         };
-        let is_indirect = match dict.get("Filter") {
-            Some(Object::Reference(_)) => true,
-            Some(Object::Array(filters)) => filters.iter().any(|filter| filter.as_reference().is_some()),
-            _ => false,
-        };
-        let Some(filter) = dict.get("Filter").filter(|_| is_indirect) else {
+        let Some(entry) = dict.get("Filter") else {
             return Ok(None);
         };
-        let mut filter = match filter {
-            Object::Reference(_) => self.resolve_object(filter)?,
-            other => other.clone(),
+        // The target is read in place: a reference to a huge array must fail the cap without being
+        // copied, and a direct array is only copied once it is known to fit. ~keep
+        let target;
+        let named: &Object = match entry {
+            Object::Reference(reference) => {
+                target = self.load_object_shared(*reference)?;
+                &target
+            }
+            Object::Array(filters) if filters.iter().any(|filter| filter.as_reference().is_some()) => entry,
+            _ => return Ok(None),
         };
-        match &mut filter {
-            Object::Name(_) | Object::Null => {}
+        let filter = match named {
+            Object::Name(_) | Object::Null => named.clone(),
             Object::Array(filters) => {
                 if filters.len() > MAX_STREAM_FILTERS {
                     return Err(Error::Decode(format!(
@@ -586,16 +588,26 @@ impl PdfDocument {
                         filters.len()
                     )));
                 }
-                for member in filters.iter_mut().filter(|member| member.as_reference().is_some()) {
-                    let resolved = self.resolve_object(member)?;
-                    if resolved.as_name().is_none() {
+                let mut resolved = Vec::with_capacity(filters.len());
+                for member in filters {
+                    let Some(reference) = member.as_reference() else {
+                        resolved.push(member.clone());
+                        continue;
+                    };
+                    let member = match self.load_object_shared(reference) {
+                        Ok(member) => member,
+                        Err(Error::ObjectNotFound(..)) => Arc::new(Object::Null),
+                        Err(error) => return Err(error),
+                    };
+                    if !matches!(member.as_ref(), Object::Name(_) | Object::Null) {
                         return Err(Error::Decode("invalid indirect filter entry".into()));
                     }
-                    *member = resolved;
+                    resolved.push(member.as_ref().clone());
                 }
+                Object::Array(resolved)
             }
             _ => return Err(Error::Decode("invalid indirect filter entry".into())),
-        }
+        };
         let mut dict = dict.clone();
         dict.insert("Filter".into(), filter);
         Ok(Some(Object::Stream {

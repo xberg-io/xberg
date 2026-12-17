@@ -180,3 +180,58 @@ fn filter_member_resolving_to_an_array_is_not_taken_for_no_filter() {
     ]);
     assert_eq!(extraction_result(pdf), Ok(String::new()));
 }
+
+fn pdf_with_plain_content_and_filter(filter_entry: &str) -> Vec<u8> {
+    let content = "BT /F1 12 Tf 72 700 Td (Indirect filter) Tj ET";
+    build_pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> >>"
+            .to_string(),
+        format!(
+            "<< /Filter {filter_entry} /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        "null".to_string(),
+    ])
+}
+
+#[test]
+fn filter_array_member_resolving_to_null_or_nothing_is_no_filter() {
+    assert_eq!(
+        page_text(pdf_with_plain_content_and_filter("[6 0 R]")),
+        "Indirect filter"
+    );
+    assert_eq!(
+        page_text(pdf_with_plain_content_and_filter("[9 0 R]")),
+        "Indirect filter"
+    );
+}
+
+/// 6,000 streams naming one 150,000-entry filter array: refusing it must not copy the array for
+/// each stream (900 million name copies), so the bound is far from a read in place.
+#[test]
+fn a_huge_shared_filter_array_is_refused_without_a_copy_per_stream() {
+    let streams = 6_000;
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [{}] >>",
+            (0..streams)
+                .map(|index| format!("{} 0 R", 5 + index))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        format!("[{}]", "/ASCIIHexDecode ".repeat(150_000)),
+    ];
+    for _ in 0..streams {
+        objects.push("<< /Filter 4 0 R /Length 3 >>\nstream\nabc\nendstream".to_string());
+    }
+    let started = std::time::Instant::now();
+    let _ = extraction_result(build_pdf(&objects));
+    let elapsed = started.elapsed();
+    assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+}

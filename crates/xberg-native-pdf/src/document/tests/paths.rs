@@ -334,6 +334,31 @@ fn form_lzw_early_change_round_trips_across_code_widths() {
     }
 }
 
+/// A form whose `/Filter` is a reference is decoded through the form-stream path, not only the
+/// general one.
+#[test]
+fn form_stream_filter_behind_a_reference_is_applied() {
+    use weezl::{BitOrder, encode::Encoder};
+
+    let content = "0 0 10 10 re f";
+    let late = Encoder::new(BitOrder::Msb, 8).encode(content.as_bytes()).unwrap();
+    let mut form = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter 11 0 R \
+         /DecodeParms << /EarlyChange 0 >> /Length {} >>\nstream\n",
+        late.len()
+    )
+    .into_bytes();
+    form.extend_from_slice(&late);
+    form.extend_from_slice(b"\nendstream");
+    let doc = page_with_xobject_objects("/X1 Do", &form, &[(11, b"/LZWDecode")]);
+    let form_ref = ObjectRef::new(5, 0);
+    let stream = doc.load_object(form_ref).unwrap();
+    let decoded = doc
+        .decode_form_stream_with_limit(&stream, form_ref, content.len())
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(decoded, content.as_bytes());
+}
+
 /// One page that draws a curve and paints the XObject `/X1` (object 5, `x1` is its dictionary and stream).
 fn page_with_xobject(paint: &str, x1: &str) -> PdfDocument {
     page_with_xobject_objects(paint, x1.as_bytes(), &[])
