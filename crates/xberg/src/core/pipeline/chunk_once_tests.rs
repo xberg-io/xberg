@@ -249,21 +249,25 @@ mod vector_count {
         (count, result)
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    #[serial]
-    async fn chunk_vectors_are_computed_once_with_a_chunk_processor() {
-        let (count, result) = embedded_texts_and_chunks(true).await;
+    fn assert_each_chunk_embedded_once(count: usize, result: ExtractedDocument) {
         let chunks = result.chunks.expect("chunking is configured");
+        assert!(chunks.len() > 1, "the document must be split");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_some()));
         assert_eq!(count, chunks.len(), "each chunk is embedded exactly once");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     #[serial]
+    async fn chunk_vectors_are_computed_once_with_a_chunk_processor() {
+        let (count, result) = embedded_texts_and_chunks(true).await;
+        assert_each_chunk_embedded_once(count, result);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
     async fn chunk_vectors_are_computed_once_without_a_chunk_processor() {
         let (count, result) = embedded_texts_and_chunks(false).await;
-        let chunks = result.chunks.expect("chunking is configured");
-        assert_eq!(count, chunks.len(), "each chunk is embedded exactly once");
+        assert_each_chunk_embedded_once(count, result);
     }
 
     /// Code chunks come from tree-sitter and are attached on a path of their own. With the semantic
