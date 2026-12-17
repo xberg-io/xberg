@@ -82,7 +82,10 @@ async fn markdown_node_boxes_match_the_plain_boxes_on_a_letter_page() {
             (acc.0.min(b.x0), acc.1.min(b.y0), acc.2.max(b.x1), acc.3.max(b.y1))
         })
     };
-    assert!(!plain.is_empty() && !markdown.is_empty(), "both routes must carry boxes");
+    assert!(
+        !plain.is_empty() && !markdown.is_empty(),
+        "both routes must carry boxes"
+    );
     let (plain, markdown) = (union(&plain), union(&markdown));
     for (name, a, b) in [
         ("x0", plain.0, markdown.0),
