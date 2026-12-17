@@ -466,8 +466,7 @@ pub(super) fn withhold_unreusable_layout(
     let rasters_pruned = layout
         .images
         .as_deref()
-        .zip(layout.detections.as_deref())
-        .is_some_and(|(images, detections)| super::layout_runner::layout_rasters_pruned(images, detections));
+        .is_some_and(super::layout_runner::layout_rasters_pruned);
     // The markdown rasters ignore the `images` block (#4300); OCR renders at the DPI it asks for. ~keep
     if config.images.is_some()
         || rasters_pruned
