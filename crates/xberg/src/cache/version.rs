@@ -187,7 +187,9 @@
 /// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
 /// Invalidate cached RST, AsciiDoc and DocBook results whose admonition body was missing from DocTags and the document structure, RST admonitions whose body started on the directive line, and DocBook admonitions whose title was read as body text (#4280). ~keep
 /// Invalidate cached results whose images, requested with `pdf_options.extract_images`, were dropped after OCR of the embedded images (#4348). ~keep
+/// Invalidate cached PDFs whose layout tables changed with the `images` config, which sized the page raster the table model reads (#4300). ~keep
 /// Invalidate cached DOCX results whose numbered headings lack the number Word paints (#4351). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 86;
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 85;
 
 /// Number of hex characters in the cache version tag.

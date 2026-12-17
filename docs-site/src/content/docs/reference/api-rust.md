@@ -34323,7 +34323,7 @@ new variant goes after the last one, never between existing ones.
 | `Organization` | Organization name, surfaced by the optional NER backend. |
 | `Location` | Location, surfaced by the optional NER backend. |
 | `Custom` | Caller-supplied custom category (e.g. internal employee IDs). Surfaced by the redaction engine when a hit comes from `RedactionConfig::custom_terms` or `RedactionConfig::custom_patterns`. The string is the label passed alongside the term/pattern. Use those fields rather than constructing `Custom` directly via the `categories` filter — the pattern engine cannot detect arbitrary text from a category name alone. — Fields: `0`: `String` |
-| `NationalId` | National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
+| `NationalId` | National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`. — \*\*Since:\*\* `v1.6` |
 | `TaxId` | Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in. — \*\*Since:\*\* `v1.6` |
 | `SocialSecurityId` | Social security or pension insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `HealthInsuranceId` | Health insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |
