@@ -5137,6 +5137,12 @@ uint32_t xberg_captioning_config_min_image_area(XBERGAlefHandle handle);
 XBERGAlefHandle xberg_captioning_config_alt_text(XBERGAlefHandle handle);
 
 /**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_captioning_config_default(void);
+
+/**
  * Default `Self.min_image_area`: 1000 px.
  *
  * Public and on the type rather than a free private `fn` because generated bindings
@@ -5359,6 +5365,12 @@ uintptr_t xberg_chunk_classification_config_batch_size(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 uintptr_t xberg_chunk_classification_config_max_concurrency(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_chunk_classification_config_default(void);
 
 /**
  * Default `Self.batch_size`: `DEFAULT_BATCH_SIZE`.
@@ -16207,6 +16219,12 @@ uint32_t xberg_image_classification_config_min_image_area(XBERGAlefHandle handle
  * Pointer must be a valid handle returned by this library.
  */
 float xberg_image_classification_config_classify_below_confidence(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_image_classification_config_default(void);
 
 /**
  * Default `Self.labels`: the semantic kinds the heuristic cascade cannot reach.
@@ -27080,6 +27098,12 @@ char *xberg_structured_extraction_config_prompt(XBERGAlefHandle handle);
  * Pointer must be a valid handle returned by this library.
  */
 XBERGAlefHandle xberg_structured_extraction_config_llm(XBERGAlefHandle handle);
+
+/**
+ * \note SAFETY: Caller must ensure all pointer arguments are valid or null. Returned pointers must
+ * be freed with the appropriate free function.
+ */
+XBERGAlefHandle xberg_structured_extraction_config_default(void);
 
 /**
  * Default `Self.schema_name` passed to the LLM's structured-output mode.

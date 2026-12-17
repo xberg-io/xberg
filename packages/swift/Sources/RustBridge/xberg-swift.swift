@@ -4395,6 +4395,11 @@ public class CaptioningConfig: CaptioningConfigRefMut {
         }
     }
 }
+extension CaptioningConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ llm: LlmConfig, _ prompt: Optional<GenericIntoRustString>, _ min_image_area: UInt32, _ alt_text: CaptionAltTextMode) {
+        self.init(ptr: __swift_bridge__$CaptioningConfig$new({llm.isOwned = false; return llm.ptr;}(), { if let rustString = optionalStringIntoRustString(prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), min_image_area, {alt_text.isOwned = false; return alt_text.ptr;}()))
+    }
+}
 public class CaptioningConfigRefMut: CaptioningConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -4677,6 +4682,11 @@ public class ChunkClassificationConfig: ChunkClassificationConfigRefMut {
         if isOwned {
             __swift_bridge__$ChunkClassificationConfig$_free(ptr)
         }
+    }
+}
+extension ChunkClassificationConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ prompt_template: Optional<GenericIntoRustString>, _ definitions: RustVec<ChunkClassificationDefinition>, _ llm: LlmConfig, _ batch_size: UInt, _ max_concurrency: UInt) {
+        self.init(ptr: __swift_bridge__$ChunkClassificationConfig$new({ if let rustString = optionalStringIntoRustString(prompt_template) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let val = definitions; val.isOwned = false; return val.ptr }(), {llm.isOwned = false; return llm.ptr;}(), batch_size, max_concurrency))
     }
 }
 public class ChunkClassificationConfigRefMut: ChunkClassificationConfigRef {
@@ -14675,6 +14685,11 @@ public class ImageClassificationConfig: ImageClassificationConfigRefMut {
         if isOwned {
             __swift_bridge__$ImageClassificationConfig$_free(ptr)
         }
+    }
+}
+extension ImageClassificationConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ llm: LlmConfig, _ labels: RustVec<GenericIntoRustString>, _ prompt: Optional<GenericIntoRustString>, _ min_image_area: UInt32, _ classify_below_confidence: Float) {
+        self.init(ptr: __swift_bridge__$ImageClassificationConfig$new({llm.isOwned = false; return llm.ptr;}(), { let val = labels; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), min_image_area, classify_below_confidence))
     }
 }
 public class ImageClassificationConfigRefMut: ImageClassificationConfigRef {
@@ -26979,6 +26994,11 @@ public class StructuredExtractionConfig: StructuredExtractionConfigRefMut {
         if isOwned {
             __swift_bridge__$StructuredExtractionConfig$_free(ptr)
         }
+    }
+}
+extension StructuredExtractionConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ schema: GenericIntoRustString, _ schema_name: GenericIntoRustString, _ schema_description: Optional<GenericIntoRustString>, _ strict: Bool, _ prompt: Optional<GenericIntoRustString>, _ llm: LlmConfig) {
+        self.init(ptr: __swift_bridge__$StructuredExtractionConfig$new({ let rustString = schema.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = schema_name.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(schema_description) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), strict, { if let rustString = optionalStringIntoRustString(prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {llm.isOwned = false; return llm.ptr;}()))
     }
 }
 public class StructuredExtractionConfigRefMut: StructuredExtractionConfigRef {

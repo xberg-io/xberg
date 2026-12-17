@@ -62,6 +62,20 @@ pub struct ImageClassificationConfig {
     pub classify_below_confidence: f32,
 }
 
+/// Gives every optional field the value serde fills in when it is omitted. Generated
+/// bindings take their defaults from this impl; without it they fall back to zero values.
+impl Default for ImageClassificationConfig {
+    fn default() -> Self {
+        Self {
+            llm: super::llm::LlmConfig::default(),
+            labels: ImageClassificationConfig::default_labels(),
+            prompt: None,
+            min_image_area: ImageClassificationConfig::default_min_image_area(),
+            classify_below_confidence: ImageClassificationConfig::default_classify_below_confidence(),
+        }
+    }
+}
+
 impl ImageClassificationConfig {
     /// Default [`Self::labels`]: the semantic kinds the heuristic cascade cannot reach.
     ///
@@ -103,6 +117,17 @@ impl ImageClassificationConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_matches_the_values_of_omitted_fields() {
+        let omitted: ImageClassificationConfig = serde_json::from_value(serde_json::json!({ "llm": { "model": "" } }))
+            .expect("only required fields are set");
+
+        assert_eq!(
+            serde_json::to_value(ImageClassificationConfig::default()).unwrap(),
+            serde_json::to_value(omitted).unwrap()
+        );
+    }
 
     #[test]
     fn omitted_fields_fall_back_to_documented_defaults() {
