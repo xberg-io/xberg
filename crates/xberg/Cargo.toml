@@ -180,6 +180,7 @@ office = [
     "dep:html-escape",
     "dep:codepage",
     "dep:urlencoding",
+    "dep:unicode-width",
     "html",
     "notebook",
 ]

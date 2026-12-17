@@ -1673,6 +1673,11 @@ impl RstExtractor {
     ///
     /// Simple tables use `=====  =====` separator lines. Column boundaries
     /// are determined by the positions of whitespace gaps in the first separator.
+    ///
+    /// The separator positions are display columns, so each data row is measured
+    /// in display columns too (an `é` is one column, a CJK ideograph two), not in
+    /// bytes. A column runs up to the start of the next one, and the rightmost
+    /// column is unbounded: docutils lets its text run past the separator's end.
     fn parse_simple_table_cells(lines: &[&str]) -> Vec<Vec<String>> {
         if lines.is_empty() {
             return Vec::new();
@@ -1683,6 +1688,7 @@ impl RstExtractor {
         if col_ranges.is_empty() {
             return Vec::new();
         }
+        let col_starts: Vec<usize> = col_ranges.iter().map(|&(start, _)| start).collect();
 
         let mut cells = Vec::new();
         for line in lines {
@@ -1690,32 +1696,14 @@ impl RstExtractor {
             if Self::is_simple_table_separator(trimmed) {
                 continue;
             }
-            let row: Vec<String> = col_ranges
-                .iter()
-                .map(|&(start, end)| {
-                    let mut end = end.min(line.len());
-                    let mut start = start.min(line.len());
-                    // `col_ranges` are byte offsets counted against the ASCII
-                    // (`=`/` ` only) separator line, but `line` is an arbitrary data
-                    // row that the document controls and may contain multi-byte UTF-8
-                    // (e.g. accented characters). A column boundary that falls between
-                    // an ASCII separator's columns is not guaranteed to land on a char
-                    // boundary in a non-ASCII data row, so slicing on it directly can
-                    // panic. Snap inward to the nearest valid boundary instead of
-                    // trusting the separator's byte offsets verbatim.
-                    while start < end && !line.is_char_boundary(start) {
-                        start += 1;
-                    }
-                    while end > start && !line.is_char_boundary(end) {
-                        end -= 1;
-                    }
-                    if start >= end {
-                        String::new()
-                    } else {
-                        line[start..end].trim().to_string()
-                    }
-                })
-                .collect();
+            let mut row = vec![String::new(); col_starts.len()];
+            let mut display_col = 0usize;
+            for ch in line.chars() {
+                let col_idx = col_starts.iter().rposition(|&start| start <= display_col).unwrap_or(0);
+                row[col_idx].push(ch);
+                display_col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
+            }
+            let row: Vec<String> = row.into_iter().map(|cell| cell.trim().to_string()).collect();
             if row.iter().any(|c| !c.is_empty()) {
                 cells.push(row);
             }
@@ -2039,14 +2027,10 @@ Second paragraph.
         assert_eq!(table_element_count, 1);
     }
 
-    /// A simple RST table's column boundaries are byte offsets counted against the
-    /// ASCII (`=`/` ` only) separator line, then applied verbatim to each data row.
-    /// A data row with a multi-byte UTF-8 character (here `é`, 2 bytes) straddling a
-    /// column boundary makes that boundary land mid-codepoint: against the unfixed
-    /// `parse_simple_table_cells` (`line[start..end]` with no boundary check) this
-    /// panics with "byte index 3 is not a char boundary; it is inside 'é' (bytes
-    /// 2..4) of `éé  yyy`". The fixed code must snap the boundary inward instead and
-    /// extract successfully.
+    /// A data row with multi-byte UTF-8 characters (here `é`, 2 bytes) must not be
+    /// sliced on the separator's positions as byte offsets: that once panicked with
+    /// "byte index 3 is not a char boundary; it is inside 'é' (bytes 2..4) of
+    /// `éé  yyy`". The table must still be extracted.
     #[tokio::test]
     async fn test_simple_table_multibyte_column_boundary_does_not_panic() {
         let rst = "Intro.\n\n===  ===\n\u{e9}\u{e9}  yyy\n===  ===\n\nOutro.\n";
