@@ -1069,6 +1069,9 @@ fn hash_extraction_config(config: &ExtractionConfig, mime_type: &str) -> String 
     if let Some(captioning) = normalized.captioning.as_mut() {
         normalize_llm_config_for_cache_key(&mut captioning.llm);
     }
+    if let Some(image_classification) = normalized.image_classification.as_mut() {
+        normalize_llm_config_for_cache_key(&mut image_classification.llm);
+    }
     if let Some(chunking) = normalized.chunking.as_mut()
         && let Some(embedding) = chunking.embedding.as_mut()
         && let crate::core::config::EmbeddingModelType::Llm { llm } = &mut embedding.model
@@ -1737,6 +1740,33 @@ mod cache_key_tests {
             hash_extraction_config(&a, "image/png"),
             hash_extraction_config(&b, "image/png"),
             "captioning.llm.cache is a cache-control field and must not affect the extraction-cache key"
+        );
+    }
+
+    #[test]
+    fn image_classification_llm_cache_does_not_change_the_cache_key() {
+        use crate::core::config::ImageClassificationConfig;
+
+        let (cache_on, cache_off) = llm_configs_differing_only_in_cache();
+        let build = |llm| ImageClassificationConfig {
+            llm,
+            labels: ImageClassificationConfig::default_labels(),
+            prompt: None,
+            min_image_area: ImageClassificationConfig::default_min_image_area(),
+            classify_below_confidence: ImageClassificationConfig::default_classify_below_confidence(),
+        };
+        let a = ExtractionConfig {
+            image_classification: Some(build(cache_on)),
+            ..Default::default()
+        };
+        let b = ExtractionConfig {
+            image_classification: Some(build(cache_off)),
+            ..Default::default()
+        };
+        assert_eq!(
+            hash_extraction_config(&a, "image/png"),
+            hash_extraction_config(&b, "image/png"),
+            "image_classification.llm.cache is a cache-control field and must not affect the extraction-cache key"
         );
     }
 

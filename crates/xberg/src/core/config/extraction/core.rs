@@ -527,6 +527,13 @@ pub struct ExtractionConfig {
     #[cfg_attr(feature = "alef-meta", alef(since = "1.0.0"))]
     pub captioning: Option<super::super::captioning::CaptioningConfig>,
 
+    /// Model-backed image-classification configuration. When set, the
+    /// image-classification post-processor runs at the Middle stage and refines
+    /// `ExtractedImage::image_kind` wherever the heuristic cascade was unsure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "alef-meta", alef(since = "2.0.0"))]
+    pub image_classification: Option<super::super::image_classification::ImageClassificationConfig>,
+
     /// Enable QR-code detection in extracted images. When `true`, the QR post-processor
     /// runs at the Middle stage and populates `ExtractedImage::qr_codes`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -702,6 +709,7 @@ impl Default for ExtractionConfig {
             page_classification: None,
             chunk_classification: None,
             captioning: None,
+            image_classification: None,
             qr_codes: None,
             cancel_token: None,
             pdf_region_ocr_calls: None,
@@ -1135,6 +1143,10 @@ impl ExtractionConfig {
                 self.chunk_classification.as_ref().map(|config| &config.llm),
             ),
             ("captioning.llm", self.captioning.as_ref().map(|config| &config.llm)),
+            (
+                "image_classification.llm",
+                self.image_classification.as_ref().map(|config| &config.llm),
+            ),
         ];
         for (path, llm) in configs {
             if let Some(llm) = llm {
@@ -1194,6 +1206,13 @@ impl ExtractionConfig {
         }
 
         self.validate_nested_llm_configs(LlmConfig::validate)?;
+
+        if let Some(ref image_classification) = self.image_classification {
+            validate_unit_interval(
+                "image_classification.classify_below_confidence",
+                image_classification.classify_below_confidence,
+            )?;
+        }
 
         #[cfg(any(feature = "keywords-yake", feature = "keywords-rake"))]
         if let Some(ref keywords) = self.keywords {
@@ -1304,9 +1323,10 @@ impl ExtractionConfig {
     /// Returns `true` when a CONTAINER document (DOCX, PPT, PPTX, HTML, ...) needs
     /// to read an embedded image's binary data out of its archive or source.
     ///
-    /// True when `config.images.extract_images` is set, captioning is configured, QR-code
-    /// detection is enabled, or embedded images get OCR'd. All four consume the bytes:
-    /// captioning and QR-code detection regardless of whether the caller also requested
+    /// True when `config.images.extract_images` is set, captioning or model-backed image
+    /// classification is configured, QR-code detection is enabled, or embedded images get
+    /// OCR'd. All five consume the bytes: captioning, image classification and QR-code
+    /// detection regardless of whether the caller also requested
     /// image extraction, and embedded-image OCR because the OCR path reads the same bytes
     /// the container would otherwise skip (GH#1662): before the OCR disjunct existed, a
     /// container asked this question, was told no, and attached an image with an empty
@@ -1320,6 +1340,7 @@ impl ExtractionConfig {
         self.images.as_ref().is_some_and(|i| i.extract_images)
             || self.runs_ocr_on_embedded_images()
             || self.captioning.is_some()
+            || self.image_classification.is_some()
             || self.qr_codes == Some(true)
     }
 
@@ -1360,10 +1381,11 @@ impl ExtractionConfig {
     /// briefly did) would silently start returning every OCR'd standalone image's raw bytes in
     /// `images`, a public output contract change with nothing asking for it. Same three
     /// conditions as before that disjunct existed: explicit image extraction, captioning, or
-    /// QR-code detection.
+    /// QR-code detection, plus model-backed image classification, which reads the same bytes.
     pub fn wants_own_bytes_in_result(&self) -> bool {
         self.images.as_ref().is_some_and(|i| i.extract_images)
             || self.captioning.is_some()
+            || self.image_classification.is_some()
             || self.qr_codes == Some(true)
     }
 
@@ -2485,6 +2507,64 @@ mod tests {
             !config.needs_image_data(),
             "and the container must not pay for reading bytes only embedded-image OCR wanted"
         );
+    }
+
+    #[test]
+    fn classify_below_confidence_outside_the_unit_interval_is_rejected() {
+        let build = |threshold: f32| ExtractionConfig {
+            image_classification: Some(crate::core::config::ImageClassificationConfig {
+                llm: crate::core::config::LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                },
+                labels: crate::core::config::ImageClassificationConfig::default_labels(),
+                prompt: None,
+                min_image_area: 1_000,
+                classify_below_confidence: threshold,
+            }),
+            ..Default::default()
+        };
+
+        for valid in [0.0, 0.7, 1.0] {
+            assert!(
+                build(valid).validate().is_ok(),
+                "{valid} is a valid confidence threshold"
+            );
+        }
+
+        // A percentage-style mistake must be caught before any image reaches a provider.
+        let error = build(70.0)
+            .validate()
+            .expect_err("70 is not a confidence in [0.0, 1.0]");
+        assert!(
+            error
+                .to_string()
+                .contains("image_classification.classify_below_confidence"),
+            "the error names the offending field: {error}"
+        );
+        assert!(
+            build(f32::NAN).validate().is_err(),
+            "a non-finite threshold is rejected"
+        );
+    }
+
+    #[test]
+    fn image_classification_requests_image_bytes_and_keeps_them_in_the_result() {
+        let config = ExtractionConfig {
+            image_classification: Some(crate::core::config::ImageClassificationConfig {
+                llm: crate::core::config::LlmConfig {
+                    model: "openai/gpt-4o-mini".to_string(),
+                    ..Default::default()
+                },
+                labels: crate::core::config::ImageClassificationConfig::default_labels(),
+                prompt: None,
+                min_image_area: 1_000,
+                classify_below_confidence: 0.7,
+            }),
+            ..Default::default()
+        };
+        assert!(config.needs_image_data());
+        assert!(config.wants_own_bytes_in_result());
     }
 
     /// `wants_own_bytes_in_result` is deliberately narrower and must not start echoing a

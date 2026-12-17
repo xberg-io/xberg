@@ -69,6 +69,10 @@ pub(crate) fn apply_llm_api_key(config: &mut ExtractionConfig, key: &str) {
         fill(&mut cap.llm, key);
     }
 
+    if let Some(ic) = config.image_classification.as_mut() {
+        fill(&mut ic.llm, key);
+    }
+
     if let Some(sum) = config.summarization.as_mut()
         && let Some(llm) = sum.llm.as_mut()
     {

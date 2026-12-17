@@ -1021,7 +1021,6 @@ pub(crate) enum LayoutRaster {
 pub(crate) fn render_pdf_layout_page(
     doc: &xberg_native_pdf::PdfDocument,
     page_index: usize,
-    images_config: Option<&crate::core::config::ImageExtractionConfig>,
     max_working_bytes: usize,
 ) -> std::result::Result<LayoutRaster, xberg_native_pdf::Error> {
     const POINT_DPI: u32 = 72;
@@ -1029,19 +1028,16 @@ pub(crate) fn render_pdf_layout_page(
     let dimensions = media
         .map(|(llx, lly, urx, ury)| ((urx - llx).abs(), (ury - lly).abs()))
         .unwrap_or((612.0, 792.0));
-    let requested =
-        crate::image::dpi::effective_pdf_render_dpi(images_config, f64::from(dimensions.0), f64::from(dimensions.1));
-    let options = safeguarded_render_options(page_index, requested.max(1) as u32, dimensions);
+    // The table model reads this raster, so neither its requested size nor its budget floor follows
+    // the `images` block, which controls image extraction (#4300). ~keep
+    let requested = crate::image::dpi::DEFAULT_PDF_RENDER_DPI as u32;
+    let options = safeguarded_render_options(page_index, requested, dimensions);
     // The layout point frame also depends on a valid MediaBox. Keep the fixed-DPI
     // behavior when layout would project into fallback dimensions. ~keep
     if !layout_media_matches_renderer(doc, page_index, media) {
         return render_page_with_options(doc, page_index, &options, Some(max_working_bytes)).map(LayoutRaster::Png);
     }
-    let minimum_dpi = images_config
-        .map_or(POINT_DPI, |images| {
-            (crate::types::ImageDpiConfig::from(images).min_dpi.max(1) as u32).max(POINT_DPI)
-        })
-        .min(options.dpi);
+    let minimum_dpi = POINT_DPI.min(options.dpi);
     // RGB8 straight from the canvas: the PNG this used to encode was decoded right back to RGB8,
     // and the bridge reproduces those exact pixels under the same render budget. ~keep
     let (raster, dpi) = render_page_capturing_glyph_drops(page_index, || {

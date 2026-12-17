@@ -59,6 +59,9 @@ pub(super) enum GatedPageHandling {
     /// for gated pages (see [`render_failure_placeholder`]); downstream
     /// markdown consumers never read it because gated pages have no hints.
     SkipRender,
+    /// [`Self::SkipRender`] for gated pages, but every rendered raster is kept, because OCR may
+    /// reuse them: a pruned page makes OCR render its own, which changes the OCR text.
+    SkipRenderKeepRasters,
     /// Render the page raster but skip model inference for gated pages.
     ///
     /// Only the OCR entry point constructs this, so builds without an OCR
@@ -127,6 +130,7 @@ type PixelRect = (u32, u32, u32, u32);
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 struct AssembledLayoutPage {
     image: image::RgbImage,
+    render_failed: bool,
     result: PageLayoutResult,
     hints: Vec<LayoutHint>,
     detection: crate::layout::DetectionResult,
@@ -298,7 +302,7 @@ async fn run_layout_for_pdf_pages_async_with_pages(
     if let Some(selection) = pages
         && let Ok(detection) = TEST_SELECTED_PAGE_DETECTIONS.try_with(Clone::clone)
     {
-        return Ok(test_selected_page_layout(selection, detection));
+        return Ok(test_selected_page_layout(selection, detection, gated_handling));
     }
     #[cfg(feature = "tokio-runtime")]
     {
@@ -367,6 +371,7 @@ pub(crate) fn inherit_test_selected_page_detections<F: std::future::Future>(
 fn test_selected_page_layout(
     selection: &crate::core::layout_pages::LayoutPageSelection,
     detection: crate::layout::DetectionResult,
+    gated_handling: GatedPageHandling,
 ) -> (LayoutAttempt<LayoutRunOutput>, Vec<crate::types::ProcessingWarning>) {
     assert!(selection.contains_index(0), "the actual test PDF page must be selected");
     let page = RenderedLayoutPage {
@@ -381,13 +386,13 @@ fn test_selected_page_layout(
         inference_crop: None,
     };
     let page = assemble_layout_page(page, Some(detection));
+    let image = ChunkedLayout::with_capacity(1, gated_handling.prunes_unread_rasters()).retain_raster(
+        page.image,
+        &page.hints,
+        page.render_failed,
+    );
     let output = LayoutRunOutput {
-        data: Some((
-            vec![std::sync::Arc::new(page.image)],
-            vec![page.result],
-            vec![page.hints],
-            vec![page.detection],
-        )),
+        data: Some((vec![image], vec![page.result], vec![page.hints], vec![page.detection])),
         gate_decisions: Some(explicit_page_decisions(selection, 1)),
         raster_dpis: Default::default(),
         rendered_pages: vec![true],
@@ -532,7 +537,11 @@ fn render_layout_slot(
         displayed_page_dimensions(media_width, media_height, rotation)
     };
     let run_inference = gate_selects_page(gate_decisions, page_index);
-    let skip_render = !run_inference && gated_handling == GatedPageHandling::SkipRender;
+    let skip_render = !run_inference
+        && matches!(
+            gated_handling,
+            GatedPageHandling::SkipRender | GatedPageHandling::SkipRenderKeepRasters
+        );
     let (image, render_failure, raster_dpi) = if skip_render {
         (None, None, None)
     } else {
@@ -640,7 +649,7 @@ struct ChunkedLayout {
 /// The one raster every pruned page shares. Pruning is recognised by this allocation, never by
 /// pixel size: a small real page can render at exactly the placeholder's dimensions.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
-fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
+pub(super) fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
     static PRUNED: std::sync::OnceLock<std::sync::Arc<image::RgbImage>> = std::sync::OnceLock::new();
     std::sync::Arc::clone(PRUNED.get_or_init(|| std::sync::Arc::new(render_failure_placeholder())))
 }
@@ -649,15 +658,9 @@ fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
 /// such a page's raster or detections.
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 #[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
-pub(super) fn layout_rasters_pruned(
-    images: &[std::sync::Arc<image::RgbImage>],
-    detections: &[crate::layout::DetectionResult],
-) -> bool {
+pub(super) fn layout_rasters_pruned(images: &[std::sync::Arc<image::RgbImage>]) -> bool {
     let pruned = pruned_raster();
-    images
-        .iter()
-        .zip(detections)
-        .any(|(image, _)| std::sync::Arc::ptr_eq(image, &pruned))
+    images.iter().any(|image| std::sync::Arc::ptr_eq(image, &pruned))
 }
 
 /// What the layout pass kept of its page rasters, against what it rendered.
@@ -710,10 +713,16 @@ impl ChunkedLayout {
     }
 
     /// The raster the page keeps: itself when a native reader may read it, else the placeholder.
-    fn retain_raster(&mut self, image: image::RgbImage, hints: &[LayoutHint]) -> std::sync::Arc<image::RgbImage> {
+    /// A failed render is always the shared placeholder, so OCR never reuses its blank substitute.
+    fn retain_raster(
+        &mut self,
+        image: image::RgbImage,
+        hints: &[LayoutHint],
+        render_failed: bool,
+    ) -> std::sync::Arc<image::RgbImage> {
         let bytes = image.as_raw().len();
         self.raster_stats.rendered_bytes += bytes;
-        if self.prune_unread_rasters && !raster_has_native_reader(hints) {
+        if render_failed || (self.prune_unread_rasters && !raster_has_native_reader(hints)) {
             self.raster_stats.pruned_pages += 1;
             let placeholder = pruned_raster();
             self.raster_stats.retained_bytes += placeholder.as_raw().len();
@@ -738,13 +747,20 @@ impl ChunkedLayout {
         );
         let detections = detect_layout_chunk(engine, &pages, security_limits)?;
         for page in assemble_layout_chunk(pages, detections)? {
-            let image = self.retain_raster(page.image, &page.hints);
+            let image = self.retain_raster(page.image, &page.hints, page.render_failed);
             self.images.push(image);
             self.layout_results.push(page.result);
             self.hints.push(page.hints);
             self.detections.push(page.detection);
         }
         Ok(())
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+impl GatedPageHandling {
+    fn prunes_unread_rasters(self) -> bool {
+        self == Self::SkipRender
     }
 }
 
@@ -763,7 +779,7 @@ fn detect_layout_pages(
     render_ahead: usize,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
-    let mut output = ChunkedLayout::with_capacity(page_count, gated_handling == GatedPageHandling::SkipRender);
+    let mut output = ChunkedLayout::with_capacity(page_count, gated_handling.prunes_unread_rasters());
     for_each_layout_chunk(
         LayoutPages {
             doc,
@@ -1149,13 +1165,8 @@ fn render_layout_page(
         crate::pdf::render::render_pdf_ocr_page_with_dpi(doc, page_index, budget.images_config, budget.security_limits)
             .map(|(image, dpi)| (crate::pdf::render::LayoutRaster::Png(image), Some(dpi)))
     } else {
-        crate::pdf::render::render_pdf_layout_page(
-            doc,
-            page_index,
-            budget.images_config,
-            budget.security_limits.max_content_size,
-        )
-        .map(|image| (image, None))
+        crate::pdf::render::render_pdf_layout_page(doc, page_index, budget.security_limits.max_content_size)
+            .map(|image| (image, None))
     }
     .map_err(|error| {
         tracing::warn!(
@@ -1310,6 +1321,7 @@ fn assemble_layout_page(
     page: RenderedLayoutPage,
     detection: Option<crate::layout::DetectionResult>,
 ) -> AssembledLayoutPage {
+    let render_failed = page.render_failure.is_some();
     let image = page.image.unwrap_or_else(render_failure_placeholder);
     let detection = detection.unwrap_or_else(|| crate::layout::DetectionResult {
         page_width: image.width(),
@@ -1338,6 +1350,7 @@ fn assemble_layout_page(
 
     AssembledLayoutPage {
         image,
+        render_failed,
         result: PageLayoutResult {
             page_width_pts: page.page_width_pts,
             page_height_pts: page.page_height_pts,
@@ -1552,6 +1565,17 @@ pub(super) fn layout_failure_warning(error: &crate::XbergError) -> crate::types:
     }
 }
 
+/// The markdown layout pass runs before OCR routing, so it cannot tell which pages OCR will
+/// take; it keeps every raster unless OCR is off.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn markdown_gated_handling(config: &ExtractionConfig) -> GatedPageHandling {
+    if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) && !config.effective_disable_ocr() {
+        GatedPageHandling::SkipRenderKeepRasters
+    } else {
+        GatedPageHandling::SkipRender
+    }
+}
+
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 pub(super) async fn maybe_run_layout_for_markdown_with_pages(
     content: bytes::Bytes,
@@ -1574,7 +1598,7 @@ pub(super) async fn maybe_run_layout_for_markdown_with_pages(
         content,
         layout_config.as_ref(),
         thread_budget,
-        GatedPageHandling::SkipRender,
+        markdown_gated_handling(config),
         RenderBudget {
             security_limits,
             images_config: config.images.as_ref(),
@@ -2233,7 +2257,7 @@ mod tests {
         ];
         let kept: Vec<_> = pages
             .iter()
-            .map(|hints| layout.retain_raster(image::RgbImage::new(1275, 1650), hints))
+            .map(|hints| layout.retain_raster(image::RgbImage::new(1275, 1650), hints, false))
             .collect();
 
         let page_bytes = 1275 * 1650 * 3;
@@ -2255,12 +2279,87 @@ mod tests {
     }
 
     #[test]
+    fn a_page_ocr_may_route_keeps_its_raster_and_a_page_no_ocr_reads_is_pruned() {
+        use crate::pdf::structure::types::LayoutHintClass::Text;
+
+        let raster_after = |config: &crate::core::config::ExtractionConfig| {
+            let mut layout =
+                super::ChunkedLayout::with_capacity(1, super::markdown_gated_handling(config).prunes_unread_rasters());
+            layout
+                .retain_raster(image::RgbImage::new(100, 120), &[hint(Text)], false)
+                .dimensions()
+        };
+
+        #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+        {
+            let ocr_on = crate::core::config::ExtractionConfig::default();
+            assert_eq!(raster_after(&ocr_on), (100, 120));
+        }
+
+        let ocr_off = crate::core::config::ExtractionConfig {
+            disable_ocr: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            raster_after(&ocr_off),
+            (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE)
+        );
+    }
+
+    async fn markdown_layout_raster(config: &crate::core::config::ExtractionConfig) -> (u32, u32) {
+        let detection = crate::layout::DetectionResult::new(100, 120, Vec::new());
+        let selection = crate::core::layout_pages::LayoutPageSelection::new(vec![1]);
+        let config = crate::core::config::ExtractionConfig {
+            use_layout_for_markdown: true,
+            layout: Some(Default::default()),
+            ..config.clone()
+        };
+        let (images, ..) = super::TEST_SELECTED_PAGE_DETECTIONS
+            .scope(
+                detection,
+                super::maybe_run_layout_for_markdown_with_pages(bytes::Bytes::new(), &config, Some(&selection)),
+            )
+            .await;
+        let images = images.expect("the selected page is laid out");
+        assert_eq!(images.len(), 1);
+        images[0].dimensions()
+    }
+
+    #[cfg(feature = "tokio-runtime")]
+    #[tokio::test]
+    async fn the_markdown_layout_pass_prunes_rasters_only_when_ocr_cannot_run() {
+        let placeholder = (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE);
+        let ocr_off = crate::core::config::ExtractionConfig {
+            disable_ocr: true,
+            ..Default::default()
+        };
+        assert_eq!(markdown_layout_raster(&ocr_off).await, placeholder);
+
+        let ocr_disabled_in_its_config = crate::core::config::ExtractionConfig {
+            ocr: Some(crate::core::config::OcrConfig {
+                enabled: false,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(markdown_layout_raster(&ocr_disabled_in_its_config).await, placeholder);
+
+        let ocr_default = crate::core::config::ExtractionConfig::default();
+        let expected = if cfg!(any(feature = "ocr", feature = "ocr-pipeline")) {
+            (100, 120)
+        } else {
+            placeholder
+        };
+        assert_eq!(markdown_layout_raster(&ocr_default).await, expected);
+    }
+
+    #[test]
     fn layout_pass_that_serves_ocr_keeps_every_raster() {
         use crate::pdf::structure::types::LayoutHintClass::Text;
 
         let mut layout = super::ChunkedLayout::with_capacity(2, false);
         for _ in 0..2 {
-            layout.retain_raster(image::RgbImage::new(100, 100), &[hint(Text)]);
+            layout.retain_raster(image::RgbImage::new(100, 100), &[hint(Text)], false);
         }
 
         assert_eq!(layout.raster_stats.retained_bytes, layout.raster_stats.rendered_bytes);
@@ -2268,48 +2367,111 @@ mod tests {
     }
 
     #[test]
-    fn a_pruned_raster_is_told_apart_from_a_detected_one_by_identity() {
-        use crate::layout::DetectionResult;
+    fn a_failed_render_is_never_kept_as_a_reusable_raster() {
+        let mut layout = super::ChunkedLayout::with_capacity(1, false);
+        let page = layout.retain_raster(super::render_failure_placeholder(), &[], true);
 
+        assert!(super::layout_rasters_pruned(&[page]));
+    }
+
+    #[test]
+    fn a_pruned_raster_is_told_apart_from_a_detected_one_by_identity() {
         let full = std::sync::Arc::new(image::RgbImage::new(100, 120));
-        let detected = DetectionResult::new(100, 120, Vec::new());
-        assert!(!super::layout_rasters_pruned(
-            std::slice::from_ref(&full),
-            std::slice::from_ref(&detected)
-        ));
+        assert!(!super::layout_rasters_pruned(std::slice::from_ref(&full)));
 
         let pruned = super::pruned_raster();
-        assert!(super::layout_rasters_pruned(
-            &[full, pruned],
-            &[detected.clone(), detected]
-        ));
+        assert!(super::layout_rasters_pruned(&[full, pruned]));
     }
 
     #[test]
     fn a_page_that_renders_at_the_placeholder_size_is_not_taken_for_a_pruned_one() {
-        use crate::layout::DetectionResult;
         use crate::pdf::structure::types::LayoutHintClass::Text;
 
         let side = FAILED_RENDER_PLACEHOLDER_SIDE;
-        let detected = DetectionResult::new(side, side, Vec::new());
 
         let mut kept = super::ChunkedLayout::with_capacity(1, true);
         let table_page = kept.retain_raster(
             image::RgbImage::new(side, side),
             &[hint(crate::pdf::structure::types::LayoutHintClass::Table)],
+            false,
         );
-        assert!(!super::layout_rasters_pruned(
-            &[table_page],
-            std::slice::from_ref(&detected)
-        ));
+        assert!(!super::layout_rasters_pruned(&[table_page]));
 
         let mut pruned = super::ChunkedLayout::with_capacity(1, true);
-        let text_page = pruned.retain_raster(image::RgbImage::new(side, side), &[hint(Text)]);
+        let text_page = pruned.retain_raster(image::RgbImage::new(side, side), &[hint(Text)], false);
         assert_eq!(pruned.raster_stats.pruned_pages, 1);
-        assert!(super::layout_rasters_pruned(
-            &[text_page],
-            std::slice::from_ref(&detected)
-        ));
+        assert!(super::layout_rasters_pruned(&[text_page]));
+    }
+
+    /// Whether a markdown-pass page holding one region of `class_name` keeps its raster.
+    fn keeps_raster_for(class_name: crate::pdf::structure::types::LayoutHintClass) -> bool {
+        let mut layout = super::ChunkedLayout::with_capacity(1, true);
+        let kept = layout.retain_raster(image::RgbImage::new(100, 100), &[hint(class_name)], false);
+        !super::layout_rasters_pruned(&[kept])
+    }
+
+    #[test]
+    fn a_picture_region_keeps_the_page_raster() {
+        assert!(keeps_raster_for(crate::pdf::structure::types::LayoutHintClass::Picture));
+    }
+
+    #[test]
+    fn a_formula_region_keeps_the_page_raster() {
+        assert!(keeps_raster_for(crate::pdf::structure::types::LayoutHintClass::Formula));
+    }
+
+    #[test]
+    fn an_other_region_keeps_the_page_raster() {
+        assert!(keeps_raster_for(crate::pdf::structure::types::LayoutHintClass::Other));
+    }
+
+    #[test]
+    fn regions_no_native_reader_reads_do_not_keep_the_page_raster() {
+        use crate::pdf::structure::types::LayoutHintClass::{
+            Caption, Code, DocumentIndex, Footnote, Form, KeyValueRegion, ListItem, PageFooter, PageHeader,
+            SectionHeader, Text, Title,
+        };
+
+        for class_name in [
+            Title,
+            SectionHeader,
+            Code,
+            ListItem,
+            Caption,
+            Footnote,
+            PageHeader,
+            PageFooter,
+            DocumentIndex,
+            Form,
+            KeyValueRegion,
+            Text,
+        ] {
+            assert!(!keeps_raster_for(class_name), "{}", class_name.label());
+        }
+    }
+
+    /// Loads the RT-DETR layout model.
+    #[test]
+    fn only_the_markdown_pass_prunes_unread_page_rasters() {
+        if std::env::var("XBERG_SKIP_LIVE_HF").ok().as_deref() == Some("1") {
+            eprintln!("XBERG_SKIP_LIVE_HF=1, skipping");
+            return;
+        }
+        let bytes = prose_pdf(20, "");
+        let config = LayoutDetectionConfig::default();
+
+        for (handling, pruned) in [
+            (GatedPageHandling::SkipRender, true),
+            (GatedPageHandling::RenderWithoutInference, false),
+        ] {
+            let (output, _) = super::run_layout_for_pdf_pages(&bytes, &config, 1, handling).expect("layout pass");
+            let (images, _, hints, _) = output.data.expect("layout data");
+            assert!(
+                !super::raster_has_native_reader(&hints[0]),
+                "the prose page must hold no region a native reader reads"
+            );
+            assert_eq!(super::layout_rasters_pruned(&images), pruned, "{handling:?}");
+        }
     }
 
     #[test]
@@ -3165,8 +3327,10 @@ mod tests {
         assert!((hint.bottom - 540.0).abs() < 0.001 && (hint.top - 810.0).abs() < 0.001);
     }
 
+    /// #4300: `images.min_dpi` controls image extraction, so it must not turn a reduced
+    /// structure render into a refusal, which would leave the page without detections. ~keep
     #[test]
-    fn layout_budget_honors_the_callers_minimum_dpi() {
+    fn layout_budget_ignores_the_images_minimum_dpi_gh4300() {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 1920, 1080]))
             .expect("landscape fixture must open");
         let images = crate::core::config::ImageExtractionConfig {
@@ -3187,12 +3351,9 @@ mod tests {
                 images_config: Some(&images),
             },
         );
-        assert!(pages[0].image.is_none());
-        let failure = pages[0].render_failure.as_deref().expect("refusal is reported");
-        assert!(
-            failure.contains("PDF raster 3974x2235 exceeds security_limits.max_content_size"),
-            "{failure}"
-        );
+        assert!(pages[0].render_failure.is_none(), "{:?}", pages[0].render_failure);
+        let image = pages[0].image.as_ref().expect("page must render at a reduced DPI");
+        assert_eq!(image.dimensions(), (3921, 2205));
     }
 
     #[test]
@@ -3348,6 +3509,35 @@ mod tests {
             "the markdown-structure render must be unaffected and keep the 150 dpi default \
              (100pt * 150/72 rounds to 209px)"
         );
+    }
+
+    /// #4300: the table model reads the structure render, so the `images` block, which only
+    /// controls image extraction, must not change that render's size. ~keep
+    #[test]
+    fn structure_render_size_is_independent_of_the_images_config_gh4300() {
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 612, 792]))
+            .expect("Letter fixture must open");
+        let security_limits = crate::extractors::security::SecurityLimits::default();
+        let render = |images_config: Option<&crate::core::config::ImageExtractionConfig>| {
+            let budget = RenderBudget {
+                security_limits: &security_limits,
+                images_config,
+            };
+            let pages = render_layout_chunk(&doc, &[0], 0, 1, None, GatedPageHandling::SkipRender, budget);
+            pages[0].image.as_ref().expect("page must render").dimensions()
+        };
+        assert_eq!(render(None), (1275, 1650));
+        for max_image_dimension in [64, 1024, 4096] {
+            let images = crate::core::config::ImageExtractionConfig {
+                max_image_dimension,
+                ..Default::default()
+            };
+            assert_eq!(
+                render(Some(&images)),
+                (1275, 1650),
+                "max_image_dimension {max_image_dimension} changed the structure render"
+            );
+        }
     }
 
     #[cfg(feature = "ocr")]
