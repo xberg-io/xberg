@@ -19,7 +19,9 @@
 // note and the file's baseline entry together once it goes green. Help wanted.
 
 use crate::content::operators::{Operator, TextElement};
-use crate::content::skip::{StringEnd, StringEnds, literal_string_end, resync_len, skip_comment};
+use crate::content::skip::{BaseRead, StringEnd, StringEnds, literal_string_end, skip_comment};
+#[cfg(test)]
+use crate::content::skip::{dict_end, hex_string_end};
 use crate::error::Result;
 use crate::lexer::skip_ws;
 use crate::object::Object;
@@ -116,6 +118,7 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
     let estimated_capacity = data.len() / 20;
     let mut operators = Vec::with_capacity(estimated_capacity.min(100_000));
     let mut input = data;
+    let mut strings = StringEnds::new(data);
     let mut consecutive_errors: usize = 0;
 
     while !input.is_empty() {
@@ -151,7 +154,7 @@ pub fn parse_content_stream(data: &[u8]) -> Result<Vec<Operator>> {
                 // If we can't parse, skip the problematic byte and continue
                 // This makes us more resilient to malformed streams ~keep
                 if input.len() > 1 {
-                    input = &input[resync_len(input)..];
+                    input = &input[strings.resync_len(input)..];
                 } else {
                     break;
                 }
@@ -490,12 +493,7 @@ fn visit_path_operators(
             }
 
             SCAN_PAREN => {
-                skip_scanned_object(
-                    literal_string_end(data, i),
-                    &mut i,
-                    &mut operand_start,
-                    &mut consecutive_errors,
-                );
+                skip_scanned_object(strings.end(i), &mut i, &mut operand_start, &mut consecutive_errors);
             }
             SCAN_ANGLE => {
                 if i + 1 < len && data[i + 1] == b'<' {
@@ -613,6 +611,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
     let estimated_capacity = data.len() / 40;
     let mut operators = Vec::with_capacity(estimated_capacity.min(50_000));
     let mut input = data;
+    let mut strings = StringEnds::new(data);
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
 
@@ -650,7 +649,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[resync_len(input)..];
+                        input = &input[strings.resync_len(input)..];
                     } else {
                         break;
                     }
@@ -660,6 +659,7 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
             // Outside BT/ET: byte-level scan — skip operands and graphics
             // operators using raw index arithmetic (no nom IResult overhead). ~keep
             let should_continue = handle_graphics_region_step_buffered(
+                &mut strings,
                 &mut input,
                 &mut consecutive_errors,
                 &mut operators,
@@ -680,12 +680,13 @@ pub fn parse_content_stream_text_only(data: &[u8]) -> Result<Vec<Operator>> {
 /// when the caller's loop should stop (end of data or too many consecutive
 /// errors). Pure code motion out of the function's `else` branch. ~keep
 fn handle_graphics_region_step_buffered(
+    strings: &mut StringEnds,
     input: &mut &[u8],
     consecutive_errors: &mut usize,
     operators: &mut Vec<Operator>,
     inside_text: &mut bool,
 ) -> bool {
-    match scan_graphics_region(input, consecutive_errors) {
+    match scan_graphics_region(strings, input, consecutive_errors) {
         ScanResult::EndOfData => false,
         ScanResult::FoundBT { rest } => {
             operators.push(Operator::BeginText);
@@ -721,7 +722,7 @@ fn handle_graphics_region_step_buffered(
             // The trigger (BT/BI/Do/etc.) is NOT included — the next iteration
             // of the outer loop re-enters scan_graphics_region which returns
             // the trigger via FoundBT / InlineImage / NeedFullParse. ~keep
-            replay_deferred_operators(deferred_start, trigger_start, operators);
+            replay_deferred_operators(strings, deferred_start, trigger_start, operators);
             *input = trigger_start;
             *consecutive_errors = 0;
             true
@@ -748,7 +749,12 @@ fn handle_graphics_region_step_buffered(
 /// BT/BI/Do trigger it hasn't consumed yet. Pure code motion out of the
 /// `DeferredThenText` handling shared by the vec-building content-stream
 /// parsers. ~keep
-fn replay_deferred_operators(deferred_start: &[u8], trigger_start: &[u8], operators: &mut Vec<Operator>) {
+fn replay_deferred_operators(
+    strings: &mut StringEnds,
+    deferred_start: &[u8],
+    trigger_start: &[u8],
+    operators: &mut Vec<Operator>,
+) {
     let mut remaining = deferred_start;
     while remaining.len() > trigger_start.len() {
         match parse_operator_with_operands(remaining) {
@@ -758,7 +764,7 @@ fn replay_deferred_operators(deferred_start: &[u8], trigger_start: &[u8], operat
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[resync_len(remaining)..];
+                    remaining = &remaining[strings.resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -1094,12 +1100,30 @@ fn forward_scan_ctm(data: &[u8], text_positions: &[usize]) -> Option<Vec<Prescan
             };
             continue;
         }
+        // A dictionary or hex string that never closes ends at a stop line like a string does, and the operands
+        // before it belong to no operator. A closed dictionary resets the operands; a closed hex string keeps
+        // them. ~keep
         if b == b'<' {
-            let (new_i, was_dict) = skip_dict_or_hex_string_scan(data, i);
-            i = new_i;
-            if was_dict {
-                num_count = 0;
-            }
+            let is_dict = data.get(i + 1) == Some(&b'<');
+            let end = if is_dict {
+                strings.dict_end_as(i, BaseRead::ToClose)
+            } else {
+                strings.hex_string_end(i)
+            };
+            i = match end {
+                StringEnd::Closed(end) => {
+                    if is_dict {
+                        num_count = 0;
+                    }
+                    end
+                }
+                StringEnd::Recovered(end) => {
+                    num_count = 0;
+                    last_name = None;
+                    end
+                }
+                StringEnd::Unclosed => len,
+            };
             continue;
         }
 
@@ -1306,42 +1330,6 @@ fn apply_scan_fill_scn(
             components: num_buf[..num_count].to_vec(),
             name: last_name.take().map(Box::new),
         });
-    }
-}
-
-/// Skips a `<<...>>` dictionary or `<...>` hex string during the forward CTM
-/// scan, honoring nested dictionaries so a `>>` inside a nested dict doesn't
-/// terminate the outer one early. Returns the new scan position and whether a
-/// dictionary was skipped (which resets the pending numeric-operand buffer,
-/// same as the original inline logic). Pure code motion out of
-/// forward_scan_ctm. ~keep
-fn skip_dict_or_hex_string_scan(data: &[u8], start: usize) -> (usize, bool) {
-    let len = data.len();
-    let mut i = start;
-    if i + 1 < len && data[i + 1] == b'<' {
-        i += 2;
-        let mut depth = 1u32;
-        while i + 1 < len && depth > 0 {
-            if data[i] == b'<' && data[i + 1] == b'<' {
-                depth += 1;
-                i += 2;
-            } else if data[i] == b'>' && data[i + 1] == b'>' {
-                depth -= 1;
-                i += 2;
-            } else {
-                i += 1;
-            }
-        }
-        (i, true)
-    } else {
-        i += 1;
-        while i < len && data[i] != b'>' {
-            i += 1;
-        }
-        if i < len {
-            i += 1;
-        }
-        (i, false)
     }
 }
 
@@ -2101,6 +2089,7 @@ where
     }
 
     let mut input = data;
+    let mut strings = StringEnds::new(data);
     let mut consecutive_errors: usize = 0;
     let mut inside_text = false;
     let mut op_count: usize = 0;
@@ -2144,7 +2133,7 @@ where
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[resync_len(input)..];
+                        input = &input[strings.resync_len(input)..];
                     } else {
                         break;
                     }
@@ -2152,6 +2141,7 @@ where
             }
         } else {
             let should_continue = handle_graphics_region_step(
+                &mut strings,
                 &mut input,
                 &mut consecutive_errors,
                 &mut op_count,
@@ -2188,6 +2178,7 @@ fn parse_inside_text_operator(input: &[u8]) -> std::result::Result<(&[u8], Opera
 /// streaming (`FnMut(Operator) -> Result<()>`) and marked-content-tracking
 /// callers can share it. ~keep
 fn replay_deferred_operators_with(
+    strings: &mut StringEnds,
     deferred_start: &[u8],
     trigger_start: &[u8],
     op_count: &mut usize,
@@ -2203,7 +2194,7 @@ fn replay_deferred_operators_with(
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[resync_len(remaining)..];
+                    remaining = &remaining[strings.resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -2219,6 +2210,7 @@ fn replay_deferred_operators_with(
 /// the caller's loop should stop (end of data or too many consecutive
 /// errors). Pure code motion out of its `else` branch. ~keep
 fn handle_graphics_region_step<F>(
+    strings: &mut StringEnds,
     input: &mut &[u8],
     consecutive_errors: &mut usize,
     op_count: &mut usize,
@@ -2228,7 +2220,7 @@ fn handle_graphics_region_step<F>(
 where
     F: FnMut(Operator) -> Result<()>,
 {
-    match scan_graphics_region(input, consecutive_errors) {
+    match scan_graphics_region(strings, input, consecutive_errors) {
         ScanResult::EndOfData => Ok(false),
         ScanResult::FoundBT { rest } => {
             handler(Operator::BeginText)?;
@@ -2262,7 +2254,7 @@ where
             deferred_start,
             trigger_start,
         } => {
-            replay_deferred_operators_with(deferred_start, trigger_start, op_count, &mut *handler)?;
+            replay_deferred_operators_with(strings, deferred_start, trigger_start, op_count, &mut *handler)?;
             *input = trigger_start;
             *consecutive_errors = 0;
             Ok(true)
@@ -2305,9 +2297,8 @@ where
     F: FnMut(Operator) -> Result<()>,
 {
     let mut input = data;
-    let mut consecutive_errors: usize = 0;
-    let mut inside_text = false;
-    let mut op_count: usize = 0;
+    let mut strings = StringEnds::new(data);
+    let mut progress = RegionProgress::default();
     let mut mc_depth: u32 = 0;
     let mut q_depth: u32 = 0;
     let mut call = |op: Operator, handler: &mut F| -> Result<()> {
@@ -2343,42 +2334,36 @@ where
             break;
         }
 
-        if op_count >= effective_max_operators() {
+        if progress.op_count >= effective_max_operators() {
             break;
         }
 
-        if inside_text {
+        if progress.inside_text {
             match parse_inside_text_operator(input) {
                 Ok((rest, op)) => {
                     if matches!(op, Operator::EndText) {
-                        inside_text = false;
+                        progress.inside_text = false;
                     }
                     call(op, handler)?;
-                    op_count += 1;
+                    progress.op_count += 1;
                     input = rest;
-                    consecutive_errors = 0;
+                    progress.consecutive_errors = 0;
                 }
                 Err(()) => {
-                    consecutive_errors += 1;
-                    if consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
+                    progress.consecutive_errors += 1;
+                    if progress.consecutive_errors >= MAX_CONSECUTIVE_ERRORS {
                         break;
                     }
                     if input.len() > 1 {
-                        input = &input[resync_len(input)..];
+                        input = &input[strings.resync_len(input)..];
                     } else {
                         break;
                     }
                 }
             }
         } else {
-            let should_continue = handle_graphics_region_step_tracked(
-                &mut input,
-                &mut consecutive_errors,
-                &mut op_count,
-                &mut inside_text,
-                handler,
-                &mut call,
-            )?;
+            let should_continue =
+                handle_graphics_region_step_tracked(&mut strings, &mut input, &mut progress, handler, &mut call)?;
             if !should_continue {
                 break;
             }
@@ -2407,6 +2392,7 @@ where
 /// CTM-affecting operators (q/cm/Q) ahead of a BT/BI/Do trigger it hasn't
 /// consumed yet. Pure code motion out of `parse_region_text_only`. ~keep
 fn replay_deferred_operators_tracked<F>(
+    strings: &mut StringEnds,
     deferred_start: &[u8],
     trigger_start: &[u8],
     op_count: &mut usize,
@@ -2426,7 +2412,7 @@ where
             }
             Err(_) => {
                 if remaining.len() > 1 {
-                    remaining = &remaining[resync_len(remaining)..];
+                    remaining = &remaining[strings.resync_len(remaining)..];
                 } else {
                     break;
                 }
@@ -2436,6 +2422,15 @@ where
     Ok(())
 }
 
+/// The counters of one `parse_region_text_only` loop, passed to the graphics
+/// step as one value. ~keep
+#[derive(Default)]
+struct RegionProgress {
+    consecutive_errors: usize,
+    op_count: usize,
+    inside_text: bool,
+}
+
 /// Handles one iteration of `parse_region_text_only`'s outer loop while
 /// outside a `BT`/`ET` text block: dispatches on `scan_graphics_region` and
 /// routes any operator it should emit through `call` (which tracks
@@ -2443,23 +2438,22 @@ where
 /// (end of data or too many consecutive errors). Pure code motion out of its
 /// `else` branch. ~keep
 fn handle_graphics_region_step_tracked<F>(
+    strings: &mut StringEnds,
     input: &mut &[u8],
-    consecutive_errors: &mut usize,
-    op_count: &mut usize,
-    inside_text: &mut bool,
+    progress: &mut RegionProgress,
     handler: &mut F,
     call: &mut impl FnMut(Operator, &mut F) -> Result<()>,
 ) -> Result<bool>
 where
     F: FnMut(Operator) -> Result<()>,
 {
-    match scan_graphics_region(input, consecutive_errors) {
+    match scan_graphics_region(strings, input, &mut progress.consecutive_errors) {
         ScanResult::EndOfData => Ok(false),
         ScanResult::FoundBT { rest } => {
             call(Operator::BeginText, handler)?;
-            *op_count += 1;
+            progress.op_count += 1;
             *input = rest;
-            *inside_text = true;
+            progress.inside_text = true;
             Ok(true)
         }
         ScanResult::InlineImage { rest } => {
@@ -2476,7 +2470,7 @@ where
             match parse_operator_with_operands(operand_start) {
                 Ok((rest2, op)) => {
                     call(op, handler)?;
-                    *op_count += 1;
+                    progress.op_count += 1;
                     *input = rest2;
                 }
                 Err(_) => *input = after_op,
@@ -2487,14 +2481,21 @@ where
             deferred_start,
             trigger_start,
         } => {
-            replay_deferred_operators_tracked(deferred_start, trigger_start, op_count, handler, call)?;
+            replay_deferred_operators_tracked(
+                strings,
+                deferred_start,
+                trigger_start,
+                &mut progress.op_count,
+                handler,
+                call,
+            )?;
             *input = trigger_start;
-            *consecutive_errors = 0;
+            progress.consecutive_errors = 0;
             Ok(true)
         }
         ScanResult::SimpleOp { op, rest } => {
             call(op, handler)?;
-            *op_count += 1;
+            progress.op_count += 1;
             *input = rest;
             Ok(true)
         }
@@ -2536,7 +2537,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
                 None => break,
             }
         } else {
-            match scan_graphics_region(input, &mut consecutive_errors) {
+            match scan_graphics_region(&mut strings, input, &mut consecutive_errors) {
                 ScanResult::EndOfData => break,
                 ScanResult::FoundBT { rest } => {
                     input = rest;
@@ -2563,7 +2564,7 @@ pub fn parse_content_stream_images_only(data: &[u8]) -> Result<Vec<Operator>> {
                     deferred_start,
                     trigger_start,
                 } => {
-                    replay_deferred_operators(deferred_start, trigger_start, &mut operators);
+                    replay_deferred_operators(&mut strings, deferred_start, trigger_start, &mut operators);
                     input = trigger_start;
                     consecutive_errors = 0;
                 }
@@ -2604,8 +2605,8 @@ fn scan_to_et<'a>(strings: &mut StringEnds<'a>, from: usize) -> Option<&'a [u8]>
             i = skip_literal_string_for_et_scan(strings, i);
             continue;
         }
-        if data[i] == b'<' && (i + 1 >= data.len() || data[i + 1] != b'<') {
-            i = skip_hex_string_for_et_scan(data, i);
+        if data[i] == b'<' {
+            i = skip_angle_object_for_et_scan(strings, i);
             continue;
         }
         i += 1;
@@ -2623,17 +2624,21 @@ fn skip_literal_string_for_et_scan(strings: &mut StringEnds, start: usize) -> us
     }
 }
 
-/// Skips a hex string starting at `<` (not `<<`) in `scan_to_et`'s ET
-/// search. Pure code motion out of `scan_to_et`. ~keep
-fn skip_hex_string_for_et_scan(data: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
-    while i < data.len() && data[i] != b'>' {
-        i += 1;
+/// Skips the dictionary or hex string that opens at `data[start]` (a `<`) in `scan_to_et`'s ET search. One that
+/// never closes ends at a stop line, as a string does. A dictionary that closes or has no end moves on by one
+/// byte, so that its second `<` reads as a hex string, as before; a hex string with no end takes the rest of the
+/// data. ~keep
+fn skip_angle_object_for_et_scan(strings: &mut StringEnds, start: usize) -> usize {
+    if strings.data().get(start + 1) == Some(&b'<') {
+        return match strings.dict_end(start) {
+            StringEnd::Recovered(end) => end,
+            StringEnd::Closed(_) | StringEnd::Unclosed => start + 1,
+        };
     }
-    if i < data.len() {
-        i += 1;
+    match strings.hex_string_end(start) {
+        StringEnd::Closed(end) | StringEnd::Recovered(end) => end,
+        StringEnd::Unclosed => strings.data().len(),
     }
-    i
 }
 
 /// Parse a single operator with its operands.
@@ -3888,48 +3893,9 @@ fn array_end(data: &[u8], i: usize) -> StringEnd {
     }
 }
 
-/// Where the dictionary that opens at `data[i]` ends: `Closed` after its `>>`, `Recovered` at the stop line of a
-/// string in it that never closes, `Unclosed` when the data ends first.
-fn dict_end(data: &[u8], i: usize) -> StringEnd {
-    let mut pos = i + 2;
-    let mut depth: u32 = 1;
-    while pos < data.len() && depth > 0 {
-        if pos + 1 < data.len() && data[pos] == b'<' && data[pos + 1] == b'<' {
-            depth += 1;
-            pos += 2;
-        } else if pos + 1 < data.len() && data[pos] == b'>' && data[pos + 1] == b'>' {
-            depth -= 1;
-            pos += 2;
-        } else if data[pos] == b'%' {
-            pos = skip_comment(data, pos);
-        } else if data[pos] == b'(' {
-            match literal_string_end(data, pos) {
-                StringEnd::Closed(end) => pos = end,
-                StringEnd::Recovered(end) => return StringEnd::Recovered(end),
-                StringEnd::Unclosed => pos = data.len(),
-            }
-        } else if data[pos] == b'<' {
-            pos += 1;
-            while pos < data.len() && data[pos] != b'>' {
-                pos += 1;
-            }
-            if pos < data.len() {
-                pos += 1;
-            }
-        } else {
-            pos += 1;
-        }
-    }
-    if depth == 0 {
-        StringEnd::Closed(pos)
-    } else {
-        StringEnd::Unclosed
-    }
-}
-
-/// Moves a byte scanner past the string, array or dictionary that opens at `*i` and ends as `end` says. When a
-/// string that never closes ends the object at a stop line, the operands before the object belong to no operator,
-/// so they are dropped; after a closed object they stay (a following `"` needs its numbers). ~keep
+/// Moves a byte scanner past the string, array, dictionary or hex string that opens at `*i` and ends as `end`
+/// says. When an object that never closes ends at a stop line, the operands before the object belong to no
+/// operator, so they are dropped; after a closed object they stay (a following `"` needs its numbers). ~keep
 fn skip_scanned_object(end: StringEnd, i: &mut usize, operand_start: &mut usize, consecutive_errors: &mut usize) {
     match end {
         StringEnd::Closed(end) => {
@@ -4842,7 +4808,11 @@ static BYTE_CLASS: [u8; 256] = {
     t
 };
 
-fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> ScanResult<'a> {
+fn scan_graphics_region<'a>(
+    strings: &mut StringEnds,
+    data: &'a [u8],
+    consecutive_errors: &mut usize,
+) -> ScanResult<'a> {
     let mut i: usize = 0;
     let mut operand_start: usize = 0;
     let mut deferred_depth: u32 = 0;
@@ -4987,29 +4957,16 @@ fn scan_graphics_region<'a>(data: &'a [u8], consecutive_errors: &mut usize) -> S
             }
 
             SCAN_PAREN => {
-                skip_scanned_object(
-                    literal_string_end(data, i),
-                    &mut i,
-                    &mut operand_start,
-                    consecutive_errors,
-                );
+                skip_scanned_object(strings.end_in(data, i), &mut i, &mut operand_start, consecutive_errors);
             }
 
             SCAN_ANGLE => {
-                if i + 1 < len && data[i + 1] == b'<' {
-                    skip_scanned_object(dict_end(data, i), &mut i, &mut operand_start, consecutive_errors);
+                let end = if i + 1 < len && data[i + 1] == b'<' {
+                    strings.dict_end_in(data, i, BaseRead::ToCloseAndString)
                 } else {
-                    match skip_hex_string_raw(data, i) {
-                        Some(end) => {
-                            i = end;
-                            *consecutive_errors = 0;
-                        }
-                        None => {
-                            i += 1;
-                            *consecutive_errors += 1;
-                        }
-                    }
-                }
+                    strings.hex_string_end_in(data, i)
+                };
+                skip_scanned_object(end, &mut i, &mut operand_start, consecutive_errors);
             }
 
             SCAN_BRACKET => {
@@ -7708,7 +7665,7 @@ mod tests {
     fn test_scan_graphics_region_finds_bt() {
         let data = b"100 200 m 300 400 l BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::FoundBT { .. }));
     }
 
@@ -7716,7 +7673,7 @@ mod tests {
     fn test_scan_graphics_region_finds_bi() {
         let data = b"100 200 m BI";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::InlineImage { .. }));
     }
 
@@ -7724,7 +7681,7 @@ mod tests {
     fn test_scan_graphics_region_end_of_data() {
         let data = b"100 200 300 ";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::EndOfData));
     }
 
@@ -7732,7 +7689,7 @@ mod tests {
     fn test_scan_graphics_region_skips_path_ops() {
         let data = b"100 200 m 300 400 l h f BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::FoundBT { .. }));
     }
 
@@ -7740,7 +7697,7 @@ mod tests {
     fn test_scan_graphics_region_unmatched_q() {
         let data = b"Q";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(
             result,
             ScanResult::SimpleOp {
@@ -7754,7 +7711,7 @@ mod tests {
     fn test_scan_graphics_region_deferred_q_with_trigger() {
         let data = b"q 1 0 0 1 0 0 cm /Im1 Do";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::DeferredThenText { .. }));
     }
 
@@ -7762,7 +7719,7 @@ mod tests {
     fn test_scan_graphics_region_cm_with_inline_floats() {
         let data = b"1 0 0 1 72 700 cm";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         match result {
             ScanResult::SimpleOp {
                 op: Operator::Cm { a, b, c, d, e, f },
@@ -7794,7 +7751,7 @@ mod tests {
     fn test_scan_graphics_region_skips_comments() {
         let data = b"% this is a comment\nBT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::FoundBT { .. }));
     }
 
@@ -7802,7 +7759,7 @@ mod tests {
     fn test_scan_graphics_region_skips_strings() {
         let data = b"(some string) BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         // After skipping the string, should eventually find BT
         // (or NeedFullParse since string is an operand to an unknown op) ~keep
         assert!(!matches!(result, ScanResult::TooManyErrors { .. }));
@@ -7812,7 +7769,7 @@ mod tests {
     fn test_scan_graphics_region_skips_hex_strings() {
         let data = b"<4142> BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(!matches!(result, ScanResult::TooManyErrors { .. }));
     }
 
@@ -7820,7 +7777,7 @@ mod tests {
     fn test_scan_graphics_region_skips_arrays() {
         let data = b"[1 2 3] BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(!matches!(result, ScanResult::TooManyErrors { .. }));
     }
 
@@ -7828,7 +7785,7 @@ mod tests {
     fn test_scan_graphics_region_skips_dicts() {
         let data = b"<< /K 1 >> BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(!matches!(result, ScanResult::TooManyErrors { .. }));
     }
 
@@ -7836,7 +7793,7 @@ mod tests {
     fn test_scan_graphics_region_skips_names() {
         let data = b"/Name BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(!matches!(result, ScanResult::TooManyErrors { .. }));
     }
 
@@ -7844,7 +7801,7 @@ mod tests {
     fn test_scan_graphics_region_keyword_operands() {
         let data = b"true false null BT";
         let mut errors = 0usize;
-        let result = scan_graphics_region(data, &mut errors);
+        let result = scan_graphics_region(&mut StringEnds::new(data), data, &mut errors);
         assert!(matches!(result, ScanResult::FoundBT { .. }));
     }
 
