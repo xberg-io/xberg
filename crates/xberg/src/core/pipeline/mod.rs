@@ -1062,9 +1062,9 @@ async fn run_pipeline_impl(
 
     #[cfg(not(feature = "classification"))]
     for (source, requested) in [
-        ("page_classification", config.page_classification.is_some()),
-        ("chunk_classification", config.chunk_classification.is_some()),
-        ("image_classification", config.image_classification.is_some()),
+        ("page-classification", config.page_classification.is_some()),
+        ("chunk-classification", config.chunk_classification.is_some()),
+        ("image-classification", config.image_classification.is_some()),
     ] {
         if requested {
             result.processing_warnings.push(crate::types::ProcessingWarning {

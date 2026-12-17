@@ -263,7 +263,7 @@ async fn a_requested_classification_without_the_feature_is_reported() {
         .collect();
     assert_eq!(
         reported,
-        ["page_classification", "chunk_classification", "image_classification"]
+        ["page-classification", "chunk-classification", "image-classification"]
     );
 
     let processed = run_pipeline(make_doc("test", "text/plain"), &ExtractionConfig::default())
