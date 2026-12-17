@@ -1102,10 +1102,15 @@ async fn run_pipeline_impl(
     // the content may be written differently there (escaped, or split by markup), so no
     // redaction of the rendering can be trusted to find it. Once anything was masked, chunking
     // reads headings from the redacted content, which for plain text holds none.
-    let heading_source = chunker_heading_source
-        .as_deref()
-        .filter(|_| !redaction_masked_text(&result));
-    features::execute_final_chunking(&mut result, config, heading_source, provisional_chunks)?;
+    let redaction_masked = redaction_masked_text(&result);
+    let heading_source = chunker_heading_source.as_deref().filter(|_| !redaction_masked);
+    features::execute_final_chunking(
+        &mut result,
+        config,
+        heading_source,
+        provisional_chunks,
+        redaction_masked,
+    )?;
 
     populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
 

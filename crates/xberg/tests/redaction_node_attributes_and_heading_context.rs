@@ -10,6 +10,7 @@ use helpers::extract_bytes_document_blocking;
 use std::io::Write;
 use xberg::core::config::redaction::{RedactionConfig, RedactionTerm};
 use xberg::core::config::{ChunkerType, ChunkingConfig, OutputFormat};
+use xberg::types::document_structure::AnnotationKind;
 use xberg::types::redaction::RedactionStrategy;
 use xberg::{ExtractedDocument, ExtractionConfig};
 use zip::write::{SimpleFileOptions, ZipWriter};
@@ -87,9 +88,52 @@ fn a_redacted_list_items_number_label_does_not_survive_in_node_attributes() {
         serialized(&baseline)
     );
 
+    let marker = baseline
+        .document
+        .as_ref()
+        .and_then(|structure| {
+            structure
+                .nodes
+                .iter()
+                .find_map(|node| node.attributes.as_ref()?.get("list_marker"))
+        })
+        .expect("the control has a list_marker attribute");
+    assert_eq!(marker, "Jane Doe 1)");
+
+    let redacted_marker = doc
+        .document
+        .as_ref()
+        .and_then(|structure| {
+            structure
+                .nodes
+                .iter()
+                .find_map(|node| node.attributes.as_ref()?.get("list_marker"))
+        })
+        .expect("the redacted tree keeps the list_marker attribute");
+    assert!(
+        !redacted_marker.contains("Jane") && !redacted_marker.contains("Doe"),
+        "{redacted_marker}"
+    );
+
     let json = serialized(&doc);
     assert!(!json.contains("Jane"), "{json}");
     assert!(!json.contains("Doe"), "{json}");
+}
+
+fn assert_chunk_metadata_omits(doc: &ExtractedDocument, needles: &[&str]) {
+    for chunk in doc.chunks.as_ref().expect("chunks were requested") {
+        for text in chunk.metadata.heading_path.iter().chain(
+            chunk
+                .metadata
+                .heading_context
+                .iter()
+                .flat_map(|context| context.headings.iter().map(|heading| &heading.text)),
+        ) {
+            for needle in needles {
+                assert!(!text.contains(needle), "chunk heading metadata: {text}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -110,10 +154,124 @@ fn a_markdown_chunker_with_plain_output_does_not_take_heading_context_from_unred
 
         let chunks = doc.chunks.as_ref().expect("chunks were requested");
         assert!(!chunks.is_empty(), "{output_format}: no chunks");
+        assert_chunk_metadata_omits(&doc, &["Jane", "Doe"]);
+        if output_format == OutputFormat::Plain {
+            assert!(
+                chunks.iter().all(|chunk| {
+                    chunk.metadata.heading_context.is_none() && chunk.metadata.heading_path.is_empty()
+                }),
+                "{output_format}: {:?}",
+                chunks
+                    .iter()
+                    .map(|chunk| (&chunk.metadata.heading_context, &chunk.metadata.heading_path))
+                    .collect::<Vec<_>>()
+            );
+        }
         let json = serialized(&doc);
         assert!(!json.contains("Jane"), "{output_format}: {json}");
         assert!(!json.contains("Doe"), "{output_format}: {json}");
     }
+}
+
+#[test]
+fn a_link_annotation_url_and_title_are_redacted_in_the_structured_tree() {
+    let markdown = "See [the link](https://example.com/SecretName \"SecretName\").\n";
+    let config = ExtractionConfig {
+        use_cache: false,
+        include_document_structure: true,
+        redaction: Some(RedactionConfig {
+            strategy: RedactionStrategy::Mask,
+            custom_terms: vec![RedactionTerm::labeled("id", "SecretName")],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let baseline = extract_bytes_document_blocking(
+        markdown.as_bytes(),
+        "text/markdown",
+        &ExtractionConfig {
+            redaction: None,
+            ..config.clone()
+        },
+    )
+    .expect("baseline");
+    let baseline_link = baseline
+        .document
+        .as_ref()
+        .and_then(|structure| {
+            structure
+                .nodes
+                .iter()
+                .flat_map(|node| &node.annotations)
+                .find_map(|annotation| match &annotation.kind {
+                    AnnotationKind::Link { url, title } => Some((url.clone(), title.clone())),
+                    _ => None,
+                })
+        })
+        .expect("the control has a link annotation");
+    assert!(baseline_link.0.contains("SecretName"), "{baseline_link:?}");
+    assert_eq!(baseline_link.1.as_deref(), Some("SecretName"));
+
+    let doc = extract_bytes_document_blocking(markdown.as_bytes(), "text/markdown", &config).expect("extraction");
+    let link = doc
+        .document
+        .as_ref()
+        .and_then(|structure| {
+            structure
+                .nodes
+                .iter()
+                .flat_map(|node| &node.annotations)
+                .find_map(|annotation| match &annotation.kind {
+                    AnnotationKind::Link { url, title } => Some((url.clone(), title.clone())),
+                    _ => None,
+                })
+        })
+        .expect("the redacted tree keeps the link annotation");
+    assert!(!link.0.contains("SecretName"), "{link:?}");
+    assert!(
+        !link.1.as_deref().is_some_and(|title| title.contains("SecretName")),
+        "{link:?}"
+    );
+    let json = serialized(&doc);
+    assert!(!json.contains("SecretName"), "{json}");
+}
+
+#[test]
+fn an_annotation_only_redaction_drops_pre_redaction_chunk_headings() {
+    let markdown = "# Safe heading\n\nSee [the link](https://example.com/SecretName \"SecretName\").\n";
+    let mut config = plain_markdown_chunking(Some(RedactionConfig {
+        strategy: RedactionStrategy::Mask,
+        custom_terms: vec![RedactionTerm::labeled("id", "SecretName")],
+        ..Default::default()
+    }));
+    config.include_document_structure = true;
+    let doc = extract_bytes_document_blocking(markdown.as_bytes(), "text/markdown", &config).expect("extraction");
+
+    assert!(
+        doc.redaction_report
+            .as_ref()
+            .is_some_and(|report| report.total_redacted > 0),
+        "the control must mask the annotation: {:?}",
+        serialized(&doc)
+    );
+    assert!(
+        !doc.content.contains("SecretName"),
+        "content was not part of the hit: {}",
+        doc.content
+    );
+    let json = serialized(&doc);
+    assert!(!json.contains("SecretName"), "{json}");
+    let chunks = doc.chunks.as_ref().expect("chunks were requested");
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| { chunk.metadata.heading_context.is_none() && chunk.metadata.heading_path.is_empty() }),
+        "{:?}",
+        chunks
+            .iter()
+            .map(|chunk| (&chunk.metadata.heading_context, &chunk.metadata.heading_path))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -140,6 +298,16 @@ fn a_redacted_heading_leaves_no_term_in_any_output_format_with_chunking_and_stru
             let doc = extract_bytes_document_blocking(&build_docx(body), WORD_MIME_TYPE, &config).expect("extraction");
 
             assert!(doc.chunks.as_ref().is_some_and(|chunks| !chunks.is_empty()));
+            assert_chunk_metadata_omits(&doc, &["Jane", "Doe"]);
+            if output_format == OutputFormat::Plain {
+                assert!(
+                    doc.chunks.as_ref().is_some_and(|chunks| chunks.iter().all(|chunk| {
+                        chunk.metadata.heading_context.is_none() && chunk.metadata.heading_path.is_empty()
+                    })),
+                    "{output_format}/{chunker_type:?} kept headings: {:?}",
+                    doc.chunks
+                );
+            }
             let json = serialized(&doc);
             assert!(!json.contains("Jane"), "{output_format}/{chunker_type:?}: {json}");
             assert!(!json.contains("Doe"), "{output_format}/{chunker_type:?}: {json}");
@@ -195,6 +363,13 @@ fn an_escaped_term_in_a_heading_does_not_reach_the_chunk_headings() {
         "{:?}",
         heading_paths(&doc)
     );
+    assert!(
+        doc.chunks
+            .as_ref()
+            .is_some_and(|chunks| chunks.iter().all(|chunk| chunk.metadata.heading_context.is_none())),
+        "{:?}",
+        doc.chunks
+    );
 }
 
 /// Nothing masked, nothing to hide: the chunks keep their headings.
@@ -205,4 +380,17 @@ fn a_redaction_that_masks_nothing_keeps_the_chunk_headings() {
     let doc = extract_bytes_document_blocking(markdown.as_bytes(), "text/markdown", &config).expect("extraction");
 
     assert_eq!(heading_paths(&doc), vec![vec!["Safe heading".to_string()]]);
+    let contexts = doc.chunks.as_ref().expect("chunks").iter().map(|chunk| {
+        chunk.metadata.heading_context.as_ref().map(|context| {
+            context
+                .headings
+                .iter()
+                .map(|heading| heading.text.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    assert_eq!(
+        contexts.collect::<Vec<_>>(),
+        vec![Some(vec!["Safe heading".to_string()])]
+    );
 }

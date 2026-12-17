@@ -902,6 +902,7 @@ pub(super) fn execute_final_chunking(
     config: &ExtractionConfig,
     heading_source_override: Option<&str>,
     provisional: Option<ProvisionalChunks>,
+    redaction_masked: bool,
 ) -> Result<()> {
     #[cfg(feature = "chunking")]
     if let Some(provisional) = provisional {
@@ -914,6 +915,17 @@ pub(super) fn execute_final_chunking(
         if let Some(mut processed) = processed {
             match result.chunks.as_mut() {
                 Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
+                    // Fresh chunking reads redacted content when anything was masked, so keep its
+                    // heading metadata even when processor edits let the provisional chunks stay.
+                    if redaction_masked {
+                        for (chunk, fresh_chunk) in processed.iter_mut().zip(fresh.iter()) {
+                            chunk.metadata.heading_context = fresh_chunk.metadata.heading_context.clone();
+                            chunk
+                                .metadata
+                                .heading_path
+                                .clone_from(&fresh_chunk.metadata.heading_path);
+                        }
+                    }
                     result.chunks = Some(processed);
                 }
                 Some(fresh) => carry_classifications(&processed, fresh),
@@ -928,7 +940,7 @@ pub(super) fn execute_final_chunking(
         return Ok(());
     }
     #[cfg(not(feature = "chunking"))]
-    let _ = provisional;
+    let _ = (provisional, redaction_masked);
     execute_chunking(result, config, heading_source_override)
 }
 
@@ -2237,6 +2249,52 @@ mod tests {
             chunks[0].metadata.token_count,
             Some(code_text.split_whitespace().count()),
             "code chunk token_count must be populated from the registered tokenizer backend"
+        );
+    }
+
+    #[test]
+    fn retained_provisional_chunks_take_fresh_headings_when_redaction_masked_anything() {
+        let config = ExtractionConfig {
+            output_format: crate::core::config::OutputFormat::Plain,
+            chunking: Some(crate::core::config::ChunkingConfig {
+                chunker_type: crate::core::config::ChunkerType::Markdown,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: "Contact Jane Doe\nBody".to_string(),
+            ..Default::default()
+        };
+        let heading_source = "# Contact Jane Doe\n\nBody";
+        let provisional = execute_provisional_chunking(&mut result, &config, Some(heading_source), true)
+            .expect("provisional chunking succeeds")
+            .expect("provisional chunks are active");
+        let provisional_chunks = result.chunks.as_ref().expect("provisional chunks exist");
+        assert_eq!(provisional_chunks[0].metadata.heading_path, ["Contact Jane Doe"]);
+
+        result.redaction_report = Some(crate::types::redaction::RedactionReport {
+            findings: vec![],
+            total_redacted: 1,
+        });
+        execute_final_chunking(&mut result, &config, None, Some(provisional), true).expect("final chunking succeeds");
+
+        let chunks = result.chunks.as_ref().expect("final chunks exist");
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.heading_context.is_none()),
+            "{:?}",
+            chunks
+                .iter()
+                .map(|chunk| &chunk.metadata.heading_context)
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.heading_path.is_empty()),
+            "{:?}",
+            chunks
+                .iter()
+                .map(|chunk| &chunk.metadata.heading_path)
+                .collect::<Vec<_>>()
         );
     }
 }
