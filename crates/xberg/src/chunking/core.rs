@@ -10,6 +10,7 @@ use crate::chunking::text_splitter::ChunkCapacity;
 use crate::chunking::text_splitter::{ChunkConfig, ChunkSizer, MarkdownSplitter, TextSplitter};
 use crate::error::Result;
 use crate::types::{HeadingContext, PageBoundary};
+use pulldown_cmark::{Event, Options, Parser, Tag};
 
 use super::boundaries::PageIndex;
 #[cfg(feature = "chunking-tokenizers")]
@@ -325,10 +326,11 @@ fn split_with_config_sized<'a, S: ChunkSizer>(
 
 /// Prepend the table header to every chunk that is a continuation of a split table.
 ///
-/// A "table header" is two consecutive lines where the first starts with `|` and
-/// the second is a separator (`|---…` or `|:--…`). A "continuation chunk" is one
-/// that starts with a `|`-prefixed line but does NOT already have a separator line
-/// within its first two lines — i.e. it is mid-table rows without a header.
+/// Table boundaries come from the Markdown parser, so a `|` outside a table (prose, code)
+/// is not a row. A chunk is a continuation when its first non-whitespace byte lies in the
+/// body of a table, whether at the start of a row or in the middle of one, and some chunk
+/// holds that table's whole header and separator. A header the splitter had to cut is
+/// never repeated. Only tables whose rows start with `|` are handled.
 ///
 /// Only called when `table_chunking == RepeatHeader` and `chunker_type == Markdown`.
 fn inject_table_headers(
@@ -337,25 +339,16 @@ fn inject_table_headers(
     mut measured_sizes: Option<&mut Vec<usize>>,
     lengths_before_headers: &mut Vec<usize>,
 ) {
-    fn extract_table_header(content: &str) -> Option<String> {
-        let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
-
-        let mut lines = content.lines();
-        let first_raw = lines.next()?;
-        let first = strip_line_terminator(first_raw);
-        if !first.starts_with('|') {
-            return None;
-        }
-        let second_raw = lines.next()?;
-        let second = strip_line_terminator(second_raw);
-        if !is_table_separator(second) {
-            return None;
-        }
-        Some(format!("{first}{line_ending}{second}{line_ending}"))
-    }
-
-    fn is_header_only_chunk(content: &str) -> bool {
-        content.lines().skip(2).all(|line| line.trim().is_empty())
+    struct TableSpan {
+        start: usize,
+        header_end: usize,
+        body_start: usize,
+        rows_end: usize,
+        header: String,
+        /// Whether a chunk seen so far holds the whole header and separator.
+        header_emitted: bool,
+        /// Index of a chunk that holds nothing but this header and separator.
+        header_only_chunk: Option<usize>,
     }
 
     fn strip_line_terminator(line: &str) -> &str {
@@ -364,94 +357,77 @@ fn inject_table_headers(
             .unwrap_or(line)
     }
 
-    fn is_table_separator(line: &str) -> bool {
-        if !line.starts_with('|') {
-            return false;
-        }
-        let cells: Vec<&str> = line.split('|').filter(|c| !c.is_empty()).collect();
-        if cells.is_empty() {
-            return false;
-        }
-        cells.iter().all(|cell| is_separator_cell(cell))
-    }
-
-    fn is_separator_cell(cell: &str) -> bool {
-        let s = cell.trim_matches(|c: char| c == ' ' || c == '\t');
-        let s = s.strip_prefix(':').unwrap_or(s);
-        if !s.starts_with('-') {
-            return false;
-        }
-        let after_dashes = s.trim_start_matches('-');
-        let dash_count = s.len() - after_dashes.len();
-        if dash_count < 2 {
-            return false;
-        }
-        matches!(after_dashes, "" | ":")
-    }
-
-    fn is_table_continuation(content: &str) -> bool {
-        let trimmed = content.trim_start();
-        if !trimmed.starts_with('|') {
-            return false;
-        }
-        let mut lines = trimmed.lines();
-        let first = lines.next().unwrap_or("").trim();
-        if !first.starts_with('|') {
-            return false;
-        }
-        let second = lines.next().unwrap_or("").trim();
-        !is_table_separator(second)
-    }
-
-    fn is_mid_row_continuation(source_text: &str, byte_start: usize, prev_byte_end: Option<usize>) -> bool {
-        if byte_start == 0 || byte_start > source_text.len() || !source_text.is_char_boundary(byte_start) {
-            return false;
-        }
-        if let Some(prev_end) = prev_byte_end
-            && prev_end <= byte_start
-            && prev_end <= source_text.len()
-            && source_text.is_char_boundary(prev_end)
-        {
-            let gap = &source_text[prev_end..byte_start];
-            if gap.contains("\n\n") || gap.contains("\r\n\r\n") {
-                return false;
+    fn table_spans(source_text: &str) -> Vec<TableSpan> {
+        let mut spans = Vec::new();
+        for (event, range) in Parser::new_ext(source_text, Options::ENABLE_TABLES).into_offset_iter() {
+            if !matches!(event, Event::Start(Tag::Table(_))) {
+                continue;
             }
+            let line_start = source_text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            let mut lines = source_text[line_start..range.end].split_inclusive('\n');
+            let (Some(first), Some(second)) = (lines.next(), lines.next()) else {
+                continue;
+            };
+            // A table may be indented by up to three spaces, and a trimmed chunk starts at the pipe.
+            let indent = first.len() - first.trim_start_matches(' ').len();
+            let start = line_start + indent;
+            if !first[indent..].starts_with('|') || !second.trim_start_matches(' ').starts_with('|') {
+                continue;
+            }
+            let line_ending = if first.ends_with("\r\n") { "\r\n" } else { "\n" };
+            let separator = strip_line_terminator(second);
+            let body_start = line_start + first.len() + second.len();
+            // GFM reads a line without pipes directly below a table as one more row.
+            // It is prose for the purpose of header repetition.
+            let rows: usize = lines
+                .take_while(|line| line.trim_start().starts_with('|'))
+                .map(str::len)
+                .sum();
+            spans.push(TableSpan {
+                start,
+                header_end: line_start + first.len() + separator.len(),
+                body_start,
+                rows_end: body_start + rows,
+                header: format!(
+                    "{}{line_ending}{separator}{line_ending}",
+                    strip_line_terminator(&first[indent..])
+                ),
+                header_emitted: false,
+                header_only_chunk: None,
+            });
         }
-        let line_start = source_text[..byte_start].rfind('\n').map_or(0, |i| i + 1);
-        if line_start == byte_start {
-            return false;
-        }
-        source_text[line_start..byte_start].trim_start().starts_with('|')
+        spans
     }
 
-    let mut last_header: Option<String> = None;
-    let mut prev_byte_end: Option<usize> = None;
-    let mut pending_header_only_idx: Option<usize> = None;
+    let mut tables = table_spans(source_text);
+    let mut current = 0;
     let mut drop_indices: Vec<usize> = Vec::new();
 
     for (idx, chunk) in chunks.iter_mut().enumerate() {
-        let content = &chunk.content;
         let byte_start = chunk.metadata.byte_start;
         let byte_end = chunk.metadata.byte_end;
+        let rest = source_text.get(byte_start..).unwrap_or_default();
+        let content_start = byte_start + rest.len() - rest.trim_start().len();
 
-        if let Some(header) = extract_table_header(content) {
-            last_header = Some(header);
-            pending_header_only_idx = is_header_only_chunk(content).then_some(idx);
-        } else if last_header.is_some()
-            && (is_table_continuation(content) || is_mid_row_continuation(source_text, byte_start, prev_byte_end))
-        {
-            if let Some(ref header) = last_header {
-                chunk.content = format!("{header}{}", chunk.content);
-                if let Some(header_idx) = pending_header_only_idx.take() {
-                    drop_indices.push(header_idx);
-                }
-            }
-        } else {
-            last_header = None;
-            pending_header_only_idx = None;
+        // Chunks are ordered by `byte_start`, so tables that ended before this one never return.
+        while tables.get(current).is_some_and(|table| table.rows_end <= content_start) {
+            current += 1;
         }
 
-        prev_byte_end = Some(byte_end);
+        if let Some(table) = tables.get_mut(current)
+            && table.header_emitted
+            && (table.body_start..table.rows_end).contains(&content_start)
+        {
+            chunk.content = format!("{}{}", table.header, chunk.content);
+            drop_indices.extend(table.header_only_chunk.take());
+        }
+
+        for table in tables[current..].iter_mut().take_while(|table| table.start < byte_end) {
+            if byte_start <= table.start && table.header_end <= byte_end {
+                table.header_emitted = true;
+                table.header_only_chunk = (content_start == table.start && byte_end <= table.body_start).then_some(idx);
+            }
+        }
     }
 
     if !drop_indices.is_empty() {
