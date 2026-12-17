@@ -582,11 +582,26 @@ def title_scope(mime: str, paths: list[str]) -> str:
     return re.sub(r"[^a-z0-9._-]", "-", label.lower()) or "unknown"
 
 
-MONTHS = ("January February March April May June July August September October November December").split()
+MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
 # One summary issue for each day that files a regression. The reporter finds it by the day in its marker, never by
 # its title, so a person may retitle it. ~keep
 NIGHT_TITLE = "bug(ci): nightly corpus regressions of {day}"
-NIGHT_MARK = re.compile(r"<!-- corpus-regression-night: (\d{4}-\d\d-\d\d) (\w+) -->")
+# The marker names the day, the commit of the run that made the summary, and the id of that run. A summary of an older
+# form has no run id. ~keep
+NIGHT_MARK = re.compile(r"<!-- corpus-regression-night: (\d{4}-\d\d-\d\d) (\w+)(?: (\d+))? -->")
 STILL_HEAD = "Still open from earlier nights:"
 PARENT_URL = re.compile(r"/issues/(\d+)$")
 
@@ -691,6 +706,8 @@ class Reporter:
         self.opened: list[Record] = []
         self.newer_cache: dict[str, bool] = {}
         self.day = ""
+        run = re.search(r"/runs/(\d+)", self.a.run_url)
+        self.run_id = run[1] if run else ""
         self.nights: list[Record] = []  # the open summary issues, one for each day
         self.tonight: Record | None = None  # the summary issue of the day of this run
         self.created: Record | None = None  # the summary issue that this run created
@@ -722,14 +739,23 @@ class Reporter:
         return self.epic
 
     def run_day(self) -> str:
-        """The UTC day on which the GitHub run was created, so a re-run keeps the day of its run; else today."""
-        m = re.search(r"/runs/(\d+)", self.a.run_url)
+        """The UTC day on which the GitHub run was created, so a re-run keeps the day of its run.
+
+        When the lookup fails, the day is that of the summary that this run made before, found by the run id in its
+        marker; with no such summary, the day is today.
+        """
         run = None
-        if m:
+        if self.run_id:
             try:
-                run = self.call("GET", f"actions/runs/{m[1]}")
+                run = self.call("GET", f"actions/runs/{self.run_id}")
             except GhError as err:
-                print(f"WARN the day of the run is unknown, so the report uses today: {err}")
+                print(
+                    f"WARN the day of the run is unknown, so the report looks for its summary, else uses today: {err}"
+                )
+                marks = (NIGHT_MARK.search(n["body"]) for n in self.nights)
+                made = next((m for m in marks if m and m[3] == self.run_id), None)
+                if made:
+                    return made[1]
         created = run.get("created_at") if isinstance(run, dict) else None
         return str(created)[:10] if created else datetime.now(UTC).date().isoformat()
 
@@ -739,11 +765,15 @@ class Reporter:
             title = NIGHT_TITLE.format(day=short_day(self.day))
             if not TITLE_FORM.match(title):
                 sys.exit(f"the title does not follow the form of the issue template: {title}")
-            mark = f"<!-- corpus-regression-night: {self.day} {self.a.commit} -->"
+            run_id = f" {self.run_id}" if self.run_id else ""
+            mark = f"<!-- corpus-regression-night: {self.day} {self.a.commit}{run_id} -->"
             # the end of the run rewrites the body once the sub-issues and the reference exist
             body = self.night_body(self.night_head(self.day, [], mark), [], mark)
             labels = ["bug", "testing", "epic"]
-            self.tonight = {**self.call("POST", "issues", {"title": title, "body": body, "labels": labels}), "body": body}
+            self.tonight = {
+                **self.call("POST", "issues", {"title": title, "body": body, "labels": labels}),
+                "body": body,
+            }
             self.created = self.tonight
             self.nights.append(self.tonight)
             self.attach(self.tonight, self.need_epic()["number"])
@@ -792,6 +822,9 @@ class Reporter:
         for issue in issues:
             if issue.get("parent_issue_url", "") is None:
                 self.attach(issue, self.need_night()["number"])
+        for night in self.nights:  # a summary that a failed attach left joins the root
+            if night.get("parent_issue_url", "") is None:
+                self.attach(night, self.need_epic()["number"])
 
     def earlier(self, issue: Record, day: str) -> bool:
         """Whether the issue was filed before `day`: its summary is of an earlier day, or its parent is no summary.
@@ -982,9 +1015,9 @@ class Reporter:
         if marker and not self.descends_from(marker[1]):
             print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
             return
-        self.day = self.run_day()
         # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
         self.nights = [i for i in labelled if night_day(i)]
+        self.day = self.run_day()
         self.tonight = next((i for i in self.nights if night_day(i) == self.day), None)
         self.adopt_unattached([*groups, *run_issues])
         if failures:

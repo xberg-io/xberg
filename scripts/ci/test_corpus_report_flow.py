@@ -1291,6 +1291,48 @@ class NightTests(Base):
         assert "WARN" in done.stdout, done.stdout
         assert self.parent(self.group_of()) == self.night_of(NIGHT17)
 
+    def test_should_leave_a_summary_that_a_newer_commit_opened_alone_when_a_late_run_reads_an_older_commit(
+        self,
+    ) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1), scope="only"), commit=H3, event="push")
+        first, group = self.night_of(NIGHT17), self.group_of()
+        state = self.state()
+        state["issues"][str(group)]["state"] = "closed"
+        self.seed(**state)
+        self.night(DEC18)
+        before = self.issue(first)
+        at = self.mark()
+        self.ok(part([], ok=["books/b0.epub"]), commit=H1)
+        assert self.issue(first) == before, "the late run changes neither the body nor the state of the newer summary"
+        assert self.comments(first, at) == []
+        assert self.patches(first, at) == []
+
+    def test_should_attach_a_summary_on_a_later_run_when_the_first_attach_to_the_root_failed(self) -> None:
+        self.seed(fail_next={"POST /issues/1/sub_issues": 1})
+        done = self.ok(part(docs(1)))
+        assert "WARN" in done.stdout, done.stdout
+        night = self.night_of(NIGHT17)
+        assert self.parent(night) is None
+        at = self.mark()
+        self.ok(part(docs(1)), commit=H2)
+        assert self.parent(night) == self.epic()
+        assert self.creates(at) == [], "the later run attaches the summary and files nothing again"
+
+    def test_should_find_the_summary_of_the_run_by_its_marker_when_the_creation_time_of_the_run_is_unknown(
+        self,
+    ) -> None:
+        self.night("2026-11-02T03:00:00Z")  # a day that is not today, so a fallback to today would show
+        self.ok(part(docs(1)))
+        epic = self.night_of("bug(ci): nightly corpus regressions of 2 Nov 2026")
+        self.seed(fail_next={"GET /actions/runs/424242": 1})
+        at = self.mark()
+        done = self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H2)
+        assert "WARN" in done.stdout, done.stdout
+        assert self.nights() == [epic], "the report makes no second summary for the run"
+        assert self.parent(self.group_of(PDF)) == epic
+        assert len(self.creates(at)) == 1, "only the new group is filed"
+
 
 # The migration of the open groups that the root held before the epics of the night, in the form that the report
 # lists for the owner; `{epic}` and `{epic_id}` are what the first command returns. ~keep
@@ -1316,7 +1358,10 @@ class MigrationTests(Base):
         self.ok(part([*docs(2), *docs(1, PDF, "pdf")]))
         state = self.state()
         root, groups = self.epic(), self.groups()
-        for n, title in zip(groups, ["bug(epub): 2 documents lose words since 2b3c4d5", "bug(pdf): 1 document loses words since 2b3c4d5"]):
+        for n, title in zip(
+            groups,
+            ["bug(epub): 2 documents lose words since 2b3c4d5", "bug(pdf): 1 document loses words since 2b3c4d5"],
+        ):
             state["issues"][str(n)]["title"] = title
             state["parents"][str(n)] = root
         for n in self.nights():
@@ -1333,8 +1378,15 @@ class MigrationTests(Base):
         titles = ["bug(epub): 2 EPUB documents lose words", "bug(pdf): 1 PDF document loses words"]
         for n, title in zip(groups, titles):
             kid = ID_BASE + n * 13
-            self.gh("-X", "POST", f"repos/o/r/issues/{epic['number']}/sub_issues", "-F", f"sub_issue_id={kid}",
-                    "-F", "replace_parent=true")
+            self.gh(
+                "-X",
+                "POST",
+                f"repos/o/r/issues/{epic['number']}/sub_issues",
+                "-F",
+                f"sub_issue_id={kid}",
+                "-F",
+                "replace_parent=true",
+            )
             self.gh("-X", "PATCH", f"repos/o/r/issues/{n}", "-f", f"title={title}")
         assert len(self.creates(at)) == 1, "the migration creates the epic and nothing else"
         assert [self.issue(n)["title"] for n in groups] == titles
