@@ -666,3 +666,58 @@ fn a_page_content_stream_missing_from_the_xref_is_not_overwritten() {
     assert!(!appended.contains("\n4 0 obj\n"), "{appended}");
     assert!(appended.contains("5 0 obj\n"), "{appended}");
 }
+
+/// Builds a one-page document whose xref omits object 8 (found only by a file scan) and whose
+/// trailer `/Size` is 4. `contents` is the page's `/Contents` entry and `resources` its inline
+/// resources. ~keep
+fn document_with_unindexed_object_8(contents: &str, resources: &str, indexed_extra: &[(u32, &str)]) -> Vec<u8> {
+    let mut pdf = b"%PDF-1.6\n".to_vec();
+    pdf.extend_from_slice(b"8 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+    let mut offsets = Vec::new();
+    let page = format!("<< /Type /Page /Parent 2 0 R {contents} {resources} >>");
+    let mut objects = vec![
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (
+            2,
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>".to_string(),
+        ),
+        (3, page),
+        (7, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>".to_string()),
+    ];
+    objects.extend(indexed_extra.iter().map(|(id, body)| (*id, (*body).to_string())));
+    for (id, body) in objects {
+        offsets.push((id, pdf.len()));
+        pdf.extend_from_slice(format!("{id} 0 obj\n{body}\nendobj\n").as_bytes());
+    }
+    let mut source = finish_pdf(pdf, offsets);
+    let size = source
+        .windows(7)
+        .position(|window| window == b"/Size 8")
+        .expect("the trailer declares /Size");
+    source[size..size + 7].copy_from_slice(b"/Size 4");
+    source
+}
+
+fn appended_text(source: Vec<u8>) -> String {
+    let document = PdfDocument::from_bytes(source.clone()).expect("the document opens");
+    let written = document
+        .append_polygon_annotations(&[(0, &labelled_triangle("new"))])
+        .expect("the annotation is appended");
+    String::from_utf8_lossy(&written[source.len()..]).into_owned()
+}
+
+#[test]
+fn an_object_missing_from_the_xref_behind_a_nested_resource_is_not_overwritten() {
+    let source = document_with_unindexed_object_8("", "/Resources << /Font << /F1 8 0 R >> >>", &[]);
+    let appended = appended_text(source);
+    assert!(!appended.contains("\n8 0 obj\n"), "{appended}");
+    assert!(appended.contains("9 0 obj\n"), "{appended}");
+}
+
+#[test]
+fn an_object_missing_from_the_xref_behind_an_indirect_array_is_not_overwritten() {
+    let source = document_with_unindexed_object_8("/Contents 4 0 R", "", &[(4, "[8 0 R]")]);
+    let appended = appended_text(source);
+    assert!(!appended.contains("\n8 0 obj\n"), "{appended}");
+    assert!(appended.contains("9 0 obj\n"), "{appended}");
+}

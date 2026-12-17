@@ -69,7 +69,8 @@ impl PdfDocument {
             .ok_or_else(|| crate::error::Error::InvalidPdf("the trailer is not a dictionary".to_string()))?;
         // Every page is resolved before any number is allocated: `/Size` can be stale and the xref
         // can omit an `/Annots` array or entry, so what the pages reference bounds the new numbers
-        // too. ~keep
+        // too. An object the xref omits can also sit behind a nested dictionary or an indirect
+        // array, so every object header the file holds bounds them as well. ~keep
         let updates = pages
             .into_iter()
             .map(|((page_id, generation), additions)| {
@@ -80,6 +81,7 @@ impl PdfDocument {
             .iter()
             .map(PageUpdate::highest_referenced_id)
             .chain(self.all_object_ids().last().copied())
+            .chain(Some(self.highest_scanned_object_id()))
             .fold(highest_page_id, u32::max);
         let (first_annotation_id, next_size) = new_object_numbers(trailer_dict, highest_id, annotations.len())?;
 
