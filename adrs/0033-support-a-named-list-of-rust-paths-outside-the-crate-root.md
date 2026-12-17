@@ -34,16 +34,25 @@ stay out of the language bindings?
 Chosen option: "A named list: the crate root plus listed module paths, with short re-exports for items in internal
 submodules", because it covers what callers use without freezing the whole module tree.
 
-* The "Supported paths" section of the `crates/xberg/src/lib.rs` docs is the list. Removing or changing a listed item
-  is a breaking change. A public path that is not listed carries no promise.
+Accepting this record accepts two commitments:
+
+* Covered items break only in a major release. Covered are the functions, types, traits and constants defined or
+  re-exported at the crate root, not the modules declared there, and the items in the "Supported paths" section of the
+  `crates/xberg/src/lib.rs` docs. Other public paths carry no promise.
+* Types owned by other crates are excluded, whether re-exported at the root (`crawlberg`, `html_to_markdown_rs`,
+  `tree_sitter_language_pack`) or carried in an error variant (`ort::Error` and `image::ImageError` in `LayoutError`).
+
+The list is kept as follows:
+
 * `xberg::structured` is the supported path of the six steps in `engine::structured`.
 * An item in an internal submodule gets a re-export in the nearest listed module or at the root, not a moved
   definition, so the old path keeps working.
 * A listed item is Rust only unless a binding already exposed it. New items carry `alef(skip)` at their definition.
   A root re-export of one is written `pub use crate::...`, which alef does not follow.
 
-This amends ADR-0004, which kept everything under `engine` out of `lib.rs`: `structured` is now reachable from the
-root. It stays off the binding surface, and the `[crates.exclude]` entries in `alef.toml` still apply.
+This amends ADR-0004, which kept the six engine seams out of `lib.rs` and made no stability promise for them. The seam
+traits still in the crate stay at `engine::seams`, are not re-exported at the root, and are now on the list. The seams
+and `structured` stay off the binding surface, and the `[crates.exclude]` entries in `alef.toml` still apply.
 
 ### Consequences
 
@@ -55,6 +64,8 @@ root. It stays off the binding surface, and the `[crates.exclude]` entries in `a
 
 ### Confirmation
 
-* `crates/xberg/tests/supported_paths.rs` names the listed items, gated on their features, so removing one fails to
-  compile.
+* `crates/xberg/tests/supported_paths.rs` names each item the docs list by name and every public item of
+  `structured`, gated on their features, so removing one fails to compile. For async functions it catches removal
+  only, not a signature change. It does not cover what the docs list as a group (the types `core::config` exports) or
+  items that were already at the root; review does.
 * `mise run alef:verify` fails when a re-export changes the generated bindings.

@@ -32,3 +32,4 @@ same change as a new record.
 | [0024](https://github.com/xberg-io/xberg/blob/main/adrs/0024-decode-heif-heic-and-avif-with-the-pure-rust-heifer-crate.md) | Decode HEIF, HEIC and AVIF with the pure-Rust heifer crate | accepted | 2026-12-01 |
 | [0026](https://github.com/xberg-io/xberg/blob/main/adrs/0026-detect-national-identifiers-with-generic-pii-categories-and-clean-room.md) | Detect national identifiers with generic PII categories and clean-room validators | accepted | 2026-12-04 |
 | [0028](https://github.com/xberg-io/xberg/blob/main/adrs/0028-recognize-full-page-handwriting-by-segmenting-lines-for-a-line-recognizer.md) | Recognize full-page handwriting by segmenting lines for a line recognizer | proposed | 2026-12-05 |
+| [0033](https://github.com/xberg-io/xberg/blob/main/adrs/0033-support-a-named-list-of-rust-paths-outside-the-crate-root.md) | Support a named list of Rust paths outside the crate root | proposed | 2026-12-16 |
