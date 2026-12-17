@@ -533,7 +533,10 @@ fn global_registry_capabilities_are_sorted_with_non_empty_names() {
     }
 }
 
-#[cfg(any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+))]
 #[test]
 fn shared_image_bytes_shares_the_allocation_instead_of_copying() {
     let raster = Arc::new(vec![7_u8; 4096]);
