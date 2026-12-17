@@ -4287,6 +4287,14 @@ impl FontInfo {
             }
         }
         let w = self.get_glyph_width(0x20);
+        // A Type3 face gives its widths in glyph space, which its font matrix maps to text space. A matrix finer
+        // than a thousandth of an em gives widths above the thousand-unit scale, so they are brought down to it.
+        // A coarser matrix keeps its width as declared. ~keep
+        let w = if self.subtype == "Type3" && self.font_matrix_a < 0.001 {
+            w * self.font_matrix_a / 0.001
+        } else {
+            w
+        };
         // Many simple subset fonts (notably shaped Arabic from Chrome /
         // browser print) omit a glyph for code 0x20 entirely, so this returns
         // ~0. A zero width collapses the threshold to 0, so *every* inter-glyph

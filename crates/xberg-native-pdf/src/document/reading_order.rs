@@ -122,6 +122,27 @@ impl PdfDocument {
             }
         }
 
+        // An ExtGState `/Font` selects a font with no /Font resource (ISO 32000-1 Table 58). ~keep
+        if let Some(states_obj) = res_dict.get("ExtGState") {
+            let states = match states_obj.as_reference() {
+                Some(reference) => self.load_object(reference).ok(),
+                None => Some(states_obj.clone()),
+            };
+            if let Some(states) = states
+                && let Some(states) = states.as_dict()
+            {
+                let selects_font = |state: &Object| state.as_dict().is_some_and(|state| state.contains_key("Font"));
+                for state in states.values() {
+                    let loaded = state
+                        .as_reference()
+                        .and_then(|reference| self.load_object(reference).ok());
+                    if loaded.as_ref().map_or_else(|| selects_font(state), selects_font) {
+                        return false;
+                    }
+                }
+            }
+        }
+
         true
     }
 

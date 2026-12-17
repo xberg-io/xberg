@@ -1870,6 +1870,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (CTM × text_matrix).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// The run keeps a horizontal baseline and slants its glyphs (see `Matrix::shears_upright_run`).
+    sheared: bool,
     /// Display rotation of this run in degrees, snapped to a quadrant when near
     /// one; `0.0` for ordinary horizontal text (see `snap_run_rotation`).
     rotation_degrees: f32,
@@ -1917,6 +1919,14 @@ struct TjBuffer {
     /// Where the run's visible glyphs lie along its pen, in the text-space units of
     /// `accumulated_width`. Read by `user_ink_range`.
     ink: PenInk,
+    /// How many `Tm` jumps continued the run, and the sum of their gaps past the pen, in the text-space
+    /// units of `accumulated_width`. Read by `tm_parts_words`. ~keep
+    tm_jumps: u32,
+    tm_gap_sum: f32,
+    /// One mark for each continuing `Tm`, read at flush by `drop_redrawn_draws`.
+    draws: Vec<redraw::DrawMark>,
+    /// A matrix that restates the run's unit (GH#2664) makes the marks unreadable.
+    draws_ruled_out: bool,
 }
 
 /// The pen range of a run's visible glyphs: none drawn yet, the range from the first one's origin to
@@ -2064,9 +2074,9 @@ impl TjBuffer {
         let unmapped_type3 = cached_font.as_ref().is_some_and(|font| {
             font.subtype == "Type3" && provenance_cache.resolve(font) == crate::fonts::MappingProvenance::Fallback
         });
+        let (user_h_scale, size_scale) = Matrix::text_scales(&state.text_matrix, &state.ctm);
+        let effective_font_size = state.font_size * size_scale;
         let combined = state.ctm.multiply(&state.text_matrix);
-        let effective_font_size = state.font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
-        let user_h_scale = (combined.a * combined.a + combined.c * combined.c).sqrt();
         let font_weight = match &cached_font {
             Some(f) if f.is_bold() => FontWeight::Bold,
             _ => FontWeight::Normal,
@@ -2116,6 +2126,7 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
             wmode: state.text_wmode,
@@ -2132,6 +2143,10 @@ impl TjBuffer {
             ligature_len: 0,
             tm_extension: None,
             ink: PenInk::Blank,
+            tm_jumps: 0,
+            tm_gap_sum: 0.0,
+            draws: Vec::new(),
+            draws_ruled_out: false,
         }
     }
 
@@ -2713,6 +2728,10 @@ pub struct TextExtractor<'doc> {
     /// Page index and media-box area of the last page a Form XObject `Do` asked about. The page
     /// lookup behind it copies the page dictionary, and a page paints many forms. ~keep
     page_area: Option<(usize, Option<f32>)>,
+    /// The `(left, right, bottom, top)` a span must overlap to be on the page being read, as
+    /// `PdfDocument::offpage_span_bounds` gives it; `None` keeps every span. The fold of a turned
+    /// run reads it to judge each piece before the pieces join. ~keep
+    offpage_bounds: Option<(f32, f32, f32, f32)>,
 }
 
 /// Tracing target for every event raised under `extractors::text`, pinned to the
@@ -2837,6 +2856,13 @@ impl<'doc> TextExtractor<'doc> {
     /// 30 % of the advance would swallow legitimate neighbours.
     const DEDUP_OVERLAP_CAP_PT: f32 = 2.0;
 
+    /// Whether two glyphs of one character on one line, `dx` points apart along it, are one glyph drawn
+    /// twice: closer than the overlap bar of the glyph's advance `advance`. The character-level dedup and
+    /// the second-draw drop of a run both ask this. ~keep
+    pub(super) fn overlaps_as_one_glyph(advance: f32, dx: f32) -> bool {
+        dx.abs() < (advance * Self::DEDUP_OVERLAP_RATIO).min(Self::DEDUP_OVERLAP_CAP_PT)
+    }
+
     // ========================================================================
     // Debug/profiling helpers — exposed for examples/debug_katalog.rs
     // ======================================================================== ~keep
@@ -2901,6 +2927,7 @@ mod font_provenance;
 mod marked_content;
 mod operators;
 mod ordering_snap;
+mod redraw;
 mod run;
 mod script_stack;
 mod setup;
@@ -2910,4 +2937,5 @@ pub use ordering_snap::script_stacks;
 pub(crate) use ordering_snap::{OrderingSpan, ordering_script_bases};
 pub use script_stack::{MAX_STACK_MEMBERS, StackSpan, script_stack, stack_parents, stack_reading_order};
 mod tj_arrays;
+mod turned_runs;
 mod xobjects;

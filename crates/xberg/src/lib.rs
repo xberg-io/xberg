@@ -260,6 +260,9 @@ pub mod ort_discovery;
 #[cfg(all(not(target_arch = "wasm32"), any(test, model_download)))]
 pub(crate) mod model_download;
 
+#[cfg(all(unix, not(target_arch = "wasm32"), any(test, model_download)))]
+pub mod model_store;
+
 /// Engine-neutral inference seam (issue #1275): backend/session traits over ONNX
 /// Runtime on native builds and the pure-Rust `tract` engine on no-ORT targets
 /// (Android x86_64; WASM once embedded-weight loading lands). `auto_rotate` covers

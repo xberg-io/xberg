@@ -472,7 +472,11 @@ fn append_rotated_line(text: &mut String, spans: &[TextSpan], indices: &[usize])
         if let Some(previous_end) = previous_advance_end {
             let gap = advance_start - previous_end;
             let kerning_limit = span.height.max(f32::EPSILON) * ATOMIC_FRAGMENT_GAP_RATIO;
-            if gap > kerning_limit && !text.is_empty() && !text.ends_with(char::is_whitespace) {
+            // The spans are sorted by start, so a span that starts inside the previous one by more than the
+            // kerning limit does not continue it: a script drawn after a run (an exponent, an index) begins
+            // inside the run's extent and is its own word.
+            let starts_inside = gap < -kerning_limit;
+            if (gap > kerning_limit || starts_inside) && !text.is_empty() && !text.ends_with(char::is_whitespace) {
                 text.push(' ');
             }
         }
@@ -964,3 +968,6 @@ mod tests {
 
 #[cfg(test)]
 mod line_order_tests;
+
+#[cfg(test)]
+mod script_after_run_tests;

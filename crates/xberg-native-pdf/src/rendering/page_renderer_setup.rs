@@ -8,6 +8,8 @@ impl PageRenderer {
         Self {
             options,
             source_image_budget: None,
+            masked_widened_bytes: 0,
+            masked_fallback_draws: 0,
             reported_source_budget_exceeded: false,
             text_contrast_probe: None,
             path_rasterizer: PathRasterizer::new(),
@@ -18,6 +20,7 @@ impl PageRenderer {
             image_selection: None,
             image_selection_matches: 0,
             fonts: HashMap::new(),
+            ext_g_state_fonts: HashMap::new(),
             color_spaces: HashMap::new(),
             excluded_layers_snapshot: None,
             icc_transform_cache: IccTransformCache::new(),
@@ -30,6 +33,8 @@ impl PageRenderer {
             type3_depth: 0,
             form_depth: 0,
             form_entry: None,
+            #[cfg(test)]
+            type3_clip_shares: Vec::new(),
             pattern_depth: 0,
             type3_fill_lock: None,
             knockout_shape: None,

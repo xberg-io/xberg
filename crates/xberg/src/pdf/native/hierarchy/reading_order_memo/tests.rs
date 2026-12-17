@@ -217,6 +217,7 @@ fn field_mutations() -> Vec<Mutation> {
             "ligature_glyph",
             Box::new(|s: &mut TextSpan| s.ligature_glyph = !s.ligature_glyph),
         ),
+        ("sheared", Box::new(|s: &mut TextSpan| s.sheared = !s.sheared)),
     ]
 }
 

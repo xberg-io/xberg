@@ -2309,6 +2309,56 @@ struct Intersection {
     y: f32,
 }
 
+/// The box (left, bottom, right, top) that holds `group_cells`.
+fn group_box(group_cells: &[IntersectionCell]) -> [f32; 4] {
+    let left = group_cells.iter().map(|c| c.x1).fold(f32::INFINITY, f32::min);
+    let bottom = group_cells.iter().map(|c| c.y1).fold(f32::INFINITY, f32::min);
+    let right = group_cells.iter().map(|c| c.x2).fold(f32::NEG_INFINITY, f32::max);
+    let top = group_cells.iter().map(|c| c.y2).fold(f32::NEG_INFINITY, f32::max);
+    [left, bottom, right, top]
+}
+
+/// A row whose cell is exactly one closed-box cell wide and lies inside it is the label band of that box.
+/// Marked as a header row it skips the text-position row split, so the lines of one label stay one cell.
+///
+/// A band with no body rows under it then stays a one-row, header-only grid, and `Table::is_real_grid`
+/// rejects it (a table needs two rows). That rejection keeps a box of bit fields, whose one closed-box
+/// cell is a data cell, out of the output as a table. ~keep
+fn mark_closed_box_label_rows(rows: &mut [TableRow], group_cells: &[IntersectionCell]) {
+    for boxed in group_cells.iter().filter(|cell| cell.closed_box) {
+        for row in rows.iter_mut() {
+            let is_label_band = row.cells.iter().any(|cell| {
+                cell.bbox.is_some_and(|b| {
+                    (b.x - boxed.x1).abs() <= SNAP_TOL
+                        && (b.x + b.width - boxed.x2).abs() <= SNAP_TOL
+                        && b.y >= boxed.y1 - SNAP_TOL
+                        && b.y + b.height <= boxed.y2 + SNAP_TOL
+                })
+            });
+            if is_label_band {
+                row.is_header = true;
+                for cell in &mut row.cells {
+                    cell.is_header = true;
+                }
+            }
+        }
+    }
+}
+
+/// Flag each table whose box shares at least half of the smaller area with the box of a closed-box group.
+fn mark_closed_box_tables(mut tables: Vec<Table>, closed_box_groups: &[[f32; 4]]) -> Vec<Table> {
+    for table in &mut tables {
+        let Some(bbox) = table.bbox else { continue };
+        let (left, bottom, right, top) = (bbox.x, bbox.y, bbox.x + bbox.width, bbox.y + bbox.height);
+        table.closed_box = closed_box_groups.iter().any(|&[l, b, r, t]| {
+            let (width, height) = (right.min(r) - left.max(l), top.min(t) - bottom.max(b));
+            let smaller = ((right - left) * (top - bottom)).min((r - l) * (t - b));
+            width > 0.0 && height > 0.0 && width * height >= 0.5 * smaller
+        });
+    }
+    tables
+}
+
 /// A rectangular cell defined by four corner intersections.
 #[derive(Debug, Clone, Copy)]
 struct IntersectionCell {
@@ -2316,6 +2366,8 @@ struct IntersectionCell {
     y1: f32,
     x2: f32,
     y2: f32,
+    /// The closed-box clause formed this cell: the base widening test would not have. ~keep
+    closed_box: bool,
 }
 
 /// Extract horizontal and vertical edges from path content, decomposing rectangles.
@@ -2776,13 +2828,19 @@ fn build_cells_from_intersections(
             }
             // A divider may end at this row boundary. Try farther crossings
             // when the nearest one cannot close a cell above it. ~keep
-            let divider_ends_below = ((xi + 1)..nx).find(|&next| has(next, yi)).is_some_and(|next| {
+            let nearest = ((xi + 1)..nx).find(|&next| has(next, yi));
+            let base_divider_ends_below = nearest.is_some_and(|next| {
                 v_edges.iter().any(|edge| {
                     (edge.coord - xs[next]).abs() <= SNAP_TOL
                         && edge.start < ys[yi] - SNAP_TOL
                         && (edge.end - ys[yi]).abs() <= CELL_RULE_SPAN_TOL
                 })
             });
+            // A box drawn as one closed cell holds dividers that rise from its lower rule and stop
+            // inside it. The nearest crossing then has nothing above it, and the cell widens past it
+            // as it does past a divider that ends below the rule. ~keep
+            let divider_ends_below =
+                base_divider_ends_below || nearest.is_some_and(|next| !((yi + 1)..ny).any(|above| has(next, above)));
             for (candidate, nxi) in ((xi + 1)..nx).filter(|&nxi| has(nxi, yi)).enumerate() {
                 if candidate > 0 && (!divider_ends_below || candidate > MAX_HEADER_CELL_WIDENING_CANDIDATES) {
                     break;
@@ -2864,6 +2922,7 @@ fn build_cells_from_intersections(
                         y1: ys[yi],
                         x2: xs[nxi],
                         y2: ys[nyi],
+                        closed_box: candidate > 0 && !base_divider_ends_below,
                     });
                     break;
                 }
@@ -2900,6 +2959,7 @@ fn build_extended_grid_cells(h_edges: &[Edge], v_edges: &[Edge]) -> Vec<Intersec
                 y1: ys[yi],
                 x2: xs[xi + 1],
                 y2: ys[yi + 1],
+                closed_box: false,
             });
         }
     }
@@ -3004,11 +3064,25 @@ fn attach_spanning_headers(cells: &[IntersectionCell], groups: Vec<Vec<usize>>, 
         let left = body.iter().map(|&i| cells[i].x1).fold(f32::INFINITY, f32::min);
         let right = body.iter().map(|&i| cells[i].x2).fold(f32::NEG_INFINITY, f32::max);
         let top = body.iter().map(|&i| cells[i].y2).fold(f32::NEG_INFINITY, f32::max);
+        // A body that holds a closed-box cell has a top edge that varies by column: a header
+        // clears the cells it overlaps in x, not the tallest cell of the body. ~keep
+        let boxed = body.iter().any(|&i| cells[i].closed_box);
         for (header_index, header) in groups.iter().enumerate() {
             if body_index == header_index
                 || !header.iter().all(|&i| {
                     let c = cells[i];
-                    c.y1 >= top - SNAP_TOL && c.x1 >= left - SNAP_TOL && c.x2 <= right + SNAP_TOL
+                    let floor = if boxed {
+                        let below_tops = body
+                            .iter()
+                            .map(|&b| cells[b])
+                            .filter(|b| c.x2.min(b.x2) - c.x1.max(b.x1) > SNAP_TOL)
+                            .map(|b| b.y2)
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        if below_tops.is_finite() { below_tops } else { top }
+                    } else {
+                        top
+                    };
+                    c.y1 >= floor - SNAP_TOL && c.x1 >= left - SNAP_TOL && c.x2 <= right + SNAP_TOL
                 })
             {
                 continue;
@@ -3511,13 +3585,26 @@ fn detect_intersections(
     lines: &[crate::elements::PathContent],
     config: &TableDetectionConfig,
     shared: &SharedLineGeometry,
-    mut recovery: Option<&mut RecoveredIntersection>,
+    recovery: Option<&mut RecoveredIntersection>,
 ) -> Vec<Table> {
+    let (tables, closed_box_groups) = detect_intersection_tables(spans, lines, config, shared, recovery);
+    mark_closed_box_tables(tables, &closed_box_groups)
+}
+
+/// The tables the ruling lines form and the box of every group that holds a closed-box cell.
+fn detect_intersection_tables(
+    spans: &[TextSpan],
+    lines: &[crate::elements::PathContent],
+    config: &TableDetectionConfig,
+    shared: &SharedLineGeometry,
+    mut recovery: Option<&mut RecoveredIntersection>,
+) -> (Vec<Table>, Vec<[f32; 4]>) {
     let grid = shared.grid(spans, lines);
     let groups = table_groups_from_cells(grid, config);
     let (v_edges, cells_are_intersections) = (grid.v_edges.as_slice(), grid.cells_are_intersections);
 
     let mut tables = Vec::new();
+    let mut closed_box_groups: Vec<[f32; 4]> = Vec::new();
     for (group_cells, xs, ys, num_cols) in &groups {
         #[cfg(test)]
         header_source_diagnostic::grid(group_cells, xs, ys, v_edges, cells_are_intersections);
@@ -3536,6 +3623,10 @@ fn detect_intersections(
                 config.row_tolerance,
             );
         }
+        if group_cells.iter().any(|cell| cell.closed_box) {
+            closed_box_groups.push(group_box(group_cells));
+            mark_closed_box_label_rows(&mut table_rows, group_cells);
+        }
         #[cfg(test)]
         header_source_diagnostic::event("intersection_assigned", || {
             serde_json::json!({
@@ -3549,7 +3640,7 @@ fn detect_intersections(
                 filled_cells::preserve_record_bands(&table_rows, &row_cell_span_indices, spans, lines, config)
         {
             evidence.bounds = table.bbox;
-            return vec![table];
+            return (vec![table], closed_box_groups);
         }
         let mut sub_tables = finalize_intersection_tables(
             table_rows,
@@ -3582,7 +3673,7 @@ fn detect_intersections(
         header_source_diagnostic::tables(&tables)
     });
     if tables.is_empty() {
-        return tables;
+        return (tables, closed_box_groups);
     }
     // Post-merge: split tables at section dividers — full-width horizontal
     // lines that indicate separate form sections within a single grid. ~keep
@@ -3617,7 +3708,7 @@ fn detect_intersections(
 
     #[cfg(test)]
     header_source_diagnostic::event("intersection_final", || header_source_diagnostic::tables(&tables));
-    tables
+    (tables, closed_box_groups)
 }
 
 #[cfg(test)]
@@ -4434,6 +4525,7 @@ fn reorient_table_to_rotated_frame(table: Table) -> Table {
         has_header: table.has_header,
         col_count,
         bbox: table.bbox,
+        closed_box: table.closed_box,
     }
 }
 
@@ -4568,6 +4660,7 @@ fn finalize_intersection_tables(
                 has_header,
                 col_count: num_cols,
                 bbox: sub_bbox,
+                closed_box: false,
             });
         }
         sub_start = sub_end;
@@ -4940,6 +5033,7 @@ fn build_table_sections(table: &Table, split_after: &[usize], min_cells: usize) 
             has_header: false,
             col_count: num_cols,
             bbox: sub_bbox,
+            closed_box: false,
         });
     }
 
@@ -6060,6 +6154,7 @@ fn grid_to_table(
         has_header: header_row_idx.is_some(),
         col_count: num_cols,
         bbox,
+        closed_box: false,
     }
 }
 

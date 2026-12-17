@@ -187,6 +187,7 @@ fn build_table(
         has_header: false,
         col_count: columns,
         bbox: bounds,
+        closed_box: false,
     };
     let filled = table
         .rows
