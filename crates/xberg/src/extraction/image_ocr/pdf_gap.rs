@@ -7,7 +7,6 @@ use crate::types::{
 };
 use std::cell::RefCell;
 use std::future::Future;
-use std::sync::Arc;
 use xberg_tesseract::TessPageSegMode;
 
 #[path = "pdf_gap/occurrences.rs"]
@@ -221,18 +220,16 @@ fn certified_psm(config: Option<&TesseractConfig>) -> Option<i32> {
     }
 }
 
-pub(crate) fn stock_backend(config: &ExtractionConfig) -> Option<Arc<dyn OcrBackend>> {
-    let ocr = config.ocr.as_ref()?;
-    let registry = crate::plugins::registry::get_ocr_backend_registry();
-    let registry = registry.read();
-    let backend = registry.get(&ocr.backend).ok()?;
-    registry.is_builtin_tesseract(&backend).then_some(backend)
+/// The config's backend, resolved once, when it is the built-in Tesseract backend.
+pub(crate) fn stock_backend(config: &ExtractionConfig) -> Option<super::ResolvedOcrBackend> {
+    let backend = super::resolve_ocr_backend(config.ocr.as_ref()?);
+    backend.is_builtin_tesseract().then_some(backend)
 }
 
 pub(crate) async fn process(
     image: ExtractedImage,
     placement: Placement,
-    backend: Arc<dyn OcrBackend>,
+    backend: super::ResolvedOcrBackend,
     config: &ExtractionConfig,
     native: &str,
     warnings: &mut Vec<crate::types::ProcessingWarning>,
@@ -240,16 +237,19 @@ pub(crate) async fn process(
     check_cancelled(config.cancel_token.as_ref())?;
     let ocr = config.ocr.as_ref().expect("eligible explicit OCR configuration");
     let mut images = [image];
-    let task = super::pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config).pop_front();
+    let task =
+        super::build_pending_ocr_tasks(&images, &std::collections::HashMap::new(), ocr, config, &backend).pop_front();
     let Some(super::PendingOcrTask {
         indices: index,
         data: bytes,
         config: mut primary_config,
+        backend,
     }) = task
     else {
         let [image] = images;
         return Ok((image, None));
     };
+    let backend = backend.backend()?;
     primary_config.element_config = Some(OcrElementConfig {
         include_elements: true,
         min_level: OcrElementLevel::Word,
