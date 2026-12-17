@@ -327,6 +327,25 @@ fn an_italic_full_stop_touching_an_abbreviation_does_not_end_a_sentence() {
 }
 
 #[test]
+fn line_text_reads_members_from_left_to_right() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli Inc"]);
+    lines[4].width = 40.0;
+    let tail = segment(&after_forty_points(".", 0.0));
+    let segments: Vec<SegmentData> = lines.iter().map(segment).chain([tail]).collect();
+    let line = LineBand {
+        top: 0.0,
+        bottom: 0.0,
+        height: 10.0,
+        monospace: false,
+        anchor_y: 0.0,
+        first: 4,
+        last: 5,
+        members: vec![5, 4],
+    };
+    assert_eq!(super::super::loose_entries::line_text(&line, &segments), "Hooli Inc.");
+}
+
+#[test]
 fn a_last_line_set_in_two_runs_is_read_whole_from_the_page_segments() {
     let run = |text: &str, x: f32, y: f32, size: f32, width: f32| {
         let mut segment = seg_at(text, x, y, size, false);
@@ -368,6 +387,8 @@ fn an_abbreviation_inside_an_opening_wrapper_does_not_end_a_sentence() {
 
 #[test]
 fn a_sentence_inside_a_wrapper_still_ends_a_sentence() {
-    let lines = texts(["Alice walked", "Then Carol", "Later Dave", "Some cheese (really.)"]);
-    assert_eq!(stack(&lines), [false; 4]);
+    for last in ["Some cheese (Cheese.)", "Some cheese (really.)"] {
+        let lines = texts(["Alice walked", "Then Carol", "Later Dave", last]);
+        assert_eq!(stack(&lines), [false; 4], "{last}");
+    }
 }
