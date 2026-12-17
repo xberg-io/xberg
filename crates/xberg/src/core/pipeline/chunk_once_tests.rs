@@ -81,12 +81,20 @@ fn chunking_config() -> ExtractionConfig {
 }
 
 async fn run_with_processor(processor: ChunkEditor, config: &ExtractionConfig) -> ExtractedDocument {
+    run_doc_with_processor(long_doc(), processor, config).await
+}
+
+async fn run_doc_with_processor(
+    doc: InternalDocument,
+    processor: ChunkEditor,
+    config: &ExtractionConfig,
+) -> ExtractedDocument {
     let name = processor.name;
     let registry = crate::plugins::registry::get_post_processor_registry();
     registry.write().register(Arc::new(processor)).unwrap();
     clear_processor_cache().unwrap();
 
-    let result = run_pipeline(long_doc(), config).await;
+    let result = run_pipeline(doc, config).await;
 
     registry.write().remove(name).unwrap();
     clear_processor_cache().unwrap();
@@ -241,20 +249,205 @@ mod vector_count {
         (count, result)
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    #[serial]
-    async fn chunk_vectors_are_computed_once_with_a_chunk_processor() {
-        let (count, result) = embedded_texts_and_chunks(true).await;
+    fn assert_each_chunk_embedded_once(count: usize, result: ExtractedDocument) {
         let chunks = result.chunks.expect("chunking is configured");
+        assert!(chunks.len() > 1, "the document must be split");
         assert!(chunks.iter().all(|chunk| chunk.embedding.is_some()));
         assert_eq!(count, chunks.len(), "each chunk is embedded exactly once");
     }
 
     #[tokio::test(flavor = "multi_thread")]
     #[serial]
+    async fn chunk_vectors_are_computed_once_with_a_chunk_processor() {
+        let (count, result) = embedded_texts_and_chunks(true).await;
+        assert_each_chunk_embedded_once(count, result);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
     async fn chunk_vectors_are_computed_once_without_a_chunk_processor() {
         let (count, result) = embedded_texts_and_chunks(false).await;
+        assert_each_chunk_embedded_once(count, result);
+    }
+
+    /// Code chunks come from tree-sitter and are attached on a path of their own. With the semantic
+    /// chunker configured both passes attach dense vectors, and the second takes them from the first.
+    #[cfg(feature = "tree-sitter")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn code_chunk_vectors_are_reused_across_both_chunking_passes() {
+        use crate::types::metadata::{CodeChunkInfo, CodeMetadata, FormatMetadata};
+
+        let functions = ["fn one() {}", "fn two() {}"];
+        let mut doc = InternalDocument::new("code");
+        doc.mime_type = "text/x-source-code".to_string();
+        doc.push_element(InternalElement::text(ElementKind::Paragraph, functions.join("\n"), 0));
+        doc.metadata.format = Some(FormatMetadata::Code(CodeMetadata {
+            chunks: functions
+                .iter()
+                .enumerate()
+                .map(|(index, text)| CodeChunkInfo {
+                    text: text.to_string(),
+                    context_path: Vec::new(),
+                    node_types: vec!["function_item".to_string()],
+                    byte_start: index * 12,
+                    byte_end: index * 12 + text.len(),
+                })
+                .collect(),
+            data: None,
+        }));
+        let mut config = embedding_config();
+        let chunking = config.chunking.as_mut().unwrap();
+        chunking.chunker_type = crate::ChunkerType::Semantic;
+        chunking.embedding.as_mut().unwrap().normalize = false;
+
+        let _ = unregister_embedding_backend("chunk-once-counting");
+        register_embedding_backend(Arc::new(CountingBackend)).unwrap();
+        let _registered = Registered;
+        EMBEDDED_TEXTS.store(0, Ordering::SeqCst);
+        let processor = ChunkEditor {
+            name: "chunk-once-code-classifier",
+            translate: false,
+            rewrite_content: false,
+        };
+        let result = run_doc_with_processor(doc, processor, &config).await;
+
         let chunks = result.chunks.expect("chunking is configured");
-        assert_eq!(count, chunks.len(), "each chunk is embedded exactly once");
+        let texts: Vec<&str> = chunks.iter().map(|chunk| chunk.content.as_str()).collect();
+        assert_eq!(texts, functions);
+        assert!(chunks.iter().all(|chunk| chunk.embedding == Some(vec![0.5; 3])));
+        assert_eq!(
+            EMBEDDED_TEXTS.load(Ordering::SeqCst),
+            2,
+            "each code chunk is embedded exactly once"
+        );
+    }
+
+    static SENT_TEXTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// Records every text it is asked to embed; the vector follows the text's topic, so
+    /// the semantic chunker splits where the topic changes.
+    struct TopicBackend;
+
+    fn topic_vector(text: &str) -> Vec<f32> {
+        let chars = text.len() as f32;
+        if text.contains("solar") {
+            vec![1.0, chars * 0.0001, 0.0]
+        } else {
+            vec![0.0, chars * 0.0001, 1.0]
+        }
+    }
+
+    impl Plugin for TopicBackend {
+        fn name(&self) -> &str {
+            "chunk-once-topic"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl EmbeddingBackend for TopicBackend {
+        fn dimensions(&self) -> usize {
+            3
+        }
+        async fn embed(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>> {
+            SENT_TEXTS.lock().unwrap().extend(texts.iter().cloned());
+            Ok(texts.iter().map(|text| topic_vector(text)).collect())
+        }
+    }
+
+    struct TopicRegistered;
+
+    impl Drop for TopicRegistered {
+        fn drop(&mut self) {
+            let _ = unregister_embedding_backend("chunk-once-topic");
+        }
+    }
+
+    /// Three segments: two on one topic, which merge into one chunk, and one on another,
+    /// which is a chunk of its own.
+    fn two_topic_doc() -> InternalDocument {
+        let mut doc = InternalDocument::new("plain");
+        doc.mime_type = "text/plain".to_string();
+        for sentence in [
+            "The solar farm feeds the northern grid. ",
+            "Every solar panel is cleaned each spring. ",
+            "A qubit keeps its phase for a short time. ",
+        ] {
+            let paragraph = sentence.repeat(4).trim_end().to_string();
+            doc.push_element(InternalElement::text(ElementKind::Paragraph, paragraph, 0));
+        }
+        doc
+    }
+
+    async fn semantic_sent_texts(with_processor: bool) -> (Vec<String>, ExtractedDocument) {
+        let _ = unregister_embedding_backend("chunk-once-topic");
+        register_embedding_backend(Arc::new(TopicBackend)).unwrap();
+        let _registered = TopicRegistered;
+        SENT_TEXTS.lock().unwrap().clear();
+        let mut config = embedding_config();
+        let chunking = config.chunking.as_mut().unwrap();
+        chunking.chunker_type = crate::ChunkerType::Semantic;
+        chunking.max_characters = 1000;
+        chunking.embedding.as_mut().unwrap().model = crate::EmbeddingModelType::Plugin {
+            name: "chunk-once-topic".to_string(),
+        };
+        chunking.embedding.as_mut().unwrap().normalize = false;
+
+        let result = if with_processor {
+            let processor = ChunkEditor {
+                name: "chunk-once-semantic-classifier",
+                translate: false,
+                rewrite_content: false,
+            };
+            let registry = crate::plugins::registry::get_post_processor_registry();
+            registry.write().register(Arc::new(processor)).unwrap();
+            clear_processor_cache().unwrap();
+            let result = run_pipeline(two_topic_doc(), &config).await;
+            registry.write().remove("chunk-once-semantic-classifier").unwrap();
+            clear_processor_cache().unwrap();
+            result.unwrap()
+        } else {
+            run_pipeline(two_topic_doc(), &config).await.unwrap()
+        };
+        let sent = SENT_TEXTS.lock().unwrap().clone();
+        (sent, result)
+    }
+
+    fn assert_each_text_sent_once(sent: &[String], result: &ExtractedDocument) {
+        let chunks = result.chunks.as_deref().expect("chunking is configured");
+        assert_eq!(
+            chunks.len(),
+            2,
+            "fixture must produce a merged and a single-segment chunk"
+        );
+        for chunk in chunks {
+            assert_eq!(chunk.embedding, Some(topic_vector(&chunk.content)));
+        }
+        let distinct: std::collections::HashSet<&String> = sent.iter().collect();
+        assert_eq!(distinct.len(), sent.len(), "a text was embedded twice: {sent:#?}");
+        assert_eq!(sent.len(), 4, "three segments and the one merged chunk: {sent:#?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn semantic_chunks_reuse_segment_vectors() {
+        let (sent, result) = semantic_sent_texts(false).await;
+        assert_each_text_sent_once(&sent, &result);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn semantic_vectors_are_reused_across_both_chunking_passes() {
+        let (sent, result) = semantic_sent_texts(true).await;
+        assert_each_text_sent_once(&sent, &result);
     }
 }

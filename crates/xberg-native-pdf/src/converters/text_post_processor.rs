@@ -20,6 +20,25 @@ use std::sync::LazyLock;
 
 static RE_EXCESSIVE_SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([^\s])\s{2,}([^\s])").unwrap());
 
+/// The standalone diacritics pdfTeX emits next to base letters, each with the
+/// base letters it composes with and the precomposed result, position by
+/// position: acute, grave, circumflex, tilde, diaeresis and cedilla.
+const SPACING_DIACRITICS: [(char, &str, &str); 6] = [
+    ('\u{00B4}', "AEIOUYaeiouy", "ÁÉÍÓÚÝáéíóúý"),
+    ('\u{0060}', "AEIOUaeiou", "ÀÈÌÒÙàèìòù"),
+    ('\u{005E}', "AEIOUaeiou", "ÂÊÎÔÛâêîôû"),
+    ('\u{007E}', "NAOnao", "ÑÃÕñãõ"),
+    ('\u{00A8}', "AEIOUaeiouy", "ÄËÏÖÜäëïöüÿ"),
+    ('\u{00B8}', "Cc", "Çç"),
+];
+
+/// The precomposed form of `base` carrying the spacing diacritic `mark`.
+fn compose_diacritic(base: char, mark: char) -> Option<char> {
+    let (_, bases, composed) = SPACING_DIACRITICS.iter().find(|(spacing, _, _)| *spacing == mark)?;
+    let index = bases.chars().position(|candidate| candidate == base)?;
+    composed.chars().nth(index)
+}
+
 /// Text post-processor for improving extraction quality per PDF specification.
 pub struct TextPostProcessor;
 
@@ -61,40 +80,17 @@ impl TextPostProcessor {
         let mut i = 0;
         while i < lines.len() {
             let line = lines[i];
-            let trimmed = line.trim_end();
 
-            let soft = trimmed.ends_with('\u{00AD}');
-            if (trimmed.ends_with('-') || soft) && i + 1 < lines.len() {
-                let next_line = lines[i + 1].trim_start();
-                let without_hyphen = if soft {
-                    &trimmed[..trimmed.len() - '\u{00AD}'.len_utf8()]
-                } else {
-                    &trimmed[..trimmed.len() - 1]
-                };
-
-                // A soft hyphen (U+00AD) always marks a wrap point (§14.8.2.2.3),
-                // so rejoin on any lowercase continuation. A hard '-' is
-                // ambiguous (compound word vs label like "COVID-19" / "TYPE-A"),
-                // so only rejoin when BOTH fragments are lowercase-alpha — a
-                // plain line-wrapped word. Otherwise keep the hyphen. ~keep
-                let next_lower = next_line.chars().next().is_some_and(|c| c.is_lowercase());
-                let prev_lower = without_hyphen
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_ascii_lowercase());
-                let should_rejoin = next_lower && (soft || prev_lower);
-
-                if should_rejoin {
-                    result.push_str(without_hyphen);
-                    result.push_str(next_line);
-
-                    i += 2;
-
-                    if i < lines.len() {
-                        result.push('\n');
-                    }
-                    continue;
+            if let Some(joined) = lines
+                .get(i + 1)
+                .and_then(|next_line| Self::join_hyphenated_line(line, next_line))
+            {
+                result.push_str(&joined);
+                i += 2;
+                if i < lines.len() {
+                    result.push('\n');
                 }
+                continue;
             }
 
             result.push_str(line);
@@ -110,6 +106,27 @@ impl TextPostProcessor {
         }
 
         result
+    }
+
+    /// Join `line` to `next_line` when the hyphen ending `line` is only a wrap point.
+    fn join_hyphenated_line(line: &str, next_line: &str) -> Option<String> {
+        let trimmed = line.trim_end();
+        let soft = trimmed.ends_with('\u{00AD}');
+        let without_hyphen = trimmed.strip_suffix(['-', '\u{00AD}'])?;
+        let next_line = next_line.trim_start();
+
+        // A soft hyphen (U+00AD) always marks a wrap point (§14.8.2.2.3),
+        // so rejoin on any lowercase continuation. A hard '-' is
+        // ambiguous (compound word vs label like "COVID-19" / "TYPE-A"),
+        // so only rejoin when BOTH fragments are lowercase-alpha — a
+        // plain line-wrapped word. Otherwise keep the hyphen. ~keep
+        let next_lower = next_line.chars().next().is_some_and(|c| c.is_lowercase());
+        let prev_lower = without_hyphen
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_lowercase());
+
+        (next_lower && (soft || prev_lower)).then(|| format!("{without_hyphen}{next_line}"))
     }
 
     /// Normalize whitespace: remove extra spaces within words, preserve between words.
@@ -369,41 +386,7 @@ impl TextPostProcessor {
                 result.push('\n');
             }
 
-            let chars: Vec<char> = line.chars().collect();
-            let len = chars.len();
-            let mut i = 0;
-
-            while i < len {
-                if Self::is_leader_dot(chars[i]) {
-                    let run_start = i;
-                    while i < len && Self::is_leader_dot(chars[i]) {
-                        i += 1;
-                    }
-                    let run_len = i - run_start;
-
-                    if run_len >= 4 {
-                        if !result.ends_with(' ') {
-                            result.push(' ');
-                        }
-                        result.push_str("...");
-
-                        while i < len && chars[i] == ' ' {
-                            i += 1;
-                        }
-
-                        if i < len {
-                            result.push(' ');
-                        }
-                    } else {
-                        for c in &chars[run_start..i] {
-                            result.push(*c);
-                        }
-                    }
-                } else {
-                    result.push(chars[i]);
-                    i += 1;
-                }
-            }
+            Self::push_collapsing_leaders(&mut result, line);
         }
 
         if text.ends_with('\n') && !result.ends_with('\n') {
@@ -411,6 +394,44 @@ impl TextPostProcessor {
         }
 
         result
+    }
+
+    /// Append `line` to `result`, collapsing each run of four or more leader dots into `...`.
+    fn push_collapsing_leaders(result: &mut String, line: &str) {
+        let chars: Vec<char> = line.chars().collect();
+        let len = chars.len();
+        let mut i = 0;
+
+        while i < len {
+            if !Self::is_leader_dot(chars[i]) {
+                result.push(chars[i]);
+                i += 1;
+                continue;
+            }
+
+            let run_start = i;
+            while i < len && Self::is_leader_dot(chars[i]) {
+                i += 1;
+            }
+
+            if i - run_start < 4 {
+                result.extend(&chars[run_start..i]);
+                continue;
+            }
+
+            if !result.ends_with(' ') {
+                result.push(' ');
+            }
+            result.push_str("...");
+
+            while i < len && chars[i] == ' ' {
+                i += 1;
+            }
+
+            if i < len {
+                result.push(' ');
+            }
+        }
     }
 
     /// Check if a character is a dot-like leader character.
@@ -519,79 +540,6 @@ impl TextPostProcessor {
     /// swap with following base letter.
     ///
     pub fn compose_combining_marks(text: &str) -> String {
-        // Lookup table for the common spacing-diacritic + base-letter
-        // → precomposed mapping. Covers acute, grave, circumflex,
-        // cedilla, tilde, diaeresis (the marks that pdfTeX emits as
-        // standalone U+00B4 / U+0060 / U+005E / U+00B8 / U+007E /
-        // U+00A8 glyphs adjacent to base letters). ~keep
-        //
-        // Patterns matched (both orderings observed in pdfTeX output):
-        //   `´E` (mark before) → `É`
-        //   `e´` (mark after) → `é`
-        // Plus the same for grave/circumflex/cedilla/tilde/diaeresis. ~keep
-        fn compose(prev: char, mark: char) -> Option<char> {
-            match (prev, mark) {
-                // Acute (U+00B4 spacing → U+0301 combining) ~keep
-                ('A', '\u{00B4}') => Some('Á'),
-                ('E', '\u{00B4}') => Some('É'),
-                ('I', '\u{00B4}') => Some('Í'),
-                ('O', '\u{00B4}') => Some('Ó'),
-                ('U', '\u{00B4}') => Some('Ú'),
-                ('Y', '\u{00B4}') => Some('Ý'),
-                ('a', '\u{00B4}') => Some('á'),
-                ('e', '\u{00B4}') => Some('é'),
-                ('i', '\u{00B4}') => Some('í'),
-                ('o', '\u{00B4}') => Some('ó'),
-                ('u', '\u{00B4}') => Some('ú'),
-                ('y', '\u{00B4}') => Some('ý'),
-                // Grave (U+0060) ~keep
-                ('A', '\u{0060}') => Some('À'),
-                ('E', '\u{0060}') => Some('È'),
-                ('I', '\u{0060}') => Some('Ì'),
-                ('O', '\u{0060}') => Some('Ò'),
-                ('U', '\u{0060}') => Some('Ù'),
-                ('a', '\u{0060}') => Some('à'),
-                ('e', '\u{0060}') => Some('è'),
-                ('i', '\u{0060}') => Some('ì'),
-                ('o', '\u{0060}') => Some('ò'),
-                ('u', '\u{0060}') => Some('ù'),
-                // Circumflex (U+005E) ~keep
-                ('A', '\u{005E}') => Some('Â'),
-                ('E', '\u{005E}') => Some('Ê'),
-                ('I', '\u{005E}') => Some('Î'),
-                ('O', '\u{005E}') => Some('Ô'),
-                ('U', '\u{005E}') => Some('Û'),
-                ('a', '\u{005E}') => Some('â'),
-                ('e', '\u{005E}') => Some('ê'),
-                ('i', '\u{005E}') => Some('î'),
-                ('o', '\u{005E}') => Some('ô'),
-                ('u', '\u{005E}') => Some('û'),
-                // Tilde (U+007E) ~keep
-                ('N', '\u{007E}') => Some('Ñ'),
-                ('A', '\u{007E}') => Some('Ã'),
-                ('O', '\u{007E}') => Some('Õ'),
-                ('n', '\u{007E}') => Some('ñ'),
-                ('a', '\u{007E}') => Some('ã'),
-                ('o', '\u{007E}') => Some('õ'),
-                // Diaeresis (U+00A8) ~keep
-                ('A', '\u{00A8}') => Some('Ä'),
-                ('E', '\u{00A8}') => Some('Ë'),
-                ('I', '\u{00A8}') => Some('Ï'),
-                ('O', '\u{00A8}') => Some('Ö'),
-                ('U', '\u{00A8}') => Some('Ü'),
-                ('a', '\u{00A8}') => Some('ä'),
-                ('e', '\u{00A8}') => Some('ë'),
-                ('i', '\u{00A8}') => Some('ï'),
-                ('o', '\u{00A8}') => Some('ö'),
-                ('u', '\u{00A8}') => Some('ü'),
-                ('y', '\u{00A8}') => Some('ÿ'),
-                // Cedilla (U+00B8) — after C/c only ~keep
-                ('C', '\u{00B8}') => Some('Ç'),
-                ('c', '\u{00B8}') => Some('ç'),
-                _ => None,
-            }
-        }
-
         // Walk the string once. At each position, check both
         // "base then mark" and "mark then base" orderings. Additionally
         // collapse a single intervening space between a word and its
@@ -603,50 +551,35 @@ impl TextPostProcessor {
         let mut i = 0;
         while i < chars.len() {
             let c = chars[i];
+            let next = chars.get(i + 1).copied();
             // Mark-then-base (pdfTeX-common pattern): ~keep
-            if matches!(
-                c,
-                '\u{00B4}' | '\u{0060}' | '\u{005E}' | '\u{007E}' | '\u{00A8}' | '\u{00B8}'
-            ) && i + 1 < chars.len()
-            {
-                let next = chars[i + 1];
-                if let Some(composed) = compose(next, c) {
-                    out.push(composed);
-                    i += 2;
-                    continue;
-                }
+            if let Some(composed) = next.and_then(|base| compose_diacritic(base, c)) {
+                out.push(composed);
+                i += 2;
+                continue;
             }
             // Base-then-mark (also observed): ~keep
-            if i + 1 < chars.len() {
-                let next = chars[i + 1];
-                if matches!(
-                    next,
-                    '\u{00B4}' | '\u{0060}' | '\u{005E}' | '\u{007E}' | '\u{00A8}' | '\u{00B8}'
-                ) && let Some(composed) = compose(c, next)
-                {
-                    // Collapse the artefact space before the base
-                    // letter if it exists: `Universit e´` shape —
-                    // a word followed by space-base-mark — extracts
-                    // as `Universit é`; remove the trailing space
-                    // from `out` so the result becomes `Université`. ~keep
-                    if c.is_alphabetic() && out.ends_with(' ') {
-                        // Look behind: was the char before that
-                        // space also a letter (part of the same
-                        // word)? Only then collapse. ~keep
-                        let trailing_letter = out.chars().rev().nth(1).map(|p| p.is_alphabetic()).unwrap_or(false);
-                        if trailing_letter {
-                            out.pop();
-                        }
-                    }
-                    out.push(composed);
-                    i += 2;
-                    continue;
+            if let Some(composed) = next.and_then(|mark| compose_diacritic(c, mark)) {
+                if c.is_alphabetic() {
+                    Self::drop_split_word_space(&mut out);
                 }
+                out.push(composed);
+                i += 2;
+                continue;
             }
             out.push(c);
             i += 1;
         }
         out
+    }
+
+    /// Collapse the artefact space before an accented letter: `Universit e´`
+    /// is a word, a space, a base and a mark, and reads as `Université`. Only
+    /// a space that follows a letter (part of the same word) is dropped.
+    fn drop_split_word_space(out: &mut String) {
+        if out.ends_with(' ') && out.chars().rev().nth(1).is_some_and(|p| p.is_alphabetic()) {
+            out.pop();
+        }
     }
 
     /// repair the missing-space-at-font-boundary

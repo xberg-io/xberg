@@ -1870,6 +1870,8 @@ struct TjBuffer {
     /// Pre-computed horizontal scale factor (CTM × text_matrix).
     /// Used to convert accumulated_width from text space to user space for bbox.
     user_h_scale: f32,
+    /// The run keeps a horizontal baseline and slants its glyphs (see `Matrix::shears_upright_run`).
+    sheared: bool,
     /// Display rotation of this run in degrees, snapped to a quadrant when near
     /// one; `0.0` for ordinary horizontal text (see `snap_run_rotation`).
     rotation_degrees: f32,
@@ -2124,6 +2126,7 @@ impl TjBuffer {
             user_pos_x: user_pos.x,
             user_pos_y: user_pos.y,
             user_h_scale,
+            sheared: Matrix::shears_upright_run(&state.text_matrix, &state.ctm),
             rotation_degrees,
             mirrored: run_is_mirrored(&combined),
             wmode: state.text_wmode,

@@ -512,3 +512,34 @@ async fn a_dropped_equation_number_comes_back_from_the_replaced_element_only() {
     let element = recognize_one_formula(answer, "stop", "\u{3c6}(x) = x 2 ,", &[(number, "(10)")]).await;
     assert_eq!(element, (ElementKind::Formula, r"\phi(x)=x^{2},".to_string()));
 }
+
+/// A document whose formula request failed is not cached; one whose request was answered is.
+#[tokio::test]
+async fn a_failed_vlm_formula_request_is_not_cached() {
+    use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+
+    for (status, publishable) in [(500, false), (200, true)] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(chat_answer("x^{2}", "stop")))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut doc = InternalDocument::default();
+        doc.elements.push(element(ElementKind::Formula, "x 2", REGION_PTS));
+        let llm = vlm_config(server.uri());
+        let published = scope(async {
+            recognize(
+                Some(&mut doc),
+                &mut Vec::new(),
+                &[image::RgbImage::new(612, 792)],
+                &[formula_regions(&[REGION])],
+                &llm,
+            )
+            .await;
+            can_publish_outer_result()
+        })
+        .await;
+        assert_eq!(published, publishable, "status {status}");
+    }
+}

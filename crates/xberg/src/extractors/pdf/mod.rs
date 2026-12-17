@@ -461,8 +461,7 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    let context = crate::core::worker_context::WorkerContext::capture();
-    tokio::task::spawn_blocking(move || context.run(work))
+    tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(work))
         .await
         .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?
 }
@@ -2078,6 +2077,16 @@ fn formula_regions_in_reading_order(
 ))]
 mod layout_page_selection_tests;
 
+#[cfg(all(
+    test,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr",
+    feature = "tokio-runtime",
+    not(target_arch = "wasm32")
+))]
+mod raster_pruning_tests;
+
 #[cfg(all(test, feature = "formula-recognition", feature = "layout-detection"))]
 mod formula_region_tests;
 #[cfg(all(
@@ -2791,7 +2800,10 @@ async fn recognize_formula_crops(
             match answer {
                 Ok(latex) => answers.push(Ok(latex)),
                 Err(crate::formula_recognition::FormulaError::Cancelled) => return Err(crate::XbergError::Cancelled),
-                Err(crate::formula_recognition::FormulaError::Failed(reason)) => answers.push(Err(reason)),
+                Err(crate::formula_recognition::FormulaError::Failed(reason)) => {
+                    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+                    answers.push(Err(reason));
+                }
             }
         }
     }
@@ -2857,7 +2869,10 @@ fn accept_formula_answer(
     answer: crate::Result<String>,
     vlm_ms: u64,
 ) -> FormulaAnswer {
-    let answer = answer.map_err(|error| format!("VLM formula recognition failed: {error}"))?;
+    let answer = answer.map_err(|error| {
+        crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
+        format!("VLM formula recognition failed: {error}")
+    })?;
     let latex = crate::extraction::derive::strip_math_delimiters(&answer);
     if latex.chars().all(|c| c == '$' || c.is_whitespace()) {
         return Ok(None);
@@ -3322,11 +3337,13 @@ async fn apply_inline_image_ocr(imgs: &mut [crate::types::ExtractedImage], confi
     if let Some(limits) = config.security_limits.clone() {
         ocr_config_with_format.security_limits = Some(limits);
     }
+    let limits = ocr_config_with_format.security_limits.clone().unwrap_or_default();
     for img in imgs.iter_mut() {
         if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
             break;
         }
-        match backend.process_image(&img.data, &ocr_config_with_format).await {
+        let data = crate::extraction::image_decode::flatten_alpha_for_ocr(&img.data, &limits);
+        match backend.process_image(&data, &ocr_config_with_format).await {
             Ok(mut ocr_result) => {
                 crate::extraction::derive::backfill_public_tables(&mut ocr_result);
                 ocr_config.apply_public_element_policy(&mut ocr_result);
@@ -4173,10 +4190,26 @@ impl PdfExtractor {
             let _ = acceleration;
         }
 
+        #[cfg(all(
+            test,
+            feature = "layout-detection",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        let held_before_release = raster_pruning_tests::real_rasters(markdown_layout_images.as_deref());
         #[cfg(all(feature = "layout-detection", any(feature = "ocr", feature = "ocr-pipeline")))]
         if !layout_rasters_read_after_routing(config) {
             markdown_layout_images.take();
         }
+        #[cfg(all(
+            test,
+            feature = "layout-detection",
+            feature = "ocr",
+            feature = "tokio-runtime",
+            not(target_arch = "wasm32")
+        ))]
+        raster_pruning_tests::record_rasters_after_routing(held_before_release, markdown_layout_images.as_deref());
 
         #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
         // Full-document OCR is authoritative for tables when it produced

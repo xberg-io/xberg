@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CI_DOCKER = ROOT / ".github" / "workflows" / "ci-docker.yaml"
 PUBLISH_DOCKER = ROOT / ".github" / "workflows" / "publish-docker.yaml"
 CI_LINT = ROOT / ".github" / "workflows" / "ci-lint.yaml"
+CORE_DOCKERFILE = ROOT / "docker" / "Dockerfile.core"
+FULL_DOCKERFILE = ROOT / "docker" / "Dockerfile.full"
 VERIFIER = "scripts/ci/docker/verify_image_notices.py"
 NOTICE_SOURCES = ("LICENSE", "THIRD_PARTY_LICENSES.md")
 NOTICE_COPY = "COPY LICENSE THIRD_PARTY_LICENSES.md /usr/local/share/licenses/xberg/"
@@ -113,11 +115,105 @@ def assert_publish_docker_verifies_before_push(text: str) -> None:
 
 def assert_every_published_variant_copies_notices(text: str) -> None:
     """Every variant the workflow can push must carry the canonical notice pair."""
-    includes = load_workflow(text)["jobs"]["build-docker"]["strategy"]["matrix"]["include"]
-    assert {entry["variant"] for entry in includes} == {"core", "full", "cli"}
-    for entry in includes:
-        dockerfile = ROOT / entry["dockerfile"]
-        assert NOTICE_COPY in dockerfile.read_text(), f"{dockerfile} does not copy both notices"
+    job = load_workflow(text)["jobs"]["build-docker"]
+    includes = job["strategy"]["matrix"]["include"]
+    assert {entry["variant"] for entry in includes} == {"core", "cli"}
+    built = {entry["dockerfile"] for entry in includes}
+    built |= {
+        step["with"]["file"] for step in job["steps"] if str(step.get("with", {}).get("file", "")).startswith("docker/")
+    }
+    assert built == {"docker/Dockerfile.core", "docker/Dockerfile.full", "docker/Dockerfile.cli"}, built
+    for dockerfile in built:
+        assert NOTICE_COPY in (ROOT / dockerfile).read_text(), f"{dockerfile} does not copy both notices"
+
+
+FULL_STEPS = (
+    (
+        "go_full",
+        "",
+        "Build full test image",
+        "Run full Docker tests",
+        "Verify full image notices",
+        "Build and push full by digest",
+    ),
+    (
+        "go_full_best",
+        "-best",
+        "Build full best test image",
+        "Run full best Docker tests",
+        "Verify full best image notices",
+        "Build and push full best by digest",
+    ),
+)
+
+
+def assert_publish_docker_builds_full_beside_core(text: str) -> None:
+    """Full must be built in the core leg, tested and notice-checked before its digest is pushed."""
+    job = load_workflow(text)["jobs"]["build-docker"]
+    assert job["strategy"]["matrix"]["variant"] == ["core", "cli"], "a separate full leg compiles twice"
+    steps = job["steps"]
+    names = step_names(steps)
+    core_build = named_step(steps, "Build test image")["with"]
+    for output, suffix, build_name, test_name, verify_name, push_name in FULL_STEPS:
+        wanted = (build_name, test_name, verify_name, push_name)
+        assert set(wanted) <= set(names), f"missing full steps: {set(wanted) - set(names)}"
+        order = [names.index(name) for name in wanted]
+        assert order == sorted(order), f"{push_name} runs before its image is checked"
+        for name in (build_name, test_name, verify_name):
+            assert named_step(steps, name)["if"] == f"${{{{ steps.gate.outputs.{output} == 'true' }}}}", name
+        publish_if = f"${{{{ steps.gate.outputs.{output} == 'true' && needs.prepare.outputs.dry_run != 'true' }}}}"
+        label = "full best" if suffix else "full"
+        for name in (push_name, f"Export {label} digest", f"Upload {label} digest"):
+            step_if = named_step(steps, name)["if"]
+            assert step_if == publish_if, (
+                f"{name} must publish only with its own gate on, never on a dry run: {step_if}"
+            )
+        image = f"xberg-publish:full{suffix}-test"
+        assert f"--variant full{suffix} " in str(named_step(steps, test_name)["run"])
+        assert VERIFIER in str(named_step(steps, verify_name)["run"])
+        assert image in str(named_step(steps, verify_name)["run"])
+        build = named_step(steps, build_name)["with"]
+        push = named_step(steps, push_name)["with"]
+        for inputs in (build, push):
+            assert inputs["file"] == "docker/Dockerfile.full", build_name
+            assert inputs["cache-from"] == core_build["cache-from"], "full must reuse the core build's cache"
+            assert reusable_cache_args(inputs["build-args"]) == reusable_cache_args(core_build["build-args"])
+            assert inputs.get("target") == ("best" if suffix else None), build_name
+        assert build["tags"] == image
+
+
+def dockerfile_stages(text: str) -> dict[str, list[str]]:
+    """Return each named stage's instructions, comments dropped and continuations joined."""
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    instructions = [" ".join(line.split()) for line in code.replace("\\\n", " ").splitlines() if line.strip()]
+    stages: dict[str, list[str]] = {}
+    name = ""
+    for instruction in instructions:
+        if instruction.startswith("FROM "):
+            name = instruction.rsplit(" AS ", 1)[-1]
+            stages[name] = []
+        if name:
+            stages[name].append(instruction)
+    return stages
+
+
+def assert_full_extends_the_core_layers(core_text: str, full_text: str) -> None:
+    """Full's runtime must start with every layer of core's, from the same builder stages.
+
+    BuildKit reuses a layer only when the instruction chain above it matches, so one differing
+    line makes every later layer of the two images distinct.
+    """
+    core = dockerfile_stages(core_text)
+    full = dockerfile_stages(full_text)
+    for stage in ("builder", "tessdata-best"):
+        assert core[stage] == full[stage], f"the {stage} stages differ"
+    runtime = [line for line in core["runtime"] if not line.startswith("LABEL ")]
+    last_layer = max(i for i, line in enumerate(runtime) if line.startswith(("RUN ", "COPY ")))
+    shared = runtime[: last_layer + 1]
+    mine = [line for line in full["runtime"] if not line.startswith("LABEL ")]
+    for position, line in enumerate(shared):
+        assert mine[position : position + 1] == [line], f"full's runtime leaves core's at: {line[:80]}"
+    assert any(line.startswith("RUN ") for line in mine[len(shared) :]), "full adds no layer of its own"
 
 
 def assert_publish_docker_verifies_best_before_push(text: str) -> None:
@@ -150,23 +246,23 @@ def digest_artifacts(workflow: dict[str, object]) -> list[str]:
     """Expand the digest artifact names build-docker uploads for every matrix leg."""
     job = workflow["jobs"]["build-docker"]
     templates = [
-        (step["with"]["name"], "best" in step["name"])
+        (step["with"]["name"], "matrix.best" in step["if"])
         for step in job["steps"]
         if str(step.get("uses", "")).startswith("actions/upload-artifact")
     ]
-    assert len(templates) == 2, templates
-    names = []
+    assert len(templates) == 4, templates
+    names = set()
     for entry in job["strategy"]["matrix"]["include"]:
         for platform in job["strategy"]["matrix"]["platform"]:
             for template, best in templates:
                 if best and not entry["best"]:
                     continue
-                names.append(
+                names.add(
                     template.replace("${{ matrix.platform.name }}", platform["name"]).replace(
                         "${{ matrix.variant }}", entry["variant"]
                     )
                 )
-    return names
+    return sorted(names)
 
 
 def assert_merge_patterns_select_one_variant(text: str) -> None:
@@ -247,6 +343,31 @@ def test_every_published_variant_keeps_the_canonical_notice_copy() -> None:
 
 def test_publish_docker_verifies_the_best_image_before_pushing_its_digest() -> None:
     assert_publish_docker_verifies_best_before_push(PUBLISH_DOCKER.read_text())
+
+
+def test_publish_docker_builds_full_in_the_core_leg() -> None:
+    assert_publish_docker_builds_full_beside_core(PUBLISH_DOCKER.read_text())
+
+
+def test_publish_contract_rejects_a_full_push_without_its_tests() -> None:
+    broken = remove_step(PUBLISH_DOCKER.read_text(), "Run full Docker tests")
+
+    assert_rejected(assert_publish_docker_builds_full_beside_core, broken, "no full image test")
+
+
+def test_full_image_extends_the_core_image_layers() -> None:
+    assert_full_extends_the_core_layers(CORE_DOCKERFILE.read_text(), FULL_DOCKERFILE.read_text())
+
+
+def test_layer_contract_rejects_a_package_added_to_the_shared_install() -> None:
+    broken = FULL_DOCKERFILE.read_text().replace("tesseract-ocr-hin \\\n", "tesseract-ocr-hin fontconfig \\\n")
+    assert broken != FULL_DOCKERFILE.read_text(), "negative control did not mutate the full image"
+
+    assert_rejected(
+        lambda text: assert_full_extends_the_core_layers(CORE_DOCKERFILE.read_text(), text),
+        broken,
+        "a different shared install layer",
+    )
 
 
 def test_each_manifest_downloads_only_its_own_digests() -> None:

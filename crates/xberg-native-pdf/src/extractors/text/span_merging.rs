@@ -241,11 +241,20 @@ impl<'doc> TextExtractor<'doc> {
             // correction: a hair of overlap there still holds a space. ~keep
             let starts_new_word = current.text.chars().last().is_some_and(char::is_lowercase)
                 && span.text.chars().next().is_some_and(char::is_uppercase);
+            // The strings of an OCR text layer sit at the boxes of the scan and their glyphs are a stock
+            // font's, so the standard metrics do not measure the gap between two of them: two words of
+            // the scan that the stock font sets a hair apart are still two words. The layer's own word
+            // break decides which pairs are two words, here and at the gap test below. ~keep
+            let ocr_layer_pair =
+                preceding_is_ocr_layer && span_is_ocr_layer && breaks_ocr_layer_word(&current.text, &span.text);
             let reliable_widths = continues_pen
                 || self
                     .fonts
                     .get(current.font_name.as_str())
-                    .map(|f| f.has_explicit_widths() || (f.has_standard_font_metrics() && !starts_new_word))
+                    .map(|f| {
+                        f.has_explicit_widths()
+                            || (f.has_standard_font_metrics() && !starts_new_word && !ocr_layer_pair)
+                    })
                     .unwrap_or(true);
             let space_gap = corrected_space_gap(
                 gap,
@@ -474,12 +483,14 @@ impl<'doc> TextExtractor<'doc> {
                 );
                 current.text.push('.');
                 current.text.push_str(&span.text);
-            } else if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step) {
+            } else if cross_font_word_glue || (small_caps_glue && has_small_caps_size_step && same_mcid) {
                 // Mid-word font/weight change (including a small-capitals
                 // initial): concatenate without any space or space-heuristic —
                 // these are same-word character runs. A size step under 10% is
                 // a line-height wobble, not small capitals, and keeps the
-                // space heuristic. ~keep
+                // space heuristic. Small capitals append only when the merge
+                // does (same marked-content sequence): runs in different
+                // sequences stay two spans, so the rest is not printed twice. ~keep
                 current.text.push_str(&span.text);
             } else if should_merge {
                 // Check if next span is entirely whitespace-only OR marked as offset_semantic space
@@ -648,6 +659,8 @@ impl<'doc> TextExtractor<'doc> {
                 // A merged span is logical-draw RTL if any of its glyph runs was
                 // drawn right-to-left (see `detect_rtl_draw_direction`). ~keep
                 current.rtl_draw_logical |= span.rtl_draw_logical;
+                // A merged run is sheared if any of its glyph runs was. ~keep
+                current.sheared |= span.sheared;
                 // The merged run is no longer one glyph. ~keep
                 current.ligature_glyph = false;
                 let new_width = (span.bbox.x + span.bbox.width) - current.bbox.x;
@@ -978,7 +991,8 @@ pub(super) fn merged_ink_x_range(current: &TextSpan, span: &TextSpan, current_ch
 /// Whether two strings of an OCR text layer meet at a word boundary: each side shows a run of at
 /// least two letters or digits next to the seam, and the seam joins Latin, Greek or Cyrillic text,
 /// digits or closing and opening punctuation, never an e-mail or URL part. Scripts written without
-/// spaces or with joining marks keep the merge's own decision. ~keep
+/// spaces or with joining marks keep the merge's own decision. The merge asks this one question twice:
+/// whether the standard metrics may measure the gap, and whether a gap of 0.015 em or more is a space. ~keep
 fn breaks_ocr_layer_word(preceding: &str, following: &str) -> bool {
     let tail = preceding.rsplit(char::is_whitespace).next().unwrap_or("");
     let head = following.split(char::is_whitespace).next().unwrap_or("");

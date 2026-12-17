@@ -78,11 +78,12 @@ impl Plugin for QualityProcessor {
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 impl PostProcessor for QualityProcessor {
     async fn process(&self, result: &mut ExtractedDocument, _config: &ExtractionConfig) -> Result<()> {
-        let score = |content: &str, metadata: Option<&ahash::AHashMap<Cow<'static, str>, serde_json::Value>>| {
-            Ok(crate::text::quality::calculate_quality_score(content, metadata))
+        let cap = ocr_confidence_for_cap(result);
+        let score = move |content: &str, metadata: Option<&ahash::AHashMap<Cow<'static, str>, serde_json::Value>>| {
+            Ok(capped_quality_score(content, metadata, cap))
         };
         let use_metadata = should_use_metadata(&result.metadata);
-        let mut quality_score = crate::core::runtime::offload_cpu(
+        let quality_score = crate::core::runtime::offload_cpu(
             result.content.len(),
             || {
                 let content = result.content.clone();
@@ -92,10 +93,6 @@ impl PostProcessor for QualityProcessor {
             || score(&result.content, use_metadata.then_some(&result.metadata.additional)),
         )
         .await?;
-
-        if let Some(ocr_confidence) = ocr_confidence_for_cap(result) {
-            quality_score = quality_score.min(ocr_confidence);
-        }
 
         result.quality_score = Some(quality_score);
 

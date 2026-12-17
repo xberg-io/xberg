@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import os
@@ -95,7 +96,8 @@ if counter and path.endswith("noisy.txt"):
     n = int(open(counter).read()) + 1 if os.path.exists(counter) else 1
     open(counter, "w").write(str(n))
     text += f" extra{n}"
-print(json.dumps({"result": {"content": text, "metadata": {"ocr_used": path.endswith(".scan")}}}))
+mime = "image/tiff" if path.endswith(".scan") else "text/plain"
+print(json.dumps({"result": {"content": text, "mime_type": mime, "metadata": {"ocr_used": path.endswith(".scan")}}}))
 """
 
 DOCS = {
@@ -918,6 +920,14 @@ class MergeTests(unittest.TestCase):
         assert len(list((tmp / "m" / "words").glob("*.tsv"))) == 3
         assert rows[:2] == ["# commit c0ffee", "# test_documents pin1"]
 
+    def test_should_keep_the_seventh_cell_of_a_row_when_it_merges_the_parts(self) -> None:
+        part = self.part("p0", ["a.txt", "b.txt"], universe=2)
+        manifest = part / "manifest.tsv"
+        manifest.write_text(manifest.read_text().replace("\t3\n", "\t3\ttext/plain\n"))
+        assert self.merge(part).returncode == 0
+        rows = (self.tmp / "m" / "manifest.tsv").read_text().splitlines()
+        assert [r for r in rows if "\t" in r] == [f"{d}\tok\t1\t0\t0\t3\ttext/plain" for d in ("a.txt", "b.txt")]
+
     def test_should_merge_a_row_whose_document_name_starts_with_a_hash(self) -> None:
         code = self.merge(self.part("p0", ["#h.txt", "b.txt"], universe=2)).returncode
         rows = (self.tmp / "m" / "manifest.tsv").read_text().splitlines()
@@ -951,6 +961,26 @@ class WordTests(unittest.TestCase):
         mod = load_script()
         text = "Café café Café, 3.14 snake_case"  # a decomposed and a composed Cafe are one word
         assert dict(mod.words_of(text)) == {"Café": 2, "café": 1, "3": 1, "14": 1, "snake_case": 1}
+
+
+class ReporterTests(unittest.TestCase):
+    def test_should_treat_an_issue_without_a_body_as_empty_when_syncing(self) -> None:
+        mod = load_script()
+        args = argparse.Namespace(repo="o/r", pause=0, commit="a" * 40, run_url="u", limit=5)
+        reporter = mod.Reporter(args, [])
+        writes: list[tuple[str, str]] = []
+
+        def call(method: str, path: str, *_: Any, **__: Any) -> Any:
+            if method == "GET" and path.startswith("issues?"):
+                return [{"number": 7, "id": 70, "title": "no body", "body": None}]  # GitHub sends null, not ""
+            if method == "GET":
+                return []
+            writes.append((method, path))
+            return {"number": 8, "id": 80, "body": ""}
+
+        reporter.call = call
+        reporter.sync(["only 0 of 1 shards wrote findings"], "ref")
+        assert ("POST", "issues") in writes
 
 
 if __name__ == "__main__":

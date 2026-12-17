@@ -1,14 +1,16 @@
-//! String and comment rules that every content stream scanner shares: where a literal string ends, even when it
-//! never closes, and where a `%` comment ends. Strict audit parsing and the object lexer do not use this module;
-//! they refuse an unclosed string.
+//! String and comment rules that every content stream scanner shares: where a literal string, a dictionary or a hex
+//! string ends, even when it never closes, and where a `%` comment ends. Strict audit parsing and the object lexer
+//! do not use this module; they refuse an unclosed string, dictionary or hex string.
 
 use super::parser::{fixed_arity, is_operator_start, parse_operator_name, strict_operands};
 use crate::lexer::skip_ws;
 use crate::object::Object;
 use crate::parser::parse_strict_object;
+use std::collections::BTreeMap;
 
 /// How far from its `(` a stop line may lie and still end an unclosed string: the PDF 1.7 limit for a string
-/// (Annex C). A stop line farther away leaves the string unclosed.
+/// (Annex C). A stop line farther away leaves the string unclosed. An unclosed dictionary or hex string uses the
+/// same distance from its opener, so that one judgement ends all three.
 const STRING_RECOVERY_LOOKAHEAD: usize = 32_767;
 
 /// Where the literal string that opens at `data[open]` ends.
@@ -32,20 +34,247 @@ pub(super) fn literal_string_end(data: &[u8], open: usize) -> StringEnd {
     closing_paren_end(data, open).map_or_else(|| recovery_end(data, open), StringEnd::Closed)
 }
 
-/// The ends of the literal strings of one stream, for a scanner that asks about each string it meets.
+/// The ends of the literal strings, dictionaries and hex strings of one stream, for a scanner that asks about each
+/// one it meets.
 ///
 /// Only a scan to the end of the data tells an unclosed string from one that closes. A scanner that resumes
 /// after a recovered string meets the next `(` before that end, so a new scan for each string costs the square
 /// of the stream length. The first unclosed string records which later `(` never close either; a later
-/// question about one of them scans only the recovery lookahead.
+/// question about one of them scans only the recovery lookahead. A dictionary and a hex string keep the same
+/// kind of record: the `<<` that never close, and the point after which no `>` is left. The `<<` are kept by
+/// offset, so a question about one costs a lookup however many of them the stream holds.
+///
+/// A dictionary or hex string that never closes reads up to the recovery lookahead for its stop line, and the
+/// next one that never closes reads most of the same bytes again; a run of `<<` read from both parities has no
+/// single record. The walks to a stop line and the scans of dictionaries share a budget of
+/// `RECOVERY_SCAN_BUDGET_PER_BYTE` bytes for each byte of the stream; where a caller read no dictionary before
+/// this module, a scan after that answers `Unclosed`, as a stream with no stop line does. A string that never
+/// closes ends at its stop line at any budget, except in the walk of a dictionary at such a caller; the stop
+/// line comes from one index of the stream's stop lines, so a run of such strings reads each line once.
 pub(super) struct StringEnds<'a> {
     data: &'a [u8],
     unclosed: Option<UnclosedParens>,
+    /// Each `<<` that a scan found never to close, with the first string of that scan that never closes.
+    unclosed_dicts: BTreeMap<usize, Option<usize>>,
+    no_gt_from: Option<usize>,
+    recovery_scanned: usize,
+    stop_lines: StopLines,
 }
+
+/// The bytes the recovery scans of a dictionary or hex string may read for each byte of the stream, together.
+const RECOVERY_SCAN_BUDGET_PER_BYTE: usize = 8;
 
 impl<'a> StringEnds<'a> {
     pub(super) fn new(data: &'a [u8]) -> Self {
-        Self { data, unclosed: None }
+        Self {
+            data,
+            unclosed: None,
+            unclosed_dicts: BTreeMap::new(),
+            no_gt_from: None,
+            recovery_scanned: 0,
+            stop_lines: StopLines::default(),
+        }
+    }
+
+    /// Whether the recovery scans have used their budget, so that the next one answers `Unclosed` unread.
+    fn recovery_budget_spent(&self) -> bool {
+        self.recovery_scanned >= RECOVERY_SCAN_BUDGET_PER_BYTE.saturating_mul(self.data.len())
+    }
+
+    /// Where the dictionary that opens with `<<` at `data[open]` ends.
+    ///
+    /// `Closed(end)`: the matching `>>`, when it lies within the bytes that the recovery budget has left after the
+    /// `<<`, however far past the lookahead that is; a `>>` or `<<` inside a closed string, a hex string or a `%`
+    /// comment counts for nothing. Past that budget the answer is `Unclosed` without a read, even for a dictionary
+    /// that closes, and nothing is cut. A dictionary that never closes ends at the first stop line that lies
+    /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `<<`: `Recovered` at its start, and the bytes between
+    /// are dropped. If a string that never closes comes first, inside that distance, the string ends the dictionary
+    /// at its own stop line, as [`literal_string_end`] finds it, with the window counted from the `(`. If the first
+    /// stop line ends past that distance (a line too long to judge within it counts as one), or neither comes
+    /// within it, the answer is `Unclosed`, and callers keep their old handling.
+    pub(super) fn dict_end(&mut self, open: usize) -> StringEnd {
+        self.dict_end_as(open, BaseRead::Nothing)
+    }
+
+    /// [`Self::dict_end`] at a call site that read what `base` names before this module: the budget never refuses
+    /// that read, and a walk that the budget ends answers as that read did.
+    pub(super) fn dict_end_as(&mut self, open: usize, base: BaseRead) -> StringEnd {
+        count_scan_step();
+        if !self.unclosed_dicts.contains_key(&open) {
+            match self.scan_dictionary(open, base == BaseRead::Nothing) {
+                DictScan::Closed(end) => return StringEnd::Closed(end),
+                // The `<<` of every scan are kept: a run of `<<` read from both parities has one scan for each.
+                // Two scans that hold the same `<<` read alike from it on, so both name the same string. ~keep
+                DictScan::Open { openers, string } => {
+                    self.unclosed_dicts
+                        .extend(openers.into_iter().map(|opener| (opener, string)));
+                }
+                // The refused scan spent what was left, so the walk below reads nothing and answers
+                // `OutOfBudget`. ~keep
+                DictScan::OutOfBudget => {}
+            }
+        }
+        let string = self.unclosed_dicts.get(&open).copied().flatten();
+        match self.open_recovery_end(open, open + 2, string.unwrap_or(usize::MAX)) {
+            Walk::StopLine(end) => StringEnd::Recovered(end),
+            Walk::Paren(string) => self.string_end(string, base != BaseRead::ToCloseAndString),
+            Walk::OutOfBudget if base == BaseRead::ToCloseAndString => {
+                string.map_or(StringEnd::Unclosed, |string| self.string_end(string, false))
+            }
+            Walk::OutOfBudget | Walk::Nothing => StringEnd::Unclosed,
+        }
+    }
+
+    /// Where the hex string that opens with `<` at `data[open]` (not `<<`) ends.
+    ///
+    /// `Closed(end)`: after the next `>`, however far it lies. `Recovered(end)` and `Unclosed` as for
+    /// [`Self::dict_end`], with the window counted from the `<`.
+    pub(super) fn hex_string_end(&mut self, open: usize) -> StringEnd {
+        match self.closing_hex_end(open) {
+            Some(end) => StringEnd::Closed(end),
+            None => match self.open_recovery_end(open, open + 1, usize::MAX) {
+                Walk::StopLine(end) => StringEnd::Recovered(end),
+                Walk::Paren(_) | Walk::Nothing | Walk::OutOfBudget => StringEnd::Unclosed,
+            },
+        }
+    }
+
+    /// The index after the first `>` that follows the `<` at `data[open]`, or `None` when the data ends first.
+    /// The first failure records that no `>` is left from there on, so a later question costs nothing.
+    fn closing_hex_end(&mut self, open: usize) -> Option<usize> {
+        if self.no_gt_from.is_some_and(|from| open + 1 >= from) {
+            return None;
+        }
+        let end = closing_hex_end(self.data, open);
+        if end.is_none() {
+            self.no_gt_from = Some(open + 1);
+        }
+        end
+    }
+
+    /// Where the walk from a dictionary or hex string that never closes ends, line by line from `from`, after the
+    /// opener at `data[open]`, inside the `STRING_RECOVERY_LOOKAHEAD` bytes after it. The walk passes closed
+    /// strings, hex strings and comments whole, so a line inside one is never a stop line. It ends at the first
+    /// stop line, judged as a whole line even when it holds the `(` at `stop_before`: `StopLine` when the line ends
+    /// inside the window, `Nothing` when it ends past it. A line that runs past the window and does not end within
+    /// the lookahead from its own start cannot be judged, and also gives `Nothing`. It ends at `Paren` when it
+    /// reaches `stop_before` first, inside the window, at `Nothing` when the window ends first, and at
+    /// `OutOfBudget` when the scan budget ends first.
+    fn open_recovery_end(&mut self, open: usize, from: usize, stop_before: usize) -> Walk {
+        let data = self.data;
+        let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
+        let allowed = RECOVERY_SCAN_BUDGET_PER_BYTE
+            .saturating_mul(data.len())
+            .saturating_sub(self.recovery_scanned);
+        let mut i = from;
+        let mut end = Walk::Nothing;
+        let mut crossing = false;
+        while i < window_end.min(stop_before) && i - from < allowed {
+            count_scan_step();
+            match data[i] {
+                b'%' => i = skip_comment(data, i),
+                b'(' => i = self.closing_paren_end(i).unwrap_or(i + 1),
+                b'<' if data.get(i + 1) == Some(&b'<') => i += 2,
+                b'<' => i = self.closing_hex_end(i).unwrap_or(i + 1),
+                b'\r' | b'\n' => {
+                    // The `\n` of a `\r\n` starts an empty line, which is no stop line, so each byte of a line
+                    // break may count as one break. ~keep
+                    i += 1;
+                    if is_stop_line_in_window(data, i, window_end) {
+                        end = Walk::StopLine(i);
+                        break;
+                    }
+                    // A line too long to judge within the lookahead counts as a stop line past the window. ~keep
+                    let line_end = data.len().min(i + STRING_RECOVERY_LOOKAHEAD + 1);
+                    if is_stop_line_in_window(data, i, line_end) || !line_ends_before(data, i, line_end) {
+                        crossing = true;
+                        break;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        self.recovery_scanned += i - from;
+        if matches!(end, Walk::Nothing) && !crossing && i < window_end.min(stop_before) {
+            end = Walk::OutOfBudget;
+        }
+        if !crossing && stop_before < window_end && i >= stop_before {
+            end = Walk::Paren(stop_before);
+        }
+        end
+    }
+
+    /// Scan the dictionary that opens at `data[open]` to its `>>`, or to the end of the data. A string, a hex
+    /// string or a comment inside the dictionary is skipped whole; a string or hex string that never closes holds
+    /// the rest of the data, so every dictionary open at that point stays open.
+    /// When `budgeted`, a scan that would read past the budget answers `OutOfBudget`.
+    fn scan_dictionary(&mut self, open: usize, budgeted: bool) -> DictScan {
+        let scan = self.scan_dictionary_within_budget(open, budgeted);
+        scan.unwrap_or(DictScan::OutOfBudget)
+    }
+
+    /// [`Self::scan_dictionary`], or `None` when `budgeted` and the scan reads more than the budget that is left.
+    /// The bytes it reads count against the budget, so a run of openers that no single record covers (`<<<<<<`,
+    /// read from either parity) costs a bounded number of bytes for each byte of the stream.
+    fn scan_dictionary_within_budget(&mut self, open: usize, budgeted: bool) -> Option<DictScan> {
+        let data = self.data;
+        let allowed = RECOVERY_SCAN_BUDGET_PER_BYTE
+            .saturating_mul(data.len())
+            .saturating_sub(self.recovery_scanned);
+        let mut openers = vec![open];
+        let mut string = None;
+        let mut pos = open + 2;
+        while pos < data.len() {
+            if budgeted && pos - open > allowed {
+                self.recovery_scanned += pos - open;
+                return None;
+            }
+            count_scan_step();
+            match data[pos] {
+                b'<' if data.get(pos + 1) == Some(&b'<') => {
+                    openers.push(pos);
+                    pos += 2;
+                }
+                b'>' if data.get(pos + 1) == Some(&b'>') => {
+                    openers.pop();
+                    pos += 2;
+                    if openers.is_empty() {
+                        self.recovery_scanned += pos - open;
+                        return Some(DictScan::Closed(pos));
+                    }
+                }
+                b'%' => pos = skip_comment(data, pos),
+                b'(' => match self.closing_paren_end(pos) {
+                    Some(end) => pos = end,
+                    None => {
+                        string = Some(pos);
+                        break;
+                    }
+                },
+                b'<' => match self.closing_hex_end(pos) {
+                    Some(end) => pos = end,
+                    None => break,
+                },
+                _ => pos += 1,
+            }
+        }
+        self.recovery_scanned += pos - open;
+        Some(DictScan::Open { openers, string })
+    }
+
+    /// The index after the `)` that closes the string that opens at `data[open]`, or `None` when the data ends
+    /// first. The first failure records which later `(` never close either, so a later question about one of
+    /// them reads nothing.
+    fn closing_paren_end(&mut self, open: usize) -> Option<usize> {
+        let recorded = self.unclosed.as_ref().is_some_and(|record| open >= record.from);
+        if recorded && self.unclosed.as_ref().is_some_and(|record| record.holds(open)) {
+            return None;
+        }
+        let end = closing_paren_end(self.data, open);
+        if end.is_none() && !recorded {
+            self.unclosed = Some(UnclosedParens::after(self.data, open));
+        }
+        end
     }
 
     pub(super) fn data(&self) -> &'a [u8] {
@@ -54,17 +283,75 @@ impl<'a> StringEnds<'a> {
 
     /// Where the literal string that opens at `data[open]` ends; the same answer as [`literal_string_end`].
     pub(super) fn end(&mut self, open: usize) -> StringEnd {
-        let recorded = self.unclosed.as_ref().is_some_and(|record| open >= record.from);
-        if recorded && self.unclosed.as_ref().is_some_and(|record| record.holds(open)) {
-            return recovery_end(self.data, open);
+        self.string_end(open, false)
+    }
+
+    /// [`Self::end`]; when `budgeted`, a string that never closes answers `Unclosed` unread once the budget is
+    /// spent. The window it reads counts against the budget either way.
+    fn string_end(&mut self, open: usize, budgeted: bool) -> StringEnd {
+        match self.closing_paren_end(open) {
+            Some(end) => StringEnd::Closed(end),
+            None if budgeted && self.recovery_budget_spent() => StringEnd::Unclosed,
+            None => {
+                let (end, scanned) = self.stop_lines.recovery_scan(self.data, open);
+                self.recovery_scanned += scanned;
+                end
+            }
         }
-        if let Some(end) = closing_paren_end(self.data, open) {
-            return StringEnd::Closed(end);
+    }
+
+    /// The offset of `suffix`, a tail of the data of this stream, from the start of the stream. A scanner that
+    /// walks the stream in pieces asks about the objects of a piece by its offsets, so the records of this stream
+    /// serve every piece.
+    fn offset_of(&self, suffix: &[u8]) -> usize {
+        let offset = self.data.len() - suffix.len();
+        debug_assert!(
+            std::ptr::eq(self.data[offset..].as_ptr(), suffix.as_ptr()),
+            "the bytes are not the tail of this stream"
+        );
+        offset
+    }
+
+    /// [`Self::end`] for the `(` at `suffix[open]`, with the answer counted from the start of `suffix`.
+    pub(super) fn end_in(&mut self, suffix: &[u8], open: usize) -> StringEnd {
+        let base = self.offset_of(suffix);
+        shifted_back(self.end(base + open), base)
+    }
+
+    /// [`Self::dict_end_as`] for the `<<` at `suffix[open]`, with the answer counted from the start of `suffix`.
+    pub(super) fn dict_end_in(&mut self, suffix: &[u8], open: usize, read: BaseRead) -> StringEnd {
+        let base = self.offset_of(suffix);
+        shifted_back(self.dict_end_as(base + open, read), base)
+    }
+
+    /// [`Self::hex_string_end`] for the `<` at `suffix[open]`, with the answer counted from the start of `suffix`.
+    pub(super) fn hex_string_end_in(&mut self, suffix: &[u8], open: usize) -> StringEnd {
+        let base = self.offset_of(suffix);
+        shifted_back(self.hex_string_end(base + open), base)
+    }
+
+    /// The length to skip after a parse error at `input[0]`, a tail of the data of this stream: to the end of a
+    /// recovered string, dictionary or hex string, else one byte.
+    pub(super) fn resync_len(&mut self, input: &[u8]) -> usize {
+        let end = match input.first() {
+            Some(b'(') => self.end_in(input, 0),
+            Some(b'<') if input.get(1) == Some(&b'<') => self.dict_end_in(input, 0, BaseRead::Nothing),
+            Some(b'<') => self.hex_string_end_in(input, 0),
+            _ => return 1,
+        };
+        match end {
+            StringEnd::Recovered(end) => end,
+            StringEnd::Closed(_) | StringEnd::Unclosed => 1,
         }
-        if !recorded {
-            self.unclosed = Some(UnclosedParens::after(self.data, open));
-        }
-        recovery_end(self.data, open)
+    }
+}
+
+/// `end` with its offsets counted from `base` bytes later in the stream.
+fn shifted_back(end: StringEnd, base: usize) -> StringEnd {
+    match end {
+        StringEnd::Closed(end) => StringEnd::Closed(end - base),
+        StringEnd::Recovered(end) => StringEnd::Recovered(end - base),
+        StringEnd::Unclosed => StringEnd::Unclosed,
     }
 }
 
@@ -149,6 +436,11 @@ fn closing_paren_end(data: &[u8], open: usize) -> Option<usize> {
 /// Where a string that opens at `data[open]` and never closes ends: `Recovered` at the first stop line that lies
 /// wholly within `STRING_RECOVERY_LOOKAHEAD` bytes of the `(`, else `Unclosed`.
 fn recovery_end(data: &[u8], open: usize) -> StringEnd {
+    recovery_scan(data, open).0
+}
+
+/// [`recovery_end`] and the number of bytes its scan read.
+fn recovery_scan(data: &[u8], open: usize) -> (StringEnd, usize) {
     let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
     let mut i = open + 1;
     while i < data.len() && i - open <= STRING_RECOVERY_LOOKAHEAD {
@@ -162,13 +454,98 @@ fn recovery_end(data: &[u8], open: usize) -> StringEnd {
                     1
                 };
                 if i - open <= STRING_RECOVERY_LOOKAHEAD && is_stop_line_in_window(data, i, window_end) {
-                    return StringEnd::Recovered(i);
+                    return (StringEnd::Recovered(i), i - open);
                 }
             }
             _ => i += 1,
         }
     }
-    StringEnd::Unclosed
+    (StringEnd::Unclosed, i - open)
+}
+
+/// The stop lines of one stream that follow a line break, for its strings that never close, read once from the
+/// first such string on. A walk from the byte after a `(` meets each later escape and line break as a walk from an
+/// earlier `(` meets it, since no escape starts at a `(`; so one index answers every string of the stream.
+#[derive(Default)]
+struct StopLines {
+    /// The bytes the index has read, from a byte after a `(` to the end of the last walk.
+    read: Option<(usize, usize)>,
+    /// The start of each stop line at most `STRING_RECOVERY_LOOKAHEAD` bytes long, and where it ends.
+    lines: BTreeMap<usize, usize>,
+}
+
+impl StopLines {
+    /// [`recovery_scan`] for the string that opens at `data[open]`, from the index. The count of bytes is the one
+    /// that scan reads, up to the two bytes of an escape at the end of the window.
+    fn recovery_scan(&mut self, data: &[u8], open: usize) -> (StringEnd, usize) {
+        let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
+        self.read_to(data, open + 1, window_end);
+        match self.lines.range(open + 1..).next() {
+            Some((&start, &end))
+                if start - open <= STRING_RECOVERY_LOOKAHEAD
+                    && (end < window_end || (end == window_end && window_end == data.len())) =>
+            {
+                (StringEnd::Recovered(start), start - open)
+            }
+            _ => (StringEnd::Unclosed, window_end - open),
+        }
+    }
+
+    /// Read the lines from `from`, the byte after a `(`, to `to` into the index, each byte once.
+    fn read_to(&mut self, data: &[u8], from: usize, to: usize) {
+        let (start, end) = self.read.unwrap_or((from, from));
+        if from < start {
+            let landed = index_stop_lines(data, from, start, &mut self.lines);
+            debug_assert_eq!(
+                landed, start,
+                "a walk from a byte after a `(` lands on the byte after the next one"
+            );
+        }
+        let end = if to > end {
+            index_stop_lines(data, end, to, &mut self.lines)
+        } else {
+            end
+        };
+        self.read = Some((start.min(from), end));
+    }
+}
+
+/// Walk from `from` to `to` as [`recovery_scan`] walks, and add each stop line after a line break to `lines`. The
+/// index where the walk ends, at or just past `to`.
+fn index_stop_lines(data: &[u8], from: usize, to: usize, lines: &mut BTreeMap<usize, usize>) -> usize {
+    let mut i = from;
+    while i < to {
+        count_scan_step();
+        match data[i] {
+            b'\\' if i + 1 < data.len() => i += escape_len(data, i),
+            b'\r' | b'\n' => {
+                i += if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
+                    2
+                } else {
+                    1
+                };
+                if let Some(end) = stop_line_end(data, i) {
+                    lines.insert(i, end);
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+/// Where the line that starts at `data[start]` ends, when it is a stop line of at most `STRING_RECOVERY_LOOKAHEAD`
+/// bytes: a longer line cannot lie inside the window of a string before it.
+fn stop_line_end(data: &[u8], start: usize) -> Option<usize> {
+    let limit = data.len().min(start + STRING_RECOVERY_LOOKAHEAD + 1);
+    let found = data[start..limit].iter().position(|&b| b == b'\n' || b == b'\r');
+    count_scan_steps(found.map_or(limit - start, |len| len + 1));
+    let end = match found {
+        Some(len) => start + len,
+        None if limit == data.len() => limit,
+        None => return None,
+    };
+    is_stop_line(&data[start..end]).then_some(end)
 }
 
 /// Whether the line that starts at `data[start]` is a stop line that ends before `window_end`: at a line break,
@@ -180,6 +557,11 @@ fn is_stop_line_in_window(data: &[u8], start: usize, window_end: usize) -> bool 
         Some(end) => is_stop_line(&window[..end]),
         None => window_end == data.len() && is_stop_line(window),
     }
+}
+
+/// Whether the line that starts at `data[start]` ends before `limit`: at a line break, or at the end of the data.
+fn line_ends_before(data: &[u8], start: usize, limit: usize) -> bool {
+    limit == data.len() || data[start..limit].iter().any(|&b| b == b'\n' || b == b'\r')
 }
 
 /// The length of the escape at `data[i]` (a `\` with a byte after it). A backslash before a line break escapes the
@@ -194,13 +576,86 @@ fn escape_len(data: &[u8], i: usize) -> usize {
 
 #[cfg(test)]
 thread_local! {
-    /// Bytes the string scans of this module have stepped over on this thread; tests bound the work of a scanner.
+    /// Bytes the string scans of this module have stepped over on this thread, and one step for each question
+    /// about a dictionary; tests bound the work of a scanner.
     pub(super) static SCAN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn count_scan_step() {
     #[cfg(test)]
     SCAN_STEPS.with(|steps| steps.set(steps.get() + 1));
+}
+
+fn count_scan_steps(count: usize) {
+    #[cfg(test)]
+    SCAN_STEPS.with(|steps| steps.set(steps.get() + count));
+    #[cfg(not(test))]
+    let _ = count;
+}
+
+/// Where the dictionary that opens with `<<` at `data[open]` ends, as [`StringEnds::dict_end`] answers; for a
+/// test that keeps no [`StringEnds`] for its stream.
+#[cfg(test)]
+pub(super) fn dict_end(data: &[u8], open: usize) -> StringEnd {
+    StringEnds::new(data).dict_end(open)
+}
+
+/// Where the hex string that opens with `<` at `data[open]` ends, as [`StringEnds::hex_string_end`] answers; for a
+/// test that keeps no [`StringEnds`] for its stream.
+#[cfg(test)]
+pub(super) fn hex_string_end(data: &[u8], open: usize) -> StringEnd {
+    StringEnds::new(data).hex_string_end(open)
+}
+
+/// The index after the first `>` that follows the `<` at `data[open]`, or `None` when the data ends first.
+fn closing_hex_end(data: &[u8], open: usize) -> Option<usize> {
+    let mut i = open + 1;
+    while i < data.len() {
+        count_scan_step();
+        if data[i] == b'>' {
+            return Some(i + 1);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// How the walk from an opener that never closes ends.
+enum Walk {
+    /// At the start of a stop line that lies wholly inside the window of the opener.
+    StopLine(usize),
+    /// At the `(` of the first string that never closes, inside the window, with no stop line before it.
+    Paren(usize),
+    /// At a stop line that ends past the window, at a line past the window too long to judge, or at the end of the
+    /// window.
+    Nothing,
+    /// At the end of the scan budget, inside the window.
+    OutOfBudget,
+}
+
+/// What a call site of a dictionary end read before this module; the budget never refuses that read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BaseRead {
+    /// No dictionary: every read is budgeted, and a refused read answers `Unclosed`.
+    Nothing,
+    /// The dictionary to its `>>`.
+    ToClose,
+    /// The dictionary to its `>>`, and the stop line of its first string that never closes.
+    ToCloseAndString,
+}
+
+enum DictScan {
+    Closed(usize),
+    /// The dictionary reaches the end of the data unclosed, and so does every `<<` of `openers`, the ones still
+    /// open at the end of the scan: the scan from a `<<` reads each token after it the same way whatever came
+    /// before, so a later question about one of them needs no scan to the end of the data. `string` is the
+    /// first string of the scan that never closes, which ends each of them at its stop line.
+    Open {
+        openers: Vec<usize>,
+        string: Option<usize>,
+    },
+    /// The scan used up the budget of the stream before it found an end.
+    OutOfBudget,
 }
 
 /// The end of the `%` comment that starts at `data[i]`: the index of its line break, or the end of the data.
@@ -212,16 +667,6 @@ pub(super) fn skip_comment(data: &[u8], i: usize) -> usize {
         .iter()
         .position(|&b| matches!(b, b'\r' | b'\n'))
         .map_or(data.len(), |p| i + p)
-}
-
-/// The length to skip after a parse error at `input[0]`: to the end of a recovered string, else one byte.
-pub(super) fn resync_len(input: &[u8]) -> usize {
-    if input.first() == Some(&b'(')
-        && let StringEnd::Recovered(end) = literal_string_end(input, 0)
-    {
-        return end;
-    }
-    1
 }
 
 /// Whether `line` (one line, without its line break) holds a complete content operator: the content parser's own
@@ -270,540 +715,4 @@ fn is_stop_operator(name: &str, operands: &[Object]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The index of the first byte of `needle` in `data`.
-    fn at(data: &[u8], needle: &str) -> usize {
-        data.windows(needle.len())
-            .position(|w| w == needle.as_bytes())
-            .unwrap_or_else(|| panic!("{needle:?} not in the data"))
-    }
-
-    /// `(broken text` plus a line break and `line`: where the string ends, with `line` the only candidate.
-    fn end_with_line(line: &str) -> StringEnd {
-        let data = format!("(broken text\n{line}\nplain words\n");
-        literal_string_end(data.as_bytes(), 0)
-    }
-
-    fn is_stop(line: &str) -> bool {
-        end_with_line(line) == StringEnd::Recovered("(broken text\n".len())
-    }
-
-    /// The rule in one pass, as the module first wrote it: the reference for the split scans and the record.
-    fn one_pass_end(data: &[u8], open: usize) -> StringEnd {
-        let window_end = data.len().min(open + STRING_RECOVERY_LOOKAHEAD + 1);
-        let mut i = open + 1;
-        let mut depth: u32 = 1;
-        let mut stop: Option<usize> = None;
-        while i < data.len() {
-            match data[i] {
-                b'\\' if i + 1 < data.len() => i += escape_len(data, i),
-                b'(' => {
-                    depth += 1;
-                    i += 1;
-                }
-                b')' => {
-                    depth -= 1;
-                    i += 1;
-                    if depth == 0 {
-                        return StringEnd::Closed(i);
-                    }
-                }
-                b'\r' | b'\n' => {
-                    if data[i] == b'\r' && data.get(i + 1) == Some(&b'\n') {
-                        i += 1;
-                    }
-                    i += 1;
-                    if stop.is_none()
-                        && i - open <= STRING_RECOVERY_LOOKAHEAD
-                        && is_stop_line_in_window(data, i, window_end)
-                    {
-                        stop = Some(i);
-                    }
-                }
-                _ => i += 1,
-            }
-        }
-        stop.map_or(StringEnd::Unclosed, StringEnd::Recovered)
-    }
-
-    #[test]
-    fn every_string_of_generated_streams_ends_where_the_one_pass_rule_ends_it() {
-        // Streams of parens, escapes, line breaks and stop lines. The record answers each `(` in increasing order,
-        // as a scanner asks, and again from the start, as a second scanner of the same stream asks.
-        let pieces: [&[u8]; 9] = [
-            b"(",
-            b")",
-            b"\\(",
-            b"\\)",
-            b"\\\\",
-            b"\\\r\n",
-            b"\n0 0 m\n",
-            b"\r\nx",
-            b" a ",
-        ];
-        let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
-        for _ in 0..3000 {
-            let mut data = Vec::new();
-            for _ in 0..24 {
-                seed = seed
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                data.extend_from_slice(pieces[(seed >> 33) as usize % pieces.len()]);
-            }
-            let opens: Vec<usize> = (0..data.len()).filter(|&i| data[i] == b'(').collect();
-            let mut strings = StringEnds::new(&data);
-            for &open in opens.iter().chain(&opens) {
-                let want = one_pass_end(&data, open);
-                assert_eq!(
-                    literal_string_end(&data, open),
-                    want,
-                    "{:?} at {open}",
-                    String::from_utf8_lossy(&data)
-                );
-                assert_eq!(
-                    strings.end(open),
-                    want,
-                    "{:?} at {open}",
-                    String::from_utf8_lossy(&data)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn closed_string_ends_at_its_matching_paren() {
-        let data = b"(ab (c) d\\) e) tail";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " tail")));
-    }
-
-    #[test]
-    fn closed_string_is_never_cut_by_operator_lines() {
-        let data = b"(line one\nBT\n0 0 m\nq\nline two) Tj\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " Tj")));
-    }
-
-    #[test]
-    fn closed_string_longer_than_the_cap_is_never_cut() {
-        let mut data = b"(".to_vec();
-        data.extend(std::iter::repeat_n(b'x', 40_000));
-        data.extend_from_slice(b"\n0 0 m\n");
-        data.extend(std::iter::repeat_n(b'y', 10));
-        data.push(b')');
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Closed(data.len()));
-    }
-
-    #[test]
-    fn percent_inside_a_string_is_text() {
-        let data = b"(50 % off ) Tj";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " Tj")));
-    }
-
-    #[test]
-    fn unclosed_string_at_end_of_data_without_stop_line_is_unclosed() {
-        assert_eq!(literal_string_end(b"(broken words\nplain\n", 0), StringEnd::Unclosed);
-        assert_eq!(literal_string_end(b"(", 0), StringEnd::Unclosed);
-    }
-
-    #[test]
-    fn stop_line_ends_the_string_at_its_first_byte() {
-        let data = b"(broken words\n3 4 m\n(x) Tj\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
-    }
-
-    #[test]
-    fn first_stop_line_wins() {
-        let data = b"(broken\n3 4 m\n5 6 l\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
-    }
-
-    #[test]
-    fn nested_unclosed_strings_end_at_the_stop_line() {
-        let data = b"((((broken\nQ\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "Q")));
-    }
-
-    #[test]
-    fn stop_line_holds_its_operands_on_its_own_line() {
-        // The operands and the operator sit on different lines, so no line before `BT` is a stop line. ~keep
-        for split in ["0.5\nsc", "0.1 0.2\n0.3 rg", "10 20\nTd", "3 4\nm"] {
-            let data = format!("(broken\n{split}\nBT /F1 10 Tf (A) Tj ET\n");
-            let data = data.as_bytes();
-            assert_eq!(
-                literal_string_end(data, 0),
-                StringEnd::Recovered(at(data, "BT")),
-                "{split:?}"
-            );
-        }
-    }
-
-    /// Every line must end an unclosed string at its own first byte.
-    fn assert_all_stop(lines: &[&str]) {
-        for line in lines {
-            assert!(
-                is_stop(line),
-                "{line:?} must stop an unclosed string, got {:?}",
-                end_with_line(line)
-            );
-        }
-    }
-
-    #[test]
-    fn path_operators_stop_the_string() {
-        assert_all_stop(&[
-            "5 6 m",
-            "5 6 l",
-            "1 2 3 4 5 6 c",
-            "1 2 3 4 v",
-            "1 2 3 4 y",
-            "1 2 3 4 re",
-            "h",
-            "S",
-            "s",
-            "f",
-            "F",
-            "f*",
-            "B",
-            "B*",
-            "b",
-            "b*",
-            "n",
-            "W",
-            "W*",
-        ]);
-    }
-
-    #[test]
-    fn graphics_state_operators_stop_the_string() {
-        assert_all_stop(&[
-            "q",
-            "Q",
-            "1 0 0 1 10 20 cm",
-            "2 w",
-            "1 J",
-            "1 j",
-            "10 M",
-            "[3 2] 0 d",
-            "/Perceptual ri",
-            "50 i",
-            "/GS0 gs",
-        ]);
-    }
-
-    #[test]
-    fn text_operators_stop_the_string() {
-        assert_all_stop(&[
-            "BT",
-            "ET",
-            "2 Tc",
-            "2 Tw",
-            "90 Tz",
-            "14 TL",
-            "/F1 12 Tf",
-            "1 Tr",
-            "3 Ts",
-            "0 -14 Td",
-            "0 -14 TD",
-            "1 0 0 1 5 5 Tm",
-            "T*",
-        ]);
-    }
-
-    #[test]
-    fn colour_operators_stop_the_string() {
-        assert_all_stop(&[
-            "/Cs1 CS",
-            "/Cs1 cs",
-            "0.1 SC",
-            "0.1 0.2 0.3 sc",
-            "0.1 0.2 0.3 SCN",
-            "0.1 0.2 0.3 scn",
-            "0.5 G",
-            "0.5 g",
-            "1 0 0 RG",
-            "1 0 0 rg",
-            "1 0 0 0 K",
-            "1 0 0 0 k",
-        ]);
-    }
-
-    #[test]
-    fn colour_operators_without_an_operand_are_text() {
-        for line in ["sc", "SC", "scn", "SCN"] {
-            assert!(!is_stop(line), "{line:?} has no operand, so it is no stop line");
-        }
-    }
-
-    #[test]
-    fn marked_content_and_object_operators_stop_the_string() {
-        assert_all_stop(&[
-            "/Artifact BMC",
-            "/Span <</MCID 0>> BDC",
-            "EMC",
-            "/Tag MP",
-            "/Tag <</K 1>> DP",
-            "BX",
-            "EX",
-            "/Sh0 sh",
-            "/Im0 Do",
-            "BI",
-        ]);
-    }
-
-    #[test]
-    fn show_operators_with_a_string_stop_the_string() {
-        assert_all_stop(&[
-            "(shown) Tj",
-            "[ (shown) -5 ( array) ] TJ",
-            "(shown) '",
-            "1 2 (shown) \"",
-        ]);
-    }
-
-    #[test]
-    fn show_operators_with_a_hex_string_stop_the_string() {
-        assert_all_stop(&[
-            "<4142> Tj",
-            "[ <41> -5 <42> ] TJ",
-            "[ (a) <42> ] TJ",
-            "<4142> '",
-            "1 2 <4142> \"",
-        ]);
-    }
-
-    #[test]
-    fn show_operators_with_wrong_operands_do_not_stop_the_string() {
-        let lines = [
-            "(junk) 1 2 Tj", // extra operands after the string
-            "1 (junk) Tj",   // an extra operand before the string
-            "(a) (b) Tj",    // two strings
-            "(junk) TJ",     // TJ takes an array
-            "[ (a) ] Tj",    // Tj takes a string
-            "(junk) 1 '",    // an extra operand
-            "(junk) \"",     // a string without the two spacings
-            "1 (junk) 2 \"", // the string is not last
-            "[ (a) /N ] TJ", // a name in a TJ array
-            "[ <41 ] TJ",    // a hex string that does not close
-            "<41> 5 Tj",     // an extra operand after a hex string
-            "/F1 (x) Tf",    // a string where Tf takes a number
-            "(x) 0 m",       // a string where m takes a number
-        ];
-        for line in lines {
-            assert_eq!(
-                end_with_line(line),
-                StringEnd::Unclosed,
-                "{line:?} must not stop an unclosed string"
-            );
-        }
-    }
-
-    #[test]
-    fn a_comment_hides_the_rest_of_a_candidate_line() {
-        let lines = [
-            "[(junk) % ] TJ", // the `]` and the operator are in the comment
-            "(junk) % Tj",    // the operator is in the comment
-            "3 4 % m",        // the operator is in the comment
-            "% 3 4 m",        // the whole line is a comment
-        ];
-        for line in lines {
-            assert_eq!(
-                end_with_line(line),
-                StringEnd::Unclosed,
-                "{line:?} must not stop an unclosed string"
-            );
-        }
-        assert_all_stop(&["3 4 m % a comment after the operator", "[ (a) ] TJ % ] TJ"]);
-    }
-
-    #[test]
-    fn a_line_without_its_own_operands_does_not_stop_the_string() {
-        let lines = [
-            "5 m",       // too few operands
-            "1 2 3 m",   // too many operands
-            "2020 s",    // an operator that takes none
-            "1 q",       //
-            "12 apples", // not an operator
-            "(shown) and more",
-            "(shown Tj", // a string that does not close on its line
-            "Tj",        // a show operator with no string
-            "5 Tj",      // a show operator with no string
-            "[ 1 2 ] TJ",
-            "[ (shown ] TJ",  // a string in an array that does not close
-            "[ (a ] 5 m",     // a string in an array that does not close, then an operator
-            "[ (a) TJ",       // an array that does not close
-            "/P << /K 1 BDC", // a dictionary that does not close
-            "<abc Do",        // a hex string that does not close
-            "/Im0 /Im1 Do",
-            "0.5 0.5 0.5 g",
-            "% comment",
-            "plain words",
-            "",
-        ];
-        for line in lines {
-            assert_eq!(
-                end_with_line(line),
-                StringEnd::Unclosed,
-                "{line:?} must not stop an unclosed string"
-            );
-        }
-    }
-
-    #[test]
-    fn stop_line_may_start_after_leading_white_space() {
-        assert!(is_stop("  \t5 6 m"));
-    }
-
-    #[test]
-    fn stop_line_inside_the_cap_ends_the_string() {
-        let mut data = b"(".to_vec();
-        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 8));
-        data.push(b'\n');
-        let start = data.len();
-        assert!(start < STRING_RECOVERY_LOOKAHEAD);
-        data.extend_from_slice(b"3 4 m\n");
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(start));
-    }
-
-    #[test]
-    fn stop_line_exactly_at_the_cap_ends_the_string() {
-        // The last byte of the window is the whole stop line, and the data ends after it. ~keep
-        let mut data = b"(".to_vec();
-        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 2));
-        data.push(b'\n');
-        assert_eq!(data.len(), STRING_RECOVERY_LOOKAHEAD);
-        data.push(b'q');
-        assert_eq!(
-            literal_string_end(&data, 0),
-            StringEnd::Recovered(STRING_RECOVERY_LOOKAHEAD)
-        );
-    }
-
-    /// `(`, filler, then the stop line `3 4 m` whose line break sits at `break_at`, then more lines.
-    fn stop_line_with_break_at(break_at: usize) -> Vec<u8> {
-        let mut data = b"(".to_vec();
-        data.extend(std::iter::repeat_n(b'x', break_at - "\n3 4 m".len() - 1));
-        data.extend_from_slice(b"\n3 4 m");
-        assert_eq!(data.len(), break_at);
-        data.extend_from_slice(b"\nplain words\n");
-        data
-    }
-
-    #[test]
-    fn stop_line_whose_break_is_the_last_byte_of_the_window_ends_the_string() {
-        let data = stop_line_with_break_at(STRING_RECOVERY_LOOKAHEAD);
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(at(&data, "3 4 m")));
-    }
-
-    #[test]
-    fn stop_line_whose_break_is_past_the_window_leaves_the_string_unclosed() {
-        let data = stop_line_with_break_at(STRING_RECOVERY_LOOKAHEAD + 1);
-        assert!(at(&data, "3 4 m") < STRING_RECOVERY_LOOKAHEAD);
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
-    }
-
-    #[test]
-    fn stop_line_check_reads_only_the_window_after_the_paren() {
-        // A colour setter takes any number of operands, so only the bytes read decide this 2 MB line. ~keep
-        let mut data = b"(broken\n".to_vec();
-        data.extend(std::iter::repeat_n(*b"0.5 ", 500_000).flatten());
-        data.extend_from_slice(b"sc\nplain words\n");
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
-        let mut data = b"(broken\n".to_vec();
-        data.extend(std::iter::repeat_n(*b"0.5 ", 8_000).flatten());
-        data.extend_from_slice(b"sc\nplain words\n");
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Recovered(at(&data, "0.5")));
-    }
-
-    #[test]
-    fn stop_line_one_byte_past_the_cap_leaves_the_string_unclosed() {
-        let mut data = b"(".to_vec();
-        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 1));
-        data.push(b'\n');
-        assert_eq!(data.len(), STRING_RECOVERY_LOOKAHEAD + 1);
-        data.extend_from_slice(b"3 4 m\n");
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
-    }
-
-    #[test]
-    fn cap_counts_from_the_open_paren_not_from_the_data_start() {
-        let mut data = vec![b' '; 5_000];
-        let open = data.len();
-        data.push(b'(');
-        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD - 7));
-        data.push(b'\n');
-        let start = data.len();
-        data.extend_from_slice(b"3 4 m\n");
-        assert_eq!(data.len() - 1, open + STRING_RECOVERY_LOOKAHEAD);
-        assert_eq!(literal_string_end(&data, open), StringEnd::Recovered(start));
-    }
-
-    #[test]
-    fn closing_paren_beyond_the_cap_still_closes_the_string() {
-        let mut data = b"(".to_vec();
-        data.extend_from_slice(b"\n3 4 m\n");
-        data.extend(std::iter::repeat_n(b'x', STRING_RECOVERY_LOOKAHEAD + 10));
-        data.push(b')');
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Closed(data.len()));
-    }
-
-    #[test]
-    fn escaped_line_break_does_not_start_a_line() {
-        let data = b"(broken \\\n3 4 m\nplain\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Unclosed);
-        let data = b"(broken \\\r\n3 4 m\nplain\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Unclosed);
-        let data = b"(broken \\\r3 4 m\nplain\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Unclosed);
-    }
-
-    #[test]
-    fn escaped_paren_does_not_close_the_string() {
-        let data = b"(broken \\)\n3 4 m\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
-    }
-
-    #[test]
-    fn carriage_return_and_crlf_start_a_line() {
-        let data = b"(broken\r3 4 m\r";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
-        let data = b"(broken\r\n3 4 m\r\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Recovered(at(data, "3 4 m")));
-    }
-
-    #[test]
-    fn a_stop_line_does_not_cut_a_string_that_closes_later() {
-        let data = b"(broken\n3 4 m\nmore text) Tj\n";
-        assert_eq!(literal_string_end(data, 0), StringEnd::Closed(at(data, " Tj")));
-    }
-
-    #[test]
-    fn resync_skips_to_the_end_of_a_recovered_string_else_one_byte() {
-        let data = b"(broken words\n3 4 m\n";
-        assert_eq!(resync_len(data), at(data, "3 4 m"));
-        assert_eq!(resync_len(b"(broken words\nplain\n"), 1);
-        assert_eq!(resync_len(b"(closed) Tj"), 1);
-        assert_eq!(resync_len(b"xyz"), 1);
-        assert_eq!(resync_len(b"x\n3 4 m\n"), 1);
-        assert_eq!(resync_len(b""), 1);
-    }
-
-    #[test]
-    fn comment_ends_at_the_line_break_or_the_data_end() {
-        let data = b"[ 3 % ] (\n 2 ]";
-        assert_eq!(skip_comment(data, at(data, "%")), at(data, "\n"));
-        assert_eq!(skip_comment(b"% no break", 0), b"% no break".len());
-        assert_eq!(skip_comment(b"%a\rb", 0), 2);
-    }
-
-    #[test]
-    fn a_stop_line_far_beyond_the_cap_leaves_the_string_unclosed() {
-        // Without the cap the stop line at the end would end the string. Each stray paren of a stream would then
-        // cost a scan to that line, so the cost of a stream grows with the square of its length.
-        let mut data = b"(broken text\n".to_vec();
-        data.extend(std::iter::repeat_n(*b"filler words\n", 6000).flatten());
-        data.extend_from_slice(b"3 4 m\n");
-        assert!(data.len() > 2 * STRING_RECOVERY_LOOKAHEAD);
-        assert_eq!(literal_string_end(&data, 0), StringEnd::Unclosed);
-    }
-}
+mod tests;

@@ -11,6 +11,8 @@ use crate::core::config::concurrency::LayoutBatchWorkload;
 
 #[path = "tests/batch_plan_and_url.rs"]
 mod batch_plan_and_url;
+#[path = "tests/late_size_probe.rs"]
+mod late_size_probe;
 
 #[test]
 fn extraction_cache_namespaces_invalidate_pre_f32_pdf_results() {
@@ -379,7 +381,10 @@ fn should_map_every_variant_to_its_canonical_code_and_type() {
     }
 }
 
-#[tokio::test]
+/// The size probe of a local file runs on the blocking pool under a 25 ms budget. The clock is
+/// paused so a loaded host cannot spend the budget: it does not advance while a blocking task is
+/// pending. The probe therefore always finishes here; `late_size_probe` covers one that does not.
+#[tokio::test(start_paused = true)]
 async fn batch_scheduler_prioritizes_larger_inputs() {
     let directory = tempdir().unwrap();
     let large_path = directory.path().join("large.pdf");
@@ -579,6 +584,57 @@ async fn bounded_batch_scheduler_caps_in_flight_tasks() {
 
     assert_eq!(completed.len(), 8);
     assert_eq!(peak.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn streamed_batch_hands_over_an_item_before_the_slowest_one_finishes() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let pending = (0..2).collect::<VecDeque<_>>();
+    let delivered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut sink = {
+        let gate = Arc::clone(&gate);
+        let delivered = Arc::clone(&delivered);
+        move |_: ExtractionResult| {
+            delivered.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            gate.notify_one();
+        }
+    };
+
+    let sink_ref: &mut BatchItemSink = &mut sink;
+    let sink = std::sync::Mutex::new(sink_ref);
+    let retained = tokio::time::timeout(
+        Duration::from_secs(10),
+        run_bounded_batch_tasks_with(
+            pending,
+            2,
+            {
+                let gate = Arc::clone(&gate);
+                move |index| {
+                    let gate = Arc::clone(&gate);
+                    async move {
+                        if index == 1 {
+                            gate.notified().await;
+                        }
+                        BatchItemResult {
+                            index,
+                            source: index.to_string(),
+                            result: Ok(ExtractionResult::default()),
+                        }
+                    }
+                }
+            },
+            Some(&sink),
+        ),
+    )
+    .await
+    .expect("item 1 only finishes once item 0 was handed to the sink, so the sink ran before the batch ended")
+    .unwrap();
+
+    assert!(retained.is_empty(), "streamed items must not be retained");
+    assert_eq!(delivered.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
