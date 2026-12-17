@@ -275,6 +275,28 @@ fn should_keep_a_line_break_between_the_paragraphs_of_a_cell() {
     }
 }
 
+/// Djot has no line break inside a pipe-table cell, so the paragraphs of a cell are written
+/// apart by a space rather than a literal `<br>`.
+#[test]
+fn should_write_a_cell_line_break_in_djot_as_a_space() {
+    let result = extract(&build_docx(&multi_paragraph_table(), None), OutputFormat::Djot);
+
+    assert!(
+        result
+            .content
+            .contains("| Daily One Morning Post Evening Star | Radio A |"),
+        "{}",
+        result.content
+    );
+    assert!(!result.content.contains("<br>"), "{}", result.content);
+
+    let power = r#"<w:tc><w:p><w:r><w:t>Count</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>10</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>6</w:t></w:r></w:p></w:tc>"#;
+    let body = table(&[vec![cell("", &["Head"])], vec![power.to_string()]]);
+    let result = extract(&build_docx(&body, None), OutputFormat::Djot);
+
+    assert!(result.content.contains("| Count 10^6^ |"), "{}", result.content);
+}
+
 /// A cell with a script or an equation is rendered from its annotations, which must still point
 /// at their text after the paragraphs before it.
 #[test]

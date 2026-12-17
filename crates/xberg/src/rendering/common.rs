@@ -640,9 +640,16 @@ pub(crate) fn render_table_plain(cells: &[Vec<String>]) -> String {
     out
 }
 
-/// Render a table as djot pipe table (same syntax as GFM).
+/// Render a table as djot pipe table (same syntax as GFM), except that Djot has no line break
+/// inside a pipe-table cell and `<br>` would print literally: a cell's line break becomes a space.
 pub(crate) fn render_table_djot(cells: &[Vec<String>]) -> String {
-    render_table_markdown(cells)
+    let flat = |cell: &String| cell.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    render_table_markdown(
+        &cells
+            .iter()
+            .map(|row| row.iter().map(flat).collect())
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// Normalize inline text for consistent output across renderers.
