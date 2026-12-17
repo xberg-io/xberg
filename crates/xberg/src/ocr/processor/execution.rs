@@ -1542,7 +1542,7 @@ use encoded_image::prepare_encoded_ocr_image;
 
 /// The preprocessing that OCR applies to this raster, or `None` when the raster passes through
 /// unchanged. The one place that decides it; the default check scans every pixel.
-fn ocr_preprocessing_decision<'a>(
+pub(crate) fn ocr_preprocessing_decision<'a>(
     rgb_data: &[u8],
     width: u32,
     height: u32,
@@ -1620,7 +1620,7 @@ fn known_full_page_scan_preprocessing(
 /// precedence when explicitly set. The dimension/auto-adjust limits have no home in
 /// `ImagePreprocessingConfig`, so they come from the real `ImageExtractionConfig` when the caller
 /// has one, instead of being silently defaulted (issue #209).
-fn ocr_dpi_config(
+pub(crate) fn ocr_dpi_config(
     preprocessing: &crate::types::ImagePreprocessingConfig,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::types::ImageDpiConfig {
