@@ -151,6 +151,10 @@ class Reporting:
         found = self.state()["issues"].items()
         return [int(n) for n, i in found if i["title"] != EPIC_TITLE and "<!-- corpus-regression:" in i["body"]]
 
+    def nights(self) -> list[int]:
+        """The epics of the night, by their marker."""
+        return sorted(int(n) for n, i in self.state()["issues"].items() if NIGHT_MARK in i["body"])
+
     def group_of(self, mime: str = EPUB) -> int:
         found = [n for n in self.groups() if f"<!-- corpus-regression: {mime} " in self.issue(n)["body"]]
         assert len(found) == 1, f"expected one issue for {mime}, found {found}"
@@ -197,14 +201,14 @@ class FilingTests(Base):
         self.ok(part(docs(3)))
         creates = self.creates()
         titles = [c["input"]["title"] for c in creates]
-        assert sorted(titles) == sorted([EPIC_TITLE, f"bug(epub): 3 documents lose words since {H1[:7]}"]), titles
-        group = next(c for c in creates if c["input"]["title"] != EPIC_TITLE)
+        assert sorted(titles) == sorted([EPIC_TITLE, NIGHT17, "bug(epub): 3 EPUB documents lose words"]), titles
+        group = next(c for c in creates if c["input"]["title"] not in (EPIC_TITLE, NIGHT17))
         assert TITLE.match(group["input"]["title"])
         assert set(group["input"]["labels"]) == {"bug", "testing"}
-        n, epic = self.group_of(), self.epic()
-        attach = [c for c in self.writes() if c["path"] == f"/issues/{epic}/sub_issues"]
+        n, epic, (night,) = self.group_of(), self.epic(), self.nights()
+        attach = [c for c in self.writes() if c["path"] == f"/issues/{night}/sub_issues"]
         assert [c["input"]["sub_issue_id"] for c in attach] == [ID_BASE + n * 13], "the id of the issue, not its number"
-        assert self.state()["parents"] == {str(n): epic}
+        assert self.state()["parents"] == {str(n): night, str(night): epic}
         assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic"}
 
     def test_should_write_the_template_sections_the_marker_and_every_document(self) -> None:
@@ -258,7 +262,7 @@ class FilingTests(Base):
         assert self.comments(old, at) == []
         fresh = [n for n in self.groups() if n != old]
         assert len(fresh) == 1
-        assert self.issue(fresh[0])["title"] == f"bug(epub): 1 document loses words since {H2[:7]}"
+        assert self.issue(fresh[0])["title"] == "bug(epub): 1 EPUB document loses words"
 
     def test_should_close_a_recovered_group_with_the_range_of_the_fixing_commits(self) -> None:
         group = docs(3)
@@ -302,7 +306,7 @@ class FilingTests(Base):
         self.ok(part(formats(12)))
         groups = self.groups()
         assert len(groups) == 10
-        assert len(self.state()["parents"]) == 10
+        assert len(self.state()["parents"]) == 11, "ten groups under the night, the night under the root"
         body = self.issue(self.epic())["body"]
         assert all(f"application/x-fmt{k}" in body for k in (10, 11)), "the epic lists the groups not filed yet"
         assert all(f"#{n}" in body for n in groups)
@@ -482,7 +486,7 @@ class RunFailureTests(Base):
     def test_should_file_one_run_issue_and_no_group_issue_for_a_run_that_fails_as_a_whole(self) -> None:
         self.ok(part(docs(3), run=UNREAD))
         titles = sorted(i["title"] for i in self.state()["issues"].values())
-        assert titles == sorted([EPIC_TITLE, f"{RUN_TITLE} run failed on {H1[:7]}"]), titles
+        assert titles == sorted([EPIC_TITLE, NIGHT17, f"{RUN_TITLE} failed on 17 Dec 2026"]), titles
         run_issue = self.issue(self.by_title(RUN_TITLE)[0])
         assert TITLE.match(run_issue["title"])
         assert set(run_issue["labels"]) == {"bug", "testing"}
@@ -631,22 +635,22 @@ class GroupingTests(Base):
         self.ok(part(rows))
         titles = sorted(self.issue(n)["title"] for n in self.groups())
         assert titles == [
-            f"bug(docx): 2 documents lose words since {H1[:7]}",
-            f"bug(md): 1 document loses words since {H1[:7]}",
-            f"bug(pdf): 2 documents lose words since {H1[:7]}",
-            f"bug(zzz): 1 document loses words since {H1[:7]}",
+            "bug(docx): 2 DOCX documents lose words",
+            "bug(md): 1 MD document loses words",
+            "bug(pdf): 2 PDF documents lose words",
+            "bug(zzz): 1 ZZZ document loses words",
         ]
         assert all(TITLE.match(t) for t in titles)
 
     def test_should_group_a_document_with_no_mime_type_under_a_dash_and_title_it_by_extension(self) -> None:
         self.ok(part([row("old/x.odt", None, kind="fails"), row("old/y.odt", None, kind="fails")]))
         title = self.issue(self.group_of("-"))["title"]
-        assert title == f"bug(odt): 2 documents now fail to read since {H1[:7]}"
+        assert title == "bug(odt): 2 ODT documents now fail to read"
 
     def test_should_take_the_title_scope_from_the_subtype_for_a_name_with_no_extension(self) -> None:
         self.ok(part([row("Makefile", "text/x-makefile")]))
         title = self.issue(self.group_of("text/x-makefile"))["title"]
-        assert title == f"bug(x-makefile): 1 document loses words since {H1[:7]}"
+        assert title == "bug(x-makefile): 1 X-MAKEFILE document loses words"
         assert TITLE.match(title)
 
     def test_should_word_each_kind_and_keep_a_group_of_mixed_kinds_valid(self) -> None:
@@ -662,19 +666,19 @@ class GroupingTests(Base):
                     self.ok(part([row(f"a/d{i}.pdf", PDF, kind=kind) for i in range(count)]))
                     noun = "document" if count == 1 else "documents"
                     title = self.issue(self.group_of(PDF))["title"]
-                    assert title == f"bug(pdf): {count} {noun} {phrase} since {H1[:7]}"
+                    assert title == f"bug(pdf): {count} PDF {noun} {phrase}"
         self.setUp()
         self.ok(part([row("a/x.pdf", PDF), row("a/y.pdf", PDF, kind="timeout")]))
         title = self.issue(self.group_of(PDF))["title"]
         assert TITLE.match(title)
-        assert title.startswith("bug(pdf): 2 documents ")
+        assert title.startswith("bug(pdf): 2 PDF documents ")
 
     def test_should_join_the_documents_of_two_shards_into_one_group(self) -> None:
         a = part([row("x/a.epub")], shard="0/2")
         b = part([row("x/b.epub"), row("x/c.epub")], shard="1/2")
         self.ok(a, b)
         assert len(self.groups()) == 1
-        assert "3 documents lose words" in self.issue(self.groups()[0])["title"]
+        assert "3 EPUB documents lose words" in self.issue(self.groups()[0])["title"]
 
 
 class BodyTests(Base):
@@ -720,7 +724,7 @@ class ReferenceTests(Base):
         assert self.issue(first)["state"] == "closed"
         assert len(open_groups) == 1
         assert open_groups[0] != first
-        assert self.issue(open_groups[0])["title"] == f"bug(epub): 2 documents lose words since {H3[:7]}"
+        assert self.issue(open_groups[0])["title"] == "bug(epub): 2 EPUB documents lose words"
 
 
 class EpicTests(Base):
@@ -729,28 +733,28 @@ class EpicTests(Base):
         self.add_issue(f"{EPIC_TITLE} (old)", ["epic"])
         self.ok(part(docs(2)))
         assert self.by_title(EPIC_TITLE) == [epic, epic + 1]
-        assert list(self.state()["parents"].values()) == [epic]
+        assert set(self.state()["parents"].values()) == {epic, self.nights()[0]}, "the night joins the epic"
 
-    def test_should_adopt_an_issue_that_a_failed_attach_left_outside_the_epic(self) -> None:
-        self.seed(fail_next={"POST /issues/1/sub_issues": 1})
-        assert self.report(part(docs(2))).returncode != 0
+    def test_should_adopt_an_issue_that_a_failed_attach_left_outside_the_night(self) -> None:
+        self.seed(fail_next={"POST /issues/2/sub_issues": 1})  # the root is issue 1, the night issue 2
+        assert self.ok(part(docs(2))).returncode == 0
         assert len(self.groups()) == 1
-        assert self.state()["parents"] == {}
+        assert self.state()["parents"] == {"2": 1}
         self.ok(part(docs(2)), commit=H2)
         assert len(self.groups()) == 1
-        assert list(self.state()["parents"].values()) == [self.epic()]
+        assert self.state()["parents"][str(self.group_of())] == self.nights()[0]
 
-    def test_should_detach_the_closed_sub_issues_of_a_full_epic_and_attach_the_new_one(self) -> None:
+    def test_should_detach_the_closed_sub_issues_of_a_full_night_and_attach_the_new_one(self) -> None:
         self.seed(sub_cap=3)
         group = formats(3)
         self.ok(part(group))
         self.ok(part([], ok=[d["path"] for d in group]), commit=H2)
         assert all(self.issue(n)["state"] == "closed" for n in self.groups())
         self.ok(part([row("e/new.epub")]), commit=H3)
-        assert self.state()["parents"].get(str(self.group_of(EPUB))) == self.epic()
+        assert self.state()["parents"].get(str(self.group_of(EPUB))) == self.nights()[0]
         assert [c["method"] for c in self.writes() if c["path"].endswith("/sub_issue")] == ["DELETE"] * 3
 
-    def test_should_keep_the_open_sub_issues_of_a_full_epic(self) -> None:
+    def test_should_keep_the_open_sub_issues_of_a_full_night(self) -> None:
         self.seed(sub_cap=3)
         group = formats(3)
         self.ok(part(group))
@@ -758,10 +762,11 @@ class EpicTests(Base):
         self.ok(part(group[1:], ok=[group[0]["path"]]), commit=H2)
         assert self.issue(closed)["state"] == "closed"
         self.ok(part([*group[1:], row("e/new.epub")]), commit=H3)
-        parents = self.state()["parents"]
-        assert len(parents) == 3
-        assert all(self.issue(int(n))["state"] == "open" for n in parents)
-        assert closed not in map(int, parents)
+        (night,) = self.nights()
+        kids = [int(n) for n, parent in self.state()["parents"].items() if parent == night]
+        assert len(kids) == 3
+        assert all(self.issue(n)["state"] == "open" for n in kids)
+        assert closed not in kids
         assert [c["method"] for c in self.writes() if c["path"].endswith("/sub_issue")] == ["DELETE"]
 
     def test_should_show_each_open_group_and_the_last_checked_commit_on_the_epic(self) -> None:
@@ -911,7 +916,7 @@ class MixedScopeTests(Base):
         self.ok(part(formats(4, (1, 1, 5, 5))), commit=H1, extra=("--limit", "2"))
         epic = self.epic()
         before = self.issue(epic)["body"]
-        assert "5 documents" in before
+        assert "5 EXT03 documents" in before
         self.ok(part(formats(4, (1, 1, 1, 1)), scope="only"), commit=H2, event="push", extra=("--limit", "0"))
         assert self.issue(epic)["body"] == before
 
@@ -1105,7 +1110,248 @@ class FindingsTests(FIXTURE.CheckCase, Reporting):
     def test_should_go_from_a_lost_word_through_run_and_report_to_one_issue(self) -> None:
         _, data = self.findings({"XBERG_PLANT_LOSS": "a.txt"})
         self.ok(data)
-        assert [self.issue(n)["title"] for n in self.groups()] == [f"bug(txt): 1 document loses words since {H1[:7]}"]
+        assert [self.issue(n)["title"] for n in self.groups()] == ["bug(txt): 1 TXT document loses words"]
+
+
+NIGHT_MARK = "<!-- corpus-regression-night: "
+DEC17, DEC18 = "2026-12-17T03:17:42Z", "2026-12-18T03:17:40Z"
+NIGHT17 = "bug(ci): nightly corpus regressions of 17 Dec 2026"
+NIGHT18 = "bug(ci): nightly corpus regressions of 18 Dec 2026"
+HASH = re.compile(r"\b[0-9a-f]{7,40}\b")
+
+
+class NightTests(Base):
+    """Each day that files a new issue has one epic, under the root; each regression issue has one parent."""
+
+    def night_of(self, title: str) -> int:
+        found = [n for n in self.nights() if self.issue(n)["title"] == title]
+        assert len(found) == 1, f"expected one epic titled {title}, found {found}"
+        return found[0]
+
+    def parent(self, number: int) -> int | None:
+        return self.state()["parents"].get(str(number))
+
+    def night(self, created: str) -> None:
+        self.seed(run_created=created)
+
+    def still_open(self, epic: int) -> list[str]:
+        body = self.issue(epic)["body"]
+        if "Still open from earlier nights:" not in body:
+            return []
+        block = body.split("Still open from earlier nights:", 1)[1].strip().split("\n\n", 1)[0]
+        return [line for line in block.splitlines() if line.startswith("- #")]
+
+    def test_should_create_one_epic_for_the_night_under_the_root_with_each_group_under_it(self) -> None:
+        self.night(DEC17)
+        self.ok(part([*docs(3), *docs(2, PDF, "pdf")]))
+        epic = self.night_of(NIGHT17)
+        assert self.nights() == [epic]
+        assert set(self.issue(epic)["labels"]) == {"bug", "testing", "epic"}
+        assert self.parent(epic) == self.epic()
+        assert [self.parent(self.group_of(m)) for m in (EPUB, PDF)] == [epic, epic]
+
+    def test_should_title_a_group_by_its_format_with_no_commit_hash(self) -> None:
+        self.ok(part([*docs(3), *docs(1, PDF, "pdf")]))
+        titles = sorted(self.issue(n)["title"] for n in self.groups())
+        assert titles == ["bug(epub): 3 EPUB documents lose words", "bug(pdf): 1 PDF document loses words"]
+
+    def test_should_put_no_commit_hash_in_any_title(self) -> None:
+        self.ok(part(formats(3, (2, 1, 1))))
+        self.ok(part([], run=UNREAD), commit=H2)
+        titles = [i["title"] for i in self.state()["issues"].values()]
+        assert len(titles) == 6, titles
+        assert [t for t in titles if HASH.search(t)] == []
+        assert self.issue(self.by_title(RUN_TITLE)[0])["title"] == f"{RUN_TITLE} failed on 17 Dec 2026"
+
+    def test_should_name_the_commit_the_reference_and_the_run_in_the_bodies(self) -> None:
+        self.ok(part(docs(2)))
+        commit = f"[{H1[:7]}](https://github.com/o/r/commit/{H1})"
+        ref = f"[{REF[:7]}](https://github.com/o/r/commit/{REF})"
+        for body in (self.issue(self.group_of())["body"], self.issue(self.night_of(NIGHT17))["body"]):
+            assert commit in body, body
+            assert ref in body, body
+            assert RUN_URL in body, body
+        assert "found this on 17 Dec 2026" in self.issue(self.group_of())["body"]
+        self.ok(part([], run=UNREAD), commit=H2)
+        run_issue = self.by_title(RUN_TITLE)[0]
+        assert f"[{H2[:7]}](https://github.com/o/r/commit/{H2})" in self.issue(run_issue)["body"]
+
+    def test_should_reuse_the_epic_of_the_night_when_the_same_night_runs_again(self) -> None:
+        self.ok(part(docs(2)))
+        epub = self.group_of()
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]))
+        epic = self.night_of(NIGHT17)
+        assert self.nights() == [epic]
+        assert self.groups() == [epub, self.group_of(PDF)], "the open group is not filed again"
+        assert [self.parent(n) for n in self.groups()] == [epic, epic]
+        assert self.still_open(epic) == [], "a sub-issue of the epic is not listed a second time"
+
+    def test_should_share_one_epic_and_one_group_when_a_push_and_a_nightly_run_see_the_same_document(self) -> None:
+        self.ok(part(docs(1), scope="only"), commit=H1, event="push")
+        epub = self.group_of()
+        epic = self.night_of(NIGHT17)
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H2)
+        assert self.nights() == [epic]
+        assert self.groups() == [epub, self.group_of(PDF)]
+        assert [self.parent(n) for n in self.groups()] == [epic, epic]
+
+    def test_should_attach_a_push_finding_to_the_epic_of_its_day_and_write_nothing_else(self) -> None:
+        self.ok(part(docs(1)))
+        epic = self.night_of(NIGHT17)
+        before = self.issue(epic)
+        at = self.mark()
+        self.ok(part(docs(1, PDF, "pdf"), scope="only"), commit=H2, event="push")
+        assert self.parent(self.group_of(PDF)) == epic
+        assert self.issue(epic) == before
+        assert [c["path"] for c in self.creates(at)] == ["/issues"]
+        assert self.patches(epic, at) == []
+
+    def test_should_not_refile_a_regression_open_across_two_nights_and_list_it_once_as_still_open(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(2)))
+        epub, first = self.group_of(), self.night_of(NIGHT17)
+        self.night(DEC18)
+        at = self.mark()
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]), commit=H2)
+        second = self.night_of(NIGHT18)
+        assert len(self.creates(at)) == 2, "one epic and the new group, no copy of the open group"
+        assert self.groups() == [epub, self.group_of(PDF)]
+        assert (self.parent(epub), self.parent(self.group_of(PDF)), self.parent(second)) == (first, second, self.epic())
+        assert self.still_open(second) == [f"- #{epub} {self.issue(epub)['title']}"]
+        assert self.still_open(first) == []
+
+    def test_should_create_no_epic_for_a_night_with_only_regressions_of_earlier_nights(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(2)))
+        self.night(DEC18)
+        at = self.mark()
+        self.ok(part(docs(2)), commit=H2)
+        assert self.creates(at) == []
+        assert self.nights() == [self.night_of(NIGHT17)]
+
+    def test_should_drop_a_closed_group_from_the_still_open_list_of_its_night(self) -> None:
+        self.night(DEC17)
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]))
+        self.night(DEC18)
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf"), row("m/a.md", "text/markdown")]), commit=H2)
+        second = self.night_of(NIGHT18)
+        assert len(self.still_open(second)) == 2
+        self.ok(part([*docs(1), row("m/a.md", "text/markdown")], ok=["books/b0.pdf"]), commit=H3)
+        assert self.still_open(second) == [f"- #{self.group_of()} {self.issue(self.group_of())['title']}"]
+
+    def test_should_close_the_epic_of_an_earlier_night_once_its_sub_issues_closed(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(2)))
+        first = self.night_of(NIGHT17)
+        self.ok(part([], ok=[d["path"] for d in docs(2)]), commit=H2)
+        assert self.issue(self.group_of())["state"] == "closed"
+        assert self.issue(first)["state"] == "open", "the night that runs keeps its own epic open"
+        self.night(DEC18)
+        at = self.mark()
+        self.ok(part([], ok=[d["path"] for d in docs(2)]), commit=H3)
+        assert self.issue(first)["state"] == "closed"
+        assert len(self.comments(first, at)) == 1
+        assert self.creates(at) == []
+
+    def test_should_keep_an_earlier_epic_open_while_one_of_its_sub_issues_is_open(self) -> None:
+        self.night(DEC17)
+        self.ok(part([*docs(1), *docs(1, PDF, "pdf")]))
+        first = self.night_of(NIGHT17)
+        self.night(DEC18)
+        self.ok(part(docs(1), ok=["books/b0.pdf"]), commit=H2)
+        assert self.issue(self.group_of(PDF))["state"] == "closed"
+        assert self.issue(first)["state"] == "open"
+
+    def test_should_not_close_an_epic_on_a_push(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1)))
+        first = self.night_of(NIGHT17)
+        self.ok(part([], ok=["books/b0.epub"]), commit=H2)
+        self.night(DEC18)
+        at = self.mark()
+        self.ok(part([], ok=["books/b0.epub"], scope="only"), commit=H3, event="push")
+        assert self.issue(first)["state"] == "open"
+        assert self.writes(at) == []
+
+    def test_should_keep_every_issue_and_log_when_the_sub_issue_api_fails(self) -> None:
+        # the root is issue 1 and the epic of the night issue 2, so the first two attaches to the epic fail
+        self.seed(fail_next={"POST /issues/2/sub_issues": 2})
+        done = self.ok(part([*docs(2), *docs(1, PDF, "pdf")]))
+        assert len(self.groups()) == 2, "both groups are filed"
+        assert "WARN" in done.stdout and "#2" in done.stdout, done.stdout
+        assert [self.parent(n) for n in self.groups()] == [None, None]
+        at = self.mark()
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]), commit=H2)
+        assert self.creates(at) == [], "the next run attaches, it files nothing again"
+        assert [self.parent(n) for n in self.groups()] == [2, 2]
+
+    def test_should_keep_the_issue_when_the_epic_cannot_join_the_root(self) -> None:
+        self.seed(fail_next={"POST /issues/1/sub_issues": 1})
+        done = self.ok(part(docs(1)))
+        assert "WARN" in done.stdout, done.stdout
+        assert self.parent(self.group_of()) == self.night_of(NIGHT17)
+
+
+# The migration of the open groups that the root held before the epics of the night, in the form that the report
+# lists for the owner; `{epic}` and `{epic_id}` are what the first command returns. ~keep
+MIGRATION_EPIC = {
+    "title": NIGHT17,
+    "body": "The corpus word check found new word regressions on main on 17 Dec 2026.\n\n"
+    f"{NIGHT_MARK}2026-12-17 {H1} -->\n",
+    "labels": ["bug", "testing", "epic"],
+}
+
+
+class MigrationTests(Base):
+    """The migration of the groups that sit straight under the root: one new epic, no copy of any group."""
+
+    def gh(self, *args: str, stdin: str | None = None) -> dict:
+        env = self.environment("schedule", "refs/heads/main")
+        cmd = [str(self.tmp / "bin" / "gh"), "api", *args]
+        done = subprocess.run(cmd, input=stdin, capture_output=True, text=True, env=env, check=True)
+        return json.loads(done.stdout)
+
+    def legacy(self) -> tuple[int, list[int]]:
+        """The root and two groups under it, as the reporter before the epics of the night left them."""
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]))
+        state = self.state()
+        root, groups = self.epic(), self.groups()
+        for n, title in zip(groups, ["bug(epub): 2 documents lose words since 2b3c4d5", "bug(pdf): 1 document loses words since 2b3c4d5"]):
+            state["issues"][str(n)]["title"] = title
+            state["parents"][str(n)] = root
+        for n in self.nights():
+            del state["issues"][str(n)]
+            state["parents"].pop(str(n), None)
+        self.seed(**state)
+        return root, groups
+
+    def test_should_move_the_groups_under_one_new_epic_and_retitle_them_without_a_copy(self) -> None:
+        root, groups = self.legacy()
+        at = self.mark()
+        epic = self.gh("-X", "POST", "repos/o/r/issues", "--input", "-", stdin=json.dumps(MIGRATION_EPIC))
+        self.gh("-X", "POST", f"repos/o/r/issues/{root}/sub_issues", "-F", f"sub_issue_id={epic['id']}")
+        titles = ["bug(epub): 2 EPUB documents lose words", "bug(pdf): 1 PDF document loses words"]
+        for n, title in zip(groups, titles):
+            kid = ID_BASE + n * 13
+            self.gh("-X", "POST", f"repos/o/r/issues/{epic['number']}/sub_issues", "-F", f"sub_issue_id={kid}",
+                    "-F", "replace_parent=true")
+            self.gh("-X", "PATCH", f"repos/o/r/issues/{n}", "-f", f"title={title}")
+        assert len(self.creates(at)) == 1, "the migration creates the epic and nothing else"
+        assert [self.issue(n)["title"] for n in groups] == titles
+        assert [self.state()["parents"][str(n)] for n in groups] == [epic["number"]] * 2
+        assert self.state()["parents"][str(epic["number"])] == root
+        at = self.mark()
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]), commit=H2)
+        assert self.creates(at) == [], "the next nightly run on the same day reuses the epic and refiles nothing"
+        assert self.groups() == groups
+
+    def test_should_refile_nothing_when_the_nightly_run_comes_before_the_migration(self) -> None:
+        root, groups = self.legacy()
+        self.seed(run_created=DEC18)
+        at = self.mark()
+        self.ok(part([*docs(2), *docs(1, PDF, "pdf")]), commit=H2)
+        assert self.creates(at) == []
+        assert [self.state()["parents"][str(n)] for n in groups] == [root, root]
 
 
 if __name__ == "__main__":
