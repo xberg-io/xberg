@@ -1431,7 +1431,6 @@ mod table_header_injection {
         }
     }
 
-    #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn a_chunk_holding_only_the_separator_line_is_left_alone() {
         let source = format!("{HEADER}| one | two |\n");
@@ -1462,6 +1461,7 @@ mod table_header_injection {
         assert_eq!(inject(source, &["two"])[1], "| A | B |\n--- | ---\ntwo | three |\n");
     }
 
+    #[cfg(feature = "chunking-tokenizers")]
     #[test]
     fn token_counts_match_the_final_content_after_a_header_only_chunk_is_dropped() {
         use crate::plugins::registry::test_support::TokenizerRegistryGuard;
