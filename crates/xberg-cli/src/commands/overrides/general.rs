@@ -139,7 +139,7 @@ impl ExtractionOverrides {
                 img.extract_images = extract;
             }
             if let Some(dpi) = self.target_dpi {
-                img.target_dpi = dpi;
+                img.target_dpi = Some(dpi);
             }
             config.images = Some(img);
         }

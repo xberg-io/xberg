@@ -920,3 +920,6 @@ fn the_layout_session_builder_turns_off_intra_op_spinning() {
 
 #[path = "measure.rs"]
 mod measure;
+
+#[path = "measure_sessions.rs"]
+mod measure_sessions;

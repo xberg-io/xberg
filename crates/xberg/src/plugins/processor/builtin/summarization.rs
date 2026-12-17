@@ -144,6 +144,7 @@ async fn run_abstractive(
     let (text, usage) = match outcome {
         Ok(pair) => pair,
         Err(e) => {
+            crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
             result.processing_warnings.push(ProcessingWarning {
                 source: Cow::Borrowed("summarization_abstractive"),
                 message: Cow::Owned(format!("LLM summarisation failed: {e}")),

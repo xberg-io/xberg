@@ -477,6 +477,36 @@ mod tests {
         assert!(ctx.default_cmyk.is_some());
     }
 
+    /// The renderer clears its cache for each page and then attaches the document it renders. A
+    /// clear that kept the previous document would serve that one's profile for the same object
+    /// number of the next.
+    #[test]
+    fn clearing_the_cache_detaches_the_previous_document() {
+        let reference = crate::object::ObjectRef { id: 6, generation: 0 };
+        let profile = || IccProfile::parse(header_only_cmyk_profile_bytes(), 4);
+        let previous = Arc::new(DocumentIccCache::new());
+        let cache = IccTransformCache::new();
+        cache.attach_document(Arc::clone(&previous));
+        let first = cache
+            .get_or_parse_profile(reference, 4, profile)
+            .expect("profile parses");
+        cache.get_or_build(&first, RenderingIntent::Perceptual);
+        let held = previous.profile(reference, 4, || panic!("the attached document holds the profile"));
+        assert!(Arc::ptr_eq(&first, &held.expect("cached profile")));
+
+        cache.clear();
+
+        let mut parsed = false;
+        let after = cache.get_or_parse_profile(reference, 4, || {
+            parsed = true;
+            profile()
+        });
+        assert!(parsed, "a cleared cache must not read the previous document's profile");
+        assert!(!Arc::ptr_eq(&first, &after.expect("profile parses")));
+        cache.get_or_build(&first, RenderingIntent::Perceptual);
+        assert_eq!(cache.build_count(), 1, "nor its compiled transform");
+    }
+
     /// Header-only CMYK stub — same shape as the existing
     /// `tests/test_icc_cmyk_conversion.rs` helper. qcms will reject it
     /// at transform-build time (no tag table), so it's only useful as a

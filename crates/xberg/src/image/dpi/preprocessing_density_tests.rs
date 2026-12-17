@@ -18,13 +18,48 @@ fn configured_preprocessing_raises_only_the_unconfigured_render_target() {
         (300, 300)
     );
     let images = crate::core::config::ImageExtractionConfig {
-        target_dpi: 150,
-        auto_adjust_dpi: false,
+        target_dpi: Some(150),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     assert_eq!(
         planned_pdf_ocr_render_dpi_with_preprocessing(&pdf, 0, Some(&images), &limits, Some(300)),
         (150, 150)
+    );
+}
+
+/// The `images` block the OCR guide gives for a 300 DPI render (#4244). ~keep
+#[test]
+fn documented_images_opt_in_renders_pages_and_scans_at_300_dpi() {
+    let images: crate::core::config::ImageExtractionConfig =
+        serde_json::from_str(r#"{"extract_images":false,"target_dpi":300,"auto_adjust_dpi":false}"#).unwrap();
+    let scan_200_dpi = crate::pdf::render::build_full_page_raster_pdf((144.0, 144.0), (400, 400), 1.0, 0);
+    let limits = SecurityLimits::default();
+    for (pdf, default_dpi) in [(page(), 150), (PdfDocument::from_bytes(scan_200_dpi).unwrap(), 200)] {
+        assert_eq!(
+            planned_pdf_ocr_render_dpi(&pdf, 0, None, &limits),
+            (default_dpi, default_dpi)
+        );
+        assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits), (300, 300));
+    }
+}
+
+#[test]
+fn auto_adjust_dpi_is_the_flag_that_keeps_the_documented_300_dpi_target() {
+    let pdf = page();
+    let limits = SecurityLimits::default();
+    let mut images = crate::core::config::ImageExtractionConfig {
+        target_dpi: Some(300),
+        max_image_dimension: Some(900),
+        auto_adjust_dpi: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits), (300, 300));
+    images.auto_adjust_dpi = Some(true);
+    let (requested, _) = planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits);
+    assert!(
+        requested < 300,
+        "auto_adjust_dpi must lower an oversized target, got {requested}"
     );
 }
 
@@ -214,4 +249,155 @@ fn actual_scan_render_preserves_detected_source_density_before_preprocessing() {
             .unwrap();
     assert_eq!((rendered.width, rendered.height), (300, 300));
     assert!(!exceeded);
+}
+
+/// #4346: an `images` block set for another reason must not change the OCR render density. ~keep
+#[test]
+fn images_block_without_a_dpi_setting_plans_like_no_block() {
+    use crate::core::config::ImageExtractionConfig;
+
+    let limits = SecurityLimits::default();
+    let unrelated = [
+        ImageExtractionConfig::default(),
+        ImageExtractionConfig {
+            inject_placeholders: false,
+            extract_images: false,
+            max_images_per_page: Some(1),
+            ..Default::default()
+        },
+    ];
+    let scan_200_dpi = crate::pdf::render::build_full_page_raster_pdf((144.0, 144.0), (400, 400), 1.0, 0);
+    for (bytes, expected) in [
+        (scan_200_dpi, 200),
+        (fixture::pdf(7, 0), 300),
+        (crate::pdf::render::build_minimal_pdf_with_mediabox(432.0, 216.0), 150),
+    ] {
+        let pdf = PdfDocument::from_bytes(bytes).unwrap();
+        assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, None, &limits), (expected, expected));
+        for images in &unrelated {
+            assert_eq!(
+                planned_pdf_ocr_render_dpi(&pdf, 0, Some(images), &limits),
+                (expected, expected),
+                "{images:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_dpi_setting_of_an_images_block_decides_the_scan_render() {
+    use crate::core::config::ImageExtractionConfig;
+
+    let limits = SecurityLimits::default();
+    let pdf = PdfDocument::from_bytes(crate::pdf::render::build_full_page_raster_pdf(
+        (144.0, 144.0),
+        (400, 400),
+        1.0,
+        0,
+    ))
+    .unwrap();
+    // A field written with its default value is still set: this 200 dpi scan renders at 300 once
+    // `target_dpi: 300` is given, and at 200 without any DPI field (see the test above).
+    for (images, expected) in [
+        (
+            ImageExtractionConfig {
+                target_dpi: Some(400),
+                ..Default::default()
+            },
+            400,
+        ),
+        (
+            ImageExtractionConfig {
+                target_dpi: Some(300),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                auto_adjust_dpi: Some(true),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                auto_adjust_dpi: Some(false),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                min_dpi: Some(72),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                min_dpi: Some(250),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_dpi: Some(600),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_dpi: Some(250),
+                ..Default::default()
+            },
+            250,
+        ),
+        (
+            ImageExtractionConfig {
+                max_image_dimension: Some(4096),
+                ..Default::default()
+            },
+            300,
+        ),
+        (
+            ImageExtractionConfig {
+                max_image_dimension: Some(300),
+                ..Default::default()
+            },
+            150,
+        ),
+    ] {
+        assert_eq!(
+            planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits),
+            (expected, expected),
+            "{images:?}"
+        );
+    }
+}
+
+#[test]
+fn images_block_is_set_only_when_a_field_differs_from_the_unset_default() {
+    use crate::core::config::ImageExtractionConfig;
+
+    assert!(!images_block_is_set(None));
+    assert!(!images_block_is_set(Some(&ImageExtractionConfig::default())));
+    for images in [
+        ImageExtractionConfig {
+            target_dpi: Some(300),
+            ..Default::default()
+        },
+        ImageExtractionConfig {
+            include_page_rasters: true,
+            ..Default::default()
+        },
+        ImageExtractionConfig {
+            inject_placeholders: false,
+            ..Default::default()
+        },
+    ] {
+        assert!(images_block_is_set(Some(&images)), "{images:?}");
+    }
 }

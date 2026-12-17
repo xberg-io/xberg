@@ -254,9 +254,10 @@ fn should_skip_pdf_image_ocr(doc: &InternalDocument, image: &crate::types::Extra
 /// gate, asked once rendering (which folds `ExtractedImage.ocr_result.content` into `content`
 /// for every `ElementKind::Image`, `doc.rs`'s render_plain/render_markdown/etc.) has already
 /// consumed those bytes: it widens `wants_own_bytes_in_result` (extract_images/captioning/
-/// qr_codes) with the two other ways the same bytes end up wanted in the output rather than
+/// qr_codes) with the other ways the same bytes end up wanted in the output rather than
 /// merely read for OCR input — `pdf_options.ocr_inline_images` (the OCR'd images ARE the
-/// requested result, see `test_ocr_inline_images_enters_decompression_path`) and
+/// requested result, see `test_ocr_inline_images_enters_decompression_path`),
+/// `pdf_options.extract_images` (the caller asked for the PDF's images, GH#4348) and
 /// `images.include_page_rasters` (per-page OCR renders live in this same `Vec`). Without this,
 /// every OCR'd container returned every embedded image's raw bytes regardless of `images`,
 /// because the GH#1662 read gate has no matching write-side gate of its own. ~keep
@@ -268,7 +269,7 @@ fn should_retain_images_after_ocr(config: &ExtractionConfig) -> bool {
     if config
         .pdf_options
         .as_ref()
-        .is_some_and(|options| options.ocr_inline_images)
+        .is_some_and(|options| options.ocr_inline_images || options.extract_images)
     {
         return true;
     }
@@ -776,6 +777,7 @@ async fn run_pipeline_impl(
                     }
                 }
                 Err(e) => {
+                    crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     doc.processing_warnings.push(crate::types::ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("image_ocr"),
                         message: std::borrow::Cow::Owned(format!("Image OCR failed: {e}")),
@@ -1049,6 +1051,7 @@ async fn run_pipeline_impl(
                 Err(e) => {
                     let usage = crate::llm::usage::usage_from_error(&e);
                     crate::llm::usage::push_llm_usage(&mut result, usage);
+                    crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     tracing::warn!("Structured extraction failed: {e}");
                     result.processing_warnings.push(crate::types::ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("structured_extraction"),
@@ -1056,6 +1059,20 @@ async fn run_pipeline_impl(
                     });
                 }
             }
+        }
+    }
+
+    #[cfg(not(feature = "classification"))]
+    for (source, requested) in [
+        ("page-classification", config.page_classification.is_some()),
+        ("chunk-classification", config.chunk_classification.is_some()),
+        ("image-classification", config.image_classification.is_some()),
+    ] {
+        if requested {
+            result.processing_warnings.push(crate::types::ProcessingWarning {
+                source: std::borrow::Cow::Borrowed(source),
+                message: std::borrow::Cow::Borrowed("Classification requires the 'classification' feature"),
+            });
         }
     }
 
@@ -1083,11 +1100,18 @@ async fn run_pipeline_impl(
 
     // Chunking runs last, after every step above that rewrites `content` — see the
     // ordering note on this function's doc comment (#213).
+    // The rendering holds the text as it was before redaction, and a term a redaction masked in
+    // the content may be written differently there (escaped, or split by markup), so no
+    // redaction of the rendering can be trusted to find it. Once anything was masked, chunking
+    // reads headings from the redacted content, which for plain text holds none.
+    let redaction_masked = redaction_masked_text(&result);
+    let heading_source = chunker_heading_source.as_deref().filter(|_| !redaction_masked);
     features::execute_final_chunking(
         &mut result,
         config,
-        chunker_heading_source.as_deref(),
+        heading_source,
         provisional_chunks,
+        redaction_masked,
     )?;
 
     populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
@@ -1105,6 +1129,14 @@ async fn run_pipeline_impl(
     drop_unrequested_pages(&mut result, config);
 
     Ok(result)
+}
+
+/// Whether the redaction post-processor masked anything in `result`.
+fn redaction_masked_text(result: &ExtractedDocument) -> bool {
+    result
+        .redaction_report
+        .as_ref()
+        .is_some_and(|report| report.total_redacted > 0)
 }
 
 /// Pages are always derived because confidence, counts, chunk page ranges and element output read

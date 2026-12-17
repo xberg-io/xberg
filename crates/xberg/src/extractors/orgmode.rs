@@ -1695,6 +1695,61 @@ mod tests {
         );
     }
 
+    /// A colon line is part of a list item only when it is indented past the list's markers; at
+    /// the markers' indent or left of it, it ends the list and starts a block of its own.
+    #[test]
+    fn test_fixed_width_line_not_indented_past_the_markers_ends_the_list() {
+        use crate::types::internal::ElementKind;
+
+        const OPEN: (ElementKind, &str) = (ElementKind::ListStart { ordered: true }, "");
+        const CLOSE: (ElementKind, &str) = (ElementKind::ListEnd, "");
+        let item = |text: &'static str| (ElementKind::ListItem { ordered: true }, text);
+        let code = |text: &'static str| (ElementKind::Code, text);
+        let cases = [
+            (
+                "1. a\n: x\n2. b\n",
+                vec![OPEN, item("a"), CLOSE, code("x"), OPEN, item("b"), CLOSE],
+            ),
+            ("1. a\n : x\n2. b\n", vec![OPEN, item("a"), code("x"), item("b"), CLOSE]),
+            (
+                "1. a\n   : x\n: y\n",
+                vec![OPEN, item("a"), code("x"), CLOSE, code("y")],
+            ),
+            ("  1. a\n  : x\n", vec![OPEN, item("a"), CLOSE, code("x")]),
+            (
+                "  1. a\n   : x\n  : y\n  2. b\n",
+                vec![OPEN, item("a"), code("x"), CLOSE, code("y"), OPEN, item("b"), CLOSE],
+            ),
+        ];
+        for (source, expected) in cases {
+            let doc = OrgModeExtractor::build_internal_document(source);
+            let elements: Vec<_> = doc.elements.iter().map(|e| (e.kind, e.text.as_str())).collect();
+            assert_eq!(elements, expected, "{source:?}");
+        }
+    }
+
+    /// Drawer lines look like fixed-width lines but are not: next to one, in the body or in a
+    /// list item, they never join its example block.
+    #[test]
+    fn test_drawer_lines_stay_out_of_a_fixed_width_block() {
+        for source in [
+            ":LOGBOOK:\n: x\n:END:\n",
+            ": x\n:LOGBOOK:\n:END:\n",
+            "* Head\n:PROPERTIES:\n:ID: 1\n:END:\n: x\n",
+            "1. a\n   : x\n   :LOGBOOK:\n   :END:\n",
+            "1. a\n   :LOGBOOK:\n   :END:\n   : x\n",
+        ] {
+            let doc = OrgModeExtractor::build_internal_document(source);
+            let code: Vec<_> = doc
+                .elements
+                .iter()
+                .filter(|e| e.kind == crate::types::internal::ElementKind::Code)
+                .map(|e| e.text.as_str())
+                .collect();
+            assert_eq!(code, ["x"], "{source:?}");
+        }
+    }
+
     #[test]
     fn test_empty_fixed_width_lines_emit_no_code_block() {
         for source in [":\n", ":\n:\n:\n", "Before.\n:\nAfter.\n", "1. a\n   :\n2. b\n"] {

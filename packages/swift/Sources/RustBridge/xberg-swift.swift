@@ -1071,6 +1071,9 @@ public func hierarchyConfigFromJson<GenericIntoRustString: IntoRustString>(_ jso
 public func htmlOutputConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> HtmlOutputConfig {
     try { let val = __swift_bridge__$html_output_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return HtmlOutputConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
+public func imageClassificationConfigFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageClassificationConfig {
+    try { let val = __swift_bridge__$image_classification_config_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageClassificationConfig(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
+}
 public func imageDimensionsFromJson<GenericIntoRustString: IntoRustString>(_ json: GenericIntoRustString) throws -> ImageDimensions {
     try { let val = __swift_bridge__$image_dimensions_from_json({ let rustString = json.intoRustString(); rustString.isOwned = false; return rustString.ptr }()); if val.is_ok { return ImageDimensions(ptr: val.ok_or_err!) } else { throw AlefBridgeError(ptr: val.ok_or_err!) } }()
 }
@@ -2141,6 +2144,9 @@ public func __alef_phantom_vec_hierarchical_bounding_box() -> RustVec<Hierarchic
 }
 public func __alef_phantom_vec_html_metadata() -> RustVec<HtmlMetadata> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_html_metadata())
+}
+public func __alef_phantom_vec_image_classification_config() -> RustVec<ImageClassificationConfig> {
+    RustVec(ptr: __swift_bridge__$__alef_phantom_vec_image_classification_config())
 }
 public func __alef_phantom_vec_image_dimensions() -> RustVec<ImageDimensions> {
     RustVec(ptr: __swift_bridge__$__alef_phantom_vec_image_dimensions())
@@ -4389,6 +4395,11 @@ public class CaptioningConfig: CaptioningConfigRefMut {
         }
     }
 }
+extension CaptioningConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ llm: LlmConfig, _ prompt: Optional<GenericIntoRustString>, _ min_image_area: UInt32, _ alt_text: CaptionAltTextMode) {
+        self.init(ptr: __swift_bridge__$CaptioningConfig$new({llm.isOwned = false; return llm.ptr;}(), { if let rustString = optionalStringIntoRustString(prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), min_image_area, {alt_text.isOwned = false; return alt_text.ptr;}()))
+    }
+}
 public class CaptioningConfigRefMut: CaptioningConfigRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
@@ -4671,6 +4682,11 @@ public class ChunkClassificationConfig: ChunkClassificationConfigRefMut {
         if isOwned {
             __swift_bridge__$ChunkClassificationConfig$_free(ptr)
         }
+    }
+}
+extension ChunkClassificationConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ prompt_template: Optional<GenericIntoRustString>, _ definitions: RustVec<ChunkClassificationDefinition>, _ llm: LlmConfig, _ batch_size: UInt, _ max_concurrency: UInt) {
+        self.init(ptr: __swift_bridge__$ChunkClassificationConfig$new({ if let rustString = optionalStringIntoRustString(prompt_template) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), { let val = definitions; val.isOwned = false; return val.ptr }(), {llm.isOwned = false; return llm.ptr;}(), batch_size, max_concurrency))
     }
 }
 public class ChunkClassificationConfigRefMut: ChunkClassificationConfigRef {
@@ -12133,6 +12149,10 @@ extension ExtractionConfigRef {
         { let val = __swift_bridge__$ExtractionConfig$captioning(ptr); if val != nil { return CaptioningConfig(ptr: val!) } else { return nil } }()
     }
 
+    public func imageClassification() -> Optional<ImageClassificationConfig> {
+        { let val = __swift_bridge__$ExtractionConfig$image_classification(ptr); if val != nil { return ImageClassificationConfig(ptr: val!) } else { return nil } }()
+    }
+
     public func qrCodes() -> Optional<Bool> {
         __swift_bridge__$ExtractionConfig$qr_codes(ptr).intoSwiftRepr()
     }
@@ -14654,6 +14674,107 @@ extension HtmlOutputConfig: Vectorizable {
 }
 
 
+public class ImageClassificationConfig: ImageClassificationConfigRefMut {
+    public var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$ImageClassificationConfig$_free(ptr)
+        }
+    }
+}
+extension ImageClassificationConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ llm: LlmConfig, _ labels: RustVec<GenericIntoRustString>, _ prompt: Optional<GenericIntoRustString>, _ min_image_area: UInt32, _ classify_below_confidence: Float) {
+        self.init(ptr: __swift_bridge__$ImageClassificationConfig$new({llm.isOwned = false; return llm.ptr;}(), { let val = labels; val.isOwned = false; return val.ptr }(), { if let rustString = optionalStringIntoRustString(prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), min_image_area, classify_below_confidence))
+    }
+}
+public class ImageClassificationConfigRefMut: ImageClassificationConfigRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class ImageClassificationConfigRef {
+    public var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension ImageClassificationConfigRef {
+    public func llm() -> LlmConfig {
+        LlmConfig(ptr: __swift_bridge__$ImageClassificationConfig$llm(ptr))
+    }
+
+    public func __alef_owned_vec_labels() -> RustVec<RustString> {
+        RustVec(ptr: __swift_bridge__$ImageClassificationConfig$labels(ptr))
+    }
+
+    public func prompt() -> Optional<RustString> {
+        { let val = __swift_bridge__$ImageClassificationConfig$prompt(ptr); if val != nil { return RustString(ptr: val!) } else { return nil } }()
+    }
+
+    public func minImageArea() -> UInt32 {
+        __swift_bridge__$ImageClassificationConfig$min_image_area(ptr)
+    }
+
+    public func classifyBelowConfidence() -> Float {
+        __swift_bridge__$ImageClassificationConfig$classify_below_confidence(ptr)
+    }
+}
+extension ImageClassificationConfig: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_ImageClassificationConfig$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_ImageClassificationConfig$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: ImageClassificationConfig) {
+        __swift_bridge__$Vec_ImageClassificationConfig$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_ImageClassificationConfig$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (ImageClassificationConfig(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<ImageClassificationConfigRef> {
+        let pointer = __swift_bridge__$Vec_ImageClassificationConfig$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return ImageClassificationConfigRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<ImageClassificationConfigRefMut> {
+        let pointer = __swift_bridge__$Vec_ImageClassificationConfig$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return ImageClassificationConfigRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<ImageClassificationConfigRef> {
+        UnsafePointer<ImageClassificationConfigRef>(OpaquePointer(__swift_bridge__$Vec_ImageClassificationConfig$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_ImageClassificationConfig$len(vecPtr)
+    }
+}
+
+
 public class ImageDimensions: ImageDimensionsRefMut {
     public var isOwned: Bool = true
 
@@ -14846,8 +14967,8 @@ public class ImageExtractionConfig: ImageExtractionConfigRefMut {
     }
 }
 extension ImageExtractionConfig {
-    public convenience init(_ extract_images: Bool, _ target_dpi: Int32, _ max_image_dimension: Int32, _ inject_placeholders: Bool, _ auto_adjust_dpi: Bool, _ min_dpi: Int32, _ max_dpi: Int32, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ include_data_base64: Bool) {
-        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi, max_image_dimension, inject_placeholders, auto_adjust_dpi, min_dpi, max_dpi, max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), include_data_base64))
+    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ include_data_base64: Bool) {
+        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), include_data_base64))
     }
 }
 public class ImageExtractionConfigRefMut: ImageExtractionConfigRef {
@@ -14867,28 +14988,28 @@ extension ImageExtractionConfigRef {
         __swift_bridge__$ImageExtractionConfig$extract_images(ptr)
     }
 
-    public func targetDpi() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$target_dpi(ptr)
+    public func targetDpi() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$target_dpi(ptr).intoSwiftRepr()
     }
 
-    public func maxImageDimension() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$max_image_dimension(ptr)
+    public func maxImageDimension() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$max_image_dimension(ptr).intoSwiftRepr()
     }
 
     public func injectPlaceholders() -> Bool {
         __swift_bridge__$ImageExtractionConfig$inject_placeholders(ptr)
     }
 
-    public func autoAdjustDpi() -> Bool {
-        __swift_bridge__$ImageExtractionConfig$auto_adjust_dpi(ptr)
+    public func autoAdjustDpi() -> Optional<Bool> {
+        __swift_bridge__$ImageExtractionConfig$auto_adjust_dpi(ptr).intoSwiftRepr()
     }
 
-    public func minDpi() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$min_dpi(ptr)
+    public func minDpi() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$min_dpi(ptr).intoSwiftRepr()
     }
 
-    public func maxDpi() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$max_dpi(ptr)
+    public func maxDpi() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$max_dpi(ptr).intoSwiftRepr()
     }
 
     public func maxImagesPerPage() -> Optional<UInt32> {
@@ -26873,6 +26994,11 @@ public class StructuredExtractionConfig: StructuredExtractionConfigRefMut {
         if isOwned {
             __swift_bridge__$StructuredExtractionConfig$_free(ptr)
         }
+    }
+}
+extension StructuredExtractionConfig {
+    public convenience init<GenericIntoRustString: IntoRustString>(_ schema: GenericIntoRustString, _ schema_name: GenericIntoRustString, _ schema_description: Optional<GenericIntoRustString>, _ strict: Bool, _ prompt: Optional<GenericIntoRustString>, _ llm: LlmConfig) {
+        self.init(ptr: __swift_bridge__$StructuredExtractionConfig$new({ let rustString = schema.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = schema_name.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { if let rustString = optionalStringIntoRustString(schema_description) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), strict, { if let rustString = optionalStringIntoRustString(prompt) { rustString.isOwned = false; return rustString.ptr } else { return nil } }(), {llm.isOwned = false; return llm.ptr;}()))
     }
 }
 public class StructuredExtractionConfigRefMut: StructuredExtractionConfigRef {

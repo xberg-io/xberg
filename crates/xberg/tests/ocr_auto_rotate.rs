@@ -484,8 +484,8 @@ fn implicit_detached_pdf_ocr_scales_recovered_table_to_page() {
     let config = ExtractionConfig {
         use_cache: false,
         images: Some(ImageExtractionConfig {
-            target_dpi: 150,
-            auto_adjust_dpi: false,
+            target_dpi: Some(150),
+            auto_adjust_dpi: Some(false),
             extract_images: false,
             ..Default::default()
         }),

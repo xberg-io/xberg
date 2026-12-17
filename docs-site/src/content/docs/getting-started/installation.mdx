@@ -158,7 +158,7 @@ macOS builds target Apple Silicon (arm64) only. No Intel (x86_64) macOS package,
   ***
 
   ```bash
-  go get github.com/xberg-io/xberg/packages/go@latest
+  go get github.com/xberg-io/xberg/packages/go/v2@latest
   ```
 
   [API Reference](/reference/api-go/)
@@ -466,7 +466,7 @@ For GPU acceleration, install a GPU-enabled ONNX Runtime and set `ORT_DYLIB_PATH
 | Python (any OS) | `pip install onnxruntime-gpu`                                                            | Point at the pip package's `capi/` directory       |
 | macOS (CoreML)  | Works with bundled ORT — no extra setup needed                                           | —                                                  |
 
-A system ONNX Runtime loaded through `ort-dynamic` or `ORT_DYLIB_PATH` must be version 1.24 or newer; older releases are not supported.
+A system ONNX Runtime loaded through `ort-dynamic` or `ORT_DYLIB_PATH` must be version 1.24 or newer from 2.0 on; older releases are not supported. The stable v1.5.5 artifacts are built against ONNX Runtime API 18, so a 1.18 or newer runtime is the minimum there. This applies to a runtime you supply yourself; it does not change the bundled CPU runtime.
 
 See [AccelerationConfig](/reference/configuration/#accelerationconfig) and [ORT_DYLIB_PATH](/reference/environment-variables/#ort_dylib_path) for details.
 
@@ -636,7 +636,7 @@ The Windows NIF links against ONNX Runtime dynamically. `onnxruntime.dll` must b
 ### Go
 
 ```bash
-go get github.com/xberg-io/xberg/packages/go@latest
+go get github.com/xberg-io/xberg/packages/go/v2@latest
 ```
 
 :::caution[Not a Go module]

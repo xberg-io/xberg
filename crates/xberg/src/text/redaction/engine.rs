@@ -35,6 +35,7 @@ use crate::core::config::redaction::{ExternalRedactionFinding, RedactionConfig, 
 use crate::extraction::derive::surfaces::{RedactionSurfaces, VerifiedMarkup};
 use crate::extractors::security::SecurityLimits;
 use crate::types::ExtractedDocument;
+use crate::types::document_structure::AnnotationKind;
 use crate::types::entity::{Entity, EntityCategory};
 use crate::types::metadata::FormatMetadata;
 use crate::types::redaction::{PiiCategory, RedactionFinding, RedactionReport};
@@ -1293,6 +1294,37 @@ impl<'a> RedactionPass<'a> {
         };
         for node in structure.nodes.iter_mut() {
             node.content.for_each_text_field_mut(|text| self.redact_in_place(text));
+            // Attributes hold text of their own, such as the number label of a list item or heading.
+            for value in node
+                .attributes
+                .iter_mut()
+                .flat_map(|attributes| attributes.values_mut())
+            {
+                self.redact_in_place(value);
+            }
+            for annotation in node.annotations.iter_mut() {
+                match &mut annotation.kind {
+                    AnnotationKind::Link { url, title } => {
+                        self.redact_in_place(url);
+                        self.redact_optional(title);
+                    }
+                    AnnotationKind::Color { value } | AnnotationKind::FontSize { value } => {
+                        self.redact_in_place(value);
+                    }
+                    AnnotationKind::Custom { name, value } => {
+                        self.redact_in_place(name);
+                        self.redact_optional(value);
+                    }
+                    AnnotationKind::Bold
+                    | AnnotationKind::Italic
+                    | AnnotationKind::Underline
+                    | AnnotationKind::Strikethrough
+                    | AnnotationKind::Code
+                    | AnnotationKind::Subscript
+                    | AnnotationKind::Superscript
+                    | AnnotationKind::Highlight => {}
+                }
+            }
         }
     }
 
@@ -2877,5 +2909,140 @@ mod tests {
         let report = doc.redaction_report.expect("report present");
         assert_eq!(report.total_redacted, 2);
         assert_eq!(report.findings.len(), 2);
+    }
+
+    #[test]
+    fn redaction_covers_every_text_bearing_document_structure_field() {
+        use crate::types::document_structure::{
+            AnnotationKind, DocumentNode, DocumentStructure, GridCell, NodeContent, TableGrid, TextAnnotation,
+        };
+        use crate::types::metadata::KeyValueAttribute;
+
+        let term = "Zarnak Quorlim";
+        let node = |content: NodeContent| DocumentNode {
+            id: String::new(),
+            content,
+            parent: None,
+            children: vec![],
+            content_layer: Default::default(),
+            page: None,
+            page_end: None,
+            bbox: None,
+            annotations: vec![],
+            attributes: None,
+        };
+        let annotation = |start: u32, kind: AnnotationKind| TextAnnotation {
+            start,
+            end: start + 1,
+            kind,
+        };
+        let mut nodes = vec![
+            node(NodeContent::Group {
+                label: Some(term.to_string()),
+                heading_level: Some(1),
+                heading_text: Some(term.to_string()),
+            }),
+            node(NodeContent::Image {
+                description: Some(term.to_string()),
+                image_index: None,
+                src: Some(term.to_string()),
+            }),
+            node(NodeContent::Code {
+                text: term.to_string(),
+                language: Some(term.to_string()),
+            }),
+            node(NodeContent::Citation {
+                key: term.to_string(),
+                text: term.to_string(),
+            }),
+            node(NodeContent::Admonition {
+                kind: term.to_string(),
+                title: Some(term.to_string()),
+            }),
+            node(NodeContent::RawBlock {
+                format: term.to_string(),
+                content: term.to_string(),
+            }),
+            node(NodeContent::Table {
+                grid: TableGrid {
+                    rows: 1,
+                    cols: 1,
+                    cells: vec![GridCell {
+                        content: term.to_string(),
+                        row: 0,
+                        col: 0,
+                        row_span: 1,
+                        col_span: 1,
+                        is_header: false,
+                        bbox: None,
+                        heading_level: None,
+                        style_name: Some(term.to_string()),
+                    }],
+                },
+            }),
+            node(NodeContent::MetadataBlock {
+                entries: vec![KeyValueAttribute {
+                    key: term.to_string(),
+                    value: term.to_string(),
+                }],
+            }),
+        ];
+        nodes[0].attributes = Some(std::collections::HashMap::from([(
+            "list_marker".to_string(),
+            term.to_string(),
+        )]));
+        nodes[0].annotations = vec![
+            annotation(
+                0,
+                AnnotationKind::Link {
+                    url: term.to_string(),
+                    title: Some(term.to_string()),
+                },
+            ),
+            annotation(
+                1,
+                AnnotationKind::Color {
+                    value: term.to_string(),
+                },
+            ),
+            annotation(
+                2,
+                AnnotationKind::FontSize {
+                    value: term.to_string(),
+                },
+            ),
+            annotation(
+                3,
+                AnnotationKind::Custom {
+                    name: term.to_string(),
+                    value: Some(term.to_string()),
+                },
+            ),
+        ];
+
+        let mut doc = ExtractedDocument {
+            content: "safe content".to_string(),
+            ..Default::default()
+        };
+        doc.document = Some(DocumentStructure {
+            nodes,
+            source_format: None,
+            relationships: vec![],
+            node_types: vec![],
+        });
+        assert!(
+            serde_json::to_string(&doc.document).unwrap().contains(term),
+            "control must carry the term in every node surface"
+        );
+
+        let config = RedactionConfig {
+            custom_terms: vec![crate::core::config::redaction::RedactionTerm::labeled("person", term)],
+            ..Default::default()
+        };
+        redact_with_entities(&mut doc, &config, &[]).expect("redaction must succeed");
+
+        let serialized = serde_json::to_string(&doc.document).unwrap();
+        assert!(!serialized.contains("Zarnak"), "{serialized}");
+        assert!(!serialized.contains("Quorlim"), "{serialized}");
     }
 }
