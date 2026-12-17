@@ -146,6 +146,7 @@ sha256 = "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"
 id = "onnxruntime"
 license = "MIT"
 summary = "ONNX Runtime inference engine"
+files = ["libonnxruntime*.so*"]
 
 [[component.texts]]
 name = "LICENSE"
@@ -161,6 +162,71 @@ sha256 = "a9150bc2992cbbb6722070da9910e1ffa989a8bfc67bdd5bb8e745ca755641db"
 name = "LICENSE"
 path = "scripts/ci/notices/vendored/onnxruntime/1.32.0/LICENSE"
 sha256 = "c250d6278f0b47a6439fb7592b08b58a55eb9f535aa49a1db63211c3f982b674"
+
+[[component]]
+id = "abseil"
+license = "Apache-2.0"
+summary = "Abseil C++ libraries, needed by the ONNX Runtime on Alpine"
+files = ["libabsl_*.so*"]
+
+[[component.texts]]
+name = "Apache-2.0.txt"
+path = "scripts/ci/notices/vendored/spdx/Apache-2.0.txt"
+sha256 = "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+
+[[component]]
+id = "protobuf"
+license = "BSD-3-Clause"
+summary = "Protocol Buffers lite runtime, needed by the ONNX Runtime on Alpine"
+files = ["libprotobuf-lite.so*", "libutf8_validity.so*"]
+
+[[component.texts]]
+name = "LICENSE"
+path = "scripts/ci/notices/vendored/protobuf/LICENSE"
+sha256 = "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"
+
+[[component.texts]]
+name = "LICENSE-utf8_range"
+path = "scripts/ci/notices/vendored/protobuf/LICENSE-utf8_range"
+sha256 = "02de69b64fc36d9e938f418e52723e42f0b2b226d58a9cb3c8dcbdf7059f5074"
+
+[[component]]
+id = "re2"
+license = "BSD-3-Clause"
+summary = "RE2 regular expression library, needed by the ONNX Runtime on Alpine"
+files = ["libre2.so*"]
+
+[[component.texts]]
+name = "LICENSE"
+path = "scripts/ci/notices/vendored/re2/LICENSE"
+sha256 = "6040cda75d90b1738292a631d89934c411ef7ffd543c4d6a1b7edfc8edf29449"
+
+[[component]]
+id = "icu"
+license = "Unicode-3.0"
+summary = "ICU Unicode libraries, needed by the ONNX Runtime on Alpine"
+files = ["libicu*.so*"]
+
+[[component.texts]]
+name = "LICENSE"
+path = "scripts/ci/notices/vendored/icu/LICENSE"
+sha256 = "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af"
+
+[[component]]
+id = "gcc-runtime"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+summary = "GCC runtime libraries libstdc++ and libgcc_s (GPL-3.0 with the GCC Runtime Library Exception)"
+files = ["libstdc++.so*", "libgcc_s.so*"]
+
+[[component.texts]]
+name = "GPL-3.0-or-later.txt"
+path = "scripts/ci/notices/vendored/spdx/GPL-3.0-or-later.txt"
+sha256 = "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0"
+
+[[component.texts]]
+name = "GCC-exception-3.1.txt"
+path = "scripts/ci/notices/vendored/spdx/GCC-exception-3.1.txt"
+sha256 = "7103d4f7f7e2f8ce10d282a05e0689637f8d6d9ef7b399d808d1da313e69b960"
 
 [[component]]
 id = "dejavu"
@@ -281,6 +347,16 @@ sha256 = "84c6ef3ea9e3254a54d0acf5d3e0c61ae011b8fef7dd6940591cf060e6380a8f"
 id = "CC0-1.0"
 path = "scripts/ci/notices/vendored/spdx/CC0-1.0.txt"
 sha256 = "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+
+[[spdx]]
+id = "GCC-exception-3.1"
+path = "scripts/ci/notices/vendored/spdx/GCC-exception-3.1.txt"
+sha256 = "7103d4f7f7e2f8ce10d282a05e0689637f8d6d9ef7b399d808d1da313e69b960"
+
+[[spdx]]
+id = "GPL-3.0-or-later"
+path = "scripts/ci/notices/vendored/spdx/GPL-3.0-or-later.txt"
+sha256 = "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0"
 
 [[spdx]]
 id = "LGPL-2.1-or-later"

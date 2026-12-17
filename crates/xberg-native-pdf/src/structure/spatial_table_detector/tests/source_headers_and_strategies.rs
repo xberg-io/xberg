@@ -932,12 +932,14 @@ fn test_intersection_group_adjacent_cells() {
             y1: 0.0,
             x2: 100.0,
             y2: 100.0,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 100.0,
             y1: 0.0,
             x2: 200.0,
             y2: 100.0,
+            closed_box: false,
         },
     ];
     let groups = group_cells_into_tables(&cells);
@@ -952,12 +954,14 @@ fn test_intersection_separate_tables() {
             y1: 0.0,
             x2: 100.0,
             y2: 100.0,
+            closed_box: false,
         },
         IntersectionCell {
             x1: 500.0,
             y1: 500.0,
             x2: 600.0,
             y2: 600.0,
+            closed_box: false,
         },
     ];
     let groups = group_cells_into_tables(&cells);

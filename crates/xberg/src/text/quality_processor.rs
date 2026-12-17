@@ -165,14 +165,30 @@ fn ocr_confidence_for_cap(result: &ExtractedDocument) -> Option<f64> {
         .ocr_elements
         .as_deref()
         .and_then(ConfidenceSignals::ocr_confidence_from_elements);
-    let (mean, total_words) = from_elements.or_else(|| {
+    confidence_cap(from_elements.or_else(|| {
         result
             .pages
             .as_deref()
             .and_then(ConfidenceSignals::ocr_confidence_from_pages)
-    })?;
+    }))
+}
 
+/// The cap of a `(mean, total_words)` OCR confidence fold of [`ConfidenceSignals`]: the mean, or
+/// `None` below [`MIN_OCR_WORDS_FOR_CONFIDENCE_FLOOR`] recognized words.
+pub(crate) fn confidence_cap(ocr_confidence: Option<(f64, u64)>) -> Option<f64> {
+    let (mean, total_words) = ocr_confidence?;
     (total_words >= MIN_OCR_WORDS_FOR_CONFIDENCE_FLOOR).then_some(mean)
+}
+
+/// The text quality score of `content`, no higher than `cap`. This is the score
+/// [`QualityProcessor`] stores in `ExtractedDocument::quality_score`.
+pub(crate) fn capped_quality_score(
+    content: &str,
+    metadata: Option<&ahash::AHashMap<std::borrow::Cow<'static, str>, serde_json::Value>>,
+    cap: Option<f64>,
+) -> f64 {
+    let score = crate::text::quality::calculate_quality_score(content, metadata);
+    cap.map_or(score, |cap| score.min(cap))
 }
 
 #[cfg(test)]

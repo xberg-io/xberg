@@ -32,6 +32,10 @@ pub struct Table {
 
     /// Bounding box of the table region (used to exclude table spans from normal rendering)
     pub bbox: Option<Rect>,
+
+    /// Whether a closed box formed a cell of this table: a ruled box whose dividers rise from its
+    /// lower rule and stop inside it. ~keep
+    pub closed_box: bool,
 }
 
 /// A single row in a table.
@@ -84,6 +88,7 @@ impl Table {
             has_header: false,
             col_count: 0,
             bbox: None,
+            closed_box: false,
         }
     }
 
@@ -886,6 +891,7 @@ fn extract_cell(
             text_rise: 0.0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
@@ -1413,6 +1419,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
@@ -1601,6 +1608,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
@@ -1683,6 +1691,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
@@ -1764,6 +1773,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
@@ -1901,6 +1911,7 @@ mod tests {
                 wmode: 0,
                 rtl_draw_logical: false,
                 ligature_glyph: false,
+                sheared: false,
                 mirrored: false,
                 page_rotation_applied: 0,
                 ink_extent: None,
@@ -1960,6 +1971,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             ink_extent: None,
         };
 
@@ -2033,6 +2045,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,
@@ -2123,6 +2136,7 @@ mod tests {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,

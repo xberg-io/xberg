@@ -2,11 +2,17 @@
 """Whole-document word check of every test document. Standard library only.
 
   corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--ledger F] [--jobs N]
+                         [--timeout S] [--retry-timeout S] [--retry-budget S] [--time-limit S]
   corpus-baseline.py merge --out DIR --commit SHA PART...
 
 A document is one test file read whole. Its text reduces to a word multiset: NFC text, runs of unicode word
 characters, no case folding. `run` reads the documents and writes their word lists to `--out`: `manifest.tsv`
 (`path status words ocr noise cost_s`) and one `words/<path>.tsv` (`count<TAB>word`, sorted) per readable document.
+After each pass over the documents, every document that did not read `ok` is read again, alone, with `--retry-timeout`
+(default twice `--timeout`) and within `--retry-budget` seconds (default 1800) for that pass. A document that the
+reference lists as failed is not read again. The second read waives no lost word and no changed read status.
+With `--time-limit` (default none: the limit is opt-in) a retry phase also leaves the time that the passes still to
+read need, each taken as long as the main read just done, so the main reads and the retry phases stay under the limit.
 With `--reference` (the lists of an earlier run) it also compares the new lists with those. A lost word, a document that
 read `ok` before and does not now, and a missing document fail the run; a gained word, a document that reads now and a
 new document print and pass. Every run prints the count of documents by read status and fails when it holds no
@@ -109,7 +115,7 @@ def gitlink(root: Path) -> str:
     return done.stdout.strip() or "unknown"
 
 
-def extract_once(a: argparse.Namespace, rel: str) -> Record:
+def extract_once(a: argparse.Namespace, rel: str, timeout: float) -> Record:
     """One `xberg extract` process for one document. Its cache folder is fresh and never empty-named."""
     if not a.cache or not Path(a.cache).is_dir():  # an empty XBERG_CACHE_DIR silently shares the user cache
         sys.exit("no private cache folder for the extractor")
@@ -119,13 +125,13 @@ def extract_once(a: argparse.Namespace, rel: str) -> Record:
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     try:
-        out, err = proc.communicate(timeout=a.timeout)
+        out, err = proc.communicate(timeout=timeout)
         status = "ok" if proc.returncode == 0 else "error"
         detail = f"rc={proc.returncode}"  # a negative code is the signal that ended the process
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         out, err = proc.communicate()
-        status, detail = "timeout", f"timeout after {a.timeout:g}s"
+        status, detail = "timeout", f"timeout after {timeout:g}s"
     rec: Record = {"path": rel, "status": status, "cost": round(time.time() - t0), "ocr": 0, "words": Counter()}
     if status == "ok":
         try:
@@ -143,22 +149,57 @@ def extract_once(a: argparse.Namespace, rel: str) -> Record:
     return rec
 
 
-def extract_one(a: argparse.Namespace, rel: str) -> Record:
-    """A document that does not read ok gets one more try, so a process killed on a busy machine is no finding."""
-    first = extract_once(a, rel)
-    if first["status"] == "ok":
-        return first
-    again = extract_once(a, rel)
-    again["cost"] += first["cost"]
-    if again["status"] != "ok":
-        again["detail"] = f"{again['detail']} (second try; first: {first['detail'][:120]})"
-    return again
+def retry_budget(a: argparse.Namespace, elapsed: float, main_seconds: float, passes_left: int) -> float:
+    """The seconds that the retry phase of one pass may use.
+
+    `--retry-budget` caps the phase. With `--time-limit`, the phase also leaves the time that the passes still to
+    read need, each taken as long as the main read just done, so the sum of main reads and retry phases stays under
+    the limit whatever the limit and the main read are. The result is never negative.
+    """
+    budget = a.retry_budget
+    if a.time_limit is not None:
+        budget = min(budget, a.time_limit - elapsed - passes_left * main_seconds)
+    return max(0.0, budget)
 
 
-def run_all(a: argparse.Namespace, files: list[str]) -> dict[str, Record]:
+def retry_failed(
+    a: argparse.Namespace, ref: dict[str, Record] | None, records: dict[str, Record], budget: float
+) -> None:
+    """The retry phase of one pass: each document that did not read ok is read again, one at a time.
+
+    The pool is idle, so a process killed or starved by a busy machine reads alone, and a slow document gets
+    `--retry-timeout`. A document that the reference lists as failed has no words to lose and is not read again.
+    The phase has `budget` seconds; a retry starts only when `--timeout` seconds are left, and never runs
+    past the budget. A retry that reads replaces the failed record; one that does not keeps its own status.
+    """
+    start = time.monotonic()
+    for rel, first in list(records.items()):
+        if first["status"] == "ok" or (ref is not None and rel in ref and ref[rel]["status"] != "ok"):
+            continue
+        left = budget - (time.monotonic() - start)
+        if left < a.timeout:
+            first["detail"] += " (retry budget spent)"
+            continue
+        again = extract_once(a, rel, min(a.retry_timeout, left))
+        again["cost"] += first["cost"]
+        if again["status"] == "ok":
+            again["recovered"] = True
+        else:
+            again["detail"] = f"{again['detail']} (second try; first: {first['detail'][:120]})"
+        records[rel] = again
+
+
+def run_all(
+    a: argparse.Namespace, files: list[str], ref: dict[str, Record] | None, begun: float, passes_left: int
+) -> dict[str, Record]:
+    """One pass: the main read of every document, then its retry phase. `begun` is the start of the whole run."""
     a.cache = tempfile.mkdtemp(prefix="corpus-baseline-cache-")
+    main_start = time.monotonic()
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as pool:
-        return {r["path"]: r for r in pool.map(lambda f: extract_one(a, f), files)}
+        records = {r["path"]: r for r in pool.map(lambda f: extract_once(a, f, a.timeout), files)}
+    now = time.monotonic()
+    retry_failed(a, ref, records, retry_budget(a, now - begun, now - main_start, passes_left))
+    return records
 
 
 def manifest_cells(line: str) -> list[str] | None:
@@ -392,11 +433,17 @@ def cmd_run(a: argparse.Namespace) -> int:
     mine = [f for f in slot if f not in left]
     gone = missing_files(a.root, mine)
     mine = [f for f in mine if f not in gone]
-    runs = [run_all(a, mine) for _ in range(max(1, a.noise_passes))]
+    if a.retry_timeout is None:
+        a.retry_timeout = 2 * a.timeout
+    passes = max(1, a.noise_passes)
+    begun = time.monotonic()
+    runs = [run_all(a, mine, ref, begun, passes - n - 1) for n in range(passes)]
     noisy = write_lists(a.out, mine, runs, gitlink(a.root), len(everyone))
     found = [f"MISSING {f}" for f in gone]
     reads = Counter(stable_core(runs, f)[0]["status"] for f in mine)
     print(f"READ ok={reads['ok']} error={reads['error']} timeout={reads['timeout']}")
+    for f in sorted({f for run in runs for f, rec in run.items() if rec.get("recovered")}):
+        print(f"RECOVERED {f}")  # a note, not a finding: the log shows which documents needed the second read ~keep
     # a broken extractor must never become the reference; a shard with no document reads nothing
     if not mine or reads["ok"] * 100 < len(mine) * MIN_PERCENT:
         found.append(f"UNREAD only {reads['ok']} of {len(mine)} documents read ok; at least {MIN_PERCENT}% must")
@@ -475,6 +522,9 @@ def parser() -> argparse.ArgumentParser:
     s.add_argument("--tooling", type=Path, default=HERE / "corpus-baseline" / "tooling.json")
     s.add_argument("--jobs", type=int, default=4)
     s.add_argument("--timeout", type=float, default=900)
+    s.add_argument("--retry-timeout", type=float, help="timeout of the second read; default 2 x --timeout")
+    s.add_argument("--retry-budget", type=float, default=1800, help="seconds for the second reads of one pass")
+    s.add_argument("--time-limit", type=float, help="seconds for all passes; the second reads keep the passes to come")
     s.add_argument("--shard", help="I/N: this process reads shard I of N")
     s.add_argument("--noise-passes", type=int, default=2)
     m = sub.add_parser("merge")

@@ -31,6 +31,10 @@ pub struct Matrix {
     pub f: f32,
 }
 
+/// The smallest sine of the angle that counts as a turned baseline. The test is relative, so a matrix
+/// scaled by 0.001 or by 1000 decides like the same matrix at scale 1.
+const TURN_EPSILON: f32 = 1e-4;
+
 impl Matrix {
     /// Create an identity matrix.
     ///
@@ -186,6 +190,59 @@ impl Matrix {
     /// and the scaling factor it applies to areas.
     pub fn determinant(&self) -> f32 {
         self.a * self.d - self.b * self.c
+    }
+
+    /// Length of the image of the x unit vector: the scale of the advance along the baseline.
+    ///
+    /// Call this on the text rendering matrix `Tm × CTM` (ISO 32000-1 §9.4.4), which
+    /// `text_matrix.multiply(&ctm)` builds.
+    pub fn advance_scale(&self) -> f32 {
+        self.a.hypot(self.b)
+    }
+
+    /// Size across the baseline of the image of a unit square: the scale of the glyph height.
+    ///
+    /// Call this on the text rendering matrix `Tm × CTM`. It is the area scale divided by the
+    /// advance scale, so a shear does not inflate it. A matrix that collapses the x axis
+    /// falls back to the length of the image of the y unit vector.
+    pub fn cross_scale(&self) -> f32 {
+        let advance = self.advance_scale();
+        if advance > 0.0 {
+            self.determinant().abs() / advance
+        } else {
+            self.c.hypot(self.d)
+        }
+    }
+
+    /// Scales of a glyph or span drawn with `text_matrix` under `ctm`, as `(advance, size across)`.
+    ///
+    /// Both scales are measured on the text rendering matrix `Tm × CTM` (ISO 32000-1 §9.4.4). The
+    /// advance is the length of the image of the x unit vector, so a horizontal shear leaves it at
+    /// `|a|`; the size across is the area scale over the advance. A turn in the text matrix, in the
+    /// CTM, or two quarter turns that cancel need no case of their own: the rendering matrix holds
+    /// them. ~keep
+    pub fn text_scales(text_matrix: &Matrix, ctm: &Matrix) -> (f32, f32) {
+        let rendering = text_matrix.multiply(ctm);
+        (rendering.advance_scale(), rendering.cross_scale())
+    }
+
+    /// Whether a run drawn with `text_matrix` under `ctm` keeps a horizontal baseline and slants its
+    /// glyphs: the text rendering matrix shears x into y by more than `TURN_EPSILON` of its advance.
+    /// A turned run is not counted, so a page that holds only turned text reads as unsheared. ~keep
+    pub fn shears_upright_run(text_matrix: &Matrix, ctm: &Matrix) -> bool {
+        if text_matrix.turns_baseline() || ctm.turns_baseline() {
+            return false;
+        }
+        let rendering = text_matrix.multiply(ctm);
+        rendering.c.abs() > TURN_EPSILON * rendering.advance_scale()
+    }
+
+    /// Whether the image of the x unit vector leaves the horizontal.
+    ///
+    /// The test is relative: `|b|` above `TURN_EPSILON` times the length of that image. A matrix
+    /// that collapses the x axis is not turned.
+    fn turns_baseline(&self) -> bool {
+        self.b.abs() > TURN_EPSILON * self.advance_scale()
     }
 
     /// Check if this matrix is invertible.
@@ -718,6 +775,252 @@ impl Default for GraphicsStateStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advance_scale_is_the_length_of_the_x_image() {
+        let m = Matrix {
+            a: 3.0,
+            b: 4.0,
+            c: -1.0,
+            d: 2.0,
+            e: 7.0,
+            f: 7.0,
+        };
+        assert_eq!(m.advance_scale(), 5.0);
+    }
+
+    #[test]
+    fn cross_scale_divides_the_area_scale_by_the_advance_scale() {
+        // Turned 270 degrees with scales 10 and 12 and a shear of 2: det 120 over advance 10.
+        let m = Matrix {
+            a: 0.0,
+            b: -10.0,
+            c: 12.0,
+            d: 2.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!((m.cross_scale() - 12.0).abs() < 1e-4);
+        let mirrored = Matrix {
+            a: -10.0,
+            b: 0.0,
+            c: 0.0,
+            d: 12.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!((mirrored.cross_scale() - 12.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn text_scales_leave_a_horizontal_shear_at_the_x_scale() {
+        let sheared = Matrix {
+            a: 10.0,
+            b: 0.0,
+            c: 3.0,
+            d: 12.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let (advance, across) = Matrix::text_scales(&sheared, &Matrix::identity());
+        assert!((advance - 10.0).abs() < 1e-4);
+        assert!((across - 12.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn text_scales_follow_the_rendering_matrix_when_the_baseline_turns() {
+        let turned = Matrix {
+            a: 0.0,
+            b: -10.0,
+            c: 12.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let (advance, across) = Matrix::text_scales(&turned, &Matrix::identity());
+        assert!((advance - 10.0).abs() < 1e-4);
+        assert!((across - 12.0).abs() < 1e-4);
+        let skewed = Matrix {
+            a: 8.0,
+            b: 5.0,
+            c: -6.0,
+            d: 9.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let (advance, across) = Matrix::text_scales(&skewed, &Matrix::identity());
+        assert!((advance - 8.0f32.hypot(5.0)).abs() < 1e-4);
+        assert!((across - (8.0 * 9.0 + 5.0 * 6.0) / 8.0f32.hypot(5.0)).abs() < 1e-3);
+    }
+
+    fn probe(b: f32, scale: f32) -> Matrix {
+        Matrix {
+            a: 10.0 * scale,
+            b: b * scale,
+            c: 3.0 * scale,
+            d: 12.0 * scale,
+            e: 0.0,
+            f: 0.0,
+        }
+    }
+
+    #[test]
+    fn text_scales_read_the_rendering_matrix_on_both_sides_of_the_turn_threshold() {
+        // sin 5e-5 is under the 1e-4 turn threshold at every scale and sin 2e-4 is over it: the
+        // advance is the same measure on both sides, with no step where a run starts to count as turned.
+        for scale in [1.0f32, 1000.0, 0.001] {
+            for b in [0.0f32, 5e-4, 2e-3] {
+                let m = probe(b, scale);
+                let (advance, across) = Matrix::text_scales(&m, &Matrix::identity());
+                assert!(
+                    (advance - m.advance_scale()).abs() < 1e-5 * scale.max(1.0),
+                    "scale {scale}, b {b}: advance {advance}"
+                );
+                assert!(
+                    (across - m.cross_scale()).abs() < 1e-5 * scale.max(1.0),
+                    "scale {scale}, b {b}: across {across}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn text_scales_compose_the_text_matrix_first() {
+        // The text matrix scales x by 10 and shears by 3; the CTM tilts the x axis by 0.5 and scales y
+        // by 4. Tm x CTM and CTM x Tm give different advances, so the order shows in the result.
+        let tm = Matrix {
+            a: 10.0,
+            b: 0.0,
+            c: 3.0,
+            d: 12.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let ctm = Matrix {
+            a: 1.0,
+            b: 0.5,
+            c: 0.0,
+            d: 4.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let (advance, across) = Matrix::text_scales(&tm, &ctm);
+        let rendering = tm.multiply(&ctm);
+        assert!((advance - rendering.advance_scale()).abs() < 1e-4);
+        assert!((across - rendering.cross_scale()).abs() < 1e-4);
+        let other = ctm.multiply(&tm);
+        assert!(
+            (advance - other.advance_scale()).abs() > 1e-2,
+            "the order must matter in this probe"
+        );
+    }
+
+    #[test]
+    fn only_an_upright_run_with_a_shear_counts_as_sheared() {
+        let identity = Matrix::identity();
+        assert!(Matrix::shears_upright_run(&probe(0.0, 1.0), &identity), "shear 3");
+        assert!(!Matrix::shears_upright_run(&identity, &identity), "no shear");
+        // A shear under the threshold is float noise, not a slant.
+        let noise = Matrix {
+            c: 5e-4,
+            ..probe(0.0, 1.0)
+        };
+        assert!(!Matrix::shears_upright_run(&noise, &identity), "shear 5e-4");
+        // A shear of 2e-4 of the advance is over the threshold: a slant that slight still counts. ~keep
+        let slight = Matrix {
+            c: 2e-3,
+            ..probe(0.0, 1.0)
+        };
+        assert!(Matrix::shears_upright_run(&slight, &identity), "shear 2e-3");
+        // A quarter turn is a turned run, sheared or not.
+        let turned = Matrix {
+            a: 0.0,
+            b: 10.0,
+            c: -12.0,
+            d: 3.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!(!Matrix::shears_upright_run(&turned, &identity), "turned run");
+        // The same turn set by the CTM, under a text matrix that shears.
+        let quarter_turn = Matrix {
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!(
+            !Matrix::shears_upright_run(&probe(0.0, 1.0), &quarter_turn),
+            "turn set by the CTM"
+        );
+    }
+
+    #[test]
+    fn the_shear_of_a_run_is_read_on_the_text_matrix_first() {
+        // The text matrix shears by 1; the CTM scales x by 3 and shears by -2, so Tm x CTM shears by 1
+        // (3 - 2) and CTM x Tm by 0 (-2 + 2).
+        let tm = Matrix {
+            a: 1.0,
+            b: 0.0,
+            c: 1.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let ctm = Matrix {
+            a: 3.0,
+            b: 0.0,
+            c: -2.0,
+            d: 2.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert!(Matrix::shears_upright_run(&tm, &ctm), "text matrix first");
+        assert!(
+            !Matrix::shears_upright_run(&ctm, &tm),
+            "the other order is not the rendering matrix"
+        );
+    }
+
+    #[test]
+    fn quarter_turns_that_cancel_are_measured_in_the_reading_frame() {
+        // CTM turns 90 degrees, the text matrix turns 270 degrees with scales 10 and 12: the net
+        // baseline is horizontal and the rendering matrix is diag(10, 12).
+        let ctm = Matrix {
+            a: 0.0,
+            b: 1.0,
+            c: -1.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let tm = Matrix {
+            a: 0.0,
+            b: -10.0,
+            c: 12.0,
+            d: 0.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        let (advance, across) = Matrix::text_scales(&tm, &ctm);
+        assert!((advance - 10.0).abs() < 1e-4, "advance {advance}");
+        assert!((across - 12.0).abs() < 1e-4, "across {across}");
+    }
+
+    #[test]
+    fn cross_scale_of_a_collapsed_x_axis_is_the_length_of_the_y_image() {
+        let m = Matrix {
+            a: 0.0,
+            b: 0.0,
+            c: 3.0,
+            d: 4.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        assert_eq!(m.cross_scale(), 5.0);
+    }
 
     #[test]
     fn test_matrix_identity() {

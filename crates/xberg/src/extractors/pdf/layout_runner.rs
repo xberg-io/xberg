@@ -193,15 +193,61 @@ fn run_layout_with_auto_cpu_retry<T>(
     }
 }
 
-#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg(all(test, target_os = "macos", feature = "pdf", feature = "layout-detection"))]
 fn rtdetr_acceleration_override(
     layout_config: &LayoutDetectionConfig,
     execution_provider_overridden: bool,
 ) -> Option<AccelerationConfig> {
+    rtdetr_acceleration_override_on(
+        layout_config,
+        execution_provider_overridden,
+        rtdetr_runs_on_cpu_for_auto(),
+    )
+}
+
+/// Whether RT-DETR runs on CPU for an unset or automatic provider, as it does on macOS. A test sets
+/// `STUB_RTDETR_CPU_FOR_AUTO` to stand in for macOS. ~keep
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn rtdetr_runs_on_cpu_for_auto() -> bool {
+    #[cfg(test)]
+    if let Ok(stubbed) = STUB_RTDETR_CPU_FOR_AUTO.try_with(|stubbed| *stubbed) {
+        return stubbed;
+    }
+    cfg!(target_os = "macos")
+}
+
+/// The provider override of a layout run that its formulas follow, for the native route and for the OCR
+/// pages of a mixed PDF. A CPU retry moves them. The CPU choice of RT-DETR for an automatic provider does
+/// not: it is made for the layout model alone, and these formulas keep the provider the configuration names.
+/// The whole-document OCR routes (default pipeline, explicit pipeline, single backend) do not call this.
+/// They read their formulas on the override of the layout run they use, their own or one the native route
+/// hands in, as it stands. So on macOS with an automatic provider their formulas read on CPU. ~keep
+#[cfg(all(feature = "pdf", feature = "layout-detection", feature = "formula-recognition"))]
+pub(super) fn formula_acceleration_override(
+    config: &crate::core::config::ExtractionConfig,
+    acceleration_override: Option<AccelerationConfig>,
+) -> Option<AccelerationConfig> {
+    let layout = config.resolved_layout_config()?;
+    let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
+    let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
+    if rtdetr_acceleration_override_on(&layout, execution_provider_overridden, cpu_for_auto).is_some() {
+        None
+    } else {
+        acceleration_override
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn rtdetr_acceleration_override_on(
+    layout_config: &LayoutDetectionConfig,
+    execution_provider_overridden: bool,
+    cpu_for_auto: bool,
+) -> Option<AccelerationConfig> {
     if execution_provider_overridden {
         return None;
     }
-    let effective = crate::layout::models::rtdetr::effective_acceleration(layout_config.acceleration.as_ref());
+    let effective =
+        crate::layout::models::rtdetr::effective_acceleration_on(layout_config.acceleration.as_ref(), cpu_for_auto);
     if effective.as_ref() == layout_config.acceleration.as_ref() {
         None
     } else {
@@ -308,14 +354,22 @@ async fn run_layout_for_pdf_pages_async_with_pages(
         let owned_images_config = budget.images_config.cloned();
         let owned_pages = pages.cloned();
         let owned_cancel = cancel.cloned();
+        #[cfg(test)]
+        let stub_run = STUB_LAYOUT_RUN.try_with(Clone::clone).ok();
+        let cpu_for_auto = rtdetr_runs_on_cpu_for_auto();
         let (result, glyph_drop_warnings) = tokio::task::spawn_blocking(move || {
             let execution_provider_overridden = crate::ort_discovery::execution_provider_override().is_some();
-            let acceleration_override = rtdetr_acceleration_override(&owned_config, execution_provider_overridden);
+            let acceleration_override =
+                rtdetr_acceleration_override_on(&owned_config, execution_provider_overridden, cpu_for_auto);
             let result = run_layout_with_auto_cpu_retry(
                 &owned_config,
                 execution_provider_overridden,
                 acceleration_override,
                 |attempt_config| {
+                    #[cfg(test)]
+                    if let Some(run) = &stub_run {
+                        return run(attempt_config);
+                    }
                     run_layout_for_pdf_pages_with_security_limits_and_pages(
                         owned_content.clone(),
                         attempt_config,
@@ -360,6 +414,77 @@ pub(crate) fn inherit_test_selected_page_detections<F: std::future::Future>(
             Some(detection) => TEST_SELECTED_PAGE_DETECTIONS.scope(detection, future).await,
             None => future.await,
         }
+    }
+}
+
+// A test double for the layout model run: when a task sets it with `scope`, every attempt of a layout run that
+// the task awaits calls it instead of the model, with the config of that attempt. A double that fails on the
+// first provider and succeeds on CPU forces the layout stage through its real CPU retry. The run reads it
+// before it enters the blocking worker, so no other task sees it. ~keep
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+tokio::task_local! {
+    pub(super) static STUB_LAYOUT_RUN: StubLayoutRun;
+}
+
+// A test double for the platform: `true` makes RT-DETR run on CPU for an automatic provider, as on macOS. ~keep
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+tokio::task_local! {
+    pub(super) static STUB_RTDETR_CPU_FOR_AUTO: bool;
+}
+
+#[cfg(all(test, feature = "pdf", feature = "layout-detection"))]
+pub(super) type StubLayoutRun = std::sync::Arc<
+    dyn Fn(&LayoutDetectionConfig) -> Result<(LayoutRunOutput, Option<crate::types::ProcessingWarning>)> + Send + Sync,
+>;
+
+/// The error a failed model run returns, which the layout stage treats as retryable on CPU. ~keep
+#[cfg(all(
+    test,
+    paddle_ocr,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr",
+    feature = "formula-recognition"
+))]
+pub(super) fn stub_inference_run_error() -> XbergError {
+    XbergError::Other(format!("{LAYOUT_INFERENCE_RUN_ERROR_PREFIX} stub model run failed"))
+}
+
+/// The output of a layout run that found one `detection` on each page, in order, with the `image` it shows. ~keep
+#[cfg(all(
+    test,
+    paddle_ocr,
+    feature = "pdf",
+    feature = "layout-detection",
+    feature = "ocr",
+    feature = "formula-recognition"
+))]
+pub(super) fn stub_layout_output(pages: Vec<(image::RgbImage, crate::layout::DetectionResult)>) -> LayoutRunOutput {
+    let (mut images, mut results, mut hints, mut detections) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let rendered_pages = vec![true; pages.len()];
+    for (page_index, (image, detection)) in pages.into_iter().enumerate() {
+        let page = RenderedLayoutPage {
+            page_index,
+            page_width_pts: 612.,
+            page_height_pts: 792.,
+            rotation: 0,
+            image: Some(image),
+            raster_dpi: None,
+            run_inference: true,
+            render_failure: None,
+            inference_crop: None,
+        };
+        let page = assemble_layout_page(page, Some(detection));
+        images.push(std::sync::Arc::new(page.image));
+        results.push(page.result);
+        hints.push(page.hints);
+        detections.push(page.detection);
+    }
+    LayoutRunOutput {
+        data: Some((images, results, hints, detections)),
+        gate_decisions: None,
+        raster_dpis: Default::default(),
+        rendered_pages,
     }
 }
 
@@ -633,12 +758,65 @@ struct ChunkedLayout {
     render_failures: Vec<String>,
     raster_dpis: crate::pdf::render::OcrRasterDpis,
     rendered_pages: Vec<bool>,
+    prune_unread_rasters: bool,
+    raster_stats: RasterRetention,
+}
+
+/// The one raster every pruned page shares. Pruning is recognised by this allocation, never by
+/// pixel size: a small real page can render at exactly the placeholder's dimensions.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn pruned_raster() -> std::sync::Arc<image::RgbImage> {
+    static PRUNED: std::sync::OnceLock<std::sync::Arc<image::RgbImage>> = std::sync::OnceLock::new();
+    std::sync::Arc::clone(PRUNED.get_or_init(|| std::sync::Arc::new(render_failure_placeholder())))
+}
+
+/// Whether any page's raster was replaced by the placeholder after detection: OCR cannot reuse
+/// such a page's raster or detections.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[cfg_attr(not(any(feature = "ocr", feature = "ocr-pipeline")), allow(dead_code))]
+pub(super) fn layout_rasters_pruned(
+    images: &[std::sync::Arc<image::RgbImage>],
+    detections: &[crate::layout::DetectionResult],
+) -> bool {
+    let pruned = pruned_raster();
+    images
+        .iter()
+        .zip(detections)
+        .any(|(image, _)| std::sync::Arc::ptr_eq(image, &pruned))
+}
+
+/// What the layout pass kept of its page rasters, against what it rendered.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct RasterRetention {
+    rendered_bytes: usize,
+    retained_bytes: usize,
+    retained_pages: usize,
+    pruned_pages: usize,
+}
+
+/// Whether a page's raster can still be read after the layout pass: region validation and the
+/// table model read table and picture regions, VLM regions read tables, pictures and complex
+/// layouts, and formula recognition reads formula regions. A page with none of them is read by
+/// nothing on the native path.
+#[cfg(all(feature = "pdf", feature = "layout-detection"))]
+fn raster_has_native_reader(hints: &[LayoutHint]) -> bool {
+    use crate::pdf::structure::types::LayoutHintClass;
+
+    hints.iter().any(|hint| {
+        matches!(
+            hint.class_name,
+            LayoutHintClass::Table | LayoutHintClass::Picture | LayoutHintClass::Formula | LayoutHintClass::Other
+        )
+    })
 }
 
 #[cfg(all(feature = "pdf", feature = "layout-detection"))]
 impl ChunkedLayout {
-    fn with_capacity(page_count: usize) -> Self {
+    fn with_capacity(page_count: usize, prune_unread_rasters: bool) -> Self {
         Self {
+            prune_unread_rasters,
+            raster_stats: RasterRetention::default(),
             images: Vec::with_capacity(page_count),
             layout_results: Vec::with_capacity(page_count),
             hints: Vec::with_capacity(page_count),
@@ -656,6 +834,21 @@ impl ChunkedLayout {
         self.render_failures.extend(page.render_failure.clone());
     }
 
+    /// The raster the page keeps: itself when a native reader may read it, else the placeholder.
+    fn retain_raster(&mut self, image: image::RgbImage, hints: &[LayoutHint]) -> std::sync::Arc<image::RgbImage> {
+        let bytes = image.as_raw().len();
+        self.raster_stats.rendered_bytes += bytes;
+        if self.prune_unread_rasters && !raster_has_native_reader(hints) {
+            self.raster_stats.pruned_pages += 1;
+            let placeholder = pruned_raster();
+            self.raster_stats.retained_bytes += placeholder.as_raw().len();
+            return placeholder;
+        }
+        self.raster_stats.retained_pages += 1;
+        self.raster_stats.retained_bytes += bytes;
+        std::sync::Arc::new(image)
+    }
+
     fn detect_and_assemble(
         &mut self,
         engine: &mut crate::layout::LayoutEngine,
@@ -670,7 +863,8 @@ impl ChunkedLayout {
         );
         let detections = detect_layout_chunk(engine, &pages, security_limits)?;
         for page in assemble_layout_chunk(pages, detections)? {
-            self.images.push(std::sync::Arc::new(page.image));
+            let image = self.retain_raster(page.image, &page.hints);
+            self.images.push(image);
             self.layout_results.push(page.result);
             self.hints.push(page.hints);
             self.detections.push(page.detection);
@@ -694,7 +888,7 @@ fn detect_layout_pages(
     render_ahead: usize,
     cancel: Option<&crate::cancellation::CancellationToken>,
 ) -> Result<ChunkedLayout> {
-    let mut output = ChunkedLayout::with_capacity(page_count);
+    let mut output = ChunkedLayout::with_capacity(page_count, gated_handling == GatedPageHandling::SkipRender);
     for_each_layout_chunk(
         LayoutPages {
             doc,
@@ -1409,6 +1603,16 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         cancel,
     );
     crate::layout::return_engine(engine);
+    if let Ok(chunked) = &chunked {
+        tracing::debug!(
+            pages = page_count,
+            rendered_raster_bytes = chunked.raster_stats.rendered_bytes,
+            retained_raster_bytes = chunked.raster_stats.retained_bytes,
+            retained_raster_pages = chunked.raster_stats.retained_pages,
+            pruned_raster_pages = chunked.raster_stats.pruned_pages,
+            "layout runner: rasters retained after the layout pass"
+        );
+    }
     let ChunkedLayout {
         images,
         layout_results,
@@ -1417,6 +1621,7 @@ fn run_layout_for_pdf_pages_with_security_limits_and_pages(
         render_failures,
         raster_dpis,
         rendered_pages,
+        ..
     } = chunked?;
 
     let render_warning = (!render_failures.is_empty()).then(|| page_render_failure_warning(&render_failures));
@@ -2127,6 +2332,111 @@ mod tests {
         assert!(validate_batch_cardinality(3, 3).is_ok());
     }
 
+    fn hint(class_name: crate::pdf::structure::types::LayoutHintClass) -> crate::pdf::structure::types::LayoutHint {
+        crate::pdf::structure::types::LayoutHint {
+            class_name,
+            confidence: 0.9,
+            left: 0.0,
+            bottom: 0.0,
+            right: 10.0,
+            top: 10.0,
+        }
+    }
+
+    /// Four Letter-sized pages at 150 DPI, one with a table: the pass keeps that raster and
+    /// replaces the other three, so the retained bytes are a quarter of the rendered ones.
+    #[test]
+    fn layout_pass_keeps_only_the_rasters_a_native_reader_can_read() {
+        use crate::pdf::structure::types::LayoutHintClass::{Table, Text};
+
+        let mut layout = super::ChunkedLayout::with_capacity(4, true);
+        let pages = [
+            vec![hint(Text)],
+            vec![hint(Table)],
+            Vec::new(),
+            vec![hint(Text), hint(Text)],
+        ];
+        let kept: Vec<_> = pages
+            .iter()
+            .map(|hints| layout.retain_raster(image::RgbImage::new(1275, 1650), hints))
+            .collect();
+
+        let page_bytes = 1275 * 1650 * 3;
+        assert_eq!(
+            layout.raster_stats,
+            super::RasterRetention {
+                rendered_bytes: 4 * page_bytes,
+                retained_bytes: page_bytes
+                    + 3 * (FAILED_RENDER_PLACEHOLDER_SIDE * FAILED_RENDER_PLACEHOLDER_SIDE * 3) as usize,
+                retained_pages: 1,
+                pruned_pages: 3,
+            }
+        );
+        assert_eq!(kept[1].dimensions(), (1275, 1650));
+        assert_eq!(
+            kept[0].dimensions(),
+            (FAILED_RENDER_PLACEHOLDER_SIDE, FAILED_RENDER_PLACEHOLDER_SIDE)
+        );
+    }
+
+    #[test]
+    fn layout_pass_that_serves_ocr_keeps_every_raster() {
+        use crate::pdf::structure::types::LayoutHintClass::Text;
+
+        let mut layout = super::ChunkedLayout::with_capacity(2, false);
+        for _ in 0..2 {
+            layout.retain_raster(image::RgbImage::new(100, 100), &[hint(Text)]);
+        }
+
+        assert_eq!(layout.raster_stats.retained_bytes, layout.raster_stats.rendered_bytes);
+        assert_eq!(layout.raster_stats.pruned_pages, 0);
+    }
+
+    #[test]
+    fn a_pruned_raster_is_told_apart_from_a_detected_one_by_identity() {
+        use crate::layout::DetectionResult;
+
+        let full = std::sync::Arc::new(image::RgbImage::new(100, 120));
+        let detected = DetectionResult::new(100, 120, Vec::new());
+        assert!(!super::layout_rasters_pruned(
+            std::slice::from_ref(&full),
+            std::slice::from_ref(&detected)
+        ));
+
+        let pruned = super::pruned_raster();
+        assert!(super::layout_rasters_pruned(
+            &[full, pruned],
+            &[detected.clone(), detected]
+        ));
+    }
+
+    #[test]
+    fn a_page_that_renders_at_the_placeholder_size_is_not_taken_for_a_pruned_one() {
+        use crate::layout::DetectionResult;
+        use crate::pdf::structure::types::LayoutHintClass::Text;
+
+        let side = FAILED_RENDER_PLACEHOLDER_SIDE;
+        let detected = DetectionResult::new(side, side, Vec::new());
+
+        let mut kept = super::ChunkedLayout::with_capacity(1, true);
+        let table_page = kept.retain_raster(
+            image::RgbImage::new(side, side),
+            &[hint(crate::pdf::structure::types::LayoutHintClass::Table)],
+        );
+        assert!(!super::layout_rasters_pruned(
+            &[table_page],
+            std::slice::from_ref(&detected)
+        ));
+
+        let mut pruned = super::ChunkedLayout::with_capacity(1, true);
+        let text_page = pruned.retain_raster(image::RgbImage::new(side, side), &[hint(Text)]);
+        assert_eq!(pruned.raster_stats.pruned_pages, 1);
+        assert!(super::layout_rasters_pruned(
+            &[text_page],
+            std::slice::from_ref(&detected)
+        ));
+    }
+
     #[test]
     fn batch_cardinality_rejects_truncated_results() {
         let error = validate_batch_cardinality(3, 2).expect_err("truncated results must fail");
@@ -2655,13 +2965,7 @@ mod tests {
             .expect("layout data must survive a document longer than twelve pages");
         assert_eq!(images.len(), PAGE_COUNT);
         assert_eq!(detections.len(), PAGE_COUNT);
-        for (page_index, (image, detection)) in images.iter().zip(&detections).enumerate() {
-            assert_eq!(
-                image.dimensions(),
-                LETTER_RASTER_AT_DEFAULT_DPI,
-                "page {} must rasterise at the standard Letter size the budget arithmetic assumes",
-                page_index + 1
-            );
+        for (page_index, detection) in detections.iter().enumerate() {
             assert_eq!(
                 (detection.page_width, detection.page_height),
                 LETTER_RASTER_AT_DEFAULT_DPI,
@@ -2717,8 +3021,7 @@ mod tests {
         let (images, _results, _hints, detections) = output.data.expect("layout data");
         assert_eq!(images.len(), PAGE_COUNT);
         assert_eq!(detections.len(), PAGE_COUNT);
-        for (page_index, (image, detection)) in images.iter().zip(&detections).enumerate() {
-            assert_eq!(image.dimensions(), LANDSCAPE_RASTER_AT_DEFAULT_LIMITS);
+        for (page_index, detection) in detections.iter().enumerate() {
             assert_eq!(
                 (detection.page_width, detection.page_height),
                 LANDSCAPE_RASTER_AT_DEFAULT_LIMITS,

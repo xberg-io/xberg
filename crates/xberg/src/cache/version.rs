@@ -179,8 +179,21 @@
 /// Invalidate cached PDFs that joined one-line entries set directly below a heading at a double-spaced pitch, such as opening hours, into one paragraph (#3987). ~keep
 /// Invalidate cached PDFs that dropped a table title centred over header rows tagged as untyped pagination, such as the IRS Publication 15-T wage bracket titles (#4126). ~keep
 /// Invalidate cached PDFs that split a wrapped sentence in a narrow double-spaced column into one paragraph per line (#4144). ~keep
+/// Invalidate cached PDFs whose margin-only scans repeated or dropped their native band rows (#3665). ~keep
+/// Invalidate cached results made before formula and image layout reads took the global acceleration setting, and cached PDFs whose failed formula read had no warning (#3725, #3726, #3730). ~keep
+/// Invalidate cached PDFs whose scanned page, drawn as a small image under a finer soft mask or stencil mask, was rendered blank for OCR (#3986). ~keep
+/// Invalidate cached PDFs whose words, each placed with its own text matrix a word space apart, ran together into one word (#3992). ~keep
+/// Invalidate cached PDFs whose table heading rows over a closed-box table were merged into the paragraph beside it (#3784). ~keep
+/// Invalidate cached PDFs whose two shows in a standard-14 font that overlap by a hair were split into two words (#3990). ~keep
+/// Invalidate cached PDFs whose pictures were read at an assumed 72 ppi instead of the resolution their placement gives (#4116). ~keep
+/// Invalidate cached PDFs that held a word twice when the page drew it a second time on itself a fraction of a point away, as faux bold does (#4007). ~keep
+/// Invalidate cached PDFs whose restored native row of one-character values, such as a count of 5 and 3, was written beside the OCR copy of it (#4025). ~keep
 /// Invalidate cached PDFs whose short line set below two columns was read between the two halves of the columns, and whose paragraph that ran on in the next column was split at the column break (#4153). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 77;
+/// Invalidate cached PDFs whose hidden OCR text layer lost the gap between two of its words, so they ran together (#3990). ~keep
+/// Invalidate cached PDFs whose content stream over 256 KiB held a dictionary or hex string that never closes, which hid the colour and the matrix after it from the text pass (#4150). ~keep
+/// Invalidate cached PDFs with sheared text measured too wide or a small-caps title printed twice (#4323). ~keep
+/// Invalidate cached plain-text PDF results that started a new paragraph where a sentence ran from the foot of one column to the top of the next (#4205). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 90;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -226,6 +239,19 @@ pub(crate) fn versioned_cache_key(cache_key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The generation of main when the provider resolver merged. Another change that bumps the generation
+    /// moves this number up in the same commit. ~keep
+    const MAIN_GENERATION_AT_MERGE: u32 = 76;
+
+    // The provider resolver made results cached before it unreachable (#3725, #3726, #3730). A generation
+    // that does not pass the one of main serves them again. ~keep
+    #[test]
+    fn the_cache_generation_passes_the_one_main_had_when_the_provider_resolver_merged() {
+        // `black_box` keeps the comparison a runtime check: a constant assertion is a lint error. ~keep
+        let generation = std::hint::black_box(CACHE_SCHEMA_VERSION);
+        assert!(generation > MAIN_GENERATION_AT_MERGE, "generation was {generation}");
+    }
 
     #[test]
     fn tag_is_eight_lowercase_hex_characters() {
@@ -389,7 +415,13 @@ mod tests {
         (71, "49cdd7d0f35cdcfacfe45c06413467c7eaee34f30f971c6bb41cad5280a03aeb"),
         (73, "66e5f05c037a997b787405f48ecfbb0aa1ca5824905051a39551bcb6378e5cf5"),
         (76, "462c88c96a599dc6dc3ca3bdacd2cae396c60998eddfa9e2a405fe6bd2d7c047"),
-        (77, "55fe904baa4977db7e223475d7fd248c4a67555758ceccee8940072c5f32e134"),
+        (77, "66bdffceb90e0860144e5b26954c6e1f518b97853421f1e8f3e0dadde17dea6b"),
+        (81, "133b6c8afcf7225f88b56f91ad54d7e71d05a3db2a4df94de773242a004e827b"),
+        (82, "c0eae279652bcc98f413380f34f3e3a30dfcbc3eb26477f17e329c85be9f6952"),
+        (86, "4f16378c14d43385765ad67eae25fdcf3fdb7b6205c87d4cf41a3c81b1ccac8b"),
+        (87, "5a16f5654f33c664164a2e46d60f3d6a6a0b04538e6016c9a0bc5cc90055f133"),
+        (88, "111ea6a196cde2c689dbc97fb8a919229e0edb68f8688560521ff04fa6b1cbb3"),
+        (89, "ac23140f891d32522280fbb930a8708b83a4af41d7b2f1ba536b4afd39b52333"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

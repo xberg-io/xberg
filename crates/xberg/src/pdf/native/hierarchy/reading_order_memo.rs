@@ -479,6 +479,7 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
         page_rotation_applied,
         provenance,
         ligature_glyph,
+        sheared,
         ink_extent: _,
     } = span;
     let Rect { x, y, width, height } = *bbox;
@@ -518,7 +519,7 @@ fn hash_span(out: &mut Digest, span: &TextSpan) {
     out.flags(&[*rtl_draw_logical, *mirrored]);
     out.buf.extend_from_slice(&page_rotation_applied.to_le_bytes());
     out.u8(provenance.map_or(u8::MAX, MappingProvenance::rank));
-    out.flags(&[*ligature_glyph]);
+    out.flags(&[*ligature_glyph, *sheared]);
     // The ordering does not read it, but a hit may hand back stored output spans, which must carry
     // this input's ink extent and not an earlier one's. ~keep
     match span.ink_x_range() {

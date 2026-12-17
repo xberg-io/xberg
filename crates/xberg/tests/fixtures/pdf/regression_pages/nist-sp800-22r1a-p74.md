@@ -18,7 +18,7 @@ The asymptotic distribution of *W*<sub>*j*</sub> is the compound Poisson distrib
 
 when $(M − m + 1)2^{− m} → λ > 0$ (*t* is a real variable).
 
-The corresponding probabilities can be expressed in terms of the confluent hypergeometric function $Φ = F_{1}$. If *U* denotes a random variable with the compound Poisson asymptotic distribution, then for u ≥ 1 1 with $η = λ/2$.
+The corresponding probabilities can be expressed in terms of the confluent hypergeometric function $Φ = F_{1}$. If *U* denotes a random variable with the compound Poisson asymptotic distribution, then for u ≥ 1 1 with $η = λ /2$.
 
 *u l*
 

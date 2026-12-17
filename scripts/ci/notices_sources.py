@@ -34,7 +34,25 @@ DISTRO_PACKAGES = {
     "onnxruntime": ("onnxruntime", "onnxruntime-dev"),
     "tesseract": ("tesseract", "libtesseract", "libtesseract-dev", "tesseract-ocr"),
     "leptonica": ("libleptonica", "libleptonica-dev"),
+    "gcc-runtime": ("libstdc++", "libgcc"),
 }
+
+# The libraries that an installed package needs in turn: component id and the package that carries it.
+# `apk add onnxruntime` pulls in these, so the libraries ship with it and no Dockerfile names them. The
+# Maven release job fails on a staged library that no component covers (`package-notices.py libraries`),
+# which keeps this table in step with the distribution. ~keep
+DISTRO_DEPENDENCIES = {
+    "onnxruntime": (
+        ("abseil", "abseil-cpp"),
+        ("protobuf", "libprotobuf-lite"),
+        ("re2", "re2"),
+        ("icu", "icu-libs"),
+    ),
+}
+
+INSTALL_COMMAND = re.compile(r"\b(?:apk add|apt-get install)\b")
+APK_RELEASE = re.compile(r"--repository[= ]\S*/alpine/(?P<release>[^/\s]+)/")
+COPY_SOURCE = re.compile(r"^COPY\s+--from=(?P<stage>\S+)")
 
 # component id, display family, asset filename prefix, license notices that cover it.
 FONT_FAMILIES = (
@@ -223,6 +241,8 @@ class Component:
     texts: tuple[LicenseText, ...]
     pins: dict[str | None, ManifestPin]
     always: bool = False
+    # File name patterns of the shared libraries that the component ships in a jar or other native package.
+    files: tuple[str, ...] = ()
 
 
 def version_key(version: str) -> tuple[int, ...]:
@@ -264,19 +284,22 @@ def _docker_arg(path: Path, name: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _package_tokens(lines: list[str]) -> list[str]:
-    tokens: list[str] = []
-    collecting = False
-    for line in lines:
-        stripped = line.strip()
-        if not collecting:
-            collecting = bool(re.search(r"\b(apk add|apt-get install)\b", stripped))
-            if not collecting:
-                continue
-            stripped = re.split(r"\b(?:apk add|apt-get install)\b", stripped, maxsplit=1)[1]
-        tokens.extend(token for token in stripped.replace("\\", " ").split() if not token.startswith(("-", "&&")))
-        collecting = stripped.endswith("\\")
-    return tokens
+def _installed_packages(lines: list[str]) -> list[tuple[str, str | None]]:
+    """List each package an `apk add` or `apt-get install` command names, with the Alpine release it pulls from.
+
+    The release is the one that the command's own `--repository` flags name, or None when it has none.
+    """
+    joined = "\n".join(lines).replace("\\\n", " ")
+    packages: list[tuple[str, str | None]] = []
+    for statement in re.split(r"&&|;|\n", joined):
+        command = INSTALL_COMMAND.search(statement)
+        if command is None:
+            continue
+        release = APK_RELEASE.search(statement)
+        for token in statement[command.end() :].split():
+            if not token.startswith("-") and "://" not in token:
+                packages.append((token, release.group("release") if release else None))
+    return packages
 
 
 def _shipped_stage(lines: list[str], stages: list[int]) -> tuple[int, int]:
@@ -297,6 +320,22 @@ def _shipped_stage(lines: list[str], stages: list[int]) -> tuple[int, int]:
     return stages[position], end
 
 
+def _copied_stage(lines: list[str], stages: list[int], start: int, end: int) -> tuple[int, int] | None:
+    """Return the line span of the builder stage whose files the stage at `start` copies, if it names one."""
+    names = {}
+    for index in stages:
+        tokens = lines[index].split()
+        if len(tokens) == 4 and tokens[2].upper() == "AS":
+            names[tokens[3]] = index
+    for line in lines[start:end]:
+        match = COPY_SOURCE.match(line.strip())
+        if match and match.group("stage") in names:
+            builder = names[match.group("stage")]
+            position = stages.index(builder)
+            return builder, stages[position + 1] if position + 1 < len(stages) else len(lines)
+    return None
+
+
 def _docker_base(path: Path, inputs: BuildInputs) -> None:
     lines = path.read_text(encoding="utf-8").splitlines()
     stages = [index for index, line in enumerate(lines) if line.startswith("FROM ")]
@@ -304,19 +343,26 @@ def _docker_base(path: Path, inputs: BuildInputs) -> None:
         raise ValueError(f"{path} has no FROM line")
     start, end = _shipped_stage(lines, stages)
     name, _, tag = lines[start].split()[1].split("@", 1)[0].partition(":")
-    if name == "alpine":
-        provider = f"Alpine {tag}"
-    elif name == "debian":
-        provider = f"Debian {tag}"
-    else:
+    if name == "scratch":
+        # A scratch stage holds the files it copies out of a builder stage, so the packages that builder
+        # installs are what ships. ~keep
+        builder = _copied_stage(lines, stages, start, end)
+        if builder is None:
+            return
+        start, end = builder
+        name, _, tag = lines[start].split()[1].split("@", 1)[0].partition(":")
+    if name not in ("alpine", "debian"):
         return
-    # Only the shipped stage counts: packages installed in a builder are build-time inputs.
-    packages = _package_tokens(lines[start + 1 : end])
+    # Packages installed in a stage that does not ship are build-time inputs and do not count.
+    packages = _installed_packages(lines[start + 1 : end])
     for component, spellings in DISTRO_PACKAGES.items():
-        for package in packages:
+        for package, release in packages:
             base = re.split(r"[=:]", package, maxsplit=1)[0]
             if base in spellings:
+                provider = f"Alpine {release or tag}" if name == "alpine" else f"Debian {tag}"
                 inputs.add_distribution(Distribution(component, provider, base))
+                for dependency, dependency_package in DISTRO_DEPENDENCIES.get(component, ()):
+                    inputs.add_distribution(Distribution(dependency, provider, dependency_package))
                 break
 
 
@@ -500,7 +546,15 @@ def load_manifest(root: Path) -> dict[str, Component]:
                 sha256=pin.get("sha256"),
                 texts=tuple(_text(root, item) for item in pin.get("texts") or []),
             )
-        component = Component(row["id"], row["license"], row["summary"], texts, pins, bool(row.get("always")))
+        component = Component(
+            row["id"],
+            row["license"],
+            row["summary"],
+            texts,
+            pins,
+            bool(row.get("always")),
+            tuple(row.get("files") or ()),
+        )
         if not component.texts and not any(pin.texts for pin in component.pins.values()):
             raise ValueError(f"{MANIFEST_NAME}: {component.id} has no license text")
         components[component.id] = component

@@ -20,6 +20,7 @@ fn glyph(text: &str, x: f32, y: f32, width: f32) -> SegmentData {
         rotation_degrees: 0.0,
         assigned_role: None,
         ocr_heading_spans: None,
+        heading_text: None,
         ink_extent: None,
     }
 }
@@ -72,6 +73,7 @@ fn fixture() -> (Vec<SegmentData>, TableSources, Table) {
         has_header: false,
         col_count: 1,
         bbox: None,
+        closed_box: false,
     };
     let table = Table {
         cells: vec![vec!["0.6 0.4".into()]],

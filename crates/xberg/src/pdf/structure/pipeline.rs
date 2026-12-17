@@ -211,11 +211,14 @@ fn build_heading_map(
     // font as "body" and over-promotes every larger run to a heading. ~keep
     for &i in heuristic_pages {
         for seg in &all_page_segments[i] {
-            if seg.text.trim().is_empty() {
+            // A line only the second read of a merged scan page holds adds no block, and a line it
+            // reworded counts the first read's text: the second read adds body text, not font mass. ~keep
+            let counted = seg.heading_text.as_deref().unwrap_or(&seg.text);
+            if seg.text.trim().is_empty() || counted.trim().is_empty() {
                 continue;
             }
             all_blocks.push(TextBlock {
-                text: seg.text.clone(),
+                text: counted.to_owned(),
                 bbox: empty_bbox,
                 font_size: seg.font_size,
             });
@@ -5617,6 +5620,8 @@ struct NativeTableInputs<'a> {
     ruled_count: usize,
     /// Whether each native table is already complete and must not be stitched. ~keep
     complete: &'a [bool],
+    /// Whether each native table holds a closed box. ~keep
+    closed_box: &'a [bool],
     schemas: &'a [crate::pdf::native::table::repeated_schema_header::VerifiedSchema],
 }
 
@@ -5625,6 +5630,7 @@ struct NativeTableInputs<'a> {
 pub(crate) struct NativeTablePlan<'a> {
     pub(crate) ruled_count: usize,
     pub(crate) complete: &'a [bool],
+    pub(crate) closed_box: &'a [bool],
 }
 
 #[cfg(any(test, feature = "ocr", feature = "ocr-pipeline"))]
@@ -5669,6 +5675,7 @@ pub(crate) fn extract_document_structure_from_native_pages(
             sources: table_sources,
             ruled_count: table_plan.ruled_count,
             complete: table_plan.complete,
+            closed_box: table_plan.closed_box,
             schemas,
         },
         config,
@@ -5804,6 +5811,7 @@ fn build_document_structure_with_native(
         sources: table_sources,
         ruled_count: ruled_table_count,
         complete: complete_table_mask,
+        closed_box: closed_box_native,
         schemas,
     } = native_tables;
     let SegmentStructureConfig {
@@ -6621,9 +6629,11 @@ fn build_document_structure_with_native(
     );
 
     let effective_image_positions = if inject_placeholders { image_positions } else { &[] };
+    let closed_box_emitted = crate::pdf::native::table::closed_box::mask(&emitted_tables, tables, closed_box_native);
     let mut doc = crate::pdf::structure::assembly::assemble_internal_document_with_inline_math(
         all_page_paragraphs,
         &emitted_tables,
+        &closed_box_emitted,
         images,
         effective_image_positions,
         &witnesses.hyphens,
