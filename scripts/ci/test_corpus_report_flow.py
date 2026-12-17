@@ -1345,7 +1345,9 @@ class NightTests(Base):
         self.seed(fail_next={"GET /actions/runs/555": 1})
         at = self.mark()
         done = self.report(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H4, extra=("--run-url", later))
-        assert done.returncode != 0 and "555" in done.stderr, done.stderr
+        assert done.returncode == 1, done.stderr
+        assert "the day of run 555 is unknown, so the report writes nothing" in done.stderr, done.stderr
+        assert "Traceback" not in done.stderr, "the report stops on purpose, it does not crash"
         assert self.writes(at) == [], "a report that cannot place the day files nothing, so a re-run files it right"
         self.ok(part([*docs(1), *docs(1, PDF, "pdf")]), commit=H4, extra=("--run-url", later))
         assert self.parent(self.group_of(PDF)) == self.night_of(NIGHT17)
@@ -1397,6 +1399,22 @@ class NightTests(Base):
         assert self.nights() == [first], "the report makes no second summary with the same day"
         assert self.parent(self.group_of(PDF)) == first
         assert self.patches(first, at) == [], "a closed summary is not rewritten"
+
+    def test_should_leave_a_closed_summary_of_an_earlier_day_as_it_is_on_a_later_night(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1)))
+        first, group = self.night_of(NIGHT17), self.group_of()
+        state = self.state()
+        state["issues"][str(first)]["state"] = "closed"
+        state["issues"][str(group)]["state"] = "closed"
+        self.seed(**state)
+        self.night(DEC18)
+        before = self.issue(first)
+        at = self.mark()
+        self.ok(part([], ok=[d["path"] for d in docs(1)]), commit=H2)
+        assert self.issue(first) == before, "a closed summary keeps its body and its state"
+        assert self.comments(first, at) == [], "the night does not close a summary that is closed already"
+        assert self.patches(first, at) == []
 
 
 # The migration of the open groups that the root held before the epics of the night, in the form that the report
