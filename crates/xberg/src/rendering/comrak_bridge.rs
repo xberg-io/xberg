@@ -102,6 +102,9 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
 /// A heading's source label followed by a space. `finish_markdown` strips a backslash before `*`, `[`
 /// and `]`, so those characters of a numbering format are written as character references to stay literal.
 fn append_label<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, label: &str) {
+    // A line break would end the heading line.
+    let label = label.replace(['\r', '\n'], " ");
+    let label = label.as_str();
     // After the `#` marks `1.` is not a list marker, but comrak escapes a text node that is one.
     if is_ordinal_marker(label) {
         parent.append(mk(arena, NodeValue::Raw(label.to_string())));
