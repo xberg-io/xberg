@@ -220,7 +220,7 @@ impl PageRenderer {
                 && painted.1 >= 1.0)
                 .then(|| (painted.0.ceil() as u32, painted.1.ceil() as u32))
         };
-        let pdf_image = match reduced_target {
+        let mut pdf_image = match reduced_target {
             Some(target) => {
                 extract_image_from_xobject_at(Some(doc), xobject, obj_ref, Some(&color_space_map), Some(target))?
             }
@@ -291,6 +291,9 @@ impl PageRenderer {
                     (image::DynamicImage::new_luma8(0, 0), Some(rgba))
                 })
             }
+            // The same masks are the only later readers of a raw raster, so without them it is
+            // moved into the decoded image instead of copied. ~keep
+            _ if mask_obj.is_none() && smask_obj.is_none() => Ok((pdf_image.take_dynamic_image()?, None)),
             _ => Ok((pdf_image.to_dynamic_image()?, None)),
         };
         let (dynamic_image, rgba_image) = match decoded {

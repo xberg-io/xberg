@@ -16368,11 +16368,37 @@ int32_t xberg_image_extraction_config_extract_images(XBERGAlefHandle handle);
 int32_t xberg_image_extraction_config_target_dpi(XBERGAlefHandle handle);
 
 /**
+ * Report whether the `target_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_target_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_target_dpi(XBERGAlefHandle handle);
+
+/**
  * Get the `max_image_dimension` field from a `ImageExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_image_extraction_config_max_image_dimension(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `max_image_dimension` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_max_image_dimension` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_max_image_dimension(XBERGAlefHandle handle);
 
 /**
  * Get the `inject_placeholders` field from a `ImageExtractionConfig`.
@@ -16389,6 +16415,19 @@ int32_t xberg_image_extraction_config_inject_placeholders(XBERGAlefHandle handle
 int32_t xberg_image_extraction_config_auto_adjust_dpi(XBERGAlefHandle handle);
 
 /**
+ * Report whether the `auto_adjust_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_auto_adjust_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_auto_adjust_dpi(XBERGAlefHandle handle);
+
+/**
  * Get the `min_dpi` field from a `ImageExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
@@ -16396,11 +16435,37 @@ int32_t xberg_image_extraction_config_auto_adjust_dpi(XBERGAlefHandle handle);
 int32_t xberg_image_extraction_config_min_dpi(XBERGAlefHandle handle);
 
 /**
+ * Report whether the `min_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_min_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_min_dpi(XBERGAlefHandle handle);
+
+/**
  * Get the `max_dpi` field from a `ImageExtractionConfig`.
  * # Safety
  * Pointer must be a valid handle returned by this library.
  */
 int32_t xberg_image_extraction_config_max_dpi(XBERGAlefHandle handle);
+
+/**
+ * Report whether the `max_dpi` field on a `ImageExtractionConfig` is `Some`.
+ *
+ * `xberg_image_extraction_config_max_dpi` cannot distinguish a `None` field from a
+ * legitimate zero-valued `Some` at the C ABI boundary -- there is no null representation for a
+ * numeric return, so both collapse to the same sentinel. Call this function first: `1` means
+ * the field getter's return value is meaningful, `0` means the field is absent and the getter's
+ * sentinel must be ignored, `-1` reports an invalid handle (see `xberg_last_error_code`).
+ * # Safety
+ * Pointer must be a valid handle returned by this library.
+ */
+int32_t xberg_image_extraction_config_has_max_dpi(XBERGAlefHandle handle);
 
 /**
  * Get the `max_images_per_page` field from a `ImageExtractionConfig`.

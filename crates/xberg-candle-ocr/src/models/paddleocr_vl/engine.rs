@@ -239,6 +239,7 @@ impl PaddleOcrVlEngine {
             content: output_trimmed,
             is_structured_markdown: true,
             confidence: None,
+            output_repaired: false,
         })
     }
 

@@ -84,6 +84,17 @@ struct ResolvedApiExtractInput {
     config: Option<FileExtractionConfig>,
 }
 
+impl ApiExtractInput {
+    /// Bytes this input holds in memory while it is queued.
+    #[cfg(feature = "api")]
+    fn held_bytes(&self) -> usize {
+        match self {
+            Self::Bytes { data, .. } => data.len(),
+            Self::Uri { uri, .. } => uri.len(),
+        }
+    }
+}
+
 impl ResolvedApiExtractInput {
     fn into_core_input(self) -> ExtractInputWithOptions {
         let Self { input, config } = self;
@@ -312,18 +323,28 @@ where
             .and_then(|value| value.to_str().ok())
             .unwrap_or("");
 
-        if content_type.starts_with("multipart/form-data") {
-            parse_multipart_extract_request(req, state).await
+        let max_inputs = req.extensions().get::<super::admission::MaxInputs>().copied();
+        let request = if content_type.starts_with("multipart/form-data") {
+            parse_multipart_extract_request(req, state).await?
         } else if is_json_content_type(content_type) {
-            parse_json_extract_request(req).await
+            parse_json_extract_request(req).await?
         } else {
-            Err(ApiError::new(
+            return Err(ApiError::new(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 crate::error::XbergError::validation(
                     "Expected Content-Type application/json or multipart/form-data for extraction",
                 ),
-            ))
+            ));
+        };
+        if let Some(super::admission::MaxInputs(limit)) = max_inputs
+            && request.inputs.len() > limit
+        {
+            return Err(ApiError::validation(crate::error::XbergError::validation(format!(
+                "Too many inputs: {} exceeds the limit of {limit} per request",
+                request.inputs.len()
+            ))));
         }
+        Ok(request)
     }
 }
 
@@ -1471,7 +1492,11 @@ pub(crate) async fn extract_async_handler(
     let allow_local = disallow_local.is_none() && api_allows_local_uri_inputs();
     enforce_and_apply_api_uri_policy(&request.inputs, &mut effective_config, allow_local)?;
     apply_multipart_config_fields(&mut effective_config, request.output_format, request.pdf_passwords);
+    let input_bytes = request.inputs.iter().map(ApiExtractInput::held_bytes).sum();
     let inputs = UnifiedExtractRequest::resolve_input_configs(request.inputs, &effective_config)?;
+    let Some(reservation) = state.job_store.reserve_bytes(input_bytes) else {
+        return Err(queued_bytes_error());
+    };
     // Created after the last fallible step: a rejected submission must not hold a slot. The
     // authoritative check, since `JobCapacity` only turns away a full store before the body is read. ~keep
     let Some(job_id) = state.job_store.create_job() else {
@@ -1484,6 +1509,7 @@ pub(crate) async fn extract_async_handler(
     let guard = JobAbortGuard {
         store: Arc::clone(&state.job_store),
         job_id: job_id.clone(),
+        _input_bytes: reservation,
     };
     tokio::spawn(run_extraction_job(
         guard,
@@ -1508,8 +1534,16 @@ fn too_many_jobs_error() -> ApiError {
     )
 }
 
-/// Rejects a `POST /extract-async` with 429 while the job store is full, ahead of the body
-/// extractor, so a submission that would be refused does not first buffer and parse its body.
+#[cfg(feature = "api")]
+fn queued_bytes_error() -> ApiError {
+    ApiError::new(
+        axum::http::StatusCode::TOO_MANY_REQUESTS,
+        crate::error::XbergError::Other("queued job inputs are at the byte limit; try again later".into()),
+    )
+}
+
+/// Rejects a `POST /extract-async` with 429 while the job store is full, by count or by the
+/// declared `Content-Length` against the byte budget, ahead of the body extractor, so a submission that would be refused does not first buffer and parse its body.
 #[cfg(feature = "api")]
 pub(crate) struct JobCapacity;
 
@@ -1518,11 +1552,20 @@ impl axum::extract::FromRequestParts<ApiState> for JobCapacity {
     type Rejection = ApiError;
 
     async fn from_request_parts(
-        _parts: &mut axum::http::request::Parts,
+        parts: &mut axum::http::request::Parts,
         state: &ApiState,
     ) -> Result<Self, Self::Rejection> {
         if state.job_store.active_count() >= super::jobs::MAX_ACTIVE_JOBS {
             return Err(too_many_jobs_error());
+        }
+        let declared_bytes = parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(0);
+        if !state.job_store.has_byte_room(declared_bytes) {
+            return Err(queued_bytes_error());
         }
         Ok(Self)
     }
@@ -1601,6 +1644,8 @@ async fn settle_job<F>(
 struct JobAbortGuard {
     store: Arc<super::jobs::JobStore>,
     job_id: String,
+    /// Returned to the queue's byte budget once the job's task, and so its extraction, ends.
+    _input_bytes: super::jobs::ByteReservation,
 }
 
 #[cfg(feature = "api")]
@@ -2937,6 +2982,58 @@ mod tests {
 
     #[cfg(feature = "api")]
     #[tokio::test]
+    async fn should_refuse_async_jobs_beyond_the_queued_byte_budget() {
+        use crate::api::jobs::{JobStore, now_rfc3339};
+
+        let slots = Arc::new(tokio::sync::Semaphore::new(0));
+        let job_store = Arc::new(JobStore::with_execution_slots(Some(slots)).with_max_queued_bytes(Some(10)));
+        let app = test_router_with_store(Arc::clone(&job_store));
+        let submit = |body: &'static str, content_length: Option<&'static str>| {
+            let app = app.clone();
+            async move {
+                let mut request = Request::builder()
+                    .method("POST")
+                    .uri("/extract-async")
+                    .header("content-type", "application/json");
+                if let Some(length) = content_length {
+                    request = request.header("content-length", length);
+                }
+                app.oneshot(request.body(Body::from(body)).expect("valid request"))
+                    .await
+                    .expect("handler responded")
+            }
+        };
+        const SIX_BYTES: &str = r#"{"inputs":[{"kind":"text","text":"abcdef","mime_type":"text/plain"}]}"#;
+
+        let accepted = submit(SIX_BYTES, None).await;
+        assert_eq!(accepted.status(), StatusCode::ACCEPTED);
+        let body = axum::body::to_bytes(accepted.into_body(), 1024).await.unwrap();
+        let job_id = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["job_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_eq!(submit(SIX_BYTES, None).await.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(job_store.active_count(), 1);
+        assert_eq!(
+            submit("{not json", Some("9")).await.status(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "a declared length over the budget is refused before the body is parsed"
+        );
+
+        job_store.cancel(&job_id, now_rfc3339());
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !job_store.has_byte_room(10) || job_store.queued_bytes() != 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a finished job must return its bytes");
+        assert_eq!(submit(SIX_BYTES, None).await.status(), StatusCode::ACCEPTED);
+    }
+
+    #[cfg(feature = "api")]
+    #[tokio::test]
     async fn should_return_429_for_a_full_job_store_before_parsing_the_body() {
         let job_store = Arc::new(crate::api::jobs::JobStore::new());
         for _ in 0..crate::api::jobs::MAX_ACTIVE_JOBS {
@@ -3074,6 +3171,7 @@ mod tests {
         let guard = JobAbortGuard {
             store: std::sync::Arc::clone(&job_store),
             job_id: job_id.clone(),
+            _input_bytes: job_store.reserve_bytes(0).expect("zero bytes always fit"),
         };
 
         let task = tokio::spawn(async move {
@@ -3106,6 +3204,7 @@ mod tests {
             let guard = JobAbortGuard {
                 store: std::sync::Arc::clone(&job_store),
                 job_id: job_id.clone(),
+                _input_bytes: job_store.reserve_bytes(0).expect("zero bytes always fit"),
             };
 
             let runtime = tokio::runtime::Builder::new_current_thread()

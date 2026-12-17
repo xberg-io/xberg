@@ -104,7 +104,7 @@ fn known_dpi_resize_refuses_workspace_over_limit_and_preserves_requested_target_
         ..Default::default()
     };
     let images = crate::core::config::ImageExtractionConfig {
-        auto_adjust_dpi: false,
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     let small = super::super::prepare_encoded_ocr_image(

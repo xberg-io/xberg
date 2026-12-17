@@ -199,12 +199,16 @@
 /// Invalidate cached Markdown reads of those PDFs whose node boxes the document-global heading pass left in pixels (#4347). ~keep
 /// Invalidate cached HTML results whose tables lost their header roles or script annotations because a second source reading did not line up with the conversion (#3861). ~keep
 /// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
+/// Invalidate cached OCR of PDFs whose render density changed with an `images` block that set no DPI field (#4346). ~keep
 /// Invalidate cached RST, AsciiDoc and DocBook results whose admonition body was missing from DocTags and the document structure, RST admonitions whose body started on the directive line, and DocBook admonitions whose title was read as body text (#4280). ~keep
 /// Invalidate cached results whose images, requested with `pdf_options.extract_images`, were dropped after OCR of the embedded images (#4348). ~keep
 /// Invalidate cached PDFs whose layout tables changed with the `images` config, which sized the page raster the table model reads (#4300). ~keep
 /// Invalidate cached OCR of transparent images whose dark ink, in a transparent margin around a light interior or inside a light halo, was composited onto black (#4344). ~keep
 /// Invalidate cached PDFs whose placed pictures were read at a placement resolution that shrank them and lost words (#4164). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 101;
+/// Invalidate cached PDFs that split a narrow wrapped sentence below a heading into one paragraph per line (#4276). ~keep
+/// Invalidate cached zipped shapefile results that lacked the CRS of each layer, read from its `.prj` (#3721). ~keep
+/// Invalidate cached candle-glm-ocr results that kept a looping or cut-off HTML table as escaped text (#4255). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 105;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
