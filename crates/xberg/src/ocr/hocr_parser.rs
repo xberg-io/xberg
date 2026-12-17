@@ -199,9 +199,7 @@ pub(crate) fn parse_hocr_to_internal_document_with_page_offset_and_stats(
             table_rows: None,
             claimed_words: None,
             occurrences: None,
-            kept_lines: None,
-            line_sink: None,
-            replacements: None,
+            ..Default::default()
         },
     )
 }
@@ -238,9 +236,7 @@ pub(crate) fn parse_hocr_with_occurrences(
             table_rows: None,
             claimed_words: None,
             occurrences: Some(&mut capture),
-            kept_lines: None,
-            line_sink: None,
-            replacements: None,
+            ..Default::default()
         },
     );
     (result, (!capture.exhausted).then_some(capture.words))
@@ -248,6 +244,7 @@ pub(crate) fn parse_hocr_with_occurrences(
 
 pub(crate) type PositionedWord = ([u32; 4], String);
 
+#[derive(Default)]
 struct HocrLinePolicy<'a> {
     dictionary_filter: Option<&'a DictionaryLineFilter<'a>>,
     protected_words: Option<&'a HashSet<PositionedWord>>,
@@ -257,6 +254,7 @@ struct HocrLinePolicy<'a> {
     /// Keeps only the lines whose box is in the set.
     kept_lines: Option<&'a HashSet<[u32; 4]>>,
     /// Receives the lines that remain after every other policy.
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     line_sink: Option<&'a mut Vec<HocrLineSummary>>,
     /// Replaces the words of the lines whose box is a key, after the other policies.
     replacements: Option<&'a HashMap<[u32; 4], Vec<WordReading>>>,
@@ -272,6 +270,7 @@ pub(crate) struct WordReading {
 
 /// One physical line of a hOCR read: the box of its words, its text and the mean confidence of
 /// its words.
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) struct HocrLineSummary {
     pub(crate) bbox: [u32; 4],
     pub(crate) text: String,
@@ -296,6 +295,7 @@ fn line_box(line: &HocrLineInfo) -> Option<[u32; 4]> {
         })
 }
 
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 fn line_summary(line: &HocrLineInfo) -> Option<HocrLineSummary> {
     let bbox = line_box(line)?;
     let text = line
@@ -329,6 +329,7 @@ fn line_summary(line: &HocrLineInfo) -> Option<HocrLineSummary> {
 }
 
 /// The lines of a hOCR read, in document order, after the dictionary filter.
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) fn hocr_line_summaries(
     hocr_html: &str,
     dictionary_filter: Option<&DictionaryLineFilter<'_>>,
@@ -343,10 +344,8 @@ pub(crate) fn hocr_line_summaries(
             protected_words: protected,
             table_rows: None,
             claimed_words: None,
-            occurrences: None,
-            kept_lines: None,
             line_sink: Some(&mut lines),
-            replacements: None,
+            ..Default::default()
         },
     );
     lines
@@ -354,6 +353,7 @@ pub(crate) fn hocr_line_summaries(
 
 /// Parses a hOCR read of a merged page: only the lines whose box is in `kept` stay, the words of
 /// the lines in `replacements` are replaced, and the rows of `table` are claimed out of the lines.
+#[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
 pub(crate) fn parse_hocr_merge_lines(
     hocr_html: &str,
     dictionary_filter: Option<&DictionaryLineFilter<'_>>,
@@ -373,8 +373,8 @@ pub(crate) fn parse_hocr_merge_lines(
             claimed_words: None,
             occurrences: None,
             kept_lines: Some(kept),
-            line_sink: None,
             replacements,
+            ..Default::default()
         },
     )
 }
@@ -414,9 +414,7 @@ pub(crate) fn parse_hocr_preserving_rejected_table_words(
             table_rows: None,
             claimed_words: None,
             occurrences: None,
-            kept_lines: None,
-            line_sink: None,
-            replacements: None,
+            ..Default::default()
         },
     )
 }
@@ -445,9 +443,7 @@ pub(crate) fn parse_hocr_without_claimed_table_rows(
             table_rows: Some((bbox, rows)),
             claimed_words: None,
             occurrences: None,
-            kept_lines: None,
-            line_sink: None,
-            replacements: None,
+            ..Default::default()
         },
     )
     .document
@@ -492,9 +488,7 @@ fn proved_fragment_policy(words: Vec<&HocrWord>) -> HocrLinePolicy<'static> {
         table_rows: None,
         claimed_words: Some(claimed_words),
         occurrences: None,
-        kept_lines: None,
-        line_sink: None,
-        replacements: None,
+        ..Default::default()
     }
 }
 
@@ -1222,6 +1216,7 @@ fn parse_paragraph(
                 .collect();
         }
     }
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     if let Some(sink) = line_policy.line_sink.as_mut() {
         sink.extend(lines.iter().filter_map(line_summary));
     }
