@@ -34,8 +34,6 @@ use xberg::{
 #[tokio::main]
 async fn main() -> xberg::Result<()> {
     let config = ExtractionConfig {
-        // StructuredExtractionConfig does not derive Default, so set
-        // every field explicitly.
         structured_extraction: Some(StructuredExtractionConfig {
             schema_name: "paper_metadata".to_string(),
             schema: json!({
@@ -51,13 +49,12 @@ async fn main() -> xberg::Result<()> {
                 "required": ["title", "authors"],
                 "additionalProperties": false
             }),
-            schema_description: None,
             strict: true,
-            prompt: None,
             llm: LlmConfig {
                 model: "openai/gpt-4o-mini".to_string(),
                 ..Default::default()
             },
+            ..Default::default()
         }),
         ..Default::default()
     };

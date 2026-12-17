@@ -854,6 +854,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  ImageClassificationConfig dco_decode_box_autoadd_image_classification_config(
+    dynamic raw,
+  );
+
+  @protected
   ImageDimensions dco_decode_box_autoadd_image_dimensions(dynamic raw);
 
   @protected
@@ -1571,6 +1576,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  ImageClassificationConfig dco_decode_image_classification_config(dynamic raw);
 
   @protected
   ImageDimensions dco_decode_image_dimensions(dynamic raw);
@@ -2329,6 +2337,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  ImageClassificationConfig?
+  dco_decode_opt_box_autoadd_image_classification_config(dynamic raw);
 
   @protected
   ImageDimensions? dco_decode_opt_box_autoadd_image_dimensions(dynamic raw);
@@ -3891,6 +3903,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  ImageClassificationConfig sse_decode_box_autoadd_image_classification_config(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ImageDimensions sse_decode_box_autoadd_image_dimensions(
     SseDeserializer deserializer,
   );
@@ -4758,6 +4775,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImageClassificationConfig sse_decode_image_classification_config(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ImageDimensions sse_decode_image_dimensions(SseDeserializer deserializer);
@@ -5748,6 +5770,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  ImageClassificationConfig?
+  sse_decode_opt_box_autoadd_image_classification_config(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ImageDimensions? sse_decode_opt_box_autoadd_image_dimensions(
@@ -7822,6 +7850,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_image_classification_config(
+    ImageClassificationConfig self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_image_dimensions(
     ImageDimensions self,
     SseSerializer serializer,
@@ -8993,6 +9027,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_image_classification_config(
+    ImageClassificationConfig self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_image_dimensions(
@@ -10227,6 +10267,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_image_classification_config(
+    ImageClassificationConfig? self,
     SseSerializer serializer,
   );
 
