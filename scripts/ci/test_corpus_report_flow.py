@@ -1416,6 +1416,33 @@ class NightTests(Base):
         assert self.comments(first, at) == [], "the night does not close a summary that is closed already"
         assert self.patches(first, at) == []
 
+    def test_should_close_a_summary_of_an_earlier_day_that_holds_no_sub_issue(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1)))
+        first, group = self.night_of(NIGHT17), self.group_of()
+        state = self.state()
+        state["parents"].pop(str(group))  # the first child never joined: the summary holds none
+        state["issues"][str(group)]["state"] = "closed"
+        self.seed(**state)
+        self.night(DEC18)
+        self.ok(part([], ok=[d["path"] for d in docs(1)]), commit=H2)
+        assert self.issue(first)["state"] == "closed", "an empty summary of an earlier day does not stay open for ever"
+
+    def test_should_not_attach_a_closed_summary_again_that_the_root_gave_up(self) -> None:
+        self.night(DEC17)
+        self.ok(part(docs(1)))
+        first, group = self.night_of(NIGHT17), self.group_of()
+        state = self.state()
+        state["issues"][str(first)]["state"] = "closed"
+        state["issues"][str(group)]["state"] = "closed"
+        state["parents"].pop(str(first))  # the root was full and detached the closed summary
+        self.seed(**state)
+        self.night(DEC18)
+        at = self.mark()
+        self.ok(part([], ok=[d["path"] for d in docs(1)]), commit=H2)
+        assert self.parent(first) is None, "a closed summary stays detached"
+        assert [c for c in self.writes(at) if c["path"].endswith("/sub_issues")] == []
+
 
 # The migration of the open groups that the root held before the epics of the night, in the form that the report
 # lists for the owner; `{epic}` and `{epic_id}` are what the first command returns. ~keep
