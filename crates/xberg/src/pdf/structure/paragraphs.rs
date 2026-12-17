@@ -293,6 +293,11 @@ pub(super) fn text_starts_lowercase(text: &str) -> bool {
     text.trim_start().chars().next().is_some_and(|c| c.is_lowercase())
 }
 
+/// Whether `text` opens with an uppercase letter, the way a sentence begins.
+pub(super) fn text_starts_uppercase(text: &str) -> bool {
+    text.trim_start().chars().next().is_some_and(|c| c.is_uppercase())
+}
+
 /// Check if a paragraph's last line ends with sentence-terminating punctuation.
 ///
 /// Used by merge_continuation_paragraphs to determine if two consecutive
