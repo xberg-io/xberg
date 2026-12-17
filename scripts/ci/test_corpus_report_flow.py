@@ -26,6 +26,7 @@ TITLE = re.compile(r"^(bug|fix|feat|docs|chore|refactor|test|ci|perf|build)(\([a
 EPIC_TITLE = "bug(ci): word regressions on main"
 RUN_TITLE = "bug(ci): the corpus word check"
 REF = "1a2b3c4" + "0" * 33
+NEWER_REF = "9f8e7d6" + "9" * 33
 H1, H2, H3, H4 = ("2b3c4d5" + "1" * 33, "3c4d5e6" + "2" * 33, "4d5e6f7" + "3" * 33, "5e6f708" + "4" * 33)
 EPUB = "application/epub+zip"
 PDF = "application/pdf"
@@ -188,6 +189,7 @@ class Base(Reporting, unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="report-flow-"))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.fake_gh()
+        self.seed(lineage=[H1, H2, H3, H4])
 
 
 class FilingTests(Base):
@@ -363,7 +365,7 @@ class PartialRunTests(Base):
         self.ok(part(docs(3)))
         n = self.group_of()
         at = self.mark()
-        self.ok(part([], ok=["books/b0.epub"], scope="only"), commit=H2, event="push")
+        self.ok(part([], ok=["books/b0.epub"]), commit=H2)
         assert self.issue(n)["state"] == "open"
         got = self.comments(n, at)
         assert len(got) == 1
@@ -374,7 +376,7 @@ class PartialRunTests(Base):
         self.ok(part(docs(3)))
         n = self.group_of()
         worse = row("books/b0.epub", words=(("alpha", 2), ("omega", 4)))
-        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        self.ok(part([worse], ok=[]), commit=H2)
         at = self.mark()
         self.ok(part([worse, *docs(3)[1:]]), commit=H3)
         assert self.comments(n, at) == [], "the unread documents had no change in the run between"
@@ -392,7 +394,7 @@ class PartialRunTests(Base):
         """Three documents lose words; a post-push run reads the first one alone, and it loses more."""
         self.ok(part(docs(3)))
         worse = row("books/b0.epub", words=(("alpha", 2), ("omega", 4)))
-        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        self.ok(part([worse], ok=[]), commit=H2)
         return self.group_of(), worse
 
     def test_should_list_every_document_of_the_group_after_a_subset_run_changes_one(self) -> None:
@@ -417,7 +419,7 @@ class PartialRunTests(Base):
     def test_should_list_the_documents_that_remain_when_a_subset_run_reads_one_recovered(self) -> None:
         self.ok(part(docs(3)))
         n = self.group_of()
-        self.ok(part([], ok=["books/b0.epub"], scope="only"), commit=H2, event="push")
+        self.ok(part([], ok=["books/b0.epub"]), commit=H2)
         assert self.issue(n)["state"] == "open"
         assert self.count(n) == 2
         assert self.listed(n) == ["books/b1.epub: lost 2 words: alpha x2", "books/b2.epub: lost 2 words: alpha x2"]
@@ -427,7 +429,7 @@ class PartialRunTests(Base):
         self.ok(part([row("b.epub"), row("x/b.epub")]))
         n = self.group_of()
         worse = row("x/b.epub", words=(("alpha", 2), ("omega", 4)))
-        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        self.ok(part([worse], ok=[]), commit=H2)
         assert self.listed(n) == ["b.epub: lost 2 words: alpha x2", "x/b.epub: lost 6 words: alpha x2, omega x4"]
 
     def test_should_count_the_documents_that_a_cut_list_leaves_out_after_a_subset_run(self) -> None:
@@ -436,7 +438,7 @@ class PartialRunTests(Base):
         self.ok(part(many))
         n = self.group_of()
         worse = row(many[0]["path"], words=(*words, ("zzz", 5)))
-        self.ok(part([worse], ok=[], scope="only"), commit=H2, event="push")
+        self.ok(part([worse], ok=[]), commit=H2)
         body = self.issue(n)["body"]
         shown = self.listed(n)
         assert len(body) < 60_000
@@ -512,7 +514,10 @@ class RunFailureTests(Base):
         cmd = [sys.executable, "-I", str(SCRIPT), "report", "--repo", "o/r", "--commit", H1, "--run-url", RUN_URL]
         done = subprocess.run(
             [*cmd, "--pause", "0", "--expect", "1", str(flat)],
-            capture_output=True, text=True, env=self.environment("push", "refs/heads/main"), check=False,
+            capture_output=True,
+            text=True,
+            env=self.environment("push", "refs/heads/main"),
+            check=False,
         )
         assert done.returncode == 0, done.stderr.strip()[-300:]
         assert self.by_title(RUN_TITLE) == []
@@ -524,7 +529,10 @@ class RunFailureTests(Base):
         cmd = [sys.executable, "-I", str(SCRIPT), "report", "--repo", "o/r", "--commit", H1, "--run-url", RUN_URL]
         done = subprocess.run(
             [*cmd, "--pause", "0", "--expect", "2", str(flat)],
-            capture_output=True, text=True, env=self.environment("schedule", "refs/heads/main"), check=False,
+            capture_output=True,
+            text=True,
+            env=self.environment("schedule", "refs/heads/main"),
+            check=False,
         )
         assert done.returncode == 0, done.stderr.strip()[-300:]
         failed = self.by_title(RUN_TITLE)
@@ -766,10 +774,6 @@ class EpicTests(Base):
 class OrderTests(Base):
     """Two runs of main reach the report in the reverse of their commits; the older one changes nothing."""
 
-    def setUp(self) -> None:
-        super().setUp()
-        self.seed(lineage=[H1, H2, H3, H4])
-
     def forge(self) -> dict:
         """Everything the forge holds: every issue with its comments, and every parent link."""
         return self.state()
@@ -859,6 +863,128 @@ class OrderTests(Base):
         self.ok(part(group[:1], ok=self.paths(group[1:])), commit=H2)
         assert len(self.comments(n, at)) == 1
         assert self.marker() == H2
+
+
+class MixedScopeTests(Base):
+    """A push reads chosen documents (scope `only`) and only files new groups; a nightly run reads all of them."""
+
+    def marker(self) -> str:
+        found = re.search(r"corpus-regression-epic: last (\w+) -->", self.issue(self.epic())["body"])
+        assert found, "the epic carries the marker of the last applied commit"
+        return found[1]
+
+    def push(self, *shards: dict, commit: str) -> subprocess.CompletedProcess[str]:
+        return self.ok(*shards, commit=commit, event="push")
+
+    def open_groups(self) -> list[int]:
+        return [n for n in self.groups() if self.issue(n)["state"] == "open"]
+
+    def test_should_keep_a_nightly_run_failure_open_when_a_push_run_over_chosen_documents_succeeds(self) -> None:
+        self.ok(part([], run=UNREAD), commit=H1)
+        failure = self.by_title(RUN_TITLE)
+        assert len(failure) == 1
+        at = self.mark()
+        self.push(part([], ok=["a.epub"], scope="only"), commit=H2)
+        assert self.issue(failure[0])["state"] == "open"
+        assert self.comments(since=at) == []
+        assert self.patches(failure[0], at) == []
+
+    def test_should_close_a_nightly_run_failure_when_a_later_whole_run_succeeds(self) -> None:
+        self.ok(part([], run=UNREAD), commit=H1)
+        failure = self.by_title(RUN_TITLE)[0]
+        self.push(part([], ok=["a.epub"], scope="only"), commit=H2)
+        self.ok(part([], ok=["a.epub"]), commit=H3)
+        assert self.issue(failure)["state"] == "closed"
+
+    def test_should_not_comment_on_a_nightly_run_failure_when_a_push_run_fails_differently(self) -> None:
+        self.ok(part([], run=UNREAD), commit=H1)
+        failure = self.by_title(RUN_TITLE)[0]
+        before, at = self.issue(failure), self.mark()
+        self.push(part([], run=[{"kind": "THIN", "text": "a second reason"}], scope="only"), commit=H2)
+        assert self.comments(failure, at) == []
+        assert self.patches(failure, at) == []
+        assert self.issue(failure) == before
+
+    def test_should_not_comment_on_a_run_failure_that_a_newer_commit_filed_when_an_older_push_fails(self) -> None:
+        self.ok(part([], run=UNREAD), commit=H3)
+        failure = self.by_title(RUN_TITLE)[0]
+        at = self.mark()
+        self.push(part([], run=[{"kind": "THIN", "text": "a second reason"}], scope="only"), commit=H2)
+        assert self.comments(failure, at) == []
+        assert self.patches(failure, at) == []
+
+    def test_should_not_comment_on_a_run_failure_that_a_newer_commit_filed_when_an_older_whole_run_fails(self) -> None:
+        self.ok(part([], run=UNREAD), commit=H3)
+        failure = self.by_title(RUN_TITLE)[0]
+        at = self.mark()
+        self.ok(part([], run=[{"kind": "THIN", "text": "a second reason"}]), commit=H2)
+        assert self.comments(failure, at) == []
+        assert self.patches(failure, at) == []
+
+    def test_should_file_the_findings_of_a_late_nightly_run_outside_the_selection_of_a_newer_push(self) -> None:
+        self.ok(part(docs(2)), commit=H1)
+        self.push(part([], ok=["z/unrelated.epub"], scope="only"), commit=H3)
+        self.ok(part([*docs(2), *docs(2, PDF, "pdf")]), commit=H2)
+        assert self.issue(self.group_of(PDF))["state"] == "open"
+        assert self.count(self.group_of(PDF)) == 2
+
+    def test_should_leave_the_group_of_a_newer_push_alone_when_a_late_nightly_run_reads_its_document_clean(
+        self,
+    ) -> None:
+        self.ok(part([], ok=["books/b0.epub"]), commit=H1)
+        self.push(part([row("books/b0.epub")], scope="only"), commit=H3)
+        filed = self.group_of()
+        at = self.mark()
+        self.ok(part(docs(2, PDF, "pdf"), ok=["books/b0.epub"]), commit=H2)
+        assert self.issue(filed)["state"] == "open", "the older run cannot call the newer loss recovered"
+        assert self.comments(filed, at) == []
+        assert self.group_of() == filed, "no second epub group"
+        assert self.count(self.group_of(PDF)) == 2, "the findings outside the selection are filed"
+
+    def test_should_not_file_a_second_group_when_a_late_nightly_run_reads_a_document_that_a_newer_push_filed(
+        self,
+    ) -> None:
+        self.ok(part([], ok=["books/b0.epub"]), commit=H1)
+        self.push(part([row("books/b0.epub", words=(("omega", 4),))], scope="only"), commit=H3)
+        filed = self.group_of()
+        at = self.mark()
+        self.ok(part([row("books/b0.epub")]), commit=H2)
+        assert self.group_of() == filed
+        assert self.comments(filed, at) == []
+
+    def test_should_keep_a_group_of_a_newer_reference_when_a_late_whole_run_uses_the_older_reference(self) -> None:
+        self.ok(part(docs(2)), commit=H1)
+        self.push(part(docs(2, PDF, "pdf"), ref=NEWER_REF, scope="only"), commit=H3)
+        newer = self.group_of(PDF)
+        self.ok(part(docs(2), ok=["books/b0.pdf", "books/b1.pdf"]), commit=H2)
+        assert self.issue(newer)["state"] == "open", self.issue(newer).get("comment_list")
+
+    def test_should_file_or_list_every_format_that_a_push_left_over_its_limit_after_a_late_nightly_run(self) -> None:
+        self.ok(part([], ok=["z/a.epub"]), commit=H1)
+        twelve = formats(12)
+        self.push(part(twelve, scope="only"), commit=H3)
+        self.ok(part(twelve), commit=H2)
+        body = self.issue(self.epic())["body"]
+        filed = {re.search(r"corpus-regression: (\S+) ", self.issue(n)["body"])[1] for n in self.open_groups()}
+        listed = set(re.findall(r"not filed yet \([^)]*\): (\S+),", body))
+        missing = {r["mime"] for r in twelve} - filed - listed
+        assert not missing, f"neither filed nor listed: {sorted(missing)}"
+
+    def test_should_keep_a_run_issue_that_a_newer_push_filed_when_a_late_whole_run_succeeds(self) -> None:
+        self.ok(part(docs(1)), commit=H1)
+        self.push(part([], run=UNREAD, scope="only"), commit=H3)
+        failure = self.by_title(RUN_TITLE)[0]
+        self.ok(part(docs(1)), commit=H2)
+        assert self.issue(failure)["state"] == "open"
+
+    def test_should_leave_an_open_group_as_it_was_when_a_push_reads_its_documents(self) -> None:
+        self.ok(part(docs(3)), commit=H1)
+        n = self.group_of()
+        before, at = self.issue(n), self.mark()
+        self.push(part([row("books/b0.epub", words=(("omega", 4),))], ok=["books/b1.epub"], scope="only"), commit=H2)
+        assert self.issue(n) == before
+        assert [w for w in self.writes(at) if w["path"] != f"/issues/{self.epic()}"] == []
+        assert self.by_title(EPIC_TITLE)
 
 
 class FindingsTests(FIXTURE.CheckCase, Reporting):

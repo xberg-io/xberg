@@ -649,8 +649,11 @@ class Reporter:
         self.a = a
         self.rows = [r for d in data for r in d["rows"]]
         self.ok = {p for d in data for p in d["ok"]}
+        # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
+        self.partial = any(d.get("scope") == "only" for d in data)
         self.epic: Record | None = None
         self.opened: list[Record] = []
+        self.newer_cache: dict[str, bool] = {}
 
     def call(self, method: str, path: str, payload: Record | None = None, *, paginate: bool = False) -> Any:
         cmd = ["gh", "api", "-X", method, f"repos/{self.a.repo}/{path}"]
@@ -724,7 +727,10 @@ class Reporter:
             title = f"bug(ci): the corpus word check run failed on {self.a.commit[:7]}"
             self.file(title, f"{text}\n\nRun: {self.a.run_url}{mark}")
         elif f" {digest} -->" not in run_issues[0]["body"]:
-            self.comment(run_issues[0], text)
+            # A push never changes a run issue, and no report changes one that a newer commit filed. ~keep
+            filed_at = re.search(r"corpus-regression-run: (\w+)", run_issues[0]["body"])[1]
+            if not self.partial and not self.newer_than_run(filed_at):
+                self.comment(run_issues[0], text)
 
     def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
         """Close the group when every document reads again, or comment and rewrite it when a read document changed.
@@ -779,17 +785,17 @@ class Reporter:
         except GhError:
             return "unknown"
 
-    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str]) -> None:
+    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
+        """Write the epic. `applied` is the last commit that a whole run applied; a push leaves it as it was."""
         if self.epic is None and not self.opened and not left:
             return
         groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
         lines = [f"- #{i['number']} {i['title']}" for i in groups]
         cap = f"limit of {self.a.limit} new issues for a run"
         lines += [f"- not filed yet ({cap}): {m}, {len(fresh[m])} documents" for m in left]
-        body = (
-            "Open word regressions of main.\n\n" + "\n".join(lines) + f"\n\nLast checked: {self.a.commit[:7]}\n"
-            f"<!-- corpus-regression-epic: last {self.a.commit} -->\n"
-        )
+        body = "Open word regressions of main.\n\n" + "\n".join(lines) + "\n"
+        if applied:
+            body += f"\nLast checked: {applied[:7]}\n<!-- corpus-regression-epic: last {applied} -->\n"
         parent = self.need_epic()
         if parent["body"] != body:
             self.call("PATCH", f"issues/{parent['number']}", {"body": body})
@@ -801,6 +807,12 @@ class Reporter:
         A failed lookup stops the report with no write, because the order is then unknown.
         """
         return self.call("GET", f"compare/{last}...{self.a.commit}")["status"] in ("ahead", "identical")
+
+    def newer_than_run(self, sha: str) -> bool:
+        """Whether the commit is after the commit of this run, by the graph of the repository."""
+        if sha not in self.newer_cache:
+            self.newer_cache[sha] = self.call("GET", f"compare/{self.a.commit}...{sha}")["status"] == "ahead"
+        return self.newer_cache[sha]
 
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
@@ -816,12 +828,18 @@ class Reporter:
         if failures:
             self.report_failure(failures, run_issues)
             return
-        for issue in run_issues:
-            self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
-        active = []
+        applied = marker[1] if marker else None
+        # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
+        # that no open issue holds, and no run changes an issue that a newer commit filed. ~keep
+        for issue in [] if self.partial else run_issues:
+            if not self.newer_than_run(re.search(r"corpus-regression-run: (\w+)", issue["body"])[1]):
+                self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
+        active, held = [], []
         for issue in groups:
             state = decode_state(issue["body"])
-            if state.get("ref") == ref:
+            if self.partial or self.newer_than_run(state["red"]):
+                held.append(state)
+            elif state.get("ref") == ref:
                 active.append((issue, state))
             else:  # the reference was replaced, so the check no longer compares with the commit of this group
                 old = str(state.get("ref"))[:7]
@@ -829,12 +847,13 @@ class Reporter:
                 self.close(issue, text, "not_planned")
         owner = {p: i["number"] for i, s in active for p in s["docs"]}
         for issue, state in active:
-            self.update_group(issue, state, owner, marker[1] if marker else None)
+            self.update_group(issue, state, owner, applied)
+        taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
         for r in self.rows:
-            if r["path"] not in owner:
+            if r["path"] not in taken:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
-        self.refresh_epic(fresh, self.open_groups(fresh, ref))
+        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
 
 
 def cmd_report(a: argparse.Namespace) -> int:
