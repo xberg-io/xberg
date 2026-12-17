@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -94,9 +95,18 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         writes = self.writes()
         filed = [w["input"] for w in writes if w["argv"][2] == "POST" and w["argv"][3].endswith("/issues")]
         titles = [i["title"] for i in filed]
-        assert titles == ["bug(ci): word regressions on main", "bug(txt): 1 document loses words since aaaaaaa"]
-        assert "a.txt: lost 1 words: possible x1" in filed[1]["body"]
-        assert [w["input"]["sub_issue_id"] for w in writes if w["argv"][3].endswith("/sub_issues")] == [7004]
+        day = datetime.now(UTC).date()
+        night = f"bug(ci): nightly corpus regressions of {day.day} {day:%b} {day.year}"
+        assert titles == ["bug(ci): word regressions on main", night, "bug(txt): 1 TXT document loses words"]
+        assert "a.txt: lost 1 words: possible x1" in filed[2]["body"]
+        attached = [w for w in writes if w["argv"][3].endswith("/sub_issues")]
+        number = {  # the fake gives a new issue the position of its call in the log, counted from one
+            c["input"]["title"]: str(at + 1)
+            for at, c in enumerate(self.calls())
+            if c["argv"][2] == "POST" and c["argv"][3].endswith("/issues")
+        }
+        parents = [w["argv"][3].split("/")[-2] for w in attached]
+        assert parents == [number[titles[0]], number[night]], "the night joins the root, the group joins the night"
 
     def test_should_file_nothing_for_a_run_with_no_regression(self) -> None:
         done = self.report(self.checked())

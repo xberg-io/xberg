@@ -50,6 +50,7 @@ import time
 import unicodedata
 import zlib
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -581,12 +582,38 @@ def title_scope(mime: str, paths: list[str]) -> str:
     return re.sub(r"[^a-z0-9._-]", "-", label.lower()) or "unknown"
 
 
-def group_title(mime: str, rows: list[Record], red: str) -> str:
+MONTHS = ("January February March April May June July August September October November December").split()
+# One summary issue for each day that files a regression. The reporter finds it by the day in its marker, never by
+# its title, so a person may retitle it. ~keep
+NIGHT_TITLE = "bug(ci): nightly corpus regressions of {day}"
+NIGHT_MARK = re.compile(r"<!-- corpus-regression-night: (\d{4}-\d\d-\d\d) (\w+) -->")
+STILL_HEAD = "Still open from earlier nights:"
+PARENT_URL = re.compile(r"/issues/(\d+)$")
+
+
+def short_day(day: str) -> str:
+    """`2026-12-17` as `17 Dec 2026`."""
+    return f"{int(day[8:10])} {MONTHS[int(day[5:7]) - 1][:3]} {day[:4]}"
+
+
+def night_day(issue: Record) -> str | None:
+    """The day of a summary issue, from its marker, as `2026-12-17`; None for any other issue."""
+    m = NIGHT_MARK.search(issue["body"])
+    return m[1] if m else None
+
+
+def commit_link(repo: str, sha: str) -> str:
+    return f"[{sha[:7]}](https://github.com/{repo}/commit/{sha})"
+
+
+def group_title(mime: str, rows: list[Record]) -> str:
+    """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit."""
     kinds = {r["kind"] for r in rows}
     n = len(rows)
     phrase = KIND_PHRASE[next(iter(kinds))][n != 1] if len(kinds) == 1 else "regress" if n != 1 else "regresses"
+    scope = title_scope(mime, [r["path"] for r in rows])
     noun = "document" if n == 1 else "documents"
-    return f"bug({title_scope(mime, [r['path'] for r in rows])}): {n} {noun} {phrase} since {red[:7]}"
+    return f"bug({scope}): {n} {scope.upper()} {noun} {phrase}"
 
 
 def row_digest(r: Record) -> str:
@@ -620,6 +647,16 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     """
     docs = len(state["docs"])
     listed = [lines[p] for p in sorted(lines)]
+    found = f"The corpus word check found this on {short_day(state['night'])}. " if state.get("night") else ""
+    count = state["between"]
+    between = f"{count} commits are between the two" if isinstance(count, int) else "The commits between the two"
+    start = (
+        f"{docs} documents of the format {mime} regress against the reference. {found}"
+        f"The last commit without these losses is {commit_link(a.repo, state['ref'])}. "
+        f"The first commit with them is {commit_link(a.repo, state['red'])}. "
+        f"{between}: "
+        f"https://github.com/{a.repo}/compare/{state['ref']}...{state['red']}. The run: {a.run_url}."
+    )
     tail = (
         f"\n<!-- corpus-regression: {mime} {state['red']} -->\n"
         f"<!-- corpus-regression-state: {encode_state(state)} -->\n"
@@ -630,9 +667,7 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
             shown.append(f"and {docs - limit} more documents")
         files = "\n".join([*shown, CONFIG_LINE, f"run: {a.run_url}"])
         body = (
-            f"### Description\n\n{docs} documents of the format {mime} regress against the "
-            f"reference. Last green commit: {state['ref']}. First red commit: {state['red']}. "
-            f"Commits between them: {state['between']}.\n\n"
+            f"### Description\n\n{start}\n\n"
             f"### Steps to reproduce\n\nBuild the CLI at {state['red']} and run:\n\n```\n"
             f"xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
             f"--format json\n```\n\n{FILES_HEAD}{files}\n```\n"
@@ -651,9 +686,14 @@ class Reporter:
         self.ok = {p for d in data for p in d["ok"]}
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
+        self.push = push
         self.epic: Record | None = None
         self.opened: list[Record] = []
         self.newer_cache: dict[str, bool] = {}
+        self.day = ""
+        self.nights: list[Record] = []  # the open summary issues, one for each day
+        self.tonight: Record | None = None  # the summary issue of the day of this run
+        self.created: Record | None = None  # the summary issue that this run created
 
     def call(self, method: str, path: str, payload: Record | None = None, *, paginate: bool = False) -> Any:
         cmd = ["gh", "api", "-X", method, f"repos/{self.a.repo}/{path}"]
@@ -681,25 +721,60 @@ class Reporter:
             self.epic = self.call("POST", "issues", {"title": EPIC_TITLE, "body": "", "labels": labels})
         return self.epic
 
-    def attach(self, issue: Record) -> None:
-        parent = self.need_epic()["number"]
+    def run_day(self) -> str:
+        """The UTC day on which the GitHub run was created, so a re-run keeps the day of its run; else today."""
+        m = re.search(r"/runs/(\d+)", self.a.run_url)
+        run = None
+        if m:
+            try:
+                run = self.call("GET", f"actions/runs/{m[1]}")
+            except GhError as err:
+                print(f"WARN the day of the run is unknown, so the report uses today: {err}")
+        created = run.get("created_at") if isinstance(run, dict) else None
+        return str(created)[:10] if created else datetime.now(UTC).date().isoformat()
+
+    def need_night(self) -> Record:
+        """The summary issue of the day of this run; the first new issue of the day creates it under the root."""
+        if self.tonight is None:
+            title = NIGHT_TITLE.format(day=short_day(self.day))
+            if not TITLE_FORM.match(title):
+                sys.exit(f"the title does not follow the form of the issue template: {title}")
+            mark = f"<!-- corpus-regression-night: {self.day} {self.a.commit} -->"
+            # the end of the run rewrites the body once the sub-issues and the reference exist
+            body = self.night_body(self.night_head(self.day, [], mark), [], mark)
+            labels = ["bug", "testing", "epic"]
+            self.tonight = {**self.call("POST", "issues", {"title": title, "body": body, "labels": labels}), "body": body}
+            self.created = self.tonight
+            self.nights.append(self.tonight)
+            self.attach(self.tonight, self.need_epic()["number"])
+        return self.tonight
+
+    def kids(self, number: int) -> list[Record]:
+        found = self.call("GET", f"issues/{number}/sub_issues?per_page=100", paginate=True)
+        return [{**k, "body": k.get("body") or ""} for k in found]
+
+    def attach(self, issue: Record, parent: int) -> None:
+        """Make the issue a sub-issue of `parent`. A failed attach keeps the issue filed; the next run attaches it."""
         try:
-            self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+            try:
+                self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+            except GhError as err:
+                if "422" not in str(err):
+                    raise
+                # the parent is full: a closed sub-issue gives its place up, then the attach runs once more
+                for kid in self.kids(parent):
+                    if kid["state"] == "closed":
+                        self.call("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": kid["id"]})
+                self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
         except GhError as err:
-            if "422" not in str(err):
-                raise
-            # the epic is full: a closed sub-issue gives its place up, then the attach runs once more
-            for kid in self.call("GET", f"issues/{parent}/sub_issues?per_page=100", paginate=True):
-                if kid["state"] == "closed":
-                    self.call("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": kid["id"]})
-            self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+            print(f"WARN #{issue['number']} is filed but did not join #{parent}; the next run attaches it: {err}")
 
     def file(self, title: str, body: str) -> Record:
         if not TITLE_FORM.match(title):
             sys.exit(f"the title does not follow the form of the issue template: {title}")
-        self.need_epic()  # the parent exists before its first child
+        parent = self.need_night()["number"]  # the parent exists before its first child
         issue = self.call("POST", "issues", {"title": title, "body": body, "labels": ["bug", "testing"]})
-        self.attach(issue)
+        self.attach(issue, parent)
         return issue
 
     def close(self, issue: Record, text: str, reason: str) -> None:
@@ -710,13 +785,82 @@ class Reporter:
         self.call("POST", f"issues/{issue['number']}/comments", {"body": text})
 
     def adopt_unattached(self, issues: list[Record]) -> None:
-        """An issue that a failed attach left outside the epic joins it on the next run."""
-        if self.epic:
-            kids = self.call("GET", f"issues/{self.epic['number']}/sub_issues?per_page=100", paginate=True)
-            attached = {k["number"] for k in kids}
-            for issue in issues:
-                if issue["number"] not in attached:
-                    self.attach(issue)
+        """An issue with no parent, which a failed attach left, joins the summary of this day on the next run.
+
+        An issue that has a parent keeps it, whichever issue that is, so no run moves a regression to another day.
+        """
+        for issue in issues:
+            if issue.get("parent_issue_url", "") is None:
+                self.attach(issue, self.need_night()["number"])
+
+    def earlier(self, issue: Record, day: str) -> bool:
+        """Whether the issue was filed before `day`: its summary is of an earlier day, or its parent is no summary.
+
+        An issue with no parent is not listed; the next run attaches it to the summary of its day.
+        """
+        m = PARENT_URL.search(issue.get("parent_issue_url") or "")
+        if not m:
+            return False
+        parent = next((n for n in self.nights if n["number"] == int(m[1])), None)
+        return parent is None or (night_day(parent) or "") < day
+
+    def night_head(self, day: str, states: list[Record], mark: str) -> str:
+        """The part of a summary that a run of its day writes: what was found, and the commits and run it read."""
+        run = NIGHT_MARK.fullmatch(mark)
+        sha = run[2] if run else self.a.commit
+        found = (
+            f"The corpus word check found new word regressions on main on {short_day(day)}. "
+            "Each one is a sub-issue of this issue."
+        )
+        read = f"The nightly run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, sha)}."
+        refs = {s["ref"] for s in states if s.get("ref")}
+        if len(refs) == 1:
+            read += f" It compared the words with the reference at commit {commit_link(self.a.repo, refs.pop())}."
+        return f"{found}\n\n{read}"
+
+    def night_body(self, head: str, still: list[Record], mark: str) -> str:
+        """A summary: its head, the open regressions of earlier nights as links, and the marker."""
+        root = self.need_epic()["number"]
+        parts = [head]
+        if still:
+            parts.append("\n".join([STILL_HEAD, "", *[f"- #{i['number']} {i['title']}" for i in still]]))
+        parts.append(
+            f"The open regressions of every night are on #{root}. This issue closes when all of its sub-issues are closed."
+        )
+        return "\n\n".join(parts) + f"\n\n{mark}\n"
+
+    def refresh_nights(self, *, created_only: bool = False) -> None:
+        """Keep the summary issues in step with their sub-issues.
+
+        A whole run closes a summary of an earlier day that has no open sub-issue, and rewrites the list of every
+        other open summary. A push, or a run that failed as a whole, rewrites only the summary that it created. No run
+        changes a summary that a newer commit opened. ~keep
+        """
+        mine = self.created
+        nights = [n for n in self.nights if n is mine] if created_only or self.partial else list(self.nights)
+        if not nights:
+            return
+        groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
+        for night in nights:
+            mark = NIGHT_MARK.search(night["body"])
+            day = mark[1]
+            if night is not mine and self.newer_than_run(mark[2]):
+                continue
+            kids = self.kids(night["number"])
+            if night is not mine and day < self.day and kids and all(k["state"] == "closed" for k in kids):
+                self.close(night, "Every regression of this night is closed.", "completed")
+                continue
+            held = {k["number"] for k in kids}
+            still = [g for g in groups if g["number"] not in held and self.earlier(g, day)]
+            if night is mine:
+                states = [decode_state(k["body"]) for k in kids if "<!-- corpus-regression: " in k["body"]]
+                head = self.night_head(day, states, mark[0])
+            else:
+                head = night["body"].split("\n\n" + STILL_HEAD)[0].split("\n\nThe open regressions of every night")[0]
+            body = self.night_body(head, still, mark[0])
+            if body != night["body"]:
+                self.call("PATCH", f"issues/{night['number']}", {"body": body})
+                night["body"] = body
 
     def report_failure(self, failures: list[str], run_issues: list[Record]) -> None:
         """A run that failed as a whole files one run issue, and one comment when the failure changes."""
@@ -724,8 +868,9 @@ class Reporter:
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
         if not run_issues:
             mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
-            title = f"bug(ci): the corpus word check run failed on {self.a.commit[:7]}"
-            self.file(title, f"{text}\n\nRun: {self.a.run_url}{mark}")
+            title = f"bug(ci): the corpus word check failed on {short_day(self.day)}"
+            run = f"The run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, self.a.commit)}."
+            self.file(title, f"{text}\n\n{run}\n\nRun: {self.a.run_url}{mark}")
         elif f" {digest} -->" not in run_issues[0]["body"]:
             # A push never changes a run issue, and no report changes one that a newer commit filed. ~keep
             filed_at = re.search(r"corpus-regression-run: (\w+)", run_issues[0]["body"])[1]
@@ -771,10 +916,11 @@ class Reporter:
                 "ref": ref,
                 "red": self.a.commit,
                 "between": between,
+                "night": self.day,
                 "docs": {r["path"]: r["kind"] for r in group},
                 "rows": {r["path"]: row_digest(r) for r in group},
             }
-            title = group_title(mime, group, self.a.commit)
+            title = group_title(mime, group)
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
@@ -829,15 +975,21 @@ class Reporter:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
-        epics = [i for i in self.open_issues("epic") if i["title"] == EPIC_TITLE]
+        labelled = self.open_issues("epic")
+        epics = [i for i in labelled if i["title"] == EPIC_TITLE]
         self.epic = epics[0] if epics else None
         marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
         if marker and not self.descends_from(marker[1]):
             print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
             return
+        self.day = self.run_day()
+        # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
+        self.nights = [i for i in labelled if night_day(i)]
+        self.tonight = next((i for i in self.nights if night_day(i) == self.day), None)
         self.adopt_unattached([*groups, *run_issues])
         if failures:
             self.report_failure(failures, run_issues)
+            self.refresh_nights(created_only=True)
             return
         applied = marker[1] if marker else None
         # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
@@ -865,6 +1017,7 @@ class Reporter:
             if r["path"] not in taken:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
+        self.refresh_nights()
 
 
 def cmd_report(a: argparse.Namespace) -> int:
