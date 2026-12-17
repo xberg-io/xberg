@@ -956,6 +956,17 @@ mod tests {
         drop(request);
         assert_eq!(slots.available_permits(), 1);
     }
+
+    #[test]
+    fn should_let_an_empty_queue_reserve_more_than_the_byte_budget() {
+        let store = JobStore::with_execution_slots(None).with_max_queued_bytes(Some(5));
+
+        let first = store.reserve_bytes(6).expect("an empty queue takes a job of any size");
+        assert!(store.reserve_bytes(1).is_none(), "a held queue stays within the budget");
+        drop(first);
+        assert_eq!(store.queued_bytes(), 0);
+        assert!(store.reserve_bytes(6).is_some());
+    }
 }
 
 #[test]
