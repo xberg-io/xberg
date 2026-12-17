@@ -1363,7 +1363,7 @@ def test_publish_docker_builds_each_dockerfile_with_its_own_onnx_runtime_pin() -
     root = WORKFLOW.parents[2]
     action = (root / ORT_ACTION / "action.yml").read_text()
     [default] = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
-    dockerfiles = sorted(set(re.findall(r"dockerfile: (docker/Dockerfile[.\w-]+)", text)))
+    dockerfiles = sorted(set(re.findall(r"(?:dockerfile|file): (docker/Dockerfile[.\w-]+)", text)))
     pinned = {
         name: re.findall(r"(?m)^ARG ONNXRUNTIME_VERSION=(\S+)$", (root / name).read_text()) for name in dockerfiles
     }
@@ -1447,7 +1447,38 @@ def test_xberg_unit_artifacts_are_reclaimed_before_workspace_tests() -> None:
     xberg = script.index('cargo test --locked --no-fail-fast -p xberg --features "$xberg_test_features"')
     workspace = script.index('echo "=== cargo test --workspace (all features, excluding xberg) ==="', xberg)
     between = script[xberg:workspace]
-    assert re.search(r"(?m)^  cargo clean -p xberg \|\| exit$", between) is not None
+    assert re.search(r"(?m)^ +cargo clean -p xberg \|\| exit$", between) is not None
+
+
+def test_rust_unit_shards_cover_every_phase_and_integration_slice_once_per_os() -> None:
+    workflow_text = (WORKFLOW.parent / "ci-rust.yaml").read_text()
+    jobs = yaml.safe_load(workflow_text)["jobs"]
+    legs = jobs["rust-tests"]["strategy"]["matrix"]["include"]
+    assert legs, "the rust-tests matrix lists no legs"
+    counts = set()
+    for os_name in sorted({leg["os"] for leg in legs}):
+        own = [leg for leg in legs if leg["os"] == os_name]
+        phases = [phase for leg in own for phase in leg["phases"].split(",")]
+        assert sorted(phases.count(p) for p in ("lib", "workspace")) == [1, 1], (os_name, phases)
+        assert set(phases) == {"lib", "integration", "workspace"}, (os_name, phases)
+        assert len({leg["leg"] for leg in own}) == len(own), f"{os_name} repeats a leg name"
+        assert sum(1 for leg in own if leg["doctests"]) == 1, f"{os_name} must run doctests in exactly one leg"
+        specs = [leg["shard"] for leg in own if "integration" in leg["phases"].split(",")]
+        parsed = [tuple(map(int, spec.split("/"))) for spec in specs]
+        count = parsed[0][1]
+        assert {c for _, c in parsed} == {count}, (os_name, specs)
+        assert sorted(i for i, _ in parsed) == list(range(count)), f"{os_name} integration shards {specs}"
+        counts.add(count)
+    checked = re.search(r"check-test-shards\.sh ([0-9 ]+)$", jobs["rust-test-shard-coverage"]["steps"][-1]["run"])
+    assert checked is not None
+    assert counts == set(map(int, checked[1].split())), "the coverage job must check every shard count in the matrix"
+    step = [s for s in jobs["rust-tests"]["steps"] if s.get("name", "").startswith("Run tests")]
+    assert len(step) == 1
+    assert step[0]["env"]["XBERG_TEST_PHASES"] == "${{ matrix.phases }}"
+    assert step[0]["env"]["XBERG_TEST_SHARD"] == "${{ matrix.shard }}"
+    assert not any(s.get("name") in ("Run tests", "Run doctests") for s in jobs["rust"]["steps"]), (
+        "the lint job must not repeat the unit suite or the doctests"
+    )
 
 
 def test_rust_ci_enables_bundled_oem_regressions_on_every_platform() -> None:
@@ -1669,7 +1700,7 @@ def test_memory_heavy_e2e_native_builds_use_thin_lto() -> None:
     assert environment is not None, "e2e job does not configure the nested JNI Cargo build"
     setting = re.search(r"CARGO_PROFILE_RELEASE_LTO: \$\{\{ (.*?) \}\}", environment[1])
     assert setting is not None, "nested JNI build inherits memory-intensive fat LTO"
-    for language, expected in (("kotlin-android", "thin"), ("swift", "thin"), ("java", "fat")):
+    for language, expected in (("kotlin-android", "thin"), ("swift", "thin"), ("dart", "thin"), ("java", "fat")):
         assert evaluate_expression(setting[1], {"matrix": {"lang": language}}) == expected
 
 
@@ -2258,12 +2289,12 @@ def test_docker_arm64_core_and_full_build_with_thin_lto() -> None:
     entries = matrix_entries(block)
     assert {entry["platform"]["name"] for entry in entries} == {"amd64", "arm64"}
     contexts = [({"matrix": entry}, entry["platform"]["name"] == "arm64") for entry in entries]
-    [test_build] = [s for s in block["steps"] if s.get("name") == "Build test image"]
     # #3301 builds each image once through build-push-action, so the LTO argument moved from the
     # retired `run` step into the action's build-args. ~keep
-    assert_thin_only_on_arm64(lto_selector(test_build["with"]["build-args"]), contexts)
-    [push] = [s for s in block["steps"] if s.get("name") == "Build and push by digest"]
-    assert_thin_only_on_arm64(lto_selector(push["with"]["build-args"]), contexts)
+    builds = [s for s in block["steps"] if str(s.get("uses", "")).startswith("docker/build-push-action")]
+    assert len(builds) == 8, [s.get("name") for s in builds]
+    for build in builds:
+        assert_thin_only_on_arm64(lto_selector(build["with"]["build-args"]), contexts)
     for dockerfile in ("Dockerfile.core", "Dockerfile.full"):
         assert_dockerfile_exports_lto_before(dockerfile, "cargo build --release --package xberg-cli")
 

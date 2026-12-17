@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use crate::types::annotations::PdfAnnotation;
 use crate::types::document_structure::AnnotationKind;
-use crate::types::internal::{ElementKind, InternalDocument};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
 use super::common::{
     FootnoteCollector, NestingKind, RenderState, annotated_math, annotation_display_text, annotation_type_label,
@@ -50,298 +50,34 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
         }
 
         match elem.kind {
-            ElementKind::Title => {
-                let text = render_djot_heading_text(&elem.text, &elem.annotations);
-                let block = format!("# {}\n\n", text);
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::Heading { level } => {
-                let hashes = "#".repeat(level as usize);
-                let text = render_djot_heading_text(&elem.text, &elem.annotations);
-                let block = format!("{} {}\n\n", hashes, text);
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::Paragraph => {
-                if let Some(lines) =
-                    crate::rendering::common::marked_row_lines(&elem.text, &elem.annotations, elem.attributes.as_ref())
-                {
-                    for line in lines {
-                        let block = format!("{}\n\n", escape_block_prefix(&render_djot_inline(line, &[]), true));
-                        push_with_bq(&mut out, &block, bq_depth);
-                    }
-                } else {
-                    let text = render_djot_annotated(&elem.text, &elem.annotations);
-                    let block = format!("{text}\n\n");
-                    push_with_bq(&mut out, &block, bq_depth);
-                }
-            }
-            ElementKind::ListItem { ordered } => {
-                let list_depth = state.list_depth();
-                let indent = "  ".repeat(list_depth.saturating_sub(1));
-                let text = render_djot_annotated(&elem.text, &elem.annotations);
-                let source_label = elem.list_item_source_label().filter(|label| !label.is_empty());
-                let mut block = String::with_capacity(indent.len() + text.len() + 8);
-                block.push_str(&indent);
-                if ordered {
-                    block.push_str(&djot_ordered_marker(state.next_list_number(), source_label));
-                } else if let Some(label) = source_label {
-                    block.push_str("- ");
-                    block.push_str(label);
-                    block.push(' ');
-                } else {
-                    block.push_str("- ");
-                };
-                block.push_str(&text);
-                block.push('\n');
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::Code => {
-                let lang = get_language(elem).unwrap_or("");
-                let mut block = format!("```{}\n{}", lang, elem.text);
-                if !elem.text.ends_with('\n') {
-                    block.push('\n');
-                }
-                block.push_str("```\n\n");
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::Formula => {
-                let mut block = format!("$$\n{}", elem.text);
-                if !elem.text.ends_with('\n') {
-                    block.push('\n');
-                }
-                block.push_str("$$\n\n");
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::Table { table_index } => {
-                if let Some(table) = doc.tables.get(table_index as usize) {
-                    if doc.table_anchors
-                        && let Some(table_id) = table.table_id.as_deref()
-                    {
-                        let anchor = format!("[TABLE:{table_id}]\n\n");
-                        push_with_bq(&mut out, &anchor, bq_depth);
-                    }
-                    let table_str = if !table.cells.is_empty() {
-                        render_cells_djot(&table.cells, elem.attributes.as_ref())
-                    } else {
-                        table.markdown.clone()
-                    };
-                    if !table_str.trim().is_empty() {
-                        let block = format!("{}\n", table_str);
-                        push_with_bq(&mut out, &block, bq_depth);
-                    }
-                }
-            }
+            ElementKind::ListItem { ordered } => push_list_item(&mut out, elem, ordered, &mut state, bq_depth),
+            ElementKind::Table { table_index } => push_table(&mut out, doc, elem, table_index, bq_depth),
             ElementKind::Image { image_index } => {
-                let image = doc.images.get(image_index as usize);
-                let desc = image
-                    .and_then(|img| img.description.as_deref())
-                    .unwrap_or(elem.text.as_str());
-
-                if image.is_none() && desc.is_empty() {
+                if !push_image(&mut out, doc, elem, image_index, bq_depth) {
                     continue;
-                }
-
-                let url = image
-                    .and_then(|img| {
-                        if !img.data.is_empty() {
-                            Some(format!("image_{}.{}", image_index, img.format))
-                        } else {
-                            img.source_path.as_deref().and_then(safe_image_url).map(str::to_owned)
-                        }
-                    })
-                    .unwrap_or_default();
-                let block = format!("![{}]({})\n\n", desc, url);
-                push_with_bq(&mut out, &block, bq_depth);
-
-                if elem.should_render_image_ocr()
-                    && let Some(ocr_result) = image.and_then(|img| img.ocr_result.as_ref())
-                    && !ocr_result.content.is_empty()
-                {
-                    let markup = match ocr_result.metadata.output_format.as_deref() {
-                        Some(format) => matches!(format, "markdown" | "djot"),
-                        None => matches!(
-                            ocr_result.mime_type.as_ref(),
-                            "text/markdown" | "text/djot" | "text/x-djot"
-                        ),
-                    };
-                    let content = if markup {
-                        Cow::Borrowed(ocr_result.content.as_str())
-                    } else {
-                        Cow::Owned(escape_text_lines(&ocr_result.content))
-                    };
-                    let block = format!("{content}\n\n");
-                    push_with_bq(&mut out, &block, bq_depth);
                 }
             }
             ElementKind::FootnoteRef => {
                 if let Some(n) = footnotes.ref_number(i as u32) {
-                    let marker = format!("[^{n}]");
-                    // Appended to the end of `out`, the marker started the next block instead.
-                    match inline_block_end {
-                        Some(end) => {
-                            out.insert_str(end, &marker);
-                            inline_block_end = Some(end + marker.len());
-                        }
-                        None => {
-                            push_with_bq(&mut out, &format!("{marker}\n\n"), bq_depth);
-                            inline_block_end = Some(block_text_end(&out, bq_depth));
-                        }
-                    }
+                    push_footnote_marker(&mut out, &mut inline_block_end, n, bq_depth);
                 }
-            }
-            ElementKind::FootnoteDefinition => {}
-            ElementKind::CommentRef => {}
-            ElementKind::CommentDefinition => {}
-            ElementKind::Citation => {}
-            ElementKind::PageBreak => {}
-            ElementKind::Slide { number: _ } => {
-                if elem.text.is_empty() {
-                    push_with_bq(&mut out, "\n---\n\n", bq_depth);
-                } else {
-                    let text = render_djot_heading_text(&elem.text, &elem.annotations);
-                    let mut block = String::with_capacity(12 + text.len());
-                    block.push_str("\n---\n\n## ");
-                    block.push_str(&text);
-                    block.push_str("\n\n");
-                    push_with_bq(&mut out, &block, bq_depth);
-                }
-            }
-            ElementKind::DefinitionTerm => {
-                let text = render_djot_annotated(&elem.text, &elem.annotations);
-                let block = format!("{}\n", text);
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::DefinitionDescription => {
-                let text = render_djot_annotated(&elem.text, &elem.annotations);
-                let block = format!(": {}\n\n", text);
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::Admonition => {
-                let kind = get_admonition_kind(elem);
-                let title = get_admonition_title(elem);
-                let text = render_djot_annotated(&elem.text, &elem.annotations);
-
-                let mut block = String::with_capacity(kind.len() + text.len() + 32);
-                block.push_str("::: ");
-                block.push_str(kind);
-                block.push('\n');
-                if let Some(t) = title {
-                    block.push_str("**");
-                    block.push_str(t);
-                    block.push_str("**\n\n");
-                }
-                if !text.is_empty() {
-                    block.push_str(&text);
-                    block.push('\n');
-                }
-                block.push_str(":::\n\n");
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::RawBlock => {
-                let mut block = elem.text.clone();
-                ensure_trailing_newline(&mut block);
-                block.push('\n');
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::MetadataBlock => {
-                let entries = parse_metadata_entries(&elem.text);
-                let mut block = String::new();
-                for (key, value) in &entries {
-                    block.push('*');
-                    block.push_str(key);
-                    block.push_str("*: ");
-                    block.push_str(value);
-                    block.push('\n');
-                }
-                if entries.is_empty() && !elem.text.is_empty() {
-                    block.push_str(&escape_text_lines(&elem.text));
-                    ensure_trailing_newline(&mut block);
-                }
-                block.push('\n');
-                push_with_bq(&mut out, &block, bq_depth);
-            }
-            ElementKind::OcrText { .. } => {
-                let text = render_djot_annotated(&elem.text, &elem.annotations);
-                let block = format!("{text}\n\n");
-                push_with_bq(&mut out, &block, bq_depth);
             }
             ElementKind::ListStart { ordered } => {
                 state.push_container(NestingKind::List { ordered, item_count: 0 }, elem.depth);
             }
-            ElementKind::ListEnd => {}
-            ElementKind::QuoteStart => {
-                state.push_container(NestingKind::BlockQuote, elem.depth);
-            }
-            ElementKind::QuoteEnd => {}
-            ElementKind::GroupStart => {
-                state.push_container(NestingKind::Group, elem.depth);
-            }
-            ElementKind::GroupEnd => {}
+            ElementKind::QuoteStart => state.push_container(NestingKind::BlockQuote, elem.depth),
+            ElementKind::GroupStart => state.push_container(NestingKind::Group, elem.depth),
+            _ => push_block(&mut out, elem, bq_depth),
         }
 
         if matches!(elem.kind, ElementKind::ListItem { .. }) {
             after_list_item = true;
         }
 
-        inline_block_end = match elem.kind {
-            ElementKind::Title
-            | ElementKind::Heading { .. }
-            | ElementKind::Paragraph
-            | ElementKind::ListItem { .. }
-            | ElementKind::DefinitionTerm
-            | ElementKind::DefinitionDescription
-            | ElementKind::OcrText { .. }
-                if !elem.text.is_empty() =>
-            {
-                Some(block_text_end(&out, bq_depth))
-            }
-            // Nothing of these is written in the flow, so the last block stays the last one.
-            ElementKind::FootnoteRef
-            | ElementKind::FootnoteDefinition
-            | ElementKind::CommentRef
-            | ElementKind::CommentDefinition
-            | ElementKind::Citation
-            | ElementKind::PageBreak => inline_block_end,
-            _ => None,
-        };
+        inline_block_end = inline_block_end_after(elem, &out, bq_depth, inline_block_end);
     }
 
-    let defs = footnotes.definitions();
-    if !defs.is_empty() {
-        out.push('\n');
-        for entry in defs {
-            out.push_str("[^");
-            out.push_str(&entry.number.to_string());
-            out.push_str("]: ");
-            out.push_str(&render_djot_annotated(&entry.text, &entry.annotations));
-            out.push_str("\n\n");
-        }
-    }
-
-    for elem in &doc.elements {
-        if elem.kind == ElementKind::Citation {
-            let key = elem.anchor.as_deref().unwrap_or("?");
-            out.push_str("[^");
-            out.push_str(key);
-            out.push_str("]: ");
-            out.push_str(&escape_text_lines(&elem.text));
-            out.push_str("\n\n");
-        }
-    }
-
-    // Comment definitions (#300) aren't tracked by `FootnoteCollector`, so surface
-    // them the same way `Citation` is above — keyed by anchor rather than assigned
-    // a sequential number — instead of silently dropping the comment body.
-    for elem in &doc.elements {
-        if elem.kind == ElementKind::CommentDefinition {
-            let key = elem.anchor.as_deref().unwrap_or("?");
-            out.push_str("[^");
-            out.push_str(key);
-            out.push_str("]: ");
-            out.push_str(&render_djot_annotated(&elem.text, &elem.annotations));
-            out.push_str("\n\n");
-        }
-    }
+    push_definitions(&mut out, doc, &footnotes);
 
     if let Some(annotations) = doc.annotations.as_deref() {
         let block = render_annotations_djot(annotations);
@@ -354,6 +90,299 @@ pub(crate) fn render_djot(doc: &InternalDocument) -> String {
     }
 
     finalize_output(out)
+}
+
+/// Write an element whose markup depends on nothing but the element itself. Ends of containers,
+/// definitions written after the body and page breaks write nothing.
+fn push_block(out: &mut String, elem: &InternalElement, bq_depth: usize) {
+    let block = match elem.kind {
+        ElementKind::Title => format!("# {}\n\n", render_djot_heading_text(&elem.text, &elem.annotations)),
+        ElementKind::Heading { level } => {
+            let hashes = "#".repeat(level as usize);
+            let text = render_djot_heading_text(&elem.text, &elem.annotations);
+            format!("{} {}\n\n", hashes, text)
+        }
+        ElementKind::Paragraph => return push_paragraph(out, elem, bq_depth),
+        ElementKind::Code => fenced_block(&format!("```{}", get_language(elem).unwrap_or("")), &elem.text, "```"),
+        ElementKind::Formula => fenced_block("$$", &elem.text, "$$"),
+        ElementKind::Slide { number: _ } => slide_block(elem),
+        ElementKind::DefinitionTerm => format!("{}\n", render_djot_annotated(&elem.text, &elem.annotations)),
+        ElementKind::DefinitionDescription => {
+            format!(": {}\n\n", render_djot_annotated(&elem.text, &elem.annotations))
+        }
+        ElementKind::Admonition => admonition_block(elem),
+        ElementKind::RawBlock => {
+            let mut block = elem.text.clone();
+            ensure_trailing_newline(&mut block);
+            block.push('\n');
+            block
+        }
+        ElementKind::MetadataBlock => metadata_block(&elem.text),
+        ElementKind::OcrText { .. } => format!("{}\n\n", render_djot_annotated(&elem.text, &elem.annotations)),
+        // Written by the caller, after the body, or not at all.
+        ElementKind::ListItem { .. }
+        | ElementKind::Table { .. }
+        | ElementKind::Image { .. }
+        | ElementKind::FootnoteRef
+        | ElementKind::FootnoteDefinition
+        | ElementKind::CommentRef
+        | ElementKind::CommentDefinition
+        | ElementKind::Citation
+        | ElementKind::PageBreak
+        | ElementKind::ListStart { .. }
+        | ElementKind::ListEnd
+        | ElementKind::QuoteStart
+        | ElementKind::QuoteEnd
+        | ElementKind::GroupStart
+        | ElementKind::GroupEnd => return,
+    };
+    push_with_bq(out, &block, bq_depth);
+}
+
+fn push_paragraph(out: &mut String, elem: &InternalElement, bq_depth: usize) {
+    if let Some(lines) =
+        crate::rendering::common::marked_row_lines(&elem.text, &elem.annotations, elem.attributes.as_ref())
+    {
+        for line in lines {
+            let block = format!("{}\n\n", escape_block_prefix(&render_djot_inline(line, &[]), true));
+            push_with_bq(out, &block, bq_depth);
+        }
+    } else {
+        let text = render_djot_annotated(&elem.text, &elem.annotations);
+        push_with_bq(out, &format!("{text}\n\n"), bq_depth);
+    }
+}
+
+/// `text` between an opening and a closing fence line.
+fn fenced_block(opening: &str, text: &str, closing: &str) -> String {
+    let mut block = format!("{opening}\n{text}");
+    if !text.ends_with('\n') {
+        block.push('\n');
+    }
+    block.push_str(closing);
+    block.push_str("\n\n");
+    block
+}
+
+/// A thematic break, followed by the slide's title as a heading when it has one.
+fn slide_block(elem: &InternalElement) -> String {
+    if elem.text.is_empty() {
+        return "\n---\n\n".to_string();
+    }
+    let text = render_djot_heading_text(&elem.text, &elem.annotations);
+    format!("\n---\n\n## {text}\n\n")
+}
+
+fn admonition_block(elem: &InternalElement) -> String {
+    let kind = get_admonition_kind(elem);
+    let title = get_admonition_title(elem);
+    let text = render_djot_annotated(&elem.text, &elem.annotations);
+
+    let mut block = String::with_capacity(kind.len() + text.len() + 32);
+    block.push_str("::: ");
+    block.push_str(kind);
+    block.push('\n');
+    if let Some(t) = title {
+        block.push_str("**");
+        block.push_str(t);
+        block.push_str("**\n\n");
+    }
+    if !text.is_empty() {
+        block.push_str(&text);
+        block.push('\n');
+    }
+    block.push_str(":::\n\n");
+    block
+}
+
+fn metadata_block(text: &str) -> String {
+    let entries = parse_metadata_entries(text);
+    let mut block = String::new();
+    for (key, value) in &entries {
+        block.push('*');
+        block.push_str(key);
+        block.push_str("*: ");
+        block.push_str(value);
+        block.push('\n');
+    }
+    if entries.is_empty() && !text.is_empty() {
+        block.push_str(&escape_text_lines(text));
+        ensure_trailing_newline(&mut block);
+    }
+    block.push('\n');
+    block
+}
+
+fn push_list_item(out: &mut String, elem: &InternalElement, ordered: bool, state: &mut RenderState, bq_depth: usize) {
+    let list_depth = state.list_depth();
+    let indent = "  ".repeat(list_depth.saturating_sub(1));
+    let text = render_djot_annotated(&elem.text, &elem.annotations);
+    let source_label = elem.list_item_source_label().filter(|label| !label.is_empty());
+    let mut block = String::with_capacity(indent.len() + text.len() + 8);
+    block.push_str(&indent);
+    if ordered {
+        block.push_str(&djot_ordered_marker(state.next_list_number(), source_label));
+    } else if let Some(label) = source_label {
+        block.push_str("- ");
+        block.push_str(label);
+        block.push(' ');
+    } else {
+        block.push_str("- ");
+    };
+    block.push_str(&text);
+    block.push('\n');
+    push_with_bq(out, &block, bq_depth);
+}
+
+fn push_table(out: &mut String, doc: &InternalDocument, elem: &InternalElement, table_index: u32, bq_depth: usize) {
+    let Some(table) = doc.tables.get(table_index as usize) else {
+        return;
+    };
+    if doc.table_anchors
+        && let Some(table_id) = table.table_id.as_deref()
+    {
+        push_with_bq(out, &format!("[TABLE:{table_id}]\n\n"), bq_depth);
+    }
+    let table_str = if !table.cells.is_empty() {
+        render_cells_djot(&table.cells, elem.attributes.as_ref())
+    } else {
+        table.markdown.clone()
+    };
+    if !table_str.trim().is_empty() {
+        push_with_bq(out, &format!("{}\n", table_str), bq_depth);
+    }
+}
+
+/// Write an image and its OCR text. Returns `false` when there is neither an image nor a
+/// description, so nothing was written.
+fn push_image(
+    out: &mut String,
+    doc: &InternalDocument,
+    elem: &InternalElement,
+    image_index: u32,
+    bq_depth: usize,
+) -> bool {
+    let image = doc.images.get(image_index as usize);
+    let desc = image
+        .and_then(|img| img.description.as_deref())
+        .unwrap_or(elem.text.as_str());
+
+    if image.is_none() && desc.is_empty() {
+        return false;
+    }
+
+    let url = image
+        .and_then(|img| {
+            if !img.data.is_empty() {
+                Some(format!("image_{}.{}", image_index, img.format))
+            } else {
+                img.source_path.as_deref().and_then(safe_image_url).map(str::to_owned)
+            }
+        })
+        .unwrap_or_default();
+    push_with_bq(out, &format!("![{}]({})\n\n", desc, url), bq_depth);
+
+    if elem.should_render_image_ocr()
+        && let Some(ocr_result) = image.and_then(|img| img.ocr_result.as_ref())
+        && !ocr_result.content.is_empty()
+    {
+        let markup = match ocr_result.metadata.output_format.as_deref() {
+            Some(format) => matches!(format, "markdown" | "djot"),
+            None => matches!(
+                ocr_result.mime_type.as_ref(),
+                "text/markdown" | "text/djot" | "text/x-djot"
+            ),
+        };
+        let content = if markup {
+            Cow::Borrowed(ocr_result.content.as_str())
+        } else {
+            Cow::Owned(escape_text_lines(&ocr_result.content))
+        };
+        push_with_bq(out, &format!("{content}\n\n"), bq_depth);
+    }
+    true
+}
+
+fn push_footnote_marker(out: &mut String, inline_block_end: &mut Option<usize>, number: u32, bq_depth: usize) {
+    let marker = format!("[^{number}]");
+    // Appended to the end of `out`, the marker started the next block instead.
+    match *inline_block_end {
+        Some(end) => {
+            out.insert_str(end, &marker);
+            *inline_block_end = Some(end + marker.len());
+        }
+        None => {
+            push_with_bq(out, &format!("{marker}\n\n"), bq_depth);
+            *inline_block_end = Some(block_text_end(out, bq_depth));
+        }
+    }
+}
+
+/// Write the footnote, citation and comment definitions after the body.
+fn push_definitions(out: &mut String, doc: &InternalDocument, footnotes: &FootnoteCollector) {
+    let defs = footnotes.definitions();
+    if !defs.is_empty() {
+        out.push('\n');
+        for entry in defs {
+            let text = render_djot_annotated(&entry.text, &entry.annotations);
+            push_definition(out, &entry.number.to_string(), &text);
+        }
+    }
+
+    for elem in &doc.elements {
+        if elem.kind == ElementKind::Citation {
+            let key = elem.anchor.as_deref().unwrap_or("?");
+            push_definition(out, key, &escape_text_lines(&elem.text));
+        }
+    }
+
+    // Comment definitions (#300) aren't tracked by `FootnoteCollector`, so surface
+    // them the same way `Citation` is above — keyed by anchor rather than assigned
+    // a sequential number — instead of silently dropping the comment body.
+    for elem in &doc.elements {
+        if elem.kind == ElementKind::CommentDefinition {
+            let key = elem.anchor.as_deref().unwrap_or("?");
+            push_definition(out, key, &render_djot_annotated(&elem.text, &elem.annotations));
+        }
+    }
+}
+
+fn push_definition(out: &mut String, key: &str, text: &str) {
+    out.push_str("[^");
+    out.push_str(key);
+    out.push_str("]: ");
+    out.push_str(text);
+    out.push_str("\n\n");
+}
+
+/// Where a footnote marker following `elem` goes, given where one would have gone before it.
+fn inline_block_end_after(
+    elem: &InternalElement,
+    out: &str,
+    bq_depth: usize,
+    previous: Option<usize>,
+) -> Option<usize> {
+    match elem.kind {
+        ElementKind::Title
+        | ElementKind::Heading { .. }
+        | ElementKind::Paragraph
+        | ElementKind::ListItem { .. }
+        | ElementKind::DefinitionTerm
+        | ElementKind::DefinitionDescription
+        | ElementKind::OcrText { .. }
+            if !elem.text.is_empty() =>
+        {
+            Some(block_text_end(out, bq_depth))
+        }
+        // Nothing of these is written in the flow, so the last block stays the last one.
+        ElementKind::FootnoteRef
+        | ElementKind::FootnoteDefinition
+        | ElementKind::CommentRef
+        | ElementKind::CommentDefinition
+        | ElementKind::Citation
+        | ElementKind::PageBreak => previous,
+        _ => None,
+    }
 }
 
 /// Whether `kind` writes a block of its own, as opposed to a list item, a container start or
@@ -412,49 +441,10 @@ fn escape_block_prefix(text: &str, literal_row: bool) -> Cow<'_, str> {
     let range = if literal_row {
         0..text.len()
     } else {
-        let first_line = text.split_once('\n').map_or(text, |(line, _)| line);
-        let line = first_line.trim_start();
-        let indent = first_line.len() - line.len();
-        let prefix_end = line.find(char::is_whitespace).unwrap_or(line.len());
-        let prefix = &line[..prefix_end];
-        if !prefix.starts_with(|c: char| c.is_ascii_punctuation()) && !prefix.ends_with(['.', ')']) {
-            return text.into();
-        }
-
-        let mut events = jotdown::Parser::new(first_line).into_offset_iter();
-        let block = events.nth(1);
-        let paragraph = matches!(
-            block,
-            Some((jotdown::Event::Start(jotdown::Container::Paragraph, _), _))
-        );
-        let attributes_end = if line.starts_with('{') {
-            leading_attributes_end(first_line, indent, block.as_ref(), events)
-        } else {
-            indent
-        };
-        if attributes_end > indent {
-            indent..attributes_end
-        } else if !paragraph
-            && line.starts_with('[')
-            && let Some(end) = line.find("]:")
-        {
-            // Escaping the opening bracket can activate underscores inside the label. ~keep
-            let mut escaped = text.to_string();
-            escaped.insert(indent + end + 1, '\\');
-            if line.starts_with("[^") {
-                escaped.insert(indent + 1, '\\');
-            }
-            return escaped.into();
-        } else if paragraph && prefix != "^" {
-            return text.into();
-        } else {
-            let end = match line.chars().next() {
-                Some('|') => 1,
-                Some(first @ ('`' | '~' | ':')) => line.len() - line.trim_start_matches(first).len(),
-                _ if matches!(block, Some((jotdown::Event::ThematicBreak(_), _))) => line.len(),
-                _ => prefix_end,
-            };
-            indent..indent + end
+        match block_opener(text) {
+            BlockOpener::Plain => return text.into(),
+            BlockOpener::Rewritten(escaped) => return escaped.into(),
+            BlockOpener::Escape(range) => range,
         }
     };
 
@@ -467,18 +457,8 @@ fn escape_block_prefix(text: &str, literal_row: bool) -> Cow<'_, str> {
     let mut chars = text[range.clone()].char_indices().peekable();
     while let Some((at, c)) = chars.next() {
         let escape = if literal_row {
-            let before_text = chars.peek().is_some_and(|(_, next)| !next.is_whitespace());
             row_start.as_ref().is_some_and(|run| run.contains(&at))
-                || matches!(c, '\\' | '`' | '*' | '_' | '{' | '}' | '[' | ']' | '^' | '~' | '<' | '"' | '\'')
-                // Jotdown and djot.js turn three literal dots into an ellipsis event
-                // (`…`) and keep one or two literal, so only every third dot of a run
-                // needs its escape; the escape token itself restarts the run. ~keep
-                || (c == '.' && dot_run == 2)
-                || (c == '-'
-                    && (previous == Some('-') || chars.peek().is_some_and(|(_, next)| *next == '-')))
-                || (c == ':' && before_text)
-                // djot.js opens these forms even after an escaped brace. ~keep
-                || (matches!(c, '+' | '=' | '-') && previous == Some('{'))
+                || needs_literal_escape(c, previous, chars.peek().map(|&(_, next)| next), dot_run)
         } else {
             c.is_ascii_punctuation() && c != '\\' && !already_escaped
         };
@@ -492,6 +472,77 @@ fn escape_block_prefix(text: &str, literal_row: bool) -> Cow<'_, str> {
     }
     escaped.push_str(&text[range.end..]);
     escaped.into()
+}
+
+/// Whether `c` of a literal row would be read as markup where it stands.
+fn needs_literal_escape(c: char, previous: Option<char>, next: Option<char>, dot_run: usize) -> bool {
+    let before_text = next.is_some_and(|next| !next.is_whitespace());
+    matches!(c, '\\' | '`' | '*' | '_' | '{' | '}' | '[' | ']' | '^' | '~' | '<' | '"' | '\'')
+        // Jotdown and djot.js turn three literal dots into an ellipsis event
+        // (`…`) and keep one or two literal, so only every third dot of a run
+        // needs its escape; the escape token itself restarts the run. ~keep
+        || (c == '.' && dot_run == 2)
+        || (c == '-' && (previous == Some('-') || next == Some('-')))
+        || (c == ':' && before_text)
+        // djot.js opens these forms even after an escaped brace. ~keep
+        || (matches!(c, '+' | '=' | '-') && previous == Some('{'))
+}
+
+/// How the first line of a block of prose would be read.
+enum BlockOpener {
+    /// As a paragraph: nothing to escape.
+    Plain,
+    /// As another block; the whole text, escaped.
+    Rewritten(String),
+    /// As another block; the bytes whose punctuation has to be escaped.
+    Escape(std::ops::Range<usize>),
+}
+
+fn block_opener(text: &str) -> BlockOpener {
+    let first_line = text.split_once('\n').map_or(text, |(line, _)| line);
+    let line = first_line.trim_start();
+    let indent = first_line.len() - line.len();
+    let prefix_end = line.find(char::is_whitespace).unwrap_or(line.len());
+    let prefix = &line[..prefix_end];
+    if !prefix.starts_with(|c: char| c.is_ascii_punctuation()) && !prefix.ends_with(['.', ')']) {
+        return BlockOpener::Plain;
+    }
+
+    let mut events = jotdown::Parser::new(first_line).into_offset_iter();
+    let block = events.nth(1);
+    let paragraph = matches!(
+        block,
+        Some((jotdown::Event::Start(jotdown::Container::Paragraph, _), _))
+    );
+    let attributes_end = if line.starts_with('{') {
+        leading_attributes_end(first_line, indent, block.as_ref(), events)
+    } else {
+        indent
+    };
+    if attributes_end > indent {
+        BlockOpener::Escape(indent..attributes_end)
+    } else if !paragraph
+        && line.starts_with('[')
+        && let Some(end) = line.find("]:")
+    {
+        // Escaping the opening bracket can activate underscores inside the label. ~keep
+        let mut escaped = text.to_string();
+        escaped.insert(indent + end + 1, '\\');
+        if line.starts_with("[^") {
+            escaped.insert(indent + 1, '\\');
+        }
+        BlockOpener::Rewritten(escaped)
+    } else if paragraph && prefix != "^" {
+        BlockOpener::Plain
+    } else {
+        let end = match line.chars().next() {
+            Some('|') => 1,
+            Some(first @ ('`' | '~' | ':')) => line.len() - line.trim_start_matches(first).len(),
+            _ if matches!(block, Some((jotdown::Event::ThematicBreak(_), _))) => line.len(),
+            _ => prefix_end,
+        };
+        BlockOpener::Escape(indent..indent + end)
+    }
 }
 
 fn leading_attributes_end<'a>(

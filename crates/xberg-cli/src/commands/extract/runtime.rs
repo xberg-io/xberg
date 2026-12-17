@@ -57,6 +57,40 @@ pub(super) fn block_on_extract_batch(
     block_on_shared(extract_batch_with_input_options(inputs, config), config)?
 }
 
+/// Bounded backlog of finished items between the extraction workers and the output writer.
+/// A slow writer stalls the workers instead of letting results pile up in memory.
+const STREAM_BACKLOG: usize = 4;
+
+/// Extract a batch and call `on_item` on the calling thread with each input's output as it
+/// completes. See [`xberg::engine::Engine::extract_batch_streaming`] for ordering and caching.
+pub(super) fn block_on_extract_batch_streaming(
+    inputs: Vec<ExtractInputWithOptions>,
+    config: &ExtractionConfig,
+    mut on_item: impl FnMut(ExtractionResult) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(STREAM_BACKLOG);
+    let thread_config = config.clone();
+    let driver = std::thread::spawn(move || {
+        let concurrency = thread_config.concurrency.clone();
+        let sink_sender = sender;
+        let future = xberg::core::extract::extract_batch_streaming(inputs, &thread_config, move |item| {
+            // A closed receiver means the writer failed; the error surfaces on the calling thread. ~keep
+            tokio::task::block_in_place(|| {
+                let _ = sink_sender.send(item);
+            });
+        });
+        xberg::core::runtime::block_on_shared_runtime(future, concurrency.as_ref())
+    });
+    for item in receiver.iter() {
+        on_item(item)?;
+    }
+    driver
+        .join()
+        .map_err(|_| anyhow::anyhow!("batch extraction thread panicked"))?
+        .and_then(|outcome| outcome)
+        .map_err(anyhow::Error::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,6 +116,30 @@ mod tests {
         assert_eq!(output.results.len(), 2);
         assert!(output.results[0].content.contains("first"));
         assert!(output.results[1].content.contains("second"));
+    }
+
+    #[test]
+    fn a_failed_streaming_batch_returns_its_error() {
+        let token = xberg::cancellation::CancellationToken::new();
+        token.cancel();
+        let config = ExtractionConfig {
+            cancel_token: Some(token),
+            ..Default::default()
+        };
+        let inputs = vec![ExtractInputWithOptions::new(ExtractInput::from_bytes(
+            b"hello".to_vec(),
+            "text/plain",
+            None,
+        ))];
+
+        let mut delivered = 0;
+        let outcome = block_on_extract_batch_streaming(inputs, &config, |_| {
+            delivered += 1;
+            Ok(())
+        });
+
+        assert!(outcome.is_err(), "a cancelled batch must not report success");
+        assert_eq!(delivered, 0);
     }
 
     #[test]

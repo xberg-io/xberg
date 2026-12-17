@@ -107,11 +107,13 @@ impl InternalDocumentExtractor for SqliteExtractor {
         check_cancelled(config.cancel_token.as_ref())?;
 
         let geopackage = has_geopackage_application_id(content);
-        let owned_content = content.to_vec();
+        // Copy straight into SQLite's own buffer here: the connection owns it and can move to the
+        // blocking task, while the borrowed input cannot.
+        let connection = open_database(content, config.cancel_token.as_ref())?;
         let cancel_token = config.cancel_token.clone();
         let work_token = cancel_token.clone();
         crate::core::runtime::run_blocking(&tokio::runtime::Handle::current(), cancel_token.as_ref(), move |_| {
-            extract_database(&owned_content, geopackage, &limits, work_token)
+            extract_database(connection, geopackage, &limits, work_token)
         })
         .await
     }
@@ -138,7 +140,7 @@ fn extract_sqlite_bytes(content: &[u8], _mime_type: &str, config: &ExtractionCon
     ensure_sqlite_magic(content)?;
     check_cancelled(config.cancel_token.as_ref())?;
     extract_database(
-        content,
+        open_database(content, config.cancel_token.as_ref())?,
         has_geopackage_application_id(content),
         &limits,
         config.cancel_token.clone(),
@@ -175,13 +177,12 @@ fn has_geopackage_application_id(content: &[u8]) -> bool {
 }
 
 fn extract_database(
-    content: &[u8],
+    mut connection: Connection,
     geopackage: bool,
     limits: &SecurityLimits,
     cancel_token: Option<CancellationToken>,
 ) -> Result<InternalDocument> {
     check_cancelled(cancel_token.as_ref())?;
-    let mut connection = open_database(content, cancel_token.as_ref())?;
     configure_connection(&connection, cancel_token.as_ref())?;
     if let Some(token) = cancel_token.clone() {
         install_progress_handler(&mut connection, move || token.is_cancelled())
