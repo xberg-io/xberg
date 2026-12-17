@@ -59,14 +59,10 @@ jobs:
     if: >-
       ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
     runs-on: ${{ matrix.os }}
-    # Raised from 90m, which was silently marginal: the legs used to abort early on the
-    # first failure and finish in 35-82m, so nobody saw that a leg running to COMPLETION
-    # exceeds 90m. Removing the early aborts (--no-fail-fast in run-unit-tests.sh, and
-    # doctests no longer stopping at the first crate) did not make this job slower than
-    # a full run always was -- it unmasked it. Measured on 3f9b1aa0: ubuntu-latest
-    # completed in 87m, while macos-latest and ubuntu-24.04-arm were both cancelled at
-    # exactly 90m, so their true completion time is unknown and above it. ~keep
-    timeout-minutes: 360
+    # Lint, check and qualification steps only: the unit suite and doctests moved to `rust-tests`,
+    # because this job ran 253-359 minutes with them against the 360 minute limit. Without them the
+    # slowest leg (macOS) takes about 80 minutes; 180 leaves room for the observed 1.4x runner slowdown. ~keep
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -186,8 +182,8 @@ jobs:
         shell: bash
 
       # The clippy feature matrix leaves several incompatible copies of the dependency graph in
-      # target/. Clear those lint-only artifacts before the equally broad test matrix fills the
-      # runner, while keeping unit tests and doctests adjacent so they still share artifacts. ~keep
+      # target/. Clear those lint-only artifacts before the test builds in the steps below fill the
+      # runner. ~keep
       - name: Reclaim clippy artifacts
         run: mise run rust:clean
         shell: bash
@@ -201,7 +197,180 @@ jobs:
         run: mise run rust:test:vlm-auto-gate
         shell: bash
 
-      - name: Run tests
+      # The only leg that has ONNX Runtime and also runs the explicit-sideways suite; the no-ORT tract
+      # leg cannot build `paddle-ocr-ort`. The suite's children seed a private cache with the
+      # orientation model only and never reach the Paddle stage (their Tesseract read is accepted), so
+      # det/cls/rec are not provisioned. ~keep
+      - name: Provision the orientation model for the sideways suite
+        if: matrix.os == 'ubuntu-24.04'
+        uses: ./.github/actions/setup-paddle-ocr-models
+        with: { models: doc-ori, cache-key-suffix: document-orientation-onnx }
+
+      - name: Qualify explicit sideways OCR with Paddle OCR
+        if: matrix.os == 'ubuntu-24.04'
+        uses: ./.github/actions/qualify-ocr-paddle-sideways
+
+      - name: Check no-default-features
+        run: cargo check --locked -p xberg --no-default-features
+        shell: bash
+
+      # `cargo publish` verifies the crate at default features under -D warnings, so an item
+      # only the full feature set uses must fail here before a release does. ~keep
+      - name: Clippy default features
+        run: cargo clippy --locked -p xberg --lib -- -D warnings
+        shell: bash
+
+      - name: Check ocr-wasm backend
+        run: cargo check --locked -p xberg --no-default-features --features ocr-wasm --lib
+        shell: bash
+
+      # Regression coverage for #320: `layout-detection` compiles standalone (no `ocr`/
+      # `ocr-pipeline`), so the PDF OCR-coordinate-transform helpers it calls must not
+      # depend on the `ocr` module or on items gated behind `ocr`/`ocr-pipeline` alone.
+      - name: Check layout-detection without OCR
+        run: cargo check --locked -p xberg --no-default-features --features "tokio-runtime,pdf,layout-detection" --lib
+        shell: bash
+
+      # PPTX makes OCR text anchors for pictures, and the anchor is compiled for `pdf` or
+      # `office` with `ocr`. No other leg compiles `office` with `ocr` and without `pdf`. ~keep
+      - name: Check office with OCR and without pdf
+        run: cargo check --locked -p xberg --no-default-features --features "office,ocr" --all-targets
+        shell: bash
+
+      # Cheap standalone check of the exact feature closure the `all` Docker images build
+      # (default features + `all`, not `--no-default-features`). Catches a feature-closure
+      # compile break in minutes instead of via the ~20-minute Docker build (#325).
+      - name: Check xberg-cli --features all
+        run: cargo check --locked -p xberg-cli --features all
+        shell: bash
+
+      # #762: the per-feature xberg-cli clippy legs used to live here as the LAST step of
+      # this 20+-step job. Steps in a job run sequentially with no continue-on-error, so any
+      # earlier failure in this job (clippy on the main workspace, the unit-test run, a
+      # doctest, any of the `check` steps) skips every step after it -- this one included.
+      # Across every CI Rust run on `main` from 2026-07-29 (shortly after this step was
+      # added) through 2026-08-21 -- upwards of 100 runs -- "Check xberg-cli feature
+      # profiles" shows `skipped` in every single one, never once `success` or `failure`,
+      # because this job has not once gone all-green that far down the step list in that
+      # window. The 7 feature legs it was meant to gate were therefore never actually
+      # exercised by CI. (The in-loop `cargo clippy` calls also ran as sequential shell
+      # commands under Actions' default `bash -e`, so even a single green run would only
+      # ever have reported the FIRST broken leg -- any leg after it in the `for` loop would
+      # never run either, the same masking #741's `narrow-feature-legs` job was written to
+      # avoid.) Moved to its own job below (`xberg-cli-feature-legs`) as a `fail-fast: false`
+      # matrix, one leg per runner, so it no longer depends on this job's other steps and
+      # every leg always reports its own real result. ~keep
+
+  # The unit suite, split into shards: one leg per OS ran 253-359 minutes against the 360 minute job
+  # limit, and the slowest legs were cancelled at it. Per OS the legs below partition the work into
+  # `lib` (xberg --lib/--benches and the JPEG model tests), `integration` (half of the xberg --test
+  # targets per shard, round-robin over the sorted target list) and `workspace` (every other crate),
+  # and each phase and each shard appears in exactly one leg. `rust-test-shard-coverage` proves the
+  # integration slices cover every target once; scripts/ci/test_publish_workflow_contracts.py proves
+  # this matrix lists every shard and phase once per OS. macOS compiles xberg at opt-level 1 (about an
+  # hour per rlib), so it gets three legs, not four: the extra rlib builds cost more than they save.
+  # Doctests ride on a leg that has not run `cargo clean -p xberg`, so they reuse its xberg build. ~keep
+  rust-tests:
+    name: Rust tests (${{ matrix.os }}, ${{ matrix.leg }})
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            leg: lib-and-integration-0
+            phases: "lib,integration"
+            shard: "0/2"
+            doctests: true
+          - os: ubuntu-24.04
+            leg: integration-1-and-workspace
+            phases: "integration,workspace"
+            shard: "1/2"
+            doctests: false
+          - os: ubuntu-24.04-arm
+            leg: lib-and-integration-0
+            phases: "lib,integration"
+            shard: "0/2"
+            doctests: true
+          - os: ubuntu-24.04-arm
+            leg: integration-1-and-workspace
+            phases: "integration,workspace"
+            shard: "1/2"
+            doctests: false
+          - os: macos-26
+            leg: lib
+            phases: "lib"
+            shard: "0/2"
+            doctests: false
+          - os: macos-26
+            leg: integration-0
+            phases: "integration"
+            shard: "0/2"
+            doctests: true
+          - os: macos-26
+            leg: integration-1-and-workspace
+            phases: "integration,workspace"
+            shard: "1/2"
+            doctests: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Fetch test_documents fixtures
+        uses: xberg-io/actions/fetch-test-documents@v1
+
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        uses: xberg-io/actions/free-disk-space-linux@v1
+        with:
+          show-initial: "false"
+          show-final: "true"
+
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-tests-${{ matrix.os }}-${{ matrix.leg }}
+          use-sccache: "true"
+
+      - name: Install system dependencies
+        uses: ./.github/actions/install-system-deps
+
+      - name: Setup ONNX Runtime
+        uses: ./.github/actions/setup-onnx-runtime
+        with:
+          # See the `rust` job: xberg-ffi's build.rs already emits the @loader_path rpath. ~keep
+          add-macos-rpath: "false"
+
+      - name: Setup Tesseract cache
+        uses: ./.github/actions/setup-tesseract-cache
+        with:
+          label: ${{ matrix.os }}
+
+      - name: Install mise
+        uses: xberg-io/actions/setup-mise@v1
+        with:
+          install: "false"
+
+      # ~keep The arm64 runner shut down mid-compile in the test step, most likely out of memory.
+      # Swap keeps full build parallelism: capping it at two jobs ran past the 6h job limit.
+      - name: Add swap on arm64 Linux
+        if: matrix.os == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          sudo fallocate -l 16G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          free -h
+
+      - name: Run tests (${{ matrix.phases }}, shard ${{ matrix.shard }})
+        # ~keep The suite runs as shards (XBERG_TEST_PHASES / XBERG_TEST_SHARD, see run-unit-tests.sh) because
+        # one leg exceeded the 360 minute job limit. The coverage job below proves the shards select
+        # every integration target exactly once.
         # ~keep `mise run rust:test:ci` is gated on its exit code alone, which cannot distinguish a
         # real pass from a run that executed nothing: a feature-gating typo that drops an entire
         # `#[cfg(test)]` module still exits 0. The sibling legs in this file (tract-no-ort,
@@ -223,11 +392,25 @@ jobs:
             echo "::error::the rust workspace test leg reported 0 passing tests -- the suite ran nothing" >&2
             exit 1
           fi
+          # A shard that selected integration targets must have executed some of them; the sum above
+          # alone would pass on the lib phase's thousands of tests. ~keep
+          case ",${XBERG_TEST_PHASES}," in
+            *,integration,*)
+              targets="$(awk '/^xberg integration-test targets in shard / { print $NF }' /tmp/rust-tests.log)"
+              if [ -z "${targets}" ] || [ "${targets}" -eq 0 ]; then
+                echo "::error::shard ${XBERG_TEST_SHARD} selected no integration-test targets" >&2
+                exit 1
+              fi
+              echo "::notice::shard ${XBERG_TEST_SHARD} ran ${targets} integration-test targets"
+              ;;
+          esac
         shell: bash
         env:
           # ~keep The pass count above anchors at `^test result:`; mise's prefix output mode would
           # prepend `[rust:test:ci] ` to every line and turn the sum into 0.
           MISE_TASK_OUTPUT: interleave
+          XBERG_TEST_PHASES: ${{ matrix.phases }}
+          XBERG_TEST_SHARD: ${{ matrix.shard }}
           XBERG_REQUIRE_TEST_FIXTURES: "1"
           # ~keep Optimize macOS tests to shrink __eh_frame below the compact-unwind table's 16 MB offset limit.
           CARGO_PROFILE_TEST_OPT_LEVEL: "${{ runner.os == 'macOS' && '1' || '0' }}"
@@ -249,6 +432,7 @@ jobs:
       # the source of truth for why `full` is unbuildable there (candle -> gemm-f16 aarch64
       # asm needs fullfp16). Keep the two in sync. ~keep
       - name: Run doctests
+        if: matrix.doctests
         run: |
           features=full,formula-recognition,classification-onnx,bundle-tessdata-eng
           if [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "aarch64" ]; then
@@ -321,69 +505,25 @@ jobs:
           DYLD_LIBRARY_PATH: ${{ env.DYLD_LIBRARY_PATH || '' }}
           DYLD_FALLBACK_LIBRARY_PATH: ${{ env.DYLD_FALLBACK_LIBRARY_PATH || '' }}
 
-      # The only leg that has ONNX Runtime and also runs the explicit-sideways suite; the no-ORT tract
-      # leg cannot build `paddle-ocr-ort`. The suite's children seed a private cache with the
-      # orientation model only and never reach the Paddle stage (their Tesseract read is accepted), so
-      # det/cls/rec are not provisioned. ~keep
-      - name: Provision the orientation model for the sideways suite
-        if: matrix.os == 'ubuntu-24.04'
-        uses: ./.github/actions/setup-paddle-ocr-models
-        with: { models: doc-ori, cache-key-suffix: document-orientation-onnx }
+  rust-test-shard-coverage:
+    name: Rust test shard coverage
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && (github.repository == 'xberg-io/xberg' && github.actor != 'dependabot[bot]' && github.event.pull_request.draft != true) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
 
-      - name: Qualify explicit sideways OCR with Paddle OCR
-        if: matrix.os == 'ubuntu-24.04'
-        uses: ./.github/actions/qualify-ocr-paddle-sideways
+      - name: Setup Rust
+        uses: xberg-io/actions/setup-rust@v1
+        with:
+          cache-key-prefix: rust-test-shard-coverage
 
-      - name: Check no-default-features
-        run: cargo check --locked -p xberg --no-default-features
+      # Reads `cargo metadata` only. The shard count must match the `shard: "<i>/<N>"` values in the
+      # rust-tests matrix; the workflow contract test fails when they differ. ~keep
+      - name: Prove the shards cover every integration-test target once
+        run: bash scripts/ci/rust/check-test-shards.sh 2
         shell: bash
-
-      # `cargo publish` verifies the crate at default features under -D warnings, so an item
-      # only the full feature set uses must fail here before a release does. ~keep
-      - name: Clippy default features
-        run: cargo clippy --locked -p xberg --lib -- -D warnings
-        shell: bash
-
-      - name: Check ocr-wasm backend
-        run: cargo check --locked -p xberg --no-default-features --features ocr-wasm --lib
-        shell: bash
-
-      # Regression coverage for #320: `layout-detection` compiles standalone (no `ocr`/
-      # `ocr-pipeline`), so the PDF OCR-coordinate-transform helpers it calls must not
-      # depend on the `ocr` module or on items gated behind `ocr`/`ocr-pipeline` alone.
-      - name: Check layout-detection without OCR
-        run: cargo check --locked -p xberg --no-default-features --features "tokio-runtime,pdf,layout-detection" --lib
-        shell: bash
-
-      # PPTX makes OCR text anchors for pictures, and the anchor is compiled for `pdf` or
-      # `office` with `ocr`. No other leg compiles `office` with `ocr` and without `pdf`. ~keep
-      - name: Check office with OCR and without pdf
-        run: cargo check --locked -p xberg --no-default-features --features "office,ocr" --all-targets
-        shell: bash
-
-      # Cheap standalone check of the exact feature closure the `all` Docker images build
-      # (default features + `all`, not `--no-default-features`). Catches a feature-closure
-      # compile break in minutes instead of via the ~20-minute Docker build (#325).
-      - name: Check xberg-cli --features all
-        run: cargo check --locked -p xberg-cli --features all
-        shell: bash
-
-      # #762: the per-feature xberg-cli clippy legs used to live here as the LAST step of
-      # this 20+-step job. Steps in a job run sequentially with no continue-on-error, so any
-      # earlier failure in this job (clippy on the main workspace, the unit-test run, a
-      # doctest, any of the `check` steps) skips every step after it -- this one included.
-      # Across every CI Rust run on `main` from 2026-07-29 (shortly after this step was
-      # added) through 2026-08-21 -- upwards of 100 runs -- "Check xberg-cli feature
-      # profiles" shows `skipped` in every single one, never once `success` or `failure`,
-      # because this job has not once gone all-green that far down the step list in that
-      # window. The 7 feature legs it was meant to gate were therefore never actually
-      # exercised by CI. (The in-loop `cargo clippy` calls also ran as sequential shell
-      # commands under Actions' default `bash -e`, so even a single green run would only
-      # ever have reported the FIRST broken leg -- any leg after it in the `for` loop would
-      # never run either, the same masking #741's `narrow-feature-legs` job was written to
-      # avoid.) Moved to its own job below (`xberg-cli-feature-legs`) as a `fail-fast: false`
-      # matrix, one leg per runner, so it no longer depends on this job's other steps and
-      # every leg always reports its own real result. ~keep
 
   # GH#1389 regression guard: `cargo add xberg --features full` then `cargo build` on
   # x86_64-pc-windows-msvc used to die at LINK with an LNK2038 RuntimeLibrary mismatch,

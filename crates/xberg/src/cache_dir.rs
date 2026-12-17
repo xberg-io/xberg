@@ -29,15 +29,16 @@ fn ocr_model_cache_override_for(
 /// Environment variable naming the read-only model store: an ordered, platform-separated list of
 /// Hugging Face cache roots (the `models--<owner>--<name>/snapshots/...` layout) that are searched
 /// before the writable cache and never written to.
-#[cfg_attr(not(model_download), allow(dead_code))]
+#[cfg_attr(any(not(model_download), target_arch = "wasm32"), allow(dead_code))]
 pub(crate) const MODEL_PATH_ENV: &str = "XBERG_MODEL_PATH";
 
 /// The model store roots in search order; unset or empty yields none.
-#[cfg_attr(not(model_download), allow(dead_code))]
+#[cfg_attr(any(not(model_download), target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn model_store_roots() -> Vec<PathBuf> {
     model_store_roots_for(std::env::var_os(MODEL_PATH_ENV).as_deref())
 }
 
+#[cfg_attr(any(not(model_download), target_arch = "wasm32"), allow(dead_code))]
 fn model_store_roots_for(environment: Option<&OsStr>) -> Vec<PathBuf> {
     environment
         .map(|value| {

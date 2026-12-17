@@ -609,7 +609,7 @@ fn resources_declare_transparency_or_overprint(
     };
 
     if let Some(ext_gs_obj) = res_dict.get("ExtGState")
-        && let Ok(ext_gs_resolved) = doc.resolve_object(ext_gs_obj)
+        && let Ok(ext_gs_resolved) = doc.resolve_borrowed(ext_gs_obj)
         && let Some(ext_g_states) = ext_gs_resolved.as_dict()
     {
         let hit = if include_overprint {
@@ -623,7 +623,7 @@ fn resources_declare_transparency_or_overprint(
     }
 
     if let Some(xobj_obj) = res_dict.get("XObject")
-        && let Ok(xobj_resolved) = doc.resolve_object(xobj_obj)
+        && let Ok(xobj_resolved) = doc.resolve_borrowed(xobj_obj)
         && let Some(xobj_dict) = xobj_resolved.as_dict()
     {
         for raw in xobj_dict.values() {
@@ -637,11 +637,11 @@ fn resources_declare_transparency_or_overprint(
             {
                 continue;
             }
-            let resolved = match doc.resolve_object(raw) {
+            let resolved = match doc.resolve_borrowed(raw) {
                 Ok(o) => o,
                 Err(_) => continue,
             };
-            let dict = match &resolved {
+            let dict = match &*resolved {
                 Object::Stream { dict, .. } => Some(dict),
                 _ => None,
             };
@@ -662,7 +662,7 @@ fn resources_declare_transparency_or_overprint(
             // way the page-level ExtGState does. Recurse on
             // the form's resources (or fall through to the
             // parent's when /Resources is absent). ~keep
-            let form_res = match dict.get("Resources").map(|r| doc.resolve_object(r)) {
+            let form_res = match dict.get("Resources").map(|r| doc.resolve_borrowed(r)) {
                 Some(Ok(o)) => o,
                 _ => continue,
             };
@@ -1312,8 +1312,14 @@ fn try_retarget_cmyk_via_embedded_profile(
         .and_then(Object::as_integer)
         .filter(|n| *n == 4)
         .map(|n| n as u8)?;
-    let bytes = resolved_stream.decode_stream_data().ok()?;
-    let src_profile = std::sync::Arc::new(crate::color::IccProfile::parse(bytes, declared_n)?);
+    let parse = || {
+        let bytes = resolved_stream.decode_stream_data().ok()?;
+        crate::color::IccProfile::parse(bytes, declared_n)
+    };
+    let src_profile = match stream_obj.as_reference() {
+        Some(reference) => doc.icc_cache.profile(reference, i64::from(declared_n), parse),
+        None => parse().map(std::sync::Arc::new),
+    }?;
 
     // Identity retarget — both profiles are byte-identical, so any
     // transform we built would round-trip the input through Lab and

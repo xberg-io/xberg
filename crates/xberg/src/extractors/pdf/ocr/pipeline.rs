@@ -5465,6 +5465,25 @@ impl MixedOcrContext<'_> {
                             _ => {}
                         }
                     }
+                    // The heuristic's elements keep the raster frame; publish them in page points, as the
+                    // rebuild below does. Tables were restored in points above. (#4347) ~keep
+                    if !detached_mixed_frame::read_sideways(&existing.metadata)
+                        && let Some(&(width_px, height_px)) = self.ocr_raster_by_page.get(page_number)
+                        && width_px > 0
+                        && height_px > 0
+                    {
+                        let (width_pt, height_pt) =
+                            page_dimensions_pt(&self.render_doc, page_number.saturating_sub(1) as usize);
+                        let scale = (
+                            f64::from(width_pt) / f64::from(width_px),
+                            f64::from(height_pt) / f64::from(height_px),
+                        );
+                        super::document::scale_assembled_ocr_bboxes(&mut new_page_doc, |_| Some(scale));
+                        #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+                        if self.reflow_scales.contains_key(page_number) {
+                            self.reflow_scales.insert(*page_number, (1.0, 1.0));
+                        }
+                    }
                     carry_page_ocr_payload_forward(existing, &mut new_page_doc);
                     new_page_doc
                 }
