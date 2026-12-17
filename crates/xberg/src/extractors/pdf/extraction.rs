@@ -289,14 +289,13 @@ fn hierarchy_cluster_count(config: &ExtractionConfig) -> usize {
 /// entirely: `should_skip_pdf_image_ocr` (`core/pipeline/mod.rs`) will exclude it from OCR, and
 /// `drop_ocr_only_images` (same file) will then drop it from the result, unread. Mirrors
 /// `should_retain_images_after_ocr` (same file) -- `wants_own_bytes_in_result`,
-/// `ocr_inline_images`, and `images.include_page_rasters` are exactly the ways that function's
-/// WRITE gate can keep an image alive after OCR -- plus two more consumers that read
-/// `ExtractedImage.data` unconditionally, before OCR or `drop_ocr_only_images` ever run:
-/// `pdf_options.extract_images` gates `images_extraction_enabled` independently of
-/// `wants_own_bytes_in_result`, and `StyledHtmlRenderer::render_image`
+/// `ocr_inline_images`, `pdf_options.extract_images` and `images.include_page_rasters` are exactly
+/// the ways that function's WRITE gate can keep an image alive after OCR -- plus one more
+/// consumer that reads `ExtractedImage.data` unconditionally, before OCR or `drop_ocr_only_images`
+/// ever run: `StyledHtmlRenderer::render_image`
 /// (`rendering/html_styled.rs`) base64-encodes `image.data` unconditionally whenever HTML output
 /// uses `html_output`, as part of a pre-render pass that runs before OCR and before
-/// `drop_ocr_only_images`. Both must also block this fast path. ~keep
+/// `drop_ocr_only_images`. It must also block this fast path. ~keep
 #[cfg(all(feature = "ocr", feature = "tokio-runtime"))]
 fn only_reason_images_were_requested_is_ocr(config: &ExtractionConfig, ocr_inline_images: bool) -> bool {
     let html_reads_image_data = config.output_format == OutputFormat::Html && config.html_output.is_some();

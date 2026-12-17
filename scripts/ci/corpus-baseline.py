@@ -691,12 +691,15 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
 class Reporter:
     """Keeps the issues of one repository in step with the findings of one run, through `gh api`."""
 
-    def __init__(self, a: argparse.Namespace, data: list[Record]) -> None:
+    def __init__(self, a: argparse.Namespace, data: list[Record], *, push: bool = False) -> None:
         self.a = a
         self.rows = [r for d in data for r in d["rows"]]
         self.ok = {p for d in data for p in d["ok"]}
+        # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
+        self.partial = push or any(d.get("scope") == "only" for d in data)
         self.epic: Record | None = None
         self.opened: list[Record] = []
+        self.newer_cache: dict[str, bool] = {}
 
     def call(self, method: str, path: str, payload: Record | None = None, *, paginate: bool = False) -> Any:
         cmd = ["gh", "api", "-X", method, f"repos/{self.a.repo}/{path}"]
@@ -770,7 +773,10 @@ class Reporter:
             title = f"bug(ci): the corpus word check run failed on {self.a.commit[:7]}"
             self.file(title, f"{text}\n\nRun: {self.a.run_url}{mark}")
         elif f" {digest} -->" not in run_issues[0]["body"]:
-            self.comment(run_issues[0], text)
+            # A push never changes a run issue, and no report changes one that a newer commit filed. ~keep
+            filed_at = re.search(r"corpus-regression-run: (\w+)", run_issues[0]["body"])[1]
+            if not self.partial and not self.newer_than_run(filed_at):
+                self.comment(run_issues[0], text)
 
     def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
         """Close the group when every document reads again, or comment and rewrite it when a read document changed.
@@ -825,17 +831,28 @@ class Reporter:
         except GhError:
             return "unknown"
 
-    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str]) -> None:
+    def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
+        """Write the epic. `applied` is the last commit that a whole run applied; a push leaves it as it was."""
         if self.epic is None and not self.opened and not left:
             return
         groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
         lines = [f"- #{i['number']} {i['title']}" for i in groups]
         cap = f"limit of {self.a.limit} new issues for a run"
-        lines += [f"- not filed yet ({cap}): {m}, {len(fresh[m])} documents" for m in left]
-        body = (
-            "Open word regressions of main.\n\n" + "\n".join(lines) + f"\n\nLast checked: {self.a.commit[:7]}\n"
-            f"<!-- corpus-regression-epic: last {self.a.commit} -->\n"
-        )
+        overflow: dict[str, str] = {}
+        if self.partial and self.epic:
+            # Partial results cannot establish that an existing overflow entry is complete or resolved. ~keep
+            for line in self.epic["body"].splitlines():
+                match = re.fullmatch(
+                    r"- not filed yet [(]limit of [0-9]+ new issues for a run[)]: (.+), [0-9]+ documents", line
+                )
+                if match:
+                    overflow[match[1]] = line
+        for mime in left:
+            overflow.setdefault(mime, f"- not filed yet ({cap}): {mime}, {len(fresh[mime])} documents")
+        lines.extend(overflow.values())
+        body = "Open word regressions of main.\n\n" + "\n".join(lines) + "\n"
+        if applied:
+            body += f"\nLast checked: {applied[:7]}\n<!-- corpus-regression-epic: last {applied} -->\n"
         parent = self.need_epic()
         if parent["body"] != body:
             self.call("PATCH", f"issues/{parent['number']}", {"body": body})
@@ -847,6 +864,12 @@ class Reporter:
         A failed lookup stops the report with no write, because the order is then unknown.
         """
         return self.call("GET", f"compare/{last}...{self.a.commit}")["status"] in ("ahead", "identical")
+
+    def newer_than_run(self, sha: str) -> bool:
+        """Whether the commit is after the commit of this run, by the graph of the repository."""
+        if sha not in self.newer_cache:
+            self.newer_cache[sha] = self.call("GET", f"compare/{self.a.commit}...{sha}")["status"] == "ahead"
+        return self.newer_cache[sha]
 
     def sync(self, failures: list[str], ref: str) -> None:
         listing = self.open_issues("bug,testing")
@@ -862,12 +885,18 @@ class Reporter:
         if failures:
             self.report_failure(failures, run_issues)
             return
-        for issue in run_issues:
-            self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
-        active = []
+        applied = marker[1] if marker else None
+        # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
+        # that no open issue holds, and no run changes an issue that a newer commit filed. ~keep
+        for issue in [] if self.partial else run_issues:
+            if not self.newer_than_run(re.search(r"corpus-regression-run: (\w+)", issue["body"])[1]):
+                self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
+        active, held = [], []
         for issue in groups:
             state = decode_state(issue["body"])
-            if state.get("ref") == ref:
+            if self.partial or self.newer_than_run(state["red"]):
+                held.append(state)
+            elif state.get("ref") == ref:
                 active.append((issue, state))
             else:  # the reference was replaced, so the check no longer compares with the commit of this group
                 old = str(state.get("ref"))[:7]
@@ -875,12 +904,13 @@ class Reporter:
                 self.close(issue, text, "not_planned")
         owner = {p: i["number"] for i, s in active for p in s["docs"]}
         for issue, state in active:
-            self.update_group(issue, state, owner, marker[1] if marker else None)
+            self.update_group(issue, state, owner, applied)
+        taken = owner.keys() | {p for s in held for p in s["docs"]}
         fresh: dict[str, list[Record]] = {}
         for r in self.rows:
-            if r["path"] not in owner:
+            if r["path"] not in taken:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
-        self.refresh_epic(fresh, self.open_groups(fresh, ref))
+        self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
 
 
 def cmd_report(a: argparse.Namespace) -> int:
@@ -890,25 +920,28 @@ def cmd_report(a: argparse.Namespace) -> int:
     `findings.json`; a run that lacks a shard, reads nothing or compares with two references fails as a whole.
     """
     on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
-    if os.environ.get("GITHUB_EVENT_NAME") not in ("schedule", "push") or not on_main:
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    if event not in ("schedule", "push") or not on_main:
         print("SKIP the report files only for a nightly or post-push run on main")
         return 0
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
-    files = [p / "findings.json" for p in a.parts if (p / "findings.json").exists()]
+    # download-artifact keeps one folder for each artifact, except when the pattern matches a single artifact: it then
+    # unpacks the file straight into `parts`, so the glob `parts/*` names the file itself. ~keep
+    files = [f for f in (p if p.is_file() else p / "findings.json" for p in a.parts) if f.is_file()]
     data = [json.loads(f.read_text(encoding="utf-8")) for f in files]
     refs = {d["reference"]["commit"] for d in data}
-    if data and refs == {None}:
-        print("SKIP no reference: nothing was compared")
-        return 0
     failures = [f["text"] for d in data for f in d["run"]]
     want = max([a.expect, *[int(d["shard"].split("/")[1]) for d in data if d["shard"]]])
     if len(data) < want:
         failures.append(f"only {len(data)} of {want} shards wrote findings")
     if len(refs) > 1:
         failures.append("the shards compared with different references")
+    if not failures and refs == {None}:  # a run that failed as a whole files its failure, whatever the survivors hold
+        print("SKIP no reference: nothing was compared")
+        return 0
     try:
-        Reporter(a, data).sync(failures, "" if failures else refs.pop())
+        Reporter(a, data, push=event == "push").sync(failures, "" if failures else refs.pop())
     except GhError as err:
         sys.exit(str(err))
     return 0

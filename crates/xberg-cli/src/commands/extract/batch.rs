@@ -223,14 +223,19 @@ pub(super) fn write_batch_documents_tracked(
             .and_then(serde_json::Value::as_u64)
             .and_then(|index| usize::try_from(index).ok())
             .context("Batch extraction result has no valid source_index for file output")?;
-        let uri = uris
-            .get(source_index)
-            .with_context(|| format!("Batch extraction returned invalid source index {source_index}"))?;
-        let stem = Path::new(uri)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .filter(|value| !value.is_empty())
-            .with_context(|| format!("Cannot derive a safe output name from input '{uri}'"))?;
+        let discovered_stem;
+        let stem = match uris.get(source_index) {
+            Some(uri) => Path::new(uri)
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|value| !value.is_empty())
+                .with_context(|| format!("Cannot derive a safe output name from input '{uri}'"))?,
+            // Past the input list: a URL discovered by following links, numbered after the inputs.
+            None => {
+                discovered_stem = format!("discovered-{source_index}");
+                discovered_stem.as_str()
+            }
+        };
         let extension = content_extension(result, config);
         let destination = output_dir.join(format!("{stem}.{extension}"));
         if !seen.insert(destination.clone()) {

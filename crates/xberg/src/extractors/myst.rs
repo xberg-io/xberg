@@ -141,7 +141,12 @@ fn preprocess_myst_with_depth(content: &str, depth: usize, budget: &mut Security
         if let Some(directive) = parse_colon_directive(trimmed).filter(is_supported_directive) {
             index = render_colon_directive(&lines, index, directive, depth, &mut output, budget)?;
         } else if let Some((kind, argument)) = parse_fenced_directive(trimmed).filter(is_supported_fenced_directive) {
-            index = render_fenced_directive(&lines, index, kind, argument, depth, &mut output, budget)?;
+            let directive = ColonDirective {
+                fence_length: 3,
+                kind,
+                argument,
+            };
+            index = render_fenced_directive(&lines, index, directive, depth, &mut output, budget)?;
         } else if is_ordinary_fence(trimmed) {
             index = copy_ordinary_fence(&lines, index, &mut output, budget)?;
         } else if let Some(target) = standalone_target(trimmed) {
@@ -188,15 +193,7 @@ fn render_colon_directive(
 ) -> Result<usize> {
     let end = find_colon_directive_end(lines, start + 1, directive.fence_length, budget)?;
     let (options, body_start) = parse_directive_options(lines, start + 1, end, budget)?;
-    render_directive(
-        &lines[body_start..end],
-        directive.kind,
-        directive.argument,
-        &options,
-        depth,
-        output,
-        budget,
-    )?;
+    render_directive(&lines[body_start..end], directive, &options, depth, output, budget)?;
     Ok(end.saturating_add(1))
 }
 
@@ -231,33 +228,32 @@ fn parse_fenced_directive(line: &str) -> Option<(&str, &str)> {
 fn render_fenced_directive(
     lines: &[&str],
     start: usize,
-    kind: &str,
-    argument: &str,
+    directive: ColonDirective<'_>,
     depth: usize,
     output: &mut String,
     budget: &mut SecurityBudget,
 ) -> Result<usize> {
     let end = find_closing_line(lines, start + 1, "```", budget)?;
     let (options, body_start) = parse_directive_options(lines, start + 1, end, budget)?;
-    render_directive(&lines[body_start..end], kind, argument, &options, depth, output, budget)?;
+    render_directive(&lines[body_start..end], directive, &options, depth, output, budget)?;
     Ok(end.saturating_add(1))
 }
 
 fn render_directive(
     lines: &[&str],
-    kind: &str,
-    argument: &str,
+    directive: ColonDirective<'_>,
     options: &Map<String, Value>,
     depth: usize,
     output: &mut String,
     budget: &mut SecurityBudget,
 ) -> Result<()> {
-    match kind {
+    let argument = directive.argument;
+    match directive.kind {
         "math" => render_math_directive(lines, options, output, budget),
         "code-cell" | "code-block" => render_code_directive(lines, argument, options, output, budget),
-        "image" | "figure" => render_image_directive(lines, kind, argument, options, depth, output, budget),
+        "image" | "figure" => render_image_directive(lines, directive, options, depth, output, budget),
         "table" => render_table_directive(lines, argument, options, depth, output, budget),
-        _ => render_admonition_directive(lines, kind, argument, options, depth, output, budget),
+        _ => render_admonition_directive(lines, directive, options, depth, output, budget),
     }
 }
 
@@ -364,13 +360,15 @@ fn render_code_directive(
 
 fn render_image_directive(
     lines: &[&str],
-    kind: &str,
-    source: &str,
+    directive: ColonDirective<'_>,
     options: &Map<String, Value>,
     depth: usize,
     output: &mut String,
     budget: &mut SecurityBudget,
 ) -> Result<()> {
+    let ColonDirective {
+        kind, argument: source, ..
+    } = directive;
     if let Some(name) = option(options, "name") {
         render_target_marker(name, output, budget)?;
     }
@@ -410,13 +408,13 @@ fn render_table_directive(
 
 fn render_admonition_directive(
     lines: &[&str],
-    kind: &str,
-    argument: &str,
+    directive: ColonDirective<'_>,
     options: &Map<String, Value>,
     depth: usize,
     output: &mut String,
     budget: &mut SecurityBudget,
 ) -> Result<()> {
+    let ColonDirective { kind, argument, .. } = directive;
     let semantic_kind = if kind == "admonition" { "note" } else { kind };
     let title = option(options, "title").unwrap_or(argument);
     let rendered_title = if title.is_empty() {

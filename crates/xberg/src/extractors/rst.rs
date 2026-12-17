@@ -1090,10 +1090,12 @@ impl RstExtractor {
                 || trimmed.starts_with(".. hint::")
                 || trimmed.starts_with(".. tip::")
             {
-                let kind = trimmed.strip_prefix(".. ").unwrap_or("").trim_end_matches("::").trim();
+                // The body may start on the directive line itself: `.. note:: Text`.
+                let directive = trimmed.strip_prefix(".. ").unwrap_or("");
+                let (kind, inline_body) = directive.split_once("::").unwrap_or((directive, ""));
                 let idx = b.push_admonition(kind, None, None);
                 i += 1;
-                let mut admonition_text = String::new();
+                let mut admonition_text = inline_body.trim().to_string();
                 while i < lines.len() && (lines[i].starts_with("   ") || lines[i].is_empty()) {
                     if !lines[i].is_empty() {
                         if !admonition_text.is_empty() {
@@ -1104,7 +1106,7 @@ impl RstExtractor {
                     i += 1;
                 }
                 if !admonition_text.is_empty() {
-                    b.set_text(idx, &admonition_text);
+                    b.set_admonition_body(idx, &admonition_text);
                 }
                 continue;
             }
@@ -2252,6 +2254,36 @@ Second paragraph.
         assert_eq!(
             paragraph_texts(rst),
             ["Line one\nindented two\n\nLine four, which continues here", "After."]
+        );
+    }
+
+    #[test]
+    fn should_keep_an_admonition_body_that_starts_on_the_directive_line() {
+        let rst = "Intro.\n\n.. note:: Back up your data first.\n   Then run the upgrade.\n\n.. tip:: Short tip.\n\n.. warning:: Run a::b first.\n";
+        let admonitions: Vec<(String, String)> = RstExtractor::build_internal_document(rst, false)
+            .elements
+            .iter()
+            .filter(|e| matches!(e.kind, crate::types::internal::ElementKind::Admonition))
+            .map(|e| {
+                let kind = e
+                    .attributes
+                    .as_ref()
+                    .and_then(|a| a.get("kind"))
+                    .cloned()
+                    .unwrap_or_default();
+                (kind, e.text.clone())
+            })
+            .collect();
+        assert_eq!(
+            admonitions,
+            [
+                (
+                    "note".to_string(),
+                    "Back up your data first. Then run the upgrade.".to_string()
+                ),
+                ("tip".to_string(), "Short tip.".to_string()),
+                ("warning".to_string(), "Run a::b first.".to_string()),
+            ]
         );
     }
 

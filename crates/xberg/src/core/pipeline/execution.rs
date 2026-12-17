@@ -109,6 +109,7 @@ pub(super) async fn execute_processor_stages<R: crate::extraction::derive::surfa
                         return Err(err);
                     }
                     Err(err) => {
+                        crate::core::extractor::cacheability::block_publication_after_stage_failure(&err);
                         let error_msg = err.to_string();
                         result.document_mut().processing_warnings.push(ProcessingWarning {
                             source: Cow::Owned(processor_name.to_string()),

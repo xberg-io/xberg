@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	xberg "github.com/xberg-io/xberg/packages/go"
+	xberg "github.com/xberg-io/xberg/packages/go/v2"
 )
 
 func TestExtractBatchWithPageLimits(t *testing.T) {

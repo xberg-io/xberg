@@ -904,6 +904,48 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     }
 }
 
+/// #4300: the structure render ignores the `images` block, while OCR renders at the DPI that
+/// block asks for (#1577), so OCR reuses the structure rasters only without one.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300() {
+    let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
+    for (images_config, reused) in [(None, true), (Some(Default::default()), false)] {
+        let config = ExtractionConfig {
+            images: images_config,
+            ..Default::default()
+        };
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(10, 10))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(10, 10, Vec::new())]);
+        let mut acceleration_override = None;
+        let mut rendered_pages = vec![true];
+        #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+        let mut native_only = None;
+
+        native_routing::withhold_unreusable_layout(
+            &config,
+            &content,
+            None,
+            None,
+            native_routing::MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration_override,
+                rendered_pages: &mut rendered_pages,
+                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                native_only: &mut native_only,
+            },
+        );
+
+        assert_eq!(images.is_some(), reused);
+        assert_eq!(detections.is_some(), reused);
+    }
+}
+
 /// The layout rasters are held past routing only for a reader that will look at them.
 #[cfg(all(
     feature = "pdf",
@@ -10120,6 +10162,25 @@ async fn auto_gate_skipping_a_page_keeps_formula_recognition_on_the_pages_it_ran
     );
 }
 
+/// The native pass runs on a blocking worker, and a model that fails to load there must keep the
+/// document out of the cache of the task that waits for it.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn a_stage_failure_on_the_native_worker_reaches_the_calling_task() {
+    use crate::core::extractor::cacheability;
+
+    cacheability::scope(async {
+        super::spawn_pdf_blocking(|| {
+            cacheability::block_publication_after_untyped_stage_failure();
+            Ok(())
+        })
+        .await
+        .expect("the worker succeeds");
+        assert!(!cacheability::can_publish_outer_result());
+    })
+    .await;
+}
+
 /// ~keep A mixed PDF whose native page and scanned page each hold a table, extracted with the layout
 /// model and without the table model. The native pass and the OCR pass each raise the
 /// `pdf_tables` warning, and the returned document must carry it once.
@@ -11897,6 +11958,43 @@ mod formula_provider_and_warnings {
         warnings.extend(out.12);
         assert_eq!(calls(), vec![Provider::Cpu; 4], "{warnings:?}");
         assert!(formula_warnings(&warnings).is_empty(), "{warnings:?}");
+    }
+}
+
+#[cfg(all(feature = "pdf", feature = "ocr", feature = "tokio-runtime"))]
+mod inline_image_alpha {
+    use super::*;
+    use crate::core::config::OcrConfig;
+    use crate::extraction::image_ocr::test_support::{
+        PIXELS_BACKEND_NAME, PixelsBackend, SHAPED_PIXELS_FLATTENED, shaped_png,
+    };
+
+    /// The inline-image route hands the backend a transparent image composited onto a
+    /// background, not the raw RGBA a backend reads without its alpha.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_inline_image_reaches_ocr_composited_onto_a_background() {
+        let backend = std::sync::Arc::new(PixelsBackend::default());
+        crate::plugins::register_ocr_backend(backend.clone()).expect("register pixels OCR backend");
+        let config = ExtractionConfig {
+            ocr: Some(OcrConfig {
+                backend: PIXELS_BACKEND_NAME.into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut images = [crate::types::ExtractedImage {
+            data: bytes::Bytes::from(shaped_png()),
+            format: std::borrow::Cow::Borrowed("png"),
+            ..Default::default()
+        }];
+
+        let outcome = apply_inline_image_ocr(&mut images, &config).await;
+        let _ = crate::plugins::unregister_ocr_backend(PIXELS_BACKEND_NAME);
+        outcome.expect("inline image OCR");
+
+        let read = images[0].ocr_result.as_ref().expect("ocr result");
+        assert_eq!(read.content, SHAPED_PIXELS_FLATTENED);
     }
 }
 
