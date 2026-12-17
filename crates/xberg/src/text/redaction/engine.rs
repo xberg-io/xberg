@@ -1293,6 +1293,14 @@ impl<'a> RedactionPass<'a> {
         };
         for node in structure.nodes.iter_mut() {
             node.content.for_each_text_field_mut(|text| self.redact_in_place(text));
+            // Attributes hold text of their own, such as the number label of a list item or heading.
+            for value in node
+                .attributes
+                .iter_mut()
+                .flat_map(|attributes| attributes.values_mut())
+            {
+                self.redact_in_place(value);
+            }
         }
     }
 
