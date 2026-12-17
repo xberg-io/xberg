@@ -1666,7 +1666,7 @@ mod tests {
     fn a_placed_picture_keeps_its_source_dpi_whatever_image_cap_the_caller_sets() {
         let config = crate::core::config::ExtractionConfig {
             images: Some(crate::core::config::ImageExtractionConfig {
-                max_image_dimension: 512,
+                max_image_dimension: Some(512),
                 ..Default::default()
             }),
             ..Default::default()

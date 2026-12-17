@@ -7203,7 +7203,11 @@ pub(super) fn ocr_page_working_set_bytes(
     // A4 scan whose measured render wave cost about 115 MB a page. ~keep
     const RENDER_SOURCE_BYTES_PER_PIXEL: u64 = 4;
 
-    let render_dpi = crate::image::dpi::effective_pdf_render_dpi(images_config, page_width_pt, page_height_pt);
+    let render_dpi = crate::image::dpi::effective_pdf_render_dpi(
+        crate::image::dpi::render_dpi_settings(images_config),
+        page_width_pt,
+        page_height_pt,
+    );
     let width = ((page_width_pt / PDF_POINTS_PER_INCH) * f64::from(render_dpi))
         .round()
         .max(1.0) as u32;
@@ -10559,7 +10563,11 @@ fn configured_preprocessing_render_dpi(
     ocr: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
 ) -> Option<i32> {
-    if !config.force_ocr || config.images.is_some() || !builtin_tesseract || !uses_default_ocr_pipeline(ocr) {
+    if !config.force_ocr
+        || crate::image::dpi::render_dpi_settings(config.images.as_ref()).is_some()
+        || !builtin_tesseract
+        || !uses_default_ocr_pipeline(ocr)
+    {
         return None;
     }
     ocr.tesseract_config

@@ -102,9 +102,9 @@ fn without_images_config_ocr_processes_the_source_dimensions_unchanged() {
 fn image_extraction_config_dpi_and_dimension_limit_reach_ocr_preprocessing() {
     let png = grey_canvas_png();
     let images_config = ImageExtractionConfig {
-        target_dpi: CONFIGURED_TARGET_DPI,
-        max_image_dimension: CONFIGURED_MAX_IMAGE_DIMENSION,
-        auto_adjust_dpi: false,
+        target_dpi: Some(CONFIGURED_TARGET_DPI),
+        max_image_dimension: Some(CONFIGURED_MAX_IMAGE_DIMENSION),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
 

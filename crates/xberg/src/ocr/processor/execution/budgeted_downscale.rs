@@ -335,7 +335,7 @@ mod tests {
     fn densityless_raw_png_downscales_when_the_target_is_72_dpi() {
         let bytes = include_bytes!("../../../../tests/fixtures/ocr_unknown_dpi_2530/raw-records.png");
         let images = ImageExtractionConfig {
-            target_dpi: 72,
+            target_dpi: Some(72),
             ..Default::default()
         };
         let prepared = super::super::prepare_encoded_ocr_image(
@@ -418,7 +418,7 @@ mod tests {
         let extra = (result.data.capacity() - result.data.len()) as u64;
         assert!(peak + extra <= limits.max_content_size as u64);
         let disabled = ImageExtractionConfig {
-            auto_adjust_dpi: false,
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
         assert!(
