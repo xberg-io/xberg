@@ -907,6 +907,14 @@ class MixedScopeTests(Base):
         self.ok(part([], ok=["other.epub"]), commit=H3)
         assert "not filed yet" not in self.issue(epic)["body"]
 
+    def test_should_keep_the_nightly_count_of_an_unfiled_format_when_a_push_lists_it_smaller(self) -> None:
+        self.ok(part(formats(4, (1, 1, 5, 5))), commit=H1, extra=("--limit", "2"))
+        epic = self.epic()
+        before = self.issue(epic)["body"]
+        assert "5 documents" in before
+        self.ok(part(formats(4, (1, 1, 1, 1)), scope="only"), commit=H2, event="push", extra=("--limit", "0"))
+        assert self.issue(epic)["body"] == before
+
     def test_should_close_a_nightly_run_failure_when_a_later_whole_run_succeeds(self) -> None:
         self.ok(part([], run=UNREAD), commit=H1)
         failure = self.by_title(RUN_TITLE)[0]
