@@ -62,43 +62,7 @@ impl EmailExtractor {
     ) -> InternalDocument {
         let mut builder = InternalDocumentBuilder::new("email");
 
-        let mut header_entries = Vec::new();
-        if let Some(ref subject) = email_result.subject {
-            header_entries.push(("Subject".to_string(), subject.clone()));
-        }
-        if let Some(from) = Self::format_sender(email_result) {
-            header_entries.push(("From".to_string(), from));
-        }
-        if !email_result.to_emails.is_empty() {
-            header_entries.push(("To".to_string(), email_result.to_emails.join(", ")));
-        }
-        if !email_result.cc_emails.is_empty() {
-            header_entries.push(("CC".to_string(), email_result.cc_emails.join(", ")));
-        }
-        if !email_result.bcc_emails.is_empty() {
-            header_entries.push(("BCC".to_string(), email_result.bcc_emails.join(", ")));
-        }
-        if let Some(reply_to) = email_result.metadata.get("reply_to") {
-            header_entries.push(("Reply-To".to_string(), reply_to.clone()));
-        }
-        if let Some(ref date) = email_result.date {
-            header_entries.push(("Date".to_string(), date.clone()));
-        }
-        if let Some(ref message_id) = email_result.message_id {
-            header_entries.push(("Message-ID".to_string(), message_id.clone()));
-        }
-        if let Some(in_reply_to) = email_result.metadata.get("in_reply_to") {
-            header_entries.push(("In-Reply-To".to_string(), in_reply_to.clone()));
-        }
-        if let Some(references) = email_result.metadata.get("references") {
-            header_entries.push(("References".to_string(), references.clone()));
-        }
-        if let Some(list_id) = email_result.metadata.get("list_id") {
-            header_entries.push(("List-Id".to_string(), list_id.clone()));
-        }
-        if let Some(list_unsubscribe) = email_result.metadata.get("list_unsubscribe") {
-            header_entries.push(("List-Unsubscribe".to_string(), list_unsubscribe.clone()));
-        }
+        let header_entries = Self::header_entries(email_result);
         if !header_entries.is_empty() {
             builder.push_metadata_block(&header_entries, None);
         }
@@ -152,6 +116,47 @@ impl EmailExtractor {
         }
 
         builder.build()
+    }
+
+    /// The message headers, in the order they are shown.
+    fn header_entries(email_result: &crate::types::EmailExtractionResult) -> Vec<(String, String)> {
+        let mut entries = Vec::new();
+        let mut push = |name: &str, value: String| entries.push((name.to_string(), value));
+        if let Some(ref subject) = email_result.subject {
+            push("Subject", subject.clone());
+        }
+        if let Some(from) = Self::format_sender(email_result) {
+            push("From", from);
+        }
+        for (name, addresses) in [
+            ("To", &email_result.to_emails),
+            ("CC", &email_result.cc_emails),
+            ("BCC", &email_result.bcc_emails),
+        ] {
+            if !addresses.is_empty() {
+                push(name, addresses.join(", "));
+            }
+        }
+        if let Some(reply_to) = email_result.metadata.get("reply_to") {
+            push("Reply-To", reply_to.clone());
+        }
+        if let Some(ref date) = email_result.date {
+            push("Date", date.clone());
+        }
+        if let Some(ref message_id) = email_result.message_id {
+            push("Message-ID", message_id.clone());
+        }
+        for (name, key) in [
+            ("In-Reply-To", "in_reply_to"),
+            ("References", "references"),
+            ("List-Id", "list_id"),
+            ("List-Unsubscribe", "list_unsubscribe"),
+        ] {
+            if let Some(value) = email_result.metadata.get(key) {
+                push(name, value.clone());
+            }
+        }
+        entries
     }
 
     /// Preserve both parts of a mailbox while avoiding `address <address>`.
@@ -272,6 +277,38 @@ fn retain_budgeted_attachment_content(
     Ok(())
 }
 
+fn process_children(
+    doc: &crate::types::document_structure::DocumentStructure,
+    children: &[crate::types::document_structure::NodeIndex],
+    builder: &mut InternalDocumentBuilder,
+) {
+    for child_idx in children {
+        process_node(doc, child_idx.0 as usize, builder);
+    }
+}
+
+/// Whether the list holding `node` is numbered; an item outside a list is not.
+fn parent_list_is_ordered(
+    doc: &crate::types::document_structure::DocumentStructure,
+    node: &crate::types::document_structure::DocumentNode,
+) -> bool {
+    let parent = node.parent.and_then(|parent_idx| doc.nodes.get(parent_idx.0 as usize));
+    matches!(
+        parent.map(|parent| &parent.content),
+        Some(crate::types::NodeContent::List { ordered: true })
+    )
+}
+
+fn push_grid_table(grid: &crate::types::document_structure::TableGrid, builder: &mut InternalDocumentBuilder) {
+    let rows = crate::extraction::grid_flatten::flatten_positioned_cells(
+        grid.rows as usize,
+        grid.cells
+            .iter()
+            .map(|c| (c.row, c.row_span, c.col_span, c.content.clone())),
+    );
+    builder.push_table_from_cells(&rows, None, None);
+}
+
 /// Recursively process a `DocumentNode` and its children into the `InternalDocumentBuilder`.
 fn process_node(
     doc: &crate::types::document_structure::DocumentStructure,
@@ -294,35 +331,15 @@ fn process_node(
             }
             crate::types::NodeContent::List { ordered } => {
                 builder.push_list(*ordered);
-                for &child_idx in &node.children {
-                    process_node(doc, child_idx.0 as usize, builder);
-                }
+                process_children(doc, &node.children, builder);
                 builder.end_list();
             }
             crate::types::NodeContent::ListItem { text } => {
-                let ordered = if let Some(parent_idx) = node.parent
-                    && let Some(parent) = doc.nodes.get(parent_idx.0 as usize)
-                    && let crate::types::NodeContent::List { ordered } = parent.content
-                {
-                    ordered
-                } else {
-                    false
-                };
+                let ordered = parent_list_is_ordered(doc, node);
                 builder.push_list_item(text.as_str(), ordered, node.annotations.clone(), None, None);
-
-                for &child_idx in &node.children {
-                    process_node(doc, child_idx.0 as usize, builder);
-                }
+                process_children(doc, &node.children, builder);
             }
-            crate::types::NodeContent::Table { grid } => {
-                let rows = crate::extraction::grid_flatten::flatten_positioned_cells(
-                    grid.rows as usize,
-                    grid.cells
-                        .iter()
-                        .map(|c| (c.row, c.row_span, c.col_span, c.content.clone())),
-                );
-                builder.push_table_from_cells(&rows, None, None);
-            }
+            crate::types::NodeContent::Table { grid } => push_grid_table(grid, builder),
             crate::types::NodeContent::Code { text, language } => {
                 builder.push_code(text.as_str(), language.as_deref(), None, None);
             }
@@ -335,23 +352,17 @@ fn process_node(
             crate::types::NodeContent::MetadataBlock { .. } | crate::types::NodeContent::RawBlock { .. } => {}
             crate::types::NodeContent::Quote => {
                 builder.push_quote_start();
-                for &child_idx in &node.children {
-                    process_node(doc, child_idx.0 as usize, builder);
-                }
+                process_children(doc, &node.children, builder);
                 builder.push_quote_end();
             }
             crate::types::NodeContent::Group { label, .. } => {
                 builder.push_group_start(label.as_deref(), None);
-                for &child_idx in &node.children {
-                    process_node(doc, child_idx.0 as usize, builder);
-                }
+                process_children(doc, &node.children, builder);
                 builder.push_group_end();
             }
             crate::types::NodeContent::Admonition { kind, title } => {
                 builder.push_admonition(kind, title.as_deref(), None);
-                for &child_idx in &node.children {
-                    process_node(doc, child_idx.0 as usize, builder);
-                }
+                process_children(doc, &node.children, builder);
             }
             crate::types::NodeContent::Image { description, .. } => {
                 let text = description.as_deref().unwrap_or("[Image]");
@@ -537,6 +548,28 @@ impl EmailExtractor {
     }
 }
 
+fn attachment_warning(message: String) -> ProcessingWarning {
+    ProcessingWarning {
+        source: Cow::Borrowed("email_attachment_extraction"),
+        message: Cow::Owned(message),
+    }
+}
+
+/// The attachment's MIME type from its bytes, then its file extension, then the declared type.
+fn detect_attachment_mime(attachment: &crate::types::EmailAttachment, filename: &str, bytes: &[u8]) -> Option<String> {
+    crate::core::mime::detect_mime_type_from_bytes(bytes)
+        .ok()
+        .or_else(|| {
+            std::path::Path::new(filename)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .and_then(|ext| mime_guess::from_ext(ext).first())
+                .map(|m| m.to_string())
+        })
+        .or_else(|| attachment.mime_type.clone())
+        .filter(|m| m != "application/octet-stream")
+}
+
 /// Recursively extract content from email attachments.
 ///
 /// For each attachment with binary data, detects its MIME type and dispatches
@@ -568,40 +601,20 @@ pub(crate) async fn extract_attachment_children(
         let bytes = match &attachment.data {
             Some(data) if !data.is_empty() => data,
             _ => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("email_attachment_extraction"),
-                    message: Cow::Owned(format!(
-                        "Skipped attachment '{}': no attachment data available",
-                        filename
-                    )),
-                });
+                warnings.push(attachment_warning(format!(
+                    "Skipped attachment '{}': no attachment data available",
+                    filename
+                )));
                 continue;
             }
         };
 
-        let detected_mime = crate::core::mime::detect_mime_type_from_bytes(bytes)
-            .ok()
-            .or_else(|| {
-                std::path::Path::new(&filename)
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .and_then(|ext| mime_guess::from_ext(ext).first())
-                    .map(|m| m.to_string())
-            })
-            .or_else(|| attachment.mime_type.clone().filter(|m| m != "application/octet-stream"));
-
-        let file_mime = match detected_mime {
-            Some(m) if m != "application/octet-stream" => m,
-            _ => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("email_attachment_extraction"),
-                    message: Cow::Owned(format!(
-                        "Skipped attachment '{}': could not determine MIME type",
-                        filename
-                    )),
-                });
-                continue;
-            }
+        let Some(file_mime) = detect_attachment_mime(attachment, &filename, bytes) else {
+            warnings.push(attachment_warning(format!(
+                "Skipped attachment '{}': could not determine MIME type",
+                filename
+            )));
+            continue;
         };
 
         if config
@@ -609,15 +622,12 @@ pub(crate) async fn extract_attachment_children(
             .is_some_and(|cap| bytes.len() as u64 > cap)
         {
             let cap = config.max_embedded_file_bytes.unwrap_or(0);
-            warnings.push(ProcessingWarning {
-                source: Cow::Borrowed("email_attachment_extraction"),
-                message: Cow::Owned(format!(
-                    "Skipped attachment '{}': size {} bytes exceeds cap {} bytes",
-                    filename,
-                    bytes.len(),
-                    cap
-                )),
-            });
+            warnings.push(attachment_warning(format!(
+                "Skipped attachment '{}': size {} bytes exceeds cap {} bytes",
+                filename,
+                bytes.len(),
+                cap
+            )));
             continue;
         }
 
@@ -632,12 +642,7 @@ pub(crate) async fn extract_attachment_children(
                     result: Box::new(result),
                 });
             }
-            Err(e) => {
-                warnings.push(ProcessingWarning {
-                    source: Cow::Borrowed("email_attachment_extraction"),
-                    message: Cow::Owned(format!("Failed to extract '{}': {}", filename, e)),
-                });
-            }
+            Err(e) => warnings.push(attachment_warning(format!("Failed to extract '{}': {}", filename, e))),
         }
     }
 

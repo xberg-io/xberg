@@ -450,6 +450,39 @@ let result = extract_batch_with_input_options(vec![], &ExtractionConfig::default
 
 ---
 
+#### extract_batch_streaming()
+
+Extract a batch, handing each input's output to `on_item` as it completes instead of
+collecting the whole batch. Shared-URL inputs and recursive document-URL extraction deliver a
+window of results at a time rather than one callback per input. See
+`extract_batch_streaming`.
+
+**Signature:**
+
+```rust
+pub async fn extract_batch_streaming(inputs: Vec<ExtractInputWithOptions>, config: &ExtractionConfig, on_item: FnMut) -> Result<(), XbergError>
+```
+
+**Example:**
+
+```rust
+extract_batch_streaming(vec![], &ExtractionConfig::default(), todo!()).await?;
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `inputs` | `Vec<ExtractInputWithOptions>` | Yes | The inputs |
+| `config` | `&ExtractionConfig` | Yes | The configuration options |
+| `on_item` | `FnMut` | Yes | The on item |
+
+**Returns:** No return value.
+
+**Errors:** Returns `Err(XbergError)`.
+
+---
+
 #### extract_batch_with_input_options_json()
 
 Extract a batch from a JSON array of per-input objects.
@@ -8837,6 +8870,7 @@ transformer, CLIP projection, and language decoder for multimodal OCR.
 ##### Configuration
 
 DeepSeek-OCR accepts backend options for weight source, device, version, and dtype:
+
 ```json
 {
   "device": "auto",
@@ -13688,6 +13722,7 @@ test. Use `GlmOcrBackend::with_dtype` to override.
 ##### Configuration
 
 GLM-OCR accepts backend options for task, device, and layout mode selection:
+
 ```json
 {
   "task": "ocr",
@@ -21898,6 +21933,7 @@ Supports 109+ languages through the PaddlePaddle pretrained models.
 ##### Configuration
 
 PaddleOCR-VL accepts backend options for task selection, device, and weight source:
+
 ```json
 {
   "task": "ocr",
@@ -26720,14 +26756,14 @@ This model is NMS-free (transformer-based end-to-end detection).
 
 Input tensors:
 
-  - `images`:            f32 [batch, 3, 640, 640]  (preprocessed pixel data)
-  - `orig_target_sizes`: i64 [batch, 2]            ([height, width] of source image)
+- `images`:            f32 [batch, 3, 640, 640]  (preprocessed pixel data)
+- `orig_target_sizes`: i64 [batch, 2]            ([height, width] of source image)
 
 Output tensors:
 
-  - `labels`: i64 [batch, num_queries]   (class IDs, 0-16)
-  - `boxes`:  f32 [batch, num_queries, 4] (bounding boxes in original image coordinates)
-  - `scores`: f32 [batch, num_queries]   (confidence scores)
+- `labels`: i64 [batch, num_queries]   (class IDs, 0-16)
+- `boxes`:  f32 [batch, num_queries, 4] (bounding boxes in original image coordinates)
+- `scores`: f32 [batch, num_queries]   (confidence scores)
 
 ##### Methods
 
@@ -30849,6 +30885,7 @@ VLM OCR use `PaddleOcrVlBackend` instead.
 ##### Configuration
 
 TrOCR accepts backend options for runtime tuning:
+
 ```json
 {
   "variant": "base-printed",
