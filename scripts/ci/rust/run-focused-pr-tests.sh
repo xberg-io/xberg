@@ -668,7 +668,9 @@ pdf-sparse-paddle)
   done
   ;;
 office-pages)
-  expected=53
+  expected=54
+  # ~keep This suite builds without `classification`, which the test requires.
+  run_exact 'core::pipeline::tests::a_requested_classification_without_the_feature_is_reported' --lib
   run_office_page_cases
   ;;
 api-jobs)

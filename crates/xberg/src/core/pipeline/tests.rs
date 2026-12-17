@@ -242,6 +242,43 @@ async fn test_run_pipeline_basic() {
     assert_eq!(processed.content, "test");
 }
 
+#[tokio::test]
+#[serial]
+#[cfg(not(feature = "classification"))]
+async fn a_requested_classification_without_the_feature_is_reported() {
+    let config: ExtractionConfig = serde_json::from_value(serde_json::json!({
+        "page_classification": {"labels": ["invoice"], "llm": {"model": "openai/gpt-4o-mini"}},
+        "chunk_classification": {"definitions": [], "llm": {"model": "openai/gpt-4o-mini"}},
+        "image_classification": {"llm": {"model": "openai/gpt-4o-mini"}},
+    }))
+    .unwrap();
+
+    let processed = run_pipeline(make_doc("test", "text/plain"), &config).await.unwrap();
+
+    let reported: Vec<&str> = processed
+        .processing_warnings
+        .iter()
+        .filter(|warning| warning.message == "Classification requires the 'classification' feature")
+        .map(|warning| warning.source.as_ref())
+        .collect();
+    assert_eq!(
+        reported,
+        ["page-classification", "chunk-classification", "image-classification"]
+    );
+
+    let processed = run_pipeline(make_doc("test", "text/plain"), &ExtractionConfig::default())
+        .await
+        .unwrap();
+    assert!(
+        processed
+            .processing_warnings
+            .iter()
+            .all(|warning| !warning.source.ends_with("classification")),
+        "{:?}",
+        processed.processing_warnings
+    );
+}
+
 /// Build a minimal `StructuredExtractionConfig` pointed at a closed local port so the LLM
 /// call (when `liter-llm` is compiled in) fails fast without touching the network, and the
 /// non-`liter-llm` build takes its "requires the 'liter-llm' feature" warning branch instead.

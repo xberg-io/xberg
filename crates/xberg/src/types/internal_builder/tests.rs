@@ -493,6 +493,20 @@ fn test_push_admonition_no_title() {
 }
 
 #[test]
+fn set_admonition_body_records_the_body_and_ignores_an_empty_one() {
+    let mut b = InternalDocumentBuilder::new("rst");
+    let empty = b.push_admonition("note", None, None);
+    b.set_admonition_body(empty, "");
+    let same = b.push_admonition("note", None, None);
+    b.set_admonition_body(same, "note");
+    let doc = b.build();
+
+    assert_eq!(doc.elements[0].text, "note");
+    assert_eq!(doc.elements[0].admonition_body(), None);
+    assert_eq!(doc.elements[1].admonition_body(), Some("note"));
+}
+
+#[test]
 fn test_push_raw_block() {
     let mut b = InternalDocumentBuilder::new("html");
     b.push_raw_block("html", "<div>raw</div>", Some(1));
