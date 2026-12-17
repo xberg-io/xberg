@@ -877,12 +877,224 @@ fn h05_fallback_width_font_keeps_its_space_at_a_hair_of_overlap() {
     assert_eq!(words(&spans), "inter national", "{}", runs(&spans));
 }
 
-/// A hidden text layer (render mode 3) writes each word as its own show; two shows that overlap by a
-/// hair in a standard font are one word. ~keep
+/// A hidden text layer (render mode 3) writes each word as its own show at the box of the scan, in a
+/// stock font that is not the scan's: two words that the stock font sets a hair apart are still two
+/// words. The same two shows drawn visibly are one word. The render mode alone decides. ~keep
 #[test]
-fn h06_hidden_text_layer_joins_a_hair_of_overlap() {
-    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
-    assert_eq!(runs(&spans), "flowthrough");
+fn h06_hidden_text_layer_keeps_the_gap_of_two_words() {
+    let visible = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 0);
+    assert_eq!(runs(&visible), "flowthrough");
+    let hidden = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "through", -0.34, 3);
+    assert_eq!(words(&hidden), "flow through", "{}", runs(&hidden));
+}
+
+/// A pair is a pair of the layer only when both shows are in it: a hidden show beside a visible one
+/// is not two words of one scan, so the standard metrics measure its gap. ~keep
+#[test]
+fn h06b_a_hidden_show_beside_a_visible_one_joins_a_hair_of_overlap() {
+    let font = std_font("Helvetica");
+    let second_x = 100.0 + units(&font, "flow") / 1000.0 * 12.0 - 0.34;
+    for (first_mode, second_mode) in [(3, 0), (0, 3)] {
+        let stream = format!(
+            "BT /F1 12 Tf {first_mode} Tr 1 0 0 1 100 {Y} Tm (flow) Tj ET \
+             BT /F1 12 Tf {second_mode} Tr 1 0 0 1 {second_x:.4} {Y} Tm (through) Tj ET"
+        );
+        let spans = extract(font.clone(), &stream);
+        assert_eq!(runs(&spans), "flowthrough", "{first_mode}+{second_mode}");
+    }
+}
+
+/// A hidden show that opens with a mark is the tail of the word before it: "21083" + "," overlap by a
+/// hair and stay one word, while a letter in the same place starts a word. ~keep
+#[test]
+fn h09b_hidden_show_opening_with_a_mark_joins_the_word_before_it() {
+    let mark = shows_a_hair_apart(std_font("Helvetica"), 12.0, "21083", ",", -0.2, 3);
+    assert_eq!(runs(&mark), "21083,");
+    let letter = shows_a_hair_apart(std_font("Helvetica"), 12.0, "21083", "Public", -0.2, 3);
+    assert_eq!(words(&letter), "21083 Public", "{}", runs(&letter));
+}
+
+/// Only the first character of the second show decides, not the last: "21083" + ",ab" joins (it opens
+/// with a closing mark) and "21083" + "Public," does not (it opens with a letter). ~keep
+#[test]
+fn h09c_the_opening_character_of_the_second_hidden_show_decides() {
+    let joins = shows_a_hair_apart(std_font("Helvetica"), 12.0, "21083", ",ab", -0.2, 3);
+    assert_eq!(runs(&joins), "21083,ab");
+    let apart = shows_a_hair_apart(std_font("Helvetica"), 12.0, "21083", "Public,", -0.2, 3);
+    assert_eq!(words(&apart), "21083 Public,", "{}", runs(&apart));
+}
+
+/// A digit opens a word like a letter does when it starts a run of two: "flow" + "2nd" and "21083" +
+/// "24" keep the gap. A show of one character is no word, so "flow" + "2" joins. ~keep
+#[test]
+fn h09d_a_hidden_show_opening_with_a_digit_keeps_the_gap() {
+    for (first, second) in [("flow", "2nd"), ("21083", "24")] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, first, second, -0.2, 3);
+        assert_eq!(words(&spans), format!("{first} {second}"), "{}", runs(&spans));
+    }
+    let single = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "2", -0.2, 3);
+    assert_eq!(runs(&single), "flow2");
+}
+
+/// The hidden-layer word break takes "(" as the one opening mark that starts a word: "flow" + "(ab)"
+/// keeps its space. Every other mark joins the word before it, as it does at a gap of a word space: a
+/// hyphen, a bracket, a brace, a dollar sign, a quote, and the closing ")" and ".". ~keep
+#[test]
+fn h09e_only_an_opening_parenthesis_starts_a_hidden_word() {
+    let apart = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", "(ab)", -0.2, 3);
+    assert_eq!(words(&apart), "flow (ab)", "{}", runs(&apart));
+    for (shown, text) in [
+        ("[ab]", "[ab]"),
+        ("{ab}", "{ab}"),
+        ("-known", "-known"),
+        ("$50", "$50"),
+        ("\"ab", "\"ab"),
+        ("'ab", "'ab"),
+        ("\\)ab", ")ab"),
+        (".ab", ".ab"),
+    ] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "flow", shown, -0.2, 3);
+        assert_eq!(runs(&spans), format!("flow{text}"), "flow + {text}");
+    }
+}
+
+/// A hyphenated word keeps its hyphen at a hair of overlap in a hidden layer, as it does at every
+/// gap of a word space: "well" + "-known" at -0.028 em reads "well-known". ~keep
+#[test]
+fn h09f_a_hidden_hyphenated_word_stays_whole() {
+    let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, "well", "-known", -0.336, 3);
+    assert_eq!(runs(&spans), "well-known");
+}
+
+/// A hidden layer that shows a word in pieces keeps the pieces joined at a hair of overlap when one side
+/// of the seam holds a single letter or digit: "thro" + "u" + "g" + "h" and "t" + "hrough" read
+/// "through", and "W." + "hrough" reads "W.hrough" because the "." ends a one-letter tail. ~keep
+#[test]
+fn h09g_a_hidden_layer_shown_in_one_letter_pieces_stays_whole() {
+    let font = std_font("Helvetica");
+    for (pieces, whole) in [
+        (vec!["thro", "u", "g", "h"], "through"),
+        (vec!["t", "hrough"], "through"),
+        (vec!["W.", "hrough"], "W.hrough"),
+    ] {
+        let mut stream = format!("BT /F1 12 Tf 3 Tr 100 {Y} TD ");
+        for (index, piece) in pieces.iter().enumerate() {
+            if index > 0 {
+                let advance = units(&font, pieces[index - 1]) / 1000.0 * 12.0 - 0.05;
+                stream.push_str(&format!("{advance:.4} 0 TD "));
+            }
+            stream.push_str(&format!("({piece}) Tj "));
+        }
+        stream.push_str("ET");
+        let spans = extract(font.clone(), &stream);
+        assert_eq!(runs(&spans), whole, "{pieces:?}");
+    }
+}
+
+/// Helvetica whose codes `a` to `z` read as the 26 letters that start at `base`, so a content stream of
+/// ASCII shows letters of another script with the widths of the standard font.
+fn letters_font(base: char) -> FontInfo {
+    let mut cmap = b"1 begincodespacerange\n<00> <FF>\nendcodespacerange\n26 beginbfchar\n".to_vec();
+    for (index, code) in (b'a'..=b'z').enumerate() {
+        let letter = u32::from(base) + index as u32;
+        cmap.extend_from_slice(format!("<{code:02X}> <{letter:04X}>\n").as_bytes());
+    }
+    cmap.extend_from_slice(b"endbfchar\n");
+    FontInfo {
+        to_unicode: Some(crate::fonts::LazyCMap::new(cmap)),
+        ..std_font("Helvetica")
+    }
+}
+
+/// `text` as `letters_font(base)` reads it.
+fn read_as(text: &str, base: char) -> String {
+    text.chars()
+        .map(|c| char::from_u32(u32::from(base) + u32::from(c) - u32::from('a')).unwrap())
+        .collect()
+}
+
+/// The layer's word break takes Latin and Cyrillic letters, which are written with spaces, as two
+/// words at a hair of overlap. Letters at or above U+0530, such as Hebrew and Han, are written without
+/// spaces or with joining marks, so the pair keeps the merge's own decision and joins. ~keep
+#[test]
+fn h09h_a_hidden_pair_in_a_script_without_spaces_joins() {
+    for (script, base, joins) in [
+        ("latin", 'a', false),
+        ("cyrillic", '\u{0430}', false),
+        ("hebrew", '\u{05D0}', true),
+        ("han", '\u{4E00}', true),
+    ] {
+        let (first, second) = (read_as("flow", base), read_as("through", base));
+        let spans = shows_a_hair_apart(letters_font(base), 12.0, "flow", "through", -0.336, 3);
+        if joins {
+            assert_eq!(runs(&spans), format!("{first}{second}"), "{script}");
+        } else {
+            assert_eq!(words(&spans), format!("{first} {second}"), "{script}: {}", runs(&spans));
+        }
+    }
+}
+
+/// A part of an e-mail address or a URL never starts a word of the layer, on either side of the seam:
+/// "mail@example" + "com" and "http://ab" + "cd" join, and so do "flow" + "user@host" and "flow" +
+/// "a/bc". Two plain words in the same place stay apart. ~keep
+#[test]
+fn h09i_a_hidden_e_mail_or_url_part_joins() {
+    for (first, second) in [
+        ("mail@example", "com"),
+        ("http://ab", "cd"),
+        ("flow", "user@host"),
+        ("flow", "a/bc"),
+    ] {
+        let spans = shows_a_hair_apart(std_font("Helvetica"), 12.0, first, second, -0.336, 3);
+        assert_eq!(runs(&spans), format!("{first}{second}"), "{first} + {second}");
+    }
+    let apart = shows_a_hair_apart(std_font("Helvetica"), 12.0, "mail", "example", -0.336, 3);
+    assert_eq!(words(&apart), "mail example", "{}", runs(&apart));
+}
+
+/// The last character of the first string decides too: a hyphen does not end a word of the layer, so
+/// "flow-" + "through" reads "flow-through", while a letter, a digit, or one of `.` `,` `;` `:` `)` in
+/// that place keeps the gap. ~keep
+#[test]
+fn h09j_the_last_character_of_the_first_hidden_show_decides() {
+    let font = std_font("Helvetica");
+    let hyphen = shows_a_hair_apart(font.clone(), 12.0, "flow-", "through", -0.336, 3);
+    assert_eq!(runs(&hyphen), "flow-through");
+    for (shown, text) in [
+        ("flow.", "flow."),
+        ("flow,", "flow,"),
+        ("flow;", "flow;"),
+        ("flow:", "flow:"),
+        ("flow\\)", "flow)"),
+        ("flow", "flow"),
+        ("flow7", "flow7"),
+    ] {
+        // `units` counts the escape character of the literal in the position of the second show, so it
+        // widens the real gap by its width: take the width off to keep the real gap at -0.336 point.
+        let escape = (shown.len() - text.len()) as f32 * units(&font, "\\") / 1000.0 * 12.0;
+        let spans = shows_a_hair_apart(font.clone(), 12.0, shown, "through", -0.336 - escape, 3);
+        assert_eq!(words(&spans), format!("{text} through"), "{}", runs(&spans));
+    }
+}
+
+/// The two gaps of a scanned page of a report: a hidden layer, each word set by a `TD` at the integer
+/// position of its box in Helvetica 12 pt. "flow" + "through" overlap by 0.34 point and "and" + "nearly"
+/// by 0.016 point, each pair in a text object of its own; each pair stays two words. ~keep
+#[test]
+fn h09_hidden_layer_words_set_by_td_stay_apart() {
+    for (stream, apart) in [
+        (
+            format!("BT /F1 12 Tf 3 Tr 69 {Y} TD (flow) Tj 21 0 TD (through) Tj ET"),
+            "flow through",
+        ),
+        (
+            format!("BT /F1 12 Tf 3 Tr 112 {Y} TD (and) Tj 20 0 TD (nearly) Tj ET"),
+            "and nearly",
+        ),
+    ] {
+        let spans = extract(std_font("Helvetica"), &stream);
+        assert_eq!(words(&spans), apart, "{}", runs(&spans));
+    }
 }
 
 /// Every seam but lower-case then upper-case joins at a hair of overlap, as `pdftotext` joins it: a
