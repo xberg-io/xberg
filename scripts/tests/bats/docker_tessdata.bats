@@ -160,6 +160,6 @@ assert_fast_langs_contract() {
 
 @test "publish-docker workflow should pass the tessdata build args" {
 	local workflow="$REPOSITORY_ROOT/.github/workflows/publish-docker.yaml"
-	[ "$(grep -c 'XBERG_TESSDATA_FAST_LANGS=${{ github.event.inputs.tessdata_fast_langs }}' "$workflow")" -eq 2 ]
-	[ "$(grep -c 'XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}' "$workflow")" -eq 2 ]
+	[ "$(grep -c 'XBERG_TESSDATA_FAST_LANGS=${{ github.event.inputs.tessdata_fast_langs }}' "$workflow")" -eq 4 ]
+	[ "$(grep -c 'XBERG_TESSDATA_LANGS=${{ github.event.inputs.tessdata_best_langs }}' "$workflow")" -eq 4 ]
 }
