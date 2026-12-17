@@ -1,5 +1,6 @@
-//! Names every path the crate documents as supported outside the items that were already at the
-//! crate root. Removing or moving one fails to compile. Internal paths must not appear here.
+//! Names each item the crate docs list by name under "Supported paths", every public item of
+//! `xberg::structured` and the root re-exports added with that list. Removing or moving one fails to
+//! compile. For the async functions the test checks only that the path exists.
 
 // Most of the file compiles only with the feature that gates the path it names. ~keep
 #![allow(dead_code)]
@@ -9,12 +10,9 @@ fn names<T: ?Sized>() {}
 #[test]
 fn cancellation_token_is_at_the_root() {
     let token = xberg::CancellationToken::new();
-    let config = xberg::ExtractionConfig {
-        cancel_token: Some(token.clone()),
-        ..Default::default()
-    };
+    let clone = token.clone();
     token.cancel();
-    assert!(config.cancel_token.expect("token is kept").is_cancelled());
+    assert!(clone.is_cancelled());
 }
 
 #[test]
@@ -66,8 +64,17 @@ mod structured {
         );
         assert_eq!(prompt.system, "Extract the invoice.");
         assert_eq!(prompt.user_text.as_deref(), Some("Total: 12 EUR"));
-        let _ = prompts::build_vision_fallback_prompt;
-        let _ = prompts::escalate_if_below_threshold;
+    }
+
+    /// Compiled, not run: the calls pin the parameter and return types.
+    fn fallback_prompts(
+        confidence: &xberg::ExtractionConfidence,
+    ) -> (prompts::BuiltPrompt, Option<prompts::BuiltPrompt>) {
+        let prior = json!({});
+        (
+            prompts::build_vision_fallback_prompt("", None, "", None, &prior, confidence, None, 0),
+            prompts::escalate_if_below_threshold("", None, "", None, &prior, confidence, 0.5, None, 0),
+        )
     }
 
     #[test]
@@ -211,7 +218,7 @@ fn ner_models() {
     );
     assert_eq!(ner::known_models().len(), 3);
     assert_eq!(ner::default_model_name(), "balanced");
-    let _ = ner::download_model;
+    let _: fn(&str, Option<std::path::PathBuf>) -> xberg::Result<std::path::PathBuf> = ner::download_model;
     let _ = ner::get_or_init_backend;
 }
 
@@ -222,8 +229,10 @@ fn text_classification() {
 
     let _ = classification::classify_text;
     let _ = classification::classify_chunks_owned;
-    let _ = classification::prepare_text_classification;
-    let _ = classification::prepare_text_classification_with_abstention;
+    type Prepare =
+        fn(&str, &xberg::PageClassificationConfig) -> xberg::Result<Option<classification::PreparedTextClassification>>;
+    let _: Prepare = classification::prepare_text_classification;
+    let _: Prepare = classification::prepare_text_classification_with_abstention;
 }
 
 #[cfg(feature = "redaction")]
@@ -257,7 +266,10 @@ fn layout_config() {
 #[cfg(feature = "layout-detection")]
 #[test]
 fn layout_models() {
-    assert!(!xberg::layout::LayoutModelManager::manifest().is_empty());
+    use xberg::layout::{LayoutError, LayoutModelManager};
+
+    assert!(!LayoutModelManager::manifest().is_empty());
+    let _: fn(&LayoutModelManager) -> Result<(), LayoutError> = LayoutModelManager::ensure_all_models;
 }
 
 #[cfg(feature = "formula-recognition")]
@@ -275,7 +287,10 @@ fn formula_models() {
 #[test]
 fn ocr_languages() {
     assert!(xberg::ocr::validate_language_code("eng+deu").is_ok());
-    assert!(xberg::ocr::validate_language_code("not-a-language").is_err());
+    assert!(matches!(
+        xberg::ocr::validate_language_code("not-a-language"),
+        Err(xberg::ocr::OcrError::InvalidLanguageCode(_))
+    ));
     let manager = xberg::ocr::TessdataManager::for_model(Some("tessdata".into()), xberg::TessdataModel::Best);
     assert_eq!(manager.model(), xberg::TessdataModel::Best);
 }
@@ -289,6 +304,12 @@ fn candle_options() {
     names::<candle_ocr::PaddleOcrVlBackendOptions>();
     names::<candle_ocr::GlmOcrBackendOptions>();
     names::<candle_ocr::DeepseekOcrBackendOptions>();
+    names::<candle_ocr::CandleDevicePreference>();
+    names::<candle_ocr::CandleTrocrVariant>();
+    names::<candle_ocr::PaddleOcrVlTaskKind>();
+    names::<candle_ocr::GlmOcrTaskKind>();
+    names::<candle_ocr::GlmOcrLayoutMode>();
+    names::<candle_ocr::CandleDeepseekOcrDtype>();
 }
 
 // `ort_session_providers` is set by the crate's build script, which also applies to its tests. ~keep

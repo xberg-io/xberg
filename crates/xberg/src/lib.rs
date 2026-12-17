@@ -25,13 +25,17 @@
 //!
 //! # Supported paths
 //!
-//! Semantic versioning covers the items at the crate root and the paths below; removing one is a
-//! breaking change. Each needs the Cargo feature its module or item is gated on. Other public
-//! paths carry no such promise.
+//! Semantic versioning covers the functions, types, traits and constants defined or re-exported at
+//! the crate root, not the modules declared there, and the paths below: they break only in a major
+//! release.
+//! Each needs the Cargo feature its module or item is gated on. Other public paths carry no such
+//! promise. Types owned by other crates are not covered, whether re-exported here or carried in an
+//! error variant.
 //!
 //! - `structured`: every public item (rasterize, chunk, schema, finalize, citations, prompts)
 //! - `engine`: `Engine`, `EngineBuilder`, and in `engine::seams` the `CacheBackend`,
-//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits with their in-crate implementations
+//!   `ProgressSink`, `LlmClient` and `PresetResolver` traits, their in-crate implementations and
+//!   `ProgressEvent`
 //! - `core::config`: the configuration types it exports; in `core::config::layout`,
 //!   `FormulaModel` and `TableOverlapPreference`
 //! - `chunking`: `chunk_text`, `ChunkingResult`, `TokenizerSource`, `try_count_tokens`
@@ -40,15 +44,18 @@
 //! - `text::ner`: `manifest`, `known_models`, `default_model_name`, `download_model`,
 //!   `get_or_init_backend`, `GlinerManifestEntry`, `GLINER_MODELS_REPO`, `GLINER_MODELS_REVISION`
 //! - `text::classification`: `classify_text`, `classify_chunks_owned`,
-//!   `prepare_text_classification`, `prepare_text_classification_with_abstention`
+//!   `prepare_text_classification`, `prepare_text_classification_with_abstention`,
+//!   `PreparedTextClassification`
 //! - `text::redaction`: `redact_with_entities`
 //! - `text::summarization::textrank`: `summarize`
 //! - `keywords`: `extract_keywords`
-//! - `layout`: `LayoutModelManager`
-//! - `ocr`: `TessdataManager`, `validate_language_code`
+//! - `layout`: `LayoutModelManager`, `LayoutError`
+//! - `ocr`: `TessdataManager`, `validate_language_code`, `OcrError`
 //! - `formula_recognition`: `manifest`, `models_cached_in`, `ensure_models_in`, `FormulaModelPaths`
 //! - `candle_ocr`: `TrocrBackendOptions`, `PaddleOcrVlBackendOptions`, `GlmOcrBackendOptions`,
-//!   `DeepseekOcrBackendOptions` and the types of their fields
+//!   `DeepseekOcrBackendOptions`, and the types of their fields: `CandleDevicePreference`,
+//!   `CandleTrocrVariant`, `PaddleOcrVlTaskKind`, `GlmOcrTaskKind`, `GlmOcrLayoutMode`,
+//!   `CandleDeepseekOcrDtype`
 //! - `ort_discovery`: `parse_execution_provider_override`
 //! - `llm`: `structured::complete_with_json_schema`, `vlm_ocr::VlmOcrBackend`
 //! - `extractors`: `CodeExtractor`
