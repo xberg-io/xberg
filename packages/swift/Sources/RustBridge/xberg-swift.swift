@@ -14967,8 +14967,8 @@ public class ImageExtractionConfig: ImageExtractionConfigRefMut {
     }
 }
 extension ImageExtractionConfig {
-    public convenience init(_ extract_images: Bool, _ target_dpi: Int32, _ max_image_dimension: Int32, _ inject_placeholders: Bool, _ auto_adjust_dpi: Bool, _ min_dpi: Int32, _ max_dpi: Int32, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ include_data_base64: Bool) {
-        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi, max_image_dimension, inject_placeholders, auto_adjust_dpi, min_dpi, max_dpi, max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), include_data_base64))
+    public convenience init(_ extract_images: Bool, _ target_dpi: Optional<Int32>, _ max_image_dimension: Optional<Int32>, _ inject_placeholders: Bool, _ auto_adjust_dpi: Optional<Bool>, _ min_dpi: Optional<Int32>, _ max_dpi: Optional<Int32>, _ max_images_per_page: Optional<UInt32>, _ classify: Bool, _ include_page_rasters: Bool, _ run_ocr_on_images: Bool, _ ocr_text_only: Bool, _ append_ocr_text: Bool, _ output_format: ImageOutputFormat, _ svg: SvgOptions, _ include_data_base64: Bool) {
+        self.init(ptr: __swift_bridge__$ImageExtractionConfig$new(extract_images, target_dpi.intoFfiRepr(), max_image_dimension.intoFfiRepr(), inject_placeholders, auto_adjust_dpi.intoFfiRepr(), min_dpi.intoFfiRepr(), max_dpi.intoFfiRepr(), max_images_per_page.intoFfiRepr(), classify, include_page_rasters, run_ocr_on_images, ocr_text_only, append_ocr_text, {output_format.isOwned = false; return output_format.ptr;}(), {svg.isOwned = false; return svg.ptr;}(), include_data_base64))
     }
 }
 public class ImageExtractionConfigRefMut: ImageExtractionConfigRef {
@@ -14988,28 +14988,28 @@ extension ImageExtractionConfigRef {
         __swift_bridge__$ImageExtractionConfig$extract_images(ptr)
     }
 
-    public func targetDpi() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$target_dpi(ptr)
+    public func targetDpi() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$target_dpi(ptr).intoSwiftRepr()
     }
 
-    public func maxImageDimension() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$max_image_dimension(ptr)
+    public func maxImageDimension() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$max_image_dimension(ptr).intoSwiftRepr()
     }
 
     public func injectPlaceholders() -> Bool {
         __swift_bridge__$ImageExtractionConfig$inject_placeholders(ptr)
     }
 
-    public func autoAdjustDpi() -> Bool {
-        __swift_bridge__$ImageExtractionConfig$auto_adjust_dpi(ptr)
+    public func autoAdjustDpi() -> Optional<Bool> {
+        __swift_bridge__$ImageExtractionConfig$auto_adjust_dpi(ptr).intoSwiftRepr()
     }
 
-    public func minDpi() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$min_dpi(ptr)
+    public func minDpi() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$min_dpi(ptr).intoSwiftRepr()
     }
 
-    public func maxDpi() -> Int32 {
-        __swift_bridge__$ImageExtractionConfig$max_dpi(ptr)
+    public func maxDpi() -> Optional<Int32> {
+        __swift_bridge__$ImageExtractionConfig$max_dpi(ptr).intoSwiftRepr()
     }
 
     public func maxImagesPerPage() -> Optional<UInt32> {

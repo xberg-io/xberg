@@ -25,12 +25,13 @@ const TARGET_GLYPH_HEIGHT_PX: f64 = 36.0;
 /// from the extraction config).
 impl From<&crate::core::config::ImageExtractionConfig> for ExtractionConfig {
     fn from(config: &crate::core::config::ImageExtractionConfig) -> Self {
+        let defaults = Self::default();
         Self {
-            target_dpi: config.target_dpi,
-            max_image_dimension: config.max_image_dimension,
-            auto_adjust_dpi: config.auto_adjust_dpi,
-            min_dpi: config.min_dpi,
-            max_dpi: config.max_dpi,
+            target_dpi: config.target_dpi.unwrap_or(defaults.target_dpi),
+            max_image_dimension: config.max_image_dimension.unwrap_or(defaults.max_image_dimension),
+            auto_adjust_dpi: config.auto_adjust_dpi.unwrap_or(defaults.auto_adjust_dpi),
+            min_dpi: config.min_dpi.unwrap_or(defaults.min_dpi),
+            max_dpi: config.max_dpi.unwrap_or(defaults.max_dpi),
         }
     }
 }
@@ -380,11 +381,11 @@ mod tests {
     #[test]
     fn test_image_dpi_config_from_image_extraction_config() {
         let extraction_config = crate::core::config::ImageExtractionConfig {
-            target_dpi: 150,
-            max_image_dimension: 100,
-            auto_adjust_dpi: false,
-            min_dpi: 96,
-            max_dpi: 400,
+            target_dpi: Some(150),
+            max_image_dimension: Some(100),
+            auto_adjust_dpi: Some(false),
+            min_dpi: Some(96),
+            max_dpi: Some(400),
             ..Default::default()
         };
 

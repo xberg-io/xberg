@@ -1238,9 +1238,12 @@ impl ExtractionConfig {
         }
 
         if let Some(ref images) = self.images {
-            validate_dpi(images.target_dpi)?;
-            validate_dpi(images.min_dpi)?;
-            validate_dpi(images.max_dpi)?;
+            for dpi in [images.target_dpi, images.min_dpi, images.max_dpi]
+                .into_iter()
+                .flatten()
+            {
+                validate_dpi(dpi)?;
+            }
         }
 
         if let Some(ref language_detection) = self.language_detection {

@@ -3361,9 +3361,9 @@ mod tests {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 1920, 1080]))
             .expect("landscape fixture must open");
         let images = crate::core::config::ImageExtractionConfig {
-            auto_adjust_dpi: false,
-            target_dpi: 150,
-            min_dpi: 149,
+            auto_adjust_dpi: Some(false),
+            target_dpi: Some(150),
+            min_dpi: Some(149),
             ..Default::default()
         };
         let pages = render_layout_chunk(

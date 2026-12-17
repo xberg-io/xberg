@@ -5350,8 +5350,8 @@ mod tests {
         let png = std::sync::Arc::new(encode_rgb_as_png(&noise, 300, 300).expect("encode the fixture"));
         assert!(png.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 100,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(100),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
         let limits = crate::extractors::security::SecurityLimits::default();
@@ -5410,8 +5410,8 @@ mod tests {
         let png = encode_rgb_as_png(oversized.as_raw(), 1200, 600).expect("encode the fixture");
 
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 300,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(300),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
         let normalized = normalize_image_bytes_for_ocr(
@@ -5514,8 +5514,8 @@ mod tests {
 
         fn images_config_targeting(target_dpi: i32) -> crate::core::config::ImageExtractionConfig {
             crate::core::config::ImageExtractionConfig {
-                target_dpi,
-                auto_adjust_dpi: false,
+                target_dpi: Some(target_dpi),
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }
         }
