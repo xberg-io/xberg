@@ -128,28 +128,9 @@ fn restore_builtin_summarization() {
 }
 
 /// Maximum attempts before a lifecycle mutation is treated as genuinely stuck.
-///
-/// Carries `retry_while_registry_in_use`'s own cfg: without it the constants outlive the only
-/// function that reads them on any feature set that compiles it out, and `-D warnings` turns
-/// that into a hard error on the narrow no-ORT legs while every wide-feature leg stays green.
-/// #1749 narrowed this from `any(summarization, tokio-runtime)`: the `tokio-runtime`-only
-/// callers (the pipeline lifecycle-gate tests) now use an isolated `ProcessorRegistryState`
-/// instead, so `tokio-runtime` alone no longer has a caller left -- this must track exactly the
-/// feature combinations the remaining call sites below require, or a `pdf,ocr`-only leg (which
-/// enables `tokio-runtime` via `ocr` but none of these) is dead code again under `-D warnings`. ~keep
-#[cfg(any(
-    feature = "summarization",
-    all(feature = "captioning", feature = "redaction", feature = "chunking"),
-    all(feature = "captioning", feature = "tree-sitter")
-))]
 const REGISTRY_MUTATION_ATTEMPTS: usize = 100;
 
 /// Delay between attempts, long enough for a concurrent extraction to drop its snapshot lease.
-#[cfg(any(
-    feature = "summarization",
-    all(feature = "captioning", feature = "redaction", feature = "chunking"),
-    all(feature = "captioning", feature = "tree-sitter")
-))]
 const REGISTRY_MUTATION_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// Retry a post-processor lifecycle mutation while the registry reports it is in use.
@@ -159,11 +140,6 @@ const REGISTRY_MUTATION_RETRY_DELAY: std::time::Duration = std::time::Duration::
 /// `.unwrap()`ing it asserts an exclusivity this binary cannot provide. `#[serial]` only orders a
 /// test against the crate's other `#[serial]` tests, while dozens of non-serial tests here run
 /// real extractions and hold that lease. Honour the contract instead of racing it. ~keep
-#[cfg(any(
-    feature = "summarization",
-    all(feature = "captioning", feature = "redaction", feature = "chunking"),
-    all(feature = "captioning", feature = "tree-sitter")
-))]
 fn retry_while_registry_in_use<T>(mut mutation: impl FnMut() -> crate::Result<T>) -> T {
     for _ in 0..REGISTRY_MUTATION_ATTEMPTS {
         match mutation() {
@@ -1003,10 +979,7 @@ async fn test_pipeline_preserves_tables() {
 #[tokio::test]
 #[serial]
 async fn test_pipeline_empty_content() {
-    {
-        let registry = crate::plugins::registry::get_post_processor_registry();
-        registry.write().shutdown_all().unwrap();
-    }
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
     {
         let registry = crate::plugins::registry::get_validator_registry();
         registry.write().shutdown_all().unwrap();
@@ -1052,10 +1025,7 @@ async fn test_pipeline_with_keyword_extraction() {
         .write()
         .shutdown_all()
         .unwrap();
-    crate::plugins::registry::get_post_processor_registry()
-        .write()
-        .shutdown_all()
-        .unwrap();
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
 
     let _ = crate::keywords::register_keyword_processor();
     clear_processor_cache().unwrap();
@@ -1117,10 +1087,7 @@ async fn test_pipeline_keyword_extraction_short_content() {
         .write()
         .shutdown_all()
         .unwrap();
-    crate::plugins::registry::get_post_processor_registry()
-        .write()
-        .shutdown_all()
-        .unwrap();
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
 
     let doc = make_doc("Short text", "text/plain");
 
@@ -1229,7 +1196,7 @@ async fn test_postprocessor_runs_before_validator() {
     let val_registry = crate::plugins::registry::get_validator_registry();
 
     clear_processor_cache().unwrap();
-    pp_registry.write().shutdown_all().unwrap();
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
     val_registry.write().shutdown_all().unwrap();
     clear_processor_cache().unwrap();
 
@@ -1264,7 +1231,7 @@ async fn test_postprocessor_runs_before_validator() {
 
     let processed = run_pipeline(doc, &config).await;
 
-    pp_registry.write().shutdown_all().unwrap();
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
     val_registry.write().shutdown_all().unwrap();
 
     assert!(processed.is_ok(), "Validator should have seen post-processor metadata");
@@ -1498,7 +1465,7 @@ async fn test_multiple_postprocessors_run_before_validator() {
     let pp_registry = crate::plugins::registry::get_post_processor_registry();
     let val_registry = crate::plugins::registry::get_validator_registry();
 
-    pp_registry.write().shutdown_all().unwrap();
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
     val_registry.write().shutdown_all().unwrap();
     clear_processor_cache().unwrap();
 
@@ -1521,7 +1488,7 @@ async fn test_multiple_postprocessors_run_before_validator() {
 
     let processed = run_pipeline(doc, &config).await;
 
-    pp_registry.write().shutdown_all().unwrap();
+    retry_while_registry_in_use(crate::plugins::clear_post_processors);
     val_registry.write().shutdown_all().unwrap();
     clear_processor_cache().unwrap();
 

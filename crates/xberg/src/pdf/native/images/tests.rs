@@ -680,13 +680,20 @@ fn an_identity_process_ink_devicen_jpeg_passes_through() {
 
 /// A one-page PDF painting `/Im0` once. Object 5 is `/Im0`; the rest of `images` follow from 6.
 fn painted_images_pdf(images: &[(&str, &[u8])]) -> Vec<u8> {
-    let content = b"q 100 0 0 100 0 0 cm /Im0 Do Q";
+    painted_pdf(b"q 100 0 0 100 0 0 cm /Im0 Do Q", "/Im0 5 0 R", images)
+}
+
+/// A one-page PDF running `content` with `xobjects` in its resources. Object 5 and up are `images`.
+fn painted_pdf(content: &[u8], xobjects: &str, images: &[(&str, &[u8])]) -> Vec<u8> {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /XObject << {xobjects} >> >> /Contents 4 0 R >>"
+        )
+        .into_bytes(),
     ];
-    for (dict, data) in std::iter::once(&("", &content[..])).chain(images) {
+    for (dict, data) in std::iter::once(&("", content)).chain(images) {
         let mut object = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
         object.extend_from_slice(data);
         object.extend_from_slice(b"\nendstream");
@@ -808,6 +815,26 @@ fn soft_mask_larger_than_its_image_keeps_its_resolution() {
         assert_eq!((images[0].width, images[0].height), (Some(2), Some(2)));
         let pixels = image::load_from_memory(&images[0].data).unwrap().into_rgba8();
         assert_eq!(pixels.into_raw(), [1, 2, 3, 0, 1, 2, 3, 255, 1, 2, 3, 255, 1, 2, 3, 0]);
+    }
+}
+
+#[test]
+fn soft_mask_object_that_is_also_painted_is_listed_beside_its_image() {
+    let base = image_dict(2, 2, "DeviceRGB", "/SMask 6 0 R");
+    let mask = image_dict(2, 2, "DeviceGray", "");
+    let pdf = painted_pdf(
+        b"q 100 0 0 100 0 0 cm /Im0 Do /Im1 Do Q",
+        "/Im0 5 0 R /Im1 6 0 R",
+        &[(&base, &RGB_2X2), (&mask, &[255, 128, 64, 0])],
+    );
+
+    for images in extract_both_paths(&pdf, 2) {
+        assert_eq!(images.len(), 2);
+        assert!(images.iter().all(|image| !image.is_mask));
+        let rgba = image::load_from_memory(&images[0].data).unwrap();
+        assert_eq!(rgba.color(), image::ColorType::Rgba8);
+        let gray = image::load_from_memory(&images[1].data).unwrap();
+        assert_eq!(gray.color(), image::ColorType::L8);
     }
 }
 
