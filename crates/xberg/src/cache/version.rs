@@ -203,7 +203,8 @@
 /// Invalidate cached results whose images, requested with `pdf_options.extract_images`, were dropped after OCR of the embedded images (#4348). ~keep
 /// Invalidate cached PDFs whose layout tables changed with the `images` config, which sized the page raster the table model reads (#4300). ~keep
 /// Invalidate cached OCR of transparent images whose dark ink, in a transparent margin around a light interior or inside a light halo, was composited onto black (#4344). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 100;
+/// Invalidate cached PDFs whose placed pictures were read at a placement resolution that shrank them and lost words (#4164). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 101;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

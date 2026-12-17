@@ -321,7 +321,7 @@ impl TesseractBackend {
     /// An absent or non-boolean value is "not a known scan", matching every non-PDF caller
     /// (standalone image OCR, direct API callers), which never stamp this key and must keep
     /// deciding preprocessing from the pixel-brightness heuristic.
-    fn known_full_page_scan_from_backend_options(config: &OcrConfig) -> bool {
+    pub(crate) fn known_full_page_scan_from_backend_options(config: &OcrConfig) -> bool {
         config
             .backend_options
             .as_ref()
