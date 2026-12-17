@@ -190,7 +190,6 @@
 /// Invalidate cached PDFs whose layout tables changed with the `images` config, which sized the page raster the table model reads (#4300). ~keep
 /// Invalidate cached DOCX results whose numbered headings lack the number Word paints (#4351). ~keep
 pub(crate) const CACHE_SCHEMA_VERSION: u32 = 86;
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 85;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
