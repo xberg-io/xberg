@@ -375,7 +375,7 @@ fn inject_table_headers(
                 continue;
             }
             let line_ending = if first.ends_with("\r\n") { "\r\n" } else { "\n" };
-            let separator = strip_line_terminator(second);
+            let separator = strip_line_terminator(second).trim_end();
             let body_start = line_start + first.len() + second.len();
             // GFM reads a line without pipes directly below a table as one more row.
             // It is prose for the purpose of header repetition.
@@ -416,9 +416,17 @@ fn inject_table_headers(
 
         if let Some(table) = tables.get_mut(current)
             && table.header_emitted
-            && (table.body_start..table.rows_end).contains(&content_start)
+            && table.start < content_start
+            && content_start < table.rows_end
+            && table.body_start < byte_end
         {
-            chunk.content = format!("{}{}", table.header, chunk.content);
+            // A chunk that begins on the separator line has no column names and no rows of its own there.
+            let rows = if content_start < table.body_start {
+                &source_text[table.body_start..byte_end]
+            } else {
+                chunk.content.as_str()
+            };
+            chunk.content = format!("{}{}", table.header, rows);
             drop_indices.extend(table.header_only_chunk.take());
         }
 

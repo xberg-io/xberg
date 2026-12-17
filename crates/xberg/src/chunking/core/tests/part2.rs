@@ -750,6 +750,54 @@ fn table_repeat_header_alignment_separators_are_detected_correctly() {
     }
 }
 
+fn assert_every_table_chunk_has_header(separator_line: &str, overlap: usize) {
+    let long_row = vec!["news channel"; 20].join(" ");
+    let short_rows: String = (1..=8).map(|i| format!("| Short {i} | Radio {i} |\n")).collect();
+    let markdown = format!(
+        "| Television | Radio |\n{separator_line}\n| {long_row} | Radio A |\n{short_rows}\nText after the table."
+    );
+    let config = ChunkingConfig {
+        max_characters: 200,
+        overlap,
+        trim: true,
+        chunker_type: ChunkerType::Markdown,
+        table_chunking: TableChunkingMode::RepeatHeader,
+        ..Default::default()
+    };
+    let result = chunk_text(&markdown, &config, None).unwrap();
+    let table_chunks: Vec<_> = result
+        .chunks
+        .iter()
+        .filter(|c| c.content.contains("news channel") || c.content.contains("Short "))
+        .collect();
+    assert!(table_chunks.len() > 2, "table must be split: {:?}", result.chunks);
+    for chunk in table_chunks {
+        assert!(
+            chunk.content.starts_with("| Television | Radio |\n| --- | --- |"),
+            "table chunk lost its column names:\n{:?}",
+            chunk.content,
+        );
+        assert_eq!(
+            chunk.content.matches("| --- | --- |").count(),
+            1,
+            "separator duplicated:\n{:?}",
+            chunk.content,
+        );
+    }
+}
+
+#[test]
+fn table_repeat_header_separator_with_trailing_spaces_still_repeats_header() {
+    assert_every_table_chunk_has_header("| --- | --- |  ", 0);
+}
+
+#[test]
+fn table_repeat_header_overlap_chunk_starting_on_separator_line_gets_column_names() {
+    for overlap in [20, 40, 100] {
+        assert_every_table_chunk_has_header("| --- | --- |", overlap);
+    }
+}
+
 #[test]
 fn table_repeat_header_long_row_keeps_header_on_all_continuation_chunks() {
     let long_row = vec!["news channel"; 20].join(" ");
