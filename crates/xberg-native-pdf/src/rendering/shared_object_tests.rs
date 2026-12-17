@@ -212,7 +212,8 @@ fn reading_pages_that_share_resources_copies_no_shared_dictionary() {
     );
     copies.retain(|(_, ids)| !ids.is_empty());
     // Single entries that are still copied: the colour space (15), shading (17), tiling pattern (19),
-    // annotation (20) and its appearance stream (22).
+    // annotation (20) and its appearance stream (22). The list is a ratchet: a change that removes a
+    // copy shortens it, and nothing should lengthen it.
     let single_entries = vec![
         ("render", vec![15, 17, 19, 20, 22]),
         ("budgeted png", vec![15, 17, 19, 20, 22]),

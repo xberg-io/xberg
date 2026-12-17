@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn the_65th_profile_evicts_the_first() {
+    fn the_65th_profile_evicts_the_least_recently_used() {
         let cache = DocumentIccCache::new();
         for id in 0..64 {
             assert!(parses(&cache, id, cmyk_profile));
@@ -150,7 +150,7 @@ mod tests {
     }
 
     #[test]
-    fn the_65th_transform_evicts_the_first() {
+    fn the_65th_transform_evicts_the_least_recently_used() {
         let cache = DocumentIccCache::new();
         let built = |tag: u8| {
             let profile = Arc::new(sized_cmyk_profile(128, tag).expect("profile parses"));
