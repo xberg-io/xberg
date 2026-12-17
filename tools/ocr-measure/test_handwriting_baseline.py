@@ -3,7 +3,6 @@
 import argparse
 import json
 import math
-import sys
 from pathlib import Path
 
 import handwriting_baseline
@@ -182,8 +181,7 @@ def test_should_reject_unknown_datasets_and_missing_files(tmp_path: Path) -> Non
 
 def fake_xberg(tmp_path: Path, envelope: object) -> argparse.Namespace:
     """Arguments whose `xberg` binary prints `envelope`, whatever it is asked to do."""
-    body = f"#!{sys.executable}\nprint({json.dumps(envelope)!r})\n"
-    binary = write(tmp_path / "xberg", body)
+    binary = write(tmp_path / "xberg", f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(envelope)}\nEOF\n")
     binary.chmod(0o755)
     return argparse.Namespace(xberg=binary, data_root=tmp_path, out=tmp_path / "out", timeout=60, vlm_model=None)
 
@@ -227,7 +225,7 @@ def line_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, envelope: objec
     write(tmp_path / "p.xml", PAGE)
     args = fake_xberg(tmp_path, envelope)
     with args.xberg.open("a", encoding="utf-8") as script:
-        script.write(f"raise SystemExit({exit_code})\n")
+        script.write(f"exit {exit_code}\n")
     item = {"id": "xml", "image": "p.jpg", "page_xml": "p.xml", "ocr_languages": ["deu"]}
     return run_line_job(args, LINE_ENGINE, item)
 
@@ -312,10 +310,9 @@ def test_should_run_each_engine_in_its_own_mode(tmp_path: Path, monkeypatch: pyt
         "extract": {"result": {"content": "whole page"}},
         "batch": {"results": [{"content": "first"}, {"content": "second"}], "errors": []},
     }
-    args.xberg.write_text(
-        f"#!{sys.executable}\nimport json, sys\nprint(json.dumps({envelopes!r}.get(sys.argv[1])))\n",
-        encoding="utf-8",
-    )
+    for command, envelope in envelopes.items():
+        write(tmp_path / f"{command}.json", json.dumps(envelope))
+    args.xberg.write_text('#!/bin/sh\ncat "$(dirname "$0")/$1.json"\n', encoding="utf-8")
     args.data_root = root
     args.manifest = manifest
     args.engines = f"tesseract,{LINE_ENGINE.name}"
