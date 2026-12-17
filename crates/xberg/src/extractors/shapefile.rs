@@ -4,7 +4,8 @@
 //! type, feature count, bounding box and a table of every feature. A zipped bundle
 //! (`.shz`, or any ZIP with a root-level `.shp` and a same-named `.dbf`) reports every
 //! root-level `.shp` as a layer with its dBASE attribute table (field names, types and
-//! every live row), and extracts its other members as the ZIP archive extractor does.
+//! every live row) and the CRS its `.prj` names, and extracts its other members as the ZIP
+//! archive extractor does.
 //! Feature and attribute rows are listed until `security_limits.max_table_cells` is reached;
 //! the counts and metadata always cover every record.
 //!
@@ -353,15 +354,19 @@ fn optional<T: ToString>(value: Option<T>) -> String {
 fn push_shp_section(
     builder: &mut InternalDocumentBuilder,
     summary: &ShpSummary,
+    crs: Option<&crs::Crs>,
     level: u8,
     warnings: &mut Vec<ProcessingWarning>,
 ) {
     builder.push_heading(level, "Geometry", None, None);
-    let entries = vec![
+    let mut entries = vec![
         ("Geometry type".to_string(), summary.type_name.to_string()),
         ("Features".to_string(), summary.record_count.to_string()),
         ("Bounding box".to_string(), describe_bounds(summary)),
     ];
+    if let Some(crs) = crs {
+        entries.push(("CRS".to_string(), crs.label()));
+    }
     builder.push_metadata_block(&entries, None);
     if !summary.features.is_empty() {
         let mut rows = vec![
@@ -643,7 +648,7 @@ fn build_shp_document(shp: &ShpSummary) -> InternalDocument {
     let mut builder = InternalDocumentBuilder::new("shapefile");
     let mut warnings = Vec::new();
     builder.push_title("Shapefile", None, None);
-    push_shp_section(&mut builder, shp, 2, &mut warnings);
+    push_shp_section(&mut builder, shp, None, 2, &mut warnings);
     let summary = serde_json::json!({ "geometry": shp_metadata(shp) });
     finish_document(builder, summary, warnings)
 }
@@ -716,6 +721,7 @@ impl InternalDocumentExtractor for ShpExtractor {
 }
 
 mod bundle;
+mod crs;
 pub use bundle::ShapefileBundleExtractor;
 
 #[cfg(test)]
