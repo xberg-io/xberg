@@ -28,8 +28,6 @@ step
 
 BraTS-T1 ATLAS BraTS-T2 Test Image —— -&#95;“ Tee ae Restoration Anomaly Score \~\~
 
-Test Image Restoration Anomal rn Cp -— © om BraTS-T2
-
 **Fig. 3**. Restoration results on test images drawn from the AT-LAS [17], BraTS-T1, and BraTS-T2 [18], after step size = 25, along with anomaly scores AS in grayscale compared with the ground truth outline in red.
 
 BraTS-T2 BraTS-T1 ATLAS 0.7 7 0.6 - 0.5 4 0.4 - 0.3 4 0.2 5 0.1 - 100 75 50 25
