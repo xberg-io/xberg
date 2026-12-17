@@ -597,7 +597,11 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     for (index, input) in inputs.into_iter().enumerate() {
         let source = input_source(input.input());
         let resolved_config = resolve_input_config(&input, config)?;
-        let item = Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
+        let item = Box::pin(cacheability::scope_batch_item(extract_one_resolved(
+            input.into_input(),
+            &resolved_config,
+            index,
+        )));
 
         #[cfg(feature = "otel")]
         let item_result = item.instrument(crate::telemetry::spans::batch_item_span(index)).await;

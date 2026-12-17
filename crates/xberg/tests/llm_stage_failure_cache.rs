@@ -21,10 +21,14 @@ use xberg::core::config::{ExtractInput, ExtractionConfig, LlmConfig};
 static CACHE_DIR: Once = Once::new();
 
 /// `std::env::set_var` is `unsafe` in edition 2024; it runs once, before any extraction starts.
+/// All tests share the directory and a static is never dropped, so it stays in cargo's own scratch
+/// directory for integration tests, which `cargo clean` removes.
 #[allow(unsafe_code)]
 fn use_temp_cache() {
     CACHE_DIR.call_once(|| {
-        let dir = std::env::temp_dir().join(format!("xberg-llm-stage-cache-{}", std::process::id()));
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+            .expect("cache dir")
+            .keep();
         unsafe { std::env::set_var("XBERG_CACHE_DIR", dir) };
     });
 }
@@ -424,9 +428,12 @@ async fn a_failed_chunk_classification_is_not_cached() {
 async fn a_partly_failed_chunk_classification_is_not_cached() {
     use xberg::core::config::{ChunkClassificationConfig, ChunkClassificationDefinition, ChunkingConfig};
 
-    let stub =
-        StubProvider::start("{\"results\":[{\"index\":0,\"labels\":[{\"label\":\"invoice\",\"confidence\":0.9}]}]}")
-            .await;
+    // Every reply labels both chunks, so each one is classified whichever request it came with.
+    let stub = StubProvider::start(
+        "{\"results\":[{\"index\":0,\"labels\":[{\"label\":\"invoice\",\"confidence\":0.9}]},\
+         {\"index\":1,\"labels\":[{\"label\":\"invoice\",\"confidence\":0.9}]}]}",
+    )
+    .await;
     let config = ExtractionConfig {
         chunking: Some(ChunkingConfig {
             max_characters: 60,
@@ -471,6 +478,12 @@ async fn a_partly_failed_chunk_classification_is_not_cached() {
         "the partial result must not be served from the cache"
     );
     assert!(warnings(&second).is_empty(), "{:?}", warnings(&second));
+    let chunks = second.chunks.as_deref().unwrap_or_default();
+    assert_eq!(chunks.len(), 2);
+    assert!(
+        chunks.iter().all(|chunk| !chunk.metadata.classifications.is_empty()),
+        "every chunk of the retried document is classified: {chunks:?}"
+    );
 
     extract_once(&path, &config).await;
     assert_eq!(stub.requests(), calls * 2, "the complete result is cached");

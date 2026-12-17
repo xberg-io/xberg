@@ -56,6 +56,23 @@ async fn a_failed_batch_item_marks_the_batch_but_not_its_siblings() {
     .await;
 }
 
+/// Sequential items run in their own scope instead of a spawned task.
+#[tokio::test]
+async fn a_failed_scoped_batch_item_marks_the_batch_but_not_its_sibling() {
+    scope(async {
+        let failed = scope_batch_item(async {
+            block_publication_after_untyped_stage_failure();
+            can_publish_outer_result()
+        })
+        .await;
+        assert!(!failed, "the failed item is not published");
+        let sibling = scope_batch_item(async { can_publish_outer_result() }).await;
+        assert!(sibling, "a sibling is still published");
+        assert!(!can_publish_outer_result(), "the batch holds the failed item");
+    })
+    .await;
+}
+
 /// A page task of one document shares that document's flag, unlike a batch item.
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[tokio::test]
@@ -67,4 +84,69 @@ async fn an_inherited_task_marks_the_document_that_spawned_it() {
         assert!(!can_publish_outer_result());
     })
     .await;
+}
+
+/// Fails on the first batch item and records whether the second one may still be cached.
+struct FailsOnFirstItem(std::sync::Mutex<Option<bool>>);
+
+impl crate::plugins::Plugin for FailsOnFirstItem {
+    fn name(&self) -> &str {
+        "stage-failure-first-batch-item"
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::plugins::PostProcessor for FailsOnFirstItem {
+    async fn process(
+        &self,
+        result: &mut crate::types::ExtractedDocument,
+        _: &crate::core::config::ExtractionConfig,
+    ) -> crate::Result<()> {
+        if result.content.contains("stage failure item one") {
+            return Err(XbergError::Other("provider down".to_string()));
+        }
+        if result.content.contains("stage failure item two") {
+            *self.0.lock().unwrap() = Some(can_publish_outer_result());
+        }
+        Ok(())
+    }
+
+    fn processing_stage(&self) -> crate::plugins::ProcessingStage {
+        crate::plugins::ProcessingStage::Late
+    }
+}
+
+/// Runs the batch path of this build: concurrent with `tokio-runtime`, sequential without it.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_failed_item_does_not_mark_the_next_item_of_its_batch() {
+    use crate::core::config::{ExtractInput, ExtractionConfig};
+
+    let processor = Arc::new(FailsOnFirstItem(std::sync::Mutex::default()));
+    crate::plugins::register_post_processor(processor.clone()).unwrap();
+    let inputs = ["stage failure item one", "stage failure item two"]
+        .map(|text| ExtractInput::from_bytes(text.as_bytes().to_vec(), "text/plain", None))
+        .to_vec();
+    let config = ExtractionConfig {
+        use_cache: false,
+        max_concurrent_extractions: Some(1),
+        ..Default::default()
+    };
+    let batch = crate::engine::Engine::builder()
+        .build()
+        .extract_batch(inputs, &config)
+        .await;
+    crate::plugins::unregister_post_processor("stage-failure-first-batch-item").unwrap();
+
+    let results = batch.unwrap().results;
+    assert_eq!(results.len(), 2);
+    assert!(
+        results[0]
+            .processing_warnings
+            .iter()
+            .any(|warning| warning.message.contains("provider down")),
+        "{:?}",
+        results[0].processing_warnings
+    );
+    assert_eq!(*processor.0.lock().unwrap(), Some(true));
 }

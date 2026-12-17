@@ -87,6 +87,17 @@ struct StageFailure {
     batch: Option<Arc<StageFailure>>,
 }
 
+impl Cacheability {
+    /// The same operation with its own [`StageFailure`], which also marks this one.
+    fn for_batch_item(mut self) -> Self {
+        self.1 = Arc::new(StageFailure {
+            failed: AtomicBool::new(false),
+            batch: Some(self.1),
+        });
+        self
+    }
+}
+
 impl StageFailure {
     fn record(&self) {
         self.failed.store(true, Ordering::Release);
@@ -327,14 +338,23 @@ pub(crate) fn check_ocr_cancelled() -> crate::Result<()> {
 }
 
 pub(crate) async fn scope<F: Future>(future: F) -> F::Output {
+    scope_with(current().unwrap_or_default(), future).await
+}
+
+/// [`scope`] for one item of a batch read on the batch's own task.
+#[cfg(any(test, not(feature = "tokio-runtime"), target_arch = "wasm32"))]
+pub(crate) async fn scope_batch_item<F: Future>(future: F) -> F::Output {
+    scope_with(current().unwrap_or_default().for_batch_item(), future).await
+}
+
+async fn scope_with<F: Future>(context: Cacheability, future: F) -> F::Output {
     #[cfg(feature = "tokio-runtime")]
     {
-        ASYNC_CONTEXT.scope(current().unwrap_or_default(), future).await
+        ASYNC_CONTEXT.scope(context, future).await
     }
     // Without task-locals the context is installed around each poll instead.
     #[cfg(not(feature = "tokio-runtime"))]
     {
-        let context = current().unwrap_or_default();
         let mut future = std::pin::pin!(future);
         std::future::poll_fn(|task| {
             let _restore = BlockingScope(BLOCKING_CONTEXT.with(|slot| slot.replace(Some(context.clone()))));
@@ -356,14 +376,7 @@ pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
 /// [`inherit`] for one item of a batch, which gets its own [`StageFailure`].
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
 pub(crate) fn inherit_batch_item<F: Future>(future: F) -> impl Future<Output = F::Output> {
-    let context = current().map(|mut context| {
-        context.1 = Arc::new(StageFailure {
-            failed: AtomicBool::new(false),
-            batch: Some(context.1),
-        });
-        context
-    });
-    run_in(context, future)
+    run_in(current().map(Cacheability::for_batch_item), future)
 }
 
 #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
