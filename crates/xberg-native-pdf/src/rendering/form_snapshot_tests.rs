@@ -153,3 +153,68 @@ fn a_form_without_a_soft_mask_takes_no_snapshot() {
         "an ordinary form without a soft mask snapshots nothing"
     );
 }
+
+/// A page whose ordinary form `/Fm` runs under an outer soft mask of value 0 and fills under an
+/// inner soft mask of value 0, with `inner_transfer` as the inner mask's `/TR` entry.
+fn nested_soft_mask_document(inner_transfer: &str) -> PdfDocument {
+    let empty_mask_group = "<< /Type /XObject /Subtype /Form /BBox [0 0 64 64] \
+                            /Group << /S /Transparency /CS /DeviceGray >> /Length 0 >>\nstream\n\nendstream";
+    let transfer = "<< /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [1] /N -1 >>";
+    document_from_objects(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 64 64] /Contents 4 0 R /Resources << /ExtGState << \
+         /Outer << /SMask << /Type /Mask /S /Luminosity /G 5 0 R /BC [0] >> >> >> /XObject << /Fm 6 0 R >> >> >>"
+            .to_string(),
+        stream("", "1 0 0 rg 0 0 64 64 re f /Outer gs /Fm Do"),
+        empty_mask_group.to_string(),
+        stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 20 16] /Resources << /ExtGState << /Inner << /SMask << \
+                 /Type /Mask /S /Luminosity /G 5 0 R /BC [0] {inner_transfer} >> >> >> >>"
+            ),
+            "/Inner gs 0 0 1 rg 0 0 20 16 re f",
+        ),
+        transfer.to_string(),
+    ])
+}
+
+/// An inner soft mask whose transfer function is NaN at 0 blanks every NaN pixel of the page, so
+/// the outer restore has to reach the pixels outside the form too.
+#[test]
+fn an_inner_mask_with_a_non_finite_transfer_does_not_blank_the_page_outside_the_form() {
+    let doc = nested_soft_mask_document("/TR 7 0 R");
+    let ((narrowed, _), (full, _)) = render_both(&doc);
+    assert!(
+        narrowed == full,
+        "the page outside the form must keep the pixels the whole-page restore keeps"
+    );
+}
+
+#[test]
+fn a_form_whose_soft_masks_have_no_transfer_function_keeps_a_narrow_snapshot() {
+    let doc = nested_soft_mask_document("");
+    let ((narrowed, narrowed_bytes), (full, full_bytes)) = render_both(&doc);
+    assert!(narrowed == full);
+    assert!(
+        narrowed_bytes < full_bytes,
+        "the form snapshot must stay narrow ({narrowed_bytes} of {full_bytes} bytes)"
+    );
+}
+
+#[test]
+fn soft_masked_hairline_text_far_from_the_origin_matches_the_whole_page_snapshot() {
+    for mode in [1, 2] {
+        let content = format!(
+            "1 0 0 1 -16000000 0 cm /GS gs 0 0.4 1 rg 1 0 0 RG {mode} Tr 0 w BT /F1 24 Tf 16000010 20 Td (A) Tj ET"
+        );
+        let doc = paint_document(&content, SOFT_MASK_SM, "", false);
+        let (narrowed, full) = render_paint_both(&doc);
+        assert!(
+            same_planes(&narrowed, &full),
+            "hairline text Tr {mode} far from the origin: rendered bytes differ"
+        );
+        let blank = render_paint_both(&paint_document("/GS gs", SOFT_MASK_SM, "", false)).0;
+        assert!(narrowed.rgba != blank.rgba, "Tr {mode}: the text paints something");
+    }
+}
