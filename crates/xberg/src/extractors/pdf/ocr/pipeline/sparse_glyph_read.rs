@@ -33,7 +33,7 @@ pub(super) fn eligible_pages(
     let (Some(layers), Some(backend), Some(ocr)) = (layers, backend, config.ocr.as_ref()) else {
         return Default::default();
     };
-    if config.images.is_some()
+    if crate::image::dpi::images_block_is_set(config.images.as_ref())
         || margin_filtering_active(config)
         || config.output_format != OutputFormat::Plain
         || config.include_document_structure
@@ -466,8 +466,8 @@ pub(super) async fn retry(
 
 pub(super) fn images_config() -> ImageExtractionConfig {
     ImageExtractionConfig {
-        target_dpi: READ_DPI,
-        auto_adjust_dpi: false,
+        target_dpi: Some(READ_DPI),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     }
 }
@@ -877,8 +877,8 @@ async fn normal_density_control(pdf: &[u8], config: &ExtractionConfig) -> Extrac
     }
     normal_config.security_limits.as_mut().unwrap().max_archive_size = NORMAL_CONTROL_CASE;
     normal_config.images = Some(ImageExtractionConfig {
-        target_dpi: crate::image::dpi::DEFAULT_PDF_RENDER_DPI,
-        auto_adjust_dpi: false,
+        target_dpi: Some(crate::image::dpi::DEFAULT_PDF_RENDER_DPI),
+        auto_adjust_dpi: Some(false),
         extract_images: false,
         ..Default::default()
     });

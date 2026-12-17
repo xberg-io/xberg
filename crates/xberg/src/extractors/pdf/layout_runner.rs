@@ -1556,7 +1556,10 @@ type LayoutForMarkdownOptional = (
     Vec<bool>,
 );
 
+/// The warning for a document extracted without its failed layout pass, which also keeps that
+/// document out of the extraction cache.
 pub(super) fn layout_failure_warning(error: &crate::XbergError) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_stage_failure(error);
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("layout"),
         message: std::borrow::Cow::Owned(format!(
@@ -3200,6 +3203,30 @@ mod tests {
     /// and reports the drop through `tracing::warn!` (see `crate::pdf::render`
     /// and the #291/#1364 fixture in `tests/issue_291_dropped_glyph_warning.rs`).
     #[cfg(feature = "tokio-runtime")]
+    /// A failed layout pass leaves the document without its hints, so it must not be cached.
+    #[tokio::test]
+    async fn a_document_without_its_failed_layout_pass_is_not_cached() {
+        use crate::core::extractor::cacheability;
+
+        let config = crate::core::config::ExtractionConfig {
+            layout: Some(Default::default()),
+            use_layout_for_markdown: true,
+            ..Default::default()
+        };
+        cacheability::scope(async {
+            let content = bytes::Bytes::from_static(b"not a PDF");
+            let layout = super::maybe_run_layout_for_markdown_with_pages(content, &config, None).await;
+            let warning = layout.5.expect("the failure is a warning");
+            assert!(
+                warning.message.contains("layout detection failed"),
+                "{}",
+                warning.message
+            );
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn glyph_drop_warnings_survive_the_spawn_blocking_layout_pass() {
         use crate::core::config::layout::LayoutStrategy;
@@ -3334,9 +3361,9 @@ mod tests {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 1920, 1080]))
             .expect("landscape fixture must open");
         let images = crate::core::config::ImageExtractionConfig {
-            auto_adjust_dpi: false,
-            target_dpi: 150,
-            min_dpi: 149,
+            auto_adjust_dpi: Some(false),
+            target_dpi: Some(150),
+            min_dpi: Some(149),
             ..Default::default()
         };
         let pages = render_layout_chunk(

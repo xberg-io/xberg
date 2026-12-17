@@ -186,6 +186,7 @@ fn strip_additional_properties(schema: &Value) -> Value {
 /// # Errors
 ///
 /// Returns an error if:
+/// - No schema is set.
 /// - The LLM client cannot be created (invalid provider/credentials).
 /// - The LLM request fails (network, rate-limit, etc.).
 /// - The LLM response cannot be parsed as valid JSON.
@@ -288,6 +289,11 @@ fn build_structured_request(
 }
 
 async fn compile_strict_schema(config: &StructuredExtractionConfig) -> crate::Result<Option<jsonschema::Validator>> {
+    if config.schema.is_null() {
+        return Err(crate::XbergError::validation(
+            "structured_extraction.schema must be set to a JSON schema".to_owned(),
+        ));
+    }
     if !config.strict {
         return Ok(None);
     }
@@ -324,6 +330,22 @@ async fn validate_structured_output(value: Value, validator: Option<jsonschema::
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_missing_schema_is_rejected_before_the_request() {
+        for strict in [false, true] {
+            let config = StructuredExtractionConfig {
+                strict,
+                ..Default::default()
+            };
+            let error = extract_structured("text", &config).await.unwrap_err();
+            assert!(
+                matches!(&error, crate::XbergError::Validation { message, .. }
+                    if message == "structured_extraction.schema must be set to a JSON schema"),
+                "strict={strict}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn test_sanitize_schema_strips_for_google_providers() {

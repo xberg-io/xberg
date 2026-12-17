@@ -22,7 +22,7 @@ pub(in super::super) fn unsupported_reason(config: &ExtractionConfig, ocr: &OcrC
     if config.result_format != crate::types::ResultFormat::Unified || config.include_document_structure {
         return Some("per-element results or document structure were requested");
     }
-    if config.images.is_some()
+    if crate::image::dpi::images_block_is_set(config.images.as_ref())
         || config
             .pdf_options
             .as_ref()

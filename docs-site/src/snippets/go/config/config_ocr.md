@@ -1,7 +1,7 @@
 ```go title="Go"
 package main
 
-import "github.com/xberg-io/xberg/packages/go"
+import "github.com/xberg-io/xberg/packages/go/v2"
 
 func main() {
 	psm := int32(3)

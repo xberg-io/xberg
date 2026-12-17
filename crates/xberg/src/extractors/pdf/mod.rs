@@ -459,8 +459,7 @@ where
     F: FnOnce() -> Result<T> + Send + 'static,
     T: Send + 'static,
 {
-    let context = crate::core::worker_context::WorkerContext::capture();
-    tokio::task::spawn_blocking(move || context.run(work))
+    tokio::task::spawn_blocking(crate::core::extractor::cacheability::blocking(work))
         .await
         .map_err(|error| crate::XbergError::Other(format!("native PDF extraction task failed: {error}")))?
 }
@@ -2791,7 +2790,10 @@ async fn recognize_formula_jobs(
             match answer {
                 Ok(latex) => answers.push(Ok(latex)),
                 Err(crate::formula_recognition::FormulaError::Cancelled) => return Err(crate::XbergError::Cancelled),
-                Err(crate::formula_recognition::FormulaError::Failed(reason)) => answers.push(Err(reason)),
+                Err(crate::formula_recognition::FormulaError::Failed(reason)) => {
+                    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
+                    answers.push(Err(reason));
+                }
             }
         }
     }
@@ -2857,7 +2859,10 @@ fn accept_formula_answer(
     answer: crate::Result<String>,
     vlm_ms: u64,
 ) -> FormulaAnswer {
-    let answer = answer.map_err(|error| format!("VLM formula recognition failed: {error}"))?;
+    let answer = answer.map_err(|error| {
+        crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
+        format!("VLM formula recognition failed: {error}")
+    })?;
     let latex = crate::extraction::derive::strip_math_delimiters(&answer);
     if latex.chars().all(|c| c == '$' || c.is_whitespace()) {
         return Ok(None);

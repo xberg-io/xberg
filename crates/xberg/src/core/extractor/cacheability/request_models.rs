@@ -40,7 +40,7 @@ impl RequestModels {
 }
 
 pub(crate) fn request_model_digest(path: &Path) -> crate::Result<String> {
-    match current().and_then(|context| context.2) {
+    match current().and_then(|context| context.3) {
         Some(models) => models.digest(path),
         None => blake3_hash_file(path),
     }

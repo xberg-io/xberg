@@ -9398,8 +9398,8 @@ mod tests {
             ..Default::default()
         };
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 2,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(2),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
 
@@ -9643,7 +9643,7 @@ mod tests {
 
         fn images_config_without_auto_adjust() -> crate::core::config::ImageExtractionConfig {
             crate::core::config::ImageExtractionConfig {
-                auto_adjust_dpi: false,
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }
         }

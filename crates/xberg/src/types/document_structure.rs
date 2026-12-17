@@ -738,48 +738,59 @@ impl NodeContent {
     /// no-op rather than failing to build (#254).
     #[cfg(any(feature = "redaction", feature = "translation"))]
     pub(crate) fn for_each_text_field_mut(&mut self, mut redact: impl FnMut(&mut String)) {
+        fn optional(text: &mut Option<String>, redact: &mut impl FnMut(&mut String)) {
+            if let Some(text) = text.as_mut() {
+                redact(text);
+            }
+        }
         match self {
             NodeContent::Title { text }
             | NodeContent::Heading { text, .. }
             | NodeContent::Paragraph { text }
             | NodeContent::ListItem { text }
-            | NodeContent::Code { text, .. }
             | NodeContent::Formula { text }
             | NodeContent::Footnote { text }
-            | NodeContent::Comment { text }
-            | NodeContent::Citation { text, .. }
-            | NodeContent::RawBlock { content: text, .. } => redact(text),
+            | NodeContent::Comment { text } => redact(text),
+            NodeContent::Code { text, language } => {
+                redact(text);
+                optional(language, &mut redact);
+            }
+            NodeContent::Citation { key, text } => {
+                redact(key);
+                redact(text);
+            }
+            NodeContent::RawBlock { format, content } => {
+                redact(format);
+                redact(content);
+            }
             NodeContent::DefinitionItem { term, definition } => {
                 redact(term);
                 redact(definition);
             }
-            NodeContent::Group { heading_text, .. } => {
-                if let Some(text) = heading_text.as_mut() {
-                    redact(text);
-                }
+            NodeContent::Group {
+                label, heading_text, ..
+            } => {
+                optional(label, &mut redact);
+                optional(heading_text, &mut redact);
             }
-            NodeContent::Slide { title, .. } => {
-                if let Some(text) = title.as_mut() {
-                    redact(text);
-                }
+            NodeContent::Slide { title, .. } => optional(title, &mut redact),
+            NodeContent::Image { description, src, .. } => {
+                optional(description, &mut redact);
+                optional(src, &mut redact);
             }
-            NodeContent::Image { description, .. } => {
-                if let Some(text) = description.as_mut() {
-                    redact(text);
-                }
-            }
-            NodeContent::Admonition { title, .. } => {
-                if let Some(text) = title.as_mut() {
-                    redact(text);
-                }
+            NodeContent::Admonition { kind, title } => {
+                redact(kind);
+                optional(title, &mut redact);
             }
             NodeContent::Table { grid } => {
                 for cell in grid.cells.iter_mut() {
                     redact(&mut cell.content);
+                    optional(&mut cell.style_name, &mut redact);
                 }
             }
             NodeContent::MetadataBlock { entries } => {
                 for attribute in entries.iter_mut() {
+                    redact(&mut attribute.key);
                     redact(&mut attribute.value);
                 }
             }

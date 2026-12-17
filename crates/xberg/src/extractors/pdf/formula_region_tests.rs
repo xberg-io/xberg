@@ -361,16 +361,21 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
         cancel_token: None,
     };
     let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
-    super::recognize_pdf_formula_regions(
-        Some(&mut doc),
-        &mut formulas,
-        &[image::RgbImage::new(612, 792)],
-        &[detection],
-        &context,
-    )
-    .await
-    .expect("recognition is not cancelled");
+    let publishable = crate::core::extractor::cacheability::scope(async {
+        super::recognize_pdf_formula_regions(
+            Some(&mut doc),
+            &mut formulas,
+            &[image::RgbImage::new(612, 792)],
+            &[detection],
+            &context,
+        )
+        .await
+        .expect("recognition is not cancelled");
+        crate::core::extractor::cacheability::can_publish_outer_result()
+    })
+    .await;
 
+    assert!(!publishable, "the document without its formula must not be cached");
     assert_eq!(doc.elements[0].text, "a = b");
     assert_eq!(doc.processing_warnings.len(), 1, "{:?}", doc.processing_warnings);
     let warning = &doc.processing_warnings[0];

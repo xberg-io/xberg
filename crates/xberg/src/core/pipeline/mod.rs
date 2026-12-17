@@ -777,6 +777,7 @@ async fn run_pipeline_impl(
                     }
                 }
                 Err(e) => {
+                    crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     doc.processing_warnings.push(crate::types::ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("image_ocr"),
                         message: std::borrow::Cow::Owned(format!("Image OCR failed: {e}")),
@@ -1050,6 +1051,7 @@ async fn run_pipeline_impl(
                 Err(e) => {
                     let usage = crate::llm::usage::usage_from_error(&e);
                     crate::llm::usage::push_llm_usage(&mut result, usage);
+                    crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     tracing::warn!("Structured extraction failed: {e}");
                     result.processing_warnings.push(crate::types::ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("structured_extraction"),
@@ -1057,6 +1059,20 @@ async fn run_pipeline_impl(
                     });
                 }
             }
+        }
+    }
+
+    #[cfg(not(feature = "classification"))]
+    for (source, requested) in [
+        ("page-classification", config.page_classification.is_some()),
+        ("chunk-classification", config.chunk_classification.is_some()),
+        ("image-classification", config.image_classification.is_some()),
+    ] {
+        if requested {
+            result.processing_warnings.push(crate::types::ProcessingWarning {
+                source: std::borrow::Cow::Borrowed(source),
+                message: std::borrow::Cow::Borrowed("Classification requires the 'classification' feature"),
+            });
         }
     }
 
@@ -1084,11 +1100,18 @@ async fn run_pipeline_impl(
 
     // Chunking runs last, after every step above that rewrites `content` — see the
     // ordering note on this function's doc comment (#213).
+    // The rendering holds the text as it was before redaction, and a term a redaction masked in
+    // the content may be written differently there (escaped, or split by markup), so no
+    // redaction of the rendering can be trusted to find it. Once anything was masked, chunking
+    // reads headings from the redacted content, which for plain text holds none.
+    let redaction_masked = redaction_masked_text(&result);
+    let heading_source = chunker_heading_source.as_deref().filter(|_| !redaction_masked);
     features::execute_final_chunking(
         &mut result,
         config,
-        chunker_heading_source.as_deref(),
+        heading_source,
         provisional_chunks,
+        redaction_masked,
     )?;
 
     populate_document_counts(&mut result, images_dropped_after_ocr, source_page_count);
@@ -1106,6 +1129,14 @@ async fn run_pipeline_impl(
     drop_unrequested_pages(&mut result, config);
 
     Ok(result)
+}
+
+/// Whether the redaction post-processor masked anything in `result`.
+fn redaction_masked_text(result: &ExtractedDocument) -> bool {
+    result
+        .redaction_report
+        .as_ref()
+        .is_some_and(|report| report.total_redacted > 0)
 }
 
 /// Pages are always derived because confidence, counts, chunk page ranges and element output read

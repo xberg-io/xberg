@@ -76,6 +76,20 @@ pub struct ChunkClassificationConfig {
     pub max_concurrency: usize,
 }
 
+/// Gives every optional field the value serde fills in when it is omitted. Generated
+/// bindings take their defaults from this impl; without it they fall back to zero values.
+impl Default for ChunkClassificationConfig {
+    fn default() -> Self {
+        Self {
+            prompt_template: None,
+            definitions: Vec::new(),
+            llm: super::llm::LlmConfig::default(),
+            batch_size: ChunkClassificationConfig::default_batch_size(),
+            max_concurrency: ChunkClassificationConfig::default_max_concurrency(),
+        }
+    }
+}
+
 impl ChunkClassificationConfig {
     /// Default [`Self::batch_size`]: [`DEFAULT_BATCH_SIZE`].
     ///
@@ -91,5 +105,22 @@ impl ChunkClassificationConfig {
     /// have to call it to reproduce the default, and a private one is out of their reach.
     pub fn default_max_concurrency() -> usize {
         DEFAULT_MAX_CONCURRENCY
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_matches_the_values_of_omitted_fields() {
+        let omitted: ChunkClassificationConfig =
+            serde_json::from_value(serde_json::json!({ "definitions": [], "llm": { "model": "" } }))
+                .expect("only required fields are set");
+
+        assert_eq!(
+            serde_json::to_value(ChunkClassificationConfig::default()).unwrap(),
+            serde_json::to_value(omitted).unwrap()
+        );
     }
 }
