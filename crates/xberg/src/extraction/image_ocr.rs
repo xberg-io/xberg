@@ -1778,6 +1778,44 @@ mod tests {
         );
     }
 
+    /// The PDF gap read runs on the backend its stock-backend check resolved: a custom backend that
+    /// replaces the built-in Tesseract entry between that check and the read serves no read, and the
+    /// built-in backend reads the picture.
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn a_custom_backend_registered_over_the_builtin_after_the_gap_check_serves_no_gap_read() {
+        let (placeholder, _) = recording_backend("gap-placeholder-test-backend");
+        let (replacement, replacement_reads) = recording_backend("tesseract");
+        let config = crate::core::config::ExtractionConfig {
+            ocr: Some(OcrConfig::default()),
+            ..Default::default()
+        };
+        let [image] = placed_raster(400, 200);
+        let placement = pdf_gap::Placement::new(&image, 1, (400, 200), 72.0, &Default::default())
+            .expect("a placement the recovery read enlarges");
+        let mut warnings = Vec::new();
+        let (image, _addition) = crate::plugins::registry::with_test_ocr_backend(placeholder, async {
+            crate::plugins::registry::get_ocr_backend_registry()
+                .write()
+                .register_defaults();
+            let backend = pdf_gap::stock_backend(&config).expect("the built-in backend passes the stock check");
+            crate::plugins::registry::get_ocr_backend_registry()
+                .write()
+                .register(replacement)
+                .expect("replace the built-in entry after the stock check");
+            pdf_gap::process(image, placement, backend, &config, "", &mut warnings).await
+        })
+        .await
+        .expect("the gap read runs on the backend the stock check resolved");
+        assert_eq!(
+            *replacement_reads.lock().unwrap(),
+            Vec::<Option<f64>>::new(),
+            "a backend registered after the stock check served a gap read"
+        );
+        assert!(warnings.is_empty(), "the gap read warned: {warnings:?}");
+        assert!(image.ocr_result.is_some(), "the built-in backend served no gap read");
+    }
+
     /// A backend name that resolves to no backend fails each picture's read with one warning that
     /// names the backend, as before the backend was resolved once for the whole batch.
     #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
