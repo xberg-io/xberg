@@ -31,6 +31,7 @@ const MAX_MODEL_ROOTS: usize = 64;
 #[derive(Clone, Default)]
 pub(crate) struct Cacheability(
     Arc<Operation>,
+    Arc<StageFailure>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] Option<crate::cancellation::CancellationToken>,
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))] Option<Arc<request_models::RequestModels>>,
 );
@@ -62,7 +63,9 @@ enum ModelObservation {
 #[derive(Default)]
 struct Operation {
     invalidated: AtomicBool,
-    // Retry results carry model identity only in the OCR cache. ~keep
+    /// The outer key does not describe what was read: an OCR retry whose model identity only the
+    /// OCR cache carries, a read from a model directory the key never resolved, or OCR that
+    /// stopped early. A failed stage is recorded in [`StageFailure`] instead.
     outer_publication_blocked: AtomicBool,
     #[cfg(any(
         all(test, feature = "tokio-runtime", not(target_arch = "wasm32")),
@@ -73,6 +76,24 @@ struct Operation {
     /// resolved it to and those the engine read it from.
     #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
     primary_directories: Mutex<HashMap<PrimaryKey, PrimaryDirectories>>,
+}
+
+/// Whether a stage failed and left the result without its output. Each item of a batch has its
+/// own, so one failed item does not keep the others out of the cache; it also marks the batch,
+/// whose cache entry holds every item.
+#[derive(Default)]
+struct StageFailure {
+    failed: AtomicBool,
+    batch: Option<Arc<StageFailure>>,
+}
+
+impl StageFailure {
+    fn record(&self) {
+        self.failed.store(true, Ordering::Release);
+        if let Some(batch) = &self.batch {
+            batch.record();
+        }
+    }
 }
 
 /// A primary language list as one tessdata selection (model set and configured directory)
@@ -186,23 +207,40 @@ pub(crate) fn can_publish_outer_result() -> bool {
     if ocr_stop_requested() {
         return false;
     }
-    current()
-        .is_none_or(|context| context.is_cacheable() && !context.0.outer_publication_blocked.load(Ordering::Acquire))
+    current().is_none_or(|context| {
+        context.is_cacheable()
+            && !context.0.outer_publication_blocked.load(Ordering::Acquire)
+            && !context.1.failed.load(Ordering::Acquire)
+    })
 }
 
+#[cfg(feature = "ocr")]
 pub(crate) fn block_outer_result_publication() {
     if let Some(context) = current() {
         context.0.outer_publication_blocked.store(true, Ordering::Release);
     }
 }
 
+/// Keep the current result out of the extraction cache because a stage failed and the document is
+/// returned without its output. For failures without a typed error; with one, use
+/// [`block_publication_after_stage_failure`].
+pub(crate) fn block_publication_after_untyped_stage_failure() {
+    if let Some(context) = current() {
+        context.1.record();
+    }
+}
+
 /// Keep a result out of the extraction cache when a stage failed and the document was returned
 /// without its output: a provider outage or a failed model download would otherwise be served
-/// until the entry expires. A missing cargo feature fails the same way on every run, so it does
-/// not turn caching off.
+/// until the entry expires.
+///
+/// Only [`MissingDependency`](crate::XbergError::MissingDependency) still caches: a cargo feature
+/// or a runtime library this installation lacks. No other variant proves that the next run fails
+/// the same way. `Validation` also covers a tokenizer download, an unreadable credential file and
+/// a malformed model reply, and provider errors keep their HTTP status only in the message.
 pub(crate) fn block_publication_after_stage_failure(error: &crate::XbergError) {
     if !matches!(error, crate::XbergError::MissingDependency(_)) {
-        block_outer_result_publication();
+        block_publication_after_untyped_stage_failure();
     }
 }
 
@@ -233,12 +271,12 @@ async fn scoped_ocr<F: Future>(
 ) -> F::Output {
     let mut context = current().unwrap_or_default();
     if let Some(token) = token {
-        context.1 = Some(token.clone());
+        context.2 = Some(token.clone());
     }
     // A nested scope never re-enables caching a caller already turned off. ~keep
     let disable_result_cache = disable_result_cache || ocr_result_cache_disabled();
     let models = Arc::new(request_models::RequestModels::new(disable_result_cache));
-    context.2 = Some(Arc::clone(&models));
+    context.3 = Some(Arc::clone(&models));
     ASYNC_CONTEXT
         .scope(context, async {
             let result = future.await;
@@ -258,13 +296,13 @@ async fn scoped_ocr<F: Future>(
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn ocr_result_cache_disabled() -> bool {
     current()
-        .and_then(|context| context.2)
+        .and_then(|context| context.3)
         .is_some_and(|models| models.result_cache_disabled())
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn ocr_stop_token() -> Option<crate::cancellation::CancellationToken> {
-    current().and_then(|context| context.1)
+    current().and_then(|context| context.2)
 }
 
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
@@ -280,7 +318,7 @@ pub(crate) fn ocr_stop_requested() -> bool {
 #[cfg(all(feature = "ocr", not(target_arch = "wasm32")))]
 pub(crate) fn check_ocr_cancelled() -> crate::Result<()> {
     if current()
-        .and_then(|context| context.1)
+        .and_then(|context| context.2)
         .is_some_and(|token| token.is_cancelled())
     {
         return Err(crate::XbergError::Cancelled);
@@ -293,17 +331,45 @@ pub(crate) async fn scope<F: Future>(future: F) -> F::Output {
     {
         ASYNC_CONTEXT.scope(current().unwrap_or_default(), future).await
     }
+    // Without task-locals the context is installed around each poll instead.
     #[cfg(not(feature = "tokio-runtime"))]
     {
-        future.await
+        let context = current().unwrap_or_default();
+        let mut future = std::pin::pin!(future);
+        std::future::poll_fn(|task| {
+            let _restore = BlockingScope(BLOCKING_CONTEXT.with(|slot| slot.replace(Some(context.clone()))));
+            future.as_mut().poll(task)
+        })
+        .await
     }
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "tokio-runtime",
+    any(test, feature = "ocr", all(feature = "pdf", feature = "ocr-pipeline")),
+    not(target_arch = "wasm32")
+))]
 pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    run_in(current(), future)
+}
+
+/// [`inherit`] for one item of a batch, which gets its own [`StageFailure`].
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(crate) fn inherit_batch_item<F: Future>(future: F) -> impl Future<Output = F::Output> {
+    let context = current().map(|mut context| {
+        context.1 = Arc::new(StageFailure {
+            failed: AtomicBool::new(false),
+            batch: Some(context.1),
+        });
+        context
+    });
+    run_in(context, future)
+}
+
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn run_in<F: Future>(context: Option<Cacheability>, future: F) -> impl Future<Output = F::Output> {
     use tracing::instrument::WithSubscriber;
 
-    let context = current();
     // A spawned task runs on a worker with no thread-local dispatcher, so a caller scoped with
     // `with_default` / `set_default` would lose the spans of every spawned batch or OCR task.
     async move {
@@ -316,14 +382,22 @@ pub(crate) fn inherit<F: Future>(future: F) -> impl Future<Output = F::Output> {
 }
 
 #[cfg(any(
-    all(test, feature = "tokio-runtime", not(target_arch = "wasm32")),
-    all(feature = "ocr", not(target_arch = "wasm32"))
+    not(feature = "tokio-runtime"),
+    all(
+        feature = "tokio-runtime",
+        any(test, feature = "ocr", feature = "pdf"),
+        not(target_arch = "wasm32")
+    )
 ))]
 struct BlockingScope(Option<Cacheability>);
 
 #[cfg(any(
-    all(test, feature = "tokio-runtime", not(target_arch = "wasm32")),
-    all(feature = "ocr", not(target_arch = "wasm32"))
+    not(feature = "tokio-runtime"),
+    all(
+        feature = "tokio-runtime",
+        any(test, feature = "ocr", feature = "pdf"),
+        not(target_arch = "wasm32")
+    )
 ))]
 impl Drop for BlockingScope {
     fn drop(&mut self) {
@@ -333,9 +407,10 @@ impl Drop for BlockingScope {
     }
 }
 
-#[cfg(any(
-    all(test, feature = "tokio-runtime", not(target_arch = "wasm32")),
-    all(feature = "ocr", not(target_arch = "wasm32"))
+#[cfg(all(
+    feature = "tokio-runtime",
+    any(test, feature = "ocr", feature = "pdf"),
+    not(target_arch = "wasm32")
 ))]
 pub(crate) fn blocking<F: FnOnce() -> T, T>(operation: F) -> impl FnOnce() -> T {
     let inherited = current();
@@ -357,7 +432,7 @@ pub(crate) fn defer_ocr_cache_write(write: impl FnOnce() + Send + 'static) {
     if ocr_stop_requested() {
         return;
     }
-    if let Some(models) = current().and_then(|context| context.2) {
+    if let Some(models) = current().and_then(|context| context.3) {
         models.defer(write);
     } else {
         write();
@@ -371,7 +446,7 @@ pub(crate) fn defer_outer_cache_write(write: impl FnOnce() + Send + 'static) {
     if ocr_stop_requested() {
         return;
     }
-    if let Some(models) = current().and_then(|context| context.2) {
+    if let Some(models) = current().and_then(|context| context.3) {
         models.defer_outer(write);
     } else {
         write();
@@ -613,3 +688,6 @@ pub(crate) fn fingerprint_osd_file(
 #[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 #[path = "cacheability/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod stage_failure_tests;

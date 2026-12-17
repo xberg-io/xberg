@@ -9972,6 +9972,25 @@ async fn auto_gate_skipping_a_page_keeps_formula_recognition_on_the_pages_it_ran
     );
 }
 
+/// The native pass runs on a blocking worker, and a model that fails to load there must keep the
+/// document out of the cache of the task that waits for it.
+#[cfg(all(feature = "pdf", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn a_stage_failure_on_the_native_worker_reaches_the_calling_task() {
+    use crate::core::extractor::cacheability;
+
+    cacheability::scope(async {
+        super::spawn_pdf_blocking(|| {
+            cacheability::block_publication_after_untyped_stage_failure();
+            Ok(())
+        })
+        .await
+        .expect("the worker succeeds");
+        assert!(!cacheability::can_publish_outer_result());
+    })
+    .await;
+}
+
 /// ~keep A mixed PDF whose native page and scanned page each hold a table, extracted with the layout
 /// model and without the table model. The native pass and the OCR pass each raise the
 /// `pdf_tables` warning, and the returned document must carry it once.

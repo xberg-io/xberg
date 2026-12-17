@@ -225,6 +225,119 @@ async fn a_failed_abstractive_summary_is_not_cached() {
     .await;
 }
 
+/// A summarization config for a batch that reads one item at a time, so the item whose request
+/// fails has finished before the next one is stored.
+#[cfg(feature = "summarization-llm")]
+fn batch_config(stub: &StubProvider) -> ExtractionConfig {
+    ExtractionConfig {
+        summarization: Some(xberg::core::config::SummarizationConfig {
+            strategy: xberg::types::SummaryStrategy::Abstractive,
+            max_tokens: None,
+            llm: Some(stub.llm()),
+        }),
+        use_cache: true,
+        max_concurrent_extractions: Some(1),
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "summarization-llm")]
+const BATCH_TEXTS: [&str; 2] = [
+    "The first batch item reports on quarterly revenue.",
+    "The second batch item reports on yearly expenses.",
+];
+
+#[cfg(feature = "summarization-llm")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_batch_item_does_not_keep_the_other_item_out_of_the_cache() {
+    use_temp_cache();
+    let stub = StubProvider::start("A batch summary.").await;
+    let config = batch_config(&stub);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let paths: Vec<_> = BATCH_TEXTS
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let path = dir.path().join(format!("item-{index}.txt"));
+            std::fs::write(&path, text).expect("write document");
+            path
+        })
+        .collect();
+    let run = || {
+        let inputs = paths
+            .iter()
+            .map(|path| ExtractInput::from_uri(path.to_string_lossy()))
+            .collect();
+        xberg::extract_batch(inputs, &config)
+    };
+
+    let first = run().await.expect("a provider failure is a warning").results;
+    assert_eq!((first.len(), stub.requests()), (2, 2), "one request per item");
+    assert_eq!(
+        first.iter().map(|item| warnings(item).is_empty()).collect::<Vec<_>>(),
+        [false, true],
+        "only the first item fails"
+    );
+
+    run().await.expect("the retry succeeds");
+    assert_eq!(
+        stub.requests(),
+        3,
+        "the failed item is read again, the other comes from the cache"
+    );
+    run().await.expect("the cached batch succeeds");
+    assert_eq!(stub.requests(), 3, "both items are cached once complete");
+}
+
+/// The engine's cache stores a batch of byte inputs as one entry, which a failed item makes
+/// incomplete.
+#[cfg(feature = "summarization-llm")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_with_a_failed_item_is_not_stored_as_a_whole() {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use xberg::engine::{Engine, seams::CacheBackend};
+
+    #[derive(Default)]
+    struct MemoryCache(Mutex<HashMap<String, Vec<u8>>>);
+
+    #[async_trait::async_trait]
+    impl CacheBackend for MemoryCache {
+        async fn get(&self, key: &str) -> xberg::Result<Option<bytes::Bytes>> {
+            Ok(self.0.lock().unwrap().get(key).cloned().map(bytes::Bytes::from))
+        }
+
+        async fn put(&self, key: &str, value: Vec<u8>, _ttl: Option<std::time::Duration>) {
+            self.0.lock().unwrap().insert(key.to_string(), value);
+        }
+    }
+
+    use_temp_cache();
+    let stub = StubProvider::start("A batch summary.").await;
+    let config = batch_config(&stub);
+    let cache = Arc::new(MemoryCache::default());
+    let engine = Engine::builder().with_cache_backend(cache.clone()).build();
+    let run = || {
+        let inputs = BATCH_TEXTS
+            .iter()
+            .map(|text| ExtractInput::from_bytes(text.as_bytes().to_vec(), "text/plain", None))
+            .collect();
+        engine.extract_batch(inputs, &config)
+    };
+    let entries = || cache.0.lock().unwrap().len();
+
+    run().await.expect("a provider failure is a warning");
+    assert_eq!(
+        (stub.requests(), entries()),
+        (2, 0),
+        "the incomplete batch is not stored"
+    );
+    run().await.expect("the retry succeeds");
+    assert_eq!((stub.requests(), entries()), (4, 1), "the complete batch is stored");
+    run().await.expect("the cached batch succeeds");
+    assert_eq!(stub.requests(), 4, "the stored batch is served without a request");
+}
+
 #[cfg(feature = "translation")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_translation_is_not_cached() {

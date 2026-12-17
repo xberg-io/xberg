@@ -221,7 +221,7 @@ async fn caption_images_with_vlm(
                 // A captioning task panicked. Record it and keep draining so the other
                 // images' captions — and the image vec itself, taken out above — are not
                 // lost by an early return before `result.images` is restored below.
-                crate::core::extractor::cacheability::block_outer_result_publication();
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                 result.processing_warnings.push(crate::types::ProcessingWarning {
                     source: std::borrow::Cow::Borrowed("captioning"),
                     message: std::borrow::Cow::Owned(format!("captioning task panicked: {join_error}")),
