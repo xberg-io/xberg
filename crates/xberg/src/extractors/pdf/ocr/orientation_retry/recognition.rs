@@ -143,6 +143,9 @@ fn plain_ocr_attribute(name: &str, value: &str) -> bool {
         | HOCR_LINE_FONT_SIZES_ATTRIBUTE
         | HOCR_LINE_X_HEIGHTS_ATTRIBUTE
         | HOCR_FONT_NAME_ATTRIBUTE => true,
+        // The merge of a sparse-text read with its second read records the first read's heading
+        // text here; it is bookkeeping, not page text a replacement read could drop. ~keep
+        crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE => true,
         _ => false,
     }
 }
@@ -160,6 +163,11 @@ fn checked_words(result: &ExtractedDocument) -> Option<Vec<&OcrElement>> {
 pub(super) fn primary_covers_output(result: &ExtractedDocument) -> bool {
     plain_primary(result)
         && checked_words_with(result, true).is_some_and(|words| {
+            // The words of a merged second read are not iterator words of the primary; the proof
+            // of the replacement read does not need them to be. ~keep
+            if holds_second_read_words(result) {
+                return true;
+            }
             let mut inventory = HashMap::new();
             for word in &words {
                 for token in word.text.split_whitespace() {
@@ -174,6 +182,18 @@ pub(super) fn primary_covers_output(result: &ExtractedDocument) -> bool {
                     .is_some()
             })
         })
+}
+
+/// Whether the page merged the words of a second read into the first read's lines.
+fn holds_second_read_words(result: &ExtractedDocument) -> bool {
+    result.ocr_internal_document.as_ref().is_some_and(|document| {
+        document.elements.iter().any(|element| {
+            element
+                .attributes
+                .as_ref()
+                .is_some_and(|attributes| attributes.contains_key(crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE))
+        })
+    })
 }
 
 fn checked_words_with(result: &ExtractedDocument, covering: bool) -> Option<Vec<&OcrElement>> {
@@ -688,6 +708,45 @@ mod tests {
             .additional
             .insert("word_count".into(), tokens.len().into());
         result
+    }
+
+    #[test]
+    fn a_merged_second_read_leaves_the_primary_plain() {
+        let mut result = primary(&["alpha", "bravo"]);
+        let mut element = InternalElement::text(ElementKind::Paragraph, "alpha bravo", 0);
+        element.attributes = Some(
+            [(
+                crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+                String::new(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        result.ocr_internal_document = Some(document);
+        assert!(plain_primary(&result));
+    }
+
+    #[test]
+    #[cfg(auto_rotate)]
+    fn only_a_merged_primary_may_hold_words_beyond_its_iterator_words() {
+        let mut result = primary(&["alpha", "bravo"]);
+        result.content = "alpha bravo charlie".into();
+        assert!(!primary_covers_output(&result));
+        let mut element = InternalElement::text(ElementKind::Paragraph, "alpha bravo charlie", 0);
+        element.attributes = Some(
+            [(
+                crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+                String::new(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        result.ocr_internal_document = Some(document);
+        assert!(primary_covers_output(&result));
     }
 
     fn sideways_candidate() -> ExtractedDocument {
