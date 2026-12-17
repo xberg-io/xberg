@@ -156,11 +156,7 @@ impl ExtractionConfig {
                 self.ocr = Some(OcrConfig::default());
             }
             if let Some(ref mut ocr) = self.ocr {
-                let mut paddle = super::super::ocr::resolve_paddle_ocr_settings(
-                    ocr.paddle_ocr_settings.as_ref(),
-                    ocr.paddle_ocr_config.as_ref(),
-                )?
-                .unwrap_or_default();
+                let mut paddle = ocr.paddle_ocr_settings.take().unwrap_or_default();
                 if let Some(version) = paddle_model_version {
                     paddle.model_version = version;
                 }

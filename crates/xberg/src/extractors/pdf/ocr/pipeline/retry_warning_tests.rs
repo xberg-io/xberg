@@ -62,8 +62,11 @@ impl OcrBackend for ClampedThenFragmented {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn confidence_semantics(&self) -> ConfidenceSemantics {
-        ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
     async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         let first = self.next.fetch_add(1, Ordering::SeqCst) == 0;

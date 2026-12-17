@@ -456,8 +456,11 @@ fn test_include_page_rasters_emits_warning_on_document_level_ocr_bypass() {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
             panic!("process_image must not be called for a document-level backend")
         }
-        fn supports_document_processing(&self) -> bool {
-            true
+        fn capabilities(&self) -> xberg::plugins::OcrCapabilities {
+            xberg::plugins::OcrCapabilities {
+                document_processing: true,
+                ..Default::default()
+            }
         }
         async fn process_document(&self, _: &Path, _: &OcrConfig) -> xberg::Result<ExtractedDocument> {
             Ok(ExtractedDocument::default())

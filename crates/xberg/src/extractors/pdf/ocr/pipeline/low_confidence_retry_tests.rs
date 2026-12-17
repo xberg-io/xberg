@@ -39,8 +39,11 @@ impl OcrBackend for LowConfidenceBackend {
     fn supports_language(&self, _: &str) -> bool {
         true
     }
-    fn confidence_semantics(&self) -> ConfidenceSemantics {
-        ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            confidence_semantics: ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
     async fn process_image(&self, bytes: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
         let mut result = crate::ExtractedDocument::default();

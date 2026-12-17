@@ -422,13 +422,11 @@ fn psm6_html_keeps_a_detached_scan_flattened_beside_native_text() {
     let html = extract_as_with_config(&pdf, Some(6), OutputFormat::Html, |config| {
         config.force_ocr_pages = Some(vec![2]);
         let ocr = config.ocr.as_mut().unwrap();
-        #[expect(deprecated, reason = "OcrPipelineStage still requires the legacy PaddleOCR field")]
         let stage = OcrPipelineStage {
             backend: "tesseract".into(),
             priority: 100,
             language: None,
             tesseract_config: ocr.tesseract_config.clone(),
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,

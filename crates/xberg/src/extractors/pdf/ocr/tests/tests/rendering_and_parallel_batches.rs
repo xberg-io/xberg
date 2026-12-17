@@ -92,8 +92,11 @@ async fn test_llm_usage_propagated_through_extract_with_ocr() {
         async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<ExtractedDocument> {
             Ok(xobject_test_payload("page text"))
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -271,7 +274,6 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
                 priority: 120,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
                 backend_options: None,
@@ -281,7 +283,6 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
                 priority: 110,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
                 backend_options: None,
@@ -291,7 +292,6 @@ async fn accepted_fallback_retains_prior_stage_diagnostics() {
                 priority: 100,
                 language: None,
                 tesseract_config: None,
-                paddle_ocr_config: None,
                 paddle_ocr_settings: None,
                 vlm_config: None,
                 backend_options: None,
@@ -462,8 +462,11 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -552,7 +555,6 @@ async fn mixed_ocr_keeps_successful_pages_when_one_backend_call_fails() {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -994,7 +996,6 @@ async fn mixed_ocr_pipeline_route_captures_rasters_for_a_batch_wider_than_one_pa
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -1209,7 +1210,6 @@ fn pipeline_batch_is_bounded_only_when_every_stage_is_tesseract() {
         priority: 100,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,
@@ -1373,7 +1373,6 @@ fn pipeline_route_is_bounded_only_by_builtin_tesseract_stages() {
         priority: 100,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,
@@ -1433,7 +1432,6 @@ fn pipeline_route_bound_survives_cleared_registry() {
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,

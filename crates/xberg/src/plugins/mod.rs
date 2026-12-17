@@ -186,9 +186,10 @@ pub use extractor::{
     register_document_extractor, unregister_document_extractor,
 };
 pub use ocr::{
-    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, PageOrientationHandling,
+    ConfidenceSemantics, OcrBackend, OcrBackendCapabilities, OcrBackendType, OcrCapabilities, PageOrientationHandling,
     clear_ocr_backends, list_ocr_backend_capabilities, list_ocr_backend_capabilities_for, list_ocr_backends,
-    ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend, unregister_ocr_backend,
+    ocr_backend_supports_language, ocr_backend_supports_language_for, register_ocr_backend, replace_ocr_backend,
+    unregister_ocr_backend,
 };
 pub use processor::{
     PostProcessor, ProcessingStage, clear_post_processors, list_post_processors, register_post_processor,
@@ -211,7 +212,7 @@ pub use validator::{Validator, clear_validators, list_validators, register_valid
 /// Re-exports for the OCR backend plugin type, used by alef-generated bindings.
 pub mod ocr_backend {
     pub use super::{
-        OcrBackend, OcrBackendCapabilities, clear_ocr_backends, list_ocr_backend_capabilities,
+        OcrBackend, OcrBackendCapabilities, OcrCapabilities, clear_ocr_backends, list_ocr_backend_capabilities,
         list_ocr_backend_capabilities_for, list_ocr_backends, ocr_backend_supports_language,
         ocr_backend_supports_language_for, register_ocr_backend, unregister_ocr_backend,
     };

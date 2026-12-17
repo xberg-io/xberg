@@ -394,6 +394,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FutureOr<OcrCapabilities> Function()
+  dco_decode_DartFn_Inputs__Output_ocr_capabilities_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   FutureOr<PageOrientationHandling> Function()
   dco_decode_DartFn_Inputs__Output_page_orientation_handling_AnyhowException(
     dynamic raw,
@@ -2105,6 +2111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrBoundingGeometry dco_decode_ocr_bounding_geometry(dynamic raw);
+
+  @protected
+  OcrCapabilities dco_decode_ocr_capabilities(dynamic raw);
 
   @protected
   OcrConfidence dco_decode_ocr_confidence(dynamic raw);
@@ -5454,6 +5463,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OcrCapabilities sse_decode_ocr_capabilities(SseDeserializer deserializer);
+
+  @protected
   OcrConfidence sse_decode_ocr_confidence(SseDeserializer deserializer);
 
   @protected
@@ -7143,6 +7155,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_DartFn_Inputs__Output_ocr_backend_type_AnyhowException(
     FutureOr<OcrBackendType> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs__Output_ocr_capabilities_AnyhowException(
+    FutureOr<OcrCapabilities> Function() self,
     SseSerializer serializer,
   );
 
@@ -9870,6 +9888,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_ocr_bounding_geometry(
     OcrBoundingGeometry self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_ocr_capabilities(
+    OcrCapabilities self,
     SseSerializer serializer,
   );
 

@@ -736,6 +736,25 @@ fn should_reject_legacy_paddle_cache_dir_alias_at_both_ocr_levels() {
 }
 
 #[test]
+fn should_read_the_1x_paddle_key_from_a_request_at_both_ocr_levels() {
+    let engine = serde_json::json!({"backend": "paddleocr", "paddle_ocr_config": {"modelTier": "server"}});
+    let mut caller = serde_json::json!({"ocr": engine.clone()});
+    caller["ocr"]["pipeline"] = serde_json::json!({"stages": [engine]});
+
+    let ocr = resolve_caller_extraction_config(&crate::ExtractionConfig::default(), Some(&caller))
+        .expect("a 1.x request is accepted")
+        .ocr
+        .expect("an ocr block");
+
+    assert_eq!(ocr.paddle_ocr_settings.expect("ocr settings").model_tier, "server");
+    let stage = &ocr.pipeline.expect("a pipeline").stages[0];
+    assert_eq!(
+        stage.paddle_ocr_settings.as_ref().expect("stage settings").model_tier,
+        "server"
+    );
+}
+
+#[test]
 fn should_allow_null_operator_owned_fields_and_preset_models() {
     for pointer in OPERATOR_OWNED_FIELDS {
         assert_eq!(

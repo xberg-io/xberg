@@ -190,12 +190,11 @@ type LanguageSlot = (&'static str, OnceLock<AHashSet<String>>);
     feature = "quality",
     test
 ))]
-static LANGUAGE_SETS: LazyLock<AHashMap<&'static str, LanguageSlot>> =
-    LazyLock::new(|| {
-        all_sources()
-            .map(|(lang, json)| (lang, (json, OnceLock::new())))
-            .collect()
-    });
+static LANGUAGE_SETS: LazyLock<AHashMap<&'static str, LanguageSlot>> = LazyLock::new(|| {
+    all_sources()
+        .map(|(lang, json)| (lang, (json, OnceLock::new())))
+        .collect()
+});
 
 /// The stopwords of the exact lowercase language code `lang`, parsed on first use.
 ///
@@ -1518,7 +1517,10 @@ mod tests {
             );
             for _ in 0..3 {
                 let found = get_stopwords(code).expect("the language is found");
-                assert!(std::ptr::eq(found, first), "{code}: the lookup did not return the shared set");
+                assert!(
+                    std::ptr::eq(found, first),
+                    "{code}: the lookup did not return the shared set"
+                );
             }
         }
     }

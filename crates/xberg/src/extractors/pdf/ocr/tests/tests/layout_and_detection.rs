@@ -43,8 +43,11 @@ async fn test_formulas_accumulated_and_renumbered_per_page() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 

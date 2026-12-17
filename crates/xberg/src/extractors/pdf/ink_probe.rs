@@ -412,7 +412,6 @@ fn reference_reader(probe: &Probe<'_>) -> ExtractionConfig {
         priority: 100,
         language: Some(latin.language.clone()),
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,

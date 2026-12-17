@@ -325,8 +325,11 @@ impl crate::plugins::OcrBackend for StageBackend {
             ..Default::default()
         })
     }
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            confidence_semantics: crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
 }
 
@@ -383,7 +386,6 @@ async fn should_pick_the_same_pipeline_stage_with_and_without_a_text_layer() {
         priority,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,
@@ -515,7 +517,6 @@ async fn should_decide_a_page_replacement_on_the_ocr_text_before_the_layer_goes_
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -970,8 +971,11 @@ impl crate::plugins::OcrBackend for StructuredBackend {
             ..Default::default()
         })
     }
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 }
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            confidence_semantics: crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+            ..Default::default()
+        }
     }
 }
 #[cfg(all(feature = "pdf", feature = "ocr"))]
@@ -1043,7 +1047,6 @@ fn zero_quality_pipeline(backend: &str) -> crate::core::config::OcrPipelineConfi
             priority: 100,
             language: None,
             tesseract_config: None,
-            paddle_ocr_config: None,
             paddle_ocr_settings: None,
             vlm_config: None,
             backend_options: None,

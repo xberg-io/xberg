@@ -3171,7 +3171,7 @@ fn ocr_backend_emits_structured_markdown(config: &ExtractionConfig) -> bool {
     let registry = registry.read();
     registry
         .get(&ocr.backend)
-        .map(|b| b.emits_structured_markdown())
+        .map(|b| b.capabilities().emits_structured_markdown)
         .unwrap_or(false)
 }
 
@@ -3839,7 +3839,7 @@ impl ImageExtractor {
             #[cfg(all(paddle_ocr, not(target_arch = "wasm32")))]
             let backend = paddle_read.as_ref().unwrap_or(&backend);
             crate::extractors::pdf::ocr::page_ocr_confidence(
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
                 crate::extractors::pdf::ocr::mean_text_conf_of(&ocr_metadata.additional),
                 crate::extractors::pdf::ocr::word_count_of(&ocr_metadata.additional).unwrap_or(0),
                 backend.name(),
@@ -5570,7 +5570,6 @@ mod tests {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,

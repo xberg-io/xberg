@@ -1,7 +1,7 @@
 <!--
 AI-RULEZ :: GENERATED FILE — DO NOT EDIT
-Content-Hash: blake3:7bc53c1e6df55081fb77da973cce8391e1644f4dd8be3dbe941c24370b1ebc19
-Source-Hash: blake3:79222f4e59c89eb0f7307041ed1a9898c31ac97abde72598ddeac46bedf7fb8f
+Content-Hash: blake3:9a396e517870ac293a610e117505fc01ad3afb212a6200039e9dde8f022fe8a9
+Source-Hash: blake3:0e0a3046f774b5ab2c97a31450d4bf19e2cb8e64df81b57a96a33f63d4a094e4
 Schema-Version: v1
 -->
 
@@ -127,7 +127,7 @@ auto_rotate = true
 | `vlm_fallback` | string           | `"disabled"` | VLM fallback policy                                                   |
 | `output_format`| string \| null   | `null`      | Optional OCR output format override                                    |
 
-Additional `[ocr]` fields exist for advanced use: `tesseract_config`, `paddle_ocr_config`, `backend_options`, `element_config`, `quality_thresholds`, `pipeline`, `vlm_config`, `vlm_prompt`, `acceleration`, `tessdata_bytes`, `tessdata_path`.
+Additional `[ocr]` fields exist for advanced use: `tesseract_config`, `paddle_ocr_settings`, `backend_options`, `element_config`, `quality_thresholds`, `pipeline`, `vlm_config`, `vlm_prompt`, `acceleration`, `tessdata_bytes`, `tessdata_path`.
 
 #### Tesseract Configuration
 

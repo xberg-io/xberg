@@ -385,13 +385,13 @@ impl OcrBackend for PaddleOcrVlBackend {
         OcrBackendType::Candle
     }
 
-    fn emits_structured_markdown(&self) -> bool {
-        true
-    }
-
-    /// PaddleOCR-VL reports no page-level confidence.
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::None
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            emits_structured_markdown: true,
+            // PaddleOCR-VL reports no page-level confidence.
+            confidence_semantics: crate::plugins::ConfidenceSemantics::None,
+            ..Default::default()
+        }
     }
 
     // Rotation handling has not been measured for this backend; it stays on the trait's
@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn test_paddleocr_vl_emits_structured_markdown() {
         let backend = PaddleOcrVlBackend::default_task();
-        assert!(backend.emits_structured_markdown());
+        assert!(backend.capabilities().emits_structured_markdown);
     }
 
     #[test]
@@ -811,7 +811,7 @@ mod tests {
         let backend = PaddleOcrVlBackend::default_task();
         let dynamic: &dyn OcrBackend = &backend;
         assert_eq!(
-            dynamic.page_orientation_handling(),
+            dynamic.capabilities().page_orientation_handling,
             crate::plugins::PageOrientationHandling::RequiresUpright
         );
     }

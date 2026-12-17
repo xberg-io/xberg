@@ -2990,7 +2990,6 @@ async fn label_page_content_with_ocr(name: &'static str, ocr_text: &'static str)
         priority: 100,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,
@@ -3912,9 +3911,12 @@ impl crate::plugins::OcrBackend for ConfidenceReportingOcrBackend {
         true
     }
 
-    fn confidence_semantics(&self) -> crate::plugins::ConfidenceSemantics {
-        crate::plugins::ConfidenceSemantics::Legibility {
-            scale_max: CONFIDENCE_MOCK_SCALE_MAX,
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            confidence_semantics: crate::plugins::ConfidenceSemantics::Legibility {
+                scale_max: CONFIDENCE_MOCK_SCALE_MAX,
+            },
+            ..Default::default()
         }
     }
 
@@ -4321,8 +4323,11 @@ impl crate::plugins::OcrBackend for SizeSensitiveOcrBackend {
             ..Default::default()
         })
     }
-    fn supports_document_processing(&self) -> bool {
-        true
+    fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+        crate::plugins::OcrCapabilities {
+            document_processing: true,
+            ..Default::default()
+        }
     }
     async fn process_document(
         &self,
@@ -7676,8 +7681,11 @@ async fn test_ocr_page_texts_override_native_page_content() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
@@ -8696,8 +8704,11 @@ async fn test_force_ocr_image_xobject_fallback_recovers_blank_page_and_warns() {
                 ..Default::default()
             })
         }
-        fn supports_document_processing(&self) -> bool {
-            false
+        fn capabilities(&self) -> crate::plugins::OcrCapabilities {
+            crate::plugins::OcrCapabilities {
+                document_processing: false,
+                ..Default::default()
+            }
         }
     }
 
