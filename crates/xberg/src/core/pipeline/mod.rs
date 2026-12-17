@@ -254,9 +254,10 @@ fn should_skip_pdf_image_ocr(doc: &InternalDocument, image: &crate::types::Extra
 /// gate, asked once rendering (which folds `ExtractedImage.ocr_result.content` into `content`
 /// for every `ElementKind::Image`, `doc.rs`'s render_plain/render_markdown/etc.) has already
 /// consumed those bytes: it widens `wants_own_bytes_in_result` (extract_images/captioning/
-/// qr_codes) with the two other ways the same bytes end up wanted in the output rather than
+/// qr_codes) with the other ways the same bytes end up wanted in the output rather than
 /// merely read for OCR input — `pdf_options.ocr_inline_images` (the OCR'd images ARE the
-/// requested result, see `test_ocr_inline_images_enters_decompression_path`) and
+/// requested result, see `test_ocr_inline_images_enters_decompression_path`),
+/// `pdf_options.extract_images` (the caller asked for the PDF's images, GH#4348) and
 /// `images.include_page_rasters` (per-page OCR renders live in this same `Vec`). Without this,
 /// every OCR'd container returned every embedded image's raw bytes regardless of `images`,
 /// because the GH#1662 read gate has no matching write-side gate of its own. ~keep
@@ -268,7 +269,7 @@ fn should_retain_images_after_ocr(config: &ExtractionConfig) -> bool {
     if config
         .pdf_options
         .as_ref()
-        .is_some_and(|options| options.ocr_inline_images)
+        .is_some_and(|options| options.ocr_inline_images || options.extract_images)
     {
         return true;
     }

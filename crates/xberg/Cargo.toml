@@ -1867,6 +1867,10 @@ required-features = [
 ]
 
 [[test]]
+name = "sqlite_input_copy_peak"
+required-features = ["sqlite"]
+
+[[test]]
 name = "sqlite_geopackage_extraction"
 required-features = ["sqlite"]
 

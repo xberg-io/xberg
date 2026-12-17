@@ -613,3 +613,33 @@ fn tagged_notebook() -> String {
     })
     .to_string()
 }
+
+/// The label of a MyST admonition is not its body: the body is in the elements after it, so
+/// neither DocTags nor the document structure may repeat the kind as a paragraph.
+#[tokio::test]
+async fn should_not_add_a_body_to_a_myst_admonition_from_its_label() {
+    const MYST: &[u8] = b":::{note}\nRead the notes.\n:::\n";
+
+    let doctags_config = ExtractionConfig {
+        output_format: xberg::OutputFormat::DocTags,
+        ..Default::default()
+    };
+    let doctags = extract(MYST, "text/markdown", &doctags_config).await;
+    for (expected, count) in [
+        ("<text>Note</text>", 1),
+        ("<text>Read the notes.</text>", 1),
+        ("<text>note</text>", 0),
+    ] {
+        assert_eq!(
+            doctags.content.matches(expected).count(),
+            count,
+            "expected {expected} {count} time(s), got: {:?}",
+            doctags.content
+        );
+    }
+
+    let document = extract(MYST, "text/markdown", &structure_config()).await;
+    let structure = document.document.as_ref().expect("document structure");
+    let texts: Vec<&str> = structure.nodes.iter().filter_map(|node| node.content.text()).collect();
+    assert_eq!(texts, ["Read the notes."], "got: {texts:?}");
+}

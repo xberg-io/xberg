@@ -904,6 +904,48 @@ fn gated_markdown_layout_pages_stay_usable_for_native_unless_rotated() {
     }
 }
 
+/// #4300: the structure render ignores the `images` block, while OCR renders at the DPI that
+/// block asks for (#1577), so OCR reuses the structure rasters only without one.
+#[cfg(all(
+    feature = "pdf",
+    feature = "layout-detection",
+    any(feature = "ocr", feature = "ocr-pipeline")
+))]
+#[test]
+fn markdown_layout_rasters_are_withheld_from_ocr_under_an_images_config_gh4300() {
+    let content = bytes::Bytes::from(crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0));
+    for (images_config, reused) in [(None, true), (Some(Default::default()), false)] {
+        let config = ExtractionConfig {
+            images: images_config,
+            ..Default::default()
+        };
+        let mut images = Some(vec![std::sync::Arc::new(image::RgbImage::new(10, 10))]);
+        let mut detections = Some(vec![crate::layout::DetectionResult::new(10, 10, Vec::new())]);
+        let mut acceleration_override = None;
+        let mut rendered_pages = vec![true];
+        #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+        let mut native_only = None;
+
+        native_routing::withhold_unreusable_layout(
+            &config,
+            &content,
+            None,
+            None,
+            native_routing::MarkdownLayoutInputs {
+                images: &mut images,
+                detections: &mut detections,
+                acceleration_override: &mut acceleration_override,
+                rendered_pages: &mut rendered_pages,
+                #[cfg(any(feature = "formula-recognition", feature = "liter-llm"))]
+                native_only: &mut native_only,
+            },
+        );
+
+        assert_eq!(images.is_some(), reused);
+        assert_eq!(detections.is_some(), reused);
+    }
+}
+
 /// The layout rasters are held past routing only for a reader that will look at them.
 #[cfg(all(
     feature = "pdf",

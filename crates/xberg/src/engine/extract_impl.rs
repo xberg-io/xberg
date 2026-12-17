@@ -9,7 +9,7 @@ use crate::cancellation::check_cancelled;
 use crate::core::extractor::cache_context::{CacheDependency, apply_context, fingerprint};
 use crate::core::extractor::cacheability;
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 #[cfg(feature = "otel")]
 use tracing::Instrument;
@@ -251,11 +251,10 @@ fn resolve_explicit_layout_page_config(input: &ExtractInput, config: &Extraction
 /// The extraction path proper, unwrapped from cache/progress bookkeeping so
 /// [`extract`] can wrap it uniformly for both the cache-hit and cache-miss cases.
 async fn extract_uncached(input: ExtractInputWithOptions, config: &ExtractionConfig) -> Result<ExtractionResult> {
-    let mut seen = initial_seen_urls(std::iter::once(input.input()));
-    let seed_hosts = initial_seed_hosts(std::iter::once(input.input()));
+    let mut state = RecursiveUrlState::from_inputs(std::iter::once(input.input()));
     let mut output = crate::core::runtime::pin_boxed(|| extract_one(input, config, 0)).await?;
 
-    follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
+    follow_recursive_document_urls(&mut output, config, &mut state).await?;
 
     Ok(output)
 }
@@ -430,6 +429,96 @@ async fn extract_batch_scoped<I: BatchInputRef>(
     result
 }
 
+/// Extract a batch, handing each input's output to `on_item` the moment it completes instead of
+/// collecting the whole batch.
+///
+/// Outputs arrive in completion order, so a consumer maps them back to inputs through each
+/// result's `source_index` and each error's `index`. Nothing is read from or written to the
+/// batch cache. Shared-URL inputs are fetched in windows and a window is delivered together, so
+/// a URL can wait for the others in its window. A config that follows document URLs recursively
+/// needs every result of a pass in hand to find the next URLs, so inputs run in windows of
+/// [`RECURSIVE_STREAM_WINDOW`] and each window is delivered as one combined output; URLs found
+/// by a window are numbered after the original inputs.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(super) async fn extract_batch_streaming<I: BatchInputRef>(
+    inner: &super::EngineInner,
+    inputs: Vec<I>,
+    config: &ExtractionConfig,
+    mut on_item: Box<BatchItemSink>,
+) -> Result<()> {
+    cacheability::scope(async {
+        config
+            .validate()
+            .and_then(|()| validate_input_options(inputs.iter()))
+            .and_then(|()| check_cancelled(config.cancel_token.as_ref()))?;
+        if follow_document_urls(config) && document_url_depth(config) > 0 {
+            return extract_batch_streaming_in_windows(inner, inputs, config, on_item).await;
+        }
+        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> = Box::pin(
+            extract_batch_concurrent(inner, inputs, config, Some(&mut *on_item), None),
+        );
+        batch.await.map(drop)
+    })
+    .await
+}
+
+/// Inputs extracted per buffered pass when document URLs are followed recursively, which needs
+/// every result of a pass in hand to find the next URLs. Bounds the results held at once.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+const RECURSIVE_STREAM_WINDOW: usize = 16;
+
+/// Run the buffered path over windows of [`RECURSIVE_STREAM_WINDOW`] inputs and deliver each
+/// window's combined output, with indices rewritten to positions in the whole input list.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn extract_batch_streaming_in_windows<I: BatchInputRef>(
+    inner: &super::EngineInner,
+    inputs: Vec<I>,
+    config: &ExtractionConfig,
+    mut on_item: Box<BatchItemSink>,
+) -> Result<()> {
+    let total = inputs.len();
+    // One state for the whole call so the URL budget, de-duplication and domain filter see every
+    // original input, as the buffered path does; discovered URLs number from `total` onward so
+    // they never share an index with an original input.
+    let mut state = RecursiveUrlState {
+        next_index: Some(total),
+        ..RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input))
+    };
+    let mut remaining = inputs.into_iter();
+    let mut offset = 0;
+    loop {
+        let window: Vec<I> = remaining.by_ref().take(RECURSIVE_STREAM_WINDOW).collect();
+        if window.is_empty() {
+            return Ok(());
+        }
+        let count = window.len();
+        check_cancelled(config.cancel_token.as_ref())?;
+        let batch: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
+            Box::pin(extract_batch_concurrent(inner, window, config, None, Some(&mut state)));
+        let mut output = batch.await?;
+        for result in &mut output.results {
+            let shifted = result
+                .metadata
+                .additional
+                .get("source_index")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|index| *index < count as u64)
+                .map(|index| index + offset as u64);
+            if let Some(index) = shifted {
+                result
+                    .metadata
+                    .additional
+                    .insert("source_index".into(), serde_json::json!(index));
+            }
+        }
+        for error in output.errors.iter_mut().filter(|error| error.index < count) {
+            error.index += offset;
+        }
+        on_item(output);
+        offset += count;
+    }
+}
+
 async fn extract_batch_uncached<I: BatchInputRef>(
     inner: &super::EngineInner,
     inputs: Vec<I>,
@@ -455,7 +544,7 @@ async fn extract_batch_uncached<I: BatchInputRef>(
     // `#![recursion_limit]` of its own because it is regenerated from scratch. ~keep
     #[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
     let batch: std::pin::Pin<Box<dyn std::future::Future<Output = Result<ExtractionResult>> + Send>> =
-        Box::pin(extract_batch_concurrent(inner, inputs, config));
+        Box::pin(extract_batch_concurrent(inner, inputs, config, None, None));
 
     // No `+ Send` on wasm32: extractor futures are `!Send` there (async_trait(?Send)). ~keep
     #[cfg(any(not(feature = "tokio-runtime"), target_arch = "wasm32"))]
@@ -496,8 +585,7 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     inputs: Vec<I>,
     config: &ExtractionConfig,
 ) -> Result<ExtractionResult> {
-    let mut seen = initial_seen_urls(inputs.iter().map(BatchInputRef::input));
-    let seed_hosts = initial_seed_hosts(inputs.iter().map(BatchInputRef::input));
+    let mut state = RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input));
     let mut output = ExtractionResult {
         summary: ExtractionSummary {
             inputs: inputs.len(),
@@ -523,7 +611,7 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     }
 
     output.refresh_counts();
-    follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
+    follow_recursive_document_urls(&mut output, config, &mut state).await?;
     Ok(output)
 }
 
@@ -532,10 +620,21 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     inner: &super::EngineInner,
     inputs: Vec<I>,
     config: &ExtractionConfig,
+    sink: Option<&mut BatchItemSink>,
+    shared_state: Option<&mut RecursiveUrlState>,
 ) -> Result<ExtractionResult> {
+    let streaming = sink.is_some();
+    let sink = sink.map(std::sync::Mutex::new);
+    let sink = sink.as_ref();
     let input_count = inputs.len();
-    let mut seen = initial_seen_urls(inputs.iter().map(BatchInputRef::input));
-    let seed_hosts = initial_seed_hosts(inputs.iter().map(BatchInputRef::input));
+    let mut own_state;
+    let state = match shared_state {
+        Some(state) => state,
+        None => {
+            own_state = RecursiveUrlState::from_inputs(inputs.iter().map(BatchInputRef::input));
+            &mut own_state
+        }
+    };
     let mut output = ExtractionResult {
         summary: ExtractionSummary {
             inputs: input_count,
@@ -605,54 +704,89 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     #[cfg(feature = "url-ingestion")]
     url_items.resize_with(input_count, || None);
     let item_budget = Arc::clone(&budget);
-    let per_item_phase = run_bounded_batch_tasks(pending, execution_plan.workers, move |(index, input, source)| {
-        let base_config = Arc::clone(&task_config);
-        let progress = Arc::clone(&progress);
-        let budget = Arc::clone(&item_budget);
-        async move {
-            let _permit = acquire_budget_permit(&budget).await;
-            let resolved_config = match resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget) {
-                Ok(config) => config,
-                Err(error) => {
-                    return BatchItemResult {
-                        index,
-                        source,
-                        result: Err(error),
+    let per_item_phase = run_bounded_batch_tasks_with(
+        pending,
+        execution_plan.workers,
+        move |(index, input, source)| {
+            let base_config = Arc::clone(&task_config);
+            let progress = Arc::clone(&progress);
+            let budget = Arc::clone(&item_budget);
+            async move {
+                let _permit = acquire_budget_permit(&budget).await;
+                let resolved_config =
+                    match resolve_batch_input_config(&input, &base_config, execution_plan.thread_budget) {
+                        Ok(config) => config,
+                        Err(error) => {
+                            return BatchItemResult {
+                                index,
+                                source,
+                                result: Err(error),
+                            };
+                        }
                     };
-                }
-            };
-            let timeout_secs = resolved_config.extraction_timeout_secs;
-            let cancel_token = resolved_config.cancel_token.clone();
-            let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
-                // Type-erased, not merely boxed. `run_bounded_batch_tasks` requires the
-                // enclosing async block to be `Send`, and proving that walks the whole
-                // nested future type -- which reaches h2/hyper/slab through reqwest and
-                // overflows rustc's 128 auto-trait recursion limit (E0275) in the
-                // alef-generated binding crates, which cannot carry `#![recursion_limit]`.
-                // A bare `Box::pin` does not help: it yields `Pin<Box<ConcreteFuture>>`,
-                // so the concrete type stays in the proof. Coercing to `dyn Future` cuts
-                // the chain here. ~keep
-                let extraction: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
-                    Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
-                scope_batch_input_progress(progress, index, extraction).await
-            });
+                let timeout_secs = resolved_config.extraction_timeout_secs;
+                let cancel_token = resolved_config.cancel_token.clone();
+                let item = run_batch_item(index, source, timeout_secs, cancel_token, || async move {
+                    // Type-erased, not merely boxed. `run_bounded_batch_tasks` requires the
+                    // enclosing async block to be `Send`, and proving that walks the whole
+                    // nested future type -- which reaches h2/hyper/slab through reqwest and
+                    // overflows rustc's 128 auto-trait recursion limit (E0275) in the
+                    // alef-generated binding crates, which cannot carry `#![recursion_limit]`.
+                    // A bare `Box::pin` does not help: it yields `Pin<Box<ConcreteFuture>>`,
+                    // so the concrete type stays in the proof. Coercing to `dyn Future` cuts
+                    // the chain here. ~keep
+                    let extraction: std::pin::Pin<Box<dyn Future<Output = Result<ExtractionResult>> + Send + '_>> =
+                        Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
+                    scope_batch_input_progress(progress, index, extraction).await
+                });
 
-            #[cfg(feature = "otel")]
-            {
-                item.instrument(crate::telemetry::spans::batch_item_span(index)).await
+                #[cfg(feature = "otel")]
+                {
+                    item.instrument(crate::telemetry::spans::batch_item_span(index)).await
+                }
+                #[cfg(not(feature = "otel"))]
+                {
+                    item.await
+                }
             }
-            #[cfg(not(feature = "otel"))]
-            {
-                item.await
-            }
-        }
-    });
+        },
+        sink,
+    );
 
     #[cfg(feature = "url-ingestion")]
     let completed = {
         let url_phase = async {
-            if !shared_items.is_empty() {
-                run_shared_url_group(inner, &base_config, shared_items, &budget, &mut url_items).await;
+            match sink {
+                None if !shared_items.is_empty() => {
+                    run_shared_url_group(inner, &base_config, shared_items, &budget, &mut url_items).await;
+                }
+                None => {}
+                Some(sink) => {
+                    // The crawl engine returns a group's results together, so a streamed batch
+                    // fetches the URLs in windows and hands each window over before the next.
+                    while !shared_items.is_empty() {
+                        let rest = shared_items.split_off(SHARED_URL_STREAM_WINDOW.min(shared_items.len()));
+                        let window = std::mem::replace(&mut shared_items, rest);
+                        let indices: Vec<usize> = window.iter().map(|shared| shared.index).collect();
+                        if check_cancelled(base_config.cancel_token.as_ref()).is_err() {
+                            for shared in window {
+                                deliver_to_sink(
+                                    sink,
+                                    BatchItemResult {
+                                        index: shared.index,
+                                        source: shared.source,
+                                        result: Err(XbergError::Cancelled),
+                                    },
+                                );
+                            }
+                            continue;
+                        }
+                        run_shared_url_group(inner, &base_config, window, &budget, &mut url_items).await;
+                        for item in indices.into_iter().filter_map(|index| url_items[index].take()) {
+                            deliver_to_sink(sink, item);
+                        }
+                    }
+                }
             }
         };
         let (completed, ()) = tokio::join!(per_item_phase, url_phase);
@@ -660,6 +794,10 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     };
     #[cfg(not(feature = "url-ingestion"))]
     let completed = per_item_phase.await?;
+
+    if streaming {
+        return Ok(output);
+    }
 
     #[cfg(feature = "url-ingestion")]
     for (slot, url_item) in items.iter_mut().zip(url_items) {
@@ -688,7 +826,7 @@ async fn extract_batch_concurrent<I: BatchInputRef>(
     }
 
     output.refresh_counts();
-    follow_recursive_document_urls(&mut output, config, &mut seen, &seed_hosts).await?;
+    follow_recursive_document_urls(&mut output, config, state).await?;
     Ok(output)
 }
 
@@ -957,11 +1095,62 @@ async fn acquire_budget_permit(budget: &tokio::sync::Semaphore) -> Option<tokio:
     budget.acquire().await.ok()
 }
 
-#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+#[cfg(all(test, feature = "tokio-runtime", not(target_arch = "wasm32")))]
 async fn run_bounded_batch_tasks<T, F, Fut>(
+    pending: VecDeque<T>,
+    max_concurrent: usize,
+    task: F,
+) -> Result<Vec<BatchItemResult>>
+where
+    T: Send + 'static,
+    F: FnMut(T) -> Fut,
+    Fut: Future<Output = BatchItemResult> + Send + 'static,
+{
+    run_bounded_batch_tasks_with(pending, max_concurrent, task, None).await
+}
+
+/// Per-item sink of a streamed batch: receives each item's output the moment it completes.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+pub(super) type BatchItemSink = dyn FnMut(ExtractionResult) + Send;
+
+/// The output a finished batch item contributes: its extraction output, or a result carrying
+/// only its error.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn batch_item_output(item: BatchItemResult) -> ExtractionResult {
+    match item.result {
+        Ok(output) => output,
+        Err(error) => {
+            let mut output = ExtractionResult {
+                errors: vec![error_item(item.index, item.source, &error)],
+                ..Default::default()
+            };
+            output.summary.inputs = 1;
+            output.refresh_counts();
+            output
+        }
+    }
+}
+
+/// Shared-URL inputs fetched per crawl-engine call of a streamed batch.
+#[cfg(all(feature = "tokio-runtime", feature = "url-ingestion", not(target_arch = "wasm32")))]
+const SHARED_URL_STREAM_WINDOW: usize = 16;
+
+/// Hand one finished item to the batch sink. The per-item and shared-URL phases share the sink;
+/// the lock is never held across an await.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+fn deliver_to_sink(sink: &std::sync::Mutex<&mut BatchItemSink>, item: BatchItemResult) {
+    let mut sink = sink.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    (*sink)(batch_item_output(item));
+}
+
+/// Like [`run_bounded_batch_tasks`], but when `sink` is set each item is handed to it as it
+/// completes and is not retained, so the returned vector is empty.
+#[cfg(all(feature = "tokio-runtime", not(target_arch = "wasm32")))]
+async fn run_bounded_batch_tasks_with<T, F, Fut>(
     mut pending: VecDeque<T>,
     max_concurrent: usize,
     mut task: F,
+    sink: Option<&std::sync::Mutex<&mut BatchItemSink>>,
 ) -> Result<Vec<BatchItemResult>>
 where
     T: Send + 'static,
@@ -985,7 +1174,10 @@ where
     let mut completed = Vec::with_capacity(tasks.len() + pending.len());
     while let Some(task_result) = tasks.join_next().await {
         let item = task_result.map_err(|error| XbergError::Other(format!("batch task failed to join: {error}")))?;
-        completed.push(item);
+        match sink {
+            Some(sink) => deliver_to_sink(sink, item),
+            None => completed.push(item),
+        }
         if let Some(next) = pending.pop_front() {
             let future = task(next);
             #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
@@ -1043,8 +1235,6 @@ async fn run_shared_url_group(
     budget: &tokio::sync::Semaphore,
     items: &mut [Option<BatchItemResult>],
 ) {
-    use std::collections::HashMap;
-
     let engine = match inner.crawl_engine_for(&base_config.url.crawl) {
         Ok(engine) => engine,
         Err(error) => {
@@ -1962,8 +2152,7 @@ pub(crate) fn map_crawl_error(error: crawlberg::CrawlError) -> XbergError {
 async fn follow_recursive_document_urls(
     output: &mut ExtractionResult,
     config: &ExtractionConfig,
-    seen: &mut HashSet<String>,
-    seed_hosts: &HashSet<String>,
+    state: &mut RecursiveUrlState,
 ) -> Result<()> {
     if !follow_document_urls(config) {
         return Ok(());
@@ -1983,16 +2172,25 @@ async fn follow_recursive_document_urls(
         .map_err(|error| XbergError::validation(format!("invalid document_url_pattern regex: {error}")))?;
 
     let mut queue = VecDeque::new();
-    enqueue_discovered_urls(output, config, &pattern, seed_hosts, seen, &mut queue, 1);
+    enqueue_discovered_urls(output, config, &pattern, state, &mut queue, 1);
 
-    while let Some((uri, depth)) = queue.pop_front() {
-        let index = output.summary.inputs;
+    while let Some((uri, queued_depth)) = queue.pop_front() {
+        let depth = state
+            .depths
+            .get(&uri)
+            .map_or(queued_depth, |known| queued_depth.min(*known));
+        let index = state.next_index.as_mut().map_or(output.summary.inputs, |next| {
+            let index = *next;
+            *next += 1;
+            index
+        });
         output.summary.inputs += 1;
 
         match Box::pin(extract_one(ExtractInput::from_uri(uri.clone()), config, index)).await {
             Ok(mut item_output) => {
+                record_fetched_links(state, &uri, &item_output, config);
                 if depth < max_depth {
-                    enqueue_discovered_urls(&item_output, config, &pattern, seed_hosts, seen, &mut queue, depth + 1);
+                    enqueue_discovered_urls(&item_output, config, &pattern, state, &mut queue, depth + 1);
                 }
                 output.summary.remote_urls += item_output.summary.remote_urls;
                 output.summary.pages_crawled += item_output.summary.pages_crawled;
@@ -2008,31 +2206,65 @@ async fn follow_recursive_document_urls(
     Ok(())
 }
 
+/// Queue the URLs `output` links to. A URL already followed is not fetched again, but when this
+/// discovery is shallower than the one that followed it, its saved links are expanded at the new
+/// depth, so a later window can still reach what a deeper discovery left unexpanded.
 fn enqueue_discovered_urls(
     output: &ExtractionResult,
     config: &ExtractionConfig,
     pattern: &Option<regex::Regex>,
-    seed_hosts: &HashSet<String>,
-    seen: &mut HashSet<String>,
+    state: &mut RecursiveUrlState,
     queue: &mut VecDeque<(String, u32)>,
     depth: u32,
 ) {
     let max_total = config.url.max_total_urls.unwrap_or(1_000) as usize;
-    if seen.len() >= max_total {
-        return;
-    }
+    let mut pending: VecDeque<(String, u32)> = discovered_links(output, config)
+        .into_iter()
+        .map(|url| (url, depth))
+        .collect();
 
-    for result in &output.results {
-        let max_per_result = config.url.max_document_urls_per_result.unwrap_or(100) as usize;
-        for url in urls_from_result(result).into_iter().take(max_per_result) {
-            if seen.len() >= max_total {
-                return;
-            }
-            if should_follow_discovered_url(&url, config, pattern, seed_hosts) && seen.insert(url.clone()) {
+    while let Some((url, depth)) = pending.pop_front() {
+        if !should_follow_discovered_url(&url, config, pattern, &state.seed_hosts) {
+            continue;
+        }
+        match state.depths.get(&url).copied() {
+            None if state.seen.contains(&url) => {}
+            None => {
+                if state.seen.len() >= max_total {
+                    continue;
+                }
+                state.seen.insert(url.clone());
+                state.depths.insert(url.clone(), depth);
                 queue.push_back((url, depth));
             }
+            Some(known) if depth < known => {
+                state.depths.insert(url.clone(), depth);
+                // Known depths never exceed the maximum, so a strictly shallower one is below it.
+                if let Some(links) = state.links.get(&url) {
+                    pending.extend(links.iter().map(|link| (link.clone(), depth + 1)));
+                }
+            }
+            Some(_) => {}
         }
     }
+}
+
+fn record_fetched_links(
+    state: &mut RecursiveUrlState,
+    url: &str,
+    output: &ExtractionResult,
+    config: &ExtractionConfig,
+) {
+    state.links.insert(url.to_string(), discovered_links(output, config));
+}
+
+fn discovered_links(output: &ExtractionResult, config: &ExtractionConfig) -> Vec<String> {
+    let max_per_result = config.url.max_document_urls_per_result.unwrap_or(100) as usize;
+    output
+        .results
+        .iter()
+        .flat_map(|result| urls_from_result(result).into_iter().take(max_per_result))
+        .collect()
 }
 
 fn urls_from_result(result: &ExtractedDocument) -> Vec<String> {
@@ -2130,6 +2362,31 @@ fn allow_subdomains(config: &ExtractionConfig) -> bool {
     {
         let _ = config;
         false
+    }
+}
+
+/// URLs already requested and hosts that count as the seed for domain filtering, shared by every
+/// pass that belongs to one batch call.
+struct RecursiveUrlState {
+    seen: HashSet<String>,
+    seed_hosts: HashSet<String>,
+    /// Shallowest depth each followed URL was discovered at.
+    depths: HashMap<String, u32>,
+    /// Links found in each fetched URL, kept so a shallower rediscovery can expand them.
+    links: HashMap<String, Vec<String>>,
+    /// Index of the next discovered URL; `None` numbers them after the current output's inputs.
+    next_index: Option<usize>,
+}
+
+impl RecursiveUrlState {
+    fn from_inputs<'a>(inputs: impl IntoIterator<Item = &'a ExtractInput> + Clone) -> Self {
+        Self {
+            seen: initial_seen_urls(inputs.clone()),
+            seed_hosts: initial_seed_hosts(inputs),
+            depths: HashMap::new(),
+            links: HashMap::new(),
+            next_index: None,
+        }
     }
 }
 

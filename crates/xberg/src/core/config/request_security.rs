@@ -22,6 +22,7 @@ const LLM_LOCATIONS: &[(&str, &str)] = &[
     ("/page_classification/llm", "page_classification.llm"),
     ("/chunk_classification/llm", "chunk_classification.llm"),
     ("/captioning/llm", "captioning.llm"),
+    ("/image_classification/llm", "image_classification.llm"),
 ];
 
 /// A setting outside an LLM stage that decides whether the stage runs. A caller who resends the
@@ -61,6 +62,9 @@ const POSTPROCESSOR: StageSelector = StageSelector::Equal("/postprocessor");
 /// - `captioning.llm`: captions extracted images, which exist only with `images.extract_images`;
 ///   its area gate and prompt decide how many images are sent and what the model is asked, so they
 ///   must be the operator's too.
+/// - `image_classification.llm`: classifies extracted images, on the same condition; its area and
+///   confidence gates, labels and prompt decide how many images are sent and what the model is
+///   asked, so they must be the operator's too.
 /// - `structured_extraction.llm`, `chunking.embedding.model.llm`, `translation.llm` and
 ///   `page_classification.llm` run whenever their section is set.
 const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
@@ -94,6 +98,17 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
             POSTPROCESSOR,
             StageSelector::Equal("/captioning/min_image_area"),
             StageSelector::Equal("/captioning/prompt"),
+        ],
+    ),
+    (
+        "/image_classification/llm",
+        &[
+            StageSelector::Equal("/images/extract_images"),
+            POSTPROCESSOR,
+            StageSelector::Equal("/image_classification/min_image_area"),
+            StageSelector::Equal("/image_classification/classify_below_confidence"),
+            StageSelector::Equal("/image_classification/labels"),
+            StageSelector::Equal("/image_classification/prompt"),
         ],
     ),
 ];
