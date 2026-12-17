@@ -669,7 +669,8 @@ class Reporter:
 
     def open_issues(self, label: str) -> list[Record]:
         found = self.call("GET", f"issues?state=open&labels={label}&per_page=100", paginate=True)
-        return [i for i in found if "pull_request" not in i]
+        # GitHub sends `"body": null` for an issue that has no body
+        return [{**i, "body": i.get("body") or ""} for i in found if "pull_request" not in i]
 
     def need_epic(self) -> Record:
         if self.epic is None:

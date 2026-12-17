@@ -1143,13 +1143,8 @@ fn render_layout_page(
         crate::pdf::render::render_pdf_ocr_page_with_dpi(doc, page_index, budget.images_config, budget.security_limits)
             .map(|(image, dpi)| (crate::pdf::render::LayoutRaster::Png(image), Some(dpi)))
     } else {
-        crate::pdf::render::render_pdf_layout_page(
-            doc,
-            page_index,
-            budget.images_config,
-            budget.security_limits.max_content_size,
-        )
-        .map(|image| (image, None))
+        crate::pdf::render::render_pdf_layout_page(doc, page_index, budget.security_limits.max_content_size)
+            .map(|image| (image, None))
     }
     .map_err(|error| {
         tracing::warn!(
@@ -3213,8 +3208,10 @@ mod tests {
         assert!((hint.bottom - 540.0).abs() < 0.001 && (hint.top - 810.0).abs() < 0.001);
     }
 
+    /// #4300: `images.min_dpi` controls image extraction, so it must not turn a reduced
+    /// structure render into a refusal, which would leave the page without detections. ~keep
     #[test]
-    fn layout_budget_honors_the_callers_minimum_dpi() {
+    fn layout_budget_ignores_the_images_minimum_dpi_gh4300() {
         let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 1920, 1080]))
             .expect("landscape fixture must open");
         let images = crate::core::config::ImageExtractionConfig {
@@ -3235,12 +3232,9 @@ mod tests {
                 images_config: Some(&images),
             },
         );
-        assert!(pages[0].image.is_none());
-        let failure = pages[0].render_failure.as_deref().expect("refusal is reported");
-        assert!(
-            failure.contains("PDF raster 3974x2235 exceeds security_limits.max_content_size"),
-            "{failure}"
-        );
+        assert!(pages[0].render_failure.is_none(), "{:?}", pages[0].render_failure);
+        let image = pages[0].image.as_ref().expect("page must render at a reduced DPI");
+        assert_eq!(image.dimensions(), (3921, 2205));
     }
 
     #[test]
@@ -3396,6 +3390,35 @@ mod tests {
             "the markdown-structure render must be unaffected and keep the 150 dpi default \
              (100pt * 150/72 rounds to 209px)"
         );
+    }
+
+    /// #4300: the table model reads the structure render, so the `images` block, which only
+    /// controls image extraction, must not change that render's size. ~keep
+    #[test]
+    fn structure_render_size_is_independent_of_the_images_config_gh4300() {
+        let doc = xberg_native_pdf::PdfDocument::from_bytes(pdf_with_media_box(false, 0, &[0, 0, 612, 792]))
+            .expect("Letter fixture must open");
+        let security_limits = crate::extractors::security::SecurityLimits::default();
+        let render = |images_config: Option<&crate::core::config::ImageExtractionConfig>| {
+            let budget = RenderBudget {
+                security_limits: &security_limits,
+                images_config,
+            };
+            let pages = render_layout_chunk(&doc, &[0], 0, 1, None, GatedPageHandling::SkipRender, budget);
+            pages[0].image.as_ref().expect("page must render").dimensions()
+        };
+        assert_eq!(render(None), (1275, 1650));
+        for max_image_dimension in [64, 1024, 4096] {
+            let images = crate::core::config::ImageExtractionConfig {
+                max_image_dimension,
+                ..Default::default()
+            };
+            assert_eq!(
+                render(Some(&images)),
+                (1275, 1650),
+                "max_image_dimension {max_image_dimension} changed the structure render"
+            );
+        }
     }
 
     #[cfg(feature = "ocr")]

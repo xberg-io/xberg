@@ -14,6 +14,12 @@ use crate::error::{ApiStatusCategory, XbergError};
 
 use super::types::ErrorResponse;
 
+/// HTTP 499 "client closed request", the nginx convention for a caller that cancelled mid-request.
+const CLIENT_CLOSED_REQUEST: StatusCode = match StatusCode::from_u16(499) {
+    Ok(status) => status,
+    Err(_) => panic!("499 is a valid HTTP status code"),
+};
+
 /// Custom JSON extractor that returns JSON error responses instead of plain text.
 ///
 /// This wraps axum's `Json` extractor but uses `ApiError` as the rejection type,
@@ -158,6 +164,26 @@ impl ApiError {
         Self::new(StatusCode::INTERNAL_SERVER_ERROR, error)
     }
 
+    /// Create a client closed request error (499, non-standard).
+    ///
+    /// The caller cancelled the request before the server finished it.
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) fn client_closed_request(error: XbergError) -> Self {
+        Self::new(CLIENT_CLOSED_REQUEST, error)
+    }
+
+    /// Create a not implemented error (501) for a missing optional dependency.
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) fn not_implemented(error: XbergError) -> Self {
+        Self::new(StatusCode::NOT_IMPLEMENTED, error)
+    }
+
+    /// Create a gateway timeout error (504) for an extraction that exceeded its time limit.
+    #[cfg_attr(alef, alef(skip))]
+    pub(crate) fn gateway_timeout(error: XbergError) -> Self {
+        Self::new(StatusCode::GATEWAY_TIMEOUT, error)
+    }
+
     /// Create a bad gateway error (502).
     ///
     /// Use when an upstream service (e.g., model download from HuggingFace) fails.
@@ -179,6 +205,9 @@ impl From<XbergError> for ApiError {
         match error.api_status_category() {
             ApiStatusCategory::Validation => Self::validation(error),
             ApiStatusCategory::Unprocessable => Self::unprocessable(error),
+            ApiStatusCategory::ClientClosedRequest => Self::client_closed_request(error),
+            ApiStatusCategory::NotImplemented => Self::not_implemented(error),
+            ApiStatusCategory::GatewayTimeout => Self::gateway_timeout(error),
             ApiStatusCategory::Internal => Self::internal(error),
         }
     }
@@ -252,17 +281,81 @@ mod tests {
     #[test]
     fn should_use_internal_server_error_for_every_other_variant() {
         let io = ApiError::from(XbergError::Io(std::io::Error::other("disk failure")));
-        let cancelled = ApiError::from(XbergError::Cancelled);
         let other = ApiError::from(XbergError::Other("unexpected".to_string()));
 
         assert_eq!(io.status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(io.body.error_type, "IOError");
 
-        assert_eq!(cancelled.status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(cancelled.body.error_type, "CancelledError");
-
         assert_eq!(other.status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(other.body.error_type, "Error");
+    }
+
+    fn security_error() -> XbergError {
+        XbergError::security("zip bomb")
+    }
+
+    #[test]
+    fn timeout_maps_to_504() {
+        let error = ApiError::from(XbergError::Timeout {
+            elapsed_ms: 31_000,
+            limit_ms: 30_000,
+        });
+        assert_eq!(error.status, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(error.body.error_type, "TimeoutError");
+    }
+
+    #[test]
+    fn security_maps_to_422() {
+        let error = ApiError::from(security_error());
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error.body.error_type, "SecurityError");
+    }
+
+    #[test]
+    fn cancelled_maps_to_499() {
+        let error = ApiError::from(XbergError::Cancelled);
+        assert_eq!(error.status.as_u16(), 499);
+        assert_eq!(error.body.error_type, "CancelledError");
+    }
+
+    #[test]
+    fn missing_dependency_maps_to_501() {
+        let error = ApiError::from(XbergError::MissingDependency("tesseract".to_string()));
+        assert_eq!(error.status, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(error.body.error_type, "MissingDependencyError");
+    }
+
+    #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+    #[test]
+    fn all_page_ocr_failure_stays_500() {
+        let error = ApiError::from(XbergError::all_page_ocr_failure(
+            "all pages failed".to_string(),
+            "all pages failed".to_string(),
+            XbergError::ocr("backend down"),
+        ));
+        assert_eq!(error.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(error.body.error_type, "PluginError");
+    }
+
+    #[test]
+    fn error_body_status_code_matches_the_response_status() {
+        let errors = [
+            XbergError::validation("t"),
+            XbergError::parsing("t"),
+            XbergError::Timeout {
+                elapsed_ms: 2,
+                limit_ms: 1,
+            },
+            security_error(),
+            XbergError::Cancelled,
+            XbergError::MissingDependency("t".to_string()),
+            XbergError::Other("t".to_string()),
+        ];
+        for error in errors {
+            let label = error.api_error_type();
+            let error = ApiError::from(error);
+            assert_eq!(error.body.status_code, error.status.as_u16(), "{label}");
+        }
     }
 
     #[test]

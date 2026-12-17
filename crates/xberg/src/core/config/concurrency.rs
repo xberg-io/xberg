@@ -567,7 +567,7 @@ fn divide_automatic_budget(config: Option<&ConcurrencyConfig>, budget: usize, wo
 /// An explicit per-LLM limit takes precedence over the general extraction
 /// thread budget. This keeps remote request fan-out independently tunable while
 /// preserving the historical behavior for configurations that do not opt in.
-#[cfg(feature = "captioning")]
+#[cfg(any(feature = "captioning", feature = "classification"))]
 pub(crate) fn resolve_llm_concurrency(
     llm_config: &crate::core::config::LlmConfig,
     concurrency: Option<&ConcurrencyConfig>,
