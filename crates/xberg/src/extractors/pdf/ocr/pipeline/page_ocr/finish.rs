@@ -885,19 +885,13 @@ impl PageOcrContext<'_> {
                 && let (Some(doc), Some((pdf, _, _))) = (ocr_doc.as_mut(), lazy_pdf_render_state.as_ref())
             {
                 super::document::scale_assembled_ocr_bboxes(doc, |page| {
-                    if public_ocr_pages.contains_key(&page) {
-                        return None;
-                    }
-                    let index = (page as usize).checked_sub(page_index_offset + 1)?;
-                    let (width_px, height_px) = paragraph_rasters.get(index).copied().flatten()?;
-                    if width_px == 0 || height_px == 0 {
-                        return None;
-                    }
-                    let (width_pt, height_pt) = page_dimensions_pt(pdf, index);
-                    Some((
-                        f64::from(width_pt) / f64::from(width_px),
-                        f64::from(height_pt) / f64::from(height_px),
-                    ))
+                    super::document::assembled_page_scale(
+                        page,
+                        public_ocr_pages.contains_key(&page),
+                        page_index_offset,
+                        &paragraph_rasters,
+                        |index| page_dimensions_pt(pdf, index),
+                    )
                 });
             }
             if let Some(doc) = ocr_doc.as_mut() {

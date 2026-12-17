@@ -780,6 +780,21 @@ pub struct StructuredExtractionConfig {
     pub llm: LlmConfig,
 }
 
+/// Gives every optional field the value serde fills in when it is omitted. Generated
+/// bindings take their defaults from this impl; without it they fall back to zero values.
+impl Default for StructuredExtractionConfig {
+    fn default() -> Self {
+        Self {
+            schema: serde_json::Value::default(),
+            schema_name: StructuredExtractionConfig::default_schema_name(),
+            schema_description: None,
+            strict: false,
+            prompt: None,
+            llm: LlmConfig::default(),
+        }
+    }
+}
+
 impl StructuredExtractionConfig {
     /// Default [`Self::schema_name`] passed to the LLM's structured-output mode.
     ///
