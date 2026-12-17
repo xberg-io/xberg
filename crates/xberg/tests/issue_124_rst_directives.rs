@@ -207,3 +207,128 @@ After.
         result.content
     );
 }
+
+/// An admonition body that starts on the directive line, or on the indented lines after
+/// it, must reach DocTags output next to the label.
+#[tokio::test]
+async fn should_keep_admonition_body_in_doctags_output() {
+    let rst = b"Intro.\n\n.. warning:: Back up data\n\n.. note::\n\n   Read the notes.\n";
+    let config = ExtractionConfig {
+        output_format: xberg::OutputFormat::DocTags,
+        ..ExtractionConfig::default()
+    };
+    let result = extract_bytes_document(rst, "text/x-rst", &config)
+        .await
+        .expect("admonitions should extract successfully");
+
+    for expected in [
+        "<text>warning</text>",
+        "<text>Back up data</text>",
+        "<text>note</text>",
+        "<text>Read the notes.</text>",
+    ] {
+        assert_eq!(
+            result.content.matches(expected).count(),
+            1,
+            "expected {expected} once, got: {:?}",
+            result.content
+        );
+    }
+}
+
+/// With `include_document_structure`, an admonition node keeps its body as a paragraph child.
+#[tokio::test]
+async fn should_keep_admonition_body_in_document_structure() {
+    use xberg::types::document_structure::NodeContent;
+
+    let rst = b"Intro.\n\n.. warning:: Back up data\n\n.. note::\n\n   Read the notes.\n\n.. tip::\n";
+    let config = ExtractionConfig {
+        include_document_structure: true,
+        ..ExtractionConfig::default()
+    };
+    let result = extract_bytes_document(rst, "text/x-rst", &config)
+        .await
+        .expect("admonitions should extract successfully");
+    let document = result.document.as_ref().expect("document structure");
+
+    let admonitions: Vec<(String, Vec<String>)> = document
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.content {
+            NodeContent::Admonition { kind, .. } => Some((
+                kind.clone(),
+                node.children
+                    .iter()
+                    .filter_map(|child| document.nodes[child.0 as usize].content.text().map(str::to_string))
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        admonitions,
+        [
+            ("warning".to_string(), vec!["Back up data".to_string()]),
+            ("note".to_string(), vec!["Read the notes.".to_string()]),
+            ("tip".to_string(), vec![]),
+        ]
+    );
+}
+
+/// A body equal to its label (`.. note:: note`) is still a body, and a bare directive has none.
+#[tokio::test]
+async fn should_keep_admonition_body_that_repeats_its_label() {
+    use xberg::types::document_structure::NodeContent;
+
+    let rst = b"Intro.\n\n.. note:: note\n\n.. tip::\n";
+
+    let doctags_config = ExtractionConfig {
+        output_format: xberg::OutputFormat::DocTags,
+        ..ExtractionConfig::default()
+    };
+    let doctags = extract_bytes_document(rst, "text/x-rst", &doctags_config)
+        .await
+        .expect("admonitions should extract successfully");
+    assert_eq!(
+        doctags.content.matches("<text>note</text>").count(),
+        2,
+        "{:?}",
+        doctags.content
+    );
+    assert_eq!(
+        doctags.content.matches("<text>tip</text>").count(),
+        1,
+        "{:?}",
+        doctags.content
+    );
+
+    let config = ExtractionConfig {
+        include_document_structure: true,
+        ..ExtractionConfig::default()
+    };
+    let result = extract_bytes_document(rst, "text/x-rst", &config)
+        .await
+        .expect("admonitions should extract successfully");
+    let document = result.document.as_ref().expect("document structure");
+    let admonitions: Vec<(String, Vec<String>)> = document
+        .nodes
+        .iter()
+        .filter_map(|node| match &node.content {
+            NodeContent::Admonition { kind, .. } => Some((
+                kind.clone(),
+                node.children
+                    .iter()
+                    .filter_map(|child| document.nodes[child.0 as usize].content.text().map(str::to_string))
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        admonitions,
+        [
+            ("note".to_string(), vec!["note".to_string()]),
+            ("tip".to_string(), vec![]),
+        ]
+    );
+}

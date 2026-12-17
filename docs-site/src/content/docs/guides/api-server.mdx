@@ -247,8 +247,11 @@ curl http://localhost:8000/jobs/550e8400-e29b-41d4-a716-446655440000
 | Status | Error type                 | Meaning           |
 | ------ | -------------------------- | ----------------- |
 | 400    | `ValidationError`          | Invalid input     |
-| 422    | `ParsingError`, `OcrError` | Processing failed |
+| 422    | `ParsingError`, `OcrError`, `SecurityError` | Processing failed or refused by a security limit |
+| 499    | `CancelledError`           | Extraction cancelled (`/process`, `/v1/convert/file`) |
 | 500    | Internal errors            | Server errors     |
+| 501    | `MissingDependencyError`   | A required optional dependency is missing (`/process`, `/v1/convert/file`) |
+| 504    | `TimeoutError`             | Extraction exceeded its time limit (`/process`, `/v1/convert/file`) |
 
 In `message`, and in the per-input `errors` of a batch result, file I/O and cache errors get a fixed text such as `IO error: file not found` and other errors show `<path>` in place of a server path. The server logs the full error; `5xx` errors are always logged.
 
