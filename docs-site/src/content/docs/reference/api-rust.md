@@ -450,6 +450,39 @@ let result = extract_batch_with_input_options(vec![], &ExtractionConfig::default
 
 ---
 
+#### extract_batch_streaming()
+
+Extract a batch, handing each input's output to `on_item` as it completes instead of
+collecting the whole batch. Shared-URL inputs and recursive document-URL extraction deliver a
+window of results at a time rather than one callback per input. See
+`extract_batch_streaming`.
+
+**Signature:**
+
+```rust
+pub async fn extract_batch_streaming(inputs: Vec<ExtractInputWithOptions>, config: &ExtractionConfig, on_item: FnMut) -> Result<(), XbergError>
+```
+
+**Example:**
+
+```rust
+extract_batch_streaming(vec![], &ExtractionConfig::default(), todo!()).await?;
+```
+
+**Parameters:**
+
+| Name | Type | Required | Description |
+|------|------|----------|-------------|
+| `inputs` | `Vec<ExtractInputWithOptions>` | Yes | The inputs |
+| `config` | `&ExtractionConfig` | Yes | The configuration options |
+| `on_item` | `FnMut` | Yes | The on item |
+
+**Returns:** No return value.
+
+**Errors:** Returns `Err(XbergError)`.
+
+---
+
 #### extract_batch_with_input_options_json()
 
 Extract a batch from a JSON array of per-input objects.
@@ -8837,6 +8870,7 @@ transformer, CLIP projection, and language decoder for multimodal OCR.
 ##### Configuration
 
 DeepSeek-OCR accepts backend options for weight source, device, version, and dtype:
+
 ```json
 {
   "device": "auto",
@@ -13688,6 +13722,7 @@ test. Use `GlmOcrBackend::with_dtype` to override.
 ##### Configuration
 
 GLM-OCR accepts backend options for task, device, and layout mode selection:
+
 ```json
 {
   "task": "ocr",
@@ -21898,6 +21933,7 @@ Supports 109+ languages through the PaddlePaddle pretrained models.
 ##### Configuration
 
 PaddleOCR-VL accepts backend options for task selection, device, and weight source:
+
 ```json
 {
   "task": "ocr",
@@ -26720,14 +26756,14 @@ This model is NMS-free (transformer-based end-to-end detection).
 
 Input tensors:
 
-  - `images`:            f32 [batch, 3, 640, 640]  (preprocessed pixel data)
-  - `orig_target_sizes`: i64 [batch, 2]            ([height, width] of source image)
+- `images`:            f32 [batch, 3, 640, 640]  (preprocessed pixel data)
+- `orig_target_sizes`: i64 [batch, 2]            ([height, width] of source image)
 
 Output tensors:
 
-  - `labels`: i64 [batch, num_queries]   (class IDs, 0-16)
-  - `boxes`:  f32 [batch, num_queries, 4] (bounding boxes in original image coordinates)
-  - `scores`: f32 [batch, num_queries]   (confidence scores)
+- `labels`: i64 [batch, num_queries]   (class IDs, 0-16)
+- `boxes`:  f32 [batch, num_queries, 4] (bounding boxes in original image coordinates)
+- `scores`: f32 [batch, num_queries]   (confidence scores)
 
 ##### Methods
 
@@ -30849,6 +30885,7 @@ VLM OCR use `PaddleOcrVlBackend` instead.
 ##### Configuration
 
 TrOCR accepts backend options for runtime tuning:
+
 ```json
 {
   "variant": "base-printed",
@@ -34286,7 +34323,7 @@ new variant goes after the last one, never between existing ones.
 | `Organization` | Organization name, surfaced by the optional NER backend. |
 | `Location` | Location, surfaced by the optional NER backend. |
 | `Custom` | Caller-supplied custom category (e.g. internal employee IDs). Surfaced by the redaction engine when a hit comes from `RedactionConfig::custom_terms` or `RedactionConfig::custom_patterns`. The string is the label passed alongside the term/pattern. Use those fields rather than constructing `Custom` directly via the `categories` filter — the pattern engine cannot detect arbitrary text from a category name alone. — Fields: `0`: `String` |
-| `NationalId` | National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`. No country has a detector for it yet, so selecting it matches nothing. — \*\*Since:\*\* `v1.6` |
+| `NationalId` | National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`. — \*\*Since:\*\* `v1.6` |
 | `TaxId` | Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in. — \*\*Since:\*\* `v1.6` |
 | `SocialSecurityId` | Social security or pension insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |
 | `HealthInsuranceId` | Health insurance number. Opt-in. — \*\*Since:\*\* `v1.6` |

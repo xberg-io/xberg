@@ -469,6 +469,12 @@ pub(crate) enum ApiStatusCategory {
     Validation,
     /// Maps to HTTP 422 Unprocessable Entity.
     Unprocessable,
+    /// Maps to HTTP 499 Client Closed Request (non-standard, nginx convention).
+    ClientClosedRequest,
+    /// Maps to HTTP 501 Not Implemented.
+    NotImplemented,
+    /// Maps to HTTP 504 Gateway Timeout.
+    GatewayTimeout,
     /// Maps to HTTP 500 Internal Server Error.
     Internal,
 }
@@ -484,8 +490,8 @@ pub(crate) enum ApiStatusCategory {
 pub(crate) enum McpErrorCategory {
     /// Maps to JSON-RPC code -32602 (`INVALID_PARAMS`).
     InvalidParams,
-    /// Maps to JSON-RPC code -32700 (`PARSE_ERROR`).
-    ParseError,
+    /// Maps to the server-defined code -32001 (`MCP_DOCUMENT_PARSE_ERROR`).
+    DocumentParse,
     /// Maps to JSON-RPC code -32800 (`REQUEST_CANCELLED`).
     Cancelled,
     /// Maps to JSON-RPC code -32603 (`INTERNAL_ERROR`).
@@ -533,7 +539,12 @@ impl XbergError {
         match self {
             XbergError::Validation { .. } | XbergError::UnsupportedFormat(_) => ApiStatusCategory::Validation,
             XbergError::Ocr { .. } if self.is_all_page_ocr_failure() => ApiStatusCategory::Internal,
-            XbergError::Parsing { .. } | XbergError::Ocr { .. } => ApiStatusCategory::Unprocessable,
+            XbergError::Parsing { .. } | XbergError::Ocr { .. } | XbergError::Security { .. } => {
+                ApiStatusCategory::Unprocessable
+            }
+            XbergError::Timeout { .. } => ApiStatusCategory::GatewayTimeout,
+            XbergError::Cancelled => ApiStatusCategory::ClientClosedRequest,
+            XbergError::MissingDependency(_) => ApiStatusCategory::NotImplemented,
             _ => ApiStatusCategory::Internal,
         }
     }
@@ -611,7 +622,7 @@ impl XbergError {
             | XbergError::UnsupportedFormat(_)
             | XbergError::MissingDependency(_)
             | XbergError::Security { .. } => McpErrorCategory::InvalidParams,
-            XbergError::Parsing { .. } => McpErrorCategory::ParseError,
+            XbergError::Parsing { .. } => McpErrorCategory::DocumentParse,
             XbergError::Cancelled => McpErrorCategory::Cancelled,
             _ => McpErrorCategory::Internal,
         }
@@ -962,7 +973,6 @@ mod tests {
             XbergError::Io(std::io::Error::other("t")).api_status_category(),
             ApiStatusCategory::Internal
         );
-        assert_eq!(XbergError::Cancelled.api_status_category(), ApiStatusCategory::Internal);
         assert_eq!(
             XbergError::Other("t".to_string()).api_status_category(),
             ApiStatusCategory::Internal
@@ -1072,7 +1082,7 @@ mod tests {
     fn should_categorize_parsing_as_parse_error_for_mcp() {
         assert_eq!(
             XbergError::parsing("t").mcp_error_category(),
-            McpErrorCategory::ParseError
+            McpErrorCategory::DocumentParse
         );
     }
 
