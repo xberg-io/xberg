@@ -14,10 +14,11 @@ fn build(stream: &str) -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>"
             .to_owned(),
         format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>".to_owned(),
     ];
     let mut pdf = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
@@ -219,6 +220,49 @@ fn wrapped_sentence_in_a_narrow_double_spaced_column_below_a_heading_stays_one_p
     let paragraphs = paragraphs(&content);
     assert_eq!(paragraphs.len(), 2, "{content}");
     assert_eq!(paragraphs[1].trim(), WRAPPED_SENTENCE.join(" "), "{content}");
+}
+
+/// GH#4276: lines narrower than the entry width limit below a heading are still a sentence when
+/// the last one closes it.
+#[test]
+fn wrapped_sentence_in_lines_narrower_than_the_entry_limit_stays_one_paragraph() {
+    let sentence = [
+        "Alice and Bob walked",
+        "Then Carol met them",
+        "Later Dave joined in",
+        "Every one of them ate",
+        "Some wine and cheese.",
+    ];
+    let content = content(&below_a_heading(23.0, &sentence));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(paragraphs[1].trim(), sentence.join(" "), "{content}");
+}
+
+/// GH#4276: the last line of a narrow sentence can be set in two text runs, such as a closing
+/// period in a run of its own; the whole line is read, so the sentence stays together.
+#[test]
+fn wrapped_sentence_whose_last_line_is_two_text_runs_stays_one_paragraph() {
+    let lines = [
+        "Alice and Bob walked",
+        "Then Carol met them",
+        "Later Dave joined in",
+        "Every one of them ate",
+    ];
+    let mut stream = String::from("BT /F1 16 Tf 72 720 Td (Opening hours) Tj ET\n");
+    for (k, text) in lines.iter().enumerate() {
+        stream += &format!("BT /F1 10 Tf 72 {} Td ({text}) Tj ET\n", 692.0 - 23.0 * k as f32);
+    }
+    let last_y = 692.0 - 23.0 * lines.len() as f32;
+    stream += &format!("BT /F1 10 Tf 72 {last_y} Td (Some wine and cheese) Tj /F2 10 Tf (.) Tj ET\n");
+    let content = content(&build(&stream));
+    let paragraphs = paragraphs(&content);
+    assert_eq!(paragraphs.len(), 2, "{content}");
+    assert_eq!(
+        paragraphs[1].trim(),
+        "Alice and Bob walked Then Carol met them Later Dave joined in Every one of them ate Some wine and cheese.",
+        "{content}"
+    );
 }
 
 /// GH#4144: a table's first line, `Day Hours`, is read with its rows, not apart from them.

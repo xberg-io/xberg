@@ -190,9 +190,10 @@
 /// Invalidate cached results whose images, requested with `pdf_options.extract_images`, were dropped after OCR of the embedded images (#4348). ~keep
 /// Invalidate cached PDFs whose layout tables changed with the `images` config, which sized the page raster the table model reads (#4300). ~keep
 /// Invalidate cached OCR of transparent images whose dark ink, in a transparent margin around a light interior or inside a light halo, was composited onto black (#4344). ~keep
+/// Invalidate cached PDFs that split a narrow wrapped sentence below a heading into one paragraph per line (#4276). ~keep
 /// Invalidate cached zipped shapefile results that lacked the CRS of each layer, read from its `.prj` (#3721). ~keep
 /// Invalidate cached candle-glm-ocr results that kept a looping or cut-off HTML table as escaped text (#4255). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 89;
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 90;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

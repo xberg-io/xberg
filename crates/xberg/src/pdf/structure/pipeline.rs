@@ -2552,6 +2552,8 @@ struct LineBand {
     first: usize,
     /// Index of the segment that ends the line, along the reading direction.
     last: usize,
+    /// Indices of every segment on the line, in the order they were clustered.
+    members: Vec<usize>,
 }
 
 fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32> {
@@ -2578,6 +2580,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 line.bottom = line.bottom.min(bottom);
                 line.height = line.height.max(seg.height);
                 line.monospace &= seg.is_monospace;
+                line.members.push(i);
                 if seg.upright_advance_extent().0 < segments[line.first].upright_advance_extent().0 {
                     line.first = i;
                 }
@@ -2593,6 +2596,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 anchor_y: baseline,
                 first: i,
                 last: i,
+                members: vec![i],
             }),
         }
     }
