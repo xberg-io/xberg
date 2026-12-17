@@ -44,7 +44,7 @@ NIGHTLY_REPORT_JOB = "report"
 # The variable that `gh` reads, and a value from outside the workflow that a mutation puts in its place.
 GITHUB_ENV_NAME = "GH_TOKEN"
 PERSONAL_ACCESS = "${{ secrets.REPORT_TOKEN }}"
-REPORT_PERMISSIONS = {"contents": "read", "issues": "write"}
+REPORT_PERMISSIONS = {"actions": "read", "contents": "read", "issues": "write"}
 # Two reports queue behind one another and never cancel: a cancelled report leaves the issues out of step. With the
 # default queue of one, a third report replaces the one that waits; `queue: max` keeps up to 100 waiting. ~keep
 REPORT_CONCURRENCY = {"group": "corpus-regression-report", "cancel-in-progress": False, "queue": "max"}
@@ -78,7 +78,7 @@ def report_job_violations(
     violations = []
     condition = str(job.get("if", ""))
     if job.get("permissions") != REPORT_PERMISSIONS:
-        violations.append(f"{name}: permissions must stay contents: read and issues: write")
+        violations.append(f"{name}: permissions must stay actions: read, contents: read and issues: write")
     if job.get("concurrency") != REPORT_CONCURRENCY:
         violations.append(f"{name}: two reports must queue in one group, never cancel")
     if f"github.event_name == '{event}'" not in condition or "workflow_dispatch" in condition:

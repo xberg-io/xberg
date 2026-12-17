@@ -237,6 +237,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read # the report reads the creation time of the run, which names the night
       contents: read
       issues: write
     concurrency:
