@@ -1615,6 +1615,26 @@ fn a_row_that_misses_one_edge_of_a_closed_box_cell_is_not_its_label_band() {
     }
 }
 
+#[test]
+fn a_title_row_above_a_closed_box_band_is_a_header_row() {
+    let mut rows = [
+        band_row(0., 20., 100., 10.),
+        band_row(0., 0., 100., 20.),
+        band_row(0., -20., 100., 20.),
+    ];
+    mark_closed_box_label_rows(&mut rows, &[boxed_cell()]);
+    let headers: Vec<bool> = rows.iter().map(|row| row.is_header && row.cells[0].is_header).collect();
+    assert_eq!(headers, [true, true, false]);
+}
+
+#[test]
+fn a_body_row_above_a_closed_box_band_stays_a_body_row_when_it_reaches_into_the_box() {
+    let mut rows = [band_row(0., 10., 100., 30.), band_row(0., 0., 100., 20.)];
+    mark_closed_box_label_rows(&mut rows, &[boxed_cell()]);
+    let headers: Vec<bool> = rows.iter().map(|row| row.is_header).collect();
+    assert_eq!(headers, [false, true]);
+}
+
 fn table_at(x: f32, y: f32, width: f32, height: f32) -> Table {
     let mut table = Table::new();
     table.bbox = Some(Rect::new(x, y, width, height));

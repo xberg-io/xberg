@@ -2320,22 +2320,35 @@ fn group_box(group_cells: &[IntersectionCell]) -> [f32; 4] {
 
 /// A row whose cell is exactly one closed-box cell wide and lies inside it is the label band of that box.
 /// Marked as a header row it skips the text-position row split, so the lines of one label stay one cell.
+/// When the band follows only rows that lie above the box (a title spanning the labels), those rows are
+/// header rows too. Left as body rows, they put the first header row below a body row, and the Markdown
+/// writer then emits an empty header row above the title.
 ///
 /// A band with no body rows under it then stays a one-row, header-only grid, and `Table::is_real_grid`
 /// rejects it (a table needs two rows). That rejection keeps a box of bit fields, whose one closed-box
 /// cell is a data cell, out of the output as a table. ~keep
 fn mark_closed_box_label_rows(rows: &mut [TableRow], group_cells: &[IntersectionCell]) {
     for boxed in group_cells.iter().filter(|cell| cell.closed_box) {
-        for row in rows.iter_mut() {
-            let is_label_band = row.cells.iter().any(|cell| {
+        let above_box = |row: &TableRow| {
+            let mut boxes = row.cells.iter().filter_map(|cell| cell.bbox).peekable();
+            boxes.peek().is_some() && boxes.all(|b| b.y >= boxed.y2 - SNAP_TOL)
+        };
+        let is_band = |row: &TableRow| {
+            row.cells.iter().any(|cell| {
                 cell.bbox.is_some_and(|b| {
                     (b.x - boxed.x1).abs() <= SNAP_TOL
                         && (b.x + b.width - boxed.x2).abs() <= SNAP_TOL
                         && b.y >= boxed.y1 - SNAP_TOL
                         && b.y + b.height <= boxed.y2 + SNAP_TOL
                 })
-            });
-            if is_label_band {
+            })
+        };
+        let Some(band) = rows.iter().position(is_band) else {
+            continue;
+        };
+        let title_rows = if rows[..band].iter().all(above_box) { band } else { 0 };
+        for (index, row) in rows.iter_mut().enumerate() {
+            if index < title_rows || is_band(row) {
                 row.is_header = true;
                 for cell in &mut row.cells {
                     cell.is_header = true;
