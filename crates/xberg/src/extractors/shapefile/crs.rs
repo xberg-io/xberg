@@ -47,7 +47,7 @@ fn kind_of(keyword: &str) -> Option<&'static str> {
 #[derive(PartialEq)]
 enum Token<'a> {
     Word(&'a str),
-    Quoted(&'a str),
+    Quoted(std::borrow::Cow<'a, str>),
     Open,
     Close,
 }
@@ -61,8 +61,23 @@ fn next_token(text: &str) -> Option<(Token<'_>, &str)> {
         '[' | '(' => Some((Token::Open, &text[1..])),
         ']' | ')' => Some((Token::Close, &text[1..])),
         '"' => {
-            let end = text[1..].find('"')? + 1;
-            Some((Token::Quoted(&text[1..end]), &text[end + 1..]))
+            // A literal quote inside a string is written as two (OGC 18-010, 6.3.5). ~keep
+            let mut end = 1;
+            loop {
+                end += text[end..].find('"')?;
+                if text[end + 1..].starts_with('"') {
+                    end += 2;
+                } else {
+                    break;
+                }
+            }
+            let inner = &text[1..end];
+            let value = if inner.contains("\"\"") {
+                std::borrow::Cow::Owned(inner.replace("\"\"", "\""))
+            } else {
+                std::borrow::Cow::Borrowed(inner)
+            };
+            Some((Token::Quoted(value), &text[end + 1..]))
         }
         _ => {
             let end = text
@@ -82,8 +97,11 @@ fn epsg_code(text: &str) -> Option<u32> {
     let (Token::Quoted(authority), text) = next_token(text)? else {
         return None;
     };
-    let (Token::Quoted(code) | Token::Word(code), _) = next_token(text)? else {
-        return None;
+    let (code_token, _) = next_token(text)?;
+    let code = match &code_token {
+        Token::Quoted(code) => code.as_ref(),
+        Token::Word(code) => code,
+        _ => return None,
     };
     authority
         .eq_ignore_ascii_case("EPSG")
@@ -130,7 +148,7 @@ fn parse_wkt(text: &str) -> Option<Crs> {
     }
     Some(Crs {
         kind,
-        name: clip(name),
+        name: clip(&name),
         epsg,
     })
 }

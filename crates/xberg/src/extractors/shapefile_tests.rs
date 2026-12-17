@@ -746,3 +746,29 @@ async fn bundle_reads_the_epsg_code_of_a_wkt2_projected_crs() {
         serde_json::json!({ "type": "projected", "name": "WGS 84 / UTM zone 33N", "epsg": 32633 })
     );
 }
+
+#[tokio::test]
+async fn bundle_pairs_sidecars_that_differ_only_in_case_with_their_own_shp() {
+    let ogc = "GEOGCS[\"WGS 84\",AUTHORITY[\"EPSG\",\"4326\"]]";
+    let archive = bundle(&[
+        ("a.shp", &points_shp()),
+        ("a.prj", UTM_PRJ.as_bytes()),
+        ("A.shp", &points_shp()),
+        ("A.prj", ogc.as_bytes()),
+    ]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    let layers = &doc.metadata.additional["shapefile_summary"]["layers"];
+    assert_eq!(layers[0]["crs"]["name"], "WGS_1984_UTM_Zone_33N");
+    assert_eq!(layers[1]["crs"]["name"], "WGS 84");
+}
+
+#[tokio::test]
+async fn bundle_decodes_doubled_quotes_in_a_crs_name() {
+    let wkt = "PROJCS[\"Local \"\"grid\"\"\",UNIT[\"Meter\",1.0]]";
+    let archive = bundle(&[("a.shp", &points_shp()), ("a.prj", wkt.as_bytes())]);
+    let doc = extract_bundle_doc(&archive).await.unwrap();
+    assert_eq!(
+        doc.metadata.additional["shapefile_summary"]["layers"][0]["crs"]["name"],
+        "Local \"grid\""
+    );
+}

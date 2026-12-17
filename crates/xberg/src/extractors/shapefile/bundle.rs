@@ -106,19 +106,26 @@ fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-/// Each root `.shp` with the root `.dbf` and `.prj` of the same stem, in archive order.
+/// Each root `.shp` with the root `.dbf` and `.prj` of the same stem, in archive order. A sidecar
+/// whose stem matches exactly wins; otherwise the first one matching in ASCII case, unless another
+/// layer matches it exactly, so `a.shp` and `A.shp` each keep their own `.prj`.
 fn layer_members(names: &[String]) -> Vec<LayerMembers> {
+    let shapes: Vec<&String> = names.iter().filter(|name| is_root_member(name, "shp")).collect();
     let sidecar = |shp: &str, extension: &str| {
-        names
-            .iter()
-            .find(|name| is_root_member(name, extension) && stem(name).eq_ignore_ascii_case(stem(shp)))
+        let mut candidates = names.iter().filter(|name| is_root_member(name, extension));
+        let exact = candidates.clone().find(|name| stem(name) == stem(shp));
+        exact
+            .or_else(|| {
+                candidates.find(|name| {
+                    stem(name).eq_ignore_ascii_case(stem(shp)) && !shapes.iter().any(|other| stem(other) == stem(name))
+                })
+            })
             .cloned()
     };
-    names
+    shapes
         .iter()
-        .filter(|name| is_root_member(name, "shp"))
         .map(|shp| LayerMembers {
-            shp: shp.clone(),
+            shp: (*shp).clone(),
             dbf: sidecar(shp, "dbf"),
             prj: sidecar(shp, "prj"),
         })
