@@ -59,7 +59,9 @@ const POSTPROCESSOR: StageSelector = StageSelector::Equal("/postprocessor");
 /// - `ner.llm`: only the `llm` backend uses it (`NerProcessor`).
 /// - `summarization.llm`: the `extractive` strategy never calls it (`SummarizationProcessor`).
 /// - `chunk_classification.llm`: classifies chunks, which exist only with `chunking`.
-/// - `captioning.llm`: captions extracted images, which exist only with `images.extract_images`.
+/// - `captioning.llm`: captions extracted images, which exist only with `images.extract_images`;
+///   its area gate and prompt decide how many images are sent and what the model is asked, so they
+///   must be the operator's too.
 /// - `image_classification.llm`: classifies extracted images, on the same condition; its area and
 ///   confidence gates, labels and prompt decide how many images are sent and what the model is
 ///   asked, so they must be the operator's too.
@@ -91,7 +93,12 @@ const LLM_STAGE_SELECTORS: &[(&str, &[StageSelector])] = &[
     ),
     (
         "/captioning/llm",
-        &[StageSelector::Equal("/images/extract_images"), POSTPROCESSOR],
+        &[
+            StageSelector::Equal("/images/extract_images"),
+            POSTPROCESSOR,
+            StageSelector::Equal("/captioning/min_image_area"),
+            StageSelector::Equal("/captioning/prompt"),
+        ],
     ),
     (
         "/image_classification/llm",

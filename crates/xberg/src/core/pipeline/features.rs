@@ -456,6 +456,7 @@ fn attach_chunk_vectors(
             Ok(true) => {}
             Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "chunk embeddings"),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 tracing::warn!("Embedding generation failed: {e}. Check that ONNX Runtime is installed.");
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("embedding"),
@@ -486,6 +487,7 @@ fn attach_chunk_vectors(
             Ok(true) => {}
             Ok(false) => report_stage_cut(&mut result.processing_warnings, config, "sparse chunk embeddings"),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 tracing::warn!("Sparse-embedding generation failed: {e}. Check that ONNX Runtime is installed.");
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("sparse_embedding"),
@@ -520,6 +522,7 @@ fn attach_chunk_vectors(
                 "late-interaction chunk vectors",
             ),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 tracing::warn!("Late-interaction generation failed: {e}. Check that ONNX Runtime is installed.");
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("late_interaction"),
@@ -750,6 +753,7 @@ fn execute_chunking_with_memo(
             }
             Err(crate::XbergError::Cancelled) => report_stage_cut(&mut result.processing_warnings, config, "chunking"),
             Err(e) => {
+                crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                 result.processing_warnings.push(ProcessingWarning {
                     source: Cow::Borrowed("chunking"),
                     message: Cow::Owned(e.to_string()),

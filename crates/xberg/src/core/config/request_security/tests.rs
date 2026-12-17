@@ -311,6 +311,16 @@ fn should_reject_operator_stage_woken_by_a_changed_selector() {
             "captioning.llm",
         ),
         (
+            serde_json::json!({"captioning": {"llm": llm, "min_image_area": 1000}}),
+            serde_json::json!({"captioning": {"llm": llm, "min_image_area": 0}}),
+            "captioning.llm",
+        ),
+        (
+            serde_json::json!({"captioning": {"llm": llm, "prompt": "Describe the picture."}}),
+            serde_json::json!({"captioning": {"llm": llm, "prompt": "Another prompt."}}),
+            "captioning.llm",
+        ),
+        (
             serde_json::json!({"image_classification": {"llm": llm}}),
             serde_json::json!({"image_classification": {"llm": llm}, "images": {"extract_images": true}}),
             "image_classification.llm",

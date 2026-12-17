@@ -612,6 +612,20 @@ fn missing_table_model_on_the_force_ocr_route_warns_once_per_cause() {
     assert!(tatr_unavailable_warning(&config(TableModel::Disabled), Some(&table_pages), false).is_none());
     assert!(tatr_unavailable_warning(&config(TableModel::Tatr), Some(&pages(LayoutClass::Text)), false).is_none());
     assert!(tatr_unavailable_warning(&config(TableModel::Tatr), None, false).is_none());
+
+    let publishable_after = |model_held| {
+        use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+        let (config, pages) = (config(TableModel::Tatr), table_pages.clone());
+        tokio_test::block_on(scope(async move {
+            let _ = tatr_unavailable_warning(&config, Some(&pages), model_held);
+            can_publish_outer_result()
+        }))
+    };
+    assert!(publishable_after(true));
+    assert!(
+        !publishable_after(false),
+        "tables read without the model are not cached"
+    );
 }
 
 #[cfg(feature = "layout-detection")]

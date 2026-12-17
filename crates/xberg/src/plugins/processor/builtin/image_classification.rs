@@ -341,6 +341,7 @@ fn apply_classification_outcome(
             }
         }
         Err(error) => {
+            crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
             tracing::warn!(
                 target: "xberg::image_classification",
                 index = images[idx].image_index,
@@ -420,6 +421,7 @@ async fn classify_images_with_vlm(
                 // A task panicked. Record it and keep draining so the other images'
                 // verdicts — and the image vec taken out by the caller — are not lost to
                 // an early return.
+                crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
                 result.processing_warnings.push(crate::types::ProcessingWarning {
                     source: std::borrow::Cow::Borrowed("image-classification"),
                     message: std::borrow::Cow::Owned(format!("image classification task panicked: {join_error}")),

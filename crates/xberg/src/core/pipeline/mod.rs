@@ -777,6 +777,7 @@ async fn run_pipeline_impl(
                     }
                 }
                 Err(e) => {
+                    crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     doc.processing_warnings.push(crate::types::ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("image_ocr"),
                         message: std::borrow::Cow::Owned(format!("Image OCR failed: {e}")),
@@ -1050,6 +1051,7 @@ async fn run_pipeline_impl(
                 Err(e) => {
                     let usage = crate::llm::usage::usage_from_error(&e);
                     crate::llm::usage::push_llm_usage(&mut result, usage);
+                    crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
                     tracing::warn!("Structured extraction failed: {e}");
                     result.processing_warnings.push(crate::types::ProcessingWarning {
                         source: std::borrow::Cow::Borrowed("structured_extraction"),
