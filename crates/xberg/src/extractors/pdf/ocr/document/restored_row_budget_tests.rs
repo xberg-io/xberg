@@ -229,3 +229,25 @@ fn blank_rows_left_by_a_dropped_row_do_not_stay() {
     let trailing = layer("Sprocket 5\n\nWidget 12");
     assert_eq!(restore_flat(TABLE, &trailing), "Sprocket 5\n\nWidget 12\nGadget 40");
 }
+
+#[test]
+fn a_row_whose_words_the_ocr_text_holds_in_other_places_is_written_whole() {
+    let first = layer("a mass fraction of 10 % but not: 10 % (m/m)");
+    let ocr = "mass of the sample\nit is 10 % or 10 % but\nnot: a fraction (m/m)";
+    let (flat, elements) = restore(ocr, &first);
+    assert_eq!(flat, format!("{}\n\n{ocr}", first.lines));
+    assert_eq!(elements.first().map(String::as_str), Some(first.lines.as_str()));
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
+fn a_row_the_ocr_text_holds_over_two_lines_is_dropped() {
+    let first = layer("35 cm x 48 cm 1MHz to 10 MHz");
+    assert_routes_agree("35 cm x 48 cm\n1MHz to 10 MHz", &first, "35 cm x 48 cm\n1MHz to 10 MHz");
+}
+
+#[test]
+fn a_row_in_another_word_order_than_the_ocr_text_is_written_whole() {
+    let first = layer("Gadget 40 Widget 12");
+    assert_routes_agree(TABLE, &first, "Gadget 40 Widget 12\n\nWidget 12\nGadget 40");
+}
