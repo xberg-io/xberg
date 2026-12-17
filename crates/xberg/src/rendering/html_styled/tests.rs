@@ -215,6 +215,33 @@ fn table_emits_thead_tbody() {
     assert!(out.contains("<td"), "td missing: {out}");
 }
 
+#[test]
+fn table_cell_line_breaks_become_br_elements() {
+    use crate::types::tables::Table;
+    let mut doc = InternalDocument::new("text/plain");
+    let idx = doc.push_table(Table {
+        cells: vec![
+            vec!["Head\nline".to_string()],
+            vec!["One <1>\nTwo\r\nThree".to_string()],
+        ],
+        page_number: 1,
+        ..Default::default()
+    });
+    doc.push_element(InternalElement::text(ElementKind::Table { table_index: idx }, "", 0));
+    let out = render(
+        HtmlOutputConfig {
+            embed_css: false,
+            ..Default::default()
+        },
+        &doc,
+    );
+    assert!(out.contains(r#"<th class="kb-th">Head<br>line</th>"#), "{out}");
+    assert!(
+        out.contains(r#"<td class="kb-td">One &lt;1&gt;<br>Two<br>Three</td>"#),
+        "{out}"
+    );
+}
+
 fn make_image_doc(ocr_text_only: bool, append_ocr_text: bool) -> InternalDocument {
     use crate::types::ExtractedImage;
     use std::borrow::Cow;
