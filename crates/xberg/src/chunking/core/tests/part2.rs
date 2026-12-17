@@ -1433,6 +1433,36 @@ mod table_header_injection {
 
     #[cfg(feature = "chunking-tokenizers")]
     #[test]
+    fn a_chunk_holding_only_the_separator_line_is_left_alone() {
+        let source = format!("{HEADER}| one | two |\n");
+        let separator = source.find("| ---").unwrap();
+        let mut chunks = chunks_at(&source, &[(0, HEADER.len()), (separator, HEADER.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks[1].content, "| --- | --- |\n");
+    }
+
+    #[test]
+    fn an_overlap_chunk_that_already_holds_the_header_is_left_alone() {
+        let source = format!("Intro.\n\n{HEADER}| one | two |\n");
+        let rows = source.find("| one").unwrap();
+        let mut chunks = chunks_at(&source, &[(0, rows), (2, source.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks[1].content, source[2..]);
+    }
+
+    #[test]
+    fn a_table_that_starts_on_a_list_marker_line_is_left_alone() {
+        let source = "- | A | B |\n  | --- | --- |\n  | one two | three |\n";
+        assert_eq!(inject(source, &["two"])[1], "two | three |\n");
+    }
+
+    #[test]
+    fn a_separator_without_a_leading_pipe_is_repeated_as_written() {
+        let source = "| A | B |\n--- | ---\n| one two | three |\n";
+        assert_eq!(inject(source, &["two"])[1], "| A | B |\n--- | ---\ntwo | three |\n");
+    }
+
+    #[test]
     fn token_counts_match_the_final_content_after_a_header_only_chunk_is_dropped() {
         use crate::plugins::registry::test_support::TokenizerRegistryGuard;
         use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};

@@ -371,7 +371,7 @@ fn inject_table_headers(
             // A table may be indented by up to three spaces, and a trimmed chunk starts at the pipe.
             let indent = first.len() - first.trim_start_matches(' ').len();
             let start = line_start + indent;
-            if !first[indent..].starts_with('|') || !second.trim_start_matches(' ').starts_with('|') {
+            if !first[indent..].starts_with('|') {
                 continue;
             }
             let line_ending = if first.ends_with("\r\n") { "\r\n" } else { "\n" };
@@ -417,7 +417,6 @@ fn inject_table_headers(
         if let Some(table) = tables.get_mut(current)
             && table.header_emitted
             && table.start < content_start
-            && content_start < table.rows_end
             && table.body_start < byte_end
         {
             // A chunk that begins on the separator line has no column names and no rows of its own there.
