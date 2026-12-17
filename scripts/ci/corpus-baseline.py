@@ -840,8 +840,9 @@ class Reporter:
         for issue in issues:
             if parentless(issue):
                 self.attach(issue, self.filing_night(issue)["number"])
-        for night in self.nights:  # a summary that a failed attach left joins the root
-            if parentless(night):
+        for night in self.nights:  # an open summary that a failed attach left joins the root
+            # a closed one stays where it is: the root detached it on purpose when it was full
+            if parentless(night) and night["state"] == "open":
                 self.attach(night, self.need_epic()["number"])
 
     def earlier(self, issue: Record, day: str) -> bool:
@@ -901,7 +902,7 @@ class Reporter:
             if night is not mine and self.newer_than_run(mark[2]):
                 continue
             kids = self.kids(night["number"])
-            done = kids and all(k["state"] == "closed" for k in kids) and day not in waiting
+            done = all(k["state"] == "closed" for k in kids) and day not in waiting
             if night is not mine and day < self.day and done:
                 self.close(night, "Every regression of this night is closed.", "completed")
                 continue
