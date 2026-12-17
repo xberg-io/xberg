@@ -524,16 +524,20 @@ async fn a_failed_structured_extraction_is_not_cached() {
     .await;
 }
 
-#[cfg(feature = "captioning")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_failed_image_caption_is_not_cached() {
-    use xberg::core::config::{CaptioningConfig, ImageExtractionConfig};
-
+#[cfg(any(feature = "captioning", feature = "classification"))]
+fn gradient_png() -> Vec<u8> {
     let image = image::RgbImage::from_fn(48, 48, |x, y| image::Rgb([(x * 5) as u8, (y * 5) as u8, 90]));
     let mut png = std::io::Cursor::new(Vec::new());
     image
         .write_to(&mut png, image::ImageFormat::Png)
         .expect("fixture encodes as PNG");
+    png.into_inner()
+}
+
+#[cfg(feature = "captioning")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_image_caption_is_not_cached() {
+    use xberg::core::config::{CaptioningConfig, ImageExtractionConfig};
 
     let stub = StubProvider::start("A gradient.").await;
     let config = ExtractionConfig {
@@ -550,5 +554,26 @@ async fn a_failed_image_caption_is_not_cached() {
         // The image only has to reach the captioning stage; no OCR engine is needed for that.
         ..serde_json::from_value(serde_json::json!({"disable_ocr": true})).expect("valid config")
     };
-    assert_file_failure_is_not_cached(&stub, "fixture.png", &png.into_inner(), config, "captioning").await;
+    assert_file_failure_is_not_cached(&stub, "fixture.png", &gradient_png(), config, "captioning").await;
+}
+
+#[cfg(feature = "classification")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_image_classification_is_not_cached() {
+    use xberg::core::config::ImageExtractionConfig;
+
+    let stub = StubProvider::start("logo").await;
+    let config = ExtractionConfig {
+        images: Some(ImageExtractionConfig {
+            extract_images: true,
+            ..Default::default()
+        }),
+        // The thresholds send the image to the model whatever the heuristic makes of it.
+        ..serde_json::from_value(serde_json::json!({
+            "disable_ocr": true,
+            "image_classification": {"llm": stub.llm(), "min_image_area": 0, "classify_below_confidence": 1.0}
+        }))
+        .expect("valid config")
+    };
+    assert_file_failure_is_not_cached(&stub, "fixture.png", &gradient_png(), config, "image classification").await;
 }
