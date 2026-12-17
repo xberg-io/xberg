@@ -169,6 +169,46 @@ pub struct EncryptDict {
     pub string_crypt_method: Option<String>,
 }
 
+type PdfDictionary = std::collections::HashMap<String, Object>;
+
+fn required_integer(dict: &PdfDictionary, key: &str) -> Result<i64> {
+    match dict.get(key) {
+        Some(Object::Integer(value)) => Ok(*value),
+        _ => Err(Error::InvalidPdf(format!("Encrypt dictionary missing /{key}"))),
+    }
+}
+
+fn required_string(dict: &PdfDictionary, key: &str) -> Result<Vec<u8>> {
+    dict.get(key)
+        .and_then(|o| o.as_string())
+        .map(|s| s.to_vec())
+        .ok_or_else(|| Error::InvalidPdf(format!("Encrypt dictionary missing /{key}")))
+}
+
+/// V=4/5: /StmF and /StrF each name a crypt filter whose /CFM selects the cipher (PDF Spec Table 25):
+/// "V2" = RC4-128, "AESV2" = AES-128, "AESV3" = AES-256, "None" = unencrypted. A name of /Identity
+/// means no encryption, and an absent or null name defaults to it (ISO 32000-2 Table 21),
+/// independently of the other entry.
+fn crypt_filter_method(dict: &PdfDictionary, version: u32, key: &str) -> Option<String> {
+    if version != 4 && version != 5 {
+        return None;
+    }
+    let filter_name = match dict.get(key) {
+        None | Some(Object::Null) => return Some("Identity".to_string()),
+        Some(entry) => entry.as_name()?,
+    };
+    if filter_name == "Identity" {
+        return Some("Identity".to_string());
+    }
+    dict.get("CF")
+        .and_then(|cf| cf.as_dict())
+        .and_then(|cf_dict| cf_dict.get(filter_name))
+        .and_then(|filter_obj| filter_obj.as_dict())
+        .and_then(|filter_dict| filter_dict.get("CFM"))
+        .and_then(|cfm| cfm.as_name())
+        .map(|s| s.to_string())
+}
+
 impl EncryptDict {
     /// Parse an encryption dictionary from a PDF object.
     ///
@@ -184,41 +224,11 @@ impl EncryptDict {
             .ok_or_else(|| Error::InvalidPdf("Encrypt dictionary missing /Filter".to_string()))?
             .to_string();
 
-        let version = dict
-            .get("V")
-            .and_then(|o| match o {
-                Object::Integer(i) => Some(*i as u32),
-                _ => None,
-            })
-            .ok_or_else(|| Error::InvalidPdf("Encrypt dictionary missing /V".to_string()))?;
-
-        let revision = dict
-            .get("R")
-            .and_then(|o| match o {
-                Object::Integer(i) => Some(*i as u32),
-                _ => None,
-            })
-            .ok_or_else(|| Error::InvalidPdf("Encrypt dictionary missing /R".to_string()))?;
-
-        let owner_password = dict
-            .get("O")
-            .and_then(|o| o.as_string())
-            .ok_or_else(|| Error::InvalidPdf("Encrypt dictionary missing /O".to_string()))?
-            .to_vec();
-
-        let user_password = dict
-            .get("U")
-            .and_then(|o| o.as_string())
-            .ok_or_else(|| Error::InvalidPdf("Encrypt dictionary missing /U".to_string()))?
-            .to_vec();
-
-        let permissions = dict
-            .get("P")
-            .and_then(|o| match o {
-                Object::Integer(i) => Some(*i as i32),
-                _ => None,
-            })
-            .ok_or_else(|| Error::InvalidPdf("Encrypt dictionary missing /P".to_string()))?;
+        let version = required_integer(dict, "V")? as u32;
+        let revision = required_integer(dict, "R")? as u32;
+        let owner_password = required_string(dict, "O")?;
+        let user_password = required_string(dict, "U")?;
+        let permissions = required_integer(dict, "P")? as i32;
 
         let sub_filter = dict.get("SubFilter").and_then(|o| o.as_name()).map(|s| s.to_string());
 
@@ -241,31 +251,8 @@ impl EncryptDict {
 
         let perms = dict.get("Perms").and_then(|o| o.as_string()).map(|s| s.to_vec());
 
-        // V=4/5: /StmF and /StrF each name a crypt filter whose /CFM selects the cipher (PDF Spec Table 25):
-        // "V2" = RC4-128, "AESV2" = AES-128, "AESV3" = AES-256, "None" = unencrypted. A name of /Identity
-        // means no encryption, and an absent or null name defaults to it (ISO 32000-2 Table 21),
-        // independently of the other entry. ~keep
-        let crypt_filter_method = |key: &str| -> Option<String> {
-            if version != 4 && version != 5 {
-                return None;
-            }
-            let filter_name = match dict.get(key) {
-                None | Some(Object::Null) => return Some("Identity".to_string()),
-                Some(entry) => entry.as_name()?,
-            };
-            if filter_name == "Identity" {
-                return Some("Identity".to_string());
-            }
-            dict.get("CF")
-                .and_then(|cf| cf.as_dict())
-                .and_then(|cf_dict| cf_dict.get(filter_name))
-                .and_then(|filter_obj| filter_obj.as_dict())
-                .and_then(|filter_dict| filter_dict.get("CFM"))
-                .and_then(|cfm| cfm.as_name())
-                .map(|s| s.to_string())
-        };
-        let stream_crypt_method = crypt_filter_method("StmF");
-        let string_crypt_method = crypt_filter_method("StrF");
+        let stream_crypt_method = crypt_filter_method(dict, version, "StmF");
+        let string_crypt_method = crypt_filter_method(dict, version, "StrF");
 
         Ok(EncryptDict {
             filter,
@@ -501,42 +488,7 @@ impl EncryptDictBuilder {
             Algorithm::Aes256 => (5, 6),
         };
 
-        // FIPS gate: the FIPS-validated `AwsLcProvider`
-        // refuses MD5 / RC4 entirely, so writing an R≤4 dict under it
-        // would produce ciphertext that the same provider can't read
-        // back. Reject up front with a clear error rather than letting
-        // the deeper RC4 path return AlgorithmNotPermitted. ~keep
-        if revision > 0 && revision <= 4 && !crate::crypto::active().is_legacy_allowed() {
-            return Err(crate::Error::InvalidPdf(format!(
-                "active CryptoProvider '{}' rejects PDF Standard Security R={} \
-                 (R≤4 requires MD5 + RC4; FIPS 140-3 forbids both). \
-                 Use Algorithm::Aes256 (R=6) or build xberg-native-pdf \
-                 without the 'fips' feature.",
-                crate::crypto::active().name(),
-                revision
-            )));
-        }
-
-        // Runtime crypto-governance policy (#230). No-op under the
-        // default `compat` policy (byte-stable); `strict`/`fips-strict`
-        // forbid *writing* legacy R≤4 (it fundamentally needs the MD5
-        // KDF, ISO 32000-1 §7.6.3) while still allowing legacy reads. ~keep
-        if revision > 0 && revision <= 4 {
-            crate::crypto::record_algorithm_use(crate::crypto::AlgorithmId::HashMd5);
-        }
-        if revision > 0
-            && revision <= 4
-            && !crate::crypto::active_policy()
-                .allows(crate::crypto::AlgorithmId::HashMd5, crate::crypto::AlgorithmUse::Write)
-        {
-            return Err(crate::Error::InvalidPdf(format!(
-                "active crypto SecurityPolicy (mode={}) forbids writing PDF \
-                 Standard Security R={} (R≤4 requires MD5; denied for write). \
-                 Use Algorithm::Aes256 (R=6) or set a 'compat' crypto policy.",
-                crate::crypto::active_policy().mode().token(),
-                revision
-            )));
-        }
+        ensure_revision_writable(revision)?;
 
         let key_length = self.algorithm.key_length();
 
@@ -555,20 +507,9 @@ impl EncryptDictBuilder {
             let (owner_hash, owner_encryption) =
                 algorithms::compute_o_and_oe(&owner_pass, &self.user_password, &file_key, &user_hash, revision)?;
             return Ok(EncryptDict {
-                filter: "Standard".to_string(),
-                sub_filter: None,
-                version,
-                length: Some((key_length * 8) as u32),
-                revision,
-                owner_password: owner_hash,
-                user_password: user_hash,
-                permissions: self.permissions,
-                encrypt_metadata: self.encrypt_metadata,
                 owner_encryption: Some(owner_encryption),
                 user_encryption: Some(user_encryption),
-                perms: None,
-                stream_crypt_method: None,
-                string_crypt_method: None,
+                ..self.standard_dict(version, revision, owner_hash, user_hash)
             });
         }
 
@@ -587,11 +528,16 @@ impl EncryptDictBuilder {
 
         let user_hash = algorithms::compute_user_password_hash(&encryption_key, file_id, revision)?;
 
-        Ok(EncryptDict {
+        Ok(self.standard_dict(version, revision, owner_hash, user_hash))
+    }
+
+    /// The Standard security handler dictionary for the computed password hashes.
+    fn standard_dict(&self, version: u32, revision: u32, owner_hash: Vec<u8>, user_hash: Vec<u8>) -> EncryptDict {
+        EncryptDict {
             filter: "Standard".to_string(),
             sub_filter: None,
             version,
-            length: Some((key_length * 8) as u32),
+            length: Some((self.algorithm.key_length() * 8) as u32),
             revision,
             owner_password: owner_hash,
             user_password: user_hash,
@@ -602,8 +548,49 @@ impl EncryptDictBuilder {
             perms: None,
             stream_crypt_method: None,
             string_crypt_method: None,
-        })
+        }
     }
+}
+
+/// Refuse to write a dictionary of `revision` when the crypto provider or policy forbids it.
+fn ensure_revision_writable(revision: u32) -> Result<()> {
+    // Revision 0 is no encryption, and R≥5 uses neither MD5 nor RC4. ~keep
+    if revision == 0 || revision > 4 {
+        return Ok(());
+    }
+
+    // FIPS gate: the FIPS-validated `AwsLcProvider`
+    // refuses MD5 / RC4 entirely, so writing an R≤4 dict under it
+    // would produce ciphertext that the same provider can't read
+    // back. Reject up front with a clear error rather than letting
+    // the deeper RC4 path return AlgorithmNotPermitted. ~keep
+    if !crate::crypto::active().is_legacy_allowed() {
+        return Err(crate::Error::InvalidPdf(format!(
+            "active CryptoProvider '{}' rejects PDF Standard Security R={} \
+             (R≤4 requires MD5 + RC4; FIPS 140-3 forbids both). \
+             Use Algorithm::Aes256 (R=6) or build xberg-native-pdf \
+             without the 'fips' feature.",
+            crate::crypto::active().name(),
+            revision
+        )));
+    }
+
+    // Runtime crypto-governance policy (#230). No-op under the
+    // default `compat` policy (byte-stable); `strict`/`fips-strict`
+    // forbid *writing* legacy R≤4 (it fundamentally needs the MD5
+    // KDF, ISO 32000-1 §7.6.3) while still allowing legacy reads. ~keep
+    crate::crypto::record_algorithm_use(crate::crypto::AlgorithmId::HashMd5);
+    if !crate::crypto::active_policy().allows(crate::crypto::AlgorithmId::HashMd5, crate::crypto::AlgorithmUse::Write) {
+        return Err(crate::Error::InvalidPdf(format!(
+            "active crypto SecurityPolicy (mode={}) forbids writing PDF \
+             Standard Security R={} (R≤4 requires MD5; denied for write). \
+             Use Algorithm::Aes256 (R=6) or set a 'compat' crypto policy.",
+            crate::crypto::active_policy().mode().token(),
+            revision
+        )));
+    }
+
+    Ok(())
 }
 
 /// PDF encryption permissions (P field).

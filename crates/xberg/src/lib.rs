@@ -354,12 +354,12 @@ pub use core::config::{
     CredentialProviderConfig, CsvConfig, EmailConfig, EmbeddingConfig, EmbeddingModelType, ExecutionProviderType,
     ExternalRedactionFinding, ExtractInput, ExtractInputKind, ExtractInputWithOptions, ExtractionConfig,
     ExtractionErrorItem, ExtractionResult, ExtractionSummary, FileExtractionConfig, GeoJsonExtractionConfig,
-    ImageExtractionConfig, JupyterCellRendering, LanguageDetectionConfig, LlmBudgetConfig, LlmCacheConfig, LlmConfig,
-    LlmProviderConfig, LlmRateLimitConfig, MergeMode, MimeDetectionPolicy, NerBackendKind, NerConfig, OcrConfig,
-    OutputFormat, PageClassificationConfig, PageConfig, PostProcessorConfig, RedactionConfig, RedactionOffsetEncoding,
-    RedactionPattern, RedactionTerm, RerankerConfig, RerankerHead, RerankerModelType, SpreadsheetConfig,
-    StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataModel, TokenReductionOptions,
-    TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
+    ImageClassificationConfig, ImageExtractionConfig, JupyterCellRendering, LanguageDetectionConfig, LlmBudgetConfig,
+    LlmCacheConfig, LlmConfig, LlmProviderConfig, LlmRateLimitConfig, MergeMode, MimeDetectionPolicy, NerBackendKind,
+    NerConfig, OcrConfig, OutputFormat, PageClassificationConfig, PageConfig, PostProcessorConfig, RedactionConfig,
+    RedactionOffsetEncoding, RedactionPattern, RedactionTerm, RerankerConfig, RerankerHead, RerankerModelType,
+    SpreadsheetConfig, StructuredExtractionConfig, SummarizationConfig, TableChunkingMode, TessdataModel,
+    TokenReductionOptions, TranslationConfig, UrlExtractionConfig, UrlExtractionMode,
 };
 pub use core::config::{
     LateInteractionConfig, LateInteractionModelType, SparseEmbeddingConfig, SparseEmbeddingModelType,

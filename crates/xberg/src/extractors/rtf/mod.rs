@@ -169,205 +169,30 @@ impl RtfExtractor {
         formatting.header_texts = legacy_formatting.header_texts;
         formatting.footer_texts = legacy_formatting.footer_texts;
 
-        let mut builder = InternalDocumentBuilder::new("rtf");
+        let mut body = RtfBody::new(&tables, footnote_anchors(&formatting));
 
-        for (_start, _end, url) in &formatting.hyperlinks {
+        for (start, end, url) in &formatting.hyperlinks {
             if !url.is_empty() {
-                let label = extracted_text.get(*_start..*_end).map(|s| s.to_string());
-                builder.push_uri(ExtractedUri::hyperlink(url, label));
+                let label = extracted_text.get(*start..*end).map(|s| s.to_string());
+                body.builder.push_uri(ExtractedUri::hyperlink(url, label));
             }
         }
 
-        let mut table_idx = 0;
-        let mut meta_idx = 0;
         let mut byte_offset = 0usize;
-        let mut in_table_rows = false;
-
-        let mut in_list = false;
-        let mut list_id: Option<u16> = None;
-        let mut list_depth: u8 = 0;
-
-        let mut next_footnote_ref = 0usize;
-        let mut footnote_anchors: Vec<(usize, usize)> = formatting
-            .footnotes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, (offset, _))| offset.map(|offset| (offset, index)))
-            .collect();
-        footnote_anchors.sort_by_key(|&(offset, _)| offset);
-
-        for paragraph in extracted_text.split("\n\n") {
-            if !in_table_rows {
-                push_footnote_refs_before(&mut builder, &footnote_anchors, &mut next_footnote_ref, byte_offset);
-            }
-            let trimmed = paragraph.trim();
-            if trimmed.is_empty() {
-                byte_offset += paragraph.len() + 2;
-                meta_idx += 1;
-                continue;
-            }
-
-            let meta = para_metas.get(meta_idx).cloned().unwrap_or_default();
-            meta_idx += 1;
-
-            if meta.is_table {
-                if in_list {
-                    for _ in 0..=list_depth {
-                        builder.end_list();
-                    }
-                    in_list = false;
-                    list_id = None;
-                    list_depth = 0;
-                }
-                in_table_rows = true;
-                byte_offset += paragraph.len() + 2;
-                continue;
-            }
-
-            if in_table_rows {
-                in_table_rows = false;
-                if table_idx < tables.len() {
-                    builder.push_table_from_cells(&tables[table_idx].cells, None, None);
-                    table_idx += 1;
-                }
-                push_footnote_refs_before(&mut builder, &footnote_anchors, &mut next_footnote_ref, byte_offset);
-            }
-
-            let lines: Vec<&str> = trimmed.lines().collect();
-            let is_table_like = lines.len() >= 2 && lines.iter().all(|l| l.contains('|'));
-            if is_table_like && table_idx < tables.len() {
-                if in_list {
-                    for _ in 0..=list_depth {
-                        builder.end_list();
-                    }
-                    in_list = false;
-                    list_id = None;
-                    list_depth = 0;
-                }
-                builder.push_table_from_cells(&tables[table_idx].cells, None, None);
-                table_idx += 1;
-                byte_offset += paragraph.len() + 2;
-                continue;
-            }
-
-            let trim_offset = byte_offset + (paragraph.len() - paragraph.trim_start().len());
-            let annotations = spans_to_annotations(trim_offset, trim_offset + trimmed.len(), &formatting);
-
-            if meta.heading_level > 0 && meta.heading_level <= 6 {
-                if in_list {
-                    for _ in 0..=list_depth {
-                        builder.end_list();
-                    }
-                    in_list = false;
-                    list_id = None;
-                    list_depth = 0;
-                }
-                builder.push_heading(meta.heading_level, trimmed, None, None);
-            } else if let Some(level) = meta.list_level {
-                let new_list_id = meta.list_id;
-                let ordered = meta.ordered;
-
-                if !in_list || list_id != new_list_id {
-                    if in_list {
-                        for _ in 0..=list_depth {
-                            builder.end_list();
-                        }
-                    }
-                    builder.push_list(ordered);
-                    for _ in 0..level {
-                        builder.push_list(ordered);
-                    }
-                    in_list = true;
-                    list_id = new_list_id;
-                    list_depth = level;
-                } else if level > list_depth {
-                    for _ in list_depth..level {
-                        builder.push_list(ordered);
-                    }
-                    list_depth = level;
-                } else if level < list_depth {
-                    for _ in level..list_depth {
-                        builder.end_list();
-                    }
-                    list_depth = level;
-                }
-
-                builder.push_list_item(trimmed, ordered, annotations, None, None);
-            } else {
-                if in_list {
-                    for _ in 0..=list_depth {
-                        builder.end_list();
-                    }
-                    in_list = false;
-                    list_id = None;
-                    list_depth = 0;
-                }
-                builder.push_paragraph(trimmed, annotations, None, None);
-            }
+        // `split` yields one paragraph per entry of the parser's metadata, blank ones included.
+        for (index, paragraph) in extracted_text.split("\n\n").enumerate() {
+            let meta = para_metas.get(index).cloned().unwrap_or_default();
+            body.push_paragraph_block(paragraph, meta, byte_offset, &formatting);
             byte_offset += paragraph.len() + 2;
         }
-
-        let trailing_tables = in_table_rows || table_idx < tables.len();
-        if !trailing_tables {
-            push_footnote_refs_before(&mut builder, &footnote_anchors, &mut next_footnote_ref, usize::MAX);
-        }
-
-        if in_list {
-            for _ in 0..=list_depth {
-                builder.end_list();
-            }
-        }
-
-        if in_table_rows && table_idx < tables.len() {
-            builder.push_table_from_cells(&tables[table_idx].cells, None, None);
-            table_idx += 1;
-        }
-
-        while table_idx < tables.len() {
-            builder.push_table_from_cells(&tables[table_idx].cells, None, None);
-            table_idx += 1;
-        }
-
-        push_footnote_refs_before(&mut builder, &footnote_anchors, &mut next_footnote_ref, usize::MAX);
+        let mut builder = body.finish();
 
         for (index, (_, note)) in formatting.footnotes.iter().enumerate() {
             builder.push_footnote_definition(note, &footnote_key(index), None);
         }
 
         for (i, rtf_img) in rtf_images.into_iter().enumerate() {
-            let (image_kind, kind_confidence) =
-                crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
-                    bytes: &rtf_img.data,
-                    format: rtf_img.format,
-                    width: None,
-                    height: None,
-                    colorspace: None,
-                    bits_per_component: None,
-                    is_mask: false,
-                });
-
-            let image = ExtractedImage {
-                data: Bytes::from(rtf_img.data),
-                format: Cow::Borrowed(rtf_img.format),
-                image_index: i as u32,
-                page_number: None,
-                width: None,
-                height: None,
-                colorspace: None,
-                bits_per_component: None,
-                is_mask: false,
-                description: Some("image".to_string()),
-                ocr_result: None,
-                bounding_box: None,
-                source_path: None,
-                image_kind: Some(image_kind),
-                kind_confidence: Some(kind_confidence),
-                cluster_id: None,
-                caption: None,
-                qr_codes: None,
-                data_base64: None,
-            };
-            builder.push_image(None, image, None, None);
+            builder.push_image(None, extracted_image(i, rtf_img), None, None);
         }
 
         for header in &formatting.header_texts {
@@ -380,6 +205,199 @@ impl RtfExtractor {
         }
 
         builder.build()
+    }
+}
+
+/// Footnote anchors as `(byte offset, footnote index)`, in text order.
+fn footnote_anchors(formatting: &parser::RtfFormattingData) -> Vec<(usize, usize)> {
+    let mut anchors: Vec<(usize, usize)> = formatting
+        .footnotes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (offset, _))| offset.map(|offset| (offset, index)))
+        .collect();
+    anchors.sort_by_key(|&(offset, _)| offset);
+    anchors
+}
+
+/// The lists currently open in the builder. `depth` counts the levels below the outermost one.
+#[derive(Default)]
+struct OpenList {
+    open: bool,
+    id: Option<u16>,
+    depth: u8,
+}
+
+impl OpenList {
+    fn close(&mut self, builder: &mut InternalDocumentBuilder) {
+        if self.open {
+            for _ in 0..=self.depth {
+                builder.end_list();
+            }
+        }
+        *self = Self::default();
+    }
+
+    /// Open, nest or unnest lists so that the next item lands at `level` of list `id`.
+    fn move_to(&mut self, builder: &mut InternalDocumentBuilder, id: Option<u16>, ordered: bool, level: u8) {
+        if !self.open || self.id != id {
+            self.close(builder);
+            for _ in 0..=level {
+                builder.push_list(ordered);
+            }
+            self.open = true;
+            self.id = id;
+        } else {
+            for _ in self.depth..level {
+                builder.push_list(ordered);
+            }
+            for _ in level..self.depth {
+                builder.end_list();
+            }
+        }
+        self.depth = level;
+    }
+}
+
+/// Writes the body paragraphs, keeping the tables, lists and footnote markers in step.
+struct RtfBody<'a> {
+    builder: InternalDocumentBuilder,
+    tables: &'a [crate::types::Table],
+    table_idx: usize,
+    in_table_rows: bool,
+    list: OpenList,
+    footnote_anchors: Vec<(usize, usize)>,
+    next_footnote_ref: usize,
+}
+
+impl<'a> RtfBody<'a> {
+    fn new(tables: &'a [crate::types::Table], footnote_anchors: Vec<(usize, usize)>) -> Self {
+        Self {
+            builder: InternalDocumentBuilder::new("rtf"),
+            tables,
+            table_idx: 0,
+            in_table_rows: false,
+            list: OpenList::default(),
+            footnote_anchors,
+            next_footnote_ref: 0,
+        }
+    }
+
+    fn push_footnote_refs_before(&mut self, limit: usize) {
+        push_footnote_refs_before(
+            &mut self.builder,
+            &self.footnote_anchors,
+            &mut self.next_footnote_ref,
+            limit,
+        );
+    }
+
+    fn push_next_table(&mut self) {
+        if let Some(table) = self.tables.get(self.table_idx) {
+            self.builder.push_table_from_cells(&table.cells, None, None);
+            self.table_idx += 1;
+        }
+    }
+
+    /// Write one blank-line separated block of the extracted text, starting at `byte_offset`.
+    fn push_paragraph_block(
+        &mut self,
+        paragraph: &str,
+        meta: parser::ParagraphMeta,
+        byte_offset: usize,
+        formatting: &parser::RtfFormattingData,
+    ) {
+        if !self.in_table_rows {
+            self.push_footnote_refs_before(byte_offset);
+        }
+        let trimmed = paragraph.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+
+        if meta.is_table {
+            self.list.close(&mut self.builder);
+            self.in_table_rows = true;
+            return;
+        }
+
+        if self.in_table_rows {
+            self.in_table_rows = false;
+            self.push_next_table();
+            self.push_footnote_refs_before(byte_offset);
+        }
+
+        let lines: Vec<&str> = trimmed.lines().collect();
+        let is_table_like = lines.len() >= 2 && lines.iter().all(|l| l.contains('|'));
+        if is_table_like && self.table_idx < self.tables.len() {
+            self.list.close(&mut self.builder);
+            self.push_next_table();
+            return;
+        }
+
+        let trim_offset = byte_offset + (paragraph.len() - paragraph.trim_start().len());
+        let annotations = spans_to_annotations(trim_offset, trim_offset + trimmed.len(), formatting);
+
+        if meta.heading_level > 0 && meta.heading_level <= 6 {
+            self.list.close(&mut self.builder);
+            self.builder.push_heading(meta.heading_level, trimmed, None, None);
+        } else if let Some(level) = meta.list_level {
+            self.list.move_to(&mut self.builder, meta.list_id, meta.ordered, level);
+            self.builder
+                .push_list_item(trimmed, meta.ordered, annotations, None, None);
+        } else {
+            self.list.close(&mut self.builder);
+            self.builder.push_paragraph(trimmed, annotations, None, None);
+        }
+    }
+
+    /// Close what is still open and write the tables and footnote markers left over.
+    fn finish(mut self) -> InternalDocumentBuilder {
+        // With a table still to come, the markers past the last paragraph follow it.
+        if !self.in_table_rows && self.table_idx >= self.tables.len() {
+            self.push_footnote_refs_before(usize::MAX);
+        }
+        self.list.close(&mut self.builder);
+        while self.table_idx < self.tables.len() {
+            self.push_next_table();
+        }
+        self.push_footnote_refs_before(usize::MAX);
+        self.builder
+    }
+}
+
+fn extracted_image(index: usize, rtf_img: images::RtfImage) -> ExtractedImage {
+    let (image_kind, kind_confidence) =
+        crate::extraction::image_kind::classify(crate::extraction::image_kind::ImageClassifyInput {
+            bytes: &rtf_img.data,
+            format: rtf_img.format,
+            width: None,
+            height: None,
+            colorspace: None,
+            bits_per_component: None,
+            is_mask: false,
+        });
+
+    ExtractedImage {
+        data: Bytes::from(rtf_img.data),
+        format: Cow::Borrowed(rtf_img.format),
+        image_index: index as u32,
+        page_number: None,
+        width: None,
+        height: None,
+        colorspace: None,
+        bits_per_component: None,
+        is_mask: false,
+        description: Some("image".to_string()),
+        ocr_result: None,
+        bounding_box: None,
+        source_path: None,
+        image_kind: Some(image_kind),
+        kind_confidence: Some(kind_confidence),
+        cluster_id: None,
+        caption: None,
+        qr_codes: None,
+        data_base64: None,
     }
 }
 

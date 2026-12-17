@@ -1700,7 +1700,7 @@ def test_memory_heavy_e2e_native_builds_use_thin_lto() -> None:
     assert environment is not None, "e2e job does not configure the nested JNI Cargo build"
     setting = re.search(r"CARGO_PROFILE_RELEASE_LTO: \$\{\{ (.*?) \}\}", environment[1])
     assert setting is not None, "nested JNI build inherits memory-intensive fat LTO"
-    for language, expected in (("kotlin-android", "thin"), ("swift", "thin"), ("java", "fat")):
+    for language, expected in (("kotlin-android", "thin"), ("swift", "thin"), ("dart", "thin"), ("java", "fat")):
         assert evaluate_expression(setting[1], {"matrix": {"lang": language}}) == expected
 
 

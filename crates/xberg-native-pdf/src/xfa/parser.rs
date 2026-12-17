@@ -216,6 +216,29 @@ impl Default for XfaParser {
     }
 }
 
+/// Parser state carried between the events of the template packet.
+#[derive(Default)]
+struct TemplateState {
+    field: Option<XfaField>,
+    page: Option<XfaPage>,
+    in_items: bool,
+    option_text: String,
+    option_value: String,
+}
+
+/// Set a field's value from the datasets, by its exact binding or else by its name.
+fn apply_dataset_value(field: &mut XfaField, values: &HashMap<String, String>) {
+    if let Some(value) = values.get(&field.binding) {
+        field.value = Some(value.clone());
+        return;
+    }
+    // Try partial match (XFA bindings can be complex) ~keep
+    let suffix = format!(".{}[0]", field.name);
+    if let Some((_, value)) = values.iter().find(|(binding, _)| binding.ends_with(&suffix)) {
+        field.value = Some(value.clone());
+    }
+}
+
 impl XfaParser {
     /// Create a new parser.
     pub fn new() -> Self {
@@ -310,138 +333,13 @@ impl XfaParser {
         let mut reader = Reader::from_str(xml);
         reader.config_mut().trim_text(true);
 
-        let mut current_field: Option<XfaField> = None;
-        let mut current_page: Option<XfaPage> = None;
-        let mut in_items = false;
-        let mut current_option_text = String::new();
-        let mut current_option_value = String::new();
+        let mut state = TemplateState::default();
 
         loop {
             match reader.read_event() {
-                Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
-                    let local_name = e.local_name().as_ref().to_string();
-
-                    match local_name.as_str() {
-                        "subform" => {
-                            let name = self.get_attribute(e, "name");
-                            if let Some(name) = name {
-                                self.binding_parts.push(format!("{}[0]", name));
-
-                                if name.contains("Page") || current_page.is_none() {
-                                    current_page = Some(XfaPage {
-                                        name,
-                                        ..Default::default()
-                                    });
-                                }
-                            }
-                        }
-                        "field" => {
-                            let name = self.get_attribute(e, "name").unwrap_or_default();
-                            let mut binding = self.binding_parts.join(".");
-                            if !binding.is_empty() {
-                                binding.push('.');
-                            }
-                            binding.push_str(&format!("{}[0]", name));
-
-                            let mut field = XfaField::new(&name, binding);
-
-                            if let Some(w) = self.get_attribute(e, "w") {
-                                field.width = self.parse_dimension(&w);
-                            }
-                            if let Some(h) = self.get_attribute(e, "h") {
-                                field.height = self.parse_dimension(&h);
-                            }
-                            if let Some(x) = self.get_attribute(e, "x") {
-                                field.x = self.parse_dimension(&x);
-                            }
-                            if let Some(y) = self.get_attribute(e, "y") {
-                                field.y = self.parse_dimension(&y);
-                            }
-
-                            current_field = Some(field);
-                        }
-                        "textEdit" | "numericEdit" | "dateTimeEdit" | "checkButton" | "choiceList" | "button"
-                        | "signature" | "imageEdit" | "barcode" => {
-                            if let Some(ref mut field) = current_field {
-                                field.field_type = XfaFieldType::from_xfa_name(&local_name);
-                            }
-                        }
-                        "items" => {
-                            in_items = true;
-                        }
-                        "text" => {}
-                        "caption" => {}
-                        "toolTip" => {}
-                        _ => {}
-                    }
-
-                    self.context_stack.push(local_name);
-                }
-                Ok(Event::Text(e)) => {
-                    let text = e.xml11_content().to_string();
-
-                    if let Some(parent) = self.context_stack.last() {
-                        if in_items && parent == "text" {
-                            current_option_text = text.clone();
-                            current_option_value = text;
-                        } else if let Some(ref mut field) = current_field {
-                            match parent.as_str() {
-                                "caption" | "text" => {
-                                    if field.caption.is_none()
-                                        && !in_items
-                                        && self.context_stack.iter().any(|s| s == "caption")
-                                    {
-                                        field.caption = Some(text);
-                                    }
-                                }
-                                "toolTip" => {
-                                    field.tooltip = Some(text);
-                                }
-                                "value" => {
-                                    if field.default_value.is_none() {
-                                        field.default_value = Some(text);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
-                Ok(Event::End(ref e)) => {
-                    let local_name = e.local_name().as_ref().to_string();
-
-                    match local_name.as_str() {
-                        "subform" => {
-                            self.binding_parts.pop();
-                        }
-                        "field" => {
-                            if let Some(field) = current_field.take() {
-                                self.form.fields.push(field.clone());
-                                if let Some(ref mut page) = current_page {
-                                    page.fields.push(field);
-                                }
-                            }
-                        }
-                        "items" => {
-                            in_items = false;
-                        }
-                        "text" => {
-                            if in_items {
-                                if let Some(ref mut field) = current_field {
-                                    field.options.push(XfaOption {
-                                        text: current_option_text.clone(),
-                                        value: current_option_value.clone(),
-                                    });
-                                }
-                                current_option_text.clear();
-                                current_option_value.clear();
-                            }
-                        }
-                        _ => {}
-                    }
-
-                    self.context_stack.pop();
-                }
+                Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => self.open_template_element(e, &mut state),
+                Ok(Event::Text(e)) => self.read_template_text(e.xml11_content().to_string(), &mut state),
+                Ok(Event::End(ref e)) => self.close_template_element(e.local_name().as_ref(), &mut state),
                 Ok(Event::Eof) => break,
                 Err(e) => {
                     return Err(Error::InvalidPdf(format!("XFA template parse error: {}", e)));
@@ -450,13 +348,138 @@ impl XfaParser {
             }
         }
 
-        if let Some(page) = current_page
+        if let Some(page) = state.page
             && !page.fields.is_empty()
         {
             self.form.pages.push(page);
         }
 
         Ok(())
+    }
+
+    /// Handle a start or empty element of the template packet.
+    fn open_template_element(&mut self, e: &quick_xml::events::BytesStart<'_>, state: &mut TemplateState) {
+        let local_name = e.local_name().as_ref().to_string();
+
+        match local_name.as_str() {
+            "subform" => self.open_subform(e, state),
+            "field" => state.field = Some(self.new_template_field(e)),
+            "textEdit" | "numericEdit" | "dateTimeEdit" | "checkButton" | "choiceList" | "button" | "signature"
+            | "imageEdit" | "barcode" => {
+                if let Some(ref mut field) = state.field {
+                    field.field_type = XfaFieldType::from_xfa_name(&local_name);
+                }
+            }
+            "items" => state.in_items = true,
+            _ => {}
+        }
+
+        self.context_stack.push(local_name);
+    }
+
+    /// Extend the binding path with a named subform, which may also start a page.
+    fn open_subform(&mut self, e: &quick_xml::events::BytesStart<'_>, state: &mut TemplateState) {
+        let Some(name) = self.get_attribute(e, "name") else {
+            return;
+        };
+        self.binding_parts.push(format!("{}[0]", name));
+
+        if name.contains("Page") || state.page.is_none() {
+            state.page = Some(XfaPage {
+                name,
+                ..Default::default()
+            });
+        }
+    }
+
+    /// Build the field described by a `field` element and its geometry attributes.
+    fn new_template_field(&self, e: &quick_xml::events::BytesStart<'_>) -> XfaField {
+        let name = self.get_attribute(e, "name").unwrap_or_default();
+        let mut binding = self.binding_parts.join(".");
+        if !binding.is_empty() {
+            binding.push('.');
+        }
+        binding.push_str(&format!("{}[0]", name));
+
+        let mut field = XfaField::new(&name, binding);
+
+        let dimension = |key| self.get_attribute(e, key).map(|value| self.parse_dimension(&value));
+        if let Some(width) = dimension("w") {
+            field.width = width;
+        }
+        if let Some(height) = dimension("h") {
+            field.height = height;
+        }
+        if let Some(x) = dimension("x") {
+            field.x = x;
+        }
+        if let Some(y) = dimension("y") {
+            field.y = y;
+        }
+
+        field
+    }
+
+    /// Assign character data to the pending option or the current field, by its parent element.
+    fn read_template_text(&self, text: String, state: &mut TemplateState) {
+        let Some(parent) = self.context_stack.last() else {
+            return;
+        };
+
+        if state.in_items && parent == "text" {
+            state.option_text = text.clone();
+            state.option_value = text;
+            return;
+        }
+        let Some(ref mut field) = state.field else {
+            return;
+        };
+
+        match parent.as_str() {
+            "caption" | "text" => {
+                if field.caption.is_none() && !state.in_items && self.context_stack.iter().any(|s| s == "caption") {
+                    field.caption = Some(text);
+                }
+            }
+            "toolTip" => field.tooltip = Some(text),
+            "value" => {
+                if field.default_value.is_none() {
+                    field.default_value = Some(text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Handle an end element of the template packet.
+    fn close_template_element(&mut self, local_name: &str, state: &mut TemplateState) {
+        match local_name {
+            "subform" => {
+                self.binding_parts.pop();
+            }
+            "field" => {
+                if let Some(field) = state.field.take() {
+                    self.form.fields.push(field.clone());
+                    if let Some(ref mut page) = state.page {
+                        page.fields.push(field);
+                    }
+                }
+            }
+            "items" => state.in_items = false,
+            "text" if state.in_items => {
+                if let Some(ref mut field) = state.field {
+                    field.options.push(XfaOption {
+                        text: state.option_text.clone(),
+                        value: state.option_value.clone(),
+                    });
+                }
+                state.option_text.clear();
+                state.option_value.clear();
+            }
+            _ => {}
+        }
+
+        self.context_stack.pop();
     }
 
     /// Parse the datasets packet.
@@ -504,33 +527,10 @@ impl XfaParser {
 
     /// Apply dataset values to fields.
     fn apply_dataset_values(&mut self) {
-        for field in &mut self.form.fields {
-            if let Some(value) = self.form.dataset_values.get(&field.binding) {
-                field.value = Some(value.clone());
-            } else {
-                // Try partial match (XFA bindings can be complex) ~keep
-                for (binding, value) in &self.form.dataset_values {
-                    if binding.ends_with(&format!(".{}[0]", field.name)) {
-                        field.value = Some(value.clone());
-                        break;
-                    }
-                }
-            }
-        }
-
-        for page in &mut self.form.pages {
-            for field in &mut page.fields {
-                if let Some(value) = self.form.dataset_values.get(&field.binding) {
-                    field.value = Some(value.clone());
-                } else {
-                    for (binding, value) in &self.form.dataset_values {
-                        if binding.ends_with(&format!(".{}[0]", field.name)) {
-                            field.value = Some(value.clone());
-                            break;
-                        }
-                    }
-                }
-            }
+        let values = &self.form.dataset_values;
+        let page_fields = self.form.pages.iter_mut().flat_map(|page| page.fields.iter_mut());
+        for field in self.form.fields.iter_mut().chain(page_fields) {
+            apply_dataset_value(field, values);
         }
     }
 
