@@ -362,13 +362,31 @@ fn is_direct_decoder_path(path: &str) -> bool {
         && (path.ends_with("Decoder::new") || path.ends_with("Decoder::new_without_file_header")))
 }
 
+/// A module that only test builds compile: named `tests`, or gated by `cfg(test)` or
+/// `cfg(all(test, ..))`. `any(test, ..)` and `not(test)` also compile outside tests.
+fn is_test_only_module(item: &syn::ItemMod) -> bool {
+    fn only_in_tests(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::List(list) if list.path.is_ident("all") => list
+                .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .is_ok_and(|inner| inner.iter().any(only_in_tests)),
+            _ => false,
+        }
+    }
+    item.ident == "tests"
+        || item.attrs.iter().any(|attr| {
+            attr.path().is_ident("cfg") && attr.parse_args::<syn::Meta>().is_ok_and(|meta| only_in_tests(&meta))
+        })
+}
+
 struct UseAliasVisitor {
     aliases: UseAliases,
 }
 
 impl<'ast> syn::visit::Visit<'ast> for UseAliasVisitor {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident != "tests" && item.ident != "test_support" {
+        if !is_test_only_module(item) {
             syn::visit::visit_item_mod(self, item);
         }
     }
@@ -395,7 +413,7 @@ struct DecoderCallVisitor<'a> {
 
 impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident != "tests" && item.ident != "test_support" {
+        if !is_test_only_module(item) {
             syn::visit::visit_item_mod(self, item);
         }
     }
@@ -746,4 +764,33 @@ fn flatten_alpha_ignores_a_faint_dark_shadow_around_light_ink() {
         .into_rgb8();
     assert_eq!(flattened.get_pixel(0, 5).0, [0, 0, 0], "the canvas is black");
     assert_eq!(flattened.get_pixel(10, 10).0, [250, 250, 250], "the light ink is kept");
+}
+
+#[test]
+fn source_audit_skips_only_modules_that_exist_in_test_builds_alone() {
+    let call = "fn read(bytes: &[u8]) { let _ = image::load_from_memory(bytes); }";
+    let wrap = |gate: &str| format!("{gate}\nmod support {{ {call} }}");
+    for skipped in [
+        "#[cfg(test)]",
+        "#[cfg(all(test, feature = \"ocr\"))]",
+        "#[cfg(all(feature = \"ocr\", test))]",
+    ] {
+        assert!(
+            direct_decoder_calls(&wrap(skipped)).is_empty(),
+            "{skipped} is test-only"
+        );
+    }
+    for reported in [
+        "",
+        "#[cfg(any(test, feature = \"x\"))]",
+        "#[cfg(not(test))]",
+        "#[cfg(feature = \"x\")]",
+        "#[cfg(all(feature = \"x\", not(test)))]",
+    ] {
+        assert_eq!(
+            direct_decoder_calls(&wrap(reported)).len(),
+            1,
+            "{reported:?} compiles outside tests"
+        );
+    }
 }
