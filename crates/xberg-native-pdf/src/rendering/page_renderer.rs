@@ -95,7 +95,9 @@ pub(super) use raster_budget::straight_rgb8_in_place;
 #[cfg(test)]
 pub(super) use raster_budget::{PNG_FIXED_OVERHEAD, RGBA_AND_PNG_BYTES_PER_PIXEL};
 use raster_budget::{declares_spot_soft_mask, encode_png, fit_png_dpi, raster_dimensions, resize_rgba};
-use region_snapshot::{PaintSnapshot, PixelRect, RgbaSnapshot, path_paint_bounds};
+use region_snapshot::{
+    PaintSnapshot, PixelRect, RgbaSnapshot, clip_paint_bounds, image_paint_bounds, path_paint_bounds,
+};
 
 /// Which path-paint side(s) [`PageRenderer::pipeline_resolve_paint_gs`]
 /// should resolve for the current operator.
@@ -714,12 +716,13 @@ impl PageRenderer {
         self.fonts.clear();
         self.ext_g_state_fonts.clear();
         self.color_spaces.clear();
-        // The qcms transform cache is per-page: dropping every entry
-        // keeps memory bounded when the renderer is reused across many
-        // pages with distinct /OutputIntents profiles, while still
-        // amortising transform construction across paints within a
-        // single page. ~keep
+        // The renderer's qcms cache is per-page, so reusing the renderer on
+        // another document cannot hit a stale reference. Behind it the
+        // document's bounded cache keeps profiles and transforms across
+        // pages. ~keep
         self.icc_transform_cache.clear();
+        self.icc_transform_cache
+            .attach_document(std::sync::Arc::clone(&doc.icc_cache));
         self.smask_alpha_cache = None;
         // Reset the H3b silent-K=0 warning latch so a new page's first
         // RGB-to-CMYK fallback under a declared-but-unparseable
@@ -767,7 +770,7 @@ impl PageRenderer {
         let mut dpi = *admitted_dpi;
         let admitted_png = png_budget
             .map(|budget| {
-                let resources = doc.get_page_resources(page_num)?;
+                let resources = doc.get_page_resources_shared(page_num)?;
                 let spots = self.page_sidecar_spots(doc, page_num, &resources);
                 // Top-level mask snapshots can be outside a reservation scope. Keep their
                 // preflight allowance for ink pages. Group and paint workspace is checked
@@ -799,7 +802,7 @@ impl PageRenderer {
 
         let (resources, admitted_spots) = match admitted_png {
             Some((resources, spots)) => (resources, Some(spots)),
-            None => (doc.get_page_resources(page_num)?, None),
+            None => (doc.get_page_resources_shared(page_num)?, None),
         };
         self.load_resources(doc, &resources)?;
 
@@ -936,7 +939,7 @@ impl PageRenderer {
             tracing::debug!("Loading resources, keys: {:?}", res_dict.keys());
             if let Some(font_obj) = res_dict.get("Font") {
                 tracing::debug!("Found Font resource");
-                let font_dict_obj = doc.resolve_object(font_obj)?;
+                let font_dict_obj = doc.resolve_borrowed(font_obj)?;
                 if let Some(font_dict) = font_dict_obj.as_dict() {
                     for (name, f_obj) in font_dict {
                         match doc.get_or_load_font_for_rendering(f_obj) {
@@ -967,7 +970,7 @@ impl PageRenderer {
 
             if let Some(cs_obj) = res_dict.get("ColorSpace") {
                 tracing::debug!("Found ColorSpace resource");
-                let cs_dict_obj = doc.resolve_object(cs_obj)?;
+                let cs_dict_obj = doc.resolve_borrowed(cs_obj)?;
                 if let Some(cs_dict) = cs_dict_obj.as_dict() {
                     for (name, o) in cs_dict {
                         if let Ok(resolved_cs) = doc.resolve_object(o) {
@@ -1246,12 +1249,12 @@ impl PageRenderer {
         // resource dict once at the top of the operator loop and keeping a
         // borrow into it collapses the per-`gs` work to a small `get` +
         // resolve of just the inner state dict. ~keep
-        let ext_g_state_resolved: Option<Object> = match resources {
-            Object::Dictionary(rd) => rd.get("ExtGState").and_then(|o| doc.resolve_object(o).ok()),
+        let ext_g_state_resolved = match resources {
+            Object::Dictionary(rd) => rd.get("ExtGState").and_then(|o| doc.resolve_borrowed(o).ok()),
             _ => None,
         };
         let ext_g_states: Option<&std::collections::HashMap<String, Object>> =
-            ext_g_state_resolved.as_ref().and_then(|o| o.as_dict());
+            ext_g_state_resolved.as_deref().and_then(|o| o.as_dict());
         let env = OpEnv {
             base_transform,
             doc,
@@ -1553,7 +1556,7 @@ impl PageRenderer {
         // stream body, which `as_dict()` alone would drop. ~keep
         let shading_obj = if let Object::Dictionary(res_dict) = resources {
             if let Some(shading_res) = res_dict.get("Shading") {
-                let resolved = doc.resolve_object(shading_res)?;
+                let resolved = doc.resolve_borrowed(shading_res)?;
                 if let Some(shadings) = resolved.as_dict() {
                     if let Some(sh_obj) = shadings.get(name) {
                         Some(doc.resolve_object(sh_obj)?)
@@ -2017,7 +2020,7 @@ impl PageRenderer {
     /// [`Self::xobject_paints_spot_colours`] for the named shading's `/ColorSpace` (§8.7.4.5.1).
     pub(super) fn shading_paints_spot_colours(&self, name: &str, resources: &Object, doc: &PdfDocument) -> bool {
         let lookup = || -> Option<bool> {
-            let shadings = doc.resolve_object(resources.as_dict()?.get("Shading")?).ok()?;
+            let shadings = doc.resolve_borrowed(resources.as_dict()?.get("Shading")?).ok()?;
             let shading = doc.resolve_object(shadings.as_dict()?.get(name)?).ok()?;
             Some(space_paints_spot_colours(
                 shading.as_dict()?.get("ColorSpace")?,
@@ -2205,7 +2208,7 @@ impl PageRenderer {
         resources: &Object,
         doc: &PdfDocument,
     ) -> Option<(Object, String)> {
-        let shadings = doc.resolve_object(resources.as_dict()?.get("Shading")?).ok()?;
+        let shadings = doc.resolve_borrowed(resources.as_dict()?.get("Shading")?).ok()?;
         let shading = doc.resolve_object(shadings.as_dict()?.get(name)?).ok()?;
         let space = resolve_named_space(shading.as_dict()?.get("ColorSpace")?, resources, doc);
         let plan = SpotImagePlan::new(&space, resources, doc)?;
@@ -2287,7 +2290,7 @@ impl PageRenderer {
         let Some(group) = resources.as_dict().and_then(|dict| dict.get("Pattern")) else {
             return Ok(None);
         };
-        let group = doc.resolve_object(group)?;
+        let group = doc.resolve_borrowed(group)?;
         let Some(entry) = group.as_dict().and_then(|map| map.get(name)) else {
             return Ok(None);
         };
@@ -2733,7 +2736,7 @@ impl PageRenderer {
         let Some(group) = resources.as_dict().and_then(|dict| dict.get("Pattern")) else {
             return Ok(false);
         };
-        let group = doc.resolve_object(group)?;
+        let group = doc.resolve_borrowed(group)?;
         let Some(entry) = group.as_dict().and_then(|map| map.get(name)) else {
             return Ok(false);
         };
@@ -2827,7 +2830,7 @@ impl PageRenderer {
         let Some(pattern_group) = res_dict.get("Pattern") else {
             return Ok(false);
         };
-        let pattern_group = doc.resolve_object(pattern_group)?;
+        let pattern_group = doc.resolve_borrowed(pattern_group)?;
         let Some(pattern_map) = pattern_group.as_dict() else {
             return Ok(false);
         };
@@ -2886,8 +2889,8 @@ impl PageRenderer {
         // Own the pattern's resource dict before releasing the borrow on
         // `pattern_obj` (needed again to decode the stream). ~keep
         let pattern_resources = match pdict.get("Resources") {
-            Some(r) => doc.resolve_object(r)?,
-            None => resources.clone(),
+            Some(r) => doc.resolve_borrowed(r)?,
+            None => crate::document::ResolvedObject::Direct(resources),
         };
 
         let t = base_transform.pre_concat(pattern_matrix);
@@ -3331,7 +3334,7 @@ impl PageRenderer {
         // so the pre-fill can consult the Form's /Group /CS for
         // 5+ component DeviceN backdrops (the n=1/3/4 device-family
         // cases don't need the Group CS — array length disambiguates). ~keep
-        let form_obj = match doc.load_object(smask.form_ref) {
+        let form_obj = match doc.load_object_shared(smask.form_ref) {
             Ok(o) => o,
             Err(_) => {
                 snapshot.restore(pixmap);
@@ -3339,7 +3342,7 @@ impl PageRenderer {
             }
         };
 
-        let (form_dict, form_data) = match &form_obj {
+        let (form_dict, form_data) = match &*form_obj {
             Object::Stream { dict, .. } => {
                 // Decode through the encryption layer if present, the
                 // same way render_form_xobject does at the main
@@ -3410,8 +3413,8 @@ impl PageRenderer {
 
         let form_resources_obj = form_dict
             .get("Resources")
-            .and_then(|r| doc.resolve_object(r).ok())
-            .unwrap_or_else(|| resources.clone());
+            .and_then(|r| doc.resolve_borrowed(r).ok())
+            .unwrap_or(crate::document::ResolvedObject::Direct(resources));
 
         // Render the form using the page's base transform: §11.6.5.2
         // mandates the mask be evaluated in the device space in effect
@@ -3690,7 +3693,7 @@ impl PageRenderer {
                                 let old_ext_g_state_fonts = self.ext_g_state_fonts.clone();
                                 let old_cs = self.color_spaces.clone();
                                 if let Some(res) = dict.get("Resources") {
-                                    let res_obj = match doc.resolve_object(res) {
+                                    let res_obj = match doc.resolve_borrowed(res) {
                                         Ok(res_obj) => res_obj,
                                         Err(error) => {
                                             tracing::debug!(
@@ -5334,8 +5337,8 @@ fn type3_font_matrix(font_dict: &HashMap<String, Object>) -> Transform {
 /// non-stream object or on decode failure, so the caller skips the glyph.
 fn decode_type3_charproc(doc: &PdfDocument, obj: &Object) -> Option<Vec<u8>> {
     if let Some(obj_ref) = obj.as_reference() {
-        let resolved = doc.load_object(obj_ref).ok()?;
-        if matches!(resolved, Object::Stream { .. }) {
+        let resolved = doc.load_object_shared(obj_ref).ok()?;
+        if matches!(*resolved, Object::Stream { .. }) {
             return doc.decode_stream_with_encryption(&resolved, obj_ref).ok();
         }
         return None;
@@ -6345,7 +6348,7 @@ fn resolve_named_space(space: &Object, resources: &Object, doc: &PdfDocument) ->
     resources
         .as_dict()
         .and_then(|dict| dict.get("ColorSpace"))
-        .and_then(|spaces| doc.resolve_object(spaces).ok())
+        .and_then(|spaces| doc.resolve_borrowed(spaces).ok())
         .and_then(|spaces| spaces.as_dict()?.get(space_name).cloned())
         .and_then(|entry| doc.resolve_object(&entry).ok())
         .unwrap_or(space)

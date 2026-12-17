@@ -4,6 +4,8 @@ import { xbergStarlightConfig } from "@xberg-io/docs-theme";
 import { defineConfig } from "astro/config";
 import starlightLlmsTxt from "starlight-llms-txt";
 
+const site = "https://docs.xberg.io";
+
 const API_LANGUAGES = [
   { label: "Python", slug: "reference/api-python" },
   { label: "TypeScript / Node.js", slug: "reference/api-typescript" },
@@ -23,7 +25,7 @@ const API_LANGUAGES = [
 ];
 
 export default defineConfig({
-  site: "https://docs.xberg.io",
+  site,
   // Section roots are Starlight sidebar groups, not pages, so they would 404.
   // Redirect each index-less section root to its first page. ~keep
   redirects: {
@@ -44,6 +46,7 @@ export default defineConfig({
           "bindings for 15 languages.",
         githubUrl: "https://github.com/xberg-io/xberg",
         editBaseUrl: "https://github.com/xberg-io/xberg/edit/main/docs-site/",
+        ogImage: new URL("/assets/xberg-docs-social.png", site).href,
         plugins: [
           starlightLlmsTxt({
             customSets: [

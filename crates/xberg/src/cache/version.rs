@@ -193,7 +193,13 @@
 /// Invalidate cached PDFs whose content stream over 256 KiB held a dictionary or hex string that never closes, which hid the colour and the matrix after it from the text pass (#4150). ~keep
 /// Invalidate cached PDFs with sheared text measured too wide or a small-caps title printed twice (#4323). ~keep
 /// Invalidate cached plain-text PDF results that started a new paragraph where a sentence ran from the foot of one column to the top of the next (#4205). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 90;
+/// Invalidate cached PDFs for the golden-output set gaining the `cm`-wrapped marked-content page (#3697). ~keep
+/// Invalidate cached PDF images whose `/SMask` was returned as a second image and left out of the image it masks (#4344). ~keep
+/// Invalidate cached PDFs with no text layer whose document node boxes were left in OCR raster pixels (#4347). ~keep
+/// Invalidate cached Markdown reads of those PDFs whose node boxes the document-global heading pass left in pixels (#4347). ~keep
+/// Invalidate cached HTML results whose tables lost their header roles or script annotations because a second source reading did not line up with the conversion (#3861). ~keep
+/// Invalidate cached LaTeX results whose `\title`, `\author` or `\date` kept inline markup, a `\thanks` or `\footnote` note or a `\texorpdfstring` pair (#4312). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 96;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -422,6 +428,7 @@ mod tests {
         (87, "5a16f5654f33c664164a2e46d60f3d6a6a0b04538e6016c9a0bc5cc90055f133"),
         (88, "111ea6a196cde2c689dbc97fb8a919229e0edb68f8688560521ff04fa6b1cbb3"),
         (89, "ac23140f891d32522280fbb930a8708b83a4af41d7b2f1ba536b4afd39b52333"),
+        (96, "73e6b98bee12937840ea4aa98eecd7d0ac3112d6c63af05d2c12cade0b64658b"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps

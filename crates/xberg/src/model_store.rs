@@ -33,6 +33,7 @@ pub(crate) struct Trust {
 }
 
 impl Trust {
+    #[cfg(model_download)]
     pub(crate) fn current() -> Self {
         Self {
             owner: 0,
@@ -43,7 +44,7 @@ impl Trust {
 
     /// The current user as the trusted owner and a different effective user, without the kernel
     /// access probe the real user would fail, so a test can seal and verify a store it owns.
-    #[cfg(test)]
+    #[cfg(all(test, model_download))]
     pub(crate) fn standing_in_for_root() -> Self {
         let me = effective_uid();
         Self {
@@ -79,9 +80,15 @@ fn writable_by_effective_user(path: &Path) -> bool {
     let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return true;
     };
+    // bionic's faccessat takes no flags and defines no AT_EACCESS; the check there uses the
+    // process credentials, which is the effective user on a non-setuid app.
+    #[cfg(target_os = "android")]
+    let flags = 0;
+    #[cfg(not(target_os = "android"))]
+    let flags = libc::AT_EACCESS;
     // SAFETY: `c_path` is a valid NUL-terminated string that outlives the call; faccessat reads
     // it and writes nothing.
-    let result = unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, libc::AT_EACCESS) };
+    let result = unsafe { libc::faccessat(libc::AT_FDCWD, c_path.as_ptr(), libc::W_OK, flags) };
     if result == 0 {
         return true;
     }
