@@ -922,8 +922,16 @@ pub(super) fn execute_final_chunking(
             .vector_stages
             .as_ref()
             .map_or(config, |split| &split.chunking_pass);
+        let failure_mark = crate::chunking::tokenizer_failure_mark();
         execute_chunking_with_memo(result, pass_config, heading_source_override, &provisional.memo)?;
+        let final_pass_failed = crate::chunking::tokenizer_failure_since(failure_mark).is_some();
         if let Some(mut processed) = processed {
+            // The warning says token_count is unset: counts the provisional pass measured must not stand beside it.
+            if final_pass_failed {
+                for chunk in &mut processed {
+                    chunk.metadata.token_count = None;
+                }
+            }
             match result.chunks.as_mut() {
                 Some(fresh) if provisional.fingerprint.as_deref() == Some(chunk_fingerprints(fresh).as_slice()) => {
                     result.chunks = Some(processed);
@@ -2444,6 +2452,81 @@ mod tests {
             assert_eq!(chunk.metadata.token_count, None, "{:?}", chunk.content);
             assert!(chunk.content.chars().count() <= 60, "{:?}", chunk.content);
         }
+        assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
+    }
+
+    /// Counts words until `broken` is set, then reports zero for everything but the registration probe.
+    #[cfg(feature = "chunking-tokenizers")]
+    struct SwitchTokenizer {
+        broken: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::Plugin for SwitchTokenizer {
+        fn name(&self) -> &str {
+            "switch-tokenizer"
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> crate::Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> crate::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    impl crate::plugins::TokenizerBackend for SwitchTokenizer {
+        fn count_tokens(&self, text: &str) -> usize {
+            if text != "a" && self.broken.load(std::sync::atomic::Ordering::SeqCst) {
+                return 0;
+            }
+            text.split_whitespace().count()
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn a_final_pass_that_fails_discards_the_counts_of_the_provisional_pass() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        let broken = std::sync::Arc::new(AtomicBool::new(false));
+        crate::plugins::register_tokenizer_backend(std::sync::Arc::new(SwitchTokenizer { broken: broken.clone() }))
+            .unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            chunking: Some(crate::core::config::ChunkingConfig {
+                max_characters: 60,
+                overlap: 0,
+                sizing: crate::core::config::ChunkSizing::Tokenizer {
+                    model: "switch-tokenizer".to_string(),
+                    cache_dir: None,
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut result = ExtractedDocument {
+            content: "A short sentence of five words.".to_string(),
+            mime_type: std::borrow::Cow::Borrowed("text/plain"),
+            ..Default::default()
+        };
+
+        let provisional = execute_provisional_chunking(&mut result, &config, None, true).unwrap();
+        let counted = result.chunks.as_ref().expect("provisional chunks");
+        assert!(counted.iter().all(|chunk| chunk.metadata.token_count.is_some()));
+        broken.store(true, Ordering::SeqCst);
+        execute_final_chunking(&mut result, &config, None, provisional).unwrap();
+
+        let chunks = result.chunks.expect("chunks must be produced");
+        assert!(!chunks.is_empty());
+        assert!(
+            chunks.iter().all(|chunk| chunk.metadata.token_count.is_none()),
+            "{chunks:#?}"
+        );
         assert_eq!(result.processing_warnings.len(), 1, "{:?}", result.processing_warnings);
     }
 
