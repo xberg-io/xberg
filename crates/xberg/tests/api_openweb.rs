@@ -351,6 +351,58 @@ mod slow_fixture_extractor {
         }
     }
 
+    const FAILING_FIXTURE_NAME: &str = "router-test-failing-fixture-4282";
+
+    /// Fails every extraction with the error it was built with.
+    struct FailingFixtureExtractor(fn() -> xberg::XbergError);
+
+    impl Plugin for FailingFixtureExtractor {
+        fn name(&self) -> &str {
+            FAILING_FIXTURE_NAME
+        }
+        fn version(&self) -> String {
+            "1.0.0".to_string()
+        }
+        fn initialize(&self) -> Result<()> {
+            Ok(())
+        }
+        fn shutdown(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl DocumentExtractor for FailingFixtureExtractor {
+        async fn extract(&self, _input: ExtractInput, _config: &ExtractionConfig) -> Result<ExtractedDocument> {
+            Err((self.0)())
+        }
+
+        fn supported_mime_types(&self) -> &[&str] {
+            &[SLOW_FIXTURE_MIME]
+        }
+
+        fn priority(&self) -> i32 {
+            i32::MAX
+        }
+    }
+
+    /// Unregisters the failing fixture on drop, like [`FixtureGuard`].
+    pub(crate) struct FailingFixtureGuard;
+
+    impl FailingFixtureGuard {
+        pub(crate) fn register(error: fn() -> xberg::XbergError) -> Self {
+            xberg::plugins::register_document_extractor(Arc::new(FailingFixtureExtractor(error)))
+                .expect("failing fixture extractor registration must succeed");
+            Self
+        }
+    }
+
+    impl Drop for FailingFixtureGuard {
+        fn drop(&mut self) {
+            let _ = xberg::plugins::unregister_document_extractor(FAILING_FIXTURE_NAME);
+        }
+    }
+
     /// RAII guard that unregisters the fixture extractor even if an assertion
     /// panics, so a failing test run can't leak global registry state into
     /// tests that follow it.
@@ -416,7 +468,7 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
 
     assert_eq!(
         response.status(),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::GATEWAY_TIMEOUT,
         "a 1s configured extraction_timeout_secs must end the never-finishing extraction"
     );
 
@@ -430,6 +482,75 @@ async fn test_openweb_process_honors_configured_extraction_timeout_not_hard_defa
         message.contains("(limit: 1000ms)"),
         "the limit that fired must be the configured 1s: {message}"
     );
+}
+
+/// A security-limit refusal from an extractor reaches `PUT /process` as 422, not 500.
+#[serial_test::serial]
+#[tokio::test]
+async fn test_openweb_process_maps_a_security_refusal_to_422() {
+    use slow_fixture_extractor::{FailingFixtureGuard, SLOW_FIXTURE_MIME};
+
+    let _guard = FailingFixtureGuard::register(|| xberg::XbergError::security("zip bomb"));
+    let app = create_router(ExtractionConfig::default());
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/process")
+                .header("content-type", SLOW_FIXTURE_MIME)
+                .header("X-Filename", "refused.bin")
+                .body(Body::from(vec![0u8; 16]))
+                .expect("Failed to create HTTP request body"),
+        )
+        .await
+        .expect("Failed to send HTTP request");
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize JSON response");
+    assert_eq!(json["error_type"], "SecurityError");
+    assert_eq!(json["status_code"], 422);
+}
+
+/// A missing optional dependency reaches `POST /v1/convert/file` as 501, not 500.
+#[serial_test::serial]
+#[tokio::test]
+async fn test_openweb_docling_maps_a_missing_dependency_to_501() {
+    use slow_fixture_extractor::{FailingFixtureGuard, SLOW_FIXTURE_MIME};
+
+    let _guard = FailingFixtureGuard::register(|| xberg::XbergError::MissingDependency("tesseract".to_string()));
+    let app = create_router(ExtractionConfig::default());
+
+    let boundary = "----boundary";
+    let body_content = format!(
+        "--{boundary}\r\n\
+         Content-Disposition: form-data; name=\"files\"; filename=\"refused.bin\"\r\n\
+         Content-Type: {SLOW_FIXTURE_MIME}\r\n\
+         \r\n\
+         body\r\n\
+         --{boundary}--\r\n"
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/convert/file")
+                .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+                .body(Body::from(body_content))
+                .expect("Failed to create HTTP request body"),
+        )
+        .await
+        .expect("Failed to send HTTP request");
+
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("Failed to read HTTP response body");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("Failed to deserialize JSON response");
+    assert_eq!(json["error_type"], "MissingDependencyError");
 }
 
 /// Test that the external engine response structure matches what OpenWebUI expects.

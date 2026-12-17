@@ -45,6 +45,19 @@ pub struct CaptioningConfig {
     pub alt_text: CaptionAltTextMode,
 }
 
+/// Gives every optional field the value serde fills in when it is omitted. Generated
+/// bindings take their defaults from this impl; without it they fall back to zero values.
+impl Default for CaptioningConfig {
+    fn default() -> Self {
+        Self {
+            llm: super::llm::LlmConfig::default(),
+            prompt: None,
+            min_image_area: CaptioningConfig::default_min_image_area(),
+            alt_text: CaptionAltTextMode::default(),
+        }
+    }
+}
+
 impl CaptioningConfig {
     /// Default [`Self::min_image_area`]: 1000 px.
     ///
@@ -58,6 +71,17 @@ impl CaptioningConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_matches_the_values_of_omitted_fields() {
+        let omitted: CaptioningConfig = serde_json::from_value(serde_json::json!({ "llm": { "model": "" } }))
+            .expect("only required fields are set");
+
+        assert_eq!(
+            serde_json::to_value(CaptioningConfig::default()).unwrap(),
+            serde_json::to_value(omitted).unwrap()
+        );
+    }
 
     #[test]
     fn alt_text_defaults_to_preserve_when_omitted() {
