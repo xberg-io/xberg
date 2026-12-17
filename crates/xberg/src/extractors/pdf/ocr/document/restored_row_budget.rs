@@ -111,9 +111,9 @@ impl OcrWords {
         if need.is_empty() || need.len() > self.words.len() {
             return false;
         }
-        let Some(start) = (0..=self.words.len() - need.len()).find(|&at| {
-            self.words[at..at + need.len()] == need[..] && !self.used[at..at + need.len()].contains(&true)
-        }) else {
+        let Some(start) = (0..=self.words.len() - need.len())
+            .find(|&at| self.words[at..at + need.len()] == need[..] && !self.used[at..at + need.len()].contains(&true))
+        else {
             return false;
         };
         self.used[start..start + need.len()].fill(true);
