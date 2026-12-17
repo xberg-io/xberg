@@ -597,7 +597,11 @@ async fn extract_batch_sequential<I: BatchInputRef>(
     for (index, input) in inputs.into_iter().enumerate() {
         let source = input_source(input.input());
         let resolved_config = resolve_input_config(&input, config)?;
-        let item = Box::pin(extract_one_resolved(input.into_input(), &resolved_config, index));
+        let item = Box::pin(cacheability::scope_batch_item(extract_one_resolved(
+            input.into_input(),
+            &resolved_config,
+            index,
+        )));
 
         #[cfg(feature = "otel")]
         let item_result = item.instrument(crate::telemetry::spans::batch_item_span(index)).await;
@@ -1168,7 +1172,7 @@ where
         let future = task(item);
         #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
         let future = crate::plugins::registry::inherit_test_ocr_backend(future);
-        tasks.spawn(cacheability::inherit(future));
+        tasks.spawn(cacheability::inherit_batch_item(future));
     }
 
     let mut completed = Vec::with_capacity(tasks.len() + pending.len());
@@ -1182,7 +1186,7 @@ where
             let future = task(next);
             #[cfg(all(test, feature = "pdf", feature = "ocr-pipeline"))]
             let future = crate::plugins::registry::inherit_test_ocr_backend(future);
-            tasks.spawn(cacheability::inherit(future));
+            tasks.spawn(cacheability::inherit_batch_item(future));
         }
     }
     Ok(completed)

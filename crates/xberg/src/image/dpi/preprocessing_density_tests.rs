@@ -49,13 +49,13 @@ fn auto_adjust_dpi_is_the_flag_that_keeps_the_documented_300_dpi_target() {
     let pdf = page();
     let limits = SecurityLimits::default();
     let mut images = crate::core::config::ImageExtractionConfig {
-        target_dpi: 300,
-        max_image_dimension: 900,
-        auto_adjust_dpi: false,
+        target_dpi: Some(300),
+        max_image_dimension: Some(900),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     assert_eq!(planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits), (300, 300));
-    images.auto_adjust_dpi = true;
+    images.auto_adjust_dpi = Some(true);
     let (requested, _) = planned_pdf_ocr_render_dpi(&pdf, 0, Some(&images), &limits);
     assert!(
         requested < 300,
