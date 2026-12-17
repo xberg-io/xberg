@@ -3681,7 +3681,7 @@ mod tests {
         assert_eq!(render(None), (1275, 1650));
         for max_image_dimension in [64, 1024, 4096] {
             let images = crate::core::config::ImageExtractionConfig {
-                max_image_dimension,
+                max_image_dimension: Some(max_image_dimension),
                 ..Default::default()
             };
             assert_eq!(
