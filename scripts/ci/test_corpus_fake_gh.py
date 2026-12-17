@@ -18,7 +18,8 @@ Emulated, for the repository o/r:
   DELETE /repos/o/r/issues/N/sub_issue                  sub_issue_id (integer)
   GET    /repos/o/r/compare/A...B                       total_commits, html_url, status
   GET    /repos/o/r/actions/runs/N                      created_at, from the state key `run_created`
-Every issue carries `parent_issue_url`, null when it has no parent, as GitHub sends it.
+An issue that has a parent carries `parent_issue_url`. An issue with no parent omits the key, as the list endpoint of
+GitHub does.
 `--paginate --slurp` returns a list of pages, as `gh` 2.48 and later do. `--paginate` without `--slurp` is refused,
 because its output (several JSON arrays in a row) is not one JSON document.
 State keys a test may set: `fail_next` {"POST /issues/N/sub_issues": count} makes that call fail with HTTP 500 count
@@ -115,10 +116,10 @@ def issue_view(state: dict, n: int) -> dict:
         "user": {"login": i.get("user", "github-actions[bot]"), "type": i.get("user_type", "Bot")},
         "comments": len(i.get("comment_list", [])),
         "html_url": f"https://github.com/{REPO}/issues/{n}",
-        "parent_issue_url": (
-            f"https://api.github.com/repos/{REPO}/issues/{state['parents'][str(n)]}"
+        **(
+            {"parent_issue_url": f"https://api.github.com/repos/{REPO}/issues/{state['parents'][str(n)]}"}
             if str(n) in state.get("parents", {})
-            else None
+            else {}
         ),
         **({"pull_request": {"url": "x"}} if i.get("pr") else {}),
     }
