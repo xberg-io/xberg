@@ -428,6 +428,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (engine):** the `ModelProvider`, `DefaultModelProvider`, `ModelId`, `StructuredPolicy` and `DefaultStructuredPolicy` Rust traits and types in `xberg::engine::seams` are removed; nothing in xberg consulted them, and `Engine` offers no way to inject them. Use `LayoutModelManager` and `heuristics::choose_call_mode` directly.
 - **pdf:** a short line set below two columns, such as a note under the first column, is read after both columns, not between the two halves of the column set. This holds on a dense two-column page and on a page read with the column-aware reading order. In Markdown, HTML and Djot output, a paragraph that stops short of the end of a sentence at the foot of one column and carries on in lowercase at the top of the next column stays one paragraph. (#4153)
+- **pdf:** plain text output no longer starts a new paragraph where a sentence runs from the foot of one column to the top of the next. A column change keeps the paragraph break when the last line before it ends a sentence or the first line after it is set larger or bolder than the body text of the page. With neither sign, a new paragraph at the top of a column reads as a continuation of the column before. Markdown, HTML and Djot output do not change. (#4205)
 
 ## [1.5.5] - 2026-11-30
 

@@ -973,14 +973,26 @@ fn has_rtl_content(previous: &xberg_native_pdf::layout::TextSpan, span: &xberg_n
         || span.rtl_draw_logical
 }
 
+/// What one page fixes about its line and paragraph breaks.
+#[derive(Clone, Copy)]
+struct PageBreaks {
+    paragraph_gap_threshold: f32,
+    allow_ltr_row_resets: bool,
+    body: column_change::LineType,
+}
+
 fn append_span_separator(
     text: &mut String,
     previous: &xberg_native_pdf::layout::TextSpan,
     current: OrderedSpan<'_>,
-    paragraph_gap_threshold: f32,
-    allow_ltr_row_resets: bool,
+    breaks: PageBreaks,
     notes: &HashMap<&str, &xberg_native_pdf::layout::TextSpan>,
 ) {
+    let PageBreaks {
+        paragraph_gap_threshold,
+        allow_ltr_row_resets,
+        body,
+    } = breaks;
     if current.glue_to_previous {
         return;
     }
@@ -1007,7 +1019,7 @@ fn append_span_separator(
 
     let reset_threshold = previous.font_size.max(span.font_size) * ROW_RESET_MIN_BACKTRACK_EMS;
     if allow_ltr_row_resets && is_ltr_pair(previous, span) && span_start < previous_start - reset_threshold {
-        if baseline_gap > paragraph_gap_threshold {
+        if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body) {
             text.push_str("\n\n");
         } else {
             text.push('\n');
@@ -1043,7 +1055,8 @@ fn append_span_separator(
         } else {
             append_visual_word_gap(text, visual_gap, span.font_size);
         }
-    } else if baseline_gap > paragraph_gap_threshold {
+    } else if baseline_gap > paragraph_gap_threshold && !column_change::continues_into_next_column(previous, span, body)
+    {
         text.push_str("\n\n");
     } else {
         text.push('\n');
@@ -1192,6 +1205,7 @@ fn assemble_ordered_page_text<'a>(
         heights[heights.len() / 2]
     };
     let paragraph_gap_threshold = median_height * 1.5;
+    let body = column_change::LineType::body_of(spans);
 
     tracing::debug!(
         span_count = spans.len(),
@@ -1213,8 +1227,11 @@ fn assemble_ordered_page_text<'a>(
                 &mut text,
                 prev,
                 current,
-                paragraph_gap_threshold,
-                allow_ltr_row_resets,
+                PageBreaks {
+                    paragraph_gap_threshold,
+                    allow_ltr_row_resets,
+                    body,
+                },
                 notes,
             );
         }
@@ -3970,6 +3987,9 @@ fn apply_text_cleanup(text: &str) -> Cow<'_, str> {
     cleaned
 }
 
+#[path = "text/column_change.rs"]
+pub(crate) mod column_change;
+
 #[path = "text/line_wrap_hyphens.rs"]
 mod line_wrap_hyphens;
 
@@ -5048,7 +5068,7 @@ mod tests {
 
         assert_eq!(
             assemble_page_text(&spans),
-            "left-top\n\nleft-bottom\n\nright-top\n\nright-bottom"
+            "left-top\n\nleft-bottom\nright-top\n\nright-bottom"
         );
     }
 
@@ -5204,8 +5224,10 @@ mod tests {
     fn dense_two_column_spans() -> Vec<TextSpan> {
         const LEFT_X: f32 = 60.0;
         const RIGHT_X: f32 = 320.0;
-        let left_heading = span_with_width("Funding", LEFT_X, 830.0, 70.0, 11.0, 11.0);
-        let right_heading = span_with_width("References", RIGHT_X, 830.0, 90.0, 11.0, 11.0);
+        let mut left_heading = span_with_width("Funding", LEFT_X, 830.0, 70.0, 11.0, 11.0);
+        let mut right_heading = span_with_width("References", RIGHT_X, 830.0, 90.0, 11.0, 11.0);
+        left_heading.font_weight = xberg_native_pdf::layout::FontWeight::Bold;
+        right_heading.font_weight = xberg_native_pdf::layout::FontWeight::Bold;
         let left_body = [
             "The committee reviewed annual budget totals",
             "and approved new funding for the coming year",

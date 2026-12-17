@@ -192,7 +192,8 @@
 /// Invalidate cached PDFs whose hidden OCR text layer lost the gap between two of its words, so they ran together (#3990). ~keep
 /// Invalidate cached PDFs whose content stream over 256 KiB held a dictionary or hex string that never closes, which hid the colour and the matrix after it from the text pass (#4150). ~keep
 /// Invalidate cached PDFs with sheared text measured too wide or a small-caps title printed twice (#4323). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 89;
+/// Invalidate cached plain-text PDF results that started a new paragraph where a sentence ran from the foot of one column to the top of the next (#4205). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 90;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
