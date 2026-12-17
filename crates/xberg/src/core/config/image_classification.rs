@@ -56,8 +56,8 @@ pub struct ImageClassificationConfig {
     ///
     /// Default `0.7`. An image the cascade classified with at least this much
     /// confidence keeps that verdict and costs no model call. `1.0` sends every
-    /// eligible image to the model; `0.0` sends only those the cascade left as
-    /// [`ImageKind::Unknown`](crate::types::ImageKind::Unknown) with no confidence.
+    /// eligible image to the model; `0.0` sends only images whose kind is missing or
+    /// [`ImageKind::Unknown`](crate::types::ImageKind::Unknown), and those without a confidence.
     #[serde(default = "ImageClassificationConfig::default_classify_below_confidence")]
     pub classify_below_confidence: f32,
 }
@@ -82,19 +82,16 @@ impl ImageClassificationConfig {
     /// Public and on the type rather than a free private `fn` because generated bindings
     /// have to call it to reproduce the default, and a private one is out of their reach.
     pub fn default_labels() -> Vec<String> {
-        [
-            "logo",
-            "diagram",
-            "chart",
-            "drawing",
-            "photograph",
-            "text_block",
-            "decoration",
-            "icon",
+        vec![
+            "logo".to_string(),
+            "diagram".to_string(),
+            "chart".to_string(),
+            "drawing".to_string(),
+            "photograph".to_string(),
+            "text_block".to_string(),
+            "decoration".to_string(),
+            "icon".to_string(),
         ]
-        .iter()
-        .map(|label| (*label).to_string())
-        .collect()
     }
 
     /// Default [`Self::min_image_area`]: 1000 px.

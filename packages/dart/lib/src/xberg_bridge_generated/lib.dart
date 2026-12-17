@@ -10950,8 +10950,8 @@ class ImageClassificationConfig {
   ///
   /// Default `0.7`. An image the cascade classified with at least this much
   /// confidence keeps that verdict and costs no model call. `1.0` sends every
-  /// eligible image to the model; `0.0` sends only those the cascade left as
-  /// [`ImageKind::Unknown`](crate::types::ImageKind::Unknown) with no confidence.
+  /// eligible image to the model; `0.0` sends only images whose kind is missing or
+  /// [`ImageKind::Unknown`](crate::types::ImageKind::Unknown), and those without a confidence.
   final double classifyBelowConfidence;
 
   const ImageClassificationConfig({
@@ -17199,7 +17199,6 @@ sealed class PiiCategory with _$PiiCategory {
       PiiCategory_Custom;
 
   /// National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`.
-  /// No country has a detector for it yet, so selecting it matches nothing.
   const factory PiiCategory.nationalId() = PiiCategory_NationalId;
 
   /// Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in.
