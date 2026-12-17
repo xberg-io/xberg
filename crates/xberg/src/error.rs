@@ -490,8 +490,8 @@ pub(crate) enum ApiStatusCategory {
 pub(crate) enum McpErrorCategory {
     /// Maps to JSON-RPC code -32602 (`INVALID_PARAMS`).
     InvalidParams,
-    /// Maps to JSON-RPC code -32700 (`PARSE_ERROR`).
-    ParseError,
+    /// Maps to the server-defined code -32001 (`MCP_DOCUMENT_PARSE_ERROR`).
+    DocumentParse,
     /// Maps to JSON-RPC code -32800 (`REQUEST_CANCELLED`).
     Cancelled,
     /// Maps to JSON-RPC code -32603 (`INTERNAL_ERROR`).
@@ -622,7 +622,7 @@ impl XbergError {
             | XbergError::UnsupportedFormat(_)
             | XbergError::MissingDependency(_)
             | XbergError::Security { .. } => McpErrorCategory::InvalidParams,
-            XbergError::Parsing { .. } => McpErrorCategory::ParseError,
+            XbergError::Parsing { .. } => McpErrorCategory::DocumentParse,
             XbergError::Cancelled => McpErrorCategory::Cancelled,
             _ => McpErrorCategory::Internal,
         }
@@ -1082,7 +1082,7 @@ mod tests {
     fn should_categorize_parsing_as_parse_error_for_mcp() {
         assert_eq!(
             XbergError::parsing("t").mcp_error_category(),
-            McpErrorCategory::ParseError
+            McpErrorCategory::DocumentParse
         );
     }
 
