@@ -52,6 +52,7 @@ pub(crate) const RETAINED_FURNITURE_RENDER_ATTRIBUTE: &str = "xberg:internal:ren
 /// The text the heading map counts for an OCR element of a merged page, one line for each line of the
 /// element: the first read's text where the second read reworded it, empty where only the second read
 /// holds the element. An element without it counts its own text.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
 pub(crate) const OCR_HEADING_TEXT_ATTRIBUTE: &str = "xberg:internal:ocr-heading-text";
 
 const SUPPRESS_IMAGE_OCR_RENDER_ATTRIBUTE: &str = "xberg:internal:suppress-image-ocr-render";
