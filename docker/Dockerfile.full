@@ -139,6 +139,12 @@ LABEL org.opencontainers.image.licenses="MIT AND BSD-2-Clause AND BSD-3-Clause A
 
 WORKDIR /app
 
+# Everything down to the tessdata assertion is the Dockerfile.core runtime stage, instruction for
+# instruction: one BuildKit builder then produces the same layers for both images, so a registry
+# and a node store them once. Full-only layers go below it
+# (scripts/ci/test_docker_workflow_contracts.py fails on drift). ~keep
+ARG TARGETARCH
+
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -161,8 +167,6 @@ RUN apt-get update && \
         tesseract-ocr-ara \
         tesseract-ocr-rus \
         tesseract-ocr-hin \
-        fontconfig \
-        libssl3t64 \
         && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* && \
@@ -205,6 +209,23 @@ RUN mkdir -p /etc/xberg /app/.config/xberg && \
 RUN mkdir -p /app/.xberg/huggingface && \
     chown -R xberg:xberg /app/.xberg/huggingface
 
+RUN mkdir -p /app/.xberg/paddle-ocr && \
+    chown -R xberg:xberg /app/.xberg/paddle-ocr
+
+# Debian installs the language data world-readable, so the nonroot user needs no mode change.
+# Assert it rather than changing modes recursively: that copies every traineddata file into a new
+# layer and ships the whole language set twice. ~keep
+RUN set -eu; \
+    unreadable="$(find /usr/share/tesseract-ocr \( \( -type f ! -perm -0444 \) -o \( -type d ! -perm -0555 \) \) -print -quit)"; \
+    if [ -n "$unreadable" ]; then echo "tessdata is not world-readable: $unreadable" >&2; exit 1; fi; \
+    test -n "$(find /usr/share/tesseract-ocr/*/tessdata -maxdepth 1 -name eng.traineddata -print -quit)"
+
+# Full-only layers, on top of the layers shared with the core image. ~keep
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends fontconfig libssl3t64 && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
 # A single Hugging Face 500 failed the 1.3.10 image build and, through the chart gate, skipped
 # the Helm chart (#2175); retry the warm so a transient hub error cannot sink a release. ~keep
 # The Hugging Face models go into a root-owned read-only store that XBERG_MODEL_PATH names, not
@@ -224,14 +245,6 @@ RUN for attempt in 1 2 3 4 5; do \
     test -n "$(find /usr/share/xberg/models -path '*/snapshots/*' -name '*.onnx' -print -quit)" && \
     chown -R xberg:xberg /app/.xberg && \
     echo "All models ready (PaddleOCR + layout detection)"
-
-# Debian installs the language data world-readable, so the nonroot user needs no mode change.
-# Assert it rather than changing modes recursively: that copies every traineddata file into a new
-# layer and ships the whole language set twice. ~keep
-RUN set -eu; \
-    unreadable="$(find /usr/share/tesseract-ocr \( \( -type f ! -perm -0444 \) -o \( -type d ! -perm -0555 \) \) -print -quit)"; \
-    if [ -n "$unreadable" ]; then echo "tessdata is not world-readable: $unreadable" >&2; exit 1; fi; \
-    test -n "$(find /usr/share/tesseract-ocr/*/tessdata -maxdepth 1 -name eng.traineddata -print -quit)"
 
 # Inspection only -- `docker inspect` on a shipped image shows which build id went into it. It has
 # no runtime effect: `cache_version_tag` reads the value through `env!`, i.e. baked in at

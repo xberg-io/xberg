@@ -98,10 +98,10 @@ fn render_full_pdf_ocr_batch_lets_a_configured_dpi_win_over_the_raster_density()
     let pdf = crate::pdf::render::build_full_page_raster_pdf((100.0, 100.0), (400, 400), 1.0, 0);
     let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
-        target_dpi: 72,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 600,
+        target_dpi: Some(72),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         ..Default::default()
     };
 
@@ -129,10 +129,10 @@ fn render_full_pdf_ocr_batch_honours_configured_target_dpi() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
-        target_dpi: 300,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 600,
+        target_dpi: Some(300),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         ..Default::default()
     };
 
@@ -157,10 +157,10 @@ fn render_full_pdf_ocr_batch_caps_dpi_to_the_png_encode_limit() {
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(612.0, 792.0);
     let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
-        target_dpi: 400,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 600,
+        target_dpi: Some(400),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         ..Default::default()
     };
 
@@ -189,10 +189,10 @@ fn render_full_pdf_ocr_batch_caps_fractional_media_box_with_renderer_dimensions(
     let pdf = crate::pdf::render::build_minimal_pdf_with_mediabox(72.1, 72.1);
     let (doc, _page_count, page_rotations) = open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).unwrap();
     let images_config = crate::core::config::ImageExtractionConfig {
-        target_dpi: 100,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 600,
+        target_dpi: Some(100),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         ..Default::default()
     };
     let security_limits = crate::extractors::security::SecurityLimits {
@@ -313,10 +313,10 @@ fn ocr_render_caps_dpi_to_the_actual_native_png_budget() {
     let (doc, _, rotations) =
         open_pdf_for_full_ocr(&bytes::Bytes::copy_from_slice(&pdf)).expect("fixture PDF must open");
     let images = crate::core::config::ImageExtractionConfig {
-        target_dpi: 100,
-        auto_adjust_dpi: false,
-        min_dpi: 72,
-        max_dpi: 600,
+        target_dpi: Some(100),
+        auto_adjust_dpi: Some(false),
+        min_dpi: Some(72),
+        max_dpi: Some(600),
         ..Default::default()
     };
     let limits = crate::extractors::security::SecurityLimits {

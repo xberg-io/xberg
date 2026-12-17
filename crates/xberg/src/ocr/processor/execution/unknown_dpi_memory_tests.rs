@@ -20,7 +20,7 @@ fn prepare_unknown_dpi_jpeg(limit_mib: usize, target_dpi: i32) -> crate::Result<
             ..Default::default()
         },
         Some(&crate::core::config::ImageExtractionConfig {
-            auto_adjust_dpi: false,
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         }),
         false,

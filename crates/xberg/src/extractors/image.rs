@@ -266,6 +266,7 @@ fn cached_whole_image_after_layout_error(
             )));
         }
     };
+    crate::core::extractor::cacheability::block_publication_after_stage_failure(&error);
     tracing::warn!(
         %error,
         "Layout-region OCR failed after whole-image OCR succeeded; retaining whole-image output"
@@ -1053,12 +1054,14 @@ fn sort_layout_detections(detections: &mut [crate::layout::LayoutDetection], ima
 use crate::formula_recognition::recognize_crop_recovering_blocking as recognize_formula_crop_blocking;
 
 /// The processing warning for a formula crop whose recognition failed, naming an explicit provider.
+/// Also keeps the document out of the extraction cache.
 #[cfg(all(feature = "formula-recognition", any(feature = "ocr", feature = "ocr-wasm")))]
 fn formula_failure_warning(
     source: &'static str,
     detail: String,
     accel: Option<&crate::core::config::AccelerationConfig>,
 ) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
     let message = match crate::ort_discovery::explicit_provider_note(accel) {
         Some(note) => format!("{detail}; {note}"),
         None => detail,
@@ -3148,6 +3151,7 @@ async fn recognize_cached_image_tables(
             has_table_region.then(|| crate::layout::table_model_unavailable_warning("image_tables", "TATR")),
         ),
         Err(error) => {
+            crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
             tracing::warn!(%error, "Image table recognition worker failed; retaining OCR fallback");
             (crate::ocr::layout_assembly::RecognizedTablesOutcome::default(), None)
         }
@@ -5346,8 +5350,8 @@ mod tests {
         let png = std::sync::Arc::new(encode_rgb_as_png(&noise, 300, 300).expect("encode the fixture"));
         assert!(png.len() >= crate::core::runtime::OFFLOAD_MIN_TEXT_BYTES);
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 100,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(100),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
         let limits = crate::extractors::security::SecurityLimits::default();
@@ -5406,8 +5410,8 @@ mod tests {
         let png = encode_rgb_as_png(oversized.as_raw(), 1200, 600).expect("encode the fixture");
 
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 300,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(300),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
         let normalized = normalize_image_bytes_for_ocr(
@@ -5510,8 +5514,8 @@ mod tests {
 
         fn images_config_targeting(target_dpi: i32) -> crate::core::config::ImageExtractionConfig {
             crate::core::config::ImageExtractionConfig {
-                target_dpi,
-                auto_adjust_dpi: false,
+                target_dpi: Some(target_dpi),
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }
         }
@@ -8906,6 +8910,23 @@ mod tests {
     }
 
     #[cfg(all(feature = "layout-detection", feature = "ocr"))]
+    #[tokio::test]
+    async fn should_not_cache_the_whole_image_read_after_a_layout_failure() {
+        use crate::core::extractor::cacheability;
+
+        cacheability::scope(async {
+            cached_whole_image_after_layout_error(
+                &Ok(image_ocr_document("cached whole-image text")),
+                crate::XbergError::Other("layout model download failed".to_string()),
+                None,
+            )
+            .expect("cached whole-image OCR must remain usable");
+            assert!(!cacheability::can_publish_outer_result());
+        })
+        .await;
+    }
+
+    #[cfg(all(feature = "layout-detection", feature = "ocr"))]
     #[test]
     fn should_name_the_explicit_provider_in_the_layout_ocr_warning() {
         let accel = crate::core::config::AccelerationConfig {
@@ -10078,6 +10099,30 @@ mod tests {
             assert!(warnings[0].contains("coreml") && warnings[0].contains("no CPU retry"));
             assert!(warnings_from(&doc, "formula_recognition").is_empty());
             assert_eq!(calls_of(13), [ExecutionProviderType::CoreMl]);
+        }
+
+        /// Both image routes, and a recovered region as the control: that document is complete.
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn a_failed_formula_region_is_not_cached_on_either_path() {
+            use crate::core::extractor::cacheability::{can_publish_outer_result, scope};
+
+            let region = |kind, provider| {
+                scope(async move {
+                    region_document(kind, provider).await;
+                    can_publish_outer_result()
+                })
+            };
+            let cached = |kind, provider| {
+                scope(async move {
+                    cached_document(kind, provider).await;
+                    can_publish_outer_result()
+                })
+            };
+            assert!(!region(15, ExecutionProviderType::CoreMl).await);
+            assert!(!cached(15, ExecutionProviderType::CoreMl).await);
+            assert!(region(19, ExecutionProviderType::Auto).await);
+            assert!(cached(19, ExecutionProviderType::Auto).await);
         }
 
         #[tokio::test]

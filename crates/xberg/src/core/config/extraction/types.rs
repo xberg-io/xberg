@@ -538,13 +538,13 @@ pub struct ImageExtractionConfig {
     #[serde(default = "default_true")]
     pub extract_images: bool,
 
-    /// Target DPI for image normalization
-    #[serde(default = "default_target_dpi")]
-    pub target_dpi: i32,
+    /// Target DPI for image normalization. `None` leaves it unset: 300.
+    #[serde(default)]
+    pub target_dpi: Option<i32>,
 
-    /// Maximum dimension for images (width or height)
-    #[serde(default = "default_max_dimension")]
-    pub max_image_dimension: i32,
+    /// Maximum dimension for images (width or height). `None` leaves it unset: 4096.
+    #[serde(default)]
+    pub max_image_dimension: Option<i32>,
 
     /// Whether to inject image reference placeholders into markdown output.
     /// When `true` (default), image references like `![Image 1](embedded:p1_i0)`
@@ -553,17 +553,17 @@ pub struct ImageExtractionConfig {
     #[serde(default = "default_true")]
     pub inject_placeholders: bool,
 
-    /// Automatically adjust DPI based on image content
-    #[serde(default = "default_true")]
-    pub auto_adjust_dpi: bool,
+    /// Automatically adjust DPI based on image content. `None` leaves it unset: `true`.
+    #[serde(default)]
+    pub auto_adjust_dpi: Option<bool>,
 
-    /// Minimum DPI threshold
-    #[serde(default = "default_min_dpi")]
-    pub min_dpi: i32,
+    /// Minimum DPI threshold. `None` leaves it unset: 72.
+    #[serde(default)]
+    pub min_dpi: Option<i32>,
 
-    /// Maximum DPI threshold
-    #[serde(default = "default_max_dpi")]
-    pub max_dpi: i32,
+    /// Maximum DPI threshold. `None` leaves it unset: 600.
+    #[serde(default)]
+    pub max_dpi: Option<i32>,
 
     /// Maximum number of image objects to extract per PDF page.
     ///
@@ -682,12 +682,12 @@ impl Default for ImageExtractionConfig {
     fn default() -> Self {
         Self {
             extract_images: true,
-            target_dpi: 300,
-            max_image_dimension: 4096,
+            target_dpi: None,
+            max_image_dimension: None,
             inject_placeholders: true,
-            auto_adjust_dpi: true,
-            min_dpi: 72,
-            max_dpi: 600,
+            auto_adjust_dpi: None,
+            min_dpi: None,
+            max_dpi: None,
             max_images_per_page: None,
             classify: false,
             include_page_rasters: false,
@@ -725,22 +725,6 @@ fn default_true() -> bool {
     true
 }
 
-fn default_target_dpi() -> i32 {
-    300
-}
-
-fn default_max_dimension() -> i32 {
-    4096
-}
-
-fn default_min_dpi() -> i32 {
-    72
-}
-
-fn default_max_dpi() -> i32 {
-    600
-}
-
 fn default_reduction_mode() -> String {
     "off".to_string()
 }
@@ -758,12 +742,12 @@ mod tests {
         let cfg = ImageExtractionConfig::default();
         assert!(cfg.extract_images, "extract_images must default to true");
         assert!(cfg.inject_placeholders, "inject_placeholders must default to true");
-        assert!(cfg.auto_adjust_dpi, "auto_adjust_dpi must default to true");
         assert!(!cfg.classify, "classify must default to false (#1116)");
-        assert_eq!(cfg.target_dpi, 300);
-        assert_eq!(cfg.max_image_dimension, 4096);
-        assert_eq!(cfg.min_dpi, 72);
-        assert_eq!(cfg.max_dpi, 600);
+        assert_eq!(cfg.auto_adjust_dpi, None);
+        assert_eq!(cfg.target_dpi, None);
+        assert_eq!(cfg.max_image_dimension, None);
+        assert_eq!(cfg.min_dpi, None);
+        assert_eq!(cfg.max_dpi, None);
     }
 
     #[test]
@@ -800,8 +784,17 @@ mod tests {
             cfg.inject_placeholders,
             "absent inject_placeholders must deserialize to true"
         );
-        assert!(cfg.auto_adjust_dpi, "absent auto_adjust_dpi must deserialize to true");
-        assert_eq!(cfg.target_dpi, 300);
+        assert_eq!(cfg.auto_adjust_dpi, None);
+        assert_eq!(cfg.target_dpi, None);
+    }
+
+    #[test]
+    fn test_image_extraction_config_dpi_fields_keep_an_explicit_default_value() {
+        let cfg: ImageExtractionConfig =
+            serde_json::from_str(r#"{"target_dpi": 300, "auto_adjust_dpi": true}"#).unwrap();
+        assert_eq!(cfg.target_dpi, Some(300));
+        assert_eq!(cfg.auto_adjust_dpi, Some(true));
+        assert_eq!(cfg.max_dpi, None);
     }
 
     #[test]
