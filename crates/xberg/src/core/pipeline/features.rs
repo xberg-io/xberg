@@ -52,8 +52,8 @@ const PAGE_SEARCH_SLACK: usize = 64 * 1024;
 
 /// Whole-text exact-block retries [`locate_page_boundaries`] may spend, as a multiple of the
 /// content length, on pages the window did not find. More than the slack of text that belongs to
-/// no page can separate two pages, and a retry finds the page there; the budget keeps documents
-/// with many unplaceable pages linear. ~keep
+/// no page can separate two pages, and a retry finds the page there; the budget bounds the
+/// retries themselves, not the window searches each unplaced page still costs. ~keep
 #[cfg(feature = "chunking")]
 const PAGE_RETRY_SCANS: usize = 4;
 
@@ -108,12 +108,8 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
             continue;
         }
 
-        if let Some(boundary) = locate_by_first_line(content, window, page, &normalized, &mut search_offset) {
-            unplaced = (boundary.byte_start + normalized.len()).saturating_sub(search_offset);
-            located.push(Some(boundary));
-            continue;
-        }
-
+        // An exact match beyond the window beats a first-line anchor inside it: the line may be
+        // repeated text that belongs to no page.
         let remaining = content.len().saturating_sub(search_offset);
         if window.len() < content.len() && remaining <= retry_budget {
             retry_budget -= remaining;
@@ -122,6 +118,12 @@ fn locate_page_boundaries(content: &str, pages: &[crate::types::PageContent]) ->
                 located.push(Some(boundary));
                 continue;
             }
+        }
+
+        if let Some(boundary) = locate_by_first_line(content, window, page, &normalized, &mut search_offset) {
+            unplaced = (boundary.byte_start + normalized.len()).saturating_sub(search_offset);
+            located.push(Some(boundary));
+            continue;
         }
 
         tracing::debug!(
@@ -1173,6 +1175,21 @@ mod tests {
         let boundaries = recompute_boundaries_from_pages(&content, &pages);
 
         assert_eq!(&content[boundaries[0].byte_start..boundaries[0].byte_end], p1);
+        assert_eq!(&content[boundaries[1].byte_start..boundaries[1].byte_end], p2);
+    }
+
+    /// A first line repeated inside the window is not taken for the page while the exact page follows
+    /// the window.
+    #[test]
+    fn recompute_boundaries_prefers_an_exact_page_past_the_window_to_a_repeated_first_line() {
+        let p1 = "first page text";
+        let p2 = "Notes\n\nbody";
+        let gap = format!("Notes {}", "unpaged ".repeat(PAGE_SEARCH_SLACK / 8 + 1000));
+        let content = format!("{p1}\n\n{gap}\n\n{p2}");
+        let pages = vec![make_page(1, p1), make_page(2, p2)];
+
+        let boundaries = recompute_boundaries_from_pages(&content, &pages);
+
         assert_eq!(&content[boundaries[1].byte_start..boundaries[1].byte_end], p2);
     }
 
