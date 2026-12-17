@@ -41,7 +41,7 @@ fn prepare(bytes: &[u8]) -> super::super::PreparedOcrImage {
         },
         &config(),
         Some(&ImageExtractionConfig {
-            auto_adjust_dpi: false,
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         }),
         false,
@@ -208,7 +208,7 @@ fn rejects_unaffordable_contrast_before_native_preprocessing() {
             },
             &config(),
             Some(&ImageExtractionConfig {
-                auto_adjust_dpi: false,
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }),
             false,

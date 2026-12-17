@@ -71,7 +71,11 @@ async fn resolve_openweb_bytes(
     responses(
         (status = 200, description = "Document extracted", body = OpenWebDocumentResponse),
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
+        (status = 422, description = "Unprocessable entity - the document could not be parsed or was refused by a security limit", body = crate::api::types::ErrorResponse),
+        (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+        (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(
@@ -150,7 +154,11 @@ pub(crate) async fn openweb_external_handler(
     responses(
         (status = 200, description = "Document converted", body = DoclingCompatResponse),
         (status = 400, description = "Bad request", body = crate::api::types::ErrorResponse),
+        (status = 422, description = "Unprocessable entity - the document could not be parsed or was refused by a security limit", body = crate::api::types::ErrorResponse),
+        (status = 499, description = "Client closed request - the extraction was cancelled", body = crate::api::types::ErrorResponse),
         (status = 500, description = "Internal server error", body = crate::api::types::ErrorResponse),
+        (status = 501, description = "Not implemented - a required optional dependency is missing", body = crate::api::types::ErrorResponse),
+        (status = 504, description = "Gateway timeout - the extraction exceeded its time limit", body = crate::api::types::ErrorResponse),
     )
 )]
 #[cfg_attr(

@@ -362,13 +362,31 @@ fn is_direct_decoder_path(path: &str) -> bool {
         && (path.ends_with("Decoder::new") || path.ends_with("Decoder::new_without_file_header")))
 }
 
+/// A module that only test builds compile: named `tests`, or gated by `cfg(test)` or
+/// `cfg(all(test, ..))`. `any(test, ..)` and `not(test)` also compile outside tests.
+fn is_test_only_module(item: &syn::ItemMod) -> bool {
+    fn only_in_tests(meta: &syn::Meta) -> bool {
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::List(list) if list.path.is_ident("all") => list
+                .parse_args_with(syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+                .is_ok_and(|inner| inner.iter().any(only_in_tests)),
+            _ => false,
+        }
+    }
+    item.ident == "tests"
+        || item.attrs.iter().any(|attr| {
+            attr.path().is_ident("cfg") && attr.parse_args::<syn::Meta>().is_ok_and(|meta| only_in_tests(&meta))
+        })
+}
+
 struct UseAliasVisitor {
     aliases: UseAliases,
 }
 
 impl<'ast> syn::visit::Visit<'ast> for UseAliasVisitor {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident != "tests" {
+        if !is_test_only_module(item) {
             syn::visit::visit_item_mod(self, item);
         }
     }
@@ -395,7 +413,7 @@ struct DecoderCallVisitor<'a> {
 
 impl<'ast> syn::visit::Visit<'ast> for DecoderCallVisitor<'_> {
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident != "tests" {
+        if !is_test_only_module(item) {
             syn::visit::visit_item_mod(self, item);
         }
     }
@@ -615,4 +633,164 @@ fn flatten_alpha_picks_the_background_that_contrasts_with_the_ink() {
     }
     let opaque = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 0, 0, 255])));
     assert!(super::flatten_alpha(&opaque).is_none());
+}
+
+/// 10x10 with an opaque white 6x6 interior and opaque black marks in a transparent margin, as a
+/// notebook plot whose tick labels sit outside its white axes. The light interior dominates the
+/// image's mean ink, but the dark marks are what a reader needs.
+#[cfg(feature = "image-encode")]
+fn dark_marks_in_transparent_margin() -> image::RgbaImage {
+    let mut plot = image::RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 0]));
+    for y in 2..8 {
+        for x in 2..8 {
+            plot.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+        }
+    }
+    for (x, y) in [(0, 0), (0, 2), (0, 4), (0, 6), (9, 1), (9, 3), (9, 5), (9, 7)] {
+        plot.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+    }
+    plot
+}
+
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_keeps_dark_marks_in_a_transparent_margin_on_white() {
+    let plot = image::DynamicImage::ImageRgba8(dark_marks_in_transparent_margin());
+    let flattened = super::flatten_alpha(&plot)
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 0).0, [0, 0, 0], "the dark mark is kept");
+    assert_eq!(
+        flattened.get_pixel(1, 0).0,
+        [255, 255, 255],
+        "the margin is white, not black"
+    );
+    assert_eq!(
+        flattened.get_pixel(5, 5).0,
+        [255, 255, 255],
+        "the opaque interior is unchanged"
+    );
+}
+
+/// Black glyphs inside a one-pixel opaque white halo, on a transparent canvas: the halo is all that
+/// borders the transparency, but the glyph is what a reader needs, and it vanishes on black.
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_keeps_a_dark_glyph_inside_a_light_halo_on_white() {
+    let mut title = image::RgbaImage::from_pixel(20, 10, image::Rgba([0, 0, 0, 0]));
+    for y in 2..8 {
+        for x in 4..16 {
+            title.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+        }
+    }
+    for y in 3..7 {
+        for x in 5..15 {
+            title.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+        }
+    }
+    let flattened = super::flatten_alpha(&image::DynamicImage::ImageRgba8(title))
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 0).0, [255, 255, 255], "the canvas is white");
+    assert_eq!(flattened.get_pixel(9, 4).0, [0, 0, 0], "the glyph is kept");
+}
+
+/// A few dark labels far from a large light interior are under 1% of the visible pixels and a small
+/// share of what borders the transparency, yet they are the text of the image.
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_keeps_sparse_dark_labels_around_a_large_light_interior_on_white() {
+    let mut plot = image::RgbaImage::from_pixel(100, 100, image::Rgba([0, 0, 0, 0]));
+    for y in 10..90 {
+        for x in 10..90 {
+            plot.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+        }
+    }
+    for y in 0..20 {
+        plot.put_pixel(0, y * 5, image::Rgba([0, 0, 0, 255]));
+    }
+    let flattened = super::flatten_alpha(&image::DynamicImage::ImageRgba8(plot))
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 0).0, [0, 0, 0], "the label is kept");
+    assert_eq!(flattened.get_pixel(1, 0).0, [255, 255, 255], "the margin is white");
+}
+
+/// One dark pixel among 900 light ones is not a reason to put the light ink on white.
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_puts_light_ink_with_a_stray_dark_pixel_on_black() {
+    let mut glyph = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 0]));
+    for y in 1..31 {
+        for x in 1..31 {
+            glyph.put_pixel(x, y, image::Rgba([250, 250, 250, 255]));
+        }
+    }
+    glyph.put_pixel(15, 15, image::Rgba([0, 0, 0, 255]));
+    let flattened = super::flatten_alpha(&image::DynamicImage::ImageRgba8(glyph))
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 0).0, [0, 0, 0], "the canvas is black");
+    assert_eq!(flattened.get_pixel(5, 5).0, [250, 250, 250], "the light ink is kept");
+}
+
+/// A flat light color layer that only a faint soft mask shapes still gets the black background.
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_reads_light_ink_with_only_faint_alpha_on_black() {
+    let faint = image::DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_fn(2, 1, |x, _| {
+        image::LumaA([240, if x == 0 { 100 } else { 0 }])
+    }));
+    let flattened = super::flatten_alpha(&faint).expect("transparent pixels are flattened");
+    assert_eq!(flattened.into_luma8().into_raw(), [94, 0]);
+}
+
+/// A faint dark shadow around light ink is not dark ink to read.
+#[cfg(feature = "image-encode")]
+#[test]
+fn flatten_alpha_ignores_a_faint_dark_shadow_around_light_ink() {
+    let mut glyph = image::RgbaImage::from_pixel(32, 32, image::Rgba([0, 0, 0, 0]));
+    for y in 4..28 {
+        for x in 4..28 {
+            glyph.put_pixel(x, y, image::Rgba([250, 250, 250, 255]));
+        }
+    }
+    for x in 0..32 {
+        glyph.put_pixel(x, 0, image::Rgba([0, 0, 0, 10]));
+        glyph.put_pixel(x, 31, image::Rgba([0, 0, 0, 10]));
+    }
+    let flattened = super::flatten_alpha(&image::DynamicImage::ImageRgba8(glyph))
+        .expect("transparent pixels are flattened")
+        .into_rgb8();
+    assert_eq!(flattened.get_pixel(0, 5).0, [0, 0, 0], "the canvas is black");
+    assert_eq!(flattened.get_pixel(10, 10).0, [250, 250, 250], "the light ink is kept");
+}
+
+#[test]
+fn source_audit_skips_only_modules_that_exist_in_test_builds_alone() {
+    let call = "fn read(bytes: &[u8]) { let _ = image::load_from_memory(bytes); }";
+    let wrap = |gate: &str| format!("{gate}\nmod support {{ {call} }}");
+    for skipped in [
+        "#[cfg(test)]",
+        "#[cfg(all(test, feature = \"ocr\"))]",
+        "#[cfg(all(feature = \"ocr\", test))]",
+    ] {
+        assert!(
+            direct_decoder_calls(&wrap(skipped)).is_empty(),
+            "{skipped} is test-only"
+        );
+    }
+    for reported in [
+        "",
+        "#[cfg(any(test, feature = \"x\"))]",
+        "#[cfg(not(test))]",
+        "#[cfg(feature = \"x\")]",
+        "#[cfg(all(feature = \"x\", not(test)))]",
+    ] {
+        assert_eq!(
+            direct_decoder_calls(&wrap(reported)).len(),
+            1,
+            "{reported:?} compiles outside tests"
+        );
+    }
 }

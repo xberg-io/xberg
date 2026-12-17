@@ -105,10 +105,10 @@ async fn configured_preprocessing_density_preserves_source_words_before_resampli
 #[tokio::test]
 async fn explicit_image_density_keeps_precedence_over_preprocessing() {
     let images = ImageExtractionConfig {
-        target_dpi: 150,
-        min_dpi: 150,
-        max_dpi: 150,
-        auto_adjust_dpi: false,
+        target_dpi: Some(150),
+        min_dpi: Some(150),
+        max_dpi: Some(150),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     let document = read(
@@ -146,10 +146,10 @@ async fn default_render_preserves_small_text_across_glyph_shifts() {
 #[tokio::test]
 async fn one_pixel_first_line_suffix_shift_at_150_dpi_merges_a_word_boundary() {
     let density = ImageExtractionConfig {
-        target_dpi: 150,
-        min_dpi: 150,
-        max_dpi: 150,
-        auto_adjust_dpi: false,
+        target_dpi: Some(150),
+        min_dpi: Some(150),
+        max_dpi: Some(150),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     let base = fixture::pdf(7, 0);
@@ -205,10 +205,10 @@ async fn promoted_density_preserves_origin_and_glyph_phase_controls() {
 #[tokio::test]
 async fn explicit_150_dpi_distinguishes_the_first_roman_numeral_phase_pair() {
     let density = ImageExtractionConfig {
-        target_dpi: 150,
-        min_dpi: 150,
-        max_dpi: 150,
-        auto_adjust_dpi: false,
+        target_dpi: Some(150),
+        min_dpi: Some(150),
+        max_dpi: Some(150),
+        auto_adjust_dpi: Some(false),
         ..Default::default()
     };
     let [control, shifted] = roman_numeral_phase_pair();
