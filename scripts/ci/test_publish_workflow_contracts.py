@@ -1363,7 +1363,7 @@ def test_publish_docker_builds_each_dockerfile_with_its_own_onnx_runtime_pin() -
     root = WORKFLOW.parents[2]
     action = (root / ORT_ACTION / "action.yml").read_text()
     [default] = re.findall(r'(?m)^  ort-version:\n(?:    [^\n]*\n)*?    default: "([^"]+)"$', action)
-    dockerfiles = sorted(set(re.findall(r"dockerfile: (docker/Dockerfile[.\w-]+)", text)))
+    dockerfiles = sorted(set(re.findall(r"(?:dockerfile|file): (docker/Dockerfile[.\w-]+)", text)))
     pinned = {
         name: re.findall(r"(?m)^ARG ONNXRUNTIME_VERSION=(\S+)$", (root / name).read_text()) for name in dockerfiles
     }
@@ -2289,12 +2289,12 @@ def test_docker_arm64_core_and_full_build_with_thin_lto() -> None:
     entries = matrix_entries(block)
     assert {entry["platform"]["name"] for entry in entries} == {"amd64", "arm64"}
     contexts = [({"matrix": entry}, entry["platform"]["name"] == "arm64") for entry in entries]
-    [test_build] = [s for s in block["steps"] if s.get("name") == "Build test image"]
     # #3301 builds each image once through build-push-action, so the LTO argument moved from the
     # retired `run` step into the action's build-args. ~keep
-    assert_thin_only_on_arm64(lto_selector(test_build["with"]["build-args"]), contexts)
-    [push] = [s for s in block["steps"] if s.get("name") == "Build and push by digest"]
-    assert_thin_only_on_arm64(lto_selector(push["with"]["build-args"]), contexts)
+    builds = [s for s in block["steps"] if str(s.get("uses", "")).startswith("docker/build-push-action")]
+    assert len(builds) == 8, [s.get("name") for s in builds]
+    for build in builds:
+        assert_thin_only_on_arm64(lto_selector(build["with"]["build-args"]), contexts)
     for dockerfile in ("Dockerfile.core", "Dockerfile.full"):
         assert_dockerfile_exports_lto_before(dockerfile, "cargo build --release --package xberg-cli")
 
