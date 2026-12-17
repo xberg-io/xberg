@@ -1523,10 +1523,13 @@ mod tests {
         .await;
     }
 
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     const RECORDED_DPI_BACKEND_NAME: &str = "recorded-placed-dpi-test-backend";
 
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     struct RecordedDpiBackend(Arc<std::sync::Mutex<Option<Option<f64>>>>);
 
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     impl Plugin for RecordedDpiBackend {
         fn name(&self) -> &str {
             RECORDED_DPI_BACKEND_NAME
@@ -1545,6 +1548,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "pdf", feature = "ocr-pipeline"))]
     #[async_trait]
     impl OcrBackend for RecordedDpiBackend {
         async fn process_image(&self, _image_bytes: &[u8], config: &OcrConfig) -> crate::Result<ExtractedDocument> {
