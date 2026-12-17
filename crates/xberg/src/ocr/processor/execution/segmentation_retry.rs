@@ -85,7 +85,9 @@ pub(super) fn apply(source: &Source<'_>, output: &mut Output, mean_text_conf: i3
             output.hocr_for_tables = None;
             output.dictionary_filtered_line_count = 0;
             output.dictionary_kept_numeral_line_count = 0;
-            output.retained_hocr_confidence_stats = None;
+            // `retained_hocr_confidence_stats` stays the first read's: it says how well the page
+            // read before the second read, and the stages after the read (orientation retry,
+            // source-strip recovery) judge the page by it. ~keep
             output.retained_hocr_read = None;
             #[cfg(feature = "pdf")]
             let _ = output.dehyphenation_words.take();
