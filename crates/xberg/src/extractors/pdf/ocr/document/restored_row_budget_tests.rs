@@ -328,3 +328,65 @@ fn a_row_in_another_word_order_than_the_ocr_text_is_written_whole() {
     let first = layer("Gadget 40 Widget 12");
     assert_routes_agree(TABLE, &first, "Gadget 40 Widget 12\n\nWidget 12\nGadget 40");
 }
+
+fn element_texts(doc: &crate::types::internal::InternalDocument) -> Vec<String> {
+    doc.elements.iter().map(|element| element.text.to_string()).collect()
+}
+
+#[test]
+fn a_filled_line_inside_a_heading_stays_in_both_outputs() {
+    use crate::types::internal::ElementKind;
+    let first = layer("TOTAL 100");
+    let ocr = "Total 100\nother";
+    let mut flat = ocr.to_owned();
+    let mut structured = flat_ocr_page_document(ocr);
+    structured.elements[0].kind = ElementKind::Heading { level: 2 };
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100\n\nTotal 100\nother");
+    assert_eq!(element_texts(&structured), ["TOTAL 100", "Total 100\nother"]);
+}
+
+#[test]
+fn a_run_that_fills_a_line_names_it_once() {
+    let first = layer("TOTAL 100");
+    let written = super::restored_row_budget::without_covered_words(&first, "Total 100", &ahash::AHashSet::new());
+    assert_eq!(written.misread_ocr_rows.len(), 1, "{:?}", written.misread_ocr_rows);
+}
+
+#[test]
+fn a_filled_line_pairs_with_the_structured_line_of_its_own_page() {
+    let first = layer("TOTAL 100");
+    let mut structured = flat_ocr_page_document("Total 100\n\nTotal 100");
+    for (element, page) in structured.elements.iter_mut().zip([1, 2]) {
+        element.page = Some(page);
+    }
+    let mut flat = "Total 100".to_owned();
+    super::finish_layer_prepend_on_page(&mut flat, Some(&mut structured), Some(2), &first);
+    assert_eq!(flat, "TOTAL 100");
+    let left: Vec<(String, Option<u32>)> = structured
+        .elements
+        .iter()
+        .map(|element| (element.text.to_string(), element.page))
+        .collect();
+    assert_eq!(
+        left,
+        [("TOTAL 100".to_string(), Some(2)), ("Total 100".to_string(), Some(1))]
+    );
+}
+
+#[test]
+fn spaces_at_the_edges_of_a_line_do_not_keep_a_filled_line() {
+    let first = layer("TOTAL 100");
+    let mut flat = "  Total 100  ".to_owned();
+    let mut structured = flat_ocr_page_document("Total 100");
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100");
+    assert_eq!(element_texts(&structured), ["TOTAL 100"]);
+
+    let mut flat = "Total 100".to_owned();
+    let mut structured = flat_ocr_page_document("Total 100");
+    structured.elements[0].text = "  Total 100  ".into();
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100");
+    assert_eq!(element_texts(&structured), ["TOTAL 100"]);
+}
