@@ -3420,3 +3420,61 @@ mod tests {
         }
     }
 }
+
+/// The word boxes that the band pass reads: the words of each line, as fractions of the page box of the read.
+#[cfg(test)]
+mod word_box_tests {
+    use super::*;
+
+    fn page(page_title: &str, word_title: &str) -> String {
+        format!(
+            r#"<div class="ocr_page" title="{page_title}"><p class="ocr_par" title="bbox 100 50 600 150">
+            <span class="ocr_line" title="bbox 100 50 600 150">
+            <span class="ocrx_word" title="{word_title}">Title</span></span></p></div>"#
+        )
+    }
+
+    fn bounds_of(doc: &InternalDocument) -> Vec<[f32; 4]> {
+        doc.ocr_word_lines
+            .iter()
+            .flat_map(|line| line.words.iter().map(|word| word.bounds))
+            .collect()
+    }
+
+    /// A page box that does not start at the origin: the fractions count from its corner.
+    #[test]
+    fn a_word_box_is_a_fraction_of_the_page_box_from_its_corner() {
+        let hocr = page("bbox 100 50 1100 1050; ppageno 0", "bbox 200 150 300 250; x_wconf 95");
+        let doc = parse_hocr_to_internal_document(&hocr);
+        let [x0, y0, x1, y1] = bounds_of(&doc)[0];
+        for (got, want) in [(x0, 0.1), (y0, 0.1), (x1, 0.2), (y1, 0.2)] {
+            assert!((got - want).abs() < 1e-6, "{got} against {want}");
+        }
+    }
+
+    /// A read with no page box has no pixel size to divide by: it keeps no word box.
+    #[test]
+    fn a_read_with_no_page_box_keeps_no_word_box() {
+        let doc = parse_hocr_to_internal_document(&page("ppageno 0", "bbox 200 150 300 250; x_wconf 95"));
+        assert_eq!(doc.elements.len(), 1, "the control: the text is read");
+        assert!(doc.ocr_word_lines.is_empty());
+    }
+
+    /// Each line of the read keeps the page of its element.
+    #[test]
+    fn a_word_line_holds_the_page_number_of_its_read() {
+        let hocr = page("bbox 0 0 1000 1000; ppageno 4", "bbox 200 150 300 250; x_wconf 95");
+        let doc = parse_hocr_to_internal_document_with_page_offset(&hocr, None, 1);
+        assert_eq!(doc.ocr_word_lines.len(), 1);
+        assert_eq!(doc.ocr_word_lines[0].page, Some(5));
+        assert_eq!(doc.ocr_word_lines[0].page, doc.elements[0].page);
+    }
+
+    /// A word whose box has no area gets no bounds, so that no rule reads a position from it.
+    #[test]
+    fn a_word_box_with_no_area_has_zero_bounds() {
+        let hocr = page("bbox 0 0 1000 1000; ppageno 0", "bbox 200 150 200 250; x_wconf 95");
+        let doc = parse_hocr_to_internal_document(&hocr);
+        assert_eq!(bounds_of(&doc), vec![[0.0; 4]]);
+    }
+}
