@@ -948,3 +948,54 @@ fn bandmarks_only_a_few_letters_where_the_native_row_holds_marks_read_a_mark() {
     assert!(!reads_end_marks_as_letters("ab total 600 cd", "** total 500 **"));
     assert!(!reads_end_marks_as_letters("ab", "***"));
 }
+
+/// Real words beside a long frame stay: a name or a title is short beside a run of marks that an engine
+/// reads as most of the run. A date or a page number stays too.
+#[test]
+fn bandmarks_real_words_beside_a_framed_header_stay() {
+    let header = "Running header of a sample page";
+    for word in ["Chapter Two", "Smith", "2026", "Page 12"] {
+        let paired = pair_layer_rows(FRAMED, &format!("{header} {word}"), Some(false));
+        assert_eq!(
+            paired.pairs,
+            vec![None],
+            "{word:?} after the header is no read of the marks"
+        );
+        let paired = pair_layer_rows(FRAMED, &format!("{word} {header}"), Some(false));
+        assert_eq!(
+            paired.pairs,
+            vec![None],
+            "{word:?} before the header is no read of the marks"
+        );
+    }
+    // The macOS read of the same frame: both runs are most of the 25 marks.
+    assert_eq!(
+        pair_layer_rows(FRAMED, FRAMED_READ, Some(false)).pairs,
+        vec![Some((0, RowPairing::Lacking))]
+    );
+}
+
+/// The letters of the native row stay whole, in order and at the ends: a letter between native
+/// characters is text, not a mark.
+#[test]
+fn bandmarks_an_extra_letter_inside_the_native_row_is_no_read_of_a_mark() {
+    assert!(reads_end_marks_as_letters("xx total 500", "**** total 500"));
+    assert!(!reads_end_marks_as_letters("xx to x tal 500", "**** total 500"));
+    assert!(!reads_end_marks_as_letters("xx total x 500", "**** total 500"));
+}
+
+/// Each side has its own bound: letters after the row, where the native row holds no mark, are text even
+/// when the native row holds marks at the other end and the total count fits.
+#[test]
+fn bandmarks_letters_on_a_side_with_no_native_mark_are_text() {
+    assert!(!reads_end_marks_as_letters("total cd", "*** total"));
+    assert!(!reads_end_marks_as_letters("ab total cd", "*** total"));
+    assert!(reads_end_marks_as_letters("ab total", "*** total"));
+}
+
+/// A run of marks read as fewer than half its length is no read of the run.
+#[test]
+fn bandmarks_letters_that_cover_less_than_half_the_run_are_text() {
+    assert!(!reads_end_marks_as_letters("ab total", "******** total"));
+    assert!(reads_end_marks_as_letters("abcd total", "******** total"));
+}
