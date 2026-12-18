@@ -14,7 +14,7 @@ pub(super) fn supports(config: &crate::core::config::ExtractionConfig, page_coun
         && !config.use_cache
         && config.output_format == crate::core::config::OutputFormat::Plain
         && config.content_filter.is_none()
-        && config.images.is_none()
+        && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && config.redaction.is_none()
 }
 
@@ -333,8 +333,28 @@ mod tests {
         config.redaction = Some(Default::default());
         assert!(!supports(&config, Some(1)));
         config.redaction = None;
-        config.images = Some(Default::default());
+        config.images = Some(crate::core::config::ImageExtractionConfig {
+            include_page_rasters: true,
+            ..Default::default()
+        });
         assert!(!supports(&config, Some(1)));
+        config.images = Some(crate::core::config::ImageExtractionConfig {
+            max_dpi: Some(600),
+            ..Default::default()
+        });
+        assert!(!supports(&config, Some(1)));
+    }
+
+    /// An `images` block with every field unset is the same request as no block (#4346). ~keep
+    #[test]
+    fn an_images_block_with_every_field_unset_does_not_disable_detached_placement() {
+        let config = ExtractionConfig {
+            use_cache: false,
+            include_document_structure: true,
+            images: Some(Default::default()),
+            ..Default::default()
+        };
+        assert!(supports(&config, Some(1)));
     }
 
     #[test]

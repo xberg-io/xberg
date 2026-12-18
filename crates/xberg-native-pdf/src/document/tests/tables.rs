@@ -71,6 +71,7 @@ fn test_rowspan_label_promoted_to_top_of_block() {
             wmode: 0,
             rtl_draw_logical: false,
             ligature_glyph: false,
+            sheared: false,
             mirrored: false,
             page_rotation_applied: 0,
             ink_extent: None,

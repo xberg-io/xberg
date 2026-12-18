@@ -2387,6 +2387,42 @@ fn unique_structured_misread(
     (found.next().is_none() && holds_plain_ocr_rows(&doc.elements[at.0])).then_some(at)
 }
 
+/// The structured line of each OCR line that a case-only copy fills. The OCR text and the page's
+/// elements are matched by the exact text of the line, case included, and by its order among the
+/// lines with that text: the n-th flat line pairs with the n-th structured line. A row has no
+/// pair, and its OCR line stays, when the two sides hold the text a different number of times or
+/// a line with it is not plain OCR text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn structured_lines_by_text(
+    doc: &crate::types::internal::InternalDocument,
+    page: Option<u32>,
+    ocr_text: &str,
+    rows: &[MisreadOcrRow],
+) -> Vec<Option<StructuredMisreadLine>> {
+    let flat: Vec<&str> = ocr_text.lines().map(str::trim).collect();
+    let mut by_text: ahash::AHashMap<&str, Vec<StructuredMisreadLine>> = ahash::AHashMap::new();
+    for (index, element) in doc.elements.iter().enumerate() {
+        if page.is_none_or(|page| element.page == Some(page)) {
+            for (line, text) in element.text.lines().enumerate() {
+                by_text.entry(text.trim()).or_default().push((index, line));
+            }
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            let at = row.line?;
+            let text = *flat.get(at)?;
+            let found = by_text.get(text)?;
+            let held = flat.iter().filter(|line| **line == text).count();
+            if found.len() != held || !found.iter().all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index])) {
+                return None;
+            }
+            let rank = flat[..at].iter().filter(|line| **line == text).count();
+            found.get(rank).copied()
+        })
+        .collect()
+}
+
 /// Put layer lines first on a structured OCR document, before its first element of `page`
 /// (before the first element when `page` is `None`, or when no element belongs to the page).
 /// Relationships shift by the number of layer elements; the layer holds no table or image. ~keep
@@ -2581,7 +2617,18 @@ fn finish_layer_prepend_on_page(
         certified
     } else {
         let paired = misread_lines(text, &first.misread_ocr_rows);
-        restored_row_budget::without_covered_words(&certified, text, &paired)
+        let mut written = restored_row_budget::without_covered_words(&certified, text, &paired);
+        // An OCR line that a case-only copy fills leaves the flat text and the structured page
+        // together, or stays in both. ~keep
+        let filled = written.misread_ocr_rows.split_off(certified.misread_ocr_rows.len());
+        let positions = structured_lines_by_text(doc, page, text, &filled);
+        for (row, position) in filled.into_iter().zip(positions) {
+            if let Some(position) = position {
+                removed_from_document.insert(position);
+                written.misread_ocr_rows.push(row);
+            }
+        }
+        written
     };
     if written.lines.trim().is_empty() {
         return;
@@ -3042,6 +3089,56 @@ pub(super) fn place_public_ocr_bboxes(doc: &mut crate::types::internal::Internal
         }
     };
     flip_document_bboxes_to_bottom_left(doc, height);
+}
+
+/// Scale the elements a whole-document OCR run assembled from raster-pixel paragraphs into page
+/// points (#4347). `page_scale` returns `None` for a page whose boxes are already in points.
+/// Table elements are skipped: their boxes come from the page's tables, placed in points earlier.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(super) fn scale_assembled_ocr_bboxes(
+    doc: &mut crate::types::internal::InternalDocument,
+    page_scale: impl Fn(u32) -> Option<(f64, f64)>,
+) {
+    for element in &mut doc.elements {
+        if matches!(element.kind, crate::types::internal::ElementKind::Table { .. }) {
+            continue;
+        }
+        if let Some((scale_x, scale_y)) = element.page.and_then(&page_scale)
+            && let Some(bbox) = element.bbox.as_mut()
+        {
+            bbox.x0 *= scale_x;
+            bbox.x1 *= scale_x;
+            bbox.y0 *= scale_y;
+            bbox.y1 *= scale_y;
+        }
+    }
+}
+
+/// Points per raster pixel, per axis, for `page` of a whole-document OCR run (#4347); `None` when
+/// the page's boxes need no scaling. That is a page whose structured OCR document is already in
+/// points (`in_points`), a page outside the run, one with no recorded raster or one with an empty
+/// raster. `page_size_pt` returns the width and height in points of the zero-based page index.
+#[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
+pub(super) fn assembled_page_scale(
+    page: u32,
+    in_points: bool,
+    page_index_offset: usize,
+    rasters: &[Option<(u32, u32)>],
+    page_size_pt: impl FnOnce(usize) -> (f32, f32),
+) -> Option<(f64, f64)> {
+    if in_points {
+        return None;
+    }
+    let index = (page as usize).checked_sub(page_index_offset + 1)?;
+    let (width_px, height_px) = rasters.get(index).copied().flatten()?;
+    if width_px == 0 || height_px == 0 {
+        return None;
+    }
+    let (width_pt, height_pt) = page_size_pt(index);
+    Some((
+        f64::from(width_pt) / f64::from(width_px),
+        f64::from(height_pt) / f64::from(height_px),
+    ))
 }
 
 #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]

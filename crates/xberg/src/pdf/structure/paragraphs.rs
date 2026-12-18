@@ -293,6 +293,11 @@ pub(super) fn text_starts_lowercase(text: &str) -> bool {
     text.trim_start().chars().next().is_some_and(|c| c.is_lowercase())
 }
 
+/// Whether `text` opens with an uppercase letter, the way a sentence begins.
+pub(super) fn text_starts_uppercase(text: &str) -> bool {
+    text.trim_start().chars().next().is_some_and(|c| c.is_uppercase())
+}
+
 /// Check if a paragraph's last line ends with sentence-terminating punctuation.
 ///
 /// Used by merge_continuation_paragraphs to determine if two consecutive
@@ -308,7 +313,7 @@ fn ends_with_sentence_terminator(para: &PdfParagraph) -> bool {
 }
 
 /// Whether `text` ends with sentence-terminating punctuation, ASCII or CJK.
-pub(super) fn text_ends_sentence(text: &str) -> bool {
+pub(crate) fn text_ends_sentence(text: &str) -> bool {
     matches!(
         text.trim_end().chars().last(),
         Some('.' | '?' | '!' | ':' | ';' | '\u{3002}' | '\u{FF1F}' | '\u{FF01}')

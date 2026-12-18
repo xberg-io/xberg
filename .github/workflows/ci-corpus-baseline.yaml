@@ -50,8 +50,18 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Install the word lists
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
+            -r scripts/ci/corpus-baseline/python-requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       - name: Test the baseline script
-        run: python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_baseline_retry.py
+        run: >-
+          python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
+          scripts/ci/test_corpus_reach.py scripts/ci/test_corpus_report.py scripts/ci/test_corpus_report_flow.py
+          scripts/ci/test_corpus_baseline_retry.py
 
   build-cli:
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' }}
@@ -109,6 +119,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+      # The run tells a real word from noise with the word lists of the pinned wordfreq package. ~keep
+      - name: Install the word lists
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
+            -r scripts/ci/corpus-baseline/python-requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       # The lists cover every file of the corpus, so the whole corpus is fetched. ~keep
       - name: Fetch the test documents
@@ -168,7 +186,7 @@ jobs:
           echo "documents on disk: $on_disk"
           test "$on_disk" -gt 0
           if [ -s reference/manifest.tsv ]; then
-            listed="$(awk -F'\t' 'NF == 6' reference/manifest.tsv | wc -l)"
+            listed="$(awk -F'\t' 'NF == 6 || NF == 7' reference/manifest.tsv | wc -l)"
             echo "documents in the reference: $listed"
             test $((on_disk * 100)) -ge $((listed * 90))
           fi
@@ -184,6 +202,19 @@ jobs:
           path: ${{ runner.temp }}/words
           retention-days: 1
           if-no-files-found: error
+
+      # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard that
+      # died before it wrote them leaves no file, and the report counts that shard as missing. ~keep
+      - name: Upload the findings of this shard
+        if: >-
+          ${{ always() &&
+          (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: corpus-findings-part-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/words/findings.json
+          retention-days: 1
+          if-no-files-found: ignore
 
   publish:
     if: >-
@@ -214,3 +245,46 @@ jobs:
           path: corpus-words
           retention-days: 90
           if-no-files-found: error
+
+  # The only job that writes to GitHub. It runs after a red `check` too, because a lost word is what it reports, and
+  # never on a push or a pull request. A manual run without `rebaseline` is a complete run, so it reports like the
+  # nightly run; a rebaseline run compares nothing and reports nothing. Two reports queue, so a later run reads the
+  # issues that the earlier run wrote. ~keep
+  report:
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
+      (needs.check.result == 'success' || needs.check.result == 'failure') }}
+    needs: [check]
+    name: File the word regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read # the report reads the creation time of the run, which names the night
+      contents: read
+      issues: write
+    concurrency:
+      group: corpus-regression-report
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: corpus-findings-part-*
+          path: parts
+
+      # A shard with no findings file has no folder in parts, so nullglob keeps an empty list from reaching the script
+      # as a literal pattern. The report counts the shards that it received. ~keep
+      - name: File, update and close the issues of the word regressions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBASELINE: ${{ inputs.rebaseline }}
+        run: |
+          shopt -s nullglob
+          python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --expect 2 parts/*

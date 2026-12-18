@@ -1542,7 +1542,7 @@ use encoded_image::prepare_encoded_ocr_image;
 
 /// The preprocessing that OCR applies to this raster, or `None` when the raster passes through
 /// unchanged. The one place that decides it; the default check scans every pixel.
-fn ocr_preprocessing_decision<'a>(
+pub(crate) fn ocr_preprocessing_decision<'a>(
     rgb_data: &[u8],
     width: u32,
     height: u32,
@@ -1620,7 +1620,7 @@ fn known_full_page_scan_preprocessing(
 /// precedence when explicitly set. The dimension/auto-adjust limits have no home in
 /// `ImagePreprocessingConfig`, so they come from the real `ImageExtractionConfig` when the caller
 /// has one, instead of being silently defaulted (issue #209).
-fn ocr_dpi_config(
+pub(crate) fn ocr_dpi_config(
     preprocessing: &crate::types::ImagePreprocessingConfig,
     images_config: Option<&crate::core::config::ImageExtractionConfig>,
 ) -> crate::types::ImageDpiConfig {
@@ -3534,6 +3534,7 @@ impl OcrRequest<'_> {
         let recognition_orientation::Oriented {
             tables: oriented,
             page_down,
+            turned,
         } = recognition_orientation::tables(
             detection.api,
             tsv_data,
@@ -3545,6 +3546,12 @@ impl OcrRequest<'_> {
         if page_down {
             metadata.insert(
                 crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        if turned {
+            metadata.insert(
+                crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY.to_string(),
                 serde_json::Value::Bool(true),
             );
         }
@@ -4088,7 +4095,9 @@ fn read_primary_output(
 ) -> Result<primary_output::Output, OcrError> {
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     let second_read = recognition.merged_read().is_none() && segmentation_retry::applies(request.config);
-    let mut output = primary_output::read(read)?;
+    let output = primary_output::read(read)?;
+    #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
+    let mut output = output;
     #[cfg(all(feature = "quality", feature = "pdf", not(target_arch = "wasm32")))]
     if second_read {
         let source = segmentation_retry::Source {
@@ -9490,8 +9499,8 @@ mod tests {
             ..Default::default()
         };
         let images_config = crate::core::config::ImageExtractionConfig {
-            max_image_dimension: 2,
-            auto_adjust_dpi: false,
+            max_image_dimension: Some(2),
+            auto_adjust_dpi: Some(false),
             ..Default::default()
         };
 
@@ -9735,7 +9744,7 @@ mod tests {
 
         fn images_config_without_auto_adjust() -> crate::core::config::ImageExtractionConfig {
             crate::core::config::ImageExtractionConfig {
-                auto_adjust_dpi: false,
+                auto_adjust_dpi: Some(false),
                 ..Default::default()
             }
         }

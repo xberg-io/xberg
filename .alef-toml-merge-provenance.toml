@@ -826,11 +826,6 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-native-pdf/src/converters/text_post_processor.rs"
-values = ["function-too-long", "nesting-too-deep"]
-
-[[entries]]
-relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-native-pdf/src/document/annotations.rs"
 values = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 
@@ -908,11 +903,6 @@ values = ["too-many-parameters"]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-native-pdf/src/encryption/algorithms.rs"
 values = ["too-many-parameters"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-native-pdf/src/encryption/mod.rs"
-values = ["function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"
@@ -1013,16 +1003,6 @@ values = ["file-too-long", "function-too-long", "nesting-too-deep"]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg-native-pdf/src/structure/traversal.rs"
 values = ["file-too-long", "function-too-long"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-native-pdf/src/text/bidi.rs"
-values = ["cyclomatic-complexity"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg-native-pdf/src/xfa/parser.rs"
-values = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 
 [[entries]]
 relative_path = "poly.toml"
@@ -1248,11 +1228,6 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nestin
 
 [[entries]]
 relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg/src/extractors/email.rs"
-values = ["cyclomatic-complexity", "function-too-long"]
-
-[[entries]]
-relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/extractors/epub/mod.rs"
 values = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 
@@ -1308,11 +1283,6 @@ values = ["file-too-long", "function-too-long", "nesting-too-deep", "too-many-pa
 
 [[entries]]
 relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg/src/extractors/latex/commands.rs"
-values = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
-
-[[entries]]
-relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/extractors/latex/mod.rs"
 values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nesting-too-deep"]
 
@@ -1320,11 +1290,6 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nestin
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/extractors/markdown.rs"
 values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nesting-too-deep"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg/src/extractors/myst.rs"
-values = ["too-many-parameters"]
 
 [[entries]]
 relative_path = "poly.toml"
@@ -1390,11 +1355,6 @@ values = ["file-too-long", "function-too-long"]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/extractors/rst.rs"
 values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nesting-too-deep"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg/src/extractors/rtf/mod.rs"
-values = ["cyclomatic-complexity", "function-too-long", "nesting-too-deep"]
 
 [[entries]]
 relative_path = "poly.toml"
@@ -1525,11 +1485,6 @@ values = ["cyclomatic-complexity", "file-too-long", "function-too-long"]
 relative_path = "poly.toml"
 key_path = "per_file_ignores.crates/xberg/src/rendering/comrak_bridge.rs"
 values = ["cyclomatic-complexity", "file-too-long", "function-too-long", "nesting-too-deep"]
-
-[[entries]]
-relative_path = "poly.toml"
-key_path = "per_file_ignores.crates/xberg/src/rendering/djot.rs"
-values = ["cyclomatic-complexity", "function-too-long"]
 
 [[entries]]
 relative_path = "poly.toml"

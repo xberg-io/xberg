@@ -57,17 +57,21 @@ fn heading_then(entries: &[Spec]) -> Vec<Spec> {
     std::iter::once(HEADING).chain(entries.iter().copied()).collect()
 }
 
+fn segment(line: &Spec) -> SegmentData {
+    let mut segment = seg_at(line.text, line.left, 700.0, line.size, false);
+    segment.width = line.width;
+    segment
+}
+
 /// The advances of `lines`: 30pt below the heading, `pitch` between entries.
 fn run(lines: &[Spec], pitch: f32, block_pitch: &[usize]) -> Vec<bool> {
-    let segments: Vec<SegmentData> = lines
-        .iter()
-        .map(|line| {
-            let mut segment = seg_at(line.text, line.left, 700.0, line.size, false);
-            segment.width = line.width;
-            segment
-        })
-        .collect();
-    let bands: Vec<LineBand> = (0..segments.len())
+    run_with_tail(lines, &[], pitch, block_pitch)
+}
+
+/// [`run`] with `tail` set as further segments of the last line, left to right.
+fn run_with_tail(lines: &[Spec], tail: &[Spec], pitch: f32, block_pitch: &[usize]) -> Vec<bool> {
+    let segments: Vec<SegmentData> = lines.iter().chain(tail).map(segment).collect();
+    let mut bands: Vec<LineBand> = (0..lines.len())
         .map(|index| LineBand {
             top: 0.0,
             bottom: 0.0,
@@ -76,8 +80,13 @@ fn run(lines: &[Spec], pitch: f32, block_pitch: &[usize]) -> Vec<bool> {
             anchor_y: 0.0,
             first: index,
             last: index,
+            members: vec![index],
         })
         .collect();
+    if let Some(band) = bands.last_mut() {
+        band.members.extend(lines.len()..segments.len());
+        band.last = segments.len() - 1;
+    }
     let mut advances = vec![pitch; lines.len() - 1];
     advances[0] = 30.0;
     let mut at_block_pitch = vec![false; advances.len()];
@@ -231,4 +240,155 @@ fn marks_each_stack_with_its_own_heading_and_nothing_between() {
     let mut lines = heading_then(&entries(4));
     lines.extend(heading_then(&entries(4)));
     assert_eq!(stack(&lines), [false, true, true, true, false, false, true, true, true]);
+}
+
+fn texts(texts: [&'static str; 4]) -> Vec<Spec> {
+    heading_then(&texts.map(entry))
+}
+
+#[test]
+fn a_stack_whose_last_line_alone_ends_a_sentence_is_prose() {
+    for last in ["Some cheese.", "Some cheese?", "Some cheese!", "Or \"cheese.\""] {
+        let lines = texts(["Alice walked", "Then Carol", "Later Dave", last]);
+        assert_eq!(stack(&lines), [false; 4], "{last}");
+    }
+}
+
+#[test]
+fn a_full_stop_on_an_earlier_line_does_not_make_the_last_line_a_sentence() {
+    let lines = texts(["Alice walked.", "Then Carol", "Later Dave", "Some cheese"]);
+    assert_eq!(stack(&lines), [false, true, true, true]);
+}
+
+#[test]
+fn entries_that_all_end_with_a_full_stop_stay_a_stack() {
+    let lines = texts(["Open Monday.", "Open Tuesday.", "Open Friday.", "Open Sunday."]);
+    assert_eq!(stack(&lines), [false, true, true, true]);
+}
+
+#[test]
+fn a_last_line_ending_in_an_abbreviation_does_not_end_a_sentence() {
+    let lines = texts(["Monday closed", "Tuesday closed", "Friday closed", "Sunday 9 p.m."]);
+    assert_eq!(stack(&lines), [false, true, true, true]);
+}
+
+#[test]
+fn a_last_line_ending_in_a_name_or_address_abbreviation_does_not_end_a_sentence() {
+    for last in ["Hooli Inc.", "Baker St.", "And so on, etc.", "John Doe JR."] {
+        let lines = texts(["Acme", "Globex", "Initech", last]);
+        assert_eq!(stack(&lines), [false, true, true, true], "{last}");
+    }
+}
+
+/// A segment of the last line starting `gap` points after a first segment 40 points wide.
+fn after_forty_points(text: &'static str, gap: f32) -> Spec {
+    Spec {
+        text,
+        left: 112.0 + gap,
+        width: 10.0,
+        ..entry(text)
+    }
+}
+
+#[test]
+fn a_closing_quote_in_its_own_segment_does_not_hide_the_end_of_a_sentence() {
+    let mut lines = texts(["Alice walked", "Then Carol", "Later Dave", "Or \"cheese."]);
+    lines[4].width = 40.0;
+    let tail = [after_forty_points("\"", 0.0)];
+    assert_eq!(run_with_tail(&lines, &tail, 23.0, &[]), [false; 4]);
+}
+
+#[test]
+fn an_abbreviation_split_from_its_full_stop_does_not_end_a_sentence() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli Inc"]);
+    lines[4].width = 40.0;
+    let tail = [after_forty_points(".", 0.0)];
+    assert_eq!(run_with_tail(&lines, &tail, 23.0, &[]), [false, true, true, true]);
+}
+
+#[test]
+fn an_italic_full_stop_touching_an_abbreviation_does_not_end_a_sentence() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli Inc"]);
+    lines[4].width = 40.0;
+    let mut tail = segment(&after_forty_points(".", 0.0));
+    tail.is_italic = true;
+    let segments: Vec<SegmentData> = lines.iter().map(segment).chain([tail]).collect();
+    let line = LineBand {
+        top: 0.0,
+        bottom: 0.0,
+        height: 10.0,
+        monospace: false,
+        anchor_y: 0.0,
+        first: 4,
+        last: 5,
+        members: vec![4, 5],
+    };
+    assert_eq!(super::super::loose_entries::line_text(&line, &segments), "Hooli Inc.");
+}
+
+#[test]
+fn line_text_reads_members_from_left_to_right() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli Inc"]);
+    lines[4].width = 40.0;
+    let tail = segment(&after_forty_points(".", 0.0));
+    let segments: Vec<SegmentData> = lines.iter().map(segment).chain([tail]).collect();
+    let line = LineBand {
+        top: 0.0,
+        bottom: 0.0,
+        height: 10.0,
+        monospace: false,
+        anchor_y: 0.0,
+        first: 4,
+        last: 5,
+        members: vec![5, 4],
+    };
+    assert_eq!(super::super::loose_entries::line_text(&line, &segments), "Hooli Inc.");
+}
+
+#[test]
+fn a_last_line_set_in_two_runs_is_read_whole_from_the_page_segments() {
+    let run = |text: &str, x: f32, y: f32, size: f32, width: f32| {
+        let mut segment = seg_at(text, x, y, size, false);
+        segment.width = width;
+        segment
+    };
+    let mut segments = vec![run("Opening hours", 72.0, 760.0, 16.0, 100.0)];
+    for (index, text) in ["Acme", "Globex", "Initech"].into_iter().enumerate() {
+        segments.push(run(text, 72.0, 730.0 - 23.0 * index as f32, 10.0, 70.0));
+    }
+    segments.push(run("Hooli Inc", 72.0, 661.0, 10.0, 40.0));
+    segments.push(run(".", 112.0, 661.0, 10.0, 3.0));
+    let entries = compute_paragraph_gap_ys(&segments).len();
+    segments[4].text = "Some cheese".into();
+    let sentence = compute_paragraph_gap_ys(&segments).len();
+    assert_eq!((entries, sentence), (4, 1));
+}
+
+#[test]
+fn an_abbreviation_in_its_own_segment_after_a_word_gap_does_not_end_a_sentence() {
+    let mut lines = texts(["Acme", "Globex", "Initech", "Hooli"]);
+    lines[4].width = 40.0;
+    let tail = [after_forty_points("Inc.", 3.0)];
+    assert_eq!(run_with_tail(&lines, &tail, 23.0, &[]), [false, true, true, true]);
+}
+
+#[test]
+fn an_abbreviation_inside_an_opening_wrapper_does_not_end_a_sentence() {
+    for last in [
+        "Hooli (Inc.)",
+        "Hooli (Inc.",
+        "Hooli \"Inc.\"",
+        "Hooli \u{201c}Co.\u{201d}",
+    ] {
+        let lines = texts(["Acme", "Globex", "Initech", last]);
+        assert_eq!(stack(&lines), [false, true, true, true], "{last}");
+    }
+}
+
+#[test]
+fn a_sentence_inside_a_wrapper_still_ends_a_sentence() {
+    for last in ["Some cheese (Cheese.)", "Some cheese (really.)"] {
+        let lines = texts(["Alice walked", "Then Carol", "Later Dave", last]);
+        assert_eq!(stack(&lines), [false; 4], "{last}");
+    }
 }

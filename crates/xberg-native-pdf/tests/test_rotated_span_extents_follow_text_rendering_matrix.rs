@@ -80,8 +80,10 @@ fn shear_does_not_inflate_the_size_across() {
 
 #[test]
 fn horizontal_shear_keeps_the_extents_of_an_unturned_baseline() {
-    // No turn, so the column norms stay: advance hypot(10, 3) = 10.4403 and size hypot(0, 12) = 12. ~keep
-    assert_measures("10 0 3 12", "10.4403 0 0 12", 12.0);
+    // No turn, so the baseline stays horizontal. The advance is the length of the image of the x unit
+    // vector, 10, and a horizontal shear does not widen it (the column norm hypot(10, 3) = 10.4403 did).
+    // The size across is the area scale 120 over that advance, 12.
+    assert_measures("10 0 3 12", "10 0 0 12", 12.0);
 }
 
 #[test]

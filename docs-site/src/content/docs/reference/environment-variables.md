@@ -515,7 +515,9 @@ $XBERG_CACHE_DIR/
 
 Ordered, read-only Hugging Face cache roots (the `models--<owner>--<name>/snapshots/<revision>/` layout) searched before the writable cache. Point every replica at one root-owned directory baked into the image or mounted read-only, so the nodes share one page-cache copy of the models instead of copying them into each pod. Pinned SHA-256 digests are still checked; a corrupt store file is never rewritten or moved, so offline it is an error and online a fresh copy goes to the writable cache. Unreadable roots are skipped with a warning. Unset, model resolution is unchanged.
 
-`xberg cache seal-model-store <root>`, run as root, writes `<root>/.xberg-store-manifest` with each file's device, inode, size, timestamps and SHA-256. A process that is not root then skips hashing a file whose identity still matches, but only while the file, its directories and the manifest are root-owned and not group- or world-writable. Seal on the filesystem the store is served from; a different mount hashes as before.
+`xberg cache seal-model-store <root>`, run as root, writes `<root>/.xberg-store-manifest` with each file's device, inode, size, timestamps and SHA-256. A process that is not root then skips hashing a file whose identity still matches, but only while the file, its directories and the manifest are root-owned and not group- or world-writable. Seal on the filesystem the store is served from; a different mount hashes as before. A manifest written while a container image is built records identities that do not survive the image being unpacked, so it matches nothing there.
+
+The full container image sets `XBERG_MODEL_PATH=/usr/share/xberg/models` and ships its PaddleOCR and layout models in that store, unsealed.
 
 ```bash title="Share a Read-Only Model Store"
 export XBERG_MODEL_PATH=/usr/share/xberg/models
@@ -940,7 +942,7 @@ volumes:
 
 Path to a custom ONNX Runtime shared library. Set this to use a GPU-enabled ONNX Runtime instead of the bundled CPU-only version.
 
-The library must be ONNX Runtime 1.24 or newer.
+From 2.0 the library must be ONNX Runtime 1.24 or newer; v1.5.5 artifacts need 1.18 or newer.
 
 Required for GPU acceleration (`cuda`, `tensorrt`) with PaddleOCR, layout detection, embeddings, and document orientation detection.
 

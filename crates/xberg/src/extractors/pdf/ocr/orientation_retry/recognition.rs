@@ -143,6 +143,9 @@ fn plain_ocr_attribute(name: &str, value: &str) -> bool {
         | HOCR_LINE_FONT_SIZES_ATTRIBUTE
         | HOCR_LINE_X_HEIGHTS_ATTRIBUTE
         | HOCR_FONT_NAME_ATTRIBUTE => true,
+        // The merge of a sparse-text read with its second read records the first read's heading
+        // text here; it is bookkeeping, not page text a replacement read could drop. ~keep
+        crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE => true,
         _ => false,
     }
 }
@@ -151,29 +154,89 @@ fn checked_words(result: &ExtractedDocument) -> Option<Vec<&OcrElement>> {
     checked_words_with(result, false)
 }
 
-/// A plain primary whose iterator words include every retained token. The text filter that drops
+/// A plain primary whose evidence words include every content token. The text filter that drops
 /// dictionary-rejected words after recognition leaves more iterator words than the reported
 /// count, so equality cannot hold; the extra words are a superset a protection check only
 /// over-covers. The extras are capped at a quarter of the reported count so that a few retained
-/// tokens never "cover" a long unrelated word list.
+/// tokens never "cover" a long unrelated word list. The words of a merged second read are
+/// evidence too.
 #[cfg(auto_rotate)]
 pub(super) fn primary_covers_output(result: &ExtractedDocument) -> bool {
     plain_primary(result)
-        && checked_words_with(result, true).is_some_and(|words| {
-            let mut inventory = HashMap::new();
-            for word in &words {
-                for token in word.text.split_whitespace() {
-                    *inventory.entry(token).or_insert(0usize) += 1;
-                }
-            }
-            result.content.split_whitespace().all(|token| {
-                inventory
-                    .get_mut(token)
-                    .filter(|count| **count > 0)
-                    .map(|count| *count -= 1)
-                    .is_some()
-            })
+        && checked_words_with(result, true).is_some_and(|words| merged_words(result, &words).is_some())
+}
+
+/// The content tokens that no iterator word of the primary counts, each backed by a word of the
+/// merged second read. `None` when a content token has no evidence at all.
+fn merged_words<'a>(result: &'a ExtractedDocument, words: &[&'a OcrElement]) -> Option<Vec<&'a str>> {
+    let mut iterator_words = HashMap::new();
+    for word in words {
+        for token in word.text.split_whitespace() {
+            *iterator_words.entry(token).or_insert(0usize) += 1;
+        }
+    }
+    let mut second_read = HashMap::new();
+    for element in second_read_elements(result) {
+        for token in element.text.split_whitespace() {
+            *second_read.entry(token).or_insert(0usize) += 1;
+        }
+    }
+    let mut merged = Vec::new();
+    for token in result.content.split_whitespace() {
+        if take_occurrence(&mut iterator_words, token) {
+            continue;
+        }
+        if !take_occurrence(&mut second_read, token) {
+            return None;
+        }
+        merged.push(token);
+    }
+    Some(merged)
+}
+
+fn take_occurrence(inventory: &mut HashMap<&str, usize>, token: &str) -> bool {
+    inventory
+        .get_mut(token)
+        .filter(|count| **count > 0)
+        .map(|count| *count -= 1)
+        .is_some()
+}
+
+/// The elements of the primary that a merged second read added or reworded.
+fn second_read_elements(result: &ExtractedDocument) -> impl Iterator<Item = &InternalElement> {
+    result
+        .ocr_internal_document
+        .iter()
+        .flat_map(|document| document.elements.iter())
+        .filter(|element| {
+            element
+                .attributes
+                .as_ref()
+                .is_some_and(|attributes| attributes.contains_key(crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE))
         })
+}
+
+/// The words a merged second read added to the primary, which a replacement read must keep.
+/// Empty for a primary that holds no merged read. `None` when the evidence does not account for
+/// the content.
+fn words_to_keep(original: &ExtractedDocument) -> Option<Vec<&str>> {
+    if second_read_elements(original).next().is_none() {
+        return Some(Vec::new());
+    }
+    let words = checked_words_with(original, true)?;
+    merged_words(original, &words)
+}
+
+/// Whether `text` holds every word the merged second read added to the primary.
+pub(super) fn keeps_merged_words(original: &ExtractedDocument, text: &str) -> bool {
+    let Some(merged) = words_to_keep(original) else {
+        return false;
+    };
+    let mut inventory = HashMap::new();
+    for token in text.split_whitespace() {
+        *inventory.entry(token).or_insert(0usize) += 1;
+    }
+    merged.into_iter().all(|token| take_occurrence(&mut inventory, token))
 }
 
 fn checked_words_with(result: &ExtractedDocument, covering: bool) -> Option<Vec<&OcrElement>> {
@@ -219,7 +282,9 @@ fn within_image(element: &OcrElement, width: u32, height: u32) -> bool {
         && top.checked_add(word_height).is_some_and(|bottom| bottom <= height)
 }
 
-/// Whether the recognition-orientation read proves itself against the primary.
+/// Whether the recognition-orientation read proves itself against the primary. `turned` says the
+/// read proved the page not upright: a second read merged into the primary came from the same
+/// misoriented raster, so its words are not words the read must keep.
 pub(super) fn accepts_candidate(
     original: &ExtractedDocument,
     candidate: &ExtractedDocument,
@@ -227,6 +292,7 @@ pub(super) fn accepts_candidate(
     confidence: ConfidenceSemantics,
     config: &OcrConfig,
     allow_prose: bool,
+    turned: bool,
 ) -> bool {
     accepts(
         original,
@@ -235,6 +301,7 @@ pub(super) fn accepts_candidate(
         confidence,
         row_threshold(config),
         allow_prose,
+        turned,
     )
 }
 
@@ -401,6 +468,9 @@ fn half_turned_text(
         return None;
     }
     let text = complete_table_text(candidate, row_threshold, table_matches_iterator_rows)?;
+    if !keeps_merged_words(original, &text) {
+        return None;
+    }
     let mean = mean_text_conf_of(&candidate.metadata.additional);
     let noise = ocr_recognition_noise_decision(&text, thresholds, confidence, mean);
     (!noise.low_confidence && !noise.fragmented_noise && mean.is_some()).then_some(text)
@@ -413,6 +483,7 @@ fn accepts(
     confidence: ConfidenceSemantics,
     row_threshold: f64,
     allow_prose: bool,
+    turned: bool,
 ) -> bool {
     if !primary_supported(original)
         || !candidate.formulas.is_empty()
@@ -442,7 +513,7 @@ fn accepts(
     !noise.low_confidence
         && !noise.fragmented_noise
         && mean.is_some()
-        && retains_primary(original, candidate, &text, bbox, thresholds)
+        && retains_primary(original, candidate, &text, bbox, thresholds, turned)
 }
 
 fn retains_primary(
@@ -451,12 +522,21 @@ fn retains_primary(
     text: &str,
     bbox: BoundingBox,
     thresholds: &OcrQualityThresholds,
+    turned: bool,
 ) -> bool {
     let Some(words) = checked_words(original) else {
         return false;
     };
     let Some(candidate_words) = checked_words(candidate) else {
         return false;
+    };
+    let merged = if turned {
+        Vec::new()
+    } else {
+        let Some(merged) = words_to_keep(original) else {
+            return false;
+        };
+        merged
     };
     let mut claimed = HashSet::new();
     let minimum_length = thresholds.min_meaningful_word_len.min(MIN_UNIT_LETTERS);
@@ -478,7 +558,7 @@ fn retains_primary(
             *count -= 1;
         }
     }
-    true
+    merged.into_iter().all(|token| take_occurrence(&mut inventory, token))
 }
 
 pub(super) fn protected(word: &OcrElement, thresholds: &OcrQualityThresholds, minimum_length: usize) -> bool {
@@ -690,6 +770,69 @@ mod tests {
         result
     }
 
+    #[test]
+    fn a_merged_second_read_leaves_the_primary_plain() {
+        let mut result = primary(&["alpha", "bravo"]);
+        let mut element = InternalElement::text(ElementKind::Paragraph, "alpha bravo", 0);
+        element.attributes = Some(
+            [(
+                crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+                String::new(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        result.ocr_internal_document = Some(document);
+        assert!(plain_primary(&result));
+    }
+
+    fn merged_primary(content: &str, second_read: &str) -> ExtractedDocument {
+        let mut result = primary(&["alpha", "bravo"]);
+        result.content = content.into();
+        let mut element = InternalElement::text(ElementKind::Paragraph, second_read, 0);
+        element.attributes = Some(
+            [(
+                crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+                String::new(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        result.ocr_internal_document = Some(document);
+        result
+    }
+
+    #[test]
+    #[cfg(auto_rotate)]
+    fn a_word_beyond_the_iterator_words_needs_the_evidence_of_a_merged_second_read() {
+        let mut result = primary(&["alpha", "bravo"]);
+        result.content = "alpha bravo charlie".into();
+        assert!(!primary_covers_output(&result));
+        assert!(primary_covers_output(&merged_primary(
+            "alpha bravo charlie",
+            "alpha bravo charlie"
+        )));
+        assert!(
+            !primary_covers_output(&merged_primary("alpha bravo charlie", "alpha bravo delta")),
+            "the second read must hold the word itself"
+        );
+    }
+
+    #[test]
+    fn a_replacement_read_keeps_the_words_a_merged_second_read_added() {
+        let merged = merged_primary("alpha bravo charlie", "alpha bravo charlie");
+        assert!(keeps_merged_words(&merged, "alpha bravo charlie"));
+        assert!(!keeps_merged_words(&merged, "alpha bravo"), "charlie is lost");
+        assert!(
+            keeps_merged_words(&primary(&["alpha", "bravo"]), "other"),
+            "an unmerged primary adds no words to keep"
+        );
+    }
+
     fn sideways_candidate() -> ExtractedDocument {
         let mut candidate = super::super::tests::table_candidate();
         candidate
@@ -726,7 +869,15 @@ mod tests {
         config: &OcrConfig,
         allow_prose: bool,
     ) -> ExtractedDocument {
-        if accepts_candidate(&original, &candidate, thresholds, confidence, config, allow_prose) {
+        if accepts_candidate(
+            &original,
+            &candidate,
+            thresholds,
+            confidence,
+            config,
+            allow_prose,
+            false,
+        ) {
             adopt(original, candidate)
         } else {
             original
@@ -734,6 +885,10 @@ mod tests {
     }
 
     fn accepted(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+        accepted_with(primary, candidate, false)
+    }
+
+    fn accepted_with(primary: &ExtractedDocument, candidate: &ExtractedDocument, turned: bool) -> bool {
         accepts(
             primary,
             candidate,
@@ -741,7 +896,49 @@ mod tests {
             ConfidenceSemantics::Legibility { scale_max: 100.0 },
             0.5,
             false,
+            turned,
         )
+    }
+
+    /// The primary of a sideways page whose merged second read added `ghost`: the second read
+    /// saw the page in the wrong orientation, so no upright read holds that word.
+    fn primary_with_second_read_word(ghost: &str) -> ExtractedDocument {
+        let mut original = primary(&["N", "+", "©"]);
+        original.content = format!("N + © {ghost}");
+        let mut element = InternalElement::text(ElementKind::Paragraph, ghost, 0);
+        element.attributes = Some(
+            [(
+                crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+                String::new(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        original.ocr_internal_document = Some(document);
+        original
+    }
+
+    #[test]
+    fn a_read_that_proves_the_page_turned_does_not_owe_the_words_of_a_merged_second_read() {
+        let original = primary_with_second_read_word("UOISJOAUOD");
+        assert!(
+            !accepted_with(&original, &sideways_candidate(), false),
+            "without the proof the merged word is a word to keep"
+        );
+        assert!(
+            accepted_with(&original, &sideways_candidate(), true),
+            "the second read came from the misoriented raster"
+        );
+    }
+
+    #[test]
+    fn a_page_turned_proof_still_keeps_the_confident_words_of_the_first_read() {
+        let mut original = primary_with_second_read_word("UOISJOAUOD");
+        original.content = "Caption + © UOISJOAUOD".into();
+        original.ocr_elements.as_mut().unwrap()[0].text = "Caption".into();
+        assert!(!accepted_with(&original, &sideways_candidate(), true));
     }
 
     fn half_turned(original: ExtractedDocument, candidate: ExtractedDocument) -> ExtractedDocument {

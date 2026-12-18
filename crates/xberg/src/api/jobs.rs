@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use moka::sync::Cache;
@@ -114,6 +115,20 @@ pub struct JobStore {
     finished: Cache<String, JobSnapshot>,
     execution_slots: Option<Arc<Semaphore>>,
     max_result_bytes: u64,
+    queued_bytes: Arc<AtomicUsize>,
+    max_queued_bytes: Option<usize>,
+}
+
+/// A job's share of the queued-input byte budget; dropping it returns the bytes.
+pub(crate) struct ByteReservation {
+    total: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl Drop for ByteReservation {
+    fn drop(&mut self) {
+        self.total.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
 }
 
 /// An execution slot held by a running job; dropping it frees the slot.
@@ -151,7 +166,45 @@ impl JobStore {
                 .build(),
             execution_slots,
             max_result_bytes: finished_capacity,
+            queued_bytes: Arc::default(),
+            max_queued_bytes: None,
         }
+    }
+
+    /// Cap the input bytes that pending and running jobs hold together. `None` is unlimited.
+    pub(crate) fn with_max_queued_bytes(mut self, max_queued_bytes: Option<usize>) -> Self {
+        self.max_queued_bytes = max_queued_bytes;
+        self
+    }
+
+    /// Input bytes currently reserved by jobs.
+    #[cfg(test)]
+    pub(crate) fn queued_bytes(&self) -> usize {
+        self.queued_bytes.load(Ordering::Acquire)
+    }
+
+    /// Whether `bytes` more input fits the budget. An empty queue takes a job of any size, so a
+    /// budget below the request body limit cannot make a legal request permanently fail.
+    pub(crate) fn has_byte_room(&self, bytes: usize) -> bool {
+        self.fits(self.queued_bytes.load(Ordering::Acquire), bytes)
+    }
+
+    fn fits(&self, held: usize, bytes: usize) -> bool {
+        self.max_queued_bytes
+            .is_none_or(|max| held == 0 || held.saturating_add(bytes) <= max)
+    }
+
+    /// Reserve `bytes` of the queued-input budget, or `None` when they do not fit.
+    pub(crate) fn reserve_bytes(&self, bytes: usize) -> Option<ByteReservation> {
+        self.queued_bytes
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |held| {
+                self.fits(held, bytes).then(|| held.saturating_add(bytes))
+            })
+            .ok()?;
+        Some(ByteReservation {
+            total: Arc::clone(&self.queued_bytes),
+            bytes,
+        })
     }
 
     /// Wait until `job_id` may start extracting and return the slot it must hold while it runs.
@@ -902,6 +955,17 @@ mod tests {
         assert!(!acquired);
         drop(request);
         assert_eq!(slots.available_permits(), 1);
+    }
+
+    #[test]
+    fn should_let_an_empty_queue_reserve_more_than_the_byte_budget() {
+        let store = JobStore::with_execution_slots(None).with_max_queued_bytes(Some(5));
+
+        let first = store.reserve_bytes(6).expect("an empty queue takes a job of any size");
+        assert!(store.reserve_bytes(1).is_none(), "a held queue stays within the budget");
+        drop(first);
+        assert_eq!(store.queued_bytes(), 0);
+        assert!(store.reserve_bytes(6).is_some());
     }
 }
 

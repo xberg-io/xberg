@@ -115,7 +115,6 @@ pub enum PiiCategory {
     /// from a category name alone.
     Custom(String),
     /// National identity or citizen number. Opt-in; narrowed by `RedactionConfig::countries`.
-    /// No country has a detector for it yet, so selecting it matches nothing.
     #[cfg_attr(feature = "alef-meta", alef(since = "1.6.0"))]
     NationalId,
     /// Personal tax identification number (e.g. the German Steuer-IdNr). Opt-in.

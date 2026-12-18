@@ -55,8 +55,11 @@ pub(super) fn complete_text(
     {
         return None;
     }
-    primary_inside_tables(primary, &prose_words, boxes, dims, correction, thresholds)
-        .then(|| flattened_page([first, second], prose))
+    if !primary_inside_tables(primary, &prose_words, boxes, dims, correction, thresholds) {
+        return None;
+    }
+    let text = flattened_page([first, second], prose);
+    super::recognition::keeps_merged_words(original, &text).then_some(text)
 }
 
 fn same_page(tables: [&Table; 2], read: &[OcrElement], primary: &[OcrElement]) -> bool {
@@ -474,6 +477,45 @@ mod tests {
             .additional
             .insert(OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY.into(), 201.into());
         assert_eq!(prove(&primary), None);
+    }
+
+    /// A merged primary: the first read's word "49" and a word that only the second read saw.
+    fn merged_primary(second_read_word: &str) -> ExtractedDocument {
+        use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OCR_HEADING_TEXT_ATTRIBUTE};
+        let (_, mut primary) = two_table_candidate();
+        primary.content = format!("49 {second_read_word}");
+        let mut element = InternalElement::text(ElementKind::Paragraph, primary.content.clone(), 0);
+        element.attributes = Some(
+            [(OCR_HEADING_TEXT_ATTRIBUTE.to_owned(), "49".to_owned())]
+                .into_iter()
+                .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        primary.ocr_internal_document = Some(document);
+        primary
+    }
+
+    #[test]
+    fn a_rotated_read_that_lacks_a_second_read_word_of_the_merged_primary_is_refused() {
+        let (candidate, _) = two_table_candidate();
+        let prove = |primary: &ExtractedDocument, candidate: &ExtractedDocument| {
+            complete_text(candidate, primary, &Default::default(), &Default::default(), 0.5)
+        };
+        let mut plain = merged_primary("77");
+        plain.ocr_internal_document = None;
+        plain.content = "49".into();
+        assert!(prove(&plain, &candidate).is_some(), "the unmerged primary is covered");
+        assert_eq!(
+            prove(&merged_primary("77"), &candidate),
+            None,
+            "the candidate holds no \"77\", a word only the second read saw"
+        );
+        assert_eq!(
+            prove(&merged_primary("Cash"), &candidate).as_deref(),
+            Some(candidate.content.as_str()),
+            "the candidate holds the second read's word"
+        );
     }
 
     #[test]

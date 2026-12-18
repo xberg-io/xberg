@@ -275,6 +275,7 @@ mod tests {
             ConfidenceSemantics::Legibility { scale_max: 100.0 },
             0.5,
             allow_prose,
+            false,
         )
     }
 

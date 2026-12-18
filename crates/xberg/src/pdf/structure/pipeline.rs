@@ -2555,6 +2555,8 @@ struct LineBand {
     first: usize,
     /// Index of the segment that ends the line, along the reading direction.
     last: usize,
+    /// Indices of every segment on the line, in the order they were clustered.
+    members: Vec<usize>,
 }
 
 fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32> {
@@ -2581,6 +2583,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 line.bottom = line.bottom.min(bottom);
                 line.height = line.height.max(seg.height);
                 line.monospace &= seg.is_monospace;
+                line.members.push(i);
                 if seg.upright_advance_extent().0 < segments[line.first].upright_advance_extent().0 {
                     line.first = i;
                 }
@@ -2596,6 +2599,7 @@ fn compute_paragraph_gap_ys_in_shared_frame(segments: &[SegmentData]) -> Vec<f32
                 anchor_y: baseline,
                 first: i,
                 last: i,
+                members: vec![i],
             }),
         }
     }
@@ -3063,6 +3067,11 @@ fn blocks_to_paragraphs(
     let gap_info = super::classify::precompute_gap_info(heading_map);
     let visual_line_texts = visual_line_texts(&lines);
     let column_corridor = page_column_corridor(&lines);
+    let left_column_has_capitalised_line = column_corridor.is_some_and(|(corridor_left, _)| {
+        lines.iter().any(|line| {
+            line.upright_advance_extent().1 <= corridor_left && super::paragraphs::text_starts_uppercase(&line.text)
+        })
+    });
 
     let mut pending: Vec<(std::ops::Range<usize>, PendingParagraph)> = Vec::new();
     let mut current_lines: Vec<&SegmentData> = Vec::new();
@@ -3305,9 +3314,12 @@ fn blocks_to_paragraphs(
                 });
             let across_corridor = corridor_sides.is_some_and(|(onto_right, onto_left)| onto_right || onto_left);
             // Only the column to the right can carry on the sentence: a line read back into a column
-            // on the left follows from the order of the blocks, not from the text. ~keep
-            let runs_on_across_corridor =
-                corridor_sides.is_some_and(|(onto_right, _)| onto_right) && runs_on_in_next_column(prev, line);
+            // on the left follows from the order of the blocks, not from the text. A left column
+            // in which no line opens in a capital holds no sentence to carry on: it is a list of
+            // words, set beside another (#2323), and the two panels stay apart. ~keep
+            let runs_on_across_corridor = corridor_sides.is_some_and(|(onto_right, _)| onto_right)
+                && left_column_has_capitalised_line
+                && runs_on_in_next_column(prev, line);
             let crosses_column_corridor = across_corridor && !runs_on_across_corridor;
             // An italic outline heading (`B. Motor Vehicle Emissions Budgets and Transportation
             // Conformity`) ends where the upright body beneath it begins. The heading and its
@@ -5566,8 +5578,11 @@ fn is_table_model_available(
     }
 }
 
+/// The warning for tables read without the model that failed to load, which also keeps the
+/// document out of the extraction cache.
 #[cfg(feature = "layout-detection")]
 fn table_model_load_failed_warning(model_name: &str) -> crate::types::ProcessingWarning {
+    crate::core::extractor::cacheability::block_publication_after_untyped_stage_failure();
     crate::types::ProcessingWarning {
         source: std::borrow::Cow::Borrowed("pdf_tables"),
         message: std::borrow::Cow::Owned(format!(
@@ -6277,9 +6292,7 @@ fn build_document_structure_with_native(
         {
             let keys: ahash::AHashSet<_> = members.redistributed.iter().collect();
             segments.retain(|segment| {
-                !keys.contains(&crate::pdf::native::hierarchy::script_evidence::SegmentKey::from(
-                    segment,
-                ))
+                !keys.contains(segment as &dyn crate::pdf::native::hierarchy::script_evidence::SegmentIdentity)
             });
         }
     }

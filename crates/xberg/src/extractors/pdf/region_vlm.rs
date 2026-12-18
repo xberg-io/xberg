@@ -523,6 +523,7 @@ fn finish_region(
             })
         }
         Err(e) => {
+            crate::core::extractor::cacheability::block_publication_after_stage_failure(&e);
             tracing::warn!(
                 page = page_index,
                 region_kind = ?region_kind,
