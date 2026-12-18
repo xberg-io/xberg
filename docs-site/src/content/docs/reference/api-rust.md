@@ -21803,9 +21803,10 @@ let result = instance.confidence_semantics();
 
 ###### page_orientation_handling()
 
-Measured on a `/Rotate 270` scanned ordinance: PaddleOCR warps each detected min-area-rect
-quad upright before recognition, so the recognised text is correct, but the block list
-stays in raw raster `(y, x)` order — the caller must reorder blocks itself.
+The raster the PDF OCR pipeline hands a backend is in the page's raw MediaBox axes,
+which for a `/Rotate`d page is sideways. PaddleOCR does not reliably recognise sideways
+text on scanned `/Rotate 90` pages (#4511), and `auto_rotate` is opt-in, so the pipeline
+must rotate the raster upright before calling `process_image` (matching Tesseract, #2172).
 
 **Signature:**
 
