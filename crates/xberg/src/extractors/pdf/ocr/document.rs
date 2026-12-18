@@ -1998,10 +1998,13 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
         false
     })
 }
-/// Whether `read` is `native` with a few letters at an end where `native` holds marks: an OCR engine
-/// that reads the asterisks of a framed header as letters. The letters and digits of `native` stay
-/// whole and in order inside `read`. On each side the extra characters are letters, no more than the
-/// marks of `native` on that side, so a word of real text beside the row is no read of a mark. ~keep
+/// Whether `read` is `native` with letters at an end where `native` holds marks: an OCR engine that reads
+/// the asterisks of a framed header as letters. The letters and digits of `native` stay whole and in
+/// order inside `read`. On each side the extra characters are letters, no more than the marks of `native`
+/// on that side, and (when there are any) at least half of them: an engine that misreads a run of marks
+/// reads most of the run, while a word of real text beside the row, such as a name or a title, is short
+/// beside a long run. The row holds no box of a word, so a count is the only evidence of where a read
+/// mark lies. ~keep
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 fn reads_end_marks_as_letters(read: &str, native: &str) -> bool {
     let end_marks = |chars: &mut dyn Iterator<Item = char>| {
@@ -2020,10 +2023,16 @@ fn reads_end_marks_as_letters(read: &str, native: &str) -> bool {
     read.windows(core.len()).enumerate().any(|(start, window)| {
         let (head, tail) = (&read[..start], &read[start + core.len()..]);
         window == core.as_slice()
-            && head.len() <= before
-            && tail.len() <= after
+            && reads_a_run_of_marks(head.len(), before)
+            && reads_a_run_of_marks(tail.len(), after)
             && head.iter().chain(tail).all(|c| c.is_alphabetic())
     })
+}
+/// Whether `extra` letters at one end read a run of `marks`: none, or at least half the run and no more
+/// than the run. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn reads_a_run_of_marks(extra: usize, marks: usize) -> bool {
+    extra == 0 || (extra <= marks && 2 * extra >= marks)
 }
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
 /// confirms the layer. A plain OCR row paired with a native row other than by equality leaves, and
