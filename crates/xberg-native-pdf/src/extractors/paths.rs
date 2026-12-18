@@ -41,8 +41,69 @@
 use crate::cache::MutexExt;
 use crate::content::graphics_state::{GraphicsState, Matrix};
 use crate::elements::{LineCap, LineJoin, PathContent, PathOperation, path_operations_bbox};
-use crate::geometry::Point;
+use crate::geometry::{Point, Rect};
 use crate::layout::Color;
+
+/// Active clipping region in page space for [`PathExtractor`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ClipRegion {
+    /// No clipping path active.
+    Unclipped,
+    /// Intersected bounding box of all active clipping paths.
+    Rect(Rect),
+    /// Disjoint clipping paths produced an empty region; nothing is visible.
+    Empty,
+}
+
+impl ClipRegion {
+    fn intersect_with(self, clip: Rect) -> Self {
+        match self {
+            Self::Unclipped => Self::Rect(clip),
+            Self::Rect(existing) => match clip_bbox(existing, clip) {
+                Some(rect) => Self::Rect(rect),
+                None => Self::Empty,
+            },
+            Self::Empty => Self::Empty,
+        }
+    }
+
+    fn clip(self, bbox: Rect) -> Option<Rect> {
+        match self {
+            Self::Unclipped => Some(bbox),
+            Self::Rect(clip) => clip_bbox(bbox, clip),
+            Self::Empty => None,
+        }
+    }
+
+    fn key_bits(self) -> Option<Option<[u32; 4]>> {
+        match self {
+            Self::Unclipped => None,
+            Self::Empty => Some(None),
+            Self::Rect(r) => Some(Some([
+                r.x.to_bits(),
+                r.y.to_bits(),
+                r.width.to_bits(),
+                r.height.to_bits(),
+            ])),
+        }
+    }
+}
+
+/// Intersect `bbox` with `clip`, preserving zero-width/zero-height lines that lie on or inside
+/// `clip` while rejecting positive-area rectangles that only touch at an edge.
+fn clip_bbox(bbox: Rect, clip: Rect) -> Option<Rect> {
+    let x0 = bbox.left().max(clip.left());
+    let y0 = bbox.top().max(clip.top());
+    let x1 = bbox.right().min(clip.right());
+    let y1 = bbox.bottom().min(clip.bottom());
+    if x1 < x0 || y1 < y0 {
+        return None;
+    }
+    if (bbox.width > 0.0 && x1 == x0) || (bbox.height > 0.0 && y1 == y0) {
+        return None;
+    }
+    Some(Rect::new(x0, y0, x1 - x0, y1 - y0))
+}
 
 /// Lightweight graphics state for path extraction. The dash array is empty (no allocation)
 /// for solid lines, so q/Q save/restore allocates only while a dash is active.
@@ -58,6 +119,8 @@ pub(crate) struct PathGraphicsState {
     pub line_join: u8,
     /// `d` operand: on/off lengths in user space and phase; an empty array is solid.
     pub dash: (Vec<f32>, f32),
+    /// Active clipping bounding box in page space (saved/restored by `q`/`Q`).
+    pub clip_region: ClipRegion,
 }
 
 impl PathGraphicsState {
@@ -72,6 +135,7 @@ impl PathGraphicsState {
             line_cap: 0,
             line_join: 0,
             dash: (Vec::new(), 0.0),
+            clip_region: ClipRegion::Unclipped,
         }
     }
 }
@@ -178,6 +242,7 @@ struct FormPathKey {
     dash: Vec<u32>,
     dash_phase: u32,
     layer: Option<String>,
+    clip_region: Option<Option<[u32; 4]>>,
 }
 
 /// Path extractor for accumulating path operations from content streams.
@@ -223,6 +288,8 @@ pub struct PathExtractor {
     current_dash: (Vec<f32>, f32),
     /// Current transformation matrix for coordinate transformation
     ctm: Matrix,
+    /// Active clipping region in page space
+    clip_region: ClipRegion,
     /// Page resources for XObject resolution
     resources: Option<std::sync::Arc<crate::object::Object>>,
     /// Stack of XObjects being processed to detect cycles
@@ -277,6 +344,7 @@ impl PathExtractor {
             current_line_join: LineJoin::Miter,
             current_dash: (Vec::new(), 0.0),
             ctm: Matrix::identity(),
+            clip_region: ClipRegion::Unclipped,
             resources: None,
             xobject_processing_stack: Vec::new(),
             processed_xobjects: std::collections::HashMap::new(),
@@ -566,6 +634,7 @@ impl PathExtractor {
             dash: self.current_dash.0.iter().map(|length| length.to_bits()).collect(),
             dash_phase: self.current_dash.1.to_bits(),
             layer: self.current_layer(),
+            clip_region: self.clip_region.key_bits(),
         }
     }
 
@@ -656,6 +725,11 @@ impl PathExtractor {
         let (r, g, b) = state.fill_color_rgb;
         self.current_fill_color = Some(Color::new(r, g, b));
         self.current_dash = state.dash.clone();
+        self.clip_region = state.clip_region;
+    }
+
+    pub(crate) fn clip_region(&self) -> ClipRegion {
+        self.clip_region
     }
 
     /// Set the line dash pattern (`d` operator); an empty array restores a solid line.
@@ -824,14 +898,20 @@ impl PathExtractor {
 
     /// Set clipping path using non-zero winding rule (W operator).
     pub fn clip_non_zero(&mut self) {
-        // Clipping doesn't paint the path, just sets the clipping region
-        // The path is still available for subsequent painting
-        // We don't extract clipping paths as separate content ~keep
+        self.apply_clip();
     }
 
     /// Set clipping path using even-odd rule (W* operator).
     pub fn clip_even_odd(&mut self) {
-        // Same as clip_non_zero - clipping doesn't create visible content ~keep
+        self.apply_clip();
+    }
+
+    fn apply_clip(&mut self) {
+        if self.current_operations.is_empty() {
+            return;
+        }
+        let clip_rect = path_operations_bbox(&self.current_operations);
+        self.clip_region = self.clip_region.intersect_with(clip_rect);
     }
 
     /// Transform a point using the current CTM.
@@ -850,7 +930,10 @@ impl PathExtractor {
             return;
         }
 
-        let bbox = path_operations_bbox(&self.current_operations);
+        let Some(bbox) = self.clip_region.clip(path_operations_bbox(&self.current_operations)) else {
+            self.end_path();
+            return;
+        };
 
         let mut path = PathContent::new(bbox);
         path.operations = std::mem::take(&mut self.current_operations);

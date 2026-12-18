@@ -643,9 +643,11 @@ impl PdfDocument {
 
                 Operator::ClipNonZero => {
                     extractor.clip_non_zero();
+                    state_stack.current_mut().clip_region = extractor.clip_region();
                 }
                 Operator::ClipEvenOdd => {
                     extractor.clip_even_odd();
+                    state_stack.current_mut().clip_region = extractor.clip_region();
                 }
 
                 Operator::Do { name } => {
@@ -1166,8 +1168,14 @@ impl PdfDocument {
                 }
                 Operator::EndPath => extractor.end_path(),
 
-                Operator::ClipNonZero => extractor.clip_non_zero(),
-                Operator::ClipEvenOdd => extractor.clip_even_odd(),
+                Operator::ClipNonZero => {
+                    extractor.clip_non_zero();
+                    state_stack.current_mut().clip_region = extractor.clip_region();
+                }
+                Operator::ClipEvenOdd => {
+                    extractor.clip_even_odd();
+                    state_stack.current_mut().clip_region = extractor.clip_region();
+                }
 
                 Operator::Do { name: nested_name } => {
                     if let Err(error) =
