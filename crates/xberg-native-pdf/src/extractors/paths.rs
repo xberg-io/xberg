@@ -57,6 +57,10 @@ pub(crate) enum ClipRegion {
 
 impl ClipRegion {
     fn intersect_with(self, clip: Rect) -> Self {
+        // A clip that encloses no area hides everything painted after it. ~keep
+        if !(clip.width > 0.0 && clip.height > 0.0) {
+            return Self::Empty;
+        }
         match self {
             Self::Unclipped => Self::Rect(clip),
             Self::Rect(existing) => match clip_bbox(existing, clip) {

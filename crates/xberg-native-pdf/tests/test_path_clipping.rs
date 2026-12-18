@@ -2,7 +2,7 @@
 //! must reflect the visible (clipped) area, and `q`/`Q` must save and restore the clipping region.
 
 mod common;
-use common::build_minimal_pdf_raw;
+use common::{build_minimal_pdf_raw, build_pdf_from_objects};
 
 use xberg_native_pdf::document::PdfDocument;
 use xberg_native_pdf::elements::PathContent;
@@ -13,6 +13,31 @@ fn paths_of(content: &[u8]) -> Vec<PathContent> {
         .expect("parse fixture")
         .extract_paths(0)
         .expect("extract paths")
+}
+
+/// Extract the paths of a page whose resources hold one Form XObject, `/Fm`.
+fn paths_with_form(page: &str, form: &str) -> Vec<PathContent> {
+    let stream = |dict: &str, data: &str| format!("<< {dict} /Length {} >>\nstream\n{data}\nendstream", data.len());
+    let pdf = build_pdf_from_objects(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>".to_string()),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string()),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /XObject << /Fm 5 0 R >> >> >>"
+                .to_string(),
+        ),
+        (4, stream("", page)),
+        (5, stream("/Type /XObject /Subtype /Form /BBox [0 0 612 792]", form)),
+    ]);
+    PdfDocument::from_bytes(pdf)
+        .expect("parse fixture")
+        .extract_paths(0)
+        .expect("extract paths")
+}
+
+fn heights(paths: &[PathContent]) -> Vec<f32> {
+    paths.iter().map(|path| path.bbox.height).collect()
 }
 
 #[test]
@@ -117,4 +142,50 @@ fn horizontal_stroke_inside_clip_is_preserved_and_clipped() {
     assert_eq!(paths.len(), 1);
     let bbox = paths[0].bbox;
     assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (20.0, 50.0, 60.0, 0.0));
+}
+
+#[test]
+fn positive_area_rect_touching_the_clip_edge_is_dropped() {
+    // One rect shares only the right edge of the clip, the other only its top edge.
+    let content = b"0 0 50 50 re W n 50 10 20 20 re f 10 50 20 20 re f\n";
+    let paths = paths_of(content);
+    assert!(paths.is_empty(), "edge-touching rects have no visible area: {paths:?}");
+}
+
+#[test]
+fn zero_width_stroke_on_the_clip_edge_is_preserved() {
+    let content = b"0 0 50 50 re W n 50 10 m 50 90 l S\n";
+    let paths = paths_of(content);
+    assert_eq!(paths.len(), 1);
+    let bbox = paths[0].bbox;
+    assert_eq!((bbox.x, bbox.y, bbox.width, bbox.height), (50.0, 10.0, 0.0, 40.0));
+}
+
+#[test]
+fn zero_area_clip_hides_everything_after_it() {
+    for content in [
+        &b"0 0 100 0 re W n 0 0 200 100 re f 10 0 m 90 0 l S\n"[..],
+        &b"50 50 m W* n 0 50 m 200 50 l S\n"[..],
+    ] {
+        let paths = paths_of(content);
+        assert!(paths.is_empty(), "nothing is visible through an empty clip: {paths:?}");
+    }
+}
+
+#[test]
+fn clip_inside_form_xobject_applies_until_the_form_ends() {
+    for operator in ["W", "W*"] {
+        let form = format!("0 0 200 10 re {operator} n 0 0 200 100 re f");
+        let paths = paths_with_form("/Fm Do 0 0 200 100 re f", &form);
+        assert_eq!(heights(&paths), [10.0, 100.0], "{operator}");
+    }
+}
+
+#[test]
+fn same_form_under_two_clips_is_extracted_under_each() {
+    let paths = paths_with_form(
+        "q 0 0 200 10 re W n /Fm Do Q q 0 0 200 20 re W n /Fm Do Q",
+        "0 0 200 100 re f",
+    );
+    assert_eq!(heights(&paths), [10.0, 20.0]);
 }
