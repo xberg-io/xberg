@@ -100,11 +100,88 @@ fn a_native_row_is_written_beside_the_ocr_row_that_misreads_a_word_of_it() {
 }
 
 #[test]
-fn case_and_clause_punctuation_do_not_make_a_word_another_word() {
-    let first = layer("TOTAL, (100).");
+fn clause_punctuation_does_not_make_a_word_another_word() {
+    let first = layer("Total, (100).");
     let (flat, _) = restore("Total 100", &first);
     assert_eq!(flat, "Total 100");
     assert_eq!(restore_flat("Total 100", &first), flat);
+}
+
+// The text layer is exact for case; OCR is not. An OCR copy that matches a layer row only when
+// case is ignored misreads it: the row is written, and an OCR line the row fills leaves the page.
+#[test]
+fn an_ocr_line_that_differs_from_a_row_only_in_case_is_replaced_by_the_row() {
+    let first = layer("TOTAL (100)");
+    let (flat, elements) = restore("Total 100", &first);
+    assert_eq!(flat, "TOTAL (100)");
+    assert_eq!(elements, ["TOTAL (100)"]);
+    assert_eq!(restore_flat("Total 100", &first), flat);
+}
+
+#[test]
+fn an_ocr_line_with_other_words_stays_beside_a_row_it_misreads_in_case() {
+    let ocr = "AKA AlSO KNOWN AS 30\nOther line";
+    let first = layer("Also Known As");
+    let (flat, elements) = restore(ocr, &first);
+    assert_eq!(flat, format!("Also Known As\n\n{ocr}"));
+    assert_eq!(elements.first().map(String::as_str), Some("Also Known As"));
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
+fn a_copy_that_misreads_a_row_in_case_covers_one_row_only() {
+    let first = layer("Also Known As\nAlso Known As");
+    let (flat, _) = restore("ALSO KNOWN AS\nrest", &first);
+    assert_eq!(count(&flat, "Also"), 2, "{flat:?}");
+}
+
+#[test]
+fn a_copy_with_the_case_of_the_row_covers_it_beside_one_that_misreads_it() {
+    let first = layer("Also Known As");
+    let (flat, _) = restore("ALSO KNOWN AS\nAlso Known As", &first);
+    assert_eq!(flat, "ALSO KNOWN AS\nAlso Known As");
+}
+
+#[test]
+fn a_run_that_misreads_a_row_in_case_is_spent_for_every_later_row() {
+    let first = layer("Also Known As\nAlso Known As");
+    let ocr = "ALSO KNOWN AS\nalso known as\nrest";
+    assert_eq!(restore_flat(ocr, &first), "Also Known As\nAlso Known As\n\nrest");
+}
+
+#[test]
+fn lines_that_differ_only_in_case_leave_the_flat_text_and_the_page_together() {
+    let first = layer("Also Known As\nAlso Known As");
+    let ocr = "ALSO KNOWN AS\nalso known as\nrest";
+    let (flat, elements) = restore(ocr, &first);
+    assert_eq!(flat, "Also Known As\nAlso Known As\n\nrest");
+    assert_eq!(elements.join("\n"), "Also Known As\nAlso Known As\nrest");
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
+fn identical_ocr_lines_leave_one_for_each_row_they_misread() {
+    let first = layer("TOTAL 100\nTOTAL 100");
+    let (flat, elements) = restore("Total 100\nTotal 100", &first);
+    assert_eq!(flat, "TOTAL 100\nTOTAL 100");
+    assert_eq!(elements.join("\n"), "TOTAL 100\nTOTAL 100");
+
+    let first = layer("TOTAL 100");
+    let (flat, elements) = restore("Total 100\nTotal 100", &first);
+    assert_eq!(flat, "TOTAL 100\n\nTotal 100");
+    assert_eq!(elements.join("\n"), "TOTAL 100\nTotal 100");
+}
+
+#[test]
+fn a_filled_line_the_page_does_not_hold_the_same_number_of_times_stays_in_both() {
+    let first = layer("TOTAL 100");
+    let ocr = "Total 100\nTotal 100";
+    let mut flat = ocr.to_owned();
+    let mut structured = flat_ocr_page_document("Total 100");
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100\n\nTotal 100\nTotal 100");
+    let elements: Vec<String> = structured.elements.iter().map(|element| element.text.to_string()).collect();
+    assert_eq!(elements, ["TOTAL 100", "Total 100"]);
 }
 
 #[test]
@@ -250,4 +327,66 @@ fn a_row_the_ocr_text_holds_over_two_lines_is_dropped() {
 fn a_row_in_another_word_order_than_the_ocr_text_is_written_whole() {
     let first = layer("Gadget 40 Widget 12");
     assert_routes_agree(TABLE, &first, "Gadget 40 Widget 12\n\nWidget 12\nGadget 40");
+}
+
+fn element_texts(doc: &crate::types::internal::InternalDocument) -> Vec<String> {
+    doc.elements.iter().map(|element| element.text.to_string()).collect()
+}
+
+#[test]
+fn a_filled_line_inside_a_heading_stays_in_both_outputs() {
+    use crate::types::internal::ElementKind;
+    let first = layer("TOTAL 100");
+    let ocr = "Total 100\nother";
+    let mut flat = ocr.to_owned();
+    let mut structured = flat_ocr_page_document(ocr);
+    structured.elements[0].kind = ElementKind::Heading { level: 2 };
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100\n\nTotal 100\nother");
+    assert_eq!(element_texts(&structured), ["TOTAL 100", "Total 100\nother"]);
+}
+
+#[test]
+fn a_run_that_fills_a_line_names_it_once() {
+    let first = layer("TOTAL 100");
+    let written = super::restored_row_budget::without_covered_words(&first, "Total 100", &ahash::AHashSet::new());
+    assert_eq!(written.misread_ocr_rows.len(), 1, "{:?}", written.misread_ocr_rows);
+}
+
+#[test]
+fn a_filled_line_pairs_with_the_structured_line_of_its_own_page() {
+    let first = layer("TOTAL 100");
+    let mut structured = flat_ocr_page_document("Total 100\n\nTotal 100");
+    for (element, page) in structured.elements.iter_mut().zip([1, 2]) {
+        element.page = Some(page);
+    }
+    let mut flat = "Total 100".to_owned();
+    super::finish_layer_prepend_on_page(&mut flat, Some(&mut structured), Some(2), &first);
+    assert_eq!(flat, "TOTAL 100");
+    let left: Vec<(String, Option<u32>)> = structured
+        .elements
+        .iter()
+        .map(|element| (element.text.to_string(), element.page))
+        .collect();
+    assert_eq!(
+        left,
+        [("TOTAL 100".to_string(), Some(2)), ("Total 100".to_string(), Some(1))]
+    );
+}
+
+#[test]
+fn spaces_at_the_edges_of_a_line_do_not_keep_a_filled_line() {
+    let first = layer("TOTAL 100");
+    let mut flat = "  Total 100  ".to_owned();
+    let mut structured = flat_ocr_page_document("Total 100");
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100");
+    assert_eq!(element_texts(&structured), ["TOTAL 100"]);
+
+    let mut flat = "Total 100".to_owned();
+    let mut structured = flat_ocr_page_document("Total 100");
+    structured.elements[0].text = "  Total 100  ".into();
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100");
+    assert_eq!(element_texts(&structured), ["TOTAL 100"]);
 }
