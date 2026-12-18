@@ -5,7 +5,7 @@
 
 use super::{
     PlainOcrRows, RowPairing, band_lines_to_put_first, lacks_only_marks, markdown_text_key, pair_layer_rows,
-    text_with_layer_first,
+    reads_end_marks_as_letters, text_with_layer_first,
 };
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
@@ -904,4 +904,47 @@ fn bandperf_native_rows_without_a_marker_pattern_compare_no_ocr_row() {
 #[cfg(feature = "pdf")]
 fn rows_in(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &super::MisreadOcrRow) -> usize {
     super::StructuredRowCounts::new(doc).count(page, row)
+}
+
+const FRAMED: &str = "************************* Running header of a sample page *************************";
+const FRAMED_READ: &str = "AERIS IISA IOI IONO TE Running header ofa sample page FAIR IIIIOIIIIIO IOI IO IO ION";
+
+/// An engine that reads the asterisks of a framed header as letters, and "of a" as "ofa", gives an OCR row
+/// of the header words with a few letters at each end. The row is the twin of the native row.
+#[test]
+fn bandmarks_a_framed_header_read_with_letters_for_its_asterisks_pairs() {
+    let read = |text: &str| markdown_text_key(&text.to_lowercase());
+    let native = FRAMED.to_lowercase();
+    assert!(reads_end_marks_as_letters(&read(FRAMED_READ), &native));
+    let paired = pair_layer_rows(FRAMED, FRAMED_READ, Some(false));
+    assert_eq!(paired.pairs, vec![Some((0, RowPairing::Lacking))]);
+}
+
+/// A word of real text beside the header, a digit, a letter count past the marks, or a side where the
+/// native row holds no mark is no read of a mark: the OCR row stays.
+#[test]
+fn bandmarks_only_a_few_letters_where_the_native_row_holds_marks_read_a_mark() {
+    assert!(reads_end_marks_as_letters("ab total 500 cd", "** total 500 **"));
+    assert!(
+        !reads_end_marks_as_letters("abc total 500", "** total 500"),
+        "three letters on a side with two marks"
+    );
+    assert!(
+        !reads_end_marks_as_letters("ab total 500 cd", "** total 500"),
+        "letters after a native row without a mark there"
+    );
+    assert!(
+        !reads_end_marks_as_letters("1 total 500", "** total 500"),
+        "a digit is content"
+    );
+    assert!(
+        !reads_end_marks_as_letters("a total 500 b", "total 500"),
+        "a native row with no end mark"
+    );
+    assert!(
+        !reads_end_marks_as_letters("total 500", "** total 500 **"),
+        "no letters more is the lacking read"
+    );
+    assert!(!reads_end_marks_as_letters("ab total 600 cd", "** total 500 **"));
+    assert!(!reads_end_marks_as_letters("ab", "***"));
 }

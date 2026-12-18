@@ -257,7 +257,8 @@ enum RowPairing {
     Formatted,
     /// Equal once a table row of the OCR text reads as Markdown text: it covers the native row and stays. ~keep
     Table,
-    /// The OCR row text lacks only characters of the native row that are no letter or digit. ~keep
+    /// The OCR row text lacks only characters of the native row that are no letter or digit, or reads the
+    /// marks at the ends of the native row as a few letters. ~keep
     Lacking,
     /// The OCR row misreads the native row (`MisreadCandidates::take_best`). ~keep
     Misread,
@@ -365,6 +366,13 @@ fn pair_layer_rows<'a>(layer: &'a str, ocr_text: &str, band: Option<bool>) -> Pa
             RowPairing::Lacking,
             |_| true,
             |row, at| leaves(at) && lacks_only_marks(&text[at], &keys[row]),
+        );
+        pair_free_rows(
+            &mut pairs,
+            &mut used,
+            RowPairing::Lacking,
+            |_| true,
+            |row, at| leaves(at) && reads_end_marks_as_letters(&text[at], &keys[row]),
         );
         pair_free_rows(
             &mut pairs,
@@ -1988,6 +1996,33 @@ fn lacks_only_marks(read: &str, native: &str) -> bool {
             }
         }
         false
+    })
+}
+/// Whether `read` is `native` with a few letters at an end where `native` holds marks: an OCR engine
+/// that reads the asterisks of a framed header as letters. The letters and digits of `native` stay
+/// whole and in order inside `read`. On each side the extra characters are letters, no more than the
+/// marks of `native` on that side, so a word of real text beside the row is no read of a mark. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn reads_end_marks_as_letters(read: &str, native: &str) -> bool {
+    let end_marks = |chars: &mut dyn Iterator<Item = char>| {
+        chars
+            .take_while(|c| !c.is_alphanumeric())
+            .filter(|c| !c.is_whitespace())
+            .count()
+    };
+    let before = end_marks(&mut native.chars());
+    let after = end_marks(&mut native.chars().rev());
+    let core: Vec<char> = native.chars().filter(|c| c.is_alphanumeric()).collect();
+    let read: Vec<char> = read.chars().filter(|c| c.is_alphanumeric()).collect();
+    if core.is_empty() || read.len() == core.len() || read.len() > core.len() + before + after {
+        return false;
+    }
+    read.windows(core.len()).enumerate().any(|(start, window)| {
+        let (head, tail) = (&read[..start], &read[start + core.len()..]);
+        window == core.as_slice()
+            && head.len() <= before
+            && tail.len() <= after
+            && head.iter().chain(tail).all(|c| c.is_alphabetic())
     })
 }
 /// The native rows of a margin-only page that the OCR text lacks, with no check that the OCR text
