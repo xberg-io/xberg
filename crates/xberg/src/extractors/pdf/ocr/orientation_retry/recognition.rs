@@ -282,7 +282,9 @@ fn within_image(element: &OcrElement, width: u32, height: u32) -> bool {
         && top.checked_add(word_height).is_some_and(|bottom| bottom <= height)
 }
 
-/// Whether the recognition-orientation read proves itself against the primary.
+/// Whether the recognition-orientation read proves itself against the primary. `turned` says the
+/// read proved the page not upright: a second read merged into the primary came from the same
+/// misoriented raster, so its words are not words the read must keep.
 pub(super) fn accepts_candidate(
     original: &ExtractedDocument,
     candidate: &ExtractedDocument,
@@ -290,6 +292,7 @@ pub(super) fn accepts_candidate(
     confidence: ConfidenceSemantics,
     config: &OcrConfig,
     allow_prose: bool,
+    turned: bool,
 ) -> bool {
     accepts(
         original,
@@ -298,6 +301,7 @@ pub(super) fn accepts_candidate(
         confidence,
         row_threshold(config),
         allow_prose,
+        turned,
     )
 }
 
@@ -479,6 +483,7 @@ fn accepts(
     confidence: ConfidenceSemantics,
     row_threshold: f64,
     allow_prose: bool,
+    turned: bool,
 ) -> bool {
     if !primary_supported(original)
         || !candidate.formulas.is_empty()
@@ -508,7 +513,7 @@ fn accepts(
     !noise.low_confidence
         && !noise.fragmented_noise
         && mean.is_some()
-        && retains_primary(original, candidate, &text, bbox, thresholds)
+        && retains_primary(original, candidate, &text, bbox, thresholds, turned)
 }
 
 fn retains_primary(
@@ -517,6 +522,7 @@ fn retains_primary(
     text: &str,
     bbox: BoundingBox,
     thresholds: &OcrQualityThresholds,
+    turned: bool,
 ) -> bool {
     let Some(words) = checked_words(original) else {
         return false;
@@ -524,8 +530,13 @@ fn retains_primary(
     let Some(candidate_words) = checked_words(candidate) else {
         return false;
     };
-    let Some(merged) = words_to_keep(original) else {
-        return false;
+    let merged = if turned {
+        Vec::new()
+    } else {
+        let Some(merged) = words_to_keep(original) else {
+            return false;
+        };
+        merged
     };
     let mut claimed = HashSet::new();
     let minimum_length = thresholds.min_meaningful_word_len.min(MIN_UNIT_LETTERS);
@@ -858,7 +869,15 @@ mod tests {
         config: &OcrConfig,
         allow_prose: bool,
     ) -> ExtractedDocument {
-        if accepts_candidate(&original, &candidate, thresholds, confidence, config, allow_prose) {
+        if accepts_candidate(
+            &original,
+            &candidate,
+            thresholds,
+            confidence,
+            config,
+            allow_prose,
+            false,
+        ) {
             adopt(original, candidate)
         } else {
             original
@@ -866,6 +885,10 @@ mod tests {
     }
 
     fn accepted(primary: &ExtractedDocument, candidate: &ExtractedDocument) -> bool {
+        accepted_with(primary, candidate, false)
+    }
+
+    fn accepted_with(primary: &ExtractedDocument, candidate: &ExtractedDocument, turned: bool) -> bool {
         accepts(
             primary,
             candidate,
@@ -873,7 +896,49 @@ mod tests {
             ConfidenceSemantics::Legibility { scale_max: 100.0 },
             0.5,
             false,
+            turned,
         )
+    }
+
+    /// The primary of a sideways page whose merged second read added `ghost`: the second read
+    /// saw the page in the wrong orientation, so no upright read holds that word.
+    fn primary_with_second_read_word(ghost: &str) -> ExtractedDocument {
+        let mut original = primary(&["N", "+", "©"]);
+        original.content = format!("N + © {ghost}");
+        let mut element = InternalElement::text(ElementKind::Paragraph, ghost, 0);
+        element.attributes = Some(
+            [(
+                crate::types::internal::OCR_HEADING_TEXT_ATTRIBUTE.to_owned(),
+                String::new(),
+            )]
+            .into_iter()
+            .collect(),
+        );
+        let mut document = InternalDocument::new("ocr");
+        document.push_element(element);
+        original.ocr_internal_document = Some(document);
+        original
+    }
+
+    #[test]
+    fn a_read_that_proves_the_page_turned_does_not_owe_the_words_of_a_merged_second_read() {
+        let original = primary_with_second_read_word("UOISJOAUOD");
+        assert!(
+            !accepted_with(&original, &sideways_candidate(), false),
+            "without the proof the merged word is a word to keep"
+        );
+        assert!(
+            accepted_with(&original, &sideways_candidate(), true),
+            "the second read came from the misoriented raster"
+        );
+    }
+
+    #[test]
+    fn a_page_turned_proof_still_keeps_the_confident_words_of_the_first_read() {
+        let mut original = primary_with_second_read_word("UOISJOAUOD");
+        original.content = "Caption + © UOISJOAUOD".into();
+        original.ocr_elements.as_mut().unwrap()[0].text = "Caption".into();
+        assert!(!accepted_with(&original, &sideways_candidate(), true));
     }
 
     fn half_turned(original: ExtractedDocument, candidate: ExtractedDocument) -> ExtractedDocument {

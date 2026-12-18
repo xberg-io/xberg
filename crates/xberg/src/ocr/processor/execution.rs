@@ -3534,6 +3534,7 @@ impl OcrRequest<'_> {
         let recognition_orientation::Oriented {
             tables: oriented,
             page_down,
+            turned,
         } = recognition_orientation::tables(
             detection.api,
             tsv_data,
@@ -3545,6 +3546,12 @@ impl OcrRequest<'_> {
         if page_down {
             metadata.insert(
                 crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY.to_string(),
+                serde_json::Value::Bool(true),
+            );
+        }
+        if turned {
+            metadata.insert(
+                crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY.to_string(),
                 serde_json::Value::Bool(true),
             );
         }

@@ -116,6 +116,8 @@ fn agree(
 pub(super) struct Oriented {
     pub(super) tables: Option<Vec<OcrTable>>,
     pub(super) page_down: bool,
+    /// Every text block reports the same turn, so the page is not upright.
+    pub(super) turned: bool,
 }
 
 pub(super) fn tables(
@@ -129,6 +131,7 @@ pub(super) fn tables(
     let none = Oriented {
         tables: None,
         page_down: false,
+        turned: false,
     };
     let byte_limit = MAX_ORIENTED_TSV_BYTES.min(limits.max_content_size);
     let word_limit = MAX_ORIENTED_WORDS.min(limits.max_iterations);
@@ -146,6 +149,7 @@ pub(super) fn tables(
     Oriented {
         tables: table_in_frame(frame, tsv, original, config, limits, byte_limit),
         page_down: frame.orientation == TessOrientation::ORIENTATION_PAGE_DOWN,
+        turned: true,
     }
 }
 
