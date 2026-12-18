@@ -16,7 +16,11 @@ Emulated, for the repository o/r:
   GET    /repos/o/r/issues/N/sub_issues                 every state
   POST   /repos/o/r/issues/N/sub_issues                 sub_issue_id (integer), replace_parent
   DELETE /repos/o/r/issues/N/sub_issue                  sub_issue_id (integer)
-  GET    /repos/o/r/compare/A...B                       total_commits, html_url, status
+  GET    /repos/o/r/compare/A...B                       total_commits, html_url, status, commits (the state key
+                                                        `compare_date` sets the date of each; without it, none)
+  GET    /repos/o/r/actions/runs/N                      created_at, from the state key `run_created`
+An issue that has a parent carries `parent_issue_url`. An issue with no parent omits the key, as the list endpoint of
+GitHub does.
 `--paginate --slurp` returns a list of pages, as `gh` 2.48 and later do. `--paginate` without `--slurp` is refused,
 because its output (several JSON arrays in a row) is not one JSON document.
 State keys a test may set: `fail_next` {"POST /issues/N/sub_issues": count} makes that call fail with HTTP 500 count
@@ -113,6 +117,11 @@ def issue_view(state: dict, n: int) -> dict:
         "user": {"login": i.get("user", "github-actions[bot]"), "type": i.get("user_type", "Bot")},
         "comments": len(i.get("comment_list", [])),
         "html_url": f"https://github.com/{REPO}/issues/{n}",
+        **(
+            {"parent_issue_url": f"https://api.github.com/repos/{REPO}/issues/{state['parents'][str(n)]}"}
+            if str(n) in state.get("parents", {})
+            else {}
+        ),
         **({"pull_request": {"url": "x"}} if i.get("pr") else {}),
     }
 
@@ -243,11 +252,20 @@ def handle(args: dict, body: dict) -> object:
         del state["parents"][str(child)]
         save(state)
         return issue_view(state, parent)
+    m = re.fullmatch(r"actions/runs/(\d+)", rest)
+    if m and method == "GET":
+        return {"id": int(m[1]), "created_at": state.get("run_created", "2026-12-17T03:17:42Z")}
     m = re.fullmatch(r"compare/(.+)\.\.\.(.+)", rest)
     if m and method == "GET":
+        total = state.get("compare_total", 7)
+        # `compare_date` is the commit date of the newest commit; the list holds every commit, as GitHub does under 250
+        commits = (
+            [{"commit": {"committer": {"date": state["compare_date"]}}}] * total if "compare_date" in state else []
+        )
         return {
             "status": compare_status(state, m[1], m[2]),
-            "total_commits": state.get("compare_total", 7),
+            "total_commits": total,
+            "commits": commits,
             "html_url": f"https://github.com/{REPO}/compare/{m[1]}...{m[2]}",
         }
     die(1, f"gh: Not Found (HTTP 404) {method} {rest}: the fake does not emulate it")
