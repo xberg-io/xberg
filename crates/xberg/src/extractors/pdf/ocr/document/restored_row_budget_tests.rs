@@ -143,6 +143,48 @@ fn a_copy_with_the_case_of_the_row_covers_it_beside_one_that_misreads_it() {
 }
 
 #[test]
+fn a_run_that_misreads_a_row_in_case_is_spent_for_every_later_row() {
+    let first = layer("Also Known As\nAlso Known As");
+    let ocr = "ALSO KNOWN AS\nalso known as\nrest";
+    assert_eq!(restore_flat(ocr, &first), "Also Known As\nAlso Known As\n\nrest");
+}
+
+#[test]
+fn lines_that_differ_only_in_case_leave_the_flat_text_and_the_page_together() {
+    let first = layer("Also Known As\nAlso Known As");
+    let ocr = "ALSO KNOWN AS\nalso known as\nrest";
+    let (flat, elements) = restore(ocr, &first);
+    assert_eq!(flat, "Also Known As\nAlso Known As\n\nrest");
+    assert_eq!(elements.join("\n"), "Also Known As\nAlso Known As\nrest");
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
+fn identical_ocr_lines_leave_one_for_each_row_they_misread() {
+    let first = layer("TOTAL 100\nTOTAL 100");
+    let (flat, elements) = restore("Total 100\nTotal 100", &first);
+    assert_eq!(flat, "TOTAL 100\nTOTAL 100");
+    assert_eq!(elements.join("\n"), "TOTAL 100\nTOTAL 100");
+
+    let first = layer("TOTAL 100");
+    let (flat, elements) = restore("Total 100\nTotal 100", &first);
+    assert_eq!(flat, "TOTAL 100\n\nTotal 100");
+    assert_eq!(elements.join("\n"), "TOTAL 100\nTotal 100");
+}
+
+#[test]
+fn a_filled_line_the_page_does_not_hold_the_same_number_of_times_stays_in_both() {
+    let first = layer("TOTAL 100");
+    let ocr = "Total 100\nTotal 100";
+    let mut flat = ocr.to_owned();
+    let mut structured = flat_ocr_page_document("Total 100");
+    finish_mixed_layer_prepend(&mut flat, Some(&mut structured), &first);
+    assert_eq!(flat, "TOTAL 100\n\nTotal 100\nTotal 100");
+    let elements: Vec<String> = structured.elements.iter().map(|element| element.text.to_string()).collect();
+    assert_eq!(elements, ["TOTAL 100", "Total 100"]);
+}
+
+#[test]
 fn a_copy_that_a_row_not_restored_holds_does_not_cover_a_restored_word() {
     let mut first = layer("Total 100");
     first.source_layer = "Total 100\nTotal 100".into();
