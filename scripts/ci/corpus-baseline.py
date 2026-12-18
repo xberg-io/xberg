@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whole-document word check of every test document. Standard library only.
+"""Whole-document word check of every test document. Standard library, and wordfreq for `run`.
 
   corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
                          [--ledger F] [--jobs N] [--timeout S] [--retry-timeout S] [--retry-budget S] [--time-limit S]
@@ -32,8 +32,9 @@ the last good nightly run.
 `run` also writes `findings.json` to `--out`: one row for each regressed document (its MIME type, the kind of the
 regression and the first lost words), the documents that read `ok`, and the findings that fail a whole run. `report`
 reads the `findings.json` of the shards and keeps the issues of the repository in step: one issue for each MIME type
-and first red commit, listed under one epic. It writes only for a nightly or post-push run on main, and needs
-`GH_TOKEN` and the `gh` CLI.
+and first red commit, listed under one epic. It writes only for a nightly, a manual (without `rebaseline`) or a post-push
+run on main, and needs `GH_TOKEN` and the `gh` CLI. A row counts the real words and the noise tokens that a document
+lost apart (`is_noise`, with the word lists of the wordfreq package). The issue format is in scripts/ci/README.md.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ import argparse
 import base64
 import concurrent.futures as cf
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -55,6 +57,8 @@ import time
 import unicodedata
 import zlib
 from collections import Counter
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +87,47 @@ Record = dict[str, Any]
 
 def words_of(text: str) -> Counter[str]:
     return Counter(WORD.findall(unicodedata.normalize("NFC", text)))
+
+
+# A token is a real word when the word-frequency lists of one of these languages know it at this Zipf level. ~keep
+WORD_LANGUAGES = ("en", "de", "fr", "es", "it", "pt", "nl")
+MIN_ZIPF = 1.5
+WORDFREQ_HELP = "wordfreq is missing. Run: python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt"
+
+
+@functools.cache
+def frequency() -> Callable[[str, str], float]:
+    """The `zipf_frequency` of the wordfreq package. The tests of this script replace this function with a stand-in."""
+    try:
+        from wordfreq import zipf_frequency
+    except ImportError:
+        sys.exit(WORDFREQ_HELP)
+    return zipf_frequency
+
+
+LETTERS = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+SHORT_LETTERS = 3
+SHORT_MIN_ZIPF = 4.0
+
+
+def is_noise(word: str) -> bool:
+    """Whether a lost token is noise. A number is real. Any other token is real only when all of these hold.
+
+    It is made of letters, with an inner apostrophe or hyphen at most. No letter repeats three times in a row. A word
+    of 2 or 3 letters is rated 4.0 or more in a word list, and a longer word 1.5 or more. A token of one letter is
+    always noise, in every language.
+    """
+    if word.isdigit():
+        return False
+    lower = word.lower()
+    if not LETTERS.fullmatch(lower) or re.search(r"(.)\1\1", lower):
+        return True
+    letters = len(re.sub(r"['’-]", "", lower))
+    if letters == 1:
+        return True
+    floor = SHORT_MIN_ZIPF if letters <= SHORT_LETTERS else MIN_ZIPF
+    zipf = frequency()
+    return not any(zipf(lower, lang) >= floor for lang in WORD_LANGUAGES)
 
 
 def tsv_of(counts: Counter[str]) -> str:
@@ -349,13 +394,23 @@ def read_ledger(path: str | Path | None) -> Ledger:
 def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str, lost: dict[str, int]) -> Record:
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none."""
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
-    top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
+    real = {w: n for w, n in lost.items() if not is_noise(w)}
+    noise = {w: n for w, n in lost.items() if w not in real}
+
+    def top(words: dict[str, int]) -> list[list[Any]]:
+        return [list(w) for w in sorted(words.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]]
+
     return {
         "path": f,
         "mime": mime,
         "kind": kind,
-        "lost_words": [list(w) for w in top],
-        "lost_distinct": len(lost),
+        "lost_real": sum(real.values()),
+        "lost_noise": sum(noise.values()),
+        "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
+        "real_words": top(real),
+        "noise_words": top(noise),
+        "real_distinct": len(real),
+        "noise_distinct": len(noise),
         "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
         "reference_commit": None,
     }
@@ -627,62 +682,264 @@ def title_scope(mime: str, paths: list[str]) -> str:
     return re.sub(r"[^a-z0-9._-]", "-", label.lower()) or "unknown"
 
 
-def group_title(mime: str, rows: list[Record], red: str) -> str:
-    kinds = {r["kind"] for r in rows}
-    n = len(rows)
-    phrase = KIND_PHRASE[next(iter(kinds))][n != 1] if len(kinds) == 1 else "regress" if n != 1 else "regresses"
+MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+]
+# One summary issue for each day that files a regression. The reporter finds it by the day in its marker, never by
+# its title, so a person may retitle it. ~keep
+NIGHT_TITLE = "bug(ci): nightly corpus regressions of {day}"
+# The marker names the day, the commit of the run that made the summary, and the id of that run. A summary of an older
+# form has no run id. ~keep
+NIGHT_MARK = re.compile(r"<!-- corpus-regression-night: (\d{4}-\d\d-\d\d) (\w+)(?: (\d+))? -->")
+STILL_HEAD = "Still open from earlier nights:"
+PARENT_URL = re.compile(r"/issues/(\d+)$")
+
+
+def short_day(day: str) -> str:
+    """`2026-12-17` as `17 Dec 2026`."""
+    return f"{int(day[8:10])} {MONTHS[int(day[5:7]) - 1][:3]} {day[:4]}"
+
+
+def day_month(day: str) -> str:
+    """`2026-12-17` as `17 Dec`, for the body and the comments of a group, which sit by a commit."""
+    return short_day(day)[:-5]
+
+
+def night_day(issue: Record) -> str | None:
+    """The day of a summary issue, from its marker, as `2026-12-17`; None for any other issue."""
+    m = NIGHT_MARK.search(issue["body"])
+    return m[1] if m else None
+
+
+def parentless(issue: Record) -> bool:
+    """Whether an issue has no parent. GitHub sends `parent_issue_url` as null or leaves the key out."""
+    return not issue.get("parent_issue_url")
+
+
+def commit_link(repo: str, sha: str) -> str:
+    return f"[{sha[:7]}](https://github.com/{repo}/commit/{sha})"
+
+
+def only_noise(docs: dict[str, str], counts: dict[str, list[Any] | None] | None) -> bool:
+    """Whether every document of a group lost words and none of them lost a real word, only OCR noise."""
+    if not counts or set(docs.values()) != {"lost"}:
+        return False
+    return all(counts.get(p) is not None and counts[p][0] == 0 for p in docs)
+
+
+def group_phrase(kinds: set[str], n: int, *, noise_only: bool = False) -> str:
+    """The verb of a group title: `lose words` when every document lost words, else `regress`."""
+    if noise_only:
+        return "loses only OCR noise" if n == 1 else "lose only OCR noise"
+    if len(kinds) == 1:
+        return KIND_PHRASE[next(iter(kinds))][n != 1]
+    return "regress" if n != 1 else "regresses"
+
+
+def group_title(mime: str, docs: dict[str, str], counts: dict[str, list[Any] | None] | None = None) -> str:
+    """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
+    n = len(docs)
+    scope = title_scope(mime, list(docs))
     noun = "document" if n == 1 else "documents"
-    return f"bug({title_scope(mime, [r['path'] for r in rows])}): {n} {noun} {phrase} since {red[:7]}"
+    verb = group_phrase(set(docs.values()), n, noise_only=only_noise(docs, counts))
+    return f"bug({scope}): {n} {scope.upper()} {noun} {verb}"
 
 
 def row_digest(r: Record) -> str:
-    flat = [r["path"], r["kind"], r["lost_total"], r["lost_distinct"], r["lost_words"]]
+    flat = [r["path"], r["kind"], r["lost_total"], r["lost_real"], r["lost_noise"], r["real_words"], r["noise_words"]]
     return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
 
 
+# The table shows this many documents, worst first; the rest are counted. The example words of a document: this many. ~keep
+TABLE_ROWS = 10
+EXAMPLE_WORDS = 5
+NAMES_LISTED = 10
+
+
+def row_counts(r: Record) -> list[Any]:
+    """What the table of the body keeps of a document: real words lost, noise lost, example words, numbers lost, and
+    a short digest of its word lists, so that the table can find two documents that lost the same words."""
+    same = hashlib.sha256(json.dumps([r["real_words"], r["noise_words"]]).encode()).hexdigest()[:8]
+    return [r["lost_real"], r["lost_noise"], example_words(r["real_words"]), r["lost_numbers"], same]
+
+
+def example_words(words: list[list[Any]]) -> list[str]:
+    """The example words of a document, by count: words of 4 letters or more first, then shorter words, then numbers."""
+    names = [w for w, _ in words]
+    long = [w for w in names if not w.isdigit() and len(w) >= 4]
+    short = [w for w in names if not w.isdigit() and len(w) < 4]
+    return (long + short + [w for w in names if w.isdigit()])[:EXAMPLE_WORDS]
+
+
+def plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def word_list(words: list[list[Any]], distinct: int) -> str:
+    """`Innovation ×2, the ×2, Action`: a word seen once has no count; the words that the row cut are counted."""
+    if not words:
+        return "none"
+    shown = ", ".join(w if n == 1 else f"{w} ×{n}" for w, n in words)
+    return shown + (f" and {distinct - len(words)} more" if distinct > len(words) else "")
+
+
 def doc_line(r: Record) -> str:
+    """The line of a document in the collapsed list of the body."""
     if r["kind"] != "lost":
-        return f"{r['path']}: {r['kind']}"
-    shown = ", ".join(f"{w} x{n}" for w, n in r["lost_words"])
-    more = r["lost_distinct"] - len(r["lost_words"])
-    return f"{r['path']}: lost {r['lost_total']} words: {shown}" + (f" and {more} more words" if more > 0 else "")
+        return f"- `{r['path']}`: {r['kind']}"
+    real = word_list(r["real_words"], r["real_distinct"])
+    return f"- `{r['path']}`: real: {real}; noise: {word_list(r['noise_words'], r['noise_distinct'])}"
 
 
-FILES_HEAD = "### Relevant files and configuration\n\n```text\n"
-CONFIG_LINE = "config: scripts/ci/corpus-baseline/config.json"
+def short_path(path: str, width: int = 44) -> str:
+    """The path, with the middle of a long name cut out: `algebra_topology_…_math_deep.pdf`."""
+    if len(path) <= width:
+        return path
+    keep = (width - 1) // 2
+    return f"{path[:keep]}…{path[-(width - 1 - keep) :]}"
+
+
+def names(paths: list[str]) -> str:
+    """The names of documents in a sentence: the file name without its extension, else the path when two are alike."""
+    stems = [p.rsplit("/", 1)[-1].rsplit(".", 1)[0] for p in paths]
+    items = [s if stems.count(s) == 1 else p for s, p in zip(stems, paths, strict=True)]
+    more = len(items) - NAMES_LISTED
+    if more > 0:
+        return ", ".join(items[:NAMES_LISTED]) + f" and {more} more"
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def examples_cell(counts: list[Any] | None, kind: str) -> str:
+    if counts is None:
+        return "not read in this run"
+    if kind != "lost":
+        return KIND_PHRASE[kind][0]
+    words = counts[2]
+    if not words:
+        return "none"
+    return ("numbers " if all(w.isdigit() for w in words) else "") + ", ".join(words)
+
+
+def trend_sentence(trend: Record | None) -> str:
+    """`The trend is better: 3 documents recovered at a1431fc (17 Dec).` The trend is that of the last change."""
+    if not trend:
+        return ""
+    parts = []
+    if trend["recovered"]:
+        parts.append(f"{plural(trend['recovered'], 'document')} recovered")
+    if trend["worse"]:
+        parts.append(f"{trend['worse']} got worse")
+    if trend["better"]:
+        parts.append(f"{trend['better']} lost fewer words")
+    good, bad = trend["recovered"] + trend["better"], trend["worse"]
+    verdict = "mixed" if good and bad else "better" if good else "worse" if bad else "flat"
+    what = ", ".join(parts) if parts else "no document changed in its total"
+    return f" The trend is {verdict}: {what} at {trend['sha']} ({day_month(trend['day'])})."
+
+
+DETAILS_OPEN = "<details><summary>Full word lists</summary>\n\n"
+DETAILS_CLOSE = "\n\n</details>"
 
 
 def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
     """The lines that an earlier body lists for these documents; a document that the list cut has none."""
-    listed = body.partition(FILES_HEAD)[2].partition(f"\n{CONFIG_LINE}")[0].split("\n")
-    return {p: line for p in paths for line in listed if line.startswith(f"{p}: ")}
+    listed = body.partition(DETAILS_OPEN)[2].partition(DETAILS_CLOSE)[0].split("\n")
+    return {p: line for p in paths for line in listed if line.startswith(f"- `{p}`: ")}
+
+
+def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
+    """The line of a group issue that tells a reader what broke, how much, since when, and which way it goes."""
+    docs = state["docs"]
+    counts = state["counts"]
+    real = sum(c[0] for c in counts.values() if c)
+    noise = sum(c[1] for c in counts.values() if c)
+    numbers = sum(c[3] for c in counts.values() if c)
+    scope = title_scope(mime, list(docs))
+    noun = f"{len(docs)} {scope.upper()} {'document' if len(docs) == 1 else 'documents'}"
+    since = state.get("since") or state["night"]
+    quiet = only_noise(docs, counts)
+    verb = group_phrase(set(docs.values()), len(docs), noise_only=quiet)
+    text = f"**{noun} {verb} since {commit_link(a.repo, state['red'])} ({day_month(since)}).**"
+    lost = [p for p, k in docs.items() if k == "lost"]
+    if quiet:
+        text += f" {plural(noise, 'noise token')} {'is' if noise == 1 else 'are'} lost."
+    elif lost:
+        figures = f" ({plural(numbers, 'number')})" if numbers else ""
+        text += f" {plural(real, 'real word')}{figures} and {plural(noise, 'noise token')} are lost."
+    if len(lost) < len(docs):
+        text += f" {plural(len(docs) - len(lost), 'document')} no longer read."
+    return text + trend_sentence(state.get("trend"))
+
+
+def ranked(state: Record) -> list[str]:
+    """The documents of a group, the one with the most real words lost first, then by noise, then by path."""
+    docs, counts = state["docs"], state["counts"]
+    return sorted(docs, key=lambda p: (-(counts[p] or [0])[0], -(counts[p] or [0, 0])[1], p))
+
+
+def group_table(state: Record) -> str:
+    docs, counts = state["docs"], state["counts"]
+    order = ranked(state)
+    first: dict[str, str] = {}  # the digest of a word list, and the first document of the table that has it
+    rows = ["| Document | Real words lost | Noise lost | Example real words |", "|---|---|---|---|"]
+    for p in order[:TABLE_ROWS]:
+        c = counts[p]
+        lost = docs[p] == "lost" and c is not None
+        example = examples_cell(c, docs[p])
+        if lost and len(c) > 4 and c[0] + c[1]:
+            other = first.setdefault(c[4], p)
+            if other != p:
+                example += f" (same as {short_path(other)})"
+        cells = [
+            f"`{p if len(order) == 1 else short_path(p)}`",
+            str(c[0]) if lost else "-",
+            str(c[1]) if lost else "-",
+            example,
+        ]
+        rows.append("| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |")
+    if len(order) > TABLE_ROWS:
+        rows.append(f"| … {len(order) - TABLE_ROWS} more | | | |")
+    return "\n".join(rows)
 
 
 def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:
-    """The body of a group issue in the form of the bug template.
+    """The body of a group issue, written again in place whenever the group changes.
 
-    The state names every document of the group; `lines` holds the line of each document that is listed. The list
-    shrinks to fit the budget and counts the documents that it leaves out.
+    One summary line, a table of the worst documents, the full word lists in a collapsed block, and the steps to
+    reproduce. The state names every document of the group; `lines` holds the line of each document that is listed.
+    The list shrinks to fit the budget and counts the documents that it leaves out.
     """
     docs = len(state["docs"])
     listed = [lines[p] for p in sorted(lines)]
-    tail = (
-        f"\n<!-- corpus-regression: {mime} {state['red']} -->\n"
-        f"<!-- corpus-regression-state: {encode_state(state)} -->\n"
+    count = state["between"]
+    between = f"{count} commits are between the two" if isinstance(count, int) else "The commits between the two"
+    ref, red = state["ref"], state["red"]
+    start = f"{group_summary(a, mime, state)}\n\n{group_table(state)}\n\n"
+    repro = (
+        f"**To reproduce:** build the CLI at {commit_link(a.repo, red)}, then run "
+        f"`xberg extract test_documents/{ranked(state)[0]} --config scripts/ci/corpus-baseline/config.json "
+        f"--format json`.\n\n"
+        f"The last commit without these losses is {commit_link(a.repo, ref)}. {between}: "
+        f"https://github.com/{a.repo}/compare/{ref}...{red}. The run: {a.run_url}.\n"
     )
+    tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
         if docs > limit:
-            shown.append(f"and {docs - limit} more documents")
-        files = "\n".join([*shown, CONFIG_LINE, f"run: {a.run_url}"])
-        body = (
-            f"### Description\n\n{docs} documents of the format {mime} regress against the "
-            f"reference. Last green commit: {state['ref']}. First red commit: {state['red']}. "
-            f"Commits between them: {state['between']}.\n\n"
-            f"### Steps to reproduce\n\nBuild the CLI at {state['red']} and run:\n\n```\n"
-            f"xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
-            f"--format json\n```\n\n{FILES_HEAD}{files}\n```\n"
-        )
+            shown.append(f"- and {docs - limit} more documents")
+        details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
+        body = f"{start}{details}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")
@@ -697,9 +954,16 @@ class Reporter:
         self.ok = {p for d in data for p in d["ok"]}
         # A run over chosen documents (`scope: only`) only files new groups; whole runs change and close issues. ~keep
         self.partial = push or any(d.get("scope") == "only" for d in data)
+        self.push = push
         self.epic: Record | None = None
         self.opened: list[Record] = []
         self.newer_cache: dict[str, bool] = {}
+        self.day = ""
+        run = re.search(r"/runs/(\d+)", self.a.run_url)
+        self.run_id = run[1] if run else ""
+        self.nights: list[Record] = []  # the open summary issues, one for each day
+        self.tonight: Record | None = None  # the summary issue of the day of this run
+        self.created: Record | None = None  # the summary issue that this run created
 
     def call(self, method: str, path: str, payload: Record | None = None, *, paginate: bool = False) -> Any:
         cmd = ["gh", "api", "-X", method, f"repos/{self.a.repo}/{path}"]
@@ -716,8 +980,8 @@ class Reporter:
         data = json.loads(done.stdout or "null")
         return [x for page in data for x in page] if paginate else data
 
-    def open_issues(self, label: str) -> list[Record]:
-        found = self.call("GET", f"issues?state=open&labels={label}&per_page=100", paginate=True)
+    def open_issues(self, label: str, state: str = "open") -> list[Record]:
+        found = self.call("GET", f"issues?state={state}&labels={label}&per_page=100", paginate=True)
         # GitHub sends `"body": null` for an issue that has no body
         return [{**i, "body": i.get("body") or ""} for i in found if "pull_request" not in i]
 
@@ -727,25 +991,76 @@ class Reporter:
             self.epic = self.call("POST", "issues", {"title": EPIC_TITLE, "body": "", "labels": labels})
         return self.epic
 
-    def attach(self, issue: Record) -> None:
-        parent = self.need_epic()["number"]
+    def run_day(self) -> str:
+        """The UTC day on which the GitHub run was created, so a re-run keeps the day of its run.
+
+        When the lookup fails, the day is that of the summary that this run made before, found by the run id in its
+        marker. With no such summary the day is unknown: the report stops before it writes, and a later run of it
+        files under the right day, where today could be the next day. A run URL with no run id has no such lookup, so
+        its day is today.
+        """
+        run = None
+        if self.run_id:
+            try:
+                run = self.call("GET", f"actions/runs/{self.run_id}")
+            except GhError as err:
+                marks = (NIGHT_MARK.search(n["body"]) for n in self.nights)
+                made = next((m for m in marks if m and m[3] == self.run_id), None)
+                if not made:
+                    sys.exit(
+                        f"the day of run {self.run_id} is unknown, so the report writes nothing; run it again: {err}"
+                    )
+                print(f"WARN the day of the run is unknown, so the report uses the day of its own summary: {err}")
+                return made[1]
+        created = run.get("created_at") if isinstance(run, dict) else None
+        return str(created)[:10] if created else datetime.now(UTC).date().isoformat()
+
+    def need_night(self) -> Record:
+        """The summary issue of the day of this run; the first new issue of the day creates it under the root."""
+        if self.tonight is None:
+            title = NIGHT_TITLE.format(day=short_day(self.day))
+            if not TITLE_FORM.match(title):
+                sys.exit(f"the title does not follow the form of the issue template: {title}")
+            run_id = f" {self.run_id}" if self.run_id else ""
+            mark = f"<!-- corpus-regression-night: {self.day} {self.a.commit}{run_id} -->"
+            # the end of the run rewrites the body once the sub-issues and the reference exist
+            body = self.night_body(self.night_head(self.day, [], mark), [], mark)
+            labels = ["bug", "testing", "epic"]
+            self.tonight = {
+                **self.call("POST", "issues", {"title": title, "body": body, "labels": labels}),
+                "body": body,
+            }
+            self.created = self.tonight
+            self.nights.append(self.tonight)
+            self.attach(self.tonight, self.need_epic()["number"])
+        return self.tonight
+
+    def kids(self, number: int) -> list[Record]:
+        found = self.call("GET", f"issues/{number}/sub_issues?per_page=100", paginate=True)
+        return [{**k, "body": k.get("body") or ""} for k in found]
+
+    def attach(self, issue: Record, parent: int) -> None:
+        """Make the issue a sub-issue of `parent`. A failed attach keeps the issue filed; the next run attaches it."""
         try:
-            self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+            try:
+                self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+            except GhError as err:
+                if "422" not in str(err):
+                    raise
+                # the parent is full: a closed sub-issue gives its place up, then the attach runs once more
+                for kid in self.kids(parent):
+                    if kid["state"] == "closed":
+                        self.call("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": kid["id"]})
+                self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
         except GhError as err:
-            if "422" not in str(err):
-                raise
-            # the epic is full: a closed sub-issue gives its place up, then the attach runs once more
-            for kid in self.call("GET", f"issues/{parent}/sub_issues?per_page=100", paginate=True):
-                if kid["state"] == "closed":
-                    self.call("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": kid["id"]})
-            self.call("POST", f"issues/{parent}/sub_issues", {"sub_issue_id": issue["id"]})
+            print(f"WARN #{issue['number']} is filed but did not join #{parent}; the next run attaches it: {err}")
 
     def file(self, title: str, body: str) -> Record:
         if not TITLE_FORM.match(title):
             sys.exit(f"the title does not follow the form of the issue template: {title}")
-        self.need_epic()  # the parent exists before its first child
+        parent = self.need_night()["number"]  # the parent exists before its first child
         issue = self.call("POST", "issues", {"title": title, "body": body, "labels": ["bug", "testing"]})
-        self.attach(issue)
+        self.attach(issue, parent)
         return issue
 
     def close(self, issue: Record, text: str, reason: str) -> None:
@@ -755,14 +1070,101 @@ class Reporter:
     def comment(self, issue: Record, text: str) -> None:
         self.call("POST", f"issues/{issue['number']}/comments", {"body": text})
 
+    def filing_night(self, issue: Record) -> Record:
+        """The summary that an issue belongs to: that of the day it was filed, else that of this run.
+
+        A group records its filing day. An issue with no such day, or whose summary is gone, joins this run's summary.
+        """
+        day = decode_state(issue["body"]).get("night") if "<!-- corpus-regression: " in issue["body"] else None
+        found = next((n for n in self.nights if night_day(n) == day), None) if day else None
+        return found or self.need_night()
+
     def adopt_unattached(self, issues: list[Record]) -> None:
-        """An issue that a failed attach left outside the epic joins it on the next run."""
-        if self.epic:
-            kids = self.call("GET", f"issues/{self.epic['number']}/sub_issues?per_page=100", paginate=True)
-            attached = {k["number"] for k in kids}
-            for issue in issues:
-                if issue["number"] not in attached:
-                    self.attach(issue)
+        """An issue with no parent, which a failed attach left, joins the summary of its day on the next run.
+
+        An issue that has a parent keeps it, whichever issue that is, so no run moves a regression to another day.
+        GitHub leaves `parent_issue_url` out of an issue with no parent, so a missing key means no parent.
+        """
+        for issue in issues:
+            if parentless(issue):
+                self.attach(issue, self.filing_night(issue)["number"])
+        for night in self.nights:  # an open summary that a failed attach left joins the root
+            # a closed one stays where it is: the root detached it on purpose when it was full
+            if parentless(night) and night["state"] == "open":
+                self.attach(night, self.need_epic()["number"])
+
+    def earlier(self, issue: Record, day: str) -> bool:
+        """Whether the issue was filed before `day`: its summary is of an earlier day, or its parent is no summary.
+
+        An issue with no parent is not listed; the next run attaches it to the summary of its day.
+        """
+        m = PARENT_URL.search(issue.get("parent_issue_url") or "")
+        if not m:
+            return False
+        parent = next((n for n in self.nights if n["number"] == int(m[1])), None)
+        return parent is None or (night_day(parent) or "") < day
+
+    def night_head(self, day: str, states: list[Record], mark: str) -> str:
+        """The part of a summary that a run of its day writes: what was found, and the commits and run it read."""
+        run = NIGHT_MARK.fullmatch(mark)
+        sha = run[2] if run else self.a.commit
+        found = (
+            f"The corpus word check found new word regressions on main on {short_day(day)}. "
+            "Each one is a sub-issue of this issue."
+        )
+        read = f"The nightly run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, sha)}."
+        refs = {s["ref"] for s in states if s.get("ref")}
+        if len(refs) == 1:
+            read += f" It compared the words with the reference at commit {commit_link(self.a.repo, refs.pop())}."
+        return f"{found}\n\n{read}"
+
+    def night_body(self, head: str, still: list[Record], mark: str) -> str:
+        """A summary: its head, the open regressions of earlier nights as links, and the marker."""
+        root = self.need_epic()["number"]
+        parts = [head]
+        if still:
+            parts.append("\n".join([STILL_HEAD, "", *[f"- #{i['number']} {i['title']}" for i in still]]))
+        parts.append(
+            f"The open regressions of every night are on #{root}. This issue closes when all of its sub-issues are closed."
+        )
+        return "\n\n".join(parts) + f"\n\n{mark}\n"
+
+    def refresh_nights(self, *, created_only: bool = False) -> None:
+        """Keep the summary issues in step with their sub-issues.
+
+        A whole run closes a summary of an earlier day that has no open sub-issue, and rewrites the list of every
+        other open summary. A push, or a run that failed as a whole, rewrites only the summary that it created. No run
+        changes a summary that a newer commit opened. ~keep
+        """
+        mine = self.created
+        nights = [n for n in self.nights if n is mine] if created_only or self.partial else list(self.nights)
+        nights = [n for n in nights if n.get("state") != "closed"]  # a summary that was closed stays as it is
+        if not nights:
+            return
+        groups = [i for i in self.open_issues("bug,testing") if "<!-- corpus-regression: " in i["body"]]
+        # a group that no summary holds yet, by the day it was filed: its summary stays open until it joins
+        waiting = {decode_state(g["body"]).get("night") for g in groups if parentless(g)}
+        for night in nights:
+            mark = NIGHT_MARK.search(night["body"])
+            day = mark[1]
+            if night is not mine and self.newer_than_run(mark[2]):
+                continue
+            kids = self.kids(night["number"])
+            done = all(k["state"] == "closed" for k in kids) and day not in waiting
+            if night is not mine and day < self.day and done:
+                self.close(night, "Every regression of this night is closed.", "completed")
+                continue
+            held = {k["number"] for k in kids}
+            still = [g for g in groups if g["number"] not in held and self.earlier(g, day)]
+            if night is mine:
+                states = [decode_state(k["body"]) for k in kids if "<!-- corpus-regression: " in k["body"]]
+                head = self.night_head(day, states, mark[0])
+            else:
+                head = night["body"].split("\n\n" + STILL_HEAD)[0].split("\n\nThe open regressions of every night")[0]
+            body = self.night_body(head, still, mark[0])
+            if body != night["body"]:
+                self.call("PATCH", f"issues/{night['number']}", {"body": body})
+                night["body"] = body
 
     def report_failure(self, failures: list[str], run_issues: list[Record]) -> None:
         """A run that failed as a whole files one run issue, and one comment when the failure changes."""
@@ -770,8 +1172,9 @@ class Reporter:
         text = "The word check run failed as a whole:\n\n" + "\n".join(f"- {f}" for f in failures)
         if not run_issues:
             mark = f"\n<!-- corpus-regression-run: {self.a.commit} {digest} -->\n"
-            title = f"bug(ci): the corpus word check run failed on {self.a.commit[:7]}"
-            self.file(title, f"{text}\n\nRun: {self.a.run_url}{mark}")
+            title = f"bug(ci): the corpus word check failed on {short_day(self.day)}"
+            run = f"The run ({self.a.run_url}) read main at commit {commit_link(self.a.repo, self.a.commit)}."
+            self.file(title, f"{text}\n\n{run}\n\nRun: {self.a.run_url}{mark}")
         elif f" {digest} -->" not in run_issues[0]["body"]:
             # A push never changes a run issue, and no report changes one that a newer commit filed. ~keep
             filed_at = re.search(r"corpus-regression-run: (\w+)", run_issues[0]["body"])[1]
@@ -779,57 +1182,116 @@ class Reporter:
                 self.comment(run_issues[0], text)
 
     def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
-        """Close the group when every document reads again, or comment and rewrite it when a read document changed.
+        """Close the group when every document reads again, or write its body again when a read document changed.
 
-        A document that the run did not read keeps its last state and never counts as a change.
+        A document that the run did not read keeps its last state and never counts as a change. The body is written
+        in place and always shows the current state; the comment is a short note of what changed. A group filed in
+        an earlier form has no counts, so its body is written again in the new form with no comparison and no
+        comment, unless a document recovered.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
         gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
-        changed = [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
+        legacy = "counts" not in state
+        before = state.get("counts", {})
+        changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
             link = f"https://github.com/{self.a.repo}/compare/{low}...{self.a.commit}"
             text = f"Every document reads its words again at {short}. The fix landed after {low[:7]} and up to {short}:"
             self.close(issue, f"{text} {link}", "completed")
-        elif gone or changed:
-            lines = [f"The group changed at {short}."]
-            if gone:
-                lines += ["These documents read their words again:", *[f"- {p}" for p in gone]]
-            lines += [f"- {doc_line(r)}" for r in changed]
-            self.comment(issue, "\n".join(lines))
+        elif gone or changed or legacy:
             docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
-            new = {**state, "docs": docs}
+            counts = {p: before.get(p) for p in kept} | {r["path"]: row_counts(r) for r in mine}
+            worse, better, other = [], [], []
+            for r in changed:
+                old = before.get(r["path"])
+                now = row_counts(r)
+                if not old or old[:2] == now[:2]:
+                    other.append(r["path"])
+                elif now[:2] > old[:2]:
+                    worse.append(r["path"])
+                else:
+                    better.append(r["path"])
+            trend = None
+            if gone or changed:
+                trend = {
+                    "sha": short,
+                    "day": self.day,
+                    "recovered": len(gone),
+                    "worse": len(worse),
+                    "better": len(better),
+                }
+            new = {**state, "docs": docs, "counts": counts, "trend": trend or state.get("trend")}
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
-            self.call("PATCH", f"issues/{issue['number']}", {"body": group_body(self.a, state["mime"], listed, new)})
+            title = group_title(state["mime"], docs, counts)
+            self.call(
+                "PATCH",
+                f"issues/{issue['number']}",
+                {"title": title, "body": group_body(self.a, state["mime"], listed, new)},
+            )
+            if gone or changed:
+                self.comment(issue, self.change_note(new, gone, worse, better, other, compared=not legacy))
+
+    def change_note(
+        self, state: Record, gone: list[str], worse: list[str], better: list[str], other: list[str], *, compared: bool
+    ) -> str:
+        """The comment of a change: what recovered and what got worse, and where the group stands now.
+
+        A group of the old form has no earlier counts, so `compared` is false and the note does not say that none
+        got worse.
+        """
+        parts = []
+        if gone:
+            verb = "reads all its words" if len(gone) == 1 else "read all their words"
+            parts.append(f"{plural(len(gone), 'document')} {verb} again: {names(gone)}.")
+        if worse:
+            parts.append(f"{plural(len(worse), 'document')} got worse: {names(worse)}.")
+        elif gone and compared:
+            parts.append("None got worse.")
+        if better:
+            parts.append(f"{plural(len(better), 'document')} lost fewer words: {names(better)}.")
+        if other:
+            parts.append(f"{plural(len(other), 'document')} changed: {names(other)}.")
+        real = sum(c[0] for c in state["counts"].values() if c)
+        now = f"Now {plural(len(state['docs']), 'document')}, {plural(real, 'real word')}."
+        return f"At {self.a.commit[:7]} ({day_month(self.day)}): {' '.join(parts)} {now}"
 
     def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
         """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
         order = sorted(fresh.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         for mime, group in order[: self.a.limit]:
-            between = self.commits_between(ref, self.a.commit)
+            between, since = self.compare_info(ref, self.a.commit)
             state = {
                 "mime": mime,
                 "ref": ref,
                 "red": self.a.commit,
                 "between": between,
+                "night": self.day,
+                "since": since or self.day,
                 "docs": {r["path"]: r["kind"] for r in group},
                 "rows": {r["path"]: row_digest(r) for r in group},
+                "counts": {r["path"]: row_counts(r) for r in group},
+                "trend": None,
             }
-            title = group_title(mime, group, self.a.commit)
+            title = group_title(mime, state["docs"], state["counts"])
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
 
-    def commits_between(self, low: str, high: str) -> Any:
+    def compare_info(self, low: str, high: str) -> tuple[Any, str | None]:
+        """The number of commits between two commits, and the day of the newest one when the compare lists them all."""
         try:
-            return self.call("GET", f"compare/{low}...{high}")["total_commits"]
+            data = self.call("GET", f"compare/{low}...{high}")
         except GhError:
-            return "unknown"
+            return "unknown", None
+        total, commits = data["total_commits"], data.get("commits") or []
+        day = commits[-1]["commit"]["committer"]["date"][:10] if len(commits) == total else None
+        return total, day
 
     def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
         """Write the epic. `applied` is the last commit that a whole run applied; a push leaves it as it was."""
@@ -875,15 +1337,22 @@ class Reporter:
         listing = self.open_issues("bug,testing")
         groups = [i for i in listing if "<!-- corpus-regression: " in i["body"]]
         run_issues = [i for i in listing if "<!-- corpus-regression-run: " in i["body"]]
-        epics = [i for i in self.open_issues("epic") if i["title"] == EPIC_TITLE]
+        labelled = self.open_issues("epic")
+        epics = [i for i in labelled if i["title"] == EPIC_TITLE]
         self.epic = epics[0] if epics else None
         marker = re.search(r"<!-- corpus-regression-epic: last (\w+) -->", self.epic["body"]) if self.epic else None
         if marker and not self.descends_from(marker[1]):
             print(f"SKIP {self.a.commit[:7]} is older than {marker[1][:7]}, which the issues already follow")
             return
+        # one summary for each day: every run of the day, push or nightly, re-run or not, uses the same one ~keep
+        # A closed summary still names its day and its run, so a later report of that day finds it and makes no second. ~keep
+        self.nights = [i for i in self.open_issues("epic", "all") if night_day(i)]
+        self.day = self.run_day()
+        self.tonight = next((i for i in self.nights if night_day(i) == self.day), None)
         self.adopt_unattached([*groups, *run_issues])
         if failures:
             self.report_failure(failures, run_issues)
+            self.refresh_nights(created_only=True)
             return
         applied = marker[1] if marker else None
         # Whole runs reach this point in commit order, by the marker; a push does not. So a push files only the groups
@@ -911,18 +1380,26 @@ class Reporter:
             if r["path"] not in taken:
                 fresh.setdefault(r["mime"] or NO_MIME, []).append(r)
         self.refresh_epic(fresh, self.open_groups(fresh, ref), applied if self.partial else self.a.commit)
+        self.refresh_nights()
 
 
 def cmd_report(a: argparse.Namespace) -> int:
     """File, update and close the issues of the word regressions that the findings of the shards name.
 
-    Only a nightly or post-push run on main files anything. The shards of the run, whole, are the ones that wrote
-    `findings.json`; a run that lacks a shard, reads nothing or compares with two references fails as a whole.
+    Only a nightly, a manual or a post-push run on main files anything. A manual run counts as a nightly run, because
+    it is a complete run that compares with the reference, unless it rebaselines: a rebaseline run compares nothing,
+    so it files nothing. Only a complete run reconciles the issues; a push run only adds. The shards of the run, whole,
+    are the ones that wrote `findings.json`; a run that lacks a shard, reads nothing or compares with two references
+    fails as a whole.
     """
     on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
     event = os.environ.get("GITHUB_EVENT_NAME")
-    if event not in ("schedule", "push") or not on_main:
-        print("SKIP the report files only for a nightly or post-push run on main")
+    rebaseline = os.environ.get("REBASELINE") == "true"
+    if event not in ("schedule", "workflow_dispatch", "push") or not on_main:
+        print("SKIP the report files only for a nightly, manual or post-push run on main")
+        return 0
+    if event == "workflow_dispatch" and rebaseline:
+        print("SKIP a rebaseline run compares nothing, so it files nothing")
         return 0
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
