@@ -2,7 +2,7 @@
 //! native row (`***** Title *****`) as extra letters. The rule reads geometry only. Every extra OCR word lies
 //! over the native marks of its side, so the native row prints and the OCR row leaves. ~keep
 
-use crate::types::internal::{InternalDocument, OcrWordBox};
+use crate::types::internal::{InternalDocument, OcrWordBox, OcrWordLine};
 
 /// The share of the shorter height that a word and the native row must share. ~keep
 const LINE_SHARE: f32 = 0.5;
@@ -124,6 +124,26 @@ impl BandGeometry {
     pub(crate) fn ocr_words(&self, key: &str) -> Option<&[BandWord]> {
         self.ocr.get(key).map(Vec::as_slice)
     }
+}
+
+/// The word lines of an hOCR read for the band pass of `page`. A backend rotation leaves their boxes in the
+/// frame of the rotated image, so a read with a rotation gives none. ~keep
+pub(crate) fn unrotated_word_lines(
+    document: &InternalDocument,
+    metadata: &crate::types::Metadata,
+    page: u32,
+) -> Vec<OcrWordLine> {
+    if super::resolved_ocr_correction_degrees(metadata).is_some_and(|degrees| degrees != 0) {
+        return Vec::new();
+    }
+    document
+        .ocr_word_lines
+        .iter()
+        .map(|line| OcrWordLine {
+            page: Some(page),
+            words: line.words.clone(),
+        })
+        .collect()
 }
 
 /// The length of the overlap of two ranges. ~keep

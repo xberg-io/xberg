@@ -2213,7 +2213,9 @@ mod matched_layer_occurrences;
 #[path = "document/band_twin.rs"]
 mod band_twin;
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
-pub(crate) use band_twin::{BandGeometry, BandWord, NativeGlyph, NativeLine, reads_end_marks_as_letters};
+pub(crate) use band_twin::{
+    BandGeometry, BandWord, NativeGlyph, NativeLine, reads_end_marks_as_letters, unrotated_word_lines,
+};
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
 #[path = "document/restored_row_budget.rs"]

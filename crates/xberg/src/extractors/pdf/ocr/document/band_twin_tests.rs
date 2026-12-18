@@ -2,7 +2,7 @@
 //! on one line; the OCR line holds the words of the read with a box for each. The marks of the native row
 //! are `*`, `-`, `[` and `]`. Each negative case is a real word that exactly one clause of the rule keeps.
 
-use super::band_twin::{BandGeometry, NativeGlyph, NativeLine, reads_end_marks_as_letters};
+use super::band_twin::{BandGeometry, NativeGlyph, NativeLine, reads_end_marks_as_letters, unrotated_word_lines};
 use super::{PlainOcrRows, band_lines_to_put_first, text_with_layer_first};
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox, OcrWordLine};
 
@@ -297,4 +297,34 @@ fn boxrule_no_word_straddles_the_border_of_the_native_letters() {
     };
     assert!(reads_end_marks_as_letters(&read("ab", "Report"), &frame.glyphs));
     assert!(!reads_end_marks_as_letters(&read("abRe", "port"), &frame.glyphs));
+}
+
+/// A read that a backend rotated holds its boxes in the frame of the rotated image, so it gives the band pass
+/// none. ~keep
+#[test]
+fn boxrule_a_read_rotated_by_its_backend_gives_no_word_boxes() {
+    let (doc, _) = read_document(&[across(&["Title"], (0.1, 0.2))]);
+    let mut metadata = crate::types::Metadata::default();
+    metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
+        serde_json::Value::Bool(true),
+    );
+    metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_ORIENTATION_DEGREES_METADATA_KEY),
+        serde_json::json!(90),
+    );
+
+    assert!(unrotated_word_lines(&doc, &metadata, 3).is_empty());
+}
+
+/// A read with no rotation gives its lines to the band pass, keyed by the page of the run. ~keep
+#[test]
+fn boxrule_a_read_with_no_rotation_gives_its_word_boxes_on_the_page_of_the_run() {
+    let (doc, _) = read_document(&[across(&["Title"], (0.1, 0.2))]);
+
+    let lines = unrotated_word_lines(&doc, &crate::types::Metadata::default(), 3);
+
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].page, Some(3));
+    assert_eq!(&*lines[0].words[0].text, "Title");
 }

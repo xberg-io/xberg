@@ -655,18 +655,13 @@ impl PageOcrContext<'_> {
         if page_ocr_hints
             .as_ref()
             .is_some_and(|hints| hints.band_kept.contains(&document_page_number))
-            && document::resolved_ocr_correction_degrees(&ocr_result.metadata).is_none_or(|degrees| degrees == 0)
             && let Some(document) = ocr_result.ocr_internal_document.as_ref()
         {
-            band_word_lines.extend(
-                document
-                    .ocr_word_lines
-                    .iter()
-                    .map(|line| crate::types::internal::OcrWordLine {
-                        page: Some(document_page_number),
-                        words: line.words.clone(),
-                    }),
-            );
+            band_word_lines.extend(document::unrotated_word_lines(
+                document,
+                &ocr_result.metadata,
+                document_page_number,
+            ));
         }
         let has_ocr_structure = crate::extraction::derive::has_ocr_structure(&ocr_result);
         if let Some(document) = ocr_result.ocr_internal_document.as_mut().filter(|_| has_ocr_structure) {
