@@ -784,17 +784,35 @@ mod tests {
 
     #[tokio::test]
     #[cfg(auto_rotate)]
-    async fn cold_retry_does_not_probe() {
+    async fn cold_retry_probes_first_and_then_declines() {
         let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
         retry
             .cached_model_ready
             .set(false)
             .expect("model cache starts uninitialized");
+        let probed = std::sync::atomic::AtomicBool::new(false);
+        let ready = retry
+            .prepare_retry(None, async {
+                probed.store(true, std::sync::atomic::Ordering::SeqCst);
+                true
+            })
+            .await
+            .unwrap();
         assert!(
-            !retry
-                .prepare_retry(None, async { panic!("cold retry probed") })
-                .await
-                .unwrap()
+            probed.load(std::sync::atomic::Ordering::SeqCst),
+            "the glyph probe runs first"
+        );
+        assert!(!ready, "a page whose model is not available is read as it is");
+    }
+
+    #[tokio::test]
+    #[cfg(auto_rotate)]
+    async fn a_page_without_evidence_never_looks_the_model_up() {
+        let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+        assert!(!retry.prepare_retry(None, async { false }).await.unwrap());
+        assert!(
+            retry.cached_model_ready.get().is_none(),
+            "a page with no text evidence must not start a model lookup or download"
         );
     }
 
@@ -814,6 +832,275 @@ mod tests {
             })
             .await;
         assert!(matches!(result, Err(crate::XbergError::Cancelled)));
+    }
+
+    #[cfg(all(auto_rotate, feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    mod first_use {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        use tracing_subscriber::layer::{Context, SubscriberExt as _};
+        use tracing_subscriber::{Layer, Registry};
+
+        use super::*;
+
+        const CACHE_ROOT: &str = "XBERG_ORIENTATION_FIRST_USE_ROOT";
+        const MODEL_FILE: &str = "PP-LCNet_x1_0_doc_ori.onnx";
+
+        /// A local Hub that answers every request with 404 and records each request line. With a hold
+        /// directory it writes `requested` there on the first model request and answers only once
+        /// `release` exists. ~keep
+        struct LocalHub {
+            endpoint: String,
+            requests: Arc<Mutex<Vec<String>>>,
+            stop: Arc<AtomicBool>,
+            thread: Option<std::thread::JoinHandle<()>>,
+        }
+
+        impl LocalHub {
+            fn start(hold: Option<std::path::PathBuf>) -> Self {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind the local hub");
+                listener.set_nonblocking(true).expect("non-blocking listener");
+                let endpoint = format!("http://{}", listener.local_addr().expect("local address"));
+                let requests = Arc::new(Mutex::new(Vec::new()));
+                let stop = Arc::new(AtomicBool::new(false));
+                let (seen, done) = (Arc::clone(&requests), Arc::clone(&stop));
+                let thread = std::thread::spawn(move || {
+                    while !done.load(Ordering::SeqCst) {
+                        let Ok((mut stream, _)) = listener.accept() else {
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                            continue;
+                        };
+                        stream.set_nonblocking(false).expect("blocking stream");
+                        stream
+                            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+                            .expect("read timeout");
+                        let mut head = Vec::new();
+                        let mut byte = [0_u8; 1];
+                        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {
+                            head.push(byte[0]);
+                        }
+                        let line = String::from_utf8_lossy(&head)
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .to_string();
+                        let held = hold.clone().filter(|_| line.contains(MODEL_FILE));
+                        seen.lock().unwrap().push(line);
+                        if let Some(dir) = held {
+                            let _ = std::fs::write(dir.join("requested"), b"");
+                            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                            while !dir.join("release").exists() && std::time::Instant::now() < deadline {
+                                std::thread::sleep(std::time::Duration::from_millis(5));
+                            }
+                        }
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                });
+                Self {
+                    endpoint,
+                    requests,
+                    stop,
+                    thread: Some(thread),
+                }
+            }
+
+            fn model_requests(&self) -> usize {
+                self.requests
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|line| line.contains(MODEL_FILE))
+                    .count()
+            }
+        }
+
+        impl Drop for LocalHub {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::SeqCst);
+                if let Some(thread) = self.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+        }
+
+        #[derive(Default)]
+        struct Message(String);
+
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+
+        #[derive(Clone, Default)]
+        struct Warnings(Arc<Mutex<Vec<String>>>);
+
+        impl<S: tracing::Subscriber> Layer<S> for Warnings {
+            fn on_event(&self, event: &tracing::Event<'_>, _context: Context<'_, S>) {
+                if *event.metadata().level() == tracing::Level::WARN {
+                    let mut message = Message::default();
+                    event.record(&mut message);
+                    self.0.lock().unwrap().push(message.0);
+                }
+            }
+        }
+
+        fn run_first_use_child(name: &str, offline: bool, hold: bool) -> LocalHub {
+            let cache = tempfile::TempDir::new().unwrap();
+            let hub = LocalHub::start(hold.then(|| cache.path().to_path_buf()));
+            crate::utils::test_support::run_child_test(
+                &format!("extractors::pdf::ocr::orientation_retry::tests::first_use::{name}"),
+                CACHE_ROOT,
+                cache.path(),
+                |command| {
+                    command
+                        .env("HF_HOME", cache.path())
+                        .env("HF_ENDPOINT", &hub.endpoint)
+                        .env_remove("HF_HUB_CACHE")
+                        .env_remove("HUGGINGFACE_HUB_CACHE")
+                        .env_remove("HUGGINGFACE_HUB_OFFLINE");
+                    if offline {
+                        command.env("HF_HUB_OFFLINE", "1");
+                    } else {
+                        command.env_remove("HF_HUB_OFFLINE");
+                    }
+                },
+            );
+            hub
+        }
+
+        /// With the model missing, one document warns once and a second document warns again. ~keep
+        async fn missing_model_warns_once_per_document(expected_warnings_per_document: usize) {
+            let warnings = Warnings::default();
+            tracing::subscriber::set_global_default(Registry::default().with(warnings.clone()))
+                .expect("the child process has no subscriber yet");
+            let count = || {
+                warnings
+                    .0
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|message| message.contains(MODEL_FILE))
+                    .count()
+            };
+
+            let first = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+            assert!(!first.classifier_ready().await);
+            assert!(!first.classifier_ready().await);
+            assert_eq!(count(), expected_warnings_per_document, "one warning for one document");
+
+            let second = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+            assert!(!second.classifier_ready().await);
+            assert_eq!(count(), 2 * expected_warnings_per_document, "each document warns once");
+        }
+
+        #[test]
+        fn a_missing_model_is_requested_from_the_hub_on_first_use() {
+            let hub = run_first_use_child(
+                "a_missing_model_is_requested_from_the_hub_on_first_use_child",
+                false,
+                false,
+            );
+            assert!(
+                hub.model_requests() >= 2,
+                "each document asks the hub for the model: {:?}",
+                hub.requests.lock().unwrap()
+            );
+        }
+
+        #[test]
+        #[ignore = "run in an isolated subprocess by a_missing_model_is_requested_from_the_hub_on_first_use"]
+        fn a_missing_model_is_requested_from_the_hub_on_first_use_child() {
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(missing_model_warns_once_per_document(1));
+        }
+
+        #[test]
+        fn an_offline_host_never_asks_the_hub_and_says_so_once_per_document() {
+            let hub = run_first_use_child(
+                "an_offline_host_never_asks_the_hub_and_says_so_once_per_document_child",
+                true,
+                false,
+            );
+            assert_eq!(
+                hub.requests.lock().unwrap().len(),
+                0,
+                "HF_HUB_OFFLINE stops the request"
+            );
+        }
+
+        #[test]
+        #[ignore = "run in an isolated subprocess by an_offline_host_never_asks_the_hub_and_says_so_once_per_document"]
+        fn an_offline_host_never_asks_the_hub_and_says_so_once_per_document_child() {
+            if crate::utils::test_support::child_test_root(CACHE_ROOT).is_none() {
+                return;
+            }
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(missing_model_warns_once_per_document(1));
+        }
+
+        #[test]
+        fn a_busy_initializer_makes_the_retry_wait_and_then_read_the_page_as_it_is() {
+            let hub = run_first_use_child("a_busy_initializer_makes_the_retry_wait_child", false, true);
+            assert!(
+                hub.model_requests() >= 2,
+                "the explicit loader and the retry each ask the hub: {:?}",
+                hub.requests.lock().unwrap()
+            );
+        }
+
+        /// An explicit run holds the model download open. The retry waits for it, and when the model
+        /// is still missing afterwards it reads the page as it is. A retry that gave up at once would
+        /// finish inside the first 600 ms. ~keep
+        #[test]
+        #[ignore = "run in an isolated subprocess by a_busy_initializer_makes_the_retry_wait_and_then_read_the_page_as_it_is"]
+        fn a_busy_initializer_makes_the_retry_wait_child() {
+            let Some(root) = crate::utils::test_support::child_test_root(CACHE_ROOT) else {
+                return;
+            };
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async move {
+                    let explicit = std::thread::spawn(|| tesseract_detector().prepare_fetching());
+                    let release = root.join("release");
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                    while !root.join("requested").exists() && std::time::Instant::now() < deadline {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    if !root.join("requested").exists() {
+                        std::fs::write(&release, b"").unwrap();
+                        panic!("the explicit loader never asked the hub for the model");
+                    }
+
+                    let retry = OrientationRetry::new(&ExtractionConfig::default(), OcrQualityThresholds::default());
+                    let mut waiting = tokio::spawn(async move { retry.classifier_ready().await });
+                    let early = tokio::time::timeout(std::time::Duration::from_millis(600), &mut waiting).await;
+                    std::fs::write(&release, b"").unwrap();
+
+                    assert!(early.is_err(), "the retry waits for the busy initializer");
+                    assert!(
+                        !waiting.await.unwrap(),
+                        "a model that stays missing reads the page as it is"
+                    );
+                    assert!(!explicit.join().unwrap());
+                });
+        }
     }
 
     #[tokio::test]
