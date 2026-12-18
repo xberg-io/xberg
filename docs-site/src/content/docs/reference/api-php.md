@@ -8398,12 +8398,11 @@ How a backend copes with a page raster whose text is not upright.
 
 Rotated-page handling is a backend capability, not a universal guarantee. An A/B run this
 session against `/Rotate 270` scanned pages showed the three handled cases genuinely differ:
-Tesseract reconstructs correct reading order on a sideways raster outright; PaddleOCR
-recognises the rotated text correctly (it warps each detected quad upright before running
-recognition) but leaves its block list in raw raster `(y, x)` order, so the caller must
-reorder; sceptre produces character garbage on the same sideways raster and only reads
-correctly once the page is rendered upright first. A caller that skips an upright-render step
-for a backend that actually needs one gets silent garbage, not an error.
+a `SelfCorrecting` backend reconstructs correct reading order on a sideways raster outright;
+a `RecognisesRotatedText` backend recognises rotated text correctly but leaves its block list
+in raw raster `(y, x)` order, so the caller or backend must reorder; `RequiresUpright`
+backends (including Tesseract, PaddleOCR, and sceptre) need the page rendered upright first,
+because a sideways raster produces garbled output or silent garbage rather than an error.
 
 ##### Only one variant is discriminated (#657)
 
@@ -8420,11 +8419,11 @@ behaviour rather than three dispatch paths.
 `ocr_config_with_page_rotation_hint` (`crate::extractors::pdf::ocr`) **unconditionally, for
 every backend**. A backend declaring `RecognisesRotatedText` must read that hint and reorder
 its blocks internally; declaring `RecognisesRotatedText` changes nothing on its own.
-(PaddleOcrBackend now declares RequiresUpright so the PDF OCR pipeline pre-rotates
-/Rotated pages upright before recognition.) Conversely, gating that hint on this enum would remove a
-field from Tesseract's `OcrConfig` and hence from the OCR cache key
-(`hash(image + language + config)`), invalidating every cached page — do not do it without
-its own A/B.
+(`PaddleOcrBackend` previously used this pattern, but now declares `RequiresUpright` so the
+PDF OCR pipeline pre-rotates `/Rotate`d pages upright before recognition.) Conversely, gating
+that hint on this enum would remove a field from Tesseract's `OcrConfig` and hence from the
+OCR cache key (`hash(image + language + config)`), invalidating every cached page — do not do
+it without its own A/B.
 
 ##### PDF-route-only
 
