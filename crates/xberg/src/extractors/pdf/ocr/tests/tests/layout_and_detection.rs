@@ -1229,6 +1229,64 @@ fn should_leave_bboxes_unchanged_when_backend_did_not_auto_rotate() {
     assert_eq!(bbox.y1, 60.0);
 }
 
+/// The words of an hOCR read hold fractions of the processed image, so a backend rotation leaves them in the
+/// wrong frame and the document drops them. ~keep
+#[cfg(feature = "pdf")]
+#[test]
+fn a_backend_rotation_drops_the_word_boxes_of_the_read() {
+    use crate::types::internal::{InternalDocument, OcrWordBox, OcrWordLine};
+
+    let mut doc = InternalDocument::new("pdf");
+    doc.ocr_word_lines.push(OcrWordLine {
+        page: Some(1),
+        words: vec![OcrWordBox {
+            text: "Title".into(),
+            bounds: [0.1, 0.1, 0.2, 0.2],
+        }],
+    });
+    let mut metadata = crate::types::Metadata::default();
+    metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY),
+        serde_json::Value::Bool(true),
+    );
+    metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_ORIENTATION_DEGREES_METADATA_KEY),
+        serde_json::json!(90),
+    );
+    metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_WIDTH_METADATA_KEY),
+        serde_json::json!(100),
+    );
+    metadata.additional.insert(
+        std::borrow::Cow::Borrowed(crate::ocr_metadata_keys::OCR_PROCESSED_IMAGE_HEIGHT_METADATA_KEY),
+        serde_json::json!(200),
+    );
+
+    undo_auto_rotate_document_bboxes(&mut doc, &metadata, 200, 100);
+
+    assert!(doc.ocr_word_lines.is_empty());
+}
+
+/// A read that no backend rotated keeps the word boxes of its hOCR lines. ~keep
+#[cfg(feature = "pdf")]
+#[test]
+fn a_read_that_was_not_rotated_keeps_the_word_boxes() {
+    use crate::types::internal::{InternalDocument, OcrWordBox, OcrWordLine};
+
+    let mut doc = InternalDocument::new("pdf");
+    doc.ocr_word_lines.push(OcrWordLine {
+        page: Some(1),
+        words: vec![OcrWordBox {
+            text: "Title".into(),
+            bounds: [0.1, 0.1, 0.2, 0.2],
+        }],
+    });
+
+    undo_auto_rotate_document_bboxes(&mut doc, &crate::types::Metadata::default(), 200, 100);
+
+    assert_eq!(doc.ocr_word_lines.len(), 1);
+}
+
 /// #1423 — element bboxes are rescaled pixel->point (still top-left) so the later
 /// `pdf_block_bbox` flip (which now receives the page height in points) lands on
 /// exact PDF coordinates instead of raw Tesseract raster pixels.
