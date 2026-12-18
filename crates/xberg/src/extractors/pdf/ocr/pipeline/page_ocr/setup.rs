@@ -439,6 +439,7 @@ pub(super) async fn prepare<'a>(
         allow(unused_mut)
     )]
     let ocr_page_heights = vec![0.0_f32; total_pages];
+    let band_word_lines: Vec<crate::types::internal::OcrWordLine> = Vec::new();
     // Written by the same two assembly blocks as `ocr_page_heights`, from each page backend
     // report that detected tables claimed all of its text (#1571).
     #[cfg_attr(
@@ -765,6 +766,7 @@ pub(super) async fn prepare<'a>(
         paragraph_rasters,
         public_ocr_pages,
         ocr_page_heights,
+        band_word_lines,
         pages_text_claimed_by_tables,
         retry_texts_outside_tables,
         #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

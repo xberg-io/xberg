@@ -8,7 +8,7 @@ const BODY: &str = "The committee met on Tuesday to discuss the budget for the c
                     Members agreed that the library needs new shelving before the spring.";
 
 fn page_text(layer: &str, read: &str) -> String {
-    let first = band_lines_to_put_first(layer, read, PlainOcrRows::every());
+    let first = band_lines_to_put_first(layer, read, PlainOcrRows::every(), None);
     first.map_or_else(|| read.to_string(), |first| text_with_layer_first(read, &first))
 }
 
@@ -22,7 +22,7 @@ fn a_band_line_the_ocr_text_lacks_goes_first_without_a_confirming_read() {
 #[test]
 fn a_band_line_the_ocr_text_holds_is_not_put_first_again() {
     let read = format!("{HEADER}\n{BODY}");
-    assert!(band_lines_to_put_first(HEADER, &read, PlainOcrRows::every()).is_none());
+    assert!(band_lines_to_put_first(HEADER, &read, PlainOcrRows::every(), None).is_none());
 }
 
 /// Pairs of a native row and an OCR row that differ as lines only in `*`, `_`, `#` and cell marks. A
@@ -153,7 +153,7 @@ fn structured_read(rows: &[(crate::types::internal::ElementKind, &str)]) -> crat
 }
 
 fn page_text_of(layer: &str, read: &str, doc: &crate::types::internal::InternalDocument) -> String {
-    let first = band_lines_to_put_first(layer, read, PlainOcrRows::of_page(Some(doc), Some(1)));
+    let first = band_lines_to_put_first(layer, read, PlainOcrRows::of_page(Some(doc), Some(1)), None);
     first.map_or_else(|| read.to_string(), |first| text_with_layer_first(read, &first))
 }
 
