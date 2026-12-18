@@ -100,11 +100,46 @@ fn a_native_row_is_written_beside_the_ocr_row_that_misreads_a_word_of_it() {
 }
 
 #[test]
-fn case_and_clause_punctuation_do_not_make_a_word_another_word() {
-    let first = layer("TOTAL, (100).");
+fn clause_punctuation_does_not_make_a_word_another_word() {
+    let first = layer("Total, (100).");
     let (flat, _) = restore("Total 100", &first);
     assert_eq!(flat, "Total 100");
     assert_eq!(restore_flat("Total 100", &first), flat);
+}
+
+// The text layer is exact for case; OCR is not. An OCR copy that matches a layer row only when
+// case is ignored misreads it: the row is written, and an OCR line the row fills leaves the page.
+#[test]
+fn an_ocr_line_that_differs_from_a_row_only_in_case_is_replaced_by_the_row() {
+    let first = layer("TOTAL (100)");
+    let (flat, elements) = restore("Total 100", &first);
+    assert_eq!(flat, "TOTAL (100)");
+    assert_eq!(elements, ["TOTAL (100)"]);
+    assert_eq!(restore_flat("Total 100", &first), flat);
+}
+
+#[test]
+fn an_ocr_line_with_other_words_stays_beside_a_row_it_misreads_in_case() {
+    let ocr = "AKA AlSO KNOWN AS 30\nOther line";
+    let first = layer("Also Known As");
+    let (flat, elements) = restore(ocr, &first);
+    assert_eq!(flat, format!("Also Known As\n\n{ocr}"));
+    assert_eq!(elements.first().map(String::as_str), Some("Also Known As"));
+    assert_eq!(restore_flat(ocr, &first), flat);
+}
+
+#[test]
+fn a_copy_that_misreads_a_row_in_case_covers_one_row_only() {
+    let first = layer("Also Known As\nAlso Known As");
+    let (flat, _) = restore("ALSO KNOWN AS\nrest", &first);
+    assert_eq!(count(&flat, "Also"), 2, "{flat:?}");
+}
+
+#[test]
+fn a_copy_with_the_case_of_the_row_covers_it_beside_one_that_misreads_it() {
+    let first = layer("Also Known As");
+    let (flat, _) = restore("ALSO KNOWN AS\nAlso Known As", &first);
+    assert_eq!(flat, "ALSO KNOWN AS\nAlso Known As");
 }
 
 #[test]

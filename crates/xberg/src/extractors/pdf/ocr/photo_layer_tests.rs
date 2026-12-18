@@ -634,7 +634,7 @@ async fn should_put_the_layer_first_on_a_noise_page_of_a_single_backend_whole_do
         }
     };
     let with_title = run(TITLE).await;
-    let with_ocr_words = run("a b c").await;
+    let with_ocr_words = run("A B C").await;
     crate::plugins::unregister_ocr_backend(BACKEND).unwrap();
 
     let expected = format!("{TITLE}\n\n{NOISY}");

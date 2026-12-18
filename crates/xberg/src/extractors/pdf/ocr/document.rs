@@ -2581,7 +2581,19 @@ fn finish_layer_prepend_on_page(
         certified
     } else {
         let paired = misread_lines(text, &first.misread_ocr_rows);
-        restored_row_budget::without_covered_words(&certified, text, &paired)
+        let mut written = restored_row_budget::without_covered_words(&certified, text, &paired);
+        // An OCR line that a case-only copy fills leaves the flat text and the structured page
+        // together, or stays in both. ~keep
+        let filled = written.misread_ocr_rows.split_off(certified.misread_ocr_rows.len());
+        let filled: Vec<MisreadOcrRow> = filled.into_iter().map(|row| MisreadOcrRow { page, ..row }).collect();
+        let positions = structured_misread_lines(doc, page, &filled, &PageInventory::none());
+        for (row, position) in filled.into_iter().zip(positions) {
+            if let Some(position) = position {
+                removed_from_document.insert(position);
+                written.misread_ocr_rows.push(row);
+            }
+        }
+        written
     };
     if written.lines.trim().is_empty() {
         return;
