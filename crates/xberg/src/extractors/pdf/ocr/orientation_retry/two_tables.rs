@@ -518,6 +518,88 @@ mod tests {
         );
     }
 
+    fn select(candidate: ExtractedDocument, primary: ExtractedDocument) -> ExtractedDocument {
+        let retry = super::super::OrientationRetry::new(
+            &crate::core::config::ExtractionConfig::default(),
+            crate::core::config::OcrQualityThresholds::default(),
+        );
+        retry
+            .select_implicit(
+                Ok(candidate),
+                primary,
+                &crate::core::config::OcrConfig::default(),
+                crate::plugins::ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                0.5,
+            )
+            .unwrap()
+    }
+
+    fn adopted(selected: &ExtractedDocument) -> bool {
+        selected.tables.len() == 2
+    }
+
+    fn unmerged_primary() -> ExtractedDocument {
+        let mut plain = merged_primary("77");
+        plain.ocr_internal_document = None;
+        plain.content = "49".into();
+        plain
+    }
+
+    #[test]
+    fn a_page_the_classifier_turned_adopts_the_read_that_holds_the_second_read_word() {
+        let (candidate, _) = two_table_candidate();
+        assert!(adopted(&select(candidate.clone(), merged_primary("Cash"))));
+        assert!(adopted(&select(candidate, unmerged_primary())));
+    }
+
+    #[test]
+    fn a_page_the_classifier_turned_does_not_owe_the_garble_of_the_merged_second_read() {
+        let (candidate, _) = two_table_candidate();
+        let selected = select(candidate, merged_primary("77"));
+        assert!(
+            adopted(&selected),
+            "the candidate holds no \"77\", a word only the second read saw"
+        );
+    }
+
+    #[test]
+    fn a_confident_first_read_word_outside_both_tables_still_refuses_the_read() {
+        let (candidate, _) = two_table_candidate();
+        let mut primary = merged_primary("77");
+        let mut outside = primary.ocr_elements.as_ref().unwrap()[0].clone();
+        outside.confidence.recognition = 0.95;
+        outside.text = "88".into();
+        let OcrBoundingGeometry::Rectangle { left, .. } = &mut outside.geometry else {
+            unreachable!()
+        };
+        *left = 200;
+        primary.ocr_elements.as_mut().unwrap().push(outside);
+        primary.content = "49 88 77".into();
+        primary.metadata.additional.insert("word_count".into(), 2.into());
+        assert!(!adopted(&select(candidate, primary)));
+    }
+
+    #[test]
+    fn a_page_without_a_classifier_correction_adopts_nothing_whatever_the_second_read_holds() {
+        let (mut candidate, _) = two_table_candidate();
+        candidate
+            .metadata
+            .additional
+            .remove(crate::ocr_metadata_keys::OCR_AUTO_ROTATED_METADATA_KEY);
+        assert!(!adopted(&select(candidate.clone(), unmerged_primary())));
+        assert!(!adopted(&select(candidate, merged_primary("77"))));
+    }
+
+    #[test]
+    fn a_merged_page_whose_content_no_evidence_explains_is_still_refused() {
+        // The primary holds a content word that neither an iterator word nor the second read backs, so the
+        // coverage check of the two-table read refuses it, garble or not.
+        let (candidate, _) = two_table_candidate();
+        let mut primary = merged_primary("77");
+        primary.content = "49 77 ZZ".into();
+        assert!(!adopted(&select(candidate, primary)));
+    }
+
     #[test]
     fn table_only_reads_do_not_pay_for_absent_prose_matching() {
         let (candidate, mut primary) = two_table_candidate();
