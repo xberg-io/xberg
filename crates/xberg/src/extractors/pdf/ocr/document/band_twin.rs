@@ -1,6 +1,7 @@
 //! The twin of a framed native row on a margin-only page: an OCR row that reads the marks at the ends of the
-//! native row (`***** Title *****`) as extra letters. The rule reads geometry only. Every extra OCR word lies
-//! over the native marks of its side, so the native row prints and the OCR row leaves. ~keep
+//! native row (`***** Title *****`) as extra letters. The rule reads geometry only. The native row has marks at
+//! both ends. Every extra OCR word lies over the native marks of its side, and the extra words of a side
+//! cover most of its run of marks. Then the native row prints and the OCR row leaves. ~keep
 
 use crate::types::internal::{InternalDocument, OcrWordBox, OcrWordLine};
 
@@ -10,6 +11,9 @@ const LINE_SHARE: f32 = 0.5;
 const COVER_SHARE: f32 = 0.5;
 /// How far a word may reach past the mark run of its side, in mean widths of a mark. ~keep
 const RUN_SLACK: f32 = 0.5;
+/// The share of the mark run of a side that its extra words must cover together. Marks read as letters leave
+/// letters over the whole run; a real word printed over a part of it leaves the rest bare. ~keep
+const RUN_SHARE: f32 = 0.6;
 
 /// One glyph of a native row: its character and its box as fractions of the page, `y0` below `y1`. ~keep
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +23,24 @@ pub(crate) struct NativeGlyph {
     pub(crate) x1: f32,
     pub(crate) y0: f32,
     pub(crate) y1: f32,
+}
+
+impl NativeGlyph {
+    /// The glyph of a character set at (`x`, `y`) with a size of `width` by `height` points, from the bottom left
+    /// of a page of `page_width` by `page_height`. A space gives none: its box is no mark of a frame. ~keep
+    pub(crate) fn of_page_char(
+        ch: char,
+        (x, y, width, height): (f32, f32, f32, f32),
+        (page_width, page_height): (f32, f32),
+    ) -> Option<Self> {
+        (!ch.is_whitespace()).then(|| Self {
+            ch,
+            x0: x / page_width,
+            x1: (x + width) / page_width,
+            y0: y / page_height,
+            y1: (y + height) / page_height,
+        })
+    }
 }
 
 /// A native line of the page with its glyphs, and its letters and digits in lowercase. The evidence is the
@@ -224,17 +246,45 @@ fn word_over_marks(word: &BandWord, marks: &[&NativeGlyph], glyphs: &[NativeGlyp
     covered >= COVER_SHARE * width
 }
 
-/// Whether the OCR line `words` is the native row `glyphs` with letters added over its end marks. ~keep
+/// Whether the extra `words` of one side, together, cover at least `RUN_SHARE` of the run of its `marks`. ~keep
+fn words_cover_run(words: &[&BandWord], marks: &[&NativeGlyph]) -> bool {
+    let (Some(first), Some(last)) = (marks.first(), marks.last()) else {
+        return false;
+    };
+    let mut spans: Vec<(f32, f32)> = words
+        .iter()
+        .map(|word| (word.x0.max(first.x0), word.x1.min(last.x1)))
+        .filter(|(x0, x1)| x1 > x0)
+        .collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut covered = 0.0;
+    let mut reached = f32::NEG_INFINITY;
+    for (x0, x1) in spans {
+        covered += (x1 - x0.max(reached)).max(0.0);
+        reached = reached.max(x1);
+    }
+    covered >= RUN_SHARE * (last.x1 - first.x0)
+}
+
+/// Whether the extra words `at` of one side of `words` are a read of the `marks` of that side. A side with no
+/// extra word is. ~keep
+fn side_reads_marks(words: &[BandWord], at: &[usize], marks: &[&NativeGlyph], glyphs: &[NativeGlyph]) -> bool {
+    let extra: Vec<&BandWord> = at.iter().map(|at| &words[*at]).collect();
+    extra.iter().all(|word| word_over_marks(word, marks, glyphs))
+        && (extra.is_empty() || words_cover_run(&extra, marks))
+}
+
+/// Whether the OCR line `words` is the native row `glyphs` with letters added over its end marks. A row with
+/// marks at one end only is no frame: a label before a rule has the word of the form over the rule. ~keep
 pub(crate) fn reads_end_marks_as_letters(words: &[BandWord], glyphs: &[NativeGlyph]) -> bool {
+    let (head_marks, tail_marks) = end_marks(glyphs);
+    if head_marks.is_empty() || tail_marks.is_empty() {
+        return false;
+    }
     let core: Vec<char> = evidence(&glyphs.iter().map(|glyph| glyph.ch).collect::<String>()).collect();
     let Some((head_words, tail_words)) = extra_words(words, &core) else {
         return false;
     };
-    let (head_marks, tail_marks) = end_marks(glyphs);
-    head_words
-        .iter()
-        .all(|at| word_over_marks(&words[*at], &head_marks, glyphs))
-        && tail_words
-            .iter()
-            .all(|at| word_over_marks(&words[*at], &tail_marks, glyphs))
+    side_reads_marks(words, &head_words, &head_marks, glyphs)
+        && side_reads_marks(words, &tail_words, &tail_marks, glyphs)
 }

@@ -8896,13 +8896,13 @@ impl<'a> MergeGeometrySession<'a> {
             let glyphs = page
                 .chars
                 .iter()
-                .filter(|glyph| !glyph.char.is_whitespace())
-                .map(|glyph| super::document::NativeGlyph {
-                    ch: glyph.char,
-                    x0: glyph.bbox.x / page.page_width,
-                    x1: (glyph.bbox.x + glyph.bbox.width) / page.page_width,
-                    y0: glyph.bbox.y / page.page_height,
-                    y1: (glyph.bbox.y + glyph.bbox.height) / page.page_height,
+                .filter_map(|glyph| {
+                    let bbox = &glyph.bbox;
+                    super::document::NativeGlyph::of_page_char(
+                        glyph.char,
+                        (bbox.x, bbox.y, bbox.width, bbox.height),
+                        (page.page_width, page.page_height),
+                    )
                 })
                 .collect();
             Ok(super::document::NativeLine::rows_of(glyphs))
