@@ -1764,6 +1764,70 @@ class ReadableTests(Base):
         assert "(16 Dec).** 2 real words and 3 noise tokens are lost." in issue["body"]
         assert "The trend" not in issue["body"]
 
+    def with_state_without(self, n: int, *keys: str) -> None:
+        """Write the state of group `n` again as an earlier reporter wrote it: without these keys."""
+        issue = self.issue(n)
+        state = CORPUS.decode_state(issue["body"])
+        assert set(keys) <= set(state), f"the state of a fresh group holds {sorted(state)}"
+        stripped = {k: v for k, v in state.items() if k not in keys}
+        mark = f"<!-- corpus-regression-state: {CORPUS.encode_state(stripped)} -->"
+        old = CORPUS.STATE_MARK.sub(mark, issue["body"])
+        self.seed(issues={**self.state()["issues"], str(n): {**issue, "body": old}})
+
+    def write_again_without(self, *lacking: str) -> None:
+        self.ok(part([row("books/b0.epub"), row("books/b1.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, *lacking)
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),)), row("books/b1.epub")]), commit=H2)
+        assert self.issue(n)["body"].startswith("**2 EPUB documents lose words since ["), lacking
+
+    def test_should_write_a_group_again_when_its_state_has_no_night(self) -> None:
+        self.write_again_without("night")
+
+    def test_should_write_a_group_again_when_its_state_has_no_since(self) -> None:
+        self.write_again_without("since")
+
+    def test_should_write_a_group_again_when_its_state_has_neither_since_nor_night(self) -> None:
+        self.write_again_without("night", "since")
+
+    def test_should_write_a_group_again_when_its_state_has_no_trend(self) -> None:
+        self.write_again_without("trend")
+
+    def test_should_write_a_group_again_when_its_state_has_no_rows(self) -> None:
+        self.write_again_without("rows")
+
+    def test_should_write_a_group_again_when_its_state_has_no_counts(self) -> None:
+        self.write_again_without("counts")
+
+    def test_should_write_a_group_again_when_its_state_has_only_the_first_form_of_keys(self) -> None:
+        self.write_again_without("counts", "night", "since", "trend")
+
+    def test_should_date_a_group_with_no_day_in_its_state_by_its_first_bad_commit(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "counts", "night", "since", "trend")
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3)
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(15 Dec).**" in self.issue(n)["body"]
+
+    def test_should_date_a_group_with_no_day_in_its_state_by_the_run_when_the_compare_lists_no_commit(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "counts", "night", "since", "trend")
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(17 Dec).**" in self.issue(n)["body"]
+
+    def test_should_keep_the_day_of_a_group_state_that_holds_one_when_the_compare_names_another(self) -> None:
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        state = CORPUS.decode_state(self.issue(n)["body"])
+        assert (state["since"], state["night"]) == ("2026-12-15", "2026-12-17"), state
+        self.seed(compare_date="2026-12-16T22:10:00Z")
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        body = self.issue(n)["body"]
+        assert "(15 Dec).**" in body, body.splitlines()[0]
+
 
 class NoiseTests(unittest.TestCase):
     """The split of a lost token into a real word and noise."""
