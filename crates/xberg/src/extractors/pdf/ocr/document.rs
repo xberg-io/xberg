@@ -2387,6 +2387,42 @@ fn unique_structured_misread(
     (found.next().is_none() && holds_plain_ocr_rows(&doc.elements[at.0])).then_some(at)
 }
 
+/// The structured line of each OCR line that a case-only copy fills. The OCR text and the page's
+/// elements are matched by the exact text of the line, case included, and by its order among the
+/// lines with that text: the n-th flat line pairs with the n-th structured line. A row has no
+/// pair, and its OCR line stays, when the two sides hold the text a different number of times or
+/// a line with it is not plain OCR text. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn structured_lines_by_text(
+    doc: &crate::types::internal::InternalDocument,
+    page: Option<u32>,
+    ocr_text: &str,
+    rows: &[MisreadOcrRow],
+) -> Vec<Option<StructuredMisreadLine>> {
+    let flat: Vec<&str> = ocr_text.lines().map(str::trim).collect();
+    let mut by_text: ahash::AHashMap<&str, Vec<StructuredMisreadLine>> = ahash::AHashMap::new();
+    for (index, element) in doc.elements.iter().enumerate() {
+        if page.is_none_or(|page| element.page == Some(page)) {
+            for (line, text) in element.text.lines().enumerate() {
+                by_text.entry(text.trim()).or_default().push((index, line));
+            }
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            let at = row.line?;
+            let text = *flat.get(at)?;
+            let found = by_text.get(text)?;
+            let held = flat.iter().filter(|line| **line == text).count();
+            if found.len() != held || !found.iter().all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index])) {
+                return None;
+            }
+            let rank = flat[..at].iter().filter(|line| **line == text).count();
+            found.get(rank).copied()
+        })
+        .collect()
+}
+
 /// Put layer lines first on a structured OCR document, before its first element of `page`
 /// (before the first element when `page` is `None`, or when no element belongs to the page).
 /// Relationships shift by the number of layer elements; the layer holds no table or image. ~keep
@@ -2581,7 +2617,18 @@ fn finish_layer_prepend_on_page(
         certified
     } else {
         let paired = misread_lines(text, &first.misread_ocr_rows);
-        restored_row_budget::without_covered_words(&certified, text, &paired)
+        let mut written = restored_row_budget::without_covered_words(&certified, text, &paired);
+        // An OCR line that a case-only copy fills leaves the flat text and the structured page
+        // together, or stays in both. ~keep
+        let filled = written.misread_ocr_rows.split_off(certified.misread_ocr_rows.len());
+        let positions = structured_lines_by_text(doc, page, text, &filled);
+        for (row, position) in filled.into_iter().zip(positions) {
+            if let Some(position) = position {
+                removed_from_document.insert(position);
+                written.misread_ocr_rows.push(row);
+            }
+        }
+        written
     };
     if written.lines.trim().is_empty() {
         return;
