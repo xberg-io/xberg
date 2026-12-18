@@ -744,6 +744,8 @@ mod tests {
     use super::*;
     use crate::ocr_metadata_keys::{OCR_AUTO_ROTATED_METADATA_KEY, OCR_ORIENTATION_DEGREES_METADATA_KEY};
 
+    mod half_turn;
+
     #[tokio::test]
     #[cfg(auto_rotate)]
     async fn cancelled_retry_does_not_probe() {

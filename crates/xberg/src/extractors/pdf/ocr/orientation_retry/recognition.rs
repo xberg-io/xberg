@@ -14,6 +14,8 @@ pub(super) const MIN_UNIT_LETTERS: usize = 2;
 const MAX_EXTRA_RATIO: usize = 4;
 const MAX_CERTIFICATE_WORDS: usize = 1024;
 const MAX_CERTIFICATE_TEXT_BYTES: usize = 512 * 1024;
+/// A prose read is text only when its median word box is at least this fraction of the page's longer side.
+const PROSE_BOX_DIVISOR: u32 = 300;
 
 pub(super) fn eligible(config: &OcrConfig) -> bool {
     config.enabled
@@ -227,18 +229,6 @@ fn words_to_keep(original: &ExtractedDocument) -> Option<Vec<&str>> {
     merged_words(original, &words)
 }
 
-/// Whether `text` holds every word the merged second read added to the primary.
-pub(super) fn keeps_merged_words(original: &ExtractedDocument, text: &str) -> bool {
-    let Some(merged) = words_to_keep(original) else {
-        return false;
-    };
-    let mut inventory = HashMap::new();
-    for token in text.split_whitespace() {
-        *inventory.entry(token).or_insert(0usize) += 1;
-    }
-    merged.into_iter().all(|token| take_occurrence(&mut inventory, token))
-}
-
 fn checked_words_with(result: &ExtractedDocument, covering: bool) -> Option<Vec<&OcrElement>> {
     if result.content.len() > MAX_CERTIFICATE_TEXT_BYTES {
         return None;
@@ -352,10 +342,11 @@ pub(super) fn within_certificate_limits(result: &ExtractedDocument) -> bool {
 
 /// Accepts a read of the half-turned raster once Tesseract's own layout analysis reported every text
 /// block rotated 180 degrees. On an inverted page the primary's confident words are upside-down
-/// readings, so they cannot be required in the replacement. Instead the replacement must be a
-/// complete table whose every iterator word sits in exactly one cell, and the recognition-orientation
-/// read of the unrotated pixels (same engine, same pixels) must agree with most of its tokens. Geometry is
-/// mirrored back into the caller's frame. ~keep
+/// readings, and the words a merged second read added are garble from the same misoriented raster, so
+/// neither can be required in the replacement. Instead the replacement must be a complete table whose
+/// every iterator word sits in exactly one cell, or prose text that holds no table (`upright_prose_text`),
+/// and the recognition-orientation read of the unrotated pixels (same engine, same pixels) must agree with
+/// most of its tokens. Geometry is mirrored back into the caller's frame. ~keep
 pub(super) fn select_half_turned(
     original: ExtractedDocument,
     mut candidate: ExtractedDocument,
@@ -451,6 +442,28 @@ fn mirror_half_turn(candidate: &mut ExtractedDocument, width: u32, height: u32) 
     Some(())
 }
 
+/// The text of an upright read that holds no table: its content is its evidence words in order, at least
+/// half of those words carry a letter, and the median word box is at least a three-hundredth of the page.
+/// A page proven upside down owes nothing to the first read, so the first read's words are not compared;
+/// the witness read and the confidence decision of the caller guard against noise. ~keep
+fn upright_prose_text(candidate: &ExtractedDocument) -> Option<String> {
+    let words = checked_words(candidate)?;
+    let (width, height) = processed_ocr_layout_dimensions(&candidate.metadata)?;
+    let in_order = words
+        .iter()
+        .flat_map(|word| word.text.split_whitespace())
+        .eq(candidate.content.split_whitespace());
+    let lettered = words
+        .iter()
+        .filter(|word| word.text.chars().any(char::is_alphabetic))
+        .count();
+    let mut heights: Vec<u32> = words.iter().map(|word| word.geometry.to_aabb().3).collect();
+    heights.sort_unstable();
+    let median = heights.get(heights.len() / 2).copied().unwrap_or(0);
+    let text_sized = median >= width.max(height) / PROSE_BOX_DIVISOR;
+    (in_order && lettered * 2 >= words.len() && text_sized).then(|| candidate.content.clone())
+}
+
 fn half_turned_text(
     original: &ExtractedDocument,
     candidate: &ExtractedDocument,
@@ -467,10 +480,11 @@ fn half_turned_text(
     {
         return None;
     }
-    let text = complete_table_text(candidate, row_threshold, table_matches_iterator_rows)?;
-    if !keeps_merged_words(original, &text) {
-        return None;
-    }
+    let text = match complete_table_text(candidate, row_threshold, table_matches_iterator_rows) {
+        Some(text) => text,
+        None if candidate.tables.is_empty() => upright_prose_text(candidate)?,
+        None => return None,
+    };
     let mean = mean_text_conf_of(&candidate.metadata.additional);
     let noise = ocr_recognition_noise_decision(&text, thresholds, confidence, mean);
     (!noise.low_confidence && !noise.fragmented_noise && mean.is_some()).then_some(text)
@@ -823,13 +837,21 @@ mod tests {
     }
 
     #[test]
-    fn a_replacement_read_keeps_the_words_a_merged_second_read_added() {
+    fn the_words_a_merged_second_read_added_are_the_words_a_replacement_read_keeps() {
         let merged = merged_primary("alpha bravo charlie", "alpha bravo charlie");
-        assert!(keeps_merged_words(&merged, "alpha bravo charlie"));
-        assert!(!keeps_merged_words(&merged, "alpha bravo"), "charlie is lost");
-        assert!(
-            keeps_merged_words(&primary(&["alpha", "bravo"]), "other"),
+        assert_eq!(words_to_keep(&merged), Some(vec!["charlie"]));
+        assert_eq!(
+            words_to_keep(&primary(&["alpha", "bravo"])),
+            Some(Vec::new()),
             "an unmerged primary adds no words to keep"
+        );
+        assert_eq!(
+            words_to_keep(&merged_primary(
+                "alpha bravo charlie unexplained",
+                "alpha bravo charlie"
+            )),
+            None,
+            "a content word that no evidence explains leaves nothing to keep"
         );
     }
 
