@@ -2414,7 +2414,11 @@ fn structured_lines_by_text(
             let text = *flat.get(at)?;
             let found = by_text.get(text)?;
             let held = flat.iter().filter(|line| **line == text).count();
-            if found.len() != held || !found.iter().all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index])) {
+            if found.len() != held
+                || !found
+                    .iter()
+                    .all(|&(index, _)| holds_plain_ocr_rows(&doc.elements[index]))
+            {
                 return None;
             }
             let rank = flat[..at].iter().filter(|line| **line == text).count();
