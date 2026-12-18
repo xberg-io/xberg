@@ -4,8 +4,8 @@
 //! row was made from its native row, and the expected output follows from that declaration alone.
 
 use super::{
-    PlainOcrRows, RowPairing, band_lines_to_put_first, lacks_only_marks, markdown_text_key, pair_layer_rows,
-    reads_end_marks_as_letters, text_with_layer_first,
+    BandPage, PlainOcrRows, RowPairing, band_lines_to_put_first, lacks_only_marks, markdown_text_key, pair_layer_rows,
+    text_with_layer_first,
 };
 use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
 
@@ -123,7 +123,7 @@ fn page_text(layer: &[&str], ocr: &[&str], kind: Kind) -> String {
         Kind::Plain => PlainOcrRows::every(),
         _ => PlainOcrRows::of_page(Some(&doc), Some(1)),
     };
-    let first = band_lines_to_put_first(&layer, &read, plain);
+    let first = band_lines_to_put_first(&layer, &read, plain, None);
     first.map_or_else(|| read.clone(), |first| text_with_layer_first(&read, &first))
 }
 
@@ -298,7 +298,7 @@ fn bandacc_each_paired_ocr_row_leaves_the_structured_page_one_for_one() {
         let mut doc = structured(&rows, Kind::Paragraph);
         let mut text = format!("{}\n{BODY}", rows.join("\n"));
         let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain).expect("the native rows go first");
+        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain, None).expect("the native rows go first");
         super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
         let in_doc = doc
             .elements
@@ -324,7 +324,7 @@ fn bandacc_a_structured_page_with_more_equal_rows_than_the_ocr_text_keeps_every_
         let mut doc = structured(&vec!["Page 7"; lines], Kind::Paragraph);
         let mut text = format!("{}\n{BODY}", vec!["Page 7"; reads].join("\n"));
         let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain).expect("the native rows go first");
+        let first = band_lines_to_put_first("Page 7.\nPage 7.", &text, plain, None).expect("the native rows go first");
         assert_eq!(
             first.misread_ocr_rows.len(),
             reads,
@@ -365,7 +365,7 @@ fn bandacc_an_ocr_row_that_only_a_table_cell_holds_stays() {
     let plain = PlainOcrRows::of_page(Some(&structured(&["Page 7"], Kind::Paragraph)), Some(1));
     let mut doc = structured_with_cell(&[]);
     let mut text = format!("Page 7\n{BODY}");
-    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
     assert_eq!(first.misread_ocr_rows.len(), 1, "the OCR row pairs with the native row");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
@@ -382,7 +382,7 @@ fn bandacc_an_element_line_and_a_table_cell_of_the_row_take_its_twin_out_at_the_
     let mut doc = structured_with_cell(&["Page 7"]);
     let mut text = format!("Page 7\n{BODY}\nPage 7");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
     assert_eq!(first.misread_ocr_rows.len(), 1, "one OCR row pairs with the native row");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     let in_doc = doc
@@ -664,7 +664,11 @@ fn bandpipe_off_the_band_rule_a_row_takes_the_first_ocr_row_of_its_key() {
 /// took stays unused.
 #[test]
 fn bandpipe_a_paired_row_takes_no_second_ocr_row() {
-    let paired = pair_layer_rows("Region Status", "Region Status\nRegion Status", Some(false));
+    let page = Some(BandPage {
+        structured: false,
+        geometry: None,
+    });
+    let paired = pair_layer_rows("Region Status", "Region Status\nRegion Status", page);
     assert_eq!(
         paired.pairs,
         vec![Some((0, RowPairing::Equal))],
@@ -679,7 +683,10 @@ fn bandpipe_on_a_band_page_each_row_takes_the_ocr_row_with_its_own_pipe_state() 
     let paired = pair_layer_rows(
         "Region Status\nRegion | Status",
         "Region | Status\nRegion Status",
-        Some(false),
+        Some(BandPage {
+            structured: false,
+            geometry: None,
+        }),
     );
     assert_eq!(
         paired.pairs,
@@ -749,7 +756,7 @@ fn bandtable_a_table_row_before_the_paragraph_is_not_the_twin_that_leaves() {
     let mut doc = structured_with_cell(&["Page 7"]);
     let mut text = format!("| Page 7 |\n{BODY}\nPage 7");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
     assert_eq!(first.misread_ocr_rows.len(), 1, "one OCR row pairs with the native row");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     let in_doc = doc
@@ -771,7 +778,7 @@ fn bandtable_a_paragraph_before_the_table_row_is_the_twin_that_leaves() {
     let mut doc = structured_with_cell(&["Page 7"]);
     let mut text = format!("Page 7\n{BODY}\n| Page 7 |");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Page 7.", &text, plain).expect("the native row goes first");
+    let first = band_lines_to_put_first("Page 7.", &text, plain, None).expect("the native row goes first");
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
     assert_eq!(lines_equal(&text, "Page 7."), 1, "the native row prints: {text:?}");
     assert_eq!(lines_equal(&text, "| Page 7 |"), 1, "the table row stays: {text:?}");
@@ -855,7 +862,7 @@ fn bandtable_a_formatted_table_row_covers_the_native_row_without_leaving() {
     });
     let text = format!("{row}\n{BODY}");
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first("Quarterly planning committee report", &text, plain);
+    let first = band_lines_to_put_first("Quarterly planning committee report", &text, plain, None);
     let printed = first.map(|first| first.lines);
     assert!(printed.is_none(), "the table row covers the native row: {printed:?}");
 }
@@ -870,7 +877,8 @@ fn bandcount_the_structured_page_is_keyed_once_for_all_paired_rows() {
     let mut doc = structured(&rows, Kind::Paragraph);
     let mut text = format!("{}\n{BODY}", rows.join("\n"));
     let plain = PlainOcrRows::of_page(Some(&doc), Some(1));
-    let first = band_lines_to_put_first(&vec!["Page 7."; copies].join("\n"), &text, plain).expect("rows go first");
+    let native = vec!["Page 7."; copies].join("\n");
+    let first = band_lines_to_put_first(&native, &text, plain, None).expect("rows go first");
     let lines: usize = doc.elements.iter().map(|element| element.text.lines().count()).sum();
     super::STRUCTURED_LINES_KEYED.with(|keyed| keyed.set(0));
     super::finish_mixed_layer_prepend(&mut text, Some(&mut doc), &first);
@@ -904,98 +912,4 @@ fn bandperf_native_rows_without_a_marker_pattern_compare_no_ocr_row() {
 #[cfg(feature = "pdf")]
 fn rows_in(doc: &crate::types::internal::InternalDocument, page: Option<u32>, row: &super::MisreadOcrRow) -> usize {
     super::StructuredRowCounts::new(doc).count(page, row)
-}
-
-const FRAMED: &str = "************************* Running header of a sample page *************************";
-const FRAMED_READ: &str = "AERIS IISA IOI IONO TE Running header ofa sample page FAIR IIIIOIIIIIO IOI IO IO ION";
-
-/// An engine that reads the asterisks of a framed header as letters, and "of a" as "ofa", gives an OCR row
-/// of the header words with a few letters at each end. The row is the twin of the native row.
-#[test]
-fn bandmarks_a_framed_header_read_with_letters_for_its_asterisks_pairs() {
-    let read = |text: &str| markdown_text_key(&text.to_lowercase());
-    let native = FRAMED.to_lowercase();
-    assert!(reads_end_marks_as_letters(&read(FRAMED_READ), &native));
-    let paired = pair_layer_rows(FRAMED, FRAMED_READ, Some(false));
-    assert_eq!(paired.pairs, vec![Some((0, RowPairing::Lacking))]);
-}
-
-/// A word of real text beside the header, a digit, a letter count past the marks, or a side where the
-/// native row holds no mark is no read of a mark: the OCR row stays.
-#[test]
-fn bandmarks_only_a_few_letters_where_the_native_row_holds_marks_read_a_mark() {
-    assert!(reads_end_marks_as_letters("ab total 500 cd", "** total 500 **"));
-    assert!(
-        !reads_end_marks_as_letters("abc total 500", "** total 500"),
-        "three letters on a side with two marks"
-    );
-    assert!(
-        !reads_end_marks_as_letters("ab total 500 cd", "** total 500"),
-        "letters after a native row without a mark there"
-    );
-    assert!(
-        !reads_end_marks_as_letters("1 total 500", "** total 500"),
-        "a digit is content"
-    );
-    assert!(
-        !reads_end_marks_as_letters("a total 500 b", "total 500"),
-        "a native row with no end mark"
-    );
-    assert!(
-        !reads_end_marks_as_letters("total 500", "** total 500 **"),
-        "no letters more is the lacking read"
-    );
-    assert!(!reads_end_marks_as_letters("ab total 600 cd", "** total 500 **"));
-    assert!(!reads_end_marks_as_letters("ab", "***"));
-}
-
-/// Real words beside a long frame stay: a name or a title is short beside a run of marks that an engine
-/// reads as most of the run. A date or a page number stays too.
-#[test]
-fn bandmarks_real_words_beside_a_framed_header_stay() {
-    let header = "Running header of a sample page";
-    for word in ["Chapter Two", "Smith", "2026", "Page 12"] {
-        let paired = pair_layer_rows(FRAMED, &format!("{header} {word}"), Some(false));
-        assert_eq!(
-            paired.pairs,
-            vec![None],
-            "{word:?} after the header is no read of the marks"
-        );
-        let paired = pair_layer_rows(FRAMED, &format!("{word} {header}"), Some(false));
-        assert_eq!(
-            paired.pairs,
-            vec![None],
-            "{word:?} before the header is no read of the marks"
-        );
-    }
-    // The macOS read of the same frame: both runs are most of the 25 marks.
-    assert_eq!(
-        pair_layer_rows(FRAMED, FRAMED_READ, Some(false)).pairs,
-        vec![Some((0, RowPairing::Lacking))]
-    );
-}
-
-/// The letters of the native row stay whole, in order and at the ends: a letter between native
-/// characters is text, not a mark.
-#[test]
-fn bandmarks_an_extra_letter_inside_the_native_row_is_no_read_of_a_mark() {
-    assert!(reads_end_marks_as_letters("xx total 500", "**** total 500"));
-    assert!(!reads_end_marks_as_letters("xx to x tal 500", "**** total 500"));
-    assert!(!reads_end_marks_as_letters("xx total x 500", "**** total 500"));
-}
-
-/// Each side has its own bound: letters after the row, where the native row holds no mark, are text even
-/// when the native row holds marks at the other end and the total count fits.
-#[test]
-fn bandmarks_letters_on_a_side_with_no_native_mark_are_text() {
-    assert!(!reads_end_marks_as_letters("total cd", "*** total"));
-    assert!(!reads_end_marks_as_letters("ab total cd", "*** total"));
-    assert!(reads_end_marks_as_letters("ab total", "*** total"));
-}
-
-/// A run of marks read as fewer than half its length is no read of the run.
-#[test]
-fn bandmarks_letters_that_cover_less_than_half_the_run_are_text() {
-    assert!(!reads_end_marks_as_letters("ab total", "******** total"));
-    assert!(reads_end_marks_as_letters("abcd total", "******** total"));
 }

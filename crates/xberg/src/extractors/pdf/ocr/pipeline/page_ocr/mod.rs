@@ -181,6 +181,9 @@ pub(super) struct PageOcrContext<'a> {
     paragraph_rasters: Vec<Option<(u32, u32)>>,
     public_ocr_pages: ahash::AHashMap<u32, crate::types::internal::InternalDocument>,
     ocr_page_heights: Vec<f32>,
+    /// The hOCR words of each page the run puts native band lines first on, with the boxes of the read, for
+    /// the band pass at the end of the run. ~keep
+    band_word_lines: Vec<crate::types::internal::OcrWordLine>,
     pages_text_claimed_by_tables: Vec<bool>,
     retry_texts_outside_tables: Vec<Option<String>>,
     #[cfg(all(feature = "ocr", feature = "tokio-runtime", not(target_arch = "wasm32")))]

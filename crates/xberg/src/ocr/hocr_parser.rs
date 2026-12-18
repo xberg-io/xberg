@@ -24,8 +24,12 @@ use crate::ocr::table::ExactTableRows;
 use crate::ocr::table::tsv_parser::text_without_underscore_marks;
 use crate::table_core::HocrWord;
 use crate::types::extraction::BoundingBox;
-use crate::types::internal::{ElementKind, InternalDocument, InternalElement};
+use crate::types::internal::{ElementKind, InternalDocument, InternalElement, OcrWordBox, OcrWordLine};
 use crate::types::ocr_elements::{OcrBoundingGeometry, OcrConfidence, OcrElementLevel};
+
+/// What `parse_paragraph` returns: the element with the word boxes of its lines (if any words were found),
+/// the byte position after the closing tag, and the flagged and the kept-numeral line counts. ~keep
+type ParsedParagraph = (Option<(InternalElement, Vec<Vec<OcrWordBox>>)>, usize, (usize, usize));
 
 /// Attribute used to retain the logical hOCR block enclosing an `ocr_par`.
 pub(crate) const HOCR_BLOCK_ID_ATTRIBUTE: &str = "hocr_block_id";
@@ -506,6 +510,7 @@ fn parse_hocr_document_with_policy(
 
     let mut element_index: u32 = 0;
     let mut last_page: Option<u32> = None;
+    let mut page_box: Option<(u32, u32, u32, u32)> = None;
     let mut dictionary_filtered_line_count = 0usize;
     let mut dictionary_kept_numeral_line_count = 0usize;
     let mut retained_word_confidence_stats = RetainedWordConfidenceStats::default();
@@ -533,6 +538,7 @@ fn parse_hocr_document_with_policy(
             let title = extract_title_attr(tag_content);
             let props = parse_title_properties(&title);
             let page_number = props.ppageno.map(|p| p + page_offset);
+            page_box = props.bbox;
 
             if let Some(prev) = last_page
                 && page_number != Some(prev)
@@ -578,7 +584,13 @@ fn parse_hocr_document_with_policy(
             dictionary_filtered_line_count = dictionary_filtered_line_count.saturating_add(filtered_lines);
             dictionary_kept_numeral_line_count = dictionary_kept_numeral_line_count.saturating_add(kept_numeral_lines);
 
-            if let Some(mut elem) = paragraph {
+            if let Some((mut elem, mut word_lines)) = paragraph {
+                words_as_page_fractions(&mut word_lines, page_box);
+                doc.ocr_word_lines.extend(
+                    word_lines
+                        .into_iter()
+                        .map(|words| OcrWordLine { page: elem.page, words }),
+                );
                 if let Some(block) = block_extents.last() {
                     elem.attributes
                         .get_or_insert_with(Default::default)
@@ -1047,7 +1059,7 @@ fn parse_paragraph(
     par_tag: &str,
     line_policy: &mut HocrLinePolicy<'_>,
     retained_word_confidence_stats: &mut RetainedWordConfidenceStats,
-) -> (Option<InternalElement>, usize, (usize, usize)) {
+) -> ParsedParagraph {
     let bytes = html.as_bytes();
     let mut pos = start;
 
@@ -1429,7 +1441,54 @@ fn parse_paragraph(
         }
     }
 
-    (Some(elem), pos, (flagged_line_count, kept_numeral_line_count))
+    (
+        Some((elem, word_lines_of(&lines))),
+        pos,
+        (flagged_line_count, kept_numeral_line_count),
+    )
+}
+
+/// The words of each line with their boxes in pixels. A word with
+/// no box holds zeros. ~keep
+fn word_lines_of(lines: &[HocrLineInfo]) -> Vec<Vec<OcrWordBox>> {
+    lines
+        .iter()
+        .map(|line| {
+            line.words
+                .iter()
+                .map(|word| OcrWordBox {
+                    text: word.text.as_str().into(),
+                    bounds: if word.x1 > word.x0 && word.y1 > word.y0 {
+                        [word.x0 as f32, word.y0 as f32, word.x1 as f32, word.y1 as f32]
+                    } else {
+                        [0.0; 4]
+                    },
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Turns the pixel boxes of `lines` into fractions of the page box of the read: a fraction holds for the page
+/// at any raster size. A read with no page box keeps no word box. ~keep
+fn words_as_page_fractions(lines: &mut Vec<Vec<OcrWordBox>>, page_box: Option<(u32, u32, u32, u32)>) {
+    let Some((left, top, right, bottom)) = page_box.filter(|(left, top, right, bottom)| right > left && bottom > top)
+    else {
+        lines.clear();
+        return;
+    };
+    let (width, height) = ((right - left) as f32, (bottom - top) as f32);
+    for word in lines.iter_mut().flatten() {
+        let [x0, y0, x1, y1] = word.bounds;
+        if x1 > x0 && y1 > y0 {
+            word.bounds = [
+                (x0 - left as f32) / width,
+                (y0 - top as f32) / height,
+                (x1 - left as f32) / width,
+                (y1 - top as f32) / height,
+            ];
+        }
+    }
 }
 
 fn serialize_selected_hocr_lines(

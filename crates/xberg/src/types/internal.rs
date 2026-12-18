@@ -416,6 +416,13 @@ pub struct InternalDocument {
     #[serde(skip)]
     #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
     pub ocr_text_claimed_by_tables: bool,
+
+    /// The words of each line of the hOCR read this document comes from, with their boxes. A reader keys a
+    /// line by its words, so a line that a later edit changed matches no read. Empty for every other
+    /// document. Never crosses the plugin-bridge JSON wire format.
+    #[serde(skip)]
+    #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+    pub ocr_word_lines: Vec<OcrWordLine>,
 }
 
 impl From<crate::types::extraction::ExtractedDocument> for InternalDocument {
@@ -585,6 +592,8 @@ impl InternalDocument {
             ocr_coordinate_frame: None,
             #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
             ocr_text_claimed_by_tables: false,
+            #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+            ocr_word_lines: Vec::new(),
         }
     }
 
@@ -639,6 +648,24 @@ impl InternalDocument {
             .collect::<Vec<_>>()
             .join("\n")
     }
+}
+
+/// One word of an hOCR line: its text and its box as fractions of the page box of the read, `[left, top,
+/// right, bottom]` with the top edge at zero. A word with no box in the hOCR holds zeros. `pub` for the same
+/// reason as `OcrPageCoordinateFrame`: a field of `InternalDocument` cannot be `pub(crate)`. ~keep
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrWordBox {
+    pub text: Box<str>,
+    pub bounds: [f32; 4],
+}
+
+/// The words of one line of an hOCR read, and the page of the line. ~keep
+#[cfg_attr(alef, alef(skip))]
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrWordLine {
+    pub page: Option<u32>,
+    pub words: Vec<OcrWordBox>,
 }
 
 #[cfg_attr(alef, alef(skip))]

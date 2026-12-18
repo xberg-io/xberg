@@ -5258,10 +5258,16 @@ impl MixedOcrContext<'_> {
                     && let Some((source, independent_read)) = remaining.inputs(layer, confirmation_text)
                     && let Some((_, read)) = remaining.inputs(layer, text)
                     && let Some(first) = (if self.pages.band_kept.contains(page_number) {
+                        let band_geometry = super::document::BandGeometry::new(
+                            geometry.band_native_rows(*page_number)?,
+                            self.structured_ocr_pages.get(page_number),
+                            None,
+                        );
                         super::document::band_lines_to_put_first(
                             source,
                             read,
                             super::document::PlainOcrRows::of_page(self.structured_ocr_pages.get(page_number), None),
+                            Some(&band_geometry),
                         )
                     } else {
                         mixed_layer_lines_to_put_first(
@@ -8575,6 +8581,7 @@ fn with_run_layers_first(
 ) -> crate::Result<(String, Vec<String>, Option<crate::types::internal::InternalDocument>)> {
     if let Some(layers) = layers {
         let boxes = run_merge_geometry(&layers, &run, &page_texts, config)?;
+        let band_native = run_band_native_rows(&layers, &run, config)?;
         let remaining = |page: u32, layer: &str, flat: &str| {
             #[cfg(all(
                 feature = "pdf",
@@ -8612,6 +8619,7 @@ fn with_run_layers_first(
             run.verdicts,
             run.page_index_offset,
             config,
+            &band_native,
             remaining,
         );
         if let Some(warning) = super::super::unmapped_glyphs::lost_glyph_warning(lost, config) {
@@ -8620,6 +8628,24 @@ fn with_run_layers_first(
         }
     }
     Ok((text, page_texts, doc))
+}
+
+/// The native lines of each margin-only page of a whole-document run that has a layer. ~keep
+#[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
+fn run_band_native_rows(
+    layers: &ahash::AHashMap<u32, String>,
+    run: &RunLayerSources<'_>,
+    config: &ExtractionConfig,
+) -> crate::Result<ahash::AHashMap<u32, Vec<super::document::NativeLine>>> {
+    let mut rows = ahash::AHashMap::new();
+    let Some(content) = run.content else {
+        return Ok(rows);
+    };
+    let mut geometry = MergeGeometrySession::new(content, config);
+    for &page in run.band_kept.iter().filter(|page| layers.contains_key(page)) {
+        rows.insert(page, geometry.band_native_rows(page)?);
+    }
+    Ok(rows)
 }
 
 #[cfg(any(feature = "ocr", feature = "ocr-pipeline"))]
@@ -8842,6 +8868,50 @@ impl<'a> MergeGeometrySession<'a> {
             .cancel_token
             .as_ref()
             .is_some_and(|token| token.is_cancelled())
+    }
+
+    /// The native lines of a page with the box of each glyph, as fractions of the page with the bottom edge at
+    /// zero. A page that cannot be read gives no line, and the band pass then pairs no framed row. ~keep
+    fn band_native_rows(&mut self, page_number: u32) -> crate::Result<Vec<super::document::NativeLine>> {
+        #[cfg(feature = "pdf")]
+        {
+            let Some(page_index) = (page_number as usize).checked_sub(1) else {
+                return Ok(Vec::new());
+            };
+            if self.cancelled() {
+                return Ok(Vec::new());
+            }
+            if self.document.is_none() {
+                self.document = Some(open_merge_geometry_document(self.content, self.config)?);
+            }
+            let Some(document) = self.document.as_ref().and_then(Option::as_ref) else {
+                return Ok(Vec::new());
+            };
+            let Ok(page) = document.doc.extract_page_text(page_index) else {
+                return Ok(Vec::new());
+            };
+            if page.page_width <= 0.0 || page.page_height <= 0.0 {
+                return Ok(Vec::new());
+            }
+            let glyphs = page
+                .chars
+                .iter()
+                .filter(|glyph| !glyph.char.is_whitespace())
+                .map(|glyph| super::document::NativeGlyph {
+                    ch: glyph.char,
+                    x0: glyph.bbox.x / page.page_width,
+                    x1: (glyph.bbox.x + glyph.bbox.width) / page.page_width,
+                    y0: glyph.bbox.y / page.page_height,
+                    y1: (glyph.bbox.y + glyph.bbox.height) / page.page_height,
+                })
+                .collect();
+            Ok(super::document::NativeLine::rows_of(glyphs))
+        }
+        #[cfg(not(feature = "pdf"))]
+        {
+            let _ = page_number;
+            Ok(Vec::new())
+        }
     }
 
     fn page_boxes(

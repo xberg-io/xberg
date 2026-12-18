@@ -80,7 +80,17 @@ async fn selected_page_of(native: &str, band_kept: &[u32]) -> String {
 
 /// The selected-page route of a page whose native text is `native` and whose OCR read starts with `rows`.
 async fn selected_page_read(native: &str, rows: &'static str, band_kept: &[u32]) -> String {
-    register_ocr_backend(Arc::new(BandBackend(rows))).unwrap();
+    selected_page_with(Arc::new(BandBackend(rows)), &PAGE_BYTES, native, band_kept).await
+}
+
+/// The selected-page route of page 1 of `page`, read by `backend`, whose native text is `native`.
+async fn selected_page_with(
+    backend: Arc<dyn OcrBackend>,
+    page: &bytes::Bytes,
+    native: &str,
+    band_kept: &[u32],
+) -> String {
+    register_ocr_backend(backend).unwrap();
     let _guard = BackendGuard;
     let boundaries = [crate::types::PageBoundary {
         byte_start: 0,
@@ -104,7 +114,7 @@ async fn selected_page_read(native: &str, rows: &'static str, band_kept: &[u32])
             single_native_type0_page: None,
             raster_dpis: None,
         },
-        &PAGE_BYTES,
+        page,
         &config(),
         AllPagesFailedPolicy::PreserveNative,
         #[cfg(feature = "layout-detection")]
@@ -263,15 +273,25 @@ const FRAMED: &str = "*** Quarterly Review 2025 ***";
 const BAND_LAYER: &str = "*** Quarterly Review 2025 ***\nkestrel harbor finch\n2";
 
 async fn whole_document_read(band_kept: Vec<u32>) -> String {
-    register_ocr_backend(Arc::new(BandBackend(HEADER))).unwrap();
+    whole_document_read_with(Arc::new(BandBackend(HEADER)), &PAGE_BYTES, BAND_LAYER, band_kept).await
+}
+
+/// The one-run whole-document read of `page` by `backend`, whose native layer for page 1 is `layer`.
+async fn whole_document_read_with(
+    backend: Arc<dyn OcrBackend>,
+    page: &bytes::Bytes,
+    layer: &str,
+    band_kept: Vec<u32>,
+) -> String {
+    register_ocr_backend(backend).unwrap();
     let _guard = BackendGuard;
     let hints = PageOcrHints {
         band_kept,
-        native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, BAND_LAYER.to_owned())]))),
+        native_page_layers: Some(Arc::new(ahash::AHashMap::from([(1, layer.to_owned())]))),
         ..Default::default()
     };
     let (output, _) = extract_with_ocr_with_page_hints_and_evidence(
-        Some(&PAGE_BYTES),
+        Some(page),
         None,
         #[cfg(feature = "layout-detection")]
         None,
@@ -306,4 +326,125 @@ async fn a_body_row_without_the_decimal_point_of_a_band_line_stays_on_the_select
     assert_eq!(rows("Rev 1.2"), 1, "the native band line is kept: {text:?}");
     assert_eq!(rows("Rev 12"), 1, "the body row stays: {text:?}");
     assert!(text.contains("committee met"), "{text:?}");
+}
+
+const SCAN: &[u8] = include_bytes!("../../../../../tests/fixtures/pdf_margin_only_scans_3665/scan-only.pdf");
+static SCAN_BYTES: bytes::Bytes = bytes::Bytes::from_static(SCAN);
+/// The native header of every page of the scan: a frame of asterisks around a title.
+const SCAN_HEADER: &str = "************************* Running header of a sample page *************************";
+/// The header line and the first body line of a macOS (Tesseract 5.5.2) read of page 1 of the scan, in hOCR
+/// with the boxes of the engine: it reads the asterisks as the letters at both ends of the header.
+const MACOS_HOCR: &str = "<div class='ocr_page' id='page_1' title='image \"unknown\"; bbox 0 0 2550 3300; \
+    ppageno 0; scan_res 300 300'>
+<div class='ocr_carea' id='block_1_1' title=\"bbox 302 17 1467 62\">
+<p class='ocr_par' id='par_1_1' lang='eng' title=\"bbox 302 26 1467 58\">
+<span class='ocr_line' id='line_1_1' title=\"bbox 302 17 1467 62; baseline 0 -26; x_size 20; \
+    x_descenders 5; x_ascenders 5\">
+<span class='ocrx_word' id='word_1_1' title='bbox 302 17 359 45; x_wconf 1; x_fsize 5'>AERIS</span>
+<span class='ocrx_word' id='word_1_2' title='bbox 366 17 410 45; x_wconf 0; x_fsize 5'>IISA</span>
+<span class='ocrx_word' id='word_1_3' title='bbox 444 26 506 36; x_wconf 14; x_fsize 5'>IOI</span>
+<span class='ocrx_word' id='word_1_4' title='bbox 522 26 622 36; x_wconf 0; x_fsize 5'>IONO</span>
+<span class='ocrx_word' id='word_1_5' title='bbox 608 17 625 45; x_wconf 0; x_fsize 5'>TE</span>
+<span class='ocrx_word' id='word_1_6' title='bbox 636 17 756 62; x_wconf 96; x_fsize 5'>Running</span>
+<span class='ocrx_word' id='word_1_7' title='bbox 768 26 870 51; x_wconf 96; x_fsize 5'>header</span>
+<span class='ocrx_word' id='word_1_8' title='bbox 880 26 935 51; x_wconf 92; x_fsize 5'>ofa</span>
+<span class='ocrx_word' id='word_1_9' title='bbox 946 17 1051 61; x_wconf 96; x_fsize 5'>sample</span>
+<span class='ocrx_word' id='word_1_10' title='bbox 1063 32 1134 58; x_wconf 96; x_fsize 5'>page</span>
+<span class='ocrx_word' id='word_1_11' title='bbox 1146 26 1208 36; x_wconf 0; x_fsize 5'>FAIR</span>
+<span class='ocrx_word' id='word_1_12' title='bbox 1224 26 1286 36; x_wconf 0; x_fsize 5'>IIIIOIIIIIO</span>
+<span class='ocrx_word' id='word_1_13' title='bbox 1302 26 1467 36; x_wconf 0; x_fsize 5'>IOI</span>
+<span class='ocrx_word' id='word_1_14' title='bbox 1391 17 1411 45; x_wconf 17; x_fsize 5'>IO</span>
+<span class='ocrx_word' id='word_1_15' title='bbox 1419 17 1439 45; x_wconf 1; x_fsize 5'>IO</span>
+<span class='ocrx_word' id='word_1_16' title='bbox 1445 17 1471 45; x_wconf 1; x_fsize 5'>ION</span>
+</span>
+</p>
+</div>
+<div class='ocr_carea' id='block_1_2' title=\"bbox 301 348 2082 392\">
+<p class='ocr_par' id='par_1_2' lang='eng' title=\"bbox 301 348 2082 392\">
+<span class='ocr_line' id='line_1_2' title=\"bbox 301 348 2082 392; baseline 0.001 -10; x_size 44; \
+    x_descenders 9; x_ascenders 9\">
+<span class='ocrx_word' id='word_1_17' title='bbox 301 348 377 383; x_wconf 96; x_fsize 11'>The</span>
+<span class='ocrx_word' id='word_1_18' title='bbox 393 348 601 383; x_wconf 95; x_fsize 11'>committee</span>
+<span class='ocrx_word' id='word_1_19' title='bbox 618 348 796 383; x_wconf 96; x_fsize 11'>reviewed</span>
+<span class='ocrx_word' id='word_1_20' title='bbox 812 348 874 383; x_wconf 95; x_fsize 11'>the</span>
+<span class='ocrx_word' id='word_1_21' title='bbox 890 348 1066 392; x_wconf 96; x_fsize 11'>quarterly</span>
+<span class='ocrx_word' id='word_1_22' title='bbox 1080 348 1216 392; x_wconf 93; x_fsize 11'>figures</span>
+</span>
+</p>
+</div>
+</div>";
+const MACOS_TEXT: &str = "AERIS IISA IOI IONO TE Running header ofa sample page FAIR IIIIOIIIIIO IOI IO IO ION\n\
+                          The committee reviewed the quarterly figures";
+
+/// Reads every page of the scan as the macOS read of page 1: its text, and its words with their boxes.
+struct MacosBackend;
+
+impl Plugin for MacosBackend {
+    fn name(&self) -> &str {
+        BAND
+    }
+    fn version(&self) -> String {
+        "1.0.0".to_owned()
+    }
+    fn initialize(&self) -> crate::Result<()> {
+        Ok(())
+    }
+    fn shutdown(&self) -> crate::Result<()> {
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl OcrBackend for MacosBackend {
+    fn backend_type(&self) -> OcrBackendType {
+        OcrBackendType::Custom
+    }
+    fn supports_language(&self, _: &str) -> bool {
+        true
+    }
+    async fn process_image(&self, _: &[u8], _: &OcrConfig) -> crate::Result<crate::ExtractedDocument> {
+        Ok(crate::ExtractedDocument {
+            content: MACOS_TEXT.to_owned(),
+            ocr_internal_document: Some(crate::ocr::hocr_parser::parse_hocr_to_internal_document(MACOS_HOCR)),
+            ..Default::default()
+        })
+    }
+}
+
+/// The glyph boxes of the native header of the scan and the word boxes of the macOS read share one frame:
+/// the header row of the PDF is the twin of the OCR row that reads its asterisks as letters.
+#[test]
+fn the_native_header_row_of_the_scan_and_the_macos_header_line_pair_by_their_boxes() {
+    let config = ExtractionConfig::default();
+    let mut session = MergeGeometrySession::new(&SCAN_BYTES, &config);
+    let native = session.band_native_rows(1).expect("the scan opens");
+    let doc = crate::ocr::hocr_parser::parse_hocr_to_internal_document(MACOS_HOCR);
+    let geometry = super::super::document::BandGeometry::new(native, Some(&doc), None);
+    let key = "aeris iisa ioi iono te running header ofa sample page fair iiiioiiiiio ioi io io ion";
+    let words = geometry.ocr_words(key).expect("the read keeps the boxes of its words");
+    let row = geometry.native_row(SCAN_HEADER).expect("the native header is one row");
+    assert!(super::super::document::reads_end_marks_as_letters(words, &row.glyphs));
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_selected_page_route() {
+    let text = selected_page_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, &[1]).await;
+    assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
+    assert_eq!(words_of(&text, "sample page"), 1, "the OCR row left: {text:?}");
+    assert!(text.contains("committee reviewed"), "{text:?}");
+}
+
+/// The three pages of the scan read alike: the layer of page 1 puts the native header first and drops the
+/// OCR row, pages 2 and 3 keep their OCR row.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_header_read_with_letters_for_its_marks_prints_once_on_the_one_run_whole_document_read() {
+    let text = whole_document_read_with(Arc::new(MacosBackend), &SCAN_BYTES, SCAN_HEADER, vec![1]).await;
+    assert!(text.contains(SCAN_HEADER), "the native header is kept: {text:?}");
+    assert_eq!(
+        words_of(&text, "sample page"),
+        3,
+        "page 1 prints its header once, pages 2 and 3 their OCR row: {text:?}"
+    );
 }
