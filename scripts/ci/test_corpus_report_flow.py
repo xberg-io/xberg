@@ -287,7 +287,7 @@ class FilingTests(Base):
 
     def test_should_show_numbers_as_numbers_and_cut_a_long_name_in_the_middle(self) -> None:
         name = "pdf/algebra_topology_differential_calculus_and_optimization_theory_math_deep.pdf"
-        self.ok(part([row(name, words=(("04", 10), ("02", 6)))]))
+        self.ok(part([row(name, words=(("04", 10), ("02", 6))), row("pdf/other.pdf", words=(("alpha", 1),))]))
         line = next(x for x in self.issue(self.group_of())["body"].splitlines() if x.startswith("| `pdf/alg"))
         assert "…" in line
         assert line.endswith("| 16 | 0 | numbers 04, 02 |")
@@ -1695,6 +1695,39 @@ class ReadableTests(Base):
         assert first.endswith("12 real words (10 numbers) and 4 noise tokens are lost."), first
         self.ok(part([row("books/b0.epub", words=(("04", 1),))]), commit=H2)
         assert "1 real word (1 number) and 0 noise tokens are lost." in self.issue(self.group_of())["body"]
+
+    def test_should_title_a_group_that_lost_no_real_word_as_losing_only_ocr_noise(self) -> None:
+        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("qqq", 1)))]))
+        issue = self.issue(self.group_of())
+        assert issue["title"] == "bug(epub): 1 EPUB document loses only OCR noise"
+        first = issue["body"].split("\n\n")[0]
+        assert first.startswith("**1 EPUB document loses only OCR noise since "), first
+        assert first.endswith("3 noise tokens are lost."), first
+        self.ok(part([row("books/b0.epub", words=(("zzz", 2), ("alpha", 1)))]), commit=H2)
+        assert self.issue(self.group_of())["title"] == "bug(epub): 1 EPUB document loses words"
+
+    def test_should_pick_the_document_with_the_most_real_words_lost_for_the_reproduce_command(self) -> None:
+        self.ok(part([row("books/a.epub", words=(("alpha", 1),)), row("books/z.epub", words=(("alpha", 9),))]))
+        body = self.issue(self.group_of())["body"]
+        assert "`xberg extract test_documents/books/z.epub --config " in body
+
+    def test_should_show_the_full_path_of_a_group_of_one_document(self) -> None:
+        long = "epub/edge-cases/metadata-and-more/se_frankenstein_or_the_modern_prometheus.epub"
+        self.ok(part([row(long)]))
+        assert f"| `{long}` |" in self.issue(self.group_of())["body"]
+
+    def test_should_keep_two_documents_with_the_same_lost_words_apart_and_say_that_the_second_is_the_same(self) -> None:
+        words = (("energy", 3), ("packaging", 2))
+        group = [
+            row("nougat/n47.epub", words=words),
+            row("pdfa/p22.epub", words=words),
+            row("books/b1.epub", words=(("energy", 3), ("action", 2))),
+        ]
+        self.ok(part(group))
+        table = [line for line in self.issue(self.group_of())["body"].splitlines() if line.startswith("|")]
+        assert table[2] == "| `books/b1.epub` | 5 | 0 | energy, action |"
+        assert table[3] == "| `nougat/n47.epub` | 5 | 0 | energy, packaging |"
+        assert table[4] == "| `pdfa/p22.epub` | 5 | 0 | energy, packaging (same as nougat/n47.epub) |"
 
     def test_should_say_that_one_document_reads_all_its_words_and_that_two_read_all_their_words(self) -> None:
         group = docs(4)

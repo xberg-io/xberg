@@ -142,10 +142,15 @@ The reporter writes the body again, in place, each time the group changes. The b
 
 1. One summary line: the number of documents, the format, the first bad commit with its date, the real words lost
    (with the number of numbers among them), the noise tokens lost, and the trend of the last change.
+   If no document of the group lost a real word, the title and the summary line say "lose only OCR noise" and
+   the line counts the noise tokens only.
 2. A table of the 10 worst documents: document, real words lost, noise lost, and at most 5 example words.
-   The table counts the other documents in a last row.
+   The table counts the other documents in a last row. A group of one document shows its full path; a larger group
+   shortens a long path in the middle. If a document lost the same words as a document above it, the example cell
+   ends with "(same as <path>)". The two rows stay separate.
 3. The full word lists in a collapsed `<details>` block, one line for each document.
-4. The steps to reproduce, the last commit without the losses, the commits between the two, and the run.
+4. The steps to reproduce, with the document that lost the most real words, the last commit without the losses, the
+   commits between the two, and the run.
 
 The state of the group is in a hidden marker at the end of the body. The reporter reads it on the next run.
 
