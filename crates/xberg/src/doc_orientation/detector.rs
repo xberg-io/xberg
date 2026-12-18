@@ -211,6 +211,23 @@ impl DocOrientationDetector {
             .is_ok()
     }
 
+    /// Load the model through the loader an explicit `auto_rotate: true` run uses, which fetches a
+    /// missing model with its pinned revision and checksum and honours the offline setting. A failure
+    /// is logged with the model name and returns `false`, so the caller reads the page as it is. ~keep
+    #[cfg(all(feature = "ocr", feature = "pdf", not(target_arch = "wasm32")))]
+    pub(crate) fn prepare_fetching(&self) -> bool {
+        match self.get_or_init_session() {
+            Ok(_) => true,
+            Err(error) => {
+                tracing::warn!(
+                    "Page orientation model {REMOTE_FILENAME} is not available; \
+                     turned pages are read as they are: {error}"
+                );
+                false
+            }
+        }
+    }
+
     fn load_model_from_bytes(&self, bytes: &[u8]) -> Result<Box<dyn InferenceSession>> {
         default_backend()
             .load_from_memory(bytes, self.acceleration.as_ref())

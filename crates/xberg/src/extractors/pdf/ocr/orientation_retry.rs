@@ -122,9 +122,12 @@ impl OrientationRetry {
         *self
             .cached_model_ready
             .get_or_init(|| async {
-                tokio::task::spawn_blocking(|| tesseract_detector().prepare_cached())
-                    .await
-                    .unwrap_or(false)
+                tokio::task::spawn_blocking(|| {
+                    let detector = tesseract_detector();
+                    detector.prepare_cached() || detector.prepare_fetching()
+                })
+                .await
+                .unwrap_or(false)
             })
             .await
     }
@@ -139,14 +142,15 @@ impl OrientationRetry {
         if self.attempts.lock().step().is_err() {
             return Ok(false);
         }
-        let ready = self.classifier_ready().await;
-        check_cancelled(cancel)?;
-        if !ready {
-            return Ok(false);
-        }
+        // The probe runs first: a page with no text evidence never starts a model download. ~keep
         let has_evidence = probe.await;
         check_cancelled(cancel)?;
-        Ok(has_evidence)
+        if !has_evidence {
+            return Ok(false);
+        }
+        let ready = self.classifier_ready().await;
+        check_cancelled(cancel)?;
+        Ok(ready)
     }
 
     pub(super) async fn after_ocr(
