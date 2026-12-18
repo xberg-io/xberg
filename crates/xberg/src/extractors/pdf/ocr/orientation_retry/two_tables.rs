@@ -58,8 +58,7 @@ pub(super) fn complete_text(
     if !primary_inside_tables(primary, &prose_words, boxes, dims, correction, thresholds) {
         return None;
     }
-    let text = flattened_page([first, second], prose);
-    super::recognition::keeps_merged_words(original, &text).then_some(text)
+    Some(flattened_page([first, second], prose))
 }
 
 fn same_page(tables: [&Table; 2], read: &[OcrElement], primary: &[OcrElement]) -> bool {
@@ -497,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rotated_read_that_lacks_a_second_read_word_of_the_merged_primary_is_refused() {
+    fn a_rotated_read_does_not_owe_the_second_read_word_of_the_merged_primary() {
         let (candidate, _) = two_table_candidate();
         let prove = |primary: &ExtractedDocument, candidate: &ExtractedDocument| {
             complete_text(candidate, primary, &Default::default(), &Default::default(), 0.5)
@@ -507,9 +506,9 @@ mod tests {
         plain.content = "49".into();
         assert!(prove(&plain, &candidate).is_some(), "the unmerged primary is covered");
         assert_eq!(
-            prove(&merged_primary("77"), &candidate),
-            None,
-            "the candidate holds no \"77\", a word only the second read saw"
+            prove(&merged_primary("77"), &candidate).as_deref(),
+            Some(candidate.content.as_str()),
+            "the candidate holds no \"77\", a word only the second read saw, and does not owe it"
         );
         assert_eq!(
             prove(&merged_primary("Cash"), &candidate).as_deref(),
