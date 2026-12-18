@@ -50,6 +50,13 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Install the word lists
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
+            -r scripts/ci/corpus-baseline/python-requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
       - name: Test the baseline script
         run: >-
           python3 -m unittest scripts/ci/test_corpus_baseline.py scripts/ci/test_corpus_only.py
@@ -111,6 +118,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
+
+      # The run tells a real word from noise with the word lists of the pinned wordfreq package. ~keep
+      - name: Install the word lists
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
+            -r scripts/ci/corpus-baseline/python-requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
       # The lists cover every file of the corpus, so the whole corpus is fetched. ~keep
       - name: Fetch the test documents
@@ -187,7 +202,9 @@ jobs:
       # A run step that failed on a lost word wrote its findings first, and the report needs those most. A shard that
       # died before it wrote them leaves no file, and the report counts that shard as missing. ~keep
       - name: Upload the findings of this shard
-        if: ${{ always() && github.event_name == 'schedule' }}
+        if: >-
+          ${{ always() &&
+          (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) }}
         uses: actions/upload-artifact@v7
         with:
           name: corpus-findings-part-${{ strategy.job-index }}
@@ -226,11 +243,13 @@ jobs:
           if-no-files-found: error
 
   # The only job that writes to GitHub. It runs after a red `check` too, because a lost word is what it reports, and
-  # never on a manual run. Two reports queue, so a later run reads the issues that the earlier run wrote. ~keep
+  # never on a push or a pull request. A manual run without `rebaseline` is a complete run, so it reports like the
+  # nightly run; a rebaseline run compares nothing and reports nothing. Two reports queue, so a later run reads the
+  # issues that the earlier run wrote. ~keep
   report:
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main' && github.repository == 'xberg-io/xberg' &&
-      github.event_name == 'schedule' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.rebaseline)) &&
       (needs.check.result == 'success' || needs.check.result == 'failure') }}
     needs: [check]
     name: File the word regressions
@@ -260,6 +279,7 @@ jobs:
       - name: File, update and close the issues of the word regressions
         env:
           GH_TOKEN: ${{ github.token }}
+          REBASELINE: ${{ inputs.rebaseline }}
         run: |
           shopt -s nullglob
           python3 scripts/ci/corpus-baseline.py report --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
