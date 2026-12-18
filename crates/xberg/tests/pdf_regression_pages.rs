@@ -23,6 +23,9 @@
 //! `XBERG_PDF_PAGES_GOLDEN_WRITE=1 cargo test -p xberg --features pdf --test pdf_regression_pages`.
 //! The OCR snapshots are regenerated the same way with `--features pdf,ocr,layout-detection,bundle-tessdata-eng`
 //! and `-- ocr_layout`; that write touches only `regression_pages_ocr/`.
+//! A page whose OCR read is a known open defect is listed in `OCR_KNOWN_DEFECTS` with its issue. The OCR
+//! route neither compares nor records it, so no snapshot pins the defect. A guard test for each entry
+//! fails once the page reads again; the fix removes the entry and records the snapshot.
 //! Write mode covers exactly the listed pages, keeps the golden of a page whose output equals one of
 //! its variants, and refuses a missing or unlisted PDF. The OCR write
 //! also refuses a PDF whose hash differs from the list, because it does not update the list.
@@ -57,6 +60,14 @@ const TEST_COMMAND: &str = "cargo test -p xberg --features pdf --test pdf_regres
 #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
 const OCR_TEST_COMMAND: &str = "cargo test -p xberg --features pdf,ocr,layout-detection,bundle-tessdata-eng \
 --test pdf_regression_pages -- ocr_layout";
+/// Pages whose OCR route output is a known open defect, each with its issue. The OCR route skips
+/// them: a snapshot of the defective output would pin the defect, and a missing snapshot would fail
+/// the run. `known_defect_ocr_pages_still_read_empty` goes red when an entry no longer applies. ~keep
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+const OCR_KNOWN_DEFECTS: &[(&str, &str)] = &[(
+    "synthetic-3697-cm-wrapped-before-marked-content.pdf",
+    "xberg-io/xberg#4487: the OCR route reads the page as empty",
+)];
 /// CI's `RUST_MIN_STACK`: debug builds with the full feature set overflow the 2 MiB thread default.
 const THREAD_STACK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REPORTED: usize = 20;
@@ -218,6 +229,25 @@ impl Route {
             Route::OcrLayout => "regression_pages_ocr",
         };
         fixtures_dir().join(folder)
+    }
+
+    /// The issue that keeps `name` out of this route's snapshots, if any.
+    fn known_defect(self, name: &str) -> Option<&'static str> {
+        match self {
+            Route::Native => None,
+            #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+            Route::OcrLayout => OCR_KNOWN_DEFECTS
+                .iter()
+                .find_map(|&(page, issue)| (page == name).then_some(issue)),
+        }
+    }
+
+    /// The listed pages this route records snapshots for, in list order.
+    fn tracked(self, list: &PageList) -> Vec<(String, String)> {
+        list.iter()
+            .filter(|(name, _)| self.known_defect(name).is_none())
+            .cloned()
+            .collect()
     }
 
     /// Whether write mode rewrites the shared page list. Only the native route does.
@@ -397,6 +427,10 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
         let header = "Write mode needs exactly the listed PDFs:";
         panic!("{}", report(header, &problems, FETCH_HINT))
     });
+    let pages: Vec<PathBuf> = pages
+        .into_iter()
+        .filter(|page| route.known_defect(&file_name(page)).is_none())
+        .collect();
     let hashed: Vec<(String, String)> = pages.iter().map(|page| (file_name(page), sha256_hex(page))).collect();
     let outputs = extract_all_with(&pages, route);
     let failures: Vec<String> = outputs
@@ -412,7 +446,11 @@ fn write_goldens(pages_dir: &Path, list_path: &Path, snapshots: &Path, list: &Pa
     for (name, output) in outputs {
         write_golden(snapshots, &name, &output.expect("every extraction succeeded"));
     }
-    let live: BTreeSet<String> = list.iter().map(|(name, _)| snapshot_name(name)).collect();
+    let live: BTreeSet<String> = route
+        .tracked(list)
+        .iter()
+        .map(|(name, _)| snapshot_name(name))
+        .collect();
     let present = names_in(snapshots, "md").unwrap_or_else(|e| panic!("read {snapshots:?}: {e}"));
     for stale in present.difference(&live) {
         let path = snapshots.join(stale);
@@ -456,6 +494,40 @@ fn regression_pages_match_their_ocr_layout_snapshots() {
     check_route(Route::OcrLayout);
 }
 
+/// Each page of `OCR_KNOWN_DEFECTS` still reads empty on the OCR route. When a page reads again, the
+/// defect is fixed: remove the entry and record the snapshot with the OCR write command.
+#[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]
+#[test]
+fn known_defect_ocr_pages_still_read_empty() {
+    if switch(SKIP_VAR) {
+        assert!(std::env::var_os("CI").is_none(), "{SKIP_VAR}=1 must not be set in CI");
+        eprintln!("Skipping regression pages: {SKIP_VAR}=1 (local opt-out)");
+        return;
+    }
+    let pages_dir = get_test_documents_dir().join("pdf/regression_pages");
+    let list = parse_list(
+        &std::fs::read_to_string(fixtures_dir().join("regression_pages.sha256")).expect("read the page list"),
+    );
+    for &(name, issue) in OCR_KNOWN_DEFECTS {
+        let expected_hash = list
+            .iter()
+            .find_map(|(listed, hash)| (listed == name).then_some(hash))
+            .unwrap_or_else(|| panic!("{name} is a known defect of {issue} but is not in the page list"));
+        let page = pages_dir.join(name);
+        assert_eq!(
+            &sha256_hex(&page),
+            expected_hash,
+            "{name}: sha256 differs from the list. {FETCH_HINT}"
+        );
+        let output = extract_with(&page, Route::OcrLayout).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            output.trim().is_empty(),
+            "{name} reads on the OCR route, so {issue} no longer applies. Remove its OCR_KNOWN_DEFECTS entry \
+             and record its snapshot:\n  {WRITE_VAR}=1 {OCR_TEST_COMMAND}\nWhole output:\n{output}"
+        );
+    }
+}
+
 fn check_route(route: Route) {
     let (skip, write) = (switch(SKIP_VAR), switch(WRITE_VAR));
     assert!(!(skip && write), "{SKIP_VAR} and {WRITE_VAR} conflict: set at most one");
@@ -486,6 +558,13 @@ fn check_route(route: Route) {
         "If the change is intended, regenerate and review the diff:\n  {WRITE_VAR}=1 {}{}",
         route.test_command(),
         route.environment_note()
+    );
+    let (list, pages) = (
+        route.tracked(&list),
+        pages
+            .into_iter()
+            .filter(|page| route.known_defect(&file_name(page)).is_none())
+            .collect::<Vec<_>>(),
     );
     let problems = check_snapshots(&snapshots, &list);
     let header = "Snapshots do not match regression_pages.sha256:";
