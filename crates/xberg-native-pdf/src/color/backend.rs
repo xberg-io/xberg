@@ -165,6 +165,33 @@ mod qcms_impl {
     /// `convert_srgb_to_cmyk_pixel` arm is unreachable at runtime.
     pub struct SrgbToCmykTransform(pub(super) core::convert::Infallible);
 
+    /// qcms 0.3 only reads the A2B0 table of a CMYK profile when it is `mft1`, `mft2` or
+    /// `mBA `. With an `mAB ` table, which many ICC v4 press profiles use, or with no table
+    /// it can read, it drops the table and `Transform::new_to` then hits
+    /// `debug_assert!(false, "unexpected colorspace")` (#4518). Such a profile gets no
+    /// transform, so the colour falls back the same way a release build already does.
+    fn qcms_reads_cmyk_table(profile: &IccProfile) -> bool {
+        if &profile.header().color_space != b"CMYK" {
+            return true;
+        }
+        let bytes = profile.bytes();
+        let Some(count) = bytes.get(128..132) else {
+            return false;
+        };
+        let count = u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize;
+        (0..count).any(|i| {
+            let entry = 132 + i * 12;
+            let Some(tag) = bytes.get(entry..entry + 12) else {
+                return false;
+            };
+            if &tag[0..4] != b"A2B0" {
+                return false;
+            }
+            let offset = u32::from_be_bytes([tag[4], tag[5], tag[6], tag[7]]) as usize;
+            matches!(bytes.get(offset..offset + 4), Some(b"mft1" | b"mft2" | b"mBA "))
+        })
+    }
+
     fn qcms_intent(intent: RenderingIntent) -> qcms::Intent {
         match intent {
             RenderingIntent::Perceptual => qcms::Intent::Perceptual,
@@ -184,6 +211,9 @@ mod qcms_impl {
             intent: RenderingIntent,
             _flags: TransformFlags,
         ) -> Option<Self::SrgbTransform> {
+            if !qcms_reads_cmyk_table(profile) {
+                return None;
+            }
             let src = qcms::Profile::new_from_slice(profile.bytes(), false)?;
             let dst = qcms::Profile::new_sRGB();
             let src_ty = match profile.n_components() {
