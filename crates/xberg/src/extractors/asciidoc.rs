@@ -28,7 +28,7 @@
 use crate::Result;
 use crate::core::config::ExtractionConfig;
 use crate::extraction::transform::normalize_line_endings;
-use crate::extractors::security::SecurityBudget;
+use crate::extractors::security::{SecurityBudget, SecurityLimits};
 use crate::plugins::{InternalDocumentExtractor, Plugin};
 use crate::types::ProcessingWarning;
 use crate::types::document_structure::{AnnotationKind, TextAnnotation};
@@ -103,10 +103,21 @@ struct AsciiDocParser<'a> {
     warnings: Vec<ProcessingWarning>,
     title: Option<String>,
     authors: Option<Vec<String>>,
+    /// Configured `security_limits.max_table_cells` budget for span/duplication expansion.
+    max_table_span_budget: usize,
+    /// Remaining document-wide budget for positions added by table spans and duplications.
+    table_span_budget: usize,
+    /// Whether the document has already emitted a warning about dropped span/duplication positions.
+    warned_table_span_budget: bool,
 }
 
 impl<'a> AsciiDocParser<'a> {
+    #[cfg(test)]
     fn new(text: &'a str) -> Self {
+        Self::with_table_span_budget(text, SecurityLimits::default().max_table_cells)
+    }
+
+    fn with_table_span_budget(text: &'a str, max_table_cells: usize) -> Self {
         Self {
             lines: text.lines().collect(),
             index: 0,
@@ -122,6 +133,9 @@ impl<'a> AsciiDocParser<'a> {
             warnings: Vec::new(),
             title: None,
             authors: None,
+            max_table_span_budget: max_table_cells,
+            table_span_budget: max_table_cells,
+            warned_table_span_budget: false,
         }
     }
 
@@ -487,6 +501,7 @@ impl<'a> AsciiDocParser<'a> {
 
         let mut cells: Vec<TableCell> = Vec::new();
         let mut first_row_width = 0usize;
+        let mut first_row_dropped = false;
         let mut terminated = false;
         while let Some(raw) = self.lines.get(self.index).copied() {
             self.index += 1;
@@ -499,17 +514,19 @@ impl<'a> AsciiDocParser<'a> {
                 continue;
             }
             if starts_table_row(trimmed) {
-                let row = split_table_row(trimmed);
+                let row: Vec<TableCell> = split_table_row(trimmed)
+                    .into_iter()
+                    .map(|cell| TableCell {
+                        text: self.render_cell(&cell.text),
+                        ..cell
+                    })
+                    .collect();
                 if first_row_width == 0 {
-                    first_row_width = row
-                        .iter()
-                        .map(|cell| cell.col_span.saturating_mul(cell.repeat))
-                        .fold(0usize, usize::saturating_add);
+                    let (width, dropped) = infer_first_row_width(&row, self.table_span_budget);
+                    first_row_width = width;
+                    first_row_dropped = dropped;
                 }
-                cells.extend(row.into_iter().map(|cell| TableCell {
-                    text: self.render_cell(&cell.text),
-                    ..cell
-                }));
+                cells.extend(row);
             } else if let Some(last) = cells.last_mut() {
                 last.text.push(' ');
                 last.text.push_str(trimmed);
@@ -520,7 +537,18 @@ impl<'a> AsciiDocParser<'a> {
         }
 
         let columns = expected_columns.unwrap_or(first_row_width).max(1);
-        let grid = lay_out_table_cells(cells, columns);
+        let (grid, layout_dropped) = lay_out_table_cells(cells, columns, &mut self.table_span_budget);
+        if (layout_dropped || (expected_columns.is_none() && first_row_dropped)) && !self.warned_table_span_budget {
+            self.warned_table_span_budget = true;
+            self.warnings.push(crate::core::diagnostics::warning(
+                "asciidoc",
+                format!(
+                    "Table cell spans or duplications exceeded the {}-cell limit (`security_limits.max_table_cells`); \
+                     remaining cells were kept without their extra spanned or duplicated positions",
+                    self.max_table_span_budget
+                ),
+            ));
+        }
         if grid.is_empty() {
             self.pending_attrs.clear();
             return;
@@ -840,33 +868,63 @@ impl<'a> AsciiDocParser<'a> {
     }
 }
 
-/// Cells that spans and duplications may add to one table, on top of its source cells.
-/// An added empty position costs 1 and a duplicated cell costs 1 plus its length; the
-/// limit matches the default `max_table_cells` security limit.
-const MAX_TABLE_SPAN_BUDGET: usize = 100_000;
+/// Infer a table's column count from its first row using the same budget normalization
+/// as [`lay_out_table_cells`], so a rejected oversized span falls back to width 1.
+fn infer_first_row_width(row: &[TableCell], available_budget: usize) -> (usize, bool) {
+    let mut width = 0usize;
+    let mut budget = available_budget;
+    let mut dropped = false;
+    for cell in row {
+        let mut copies = 1usize;
+        let dup_cost = cell.text.len().saturating_add(1);
+        for _ in 1..cell.repeat {
+            if dup_cost > budget {
+                dropped = true;
+                break;
+            }
+            budget -= dup_cost;
+            copies += 1;
+        }
+        for _ in 0..copies {
+            let span_cost = cell.col_span.saturating_mul(cell.row_span).saturating_sub(1);
+            let effective_col_span = if span_cost > budget {
+                dropped = true;
+                1
+            } else {
+                budget -= span_cost;
+                cell.col_span.max(1)
+            };
+            width = width.saturating_add(effective_col_span);
+        }
+    }
+    (width, dropped)
+}
 
-/// Lay a table's cells out row by row on a grid `columns` wide.
+/// Lay a table's cells out row by row on a grid `columns` wide, charging added positions
+/// against the document-wide `budget` (`security_limits.max_table_cells`).
 ///
 /// A cell that spans columns or rows (`3+|`, `.2+|`) takes its first position and the
 /// positions it covers stay empty, so the cells after it keep their columns. A duplicated
 /// cell (`2*|`) fills that many positions with its text. Once spans and duplications
-/// have used up [`MAX_TABLE_SPAN_BUDGET`], further ones are laid out as single cells, so a
-/// huge span number cannot grow the grid without bound. Every source cell is kept.
-fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize) -> Vec<Vec<String>> {
+/// have used up `budget`, further ones are laid out as single cells, so huge spans or
+/// many tables cannot grow the grid without bound. Every source cell is kept.
+/// Returns the laid-out grid and whether any spanned or duplicated positions were dropped.
+fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize, budget: &mut usize) -> (Vec<Vec<String>>, bool) {
     let mut grid = Vec::new();
     let mut row: Vec<String> = Vec::new();
     // Per column, how many more rows a row span from above still covers.
     let mut covered: Vec<usize> = Vec::new();
-    let mut budget = MAX_TABLE_SPAN_BUDGET;
+    let mut dropped = false;
 
     for cell in cells {
         for copy in 0..cell.repeat {
             if copy > 0 {
                 let cost = cell.text.len().saturating_add(1);
-                if cost > budget {
+                if cost > *budget {
+                    dropped = true;
                     break;
                 }
-                budget -= cost;
+                *budget -= cost;
             }
             // Close full rows and fill the positions a row span from above covers.
             loop {
@@ -886,10 +944,11 @@ fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize) -> Vec<Vec<String>
             let mut col_span = cell.col_span.min(columns - start).max(1);
             let mut row_span = cell.row_span;
             let cost = col_span.saturating_mul(row_span) - 1;
-            if cost > budget {
+            if cost > *budget {
+                dropped = true;
                 (col_span, row_span) = (1, 1);
             } else {
-                budget -= cost;
+                *budget -= cost;
             }
             row.push(cell.text.clone());
             row.resize(start + col_span, String::new());
@@ -906,7 +965,7 @@ fn lay_out_table_cells(cells: Vec<TableCell>, columns: usize) -> Vec<Vec<String>
     if !row.is_empty() {
         grid.push(row);
     }
-    grid
+    (grid, dropped)
 }
 
 impl Plugin for AsciiDocExtractor {
@@ -955,7 +1014,11 @@ impl InternalDocumentExtractor for AsciiDocExtractor {
         let decoded_lossily = outcome.replaced_characters;
         let source = normalize_line_endings(crate::utils::strip_bom(&outcome.text));
 
-        let parsed = AsciiDocParser::new(&source).parse();
+        let max_table_cells = config
+            .security_limits
+            .as_ref()
+            .map_or_else(|| SecurityLimits::default().max_table_cells, |l| l.max_table_cells);
+        let parsed = AsciiDocParser::with_table_span_budget(&source, max_table_cells).parse();
         let mut document = parsed.document;
         document.mime_type = mime_type.to_string();
         if decoded_lossily {
