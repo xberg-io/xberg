@@ -68,7 +68,7 @@ impl Frame {
 fn uniform_frame(api: &TesseractAPI, dimensions: (u32, u32), limit: usize) -> Option<Frame> {
     let iterator = api.get_page_iterator().ok()?;
     iterator.begin().ok()?;
-    let mut agreed = None;
+    let mut blocks = Vec::new();
     for _ in 0..limit {
         if !matches!(
             iterator.block_type().ok()?,
@@ -88,9 +88,9 @@ fn uniform_frame(api: &TesseractAPI, dimensions: (u32, u32), limit: usize) -> Op
             deskew,
             "Recognized text-block orientation"
         );
-        agreed = Some(agree(agreed, (orientation, direction, order, deskew))?);
+        blocks.push((orientation, direction, order, deskew));
         if !iterator.next(TessPageIteratorLevel::RIL_BLOCK).ok()? {
-            return Some(Frame {
+            return agreed_orientation(&blocks).map(|orientation| Frame {
                 orientation,
                 width: dimensions.0,
                 height: dimensions.1,
@@ -98,6 +98,16 @@ fn uniform_frame(api: &TesseractAPI, dimensions: (u32, u32), limit: usize) -> Op
         }
     }
     None
+}
+
+type BlockEvidence = (TessOrientation, TessWritingDirection, TessTextlineOrder, f32);
+
+/// The one non-upright orientation that every block reports. `None` for no block, for one upright
+/// block, and for blocks that disagree: a majority is not proof for the page.
+fn agreed_orientation(blocks: &[BlockEvidence]) -> Option<TessOrientation> {
+    blocks
+        .iter()
+        .try_fold(None, |agreed, block| agree(agreed, *block).map(Some))?
 }
 
 fn agree(
@@ -116,6 +126,8 @@ fn agree(
 pub(super) struct Oriented {
     pub(super) tables: Option<Vec<OcrTable>>,
     pub(super) page_down: bool,
+    /// Every text block reports the same turn, so the page is not upright.
+    pub(super) turned: bool,
 }
 
 pub(super) fn tables(
@@ -129,6 +141,7 @@ pub(super) fn tables(
     let none = Oriented {
         tables: None,
         page_down: false,
+        turned: false,
     };
     let byte_limit = MAX_ORIENTED_TSV_BYTES.min(limits.max_content_size);
     let word_limit = MAX_ORIENTED_WORDS.min(limits.max_iterations);
@@ -146,6 +159,7 @@ pub(super) fn tables(
     Oriented {
         tables: table_in_frame(frame, tsv, original, config, limits, byte_limit),
         page_down: frame.orientation == TessOrientation::ORIENTATION_PAGE_DOWN,
+        turned: true,
     }
 }
 
@@ -258,6 +272,37 @@ fn exact_inventory(words: &[HocrWord], table: &[Vec<String>]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn block(orientation: TessOrientation) -> BlockEvidence {
+        (
+            orientation,
+            TessWritingDirection::WRITING_DIRECTION_LEFT_TO_RIGHT,
+            TessTextlineOrder::TEXTLINE_ORDER_TOP_TO_BOTTOM,
+            0.0,
+        )
+    }
+
+    #[test]
+    fn a_page_is_turned_only_when_every_block_reports_the_same_turn() {
+        use TessOrientation::{
+            ORIENTATION_PAGE_LEFT as LEFT, ORIENTATION_PAGE_RIGHT as RIGHT, ORIENTATION_PAGE_UP as UP,
+        };
+        let blocks = |orientations: &[TessOrientation]| orientations.iter().copied().map(block).collect::<Vec<_>>();
+        assert_eq!(agreed_orientation(&blocks(&[LEFT, LEFT])), Some(LEFT));
+        assert_eq!(agreed_orientation(&blocks(&[LEFT])), Some(LEFT));
+        assert_eq!(
+            agreed_orientation(&blocks(&[LEFT, LEFT, UP])),
+            None,
+            "one upright block"
+        );
+        assert_eq!(
+            agreed_orientation(&blocks(&[UP, LEFT, LEFT])),
+            None,
+            "one upright block first"
+        );
+        assert_eq!(agreed_orientation(&blocks(&[LEFT, RIGHT])), None, "two different turns");
+        assert_eq!(agreed_orientation(&[]), None, "no block proves nothing");
+    }
 
     fn word(text: &str, left: u32, top: u32) -> HocrWord {
         HocrWord {

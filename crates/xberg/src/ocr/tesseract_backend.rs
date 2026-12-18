@@ -794,14 +794,14 @@ impl TesseractBackend {
         } else {
             select_byte_read_elements(&mut ocr_result, config)
         };
-        let page_down = take_recognition_page_down(&mut ocr_result.metadata);
+        let markers = take_recognition_markers(&mut ocr_result.metadata);
         strip_ocr_scratch_metadata_keys(&mut ocr_result.metadata);
 
         let mut additional = AHashMap::new();
         for (key, value) in ocr_result.metadata {
             additional.insert(Cow::Owned(key), value);
         }
-        restore_recognition_page_down(&mut additional, page_down);
+        restore_recognition_markers(&mut additional, markers);
 
         let metadata = crate::types::Metadata {
             format: Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata {
@@ -917,7 +917,7 @@ impl OcrBackend for TesseractBackend {
         let image_preprocessing = extract_image_preprocessing_metadata(&mut ocr_result.metadata);
 
         let processing_warnings = warnings_from_ocr_metadata(&ocr_result.metadata);
-        let page_down = take_recognition_page_down(&mut ocr_result.metadata);
+        let markers = take_recognition_markers(&mut ocr_result.metadata);
         strip_ocr_scratch_metadata_keys(&mut ocr_result.metadata);
         let ocr_elements = select_output_ocr_elements(ocr_result.ocr_elements.take(), config);
 
@@ -925,7 +925,7 @@ impl OcrBackend for TesseractBackend {
         for (key, value) in ocr_result.metadata {
             additional.insert(Cow::Owned(key), value);
         }
-        restore_recognition_page_down(&mut additional, page_down);
+        restore_recognition_markers(&mut additional, markers);
 
         let metadata = crate::types::Metadata {
             format: Some(crate::types::FormatMetadata::Ocr(crate::types::OcrMetadata {
@@ -1296,19 +1296,22 @@ mod page_down_request {
     }
 }
 
-fn take_recognition_page_down(metadata: &mut std::collections::HashMap<String, serde_json::Value>) -> bool {
-    let marked = metadata
-        .remove(crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY)
-        .is_some();
-    marked && page_down_request::requested()
+/// The page-orientation markers of the recognition read, which only the orientation retry sees.
+const RECOGNITION_MARKER_KEYS: [&str; 2] = [
+    crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY,
+    crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY,
+];
+
+fn take_recognition_markers(metadata: &mut std::collections::HashMap<String, serde_json::Value>) -> [bool; 2] {
+    let requested = page_down_request::requested();
+    RECOGNITION_MARKER_KEYS.map(|key| metadata.remove(key).is_some() && requested)
 }
 
-fn restore_recognition_page_down(additional: &mut AHashMap<Cow<'static, str>, serde_json::Value>, marked: bool) {
-    if marked {
-        additional.insert(
-            Cow::Borrowed(crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_DOWN_METADATA_KEY),
-            serde_json::Value::Bool(true),
-        );
+fn restore_recognition_markers(additional: &mut AHashMap<Cow<'static, str>, serde_json::Value>, marked: [bool; 2]) {
+    for (key, marked) in RECOGNITION_MARKER_KEYS.into_iter().zip(marked) {
+        if marked {
+            additional.insert(Cow::Borrowed(key), serde_json::Value::Bool(true));
+        }
     }
 }
 
@@ -2713,13 +2716,31 @@ mod tests {
             )])
         };
         let mut caller = marked();
-        assert!(!take_recognition_page_down(&mut caller));
+        assert_eq!(take_recognition_markers(&mut caller), [false, false]);
         assert!(caller.is_empty(), "a caller never sees the marker, whatever its config");
         let mut retry = marked();
-        assert!(page_down_request::requesting(async { take_recognition_page_down(&mut retry) }).await);
+        assert_eq!(
+            page_down_request::requesting(async { take_recognition_markers(&mut retry) }).await,
+            [true, false]
+        );
         assert!(retry.is_empty());
+        let mut turned = std::collections::HashMap::from([(
+            crate::ocr_metadata_keys::OCR_RECOGNITION_PAGE_TURNED_METADATA_KEY.to_string(),
+            serde_json::Value::Bool(true),
+        )]);
+        assert_eq!(
+            page_down_request::requesting(async { take_recognition_markers(&mut turned) }).await,
+            [false, true]
+        );
+        assert_eq!(
+            take_recognition_markers(&mut std::collections::HashMap::new()),
+            [false, false]
+        );
         let mut unmarked = std::collections::HashMap::new();
-        assert!(!page_down_request::requesting(async { take_recognition_page_down(&mut unmarked) }).await);
+        assert_eq!(
+            page_down_request::requesting(async { take_recognition_markers(&mut unmarked) }).await,
+            [false, false]
+        );
     }
 
     /// #354: `word_iterator_skipped_count` is pipeline plumbing consumed by
