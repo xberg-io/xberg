@@ -86,7 +86,12 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         data = json.loads((self.checked(XBERG_PLANT_LOSS="a.txt") / "findings.json").read_text())
         (row,) = data["rows"]
         assert (row["path"], row["mime"], row["kind"]) == ("a.txt", "text/plain", "lost")
-        assert row["lost_words"] == [["possible", 1]]
+        assert (row["real_words"], row["noise_words"], row["lost_real"], row["lost_noise"]) == (
+            [["possible", 1]],
+            [],
+            1,
+            0,
+        )
         assert data["reference"] == {"commit": "b" * 40}
         assert "a.txt" in data["ok"]
 
@@ -98,7 +103,7 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         titles = [i["title"] for i in filed]
         night = "bug(ci): nightly corpus regressions of 17 Dec 2026"  # the day of the fixed `created_at` of the run
         assert titles == ["bug(ci): word regressions on main", night, "bug(txt): 1 TXT document loses words"]
-        assert "a.txt: lost 1 words: possible x1" in filed[2]["body"]
+        assert "- `a.txt`: real: possible; noise: none" in filed[2]["body"]
         attached = [w for w in writes if w["argv"][3].endswith("/sub_issues")]
         number = {  # the fake gives a new issue the position of its call in the log, counted from one
             c["input"]["title"]: str(at + 1)
@@ -113,9 +118,14 @@ class ReportTests(FIXTURE.CheckCase):  # type: ignore[misc]
         assert (done.returncode, self.writes()) == (0, []), done.stderr
         assert self.calls(), "the report reads the open issues first"
 
-    def test_should_file_nothing_off_main_or_for_a_manual_run(self) -> None:
+    def test_should_file_nothing_off_main_or_for_a_manual_run_that_rebaselines(self) -> None:
         out = self.checked(XBERG_PLANT_LOSS="a.txt")
-        for env in ({"GITHUB_REF": "refs/heads/topic"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+        manual = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
+        for env in (
+            {"GITHUB_REF": "refs/heads/topic"},
+            {**manual, "GITHUB_REF": "refs/heads/topic"},
+            {**manual, "REBASELINE": "true"},
+        ):
             done = self.report(out, **env)
             assert (done.returncode, "SKIP" in done.stdout, self.calls()) == (0, True, [])
         assert self.report(out).returncode == 0

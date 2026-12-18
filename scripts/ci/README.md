@@ -121,6 +121,69 @@ setup_all_library_paths
 
 - `run-lint.sh` - Run all linting and validation checks via Task
 
+### Corpus word check (`corpus-baseline.py`)
+
+The nightly workflow `ci-corpus-baseline.yaml` reads every test document and compares its words with the reference.
+The `report` command of `corpus-baseline.py` files the losses as issues. Keep the format below when you change the
+reporter. The tests in `test_corpus_report_flow.py` check it.
+
+#### Which runs report
+
+- A `schedule` run on main reports.
+- A `workflow_dispatch` run on main reports when it does not rebaseline. It is a complete run, so it reconciles, files,
+  updates the bodies and closes like the nightly run. Use `gh workflow run ci-corpus-baseline.yaml --ref main` to start one.
+- A `workflow_dispatch` run with `rebaseline` compares nothing and files nothing.
+- A `push` run on main only adds new issues. Only a complete run changes or closes an issue.
+- A manual run and the nightly run of one day use the same summary issue for that night.
+
+#### Issue body
+
+The reporter writes the body again, in place, each time the group changes. The body always shows the current state:
+
+1. One summary line: the number of documents, the format, the first bad commit with its date, the real words lost
+   (with the number of numbers among them), the noise tokens lost, and the trend of the last change.
+2. A table of the 10 worst documents: document, real words lost, noise lost, and at most 5 example words.
+   The table counts the other documents in a last row.
+3. The full word lists in a collapsed `<details>` block, one line for each document.
+4. The steps to reproduce, the last commit without the losses, the commits between the two, and the run.
+
+The state of the group is in a hidden marker at the end of the body. The reporter reads it on the next run.
+
+#### Change comment
+
+A comment is one short note, never a list of words. It names the commit and the day, the documents that recovered,
+the documents that got worse or lost fewer words (at most 10 names for each group), and the size of the group now:
+
+> At a1431fc (17 Dec): 3 documents read all their words again: 10075815, 138102346 and nougat_047. None got worse.
+> Now 28 documents, 312 real words.
+
+The note says "1 document reads all its words again" for one document and "N documents read all their words again" for more.
+
+A run that changes nothing writes no comment. A group filed in an older form is rewritten once into this form,
+with no comment unless a document recovered.
+
+#### Real words and noise
+
+A lost token is a real word or noise, counted apart. The rule uses the word lists of the `wordfreq` package
+(`is_noise`):
+
+- A number is real. The summary line shows how many of the real words are numbers, as `(N numbers)`.
+- Any other token is real only when all of these hold. Otherwise it is noise.
+  - It is made of letters (any Unicode letter), with an inner apostrophe or hyphen at most.
+  - No letter repeats three times in a row.
+  - It has more than one letter. A token of one letter is noise in every language, `a` and `I` included.
+  - A word of 2 or 3 letters has `zipf_frequency(token.lower(), language) >= 4.0`. A longer word has a value of
+    `>= 1.5`. The language is one of `en`, `de`, `fr`, `es`, `it`, `pt` and `nl`.
+
+The package is pinned in `scripts/ci/corpus-baseline/python-requirements.txt`. On a workstation, run
+`python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt` before `corpus-baseline.py run`. The test
+job and the check job of the workflow install it. The tests that run in one process replace the lists with a small
+stand-in, so they need no package.
+
+The word lists contain short strings (`ee`, `rrr`, `coo`) that are rare, so a short token needs a high rating.
+A noise token is still counted and listed. The example words in the table are the most lost words of a document: words of 4 or more letters first, then shorter
+words, then numbers. `findings.json` keeps both counts for each document.
+
 ## Features
 
 ### Error Handling

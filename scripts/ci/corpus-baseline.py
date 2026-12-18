@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whole-document word check of every test document. Standard library only.
+"""Whole-document word check of every test document. Standard library, and wordfreq for `run`.
 
   corpus-baseline.py run --exe E --root TD --out DIR [--reference DIR [--require-reference]] [--shard I/N] [--only F]
                          [--ledger F] [--jobs N]
@@ -27,8 +27,9 @@ the last good nightly run.
 `run` also writes `findings.json` to `--out`: one row for each regressed document (its MIME type, the kind of the
 regression and the first lost words), the documents that read `ok`, and the findings that fail a whole run. `report`
 reads the `findings.json` of the shards and keeps the issues of the repository in step: one issue for each MIME type
-and first red commit, listed under one epic. It writes only for a nightly or post-push run on main, and needs
-`GH_TOKEN` and the `gh` CLI.
+and first red commit, listed under one epic. It writes only for a nightly, a manual (without `rebaseline`) or a post-push
+run on main, and needs `GH_TOKEN` and the `gh` CLI. A row counts the real words and the noise tokens that a document
+lost apart (`is_noise`, with the word lists of the wordfreq package). The issue format is in scripts/ci/README.md.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ import argparse
 import base64
 import concurrent.futures as cf
 import fnmatch
+import functools
 import hashlib
 import json
 import os
@@ -50,6 +52,7 @@ import time
 import unicodedata
 import zlib
 from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -79,6 +82,47 @@ Record = dict[str, Any]
 
 def words_of(text: str) -> Counter[str]:
     return Counter(WORD.findall(unicodedata.normalize("NFC", text)))
+
+
+# A token is a real word when the word-frequency lists of one of these languages know it at this Zipf level. ~keep
+WORD_LANGUAGES = ("en", "de", "fr", "es", "it", "pt", "nl")
+MIN_ZIPF = 1.5
+WORDFREQ_HELP = "wordfreq is missing. Run: python3 -m pip install -r scripts/ci/corpus-baseline/python-requirements.txt"
+
+
+@functools.cache
+def frequency() -> Callable[[str, str], float]:
+    """The `zipf_frequency` of the wordfreq package. The tests of this script replace this function with a stand-in."""
+    try:
+        from wordfreq import zipf_frequency
+    except ImportError:
+        sys.exit(WORDFREQ_HELP)
+    return zipf_frequency
+
+
+LETTERS = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+SHORT_LETTERS = 3
+SHORT_MIN_ZIPF = 4.0
+
+
+def is_noise(word: str) -> bool:
+    """Whether a lost token is noise. A number is real. Any other token is real only when all of these hold.
+
+    It is made of letters, with an inner apostrophe or hyphen at most. No letter repeats three times in a row. A word
+    of 2 or 3 letters is rated 4.0 or more in a word list, and a longer word 1.5 or more. A token of one letter is
+    always noise, in every language.
+    """
+    if word.isdigit():
+        return False
+    lower = word.lower()
+    if not LETTERS.fullmatch(lower) or re.search(r"(.)\1\1", lower):
+        return True
+    letters = len(re.sub(r"['’-]", "", lower))
+    if letters == 1:
+        return True
+    floor = SHORT_MIN_ZIPF if letters <= SHORT_LETTERS else MIN_ZIPF
+    zipf = frequency()
+    return not any(zipf(lower, lang) >= floor for lang in WORD_LANGUAGES)
 
 
 def tsv_of(counts: Counter[str]) -> str:
@@ -310,13 +354,23 @@ def read_ledger(path: str | Path | None) -> Ledger:
 def regression_row(f: str, ref: dict[str, Record], now: Record | None, kind: str, lost: dict[str, int]) -> Record:
     """One document that regressed. The MIME type is the one of this run, else the one of the reference, else none."""
     mime = next((m for m in (now and now["mime"], ref[f]["mime"]) if m and m != NO_MIME), None)
-    top = sorted(lost.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]
+    real = {w: n for w, n in lost.items() if not is_noise(w)}
+    noise = {w: n for w, n in lost.items() if w not in real}
+
+    def top(words: dict[str, int]) -> list[list[Any]]:
+        return [list(w) for w in sorted(words.items(), key=lambda kv: (-kv[1], kv[0]))[:WORDS_PER_ROW]]
+
     return {
         "path": f,
         "mime": mime,
         "kind": kind,
-        "lost_words": [list(w) for w in top],
-        "lost_distinct": len(lost),
+        "lost_real": sum(real.values()),
+        "lost_noise": sum(noise.values()),
+        "lost_numbers": sum(n for w, n in real.items() if w.isdigit()),
+        "real_words": top(real),
+        "noise_words": top(noise),
+        "real_distinct": len(real),
+        "noise_distinct": len(noise),
         "lost_total": sum(lost.values()) if kind == "lost" else ref[f]["words"],
         "reference_commit": None,
     }
@@ -611,6 +665,11 @@ def short_day(day: str) -> str:
     return f"{int(day[8:10])} {MONTHS[int(day[5:7]) - 1][:3]} {day[:4]}"
 
 
+def day_month(day: str) -> str:
+    """`2026-12-17` as `17 Dec`, for the body and the comments of a group, which sit by a commit."""
+    return short_day(day)[:-5]
+
+
 def night_day(issue: Record) -> str | None:
     """The day of a summary issue, from its marker, as `2026-12-17`; None for any other issue."""
     m = NIGHT_MARK.search(issue["body"])
@@ -626,72 +685,188 @@ def commit_link(repo: str, sha: str) -> str:
     return f"[{sha[:7]}](https://github.com/{repo}/commit/{sha})"
 
 
-def group_title(mime: str, rows: list[Record]) -> str:
-    """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit."""
-    kinds = {r["kind"] for r in rows}
-    n = len(rows)
-    phrase = KIND_PHRASE[next(iter(kinds))][n != 1] if len(kinds) == 1 else "regress" if n != 1 else "regresses"
-    scope = title_scope(mime, [r["path"] for r in rows])
+def group_phrase(kinds: set[str], n: int) -> str:
+    """The verb of a group title: `lose words` when every document lost words, else `regress`."""
+    if len(kinds) == 1:
+        return KIND_PHRASE[next(iter(kinds))][n != 1]
+    return "regress" if n != 1 else "regresses"
+
+
+def group_title(mime: str, docs: dict[str, str]) -> str:
+    """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
+    n = len(docs)
+    scope = title_scope(mime, list(docs))
     noun = "document" if n == 1 else "documents"
-    return f"bug({scope}): {n} {scope.upper()} {noun} {phrase}"
+    return f"bug({scope}): {n} {scope.upper()} {noun} {group_phrase(set(docs.values()), n)}"
 
 
 def row_digest(r: Record) -> str:
-    flat = [r["path"], r["kind"], r["lost_total"], r["lost_distinct"], r["lost_words"]]
+    flat = [r["path"], r["kind"], r["lost_total"], r["lost_real"], r["lost_noise"], r["real_words"], r["noise_words"]]
     return hashlib.sha256(json.dumps(flat).encode()).hexdigest()[:16]
 
 
+# The table shows this many documents, worst first; the rest are counted. The example words of a document: this many. ~keep
+TABLE_ROWS = 10
+EXAMPLE_WORDS = 5
+NAMES_LISTED = 10
+
+
+def row_counts(r: Record) -> list[Any]:
+    """What the table of the body keeps of a document: real words lost, noise lost, example words, numbers lost."""
+    return [r["lost_real"], r["lost_noise"], example_words(r["real_words"]), r["lost_numbers"]]
+
+
+def example_words(words: list[list[Any]]) -> list[str]:
+    """The example words of a document, by count: words of 4 letters or more first, then shorter words, then numbers."""
+    names = [w for w, _ in words]
+    long = [w for w in names if not w.isdigit() and len(w) >= 4]
+    short = [w for w in names if not w.isdigit() and len(w) < 4]
+    return (long + short + [w for w in names if w.isdigit()])[:EXAMPLE_WORDS]
+
+
+def plural(n: int, one: str, many: str | None = None) -> str:
+    return f"{n} {one if n == 1 else many or one + 's'}"
+
+
+def word_list(words: list[list[Any]], distinct: int) -> str:
+    """`Innovation ×2, the ×2, Action`: a word seen once has no count; the words that the row cut are counted."""
+    if not words:
+        return "none"
+    shown = ", ".join(w if n == 1 else f"{w} ×{n}" for w, n in words)
+    return shown + (f" and {distinct - len(words)} more" if distinct > len(words) else "")
+
+
 def doc_line(r: Record) -> str:
+    """The line of a document in the collapsed list of the body."""
     if r["kind"] != "lost":
-        return f"{r['path']}: {r['kind']}"
-    shown = ", ".join(f"{w} x{n}" for w, n in r["lost_words"])
-    more = r["lost_distinct"] - len(r["lost_words"])
-    return f"{r['path']}: lost {r['lost_total']} words: {shown}" + (f" and {more} more words" if more > 0 else "")
+        return f"- `{r['path']}`: {r['kind']}"
+    real = word_list(r["real_words"], r["real_distinct"])
+    return f"- `{r['path']}`: real: {real}; noise: {word_list(r['noise_words'], r['noise_distinct'])}"
 
 
-FILES_HEAD = "### Relevant files and configuration\n\n```text\n"
-CONFIG_LINE = "config: scripts/ci/corpus-baseline/config.json"
+def short_path(path: str, width: int = 44) -> str:
+    """The path, with the middle of a long name cut out: `algebra_topology_…_math_deep.pdf`."""
+    if len(path) <= width:
+        return path
+    keep = (width - 1) // 2
+    return f"{path[:keep]}…{path[-(width - 1 - keep) :]}"
+
+
+def names(paths: list[str]) -> str:
+    """The names of documents in a sentence: the file name without its extension, else the path when two are alike."""
+    stems = [p.rsplit("/", 1)[-1].rsplit(".", 1)[0] for p in paths]
+    items = [s if stems.count(s) == 1 else p for s, p in zip(stems, paths, strict=True)]
+    more = len(items) - NAMES_LISTED
+    if more > 0:
+        return ", ".join(items[:NAMES_LISTED]) + f" and {more} more"
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} and {items[-1]}"
+
+
+def examples_cell(counts: list[Any] | None, kind: str) -> str:
+    if counts is None:
+        return "not read in this run"
+    if kind != "lost":
+        return KIND_PHRASE[kind][0]
+    words = counts[2]
+    if not words:
+        return "none"
+    return ("numbers " if all(w.isdigit() for w in words) else "") + ", ".join(words)
+
+
+def trend_sentence(trend: Record | None) -> str:
+    """`The trend is better: 3 documents recovered at a1431fc (17 Dec).` The trend is that of the last change."""
+    if not trend:
+        return ""
+    parts = []
+    if trend["recovered"]:
+        parts.append(f"{plural(trend['recovered'], 'document')} recovered")
+    if trend["worse"]:
+        parts.append(f"{trend['worse']} got worse")
+    if trend["better"]:
+        parts.append(f"{trend['better']} lost fewer words")
+    good, bad = trend["recovered"] + trend["better"], trend["worse"]
+    verdict = "mixed" if good and bad else "better" if good else "worse" if bad else "flat"
+    what = ", ".join(parts) if parts else "no document changed in its total"
+    return f" The trend is {verdict}: {what} at {trend['sha']} ({day_month(trend['day'])})."
+
+
+DETAILS_OPEN = "<details><summary>Full word lists</summary>\n\n"
+DETAILS_CLOSE = "\n\n</details>"
 
 
 def listed_lines(body: str, paths: list[str]) -> dict[str, str]:
     """The lines that an earlier body lists for these documents; a document that the list cut has none."""
-    listed = body.partition(FILES_HEAD)[2].partition(f"\n{CONFIG_LINE}")[0].split("\n")
-    return {p: line for p in paths for line in listed if line.startswith(f"{p}: ")}
+    listed = body.partition(DETAILS_OPEN)[2].partition(DETAILS_CLOSE)[0].split("\n")
+    return {p: line for p in paths for line in listed if line.startswith(f"- `{p}`: ")}
+
+
+def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
+    """The line of a group issue that tells a reader what broke, how much, since when, and which way it goes."""
+    docs = state["docs"]
+    counts = state["counts"]
+    real = sum(c[0] for c in counts.values() if c)
+    noise = sum(c[1] for c in counts.values() if c)
+    numbers = sum(c[3] for c in counts.values() if c)
+    scope = title_scope(mime, list(docs))
+    noun = f"{len(docs)} {scope.upper()} {'document' if len(docs) == 1 else 'documents'}"
+    since = state.get("since") or state["night"]
+    verb = group_phrase(set(docs.values()), len(docs))
+    text = f"**{noun} {verb} since {commit_link(a.repo, state['red'])} ({day_month(since)}).**"
+    lost = [p for p, k in docs.items() if k == "lost"]
+    if lost:
+        figures = f" ({plural(numbers, 'number')})" if numbers else ""
+        text += f" {plural(real, 'real word')}{figures} and {plural(noise, 'noise token')} are lost."
+    if len(lost) < len(docs):
+        text += f" {plural(len(docs) - len(lost), 'document')} no longer read."
+    return text + trend_sentence(state.get("trend"))
+
+
+def group_table(state: Record) -> str:
+    docs, counts = state["docs"], state["counts"]
+    order = sorted(docs, key=lambda p: (-(counts[p] or [0])[0], -(counts[p] or [0, 0])[1], p))
+    rows = ["| Document | Real words lost | Noise lost | Example real words |", "|---|---|---|---|"]
+    for p in order[:TABLE_ROWS]:
+        c = counts[p]
+        lost = docs[p] == "lost" and c is not None
+        cells = [
+            f"`{short_path(p)}`",
+            str(c[0]) if lost else "-",
+            str(c[1]) if lost else "-",
+            examples_cell(c, docs[p]),
+        ]
+        rows.append("| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |")
+    if len(order) > TABLE_ROWS:
+        rows.append(f"| … {len(order) - TABLE_ROWS} more | | | |")
+    return "\n".join(rows)
 
 
 def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: Record) -> str:
-    """The body of a group issue in the form of the bug template.
+    """The body of a group issue, written again in place whenever the group changes.
 
-    The state names every document of the group; `lines` holds the line of each document that is listed. The list
-    shrinks to fit the budget and counts the documents that it leaves out.
+    One summary line, a table of the worst documents, the full word lists in a collapsed block, and the steps to
+    reproduce. The state names every document of the group; `lines` holds the line of each document that is listed.
+    The list shrinks to fit the budget and counts the documents that it leaves out.
     """
     docs = len(state["docs"])
     listed = [lines[p] for p in sorted(lines)]
-    found = f"The corpus word check found this on {short_day(state['night'])}. " if state.get("night") else ""
     count = state["between"]
     between = f"{count} commits are between the two" if isinstance(count, int) else "The commits between the two"
-    start = (
-        f"{docs} documents of the format {mime} regress against the reference. {found}"
-        f"The last commit without these losses is {commit_link(a.repo, state['ref'])}. "
-        f"The first commit with them is {commit_link(a.repo, state['red'])}. "
-        f"{between}: "
-        f"https://github.com/{a.repo}/compare/{state['ref']}...{state['red']}. The run: {a.run_url}."
+    ref, red = state["ref"], state["red"]
+    start = f"{group_summary(a, mime, state)}\n\n{group_table(state)}\n\n"
+    repro = (
+        f"**To reproduce:** build the CLI at {commit_link(a.repo, red)}, then run "
+        f"`xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
+        f"--format json`.\n\n"
+        f"The last commit without these losses is {commit_link(a.repo, ref)}. {between}: "
+        f"https://github.com/{a.repo}/compare/{ref}...{red}. The run: {a.run_url}.\n"
     )
-    tail = (
-        f"\n<!-- corpus-regression: {mime} {state['red']} -->\n"
-        f"<!-- corpus-regression-state: {encode_state(state)} -->\n"
-    )
+    tail = f"\n<!-- corpus-regression: {mime} {red} -->\n<!-- corpus-regression-state: {encode_state(state)} -->\n"
     for limit in range(len(listed), -1, -25):
         shown = listed[:limit]
         if docs > limit:
-            shown.append(f"and {docs - limit} more documents")
-        files = "\n".join([*shown, CONFIG_LINE, f"run: {a.run_url}"])
-        body = (
-            f"### Description\n\n{start}\n\n"
-            f"### Steps to reproduce\n\nBuild the CLI at {state['red']} and run:\n\n```\n"
-            f"xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
-            f"--format json\n```\n\n{FILES_HEAD}{files}\n```\n"
-        )
+            shown.append(f"- and {docs - limit} more documents")
+        details = f"{DETAILS_OPEN}{chr(10).join(shown)}{DETAILS_CLOSE}\n\n" if shown else ""
+        body = f"{start}{details}{repro}"
         if len(body) + len(tail) < BODY_BUDGET:
             return body + tail
     sys.exit("a group does not fit one issue body")
@@ -934,58 +1109,116 @@ class Reporter:
                 self.comment(run_issues[0], text)
 
     def update_group(self, issue: Record, state: Record, owner: dict[str, int], prev: str | None) -> None:
-        """Close the group when every document reads again, or comment and rewrite it when a read document changed.
+        """Close the group when every document reads again, or write its body again when a read document changed.
 
-        A document that the run did not read keeps its last state and never counts as a change.
+        A document that the run did not read keeps its last state and never counts as a change. The body is written
+        in place and always shows the current state; the comment is a short note of what changed. A group filed in
+        an earlier form has no counts, so its body is written again in the new form with no comparison and no
+        comment, unless a document recovered.
         """
         by_path = {r["path"]: r for r in self.rows}
         mine = [by_path[p] for p in by_path if owner.get(p) == issue["number"]]
         gone = sorted(p for p in state["docs"] if p in self.ok and p not in by_path)
         kept = sorted(p for p in state["docs"] if p not in gone and p not in by_path)
-        changed = [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
+        legacy = "counts" not in state
+        before = state.get("counts", {})
+        changed = [] if legacy else [r for r in mine if row_digest(r) != state["rows"].get(r["path"])]
         short = self.a.commit[:7]
         if not mine and not kept:
             low = prev or state["red"]
             link = f"https://github.com/{self.a.repo}/compare/{low}...{self.a.commit}"
             text = f"Every document reads its words again at {short}. The fix landed after {low[:7]} and up to {short}:"
             self.close(issue, f"{text} {link}", "completed")
-        elif gone or changed:
-            lines = [f"The group changed at {short}."]
-            if gone:
-                lines += ["These documents read their words again:", *[f"- {p}" for p in gone]]
-            lines += [f"- {doc_line(r)}" for r in changed]
-            self.comment(issue, "\n".join(lines))
+        elif gone or changed or legacy:
             docs = {**{p: state["docs"][p] for p in kept}, **{r["path"]: r["kind"] for r in mine}}
-            new = {**state, "docs": docs}
+            counts = {p: before.get(p) for p in kept} | {r["path"]: row_counts(r) for r in mine}
+            worse, better, other = [], [], []
+            for r in changed:
+                old = before.get(r["path"])
+                now = row_counts(r)
+                if not old or old[:2] == now[:2]:
+                    other.append(r["path"])
+                elif now[:2] > old[:2]:
+                    worse.append(r["path"])
+                else:
+                    better.append(r["path"])
+            trend = None
+            if gone or changed:
+                trend = {
+                    "sha": short,
+                    "day": self.day,
+                    "recovered": len(gone),
+                    "worse": len(worse),
+                    "better": len(better),
+                }
+            new = {**state, "docs": docs, "counts": counts, "trend": trend or state.get("trend")}
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
-            self.call("PATCH", f"issues/{issue['number']}", {"body": group_body(self.a, state["mime"], listed, new)})
+            title = group_title(state["mime"], docs)
+            self.call(
+                "PATCH",
+                f"issues/{issue['number']}",
+                {"title": title, "body": group_body(self.a, state["mime"], listed, new)},
+            )
+            if gone or changed:
+                self.comment(issue, self.change_note(new, gone, worse, better, other, compared=not legacy))
+
+    def change_note(
+        self, state: Record, gone: list[str], worse: list[str], better: list[str], other: list[str], *, compared: bool
+    ) -> str:
+        """The comment of a change: what recovered and what got worse, and where the group stands now.
+
+        A group of the old form has no earlier counts, so `compared` is false and the note does not say that none
+        got worse.
+        """
+        parts = []
+        if gone:
+            verb = "reads all its words" if len(gone) == 1 else "read all their words"
+            parts.append(f"{plural(len(gone), 'document')} {verb} again: {names(gone)}.")
+        if worse:
+            parts.append(f"{plural(len(worse), 'document')} got worse: {names(worse)}.")
+        elif gone and compared:
+            parts.append("None got worse.")
+        if better:
+            parts.append(f"{plural(len(better), 'document')} lost fewer words: {names(better)}.")
+        if other:
+            parts.append(f"{plural(len(other), 'document')} changed: {names(other)}.")
+        real = sum(c[0] for c in state["counts"].values() if c)
+        now = f"Now {plural(len(state['docs']), 'document')}, {plural(real, 'real word')}."
+        return f"At {self.a.commit[:7]} ({day_month(self.day)}): {' '.join(parts)} {now}"
 
     def open_groups(self, fresh: dict[str, list[Record]], ref: str) -> list[str]:
         """File one issue for each MIME type with a new regression, largest group first; return the types left over."""
         order = sorted(fresh.items(), key=lambda kv: (-len(kv[1]), kv[0]))
         for mime, group in order[: self.a.limit]:
-            between = self.commits_between(ref, self.a.commit)
+            between, since = self.compare_info(ref, self.a.commit)
             state = {
                 "mime": mime,
                 "ref": ref,
                 "red": self.a.commit,
                 "between": between,
                 "night": self.day,
+                "since": since or self.day,
                 "docs": {r["path"]: r["kind"] for r in group},
                 "rows": {r["path"]: row_digest(r) for r in group},
+                "counts": {r["path"]: row_counts(r) for r in group},
+                "trend": None,
             }
-            title = group_title(mime, group)
+            title = group_title(mime, state["docs"])
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
 
-    def commits_between(self, low: str, high: str) -> Any:
+    def compare_info(self, low: str, high: str) -> tuple[Any, str | None]:
+        """The number of commits between two commits, and the day of the newest one when the compare lists them all."""
         try:
-            return self.call("GET", f"compare/{low}...{high}")["total_commits"]
+            data = self.call("GET", f"compare/{low}...{high}")
         except GhError:
-            return "unknown"
+            return "unknown", None
+        total, commits = data["total_commits"], data.get("commits") or []
+        day = commits[-1]["commit"]["committer"]["date"][:10] if len(commits) == total else None
+        return total, day
 
     def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
         """Write the epic. `applied` is the last commit that a whole run applied; a push leaves it as it was."""
@@ -1080,13 +1313,20 @@ class Reporter:
 def cmd_report(a: argparse.Namespace) -> int:
     """File, update and close the issues of the word regressions that the findings of the shards name.
 
-    Only a nightly or post-push run on main files anything. The shards of the run, whole, are the ones that wrote
-    `findings.json`; a run that lacks a shard, reads nothing or compares with two references fails as a whole.
+    Only a nightly, a manual or a post-push run on main files anything. A manual run counts as a nightly run, because
+    it is a complete run that compares with the reference, unless it rebaselines: a rebaseline run compares nothing,
+    so it files nothing. Only a complete run reconciles the issues; a push run only adds. The shards of the run, whole,
+    are the ones that wrote `findings.json`; a run that lacks a shard, reads nothing or compares with two references
+    fails as a whole.
     """
     on_main = os.environ.get("GITHUB_REF") == "refs/heads/main"
     event = os.environ.get("GITHUB_EVENT_NAME")
-    if event not in ("schedule", "push") or not on_main:
-        print("SKIP the report files only for a nightly or post-push run on main")
+    rebaseline = os.environ.get("REBASELINE") == "true"
+    if event not in ("schedule", "workflow_dispatch", "push") or not on_main:
+        print("SKIP the report files only for a nightly, manual or post-push run on main")
+        return 0
+    if event == "workflow_dispatch" and rebaseline:
+        print("SKIP a rebaseline run compares nothing, so it files nothing")
         return 0
     if not os.environ.get("GH_TOKEN"):
         sys.exit("GH_TOKEN is not set; the report writes issues with the token of the workflow")
