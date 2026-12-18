@@ -1802,11 +1802,19 @@ class ReadableTests(Base):
     def test_should_write_a_group_again_when_its_state_has_only_the_first_form_of_keys(self) -> None:
         self.write_again_without("counts", "night", "since", "trend")
 
+    def test_should_date_a_group_with_a_night_and_no_since_by_the_night_and_not_by_the_compare(self) -> None:
+        self.ok(part([row("books/b0.epub")]))
+        n = self.group_of()
+        self.with_state_without(n, "since")
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
+        self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
+        assert "(17 Dec).**" in self.issue(n)["body"]
+
     def test_should_date_a_group_with_no_day_in_its_state_by_its_first_bad_commit(self) -> None:
         self.ok(part([row("books/b0.epub")]))
         n = self.group_of()
         self.with_state_without(n, "counts", "night", "since", "trend")
-        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3)
+        self.seed(compare_date="2026-12-15T22:10:00Z", compare_total=3, lineage=[REF, H1, H2, H3, H4])
         self.ok(part([row("books/b0.epub", words=(("alpha", 5),))]), commit=H2)
         assert "(15 Dec).**" in self.issue(n)["body"]
 
