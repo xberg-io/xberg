@@ -32,11 +32,10 @@ import com.fasterxml.jackson.annotation.JsonValue;
  * {@code RecognisesRotatedText}'s actual remedy is not this enum. The block-order fix is the
  * {@code backend_options["page_rotation_degrees"]} hint injected by
  * {@code ocr_config_with_page_rotation_hint} ({@code crate.extractors.pdf.ocr}) **unconditionally, for
- * every backend**, which {@code PaddleOcrBackend.process_image} reads back
- * ({@code page_rotation_degrees_from_backend_options} -&gt; {@code residual_rotation_for_reorder} -&gt;
- * {@code reorder_blocks_for_page_rotation}, {@code crate.paddle_ocr.backend}) and applies internally.
- * Declaring {@code RecognisesRotatedText} therefore changes nothing on its own; a backend in that
- * class must also read the hint. Conversely, gating that hint on this enum would remove a
+ * every backend**. A backend declaring {@code RecognisesRotatedText} must read that hint and reorder
+ * its blocks internally; declaring {@code RecognisesRotatedText} changes nothing on its own.
+ * (PaddleOcrBackend now declares RequiresUpright so the PDF OCR pipeline pre-rotates
+ * /Rotated pages upright before recognition.) Conversely, gating that hint on this enum would remove a
  * field from Tesseract's {@code OcrConfig} and hence from the OCR cache key
  * ({@code hash(image + language + config)}), invalidating every cached page — do not do it without
  * its own A/B.

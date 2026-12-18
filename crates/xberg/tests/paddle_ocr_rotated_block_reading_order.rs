@@ -1,48 +1,25 @@
-//! Route-level coverage for #658: PaddleOCR's rotated-block reordering
-//! (`PaddleOcrBackend::reorder_blocks_for_page_rotation`, `crates/xberg/src/paddle_ocr/backend.rs`)
-//! has thorough unit-level coverage there (`reorders_blocks_into_monotonic_order_on_a_rotated_page`
-//! and `leaves_block_order_unchanged_when_page_is_not_rotated`, both driving the private sort
-//! function directly with hand-built `DetailedTextBlock`s) but, unlike the other rotation fixes
-//! (see `tests/rotated_text_repair.rs` for GH#1358), no test drives it through the public
-//! `extract()` API. A regression there would be silent.
+//! Route-level coverage for #658 / #4511: PaddleOCR reading order on `/Rotate 90` PDF pages
+//! through the public `extract()` API.
 //!
-//! Unlike GH#1358's repair, which discriminates on tiny synthetic PDFs with no model
-//! dependency, PaddleOCR's reordering only fires after real detector inference — there is no
-//! public entry point that accepts pre-built text blocks. So this test necessarily needs
-//! ONNX Runtime and downloaded PaddleOCR models, exactly like every other model-driven test in
+//! Historically, `PaddleOcrBackend` declared `PageOrientationHandling::RecognisesRotatedText`
+//! and reordered its own detected blocks after inference; it now declares
+//! `PageOrientationHandling::RequiresUpright`, so the PDF OCR pipeline pre-rotates `/Rotate`d
+//! pages upright via `upright_raster_for_backend` before calling `PaddleOcrBackend::process_image`.
+//!
+//! Because this test drives real detector inference through `extract()`, it needs ONNX Runtime
+//! (or tract) and downloaded PaddleOCR models, like every other model-driven test in
 //! `paddle_ocr_integration.rs`, and is `#[ignore]`d for the same reason.
 //!
 //! # Why this discriminates on ORDER, not presence
 //!
-//! PaddleOCR's failure mode here is specifically reading order, not recognition (its detector
-//! warps each quad upright before recognition, so the words themselves come out right either
-//! way — see `ocr-rotation-is-the-dominant-defect` project notes). A synthetic single-page PDF
-//! places three words in a single raster-space *column* (same x, ascending y) with a `/Rotate
-//! 90` page entry and `force_ocr: true`. Because the text is authored with an upright matrix,
-//! the OCR raster (which is always MediaBox-oriented, never display-oriented — see
-//! `crate::pdf::render`) shows perfectly legible horizontal words; only their reading *order*
-//! depends on the `/Rotate` hint.
-//!
-//! Working out `reorder_blocks_for_page_rotation`'s sort key for `page_rotation_degrees = 90`
-//! (`correction_degrees = 270`, `reading_order_point` case `270 => (raster_width - y, x)`, where
-//! `x`/`y` are the block's *raster pixel* coordinates — origin top-left, y increasing
-//! **downward** (see `crate::pdf::render`'s own doc comment: "Map a bounding box from OCR-image
-//! pixel space (origin top-left, y down) to PDF point space (origin bottom-left, y up)"), not
-//! the PDF content-stream `y` used to author the fixture below, which increases **upward**):
-//! sorted primarily on the second/`x` component, which all three words tie on (same raster
-//! `x`), the fixed order falls back to the first component, `raster_width - y`, ascending —
-//! i.e. raster `y` *descending*. PaddleOCR's own natural detection order is top-to-bottom in
-//! raster space, i.e. raster `y` *ascending* — the exact reverse of the fixed order.
-//!
-//! Because rendering flips the y-axis (PDF y=80, near the bottom of the 450pt-tall MediaBox,
-//! lands at the *largest* raster pixel y; PDF y=320, near the top, lands at the *smallest*),
-//! placing "FIRST" at PDF y=80, "SECOND" at y=200, and "THIRD" at y=320 makes the fixed order
-//! sort "FIRST" (largest raster y) first and "THIRD" (smallest raster y) last, while
-//! PaddleOCR's natural ascending-raster-y detection order produces the exact reversal,
-//! "THIRD SECOND FIRST". A test that only checked all three words were present would pass
-//! either way; this one cannot — and a test that (incorrectly) placed "FIRST" at PDF y=320
-//! would assert the *unfixed* order and pass on broken code while failing on the fix, which is
-//! the trap this file fell into before this doc comment and the fixture below were corrected.
+//! A synthetic single-page PDF places three words in a single raster-space *column* (same x,
+//! ascending y) with a `/Rotate 90` page entry and `force_ocr: true`. Because rendering flips
+//! the y-axis (PDF y=80, near the bottom of the 450pt-tall MediaBox, lands at the *largest*
+//! raster pixel y; PDF y=320, near the top, lands at the *smallest*), placing "FIRST" at PDF
+//! y=80, "SECOND" at y=200, and "THIRD" at y=320 ensures that upright display order reads
+//! "FIRST SECOND THIRD", whereas an unrotated MediaBox raster reads them in the exact reverse
+//! order, "THIRD SECOND FIRST". A test that only checked all three words were present would pass
+//! either way; this one requires the `/Rotate 90` orientation to be honoured.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "pdf", paddle_ocr))]
@@ -151,8 +128,8 @@ fn assert_words_in_order(text: &str, words: &[&str]) {
             assert!(
                 previous < index,
                 "{word:?} must follow the previous word in true reading order but appeared before it \
-                 (byte {index} vs {previous}) in {text:?} — PaddleOCR's rotated-block reorder \
-                 (`reorder_blocks_for_page_rotation`) did not recover reading order"
+                 (byte {index} vs {previous}) in {text:?} — upright pre-rotation for `/Rotate 90` \
+                 did not recover reading order"
             );
         }
         previous_index = Some(index);

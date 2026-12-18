@@ -308,15 +308,12 @@ impl PaddleOcrVlBackend {
 /// The native PaddleOCR backend does. That comparison does not transfer,
 /// for two independent reasons, and copying it here would introduce a real defect:
 ///
-/// 1. **No block list to reorder.** `PaddleOcrBackend`'s fix
-///    (`page_rotation_degrees_from_backend_options` -> `residual_rotation_for_reorder` ->
-///    `reorder_blocks_for_page_rotation`) exists because its two-stage detector+recognizer
-///    warps each detected text quad upright internally but leaves its *block list* in raw
-///    raster `(y, x)` order, so the caller must reorder. This backend
+/// 1. **No block list to reorder.** This backend
 ///    (`xberg_candle_ocr::models::PaddleOcrVlEngine::process_image`) is a single-pass
 ///    vision-language model that autoregressively decodes one markdown string per page
 ///    (`CandleOcrOutput { content, .. }`, no bounding boxes) — there is no block list here to
-///    reorder.
+///    reorder (and `PaddleOcrBackend` itself now also uses `RequiresUpright` rather than
+///    post-OCR block reordering).
 /// 2. **Reading the hint under `RequiresUpright` would double-rotate.** `page_rotation_degrees`
 ///    is injected into `backend_options` *unconditionally* by
 ///    `ocr_config_with_page_rotation_hint` whenever a page carries a `/Rotate` value —
@@ -802,9 +799,8 @@ mod tests {
     /// `OcrBackend` impl's doc comment), so it must stay on the inherited `RequiresUpright`
     /// default rather than declaring `SelfCorrecting`/`RecognisesRotatedText` without also
     /// adding raster-level rotation handling. This test passes today — there is no bug in the
-    /// current code, only a hazard in copying `crate::paddle_ocr::backend`'s block-reorder fix
-    /// here — and exists to fail the moment someone flips the declared capability without also
-    /// working out how a single-pass VLM with no bounding boxes is supposed to honour
+    /// current code — and exists to fail the moment someone flips the declared capability without
+    /// also working out how a single-pass VLM with no bounding boxes is supposed to honour
     /// `page_rotation_degrees`.
     #[test]
     fn should_stay_on_requires_upright_until_rotation_handling_is_measured() {
