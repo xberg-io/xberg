@@ -685,19 +685,29 @@ def commit_link(repo: str, sha: str) -> str:
     return f"[{sha[:7]}](https://github.com/{repo}/commit/{sha})"
 
 
-def group_phrase(kinds: set[str], n: int) -> str:
+def only_noise(docs: dict[str, str], counts: dict[str, list[Any] | None] | None) -> bool:
+    """Whether every document of a group lost words and none of them lost a real word, only OCR noise."""
+    if not counts or set(docs.values()) != {"lost"}:
+        return False
+    return all(counts.get(p) is not None and counts[p][0] == 0 for p in docs)
+
+
+def group_phrase(kinds: set[str], n: int, *, noise_only: bool = False) -> str:
     """The verb of a group title: `lose words` when every document lost words, else `regress`."""
+    if noise_only:
+        return "loses only OCR noise" if n == 1 else "lose only OCR noise"
     if len(kinds) == 1:
         return KIND_PHRASE[next(iter(kinds))][n != 1]
     return "regress" if n != 1 else "regresses"
 
 
-def group_title(mime: str, docs: dict[str, str]) -> str:
+def group_title(mime: str, docs: dict[str, str], counts: dict[str, list[Any] | None] | None = None) -> str:
     """`bug(pdf): 31 PDF documents lose words`: the format and the loss, never a commit. `docs` maps path to kind."""
     n = len(docs)
     scope = title_scope(mime, list(docs))
     noun = "document" if n == 1 else "documents"
-    return f"bug({scope}): {n} {scope.upper()} {noun} {group_phrase(set(docs.values()), n)}"
+    verb = group_phrase(set(docs.values()), n, noise_only=only_noise(docs, counts))
+    return f"bug({scope}): {n} {scope.upper()} {noun} {verb}"
 
 
 def row_digest(r: Record) -> str:
@@ -712,8 +722,10 @@ NAMES_LISTED = 10
 
 
 def row_counts(r: Record) -> list[Any]:
-    """What the table of the body keeps of a document: real words lost, noise lost, example words, numbers lost."""
-    return [r["lost_real"], r["lost_noise"], example_words(r["real_words"]), r["lost_numbers"]]
+    """What the table of the body keeps of a document: real words lost, noise lost, example words, numbers lost, and
+    a short digest of its word lists, so that the table can find two documents that lost the same words."""
+    same = hashlib.sha256(json.dumps([r["real_words"], r["noise_words"]]).encode()).hexdigest()[:8]
+    return [r["lost_real"], r["lost_noise"], example_words(r["real_words"]), r["lost_numbers"], same]
 
 
 def example_words(words: list[list[Any]]) -> list[str]:
@@ -810,10 +822,13 @@ def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
     scope = title_scope(mime, list(docs))
     noun = f"{len(docs)} {scope.upper()} {'document' if len(docs) == 1 else 'documents'}"
     since = state.get("since") or state["night"]
-    verb = group_phrase(set(docs.values()), len(docs))
+    quiet = only_noise(docs, counts)
+    verb = group_phrase(set(docs.values()), len(docs), noise_only=quiet)
     text = f"**{noun} {verb} since {commit_link(a.repo, state['red'])} ({day_month(since)}).**"
     lost = [p for p, k in docs.items() if k == "lost"]
-    if lost:
+    if quiet:
+        text += f" {plural(noise, 'noise token')} {'is' if noise == 1 else 'are'} lost."
+    elif lost:
         figures = f" ({plural(numbers, 'number')})" if numbers else ""
         text += f" {plural(real, 'real word')}{figures} and {plural(noise, 'noise token')} are lost."
     if len(lost) < len(docs):
@@ -821,18 +836,30 @@ def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
     return text + trend_sentence(state.get("trend"))
 
 
+def ranked(state: Record) -> list[str]:
+    """The documents of a group, the one with the most real words lost first, then by noise, then by path."""
+    docs, counts = state["docs"], state["counts"]
+    return sorted(docs, key=lambda p: (-(counts[p] or [0])[0], -(counts[p] or [0, 0])[1], p))
+
+
 def group_table(state: Record) -> str:
     docs, counts = state["docs"], state["counts"]
-    order = sorted(docs, key=lambda p: (-(counts[p] or [0])[0], -(counts[p] or [0, 0])[1], p))
+    order = ranked(state)
+    first: dict[str, str] = {}  # the digest of a word list, and the first document of the table that has it
     rows = ["| Document | Real words lost | Noise lost | Example real words |", "|---|---|---|---|"]
     for p in order[:TABLE_ROWS]:
         c = counts[p]
         lost = docs[p] == "lost" and c is not None
+        example = examples_cell(c, docs[p])
+        if lost and len(c) > 4 and c[0] + c[1]:
+            other = first.setdefault(c[4], p)
+            if other != p:
+                example += f" (same as {short_path(other)})"
         cells = [
-            f"`{short_path(p)}`",
+            f"`{p if len(order) == 1 else short_path(p)}`",
             str(c[0]) if lost else "-",
             str(c[1]) if lost else "-",
-            examples_cell(c, docs[p]),
+            example,
         ]
         rows.append("| " + " | ".join(cell.replace("|", "\\|") for cell in cells) + " |")
     if len(order) > TABLE_ROWS:
@@ -855,7 +882,7 @@ def group_body(a: argparse.Namespace, mime: str, lines: dict[str, str], state: R
     start = f"{group_summary(a, mime, state)}\n\n{group_table(state)}\n\n"
     repro = (
         f"**To reproduce:** build the CLI at {commit_link(a.repo, red)}, then run "
-        f"`xberg extract test_documents/{min(state['docs'])} --config scripts/ci/corpus-baseline/config.json "
+        f"`xberg extract test_documents/{ranked(state)[0]} --config scripts/ci/corpus-baseline/config.json "
         f"--format json`.\n\n"
         f"The last commit without these losses is {commit_link(a.repo, ref)}. {between}: "
         f"https://github.com/{a.repo}/compare/{ref}...{red}. The run: {a.run_url}.\n"
@@ -1155,7 +1182,7 @@ class Reporter:
             new["rows"] = {p: state["rows"][p] for p in kept if p in state["rows"]}
             new["rows"] |= {r["path"]: row_digest(r) for r in mine}
             listed = {**listed_lines(issue["body"], kept), **{r["path"]: doc_line(r) for r in mine}}
-            title = group_title(state["mime"], docs)
+            title = group_title(state["mime"], docs, counts)
             self.call(
                 "PATCH",
                 f"issues/{issue['number']}",
@@ -1205,7 +1232,7 @@ class Reporter:
                 "counts": {r["path"]: row_counts(r) for r in group},
                 "trend": None,
             }
-            title = group_title(mime, state["docs"])
+            title = group_title(mime, state["docs"], state["counts"])
             listed = {r["path"]: doc_line(r) for r in group}
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
