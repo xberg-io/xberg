@@ -812,12 +812,12 @@ fn under_matrix(content: Vec<u8>, matrix: &str) -> String {
 }
 
 /// A run under a vertically flipped matrix (`d < 0`) or a sheared one (`c != 0`) takes the same rule:
-/// words part. Under the flip, a word in pieces stays whole too.
+/// words part, and a word in pieces stays whole.
 #[test]
 fn flipped_and_sheared_runs_part_words_and_keep_pieces_whole() {
     for (name, matrix, gaps, seams) in [
         ("flipped", "1 0 0 -1 ", [0.30f32, 0.45], &[0.15f32, 0.22][..]),
-        ("sheared", "1 0 0.3 1 ", [0.45, 0.60], &[][..]),
+        ("sheared", "1 0 0.3 1 ", [0.45, 0.60], &[0.15f32, 0.22][..]),
     ] {
         let turn = |content: Vec<u8>| under_matrix(content, matrix);
         for gap in gaps {
@@ -851,26 +851,6 @@ fn flipped_and_sheared_runs_part_words_and_keep_pieces_whole() {
             );
         }
     }
-}
-
-/// Known defect: a sheared run's width reads the shear term `c`, so its words in pieces at a 0.15 em
-/// seam run together into one token per line. The run width reads the matrix column (a, c), not (a, b), until the
-/// source of a wrong off-diagonal term in the captured matrix is fixed; this test then goes red. ~keep
-#[test]
-fn known_defect_sheared_words_in_pieces_run_together() {
-    let glued: Vec<String> = expected().chunks(VOCABULARY.len()).map(|line| line.concat()).collect();
-    let content = under_matrix(
-        content_at(
-            9.0,
-            Pieces::SplitWords,
-            0.15,
-            Layout::OneTextObject,
-            Font::Helvetica,
-            100.0,
-        ),
-        "1 0 0.3 1 ",
-    );
-    assert_eq!(tokens_of(content.as_bytes(), Font::Helvetica), glued);
 }
 
 /// A `Tf` that names a font the page does not define leaves the run without a cached font, and the run
