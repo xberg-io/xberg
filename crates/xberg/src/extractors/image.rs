@@ -1474,9 +1474,12 @@ fn should_select_sparse_fallback(
             || usable_word_confidences(fallback).len() > usable_word_confidences(primary).len())
 }
 
-#[cfg(all(
-    not(target_arch = "wasm32"),
-    any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+#[cfg(any(
+    all(
+        not(target_arch = "wasm32"),
+        any(feature = "ocr", feature = "ocr-wasm", feature = "ocr-pipeline")
+    ),
+    all(any(feature = "ocr", feature = "ocr-pipeline"), feature = "pdf")
 ))]
 pub(crate) fn is_implicit_horizontal_tesseract(config: &crate::core::config::OcrConfig) -> bool {
     config.backend == "tesseract"
