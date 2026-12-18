@@ -208,7 +208,8 @@
 /// Invalidate cached PDFs that split a narrow wrapped sentence below a heading into one paragraph per line (#4276). ~keep
 /// Invalidate cached zipped shapefile results that lacked the CRS of each layer, read from its `.prj` (#3721). ~keep
 /// Invalidate cached candle-glm-ocr results that kept a looping or cut-off HTML table as escaped text (#4255). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 105;
+/// Invalidate cached PDFs whose closed-box table kept the title rows above its label band as body rows, so the Markdown began with an empty header row (#4495). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 106;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;
@@ -438,6 +439,7 @@ mod tests {
         (88, "111ea6a196cde2c689dbc97fb8a919229e0edb68f8688560521ff04fa6b1cbb3"),
         (89, "ac23140f891d32522280fbb930a8708b83a4af41d7b2f1ba536b4afd39b52333"),
         (96, "73e6b98bee12937840ea4aa98eecd7d0ac3112d6c63af05d2c12cade0b64658b"),
+        (106, "9053c2447d1dd4803eeeb003ec997c77aca1961f9c7bd3522846d15eccc78d00"),
     ];
 
     /// `/// Invalidate` lines minus `CACHE_SCHEMA_VERSION` when this check landed: earlier bumps
