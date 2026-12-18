@@ -275,7 +275,7 @@ async fn a_latex_ocr_answer_keeps_the_equation_number_of_the_text_it_replaces() 
         ..Default::default()
     };
     let context = super::FormulaContext {
-        layout: &layout,
+        layout: std::borrow::Cow::Borrowed(&layout),
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
@@ -354,15 +354,15 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
         ..Default::default()
     };
     let context = super::FormulaContext {
-        layout: &layout,
+        layout: std::borrow::Cow::Borrowed(&layout),
         model: layout.formula_model,
         vlm: None,
         content: &bytes::Bytes::copy_from_slice(&[]),
         cancel_token: None,
     };
     let detection = DetectionResult::new(612, 792, vec![det(LayoutClass::Formula, 100.0, 100.0)]);
-    let publishable = crate::core::extractor::cacheability::scope(async {
-        super::recognize_pdf_formula_regions(
+    let (warnings, publishable) = crate::core::extractor::cacheability::scope(async {
+        let warnings = super::recognize_pdf_formula_regions(
             Some(&mut doc),
             &mut formulas,
             &[image::RgbImage::new(612, 792)],
@@ -371,9 +371,13 @@ async fn a_failed_formula_recognition_adds_a_processing_warning_naming_the_provi
         )
         .await
         .expect("recognition is not cancelled");
-        crate::core::extractor::cacheability::can_publish_outer_result()
+        (
+            warnings,
+            crate::core::extractor::cacheability::can_publish_outer_result(),
+        )
     })
     .await;
+    crate::core::diagnostics::dedup_extend_warnings(&mut doc.processing_warnings, warnings);
 
     assert!(!publishable, "the document without its formula must not be cached");
     assert_eq!(doc.elements[0].text, "a = b");

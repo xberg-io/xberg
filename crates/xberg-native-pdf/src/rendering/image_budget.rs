@@ -95,7 +95,7 @@ impl Placement {
     }
 
     /// The device extent, in canvas pixels, the image is painted over on each axis.
-    fn painted(self) -> (f32, f32) {
+    pub(super) fn painted(self) -> (f32, f32) {
         let transform = self.transform;
         (transform.sx.hypot(transform.ky), transform.kx.hypot(transform.sy))
     }
@@ -277,6 +277,23 @@ impl ImageBudget {
             }
         }
         None
+    }
+
+    /// The bytes a masked image may grow to when its mask is finer than it: the room the budget
+    /// leaves beside what the page still holds, which is the parent's rasters, the page canvas and
+    /// the mask's own rasters. A parent raster of an unqualified type leaves none.
+    pub(super) fn masked_raster_room(
+        &self,
+        parent: &PdfImage,
+        dynamic: &image::DynamicImage,
+        paint: &image::RgbaImage,
+        retained_canvas: u64,
+        mask_bytes: u64,
+    ) -> u64 {
+        parent_image_bytes(parent, dynamic, paint, retained_canvas)
+            .ok()
+            .and_then(|retained| retained.checked_add(mask_bytes))
+            .map_or(0, |retained| (self.limit as u64).saturating_sub(retained))
     }
 
     pub(super) fn admit_referenced_mask(

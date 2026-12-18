@@ -44,7 +44,7 @@ NIGHTLY_REPORT_JOB = "report"
 # The variable that `gh` reads, and a value from outside the workflow that a mutation puts in its place.
 GITHUB_ENV_NAME = "GH_TOKEN"
 PERSONAL_ACCESS = "${{ secrets.REPORT_TOKEN }}"
-REPORT_PERMISSIONS = {"contents": "read", "issues": "write"}
+REPORT_PERMISSIONS = {"actions": "read", "contents": "read", "issues": "write"}
 # Two reports queue behind one another and never cancel: a cancelled report leaves the issues out of step. With the
 # default queue of one, a third report replaces the one that waits; `queue: max` keeps up to 100 waiting. ~keep
 REPORT_CONCURRENCY = {"group": "corpus-regression-report", "cancel-in-progress": False, "queue": "max"}
@@ -70,19 +70,32 @@ def findings_upload_violations(name: str, job: dict | None, artifact: str) -> li
 
 
 def report_job_violations(
-    name: str, job: dict | None, *, needs: str, event: str, shards: int, gate: str | None = None
+    name: str,
+    job: dict | None,
+    *,
+    needs: str,
+    event: str,
+    shards: int,
+    gate: str | None = None,
+    manual: str | None = None,
 ) -> list[str]:
-    """Keep the report job to its permissions, its one trigger on main, its queue and the token of the workflow."""
+    """Keep the report job to its permissions, its one trigger on main, its queue and the token of the workflow.
+
+    `manual` is the condition of a manual run that counts as a complete run. Without it the report never runs for a
+    manual run.
+    """
     if job is None:
         return [f"{name}: the report job is missing"]
     violations = []
     condition = str(job.get("if", ""))
     if job.get("permissions") != REPORT_PERMISSIONS:
-        violations.append(f"{name}: permissions must stay contents: read and issues: write")
+        violations.append(f"{name}: permissions must stay actions: read, contents: read and issues: write")
     if job.get("concurrency") != REPORT_CONCURRENCY:
         violations.append(f"{name}: two reports must queue in one group, never cancel")
-    if f"github.event_name == '{event}'" not in condition or "workflow_dispatch" in condition:
+    if f"github.event_name == '{event}'" not in condition or ("workflow_dispatch" in condition and not manual):
         violations.append(f"{name}: the report runs for {event} alone, never for a manual run")
+    if manual and manual not in condition:
+        violations.append(f"{name}: the report runs for a manual run only when it does not rebaseline")
     if "!cancelled()" not in condition or f"needs.{needs}.result == 'failure'" not in condition:
         violations.append(f"{name}: the report must run after a failed check, which is the run it reports")
     if job.get("needs") != [needs]:
@@ -363,6 +376,8 @@ CORPUS_WORDS_MUTATIONS = (
 CORPUS_BASELINE_WORKFLOW = "ci-corpus-baseline.yaml"
 # The nightly run and a manual run that asks to rebaseline write the reference; no other run does.
 PUBLISHING_RUN = "github.event_name == 'schedule' || inputs.rebaseline"
+# A manual run without rebaseline is a complete run that compares with the reference, so it reports like the nightly run.
+COMPLETE_MANUAL_RUN = "github.event_name == 'workflow_dispatch' && !inputs.rebaseline"
 
 
 REQUIRE_REFERENCE = "--require-reference"
@@ -391,7 +406,11 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
     report = workflow["jobs"].get(NIGHTLY_REPORT_JOB)
     check = workflow["jobs"].get("check") or {}
     shards = len(check.get("strategy", {}).get("matrix", {}).get("shard", []))
-    violations.extend(report_job_violations(NIGHTLY_REPORT_JOB, report, needs="check", event="schedule", shards=shards))
+    violations.extend(
+        report_job_violations(
+            NIGHTLY_REPORT_JOB, report, needs="check", event="schedule", shards=shards, manual=COMPLETE_MANUAL_RUN
+        )
+    )
     violations.extend(findings_upload_violations("check", check or None, NIGHTLY_UPLOAD))
     for name, job in workflow["jobs"].items():
         if "permissions" in job and name != NIGHTLY_REPORT_JOB:
@@ -410,8 +429,33 @@ def corpus_baseline_violations(workflow: dict) -> list[str]:
             if publishes and step["with"]["name"].startswith("corpus-words") and not keeps_to_publishing_run:
                 violations.append(f"{name}: only the nightly run and a rebaseline run may upload word lists")
             findings = publishes and step["with"]["name"].startswith("corpus-findings")
-            if findings and not ("always()" in step.get("if", "") and "github.event_name == 'schedule'" in step["if"]):
-                violations.append(f"{name}: the findings upload is for the nightly run, also after a failed check")
+            reports = (
+                "always()" in step.get("if", "")
+                and "github.event_name == 'schedule'" in step["if"]
+                and COMPLETE_MANUAL_RUN in step["if"]
+            )
+            if findings and not reports:
+                violations.append(
+                    f"{name}: the findings upload is for the nightly run and a manual run that does not rebaseline, "
+                    "also after a failed check"
+                )
+    return violations
+
+
+WORD_LISTS_REQUIREMENTS = "scripts/ci/corpus-baseline/python-requirements.txt"
+
+
+def word_list_violations(workflow: dict, requirements: str) -> list[str]:
+    """The test job and the check job install the pinned word lists before the first step that runs the script."""
+    violations = []
+    if not re.fullmatch(r"wordfreq==\d+(\.\d+)+\s*", requirements):
+        violations.append("the requirements file pins wordfreq to one version")
+    for job, needle in (("test", "unittest"), ("check", "corpus-baseline.py run")):
+        runs = [s.get("run", "") for s in workflow["jobs"][job]["steps"]]
+        installs = [i for i, text in enumerate(runs) if "pip install" in text and WORD_LISTS_REQUIREMENTS in text]
+        uses = [i for i, text in enumerate(runs) if needle in text]
+        if not installs or not uses or installs[0] > uses[0]:
+            violations.append(f"the {job} job installs the word lists before it runs the script")
     return violations
 
 
@@ -438,9 +482,29 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
         assert fewer != tasks
         assert nightly_test_violations(yaml.safe_load(text), fewer)
 
+    def test_the_test_job_and_the_check_job_install_the_pinned_word_lists_before_they_run_the_script(self) -> None:
+        text = (WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text()
+        pinned = (Path(__file__).parent / "corpus-baseline" / "python-requirements.txt").read_text()
+        assert word_list_violations(yaml.safe_load(text), pinned) == []
+        assert word_list_violations(yaml.safe_load(text), "wordfreq>=3\n"), "a range is no pin"
+        without = yaml.safe_load(text)
+        for job, expected in (("test", 1), ("check", 2)):
+            steps = without["jobs"][job]["steps"]
+            steps[:] = [s for s in steps if WORD_LISTS_REQUIREMENTS not in s.get("run", "")]
+            assert len(word_list_violations(without, pinned)) == expected, job
+
     def test_corpus_baseline_workflow_stays_nightly_read_only_and_the_sole_writer_of_the_reference(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
         assert corpus_baseline_violations(workflow) == []
+
+    def test_corpus_baseline_reading_stops_with_a_margin_before_the_job_limit(self) -> None:
+        job = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())["jobs"]["check"]
+        step = next(s for s in job["steps"] if "corpus-baseline.py run" in s.get("run", ""))
+        given = re.search(r"--time-limit\s+(\d+)\b", step["run"])
+        assert given is not None, "the corpus command passes --time-limit, so the retries cannot pass the job limit"
+        # the checkout, the corpus fetch, the artifact downloads and the upload run outside the reading ~keep
+        margin = 30 * 60
+        assert int(given[1]) + margin <= job["timeout-minutes"] * 60
 
     def test_corpus_baseline_check_stops_before_the_run_when_the_documents_on_disk_are_gone_or_few(self) -> None:
         workflow = yaml.safe_load((WORKFLOWS / CORPUS_BASELINE_WORKFLOW).read_text())
@@ -680,6 +744,15 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             job = workflow["jobs"]["report"]
             job["if"] = job["if"].replace("github.event_name == 'schedule'", "github.event_name != 'push'")
 
+        def report_after_a_rebaseline_run(workflow: dict) -> None:
+            job = workflow["jobs"]["report"]
+            assert COMPLETE_MANUAL_RUN in job["if"]
+            job["if"] = job["if"].replace(" && !inputs.rebaseline", "")
+
+        def upload_findings_after_a_rebaseline_run(workflow: dict) -> None:
+            step = next(s for s in workflow["jobs"]["check"]["steps"] if "corpus-findings" in str(s.get("with")))
+            step["if"] = step["if"].replace(" && !inputs.rebaseline", "")
+
         def report_only_after_a_green_check(workflow: dict) -> None:
             job = workflow["jobs"]["report"]
             job["if"] = job["if"].replace(" || needs.check.result == 'failure'", "")
@@ -718,6 +791,8 @@ class CorpusBaselineWorkflowTests(unittest.TestCase):
             check_the_libraries_without_installing_them,
             widen_the_report,
             report_after_a_manual_run,
+            report_after_a_rebaseline_run,
+            upload_findings_after_a_rebaseline_run,
             report_only_after_a_green_check,
             cancel_a_running_report,
             lambda workflow: workflow["jobs"]["report"]["concurrency"].pop("queue"),

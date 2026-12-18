@@ -148,7 +148,8 @@ impl<'doc> TextExtractor<'doc> {
                                     },
                                 )
                                 .is_some()
-                                && !(self.xobject_depth == 0 && Self::tm_parts_ocr_layer_words(buffer, e)) =>
+                                && !(self.xobject_depth == 0 && Self::tm_parts_ocr_layer_words(buffer, e))
+                                && !Self::tm_parts_words(buffer, e, cur_font_size) =>
                         {
                             // Fixed-pitch word-gap recovery (GH#1770). This
                             // continuation path glues consecutive Tm+Tj glyph
@@ -171,7 +172,7 @@ impl<'doc> TextExtractor<'doc> {
                             // separate, differently-shaped gap problem) are
                             // untouched. ~keep
                             // The pen's move in text space, the unit of the run's width. ~keep
-                            let advance = Self::text_space_advance(buffer.start_matrix, buffer.wmode, e);
+                            let advance = Self::text_space_advance(buffer.start_matrix, buffer.wmode, e, f);
                             let raw_gap = advance - buffer.accumulated_width;
                             let text_len = buffer.unicode.len();
                             if buffer.wmode == 0
@@ -193,6 +194,9 @@ impl<'doc> TextExtractor<'doc> {
 
                             // Same line, same transform, LTR progression →
                             // update width to reflect actual visual extent ~keep
+                            buffer.tm_jumps += 1;
+                            buffer.tm_gap_sum += raw_gap;
+                            buffer.mark_draw(e, f, advance);
                             buffer.extend_to_continuing_tm(advance, text_len);
                             // A new matrix sets the pen again: the pull-back after a ligature
                             // no longer refers to the glyph that ends the run. ~keep
@@ -211,6 +215,7 @@ impl<'doc> TextExtractor<'doc> {
                                 && Self::stretched_tm_starts_at_the_pen(buffer, a, e, severe_overlap_pt) =>
                         {
                             Self::restate_run_under_stretched_tm(buffer, a, e);
+                            buffer.draws_ruled_out = true;
                             true
                         }
                         _ => false,
@@ -461,9 +466,7 @@ impl<'doc> TextExtractor<'doc> {
                                         let fill_color_rgb = state.fill_color_rgb;
                                         let white = super::paints_invisible_text(state);
 
-                                        let combined = ctm.multiply(&text_matrix);
-                                        let effective_font_size =
-                                            font_size * (combined.d * combined.d + combined.b * combined.b).sqrt();
+                                        let effective_font_size = font_size * Matrix::text_scales(&text_matrix, &ctm).1;
 
                                         let font = font_name.as_ref().and_then(|name| self.fonts.get(name));
                                         let font_weight = if let Some(font) = font {
