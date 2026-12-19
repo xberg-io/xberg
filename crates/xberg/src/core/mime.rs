@@ -329,6 +329,7 @@ pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
 pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
+const BINARY_DXF_SENTINEL: &[u8] = b"AutoCAD Binary DXF\r\n\x1a\x00";
 pub(crate) const IFC_MIME_TYPE: &str = "application/x-ifc";
 pub(crate) const STEP_MIME_TYPE: &str = "model/step";
 const STEP_SNIFF_BYTES: usize = 64 * 1024;
@@ -1682,7 +1683,7 @@ fn detect_mime_type_from_bytes_with_inspection(
         return Ok(SHP_MIME_TYPE.to_string());
     }
 
-    if looks_like_ascii_dxf(content) {
+    if looks_like_ascii_dxf(content) || content.starts_with(BINARY_DXF_SENTINEL) {
         return Ok(DXF_MIME_TYPE.to_string());
     }
 
@@ -3024,6 +3025,17 @@ mod tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn should_detect_binary_dxf_by_its_sentinel() {
+        let mut binary = BINARY_DXF_SENTINEL.to_vec();
+        binary.extend_from_slice(&[0, 0, b'S', b'E', b'C', b'T', b'I', b'O', b'N', 0]);
+        assert_eq!(detect_mime_type_from_bytes(&binary).unwrap(), DXF_MIME_TYPE);
+        assert_ne!(
+            detect_mime_type_from_bytes(b"AutoCAD Binary DXF").ok().as_deref(),
+            Some(DXF_MIME_TYPE)
+        );
     }
 
     #[test]
