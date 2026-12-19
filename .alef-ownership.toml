@@ -499,6 +499,4 @@ owned_paths = [
   "packages/ruby/xberg.gemspec",
   "packages/swift/README.md",
   "packages/zig/README.md",
-  "test_apps/homebrew/Brewfile",
-  "test_apps/php/phpunit.xml",
 ]
