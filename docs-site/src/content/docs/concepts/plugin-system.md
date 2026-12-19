@@ -219,8 +219,18 @@ declares a name and provides a render method.
 pub trait Renderer: Send + Sync {
     fn name(&self) -> &str;
     fn render_result(&self, result: &ExtractedDocument) -> Result<String>;
+    fn capabilities(&self) -> RendererCapabilities { /* default: paragraph and picture text */ }
 }
 ```
+
+`capabilities` states what the output keeps of a document: `paragraph_text`, `picture_text` (the
+OCR text of a picture) and `page_content`. The pipeline reads it to decide whether picture words go
+into the extracted content. The default matches the plain rendering (`paragraph_text` and
+`picture_text`); override it when your output leaves either out. `page_content` defaults to
+`false`. A renderer that writes the page content and declares `paragraph_text` or `picture_text`
+as `false` must set `page_content: true`, or the pages it writes can miss the picture words. In the
+JSON form that WebAssembly and C renderers return, a key left out takes its default and an unknown key
+rejects the declaration.
 
 Xberg ships with four built-in renderers:
 

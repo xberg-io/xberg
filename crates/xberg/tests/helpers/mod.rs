@@ -358,6 +358,14 @@ impl xberg::plugins::Renderer for FixedLineRenderer {
     fn render_result(&self, _result: &ExtractedDocument) -> Result<String> {
         Ok(self.line.to_string())
     }
+
+    fn capabilities(&self) -> xberg::RendererCapabilities {
+        xberg::RendererCapabilities {
+            paragraph_text: false,
+            picture_text: false,
+            page_content: false,
+        }
+    }
 }
 
 /// A custom renderer whose output is the pages of the document it receives.
