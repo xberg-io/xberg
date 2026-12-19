@@ -4,7 +4,7 @@
 //! spaces, dots and hyphens in it.
 
 use super::checksum::iso7064_mod_11_10;
-use super::helpers_e1::{compact_digits, lt_ee_check_digit, luhn_valid, weighted_sum};
+use super::helpers_e1::{compact_digits, lt_ee_check_digit, luhn_valid, pair, valid_date, weighted_sum};
 
 /// The characters after the first matching prefix of `prefixes`, without spaces, dots and hyphens.
 fn body(raw: &str, prefixes: &[&str]) -> Option<String> {
@@ -196,9 +196,19 @@ pub(crate) fn se(raw: &str) -> bool {
     digits_after(raw, &["SE"]).is_some_and(|d| d.len() == 12 && d[10] == 0 && d[11] == 1 && luhn_valid(&d[..10]))
 }
 
-/// Ireland: seven digits, a check letter and optionally `A` or `H`, as for the PPS number.
+/// Ireland: seven digits, a check letter and optionally `A` or `H`, as for the PPS number; or the
+/// layout before 2013, a digit, a letter (or `+`, `*`) and five digits followed by the check
+/// letter, which is the new layout with the first digit moved behind the five: `0` + the five
+/// digits + the first digit.
 pub(crate) fn ie(raw: &str) -> bool {
-    body(raw, &["IE"]).is_some_and(|b| super::ie::pps(&b))
+    let Some(b) = body(raw, &["IE"]) else {
+        return false;
+    };
+    let bytes = b.as_bytes();
+    if b.is_ascii() && bytes.len() == 8 && bytes[0].is_ascii_digit() && matches!(bytes[1], b'A'..=b'Z' | b'+' | b'*') {
+        return super::ie::pps(&format!("0{}{}{}", &b[2..7], &b[..1], &b[7..]));
+    }
+    super::ie::pps(&b)
 }
 
 /// Luxembourg: eight digits whose last two are the first six modulo 89.
@@ -217,7 +227,8 @@ pub(crate) fn hr(raw: &str) -> bool {
 }
 
 /// Czech Republic: eight digits (a legal entity, the first not 9) whose last is derived from the
-/// first seven weighted 8 down to 2 modulo 11, or ten digits (a person) that are a birth number.
+/// first seven weighted 8 down to 2 modulo 11, or nine or ten digits (a person) that are a birth
+/// number.
 pub(crate) fn cz(raw: &str) -> bool {
     digits_after(raw, &["CZ"]).is_some_and(|d| match d.len() {
         8 => {
@@ -228,7 +239,7 @@ pub(crate) fn cz(raw: &str) -> bool {
             };
             d[0] != 9 && d[7] == check
         }
-        10 => super::cz::birth_number(&body(raw, &["CZ"]).unwrap_or_default()),
+        9 | 10 => super::cz::birth_number(&body(raw, &["CZ"]).unwrap_or_default()),
         _ => false,
     })
 }
@@ -250,7 +261,9 @@ pub(crate) fn si(raw: &str) -> bool {
 }
 
 /// Bulgaria: nine digits (a legal entity) whose last is the sum weighted 1-8 modulo 11, redone with
-/// 3-10 when that is 10 (a second 10 reads as 0), or ten digits that are an EGN.
+/// 3-10 when that is 10 (a second 10 reads as 0), or ten digits that are an EGN, a foreign
+/// person's number (the first nine weighted 21 19 17 13 11 9 7 3 1, modulo 10) or another
+/// number (weighted 4 3 2 7 6 5 4 3 2, 11 minus the sum modulo 11, 11 read as 0, 10 invalid).
 pub(crate) fn bg(raw: &str) -> bool {
     digits_after(raw, &["BG"]).is_some_and(|d| match d.len() {
         9 => {
@@ -263,7 +276,11 @@ pub(crate) fn bg(raw: &str) -> bool {
             };
             d[8] == check
         }
-        10 => super::bg::egn(&body(raw, &["BG"]).unwrap_or_default()),
+        10 => {
+            let foreign = weighted_sum(&d[..9], &[21, 19, 17, 13, 11, 9, 7, 3, 1]) % 10 == d[9];
+            let other = (11 - weighted_sum(&d[..9], &[4, 3, 2, 7, 6, 5, 4, 3, 2]) % 11) % 11 == d[9];
+            foreign || other || super::bg::egn(&body(raw, &["BG"]).unwrap_or_default())
+        }
         _ => false,
     })
 }
@@ -293,11 +310,29 @@ pub(crate) fn lt(raw: &str) -> bool {
     })
 }
 
-/// Latvia: eleven digits whose first is above 3 (a legal entity) and whose sum weighted
-/// 9 1 4 8 3 10 2 5 7 6 1 leaves remainder 3 modulo 11.
+/// Latvia: eleven digits. A first digit above 3 is a legal entity, whose sum weighted
+/// 9 1 4 8 3 10 2 5 7 6 1 leaves remainder 3 modulo 11. Otherwise a natural person's personal code:
+/// `DDMMYY` and a century digit (0, 1, 2 for 18xx, 19xx, 20xx) naming a real date, or a code
+/// starting with 32, issued since 2017 without a birth date.
 pub(crate) fn lv(raw: &str) -> bool {
-    digits_after(raw, &["LV"])
-        .is_some_and(|d| d.len() == 11 && d[0] > 3 && weighted_sum(&d, &[9, 1, 4, 8, 3, 10, 2, 5, 7, 6, 1]) % 11 == 3)
+    digits_after(raw, &["LV"]).is_some_and(|d| {
+        if d.len() != 11 {
+            return false;
+        }
+        if d[0] > 3 {
+            return weighted_sum(&d, &[9, 1, 4, 8, 3, 10, 2, 5, 7, 6, 1]) % 11 == 3;
+        }
+        if d[0] == 3 && d[1] == 2 {
+            return true;
+        }
+        let century = match d[6] {
+            0 => 1800,
+            1 => 1900,
+            2 => 2000,
+            _ => return false,
+        };
+        valid_date(century + pair(&d, 4), pair(&d, 2), pair(&d, 0))
+    })
 }
 
 /// Estonia: nine digits starting with 10 whose last is the complement to ten of the first eight
@@ -368,19 +403,25 @@ mod tests {
         ("SE556188840401", se),
         ("IE6433435F", ie),
         ("IE1234567FA", ie),
+        ("IE8Z49389K", ie),
         ("LU15027442", lu),
         ("EL094259216", gr),
         ("HR33392005961", hr),
         ("CZ25123891", cz),
         ("CZ8505123451", cz),
+        ("CZ530101123", cz),
         ("SK2022749619", sk),
         ("HU12892312", hu),
         ("SI15012557", si),
         ("BG175074752", bg),
         ("BG7512310019", bg),
+        ("BG1234567893", bg),
+        ("BG1234567892", bg),
         ("RO18547290", ro),
         ("LT119511515", lt),
         ("LV40003521600", lv),
+        ("LV01019012345", lv),
+        ("LV32123456789", lv),
         ("EE100931558", ee),
         ("MT11679112", mt),
         ("CY10259033P", cy),
@@ -409,17 +450,22 @@ mod tests {
         ("FI20774741", fi),
         ("SE556188840501", se),
         ("IE6433435G", ie),
+        ("IE8Z49389F", ie),
         ("LU15027443", lu),
         ("EL094259217", gr),
         ("HR33392005962", hr),
         ("CZ25123892", cz),
+        ("CZ540101123", cz),
         ("SK2022749618", sk),
         ("HU12892313", hu),
         ("SI15012558", si),
         ("BG175074753", bg),
+        ("BG1234567891", bg),
         ("RO18547291", ro),
         ("LT119511516", lt),
         ("LV40003521601", lv),
+        ("LV31139012345", lv),
+        ("LV01019032345", lv),
         ("EE100931559", ee),
         ("MT11679113", mt),
         ("CY10259033Q", cy),

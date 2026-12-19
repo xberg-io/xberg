@@ -7,8 +7,8 @@
 //! `EL` or `GR`; it is reported under the country code `GR`.
 //!
 //! Not detected: Spanish NIF types `K`, `L` and `M`, French keys that contain a letter, Dutch numbers
-//! issued to sole proprietors since 2020, Irish numbers in the pre-2013 layout, Czech nine-digit
-//! numbers, Bulgarian ten-digit numbers other than an EGN and the Northern Ireland prefix `XI`.
+//! issued to sole proprietors since 2020, Czech nine-digit numbers that start with 6 and the
+//! Northern Ireland prefix `XI`.
 //!
 //! Test numbers are the European Commission and national authority examples or carry check digits
 //! computed with the published rules; none belongs to a real person.
@@ -55,11 +55,11 @@ vat_regex!(RE_PT, r"\bPT ?[0-9]{3} ?[0-9]{3} ?[0-9]{3}\b");
 vat_regex!(RE_DK, r"\bDK ?[0-9]{2} ?[0-9]{2} ?[0-9]{2} ?[0-9]{2}\b");
 vat_regex!(RE_FI, r"\bFI ?[0-9]{8}\b");
 vat_regex!(RE_SE, r"\bSE ?[0-9]{12}\b");
-vat_regex!(RE_IE, r"\bIE ?[0-9]{7}[A-W][AH]?\b");
+vat_regex!(RE_IE, r"\bIE ?(?:[0-9]{7}[A-W][AH]?|[0-9][A-Z+*][0-9]{5}[A-W])\b");
 vat_regex!(RE_LU, r"\bLU ?[0-9]{8}\b");
 vat_regex!(RE_GR, r"\b(?:EL|GR) ?[0-9]{9}\b");
 vat_regex!(RE_HR, r"\bHR ?[0-9]{11}\b");
-vat_regex!(RE_CZ, r"\bCZ ?[0-9]{8}(?:[0-9]{2})?\b");
+vat_regex!(RE_CZ, r"\bCZ ?[0-9]{8,10}\b");
 vat_regex!(RE_SK, r"\bSK ?[0-9]{10}\b");
 vat_regex!(RE_HU, r"\bHU ?[0-9]{8}\b");
 vat_regex!(RE_SI, r"\bSI ?[0-9]{8}\b");
@@ -228,6 +228,19 @@ mod tests {
         assert!(found("DE136695976", "FR").is_empty());
         let all = scan_text_in("DE136695976 and FR40303265045", &[PiiCategory::VatId], &[]).expect("no filter");
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn personal_and_older_layouts_are_found() {
+        assert_eq!(found("VAT IE8Z49389K", "IE").len(), 1);
+        assert_eq!(found("VAT IE8Z49389F", "IE").len(), 0);
+        assert_eq!(found("VAT CZ530101123", "CZ").len(), 1);
+        assert_eq!(found("VAT CZ540101123", "CZ").len(), 0);
+        assert_eq!(found("VAT BG1234567893", "BG").len(), 1);
+        assert_eq!(found("VAT BG1234567892", "BG").len(), 1);
+        assert_eq!(found("VAT BG1234567891", "BG").len(), 0);
+        assert_eq!(found("VAT LV01019012345", "LV").len(), 1);
+        assert_eq!(found("VAT LV31139012345", "LV").len(), 0);
     }
 
     #[test]
