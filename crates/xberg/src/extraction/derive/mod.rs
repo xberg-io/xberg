@@ -712,6 +712,11 @@ pub(crate) fn native_grid_matches_table(table: &Table, grid: &TableGrid) -> bool
 /// the rendered table, so the published `has_header` must say the same, or `table_to_markdown`
 /// promotes a first row the document renderer wrote as data. ~keep
 fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
+    // The renderer keeps a DOCX table's first row as its header whatever the grid says; see
+    // `build_comrak_ast_with_table_mode`. ~keep
+    if doc.source_format == "docx" {
+        return;
+    }
     for element in &doc.elements {
         let ElementKind::Table { table_index } = element.kind else {
             continue;
