@@ -678,19 +678,21 @@ mod tests {
     }
 
     #[test]
-    fn mrz_line_with_a_foreign_nationality_does_not_match() {
+    fn mrz_line_with_a_foreign_nationality_is_not_read_as_german() {
         // The ICAO Doc 9303 Part 4 specimen: valid check digits, nationality UTO. ~keep
+        let specimen = "L898902C36UTO7408122F1204159ZE184226B<<<<<10";
+        let identifiers = |text: &str| -> Vec<String> {
+            found(text, PiiCategory::PassportNumber)
+                .into_iter()
+                .filter_map(|(_, _, _, _, identifier)| identifier)
+                .collect()
+        };
+        assert_eq!(identifiers(specimen), ["xx.mrz_td3"]);
         assert_eq!(
-            texts(
-                "L898902C36UTO7408122F1204159ZE184226B<<<<<10",
-                PiiCategory::PassportNumber
-            ),
-            none()
+            identifiers(&MRZ_LINE_2.replacen("D<<", "UTO", 1)),
+            ["xx.mrz_td3"]
         );
-        assert_eq!(
-            texts(&MRZ_LINE_2.replacen("D<<", "UTO", 1), PiiCategory::PassportNumber),
-            none()
-        );
+        assert_eq!(identifiers(MRZ_LINE_2), ["de.passport_mrz"]);
     }
 
     #[test]

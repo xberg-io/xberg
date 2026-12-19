@@ -22,6 +22,7 @@ mod context;
 pub(crate) mod cy;
 pub(crate) mod cz;
 pub(crate) mod de;
+pub(crate) mod driver_license;
 pub(crate) mod dk;
 pub(crate) mod ee;
 pub(crate) mod es;
@@ -42,6 +43,7 @@ mod language;
 pub(crate) mod lt;
 pub(crate) mod lu;
 pub(crate) mod lv;
+pub(crate) mod mrz;
 pub(crate) mod mt;
 pub(crate) mod mx;
 pub(crate) mod nl;
@@ -103,6 +105,10 @@ pub struct Detector {
     pub keywords: &'static [&'static str],
 }
 
+/// Country of a detector that names no state itself, as a machine-readable zone: it runs under
+/// every `countries` filter and is not a supported country.
+pub(crate) const ANY_COUNTRY: &str = "XX";
+
 /// Every country's detector table, in registry order.
 static REGISTRY: &[&[Detector]] = &[
     &de::DETECTORS,
@@ -153,6 +159,8 @@ static REGISTRY: &[&[Detector]] = &[
     &za::DETECTORS,
     &il::DETECTORS,
     &tr::DETECTORS,
+    &driver_license::DETECTORS,
+    &mrz::DETECTORS,
 ];
 
 /// Every detector with its registry position.
@@ -183,13 +191,16 @@ pub fn detectors<'c>(
 ) -> impl Iterator<Item = (usize, &'static Detector)> + 'c {
     registry().filter(move |(_, detector)| {
         &detector.category == category
-            && (countries.is_empty() || countries.iter().any(|code| code == detector.country))
+            && (countries.is_empty() || detector.country == ANY_COUNTRY || countries.iter().any(|code| code == detector.country))
     })
 }
 
 /// Country codes that have at least one detector, sorted and deduplicated.
 pub fn supported_countries() -> Vec<&'static str> {
-    let mut codes: Vec<&'static str> = registry().map(|(_, detector)| detector.country).collect();
+    let mut codes: Vec<&'static str> = registry()
+        .map(|(_, detector)| detector.country)
+        .filter(|country| *country != ANY_COUNTRY)
+        .collect();
     codes.sort_unstable();
     codes.dedup();
     codes

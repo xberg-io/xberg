@@ -12,8 +12,8 @@
 //! with one misread character is not reported. Only the document number is reported, not its
 //! check digit.
 //!
-//! The country is `XX` because a detector carries one static country and a zone names its state
-//! in the data. Each zone line must start its own line; trailing blanks and `\r` are allowed.
+//! The country is `XX` ([`super::ANY_COUNTRY`]) because a detector carries one static country and a
+//! zone names its state in the data; it runs under every `countries` filter. Each zone line must start its own line; trailing blanks and `\r` are allowed.
 //!
 //! Not detected:
 //! - visa zones (MRV-A and MRV-B): their second line has no composite digit and the layout is
@@ -56,7 +56,7 @@ static RE_TD1: Lazy<Regex> = Lazy::new(|| {
 pub(crate) static DETECTORS: [Detector; 3] = [
     Detector {
         id: "xx.mrz_td3",
-        country: "XX",
+        country: super::ANY_COUNTRY,
         category: PiiCategory::PassportNumber,
         candidate: &RE_TD3_LINE_2,
         validate: validate::td3_line_2,
@@ -68,7 +68,7 @@ pub(crate) static DETECTORS: [Detector; 3] = [
     },
     Detector {
         id: "xx.mrz_td2",
-        country: "XX",
+        country: super::ANY_COUNTRY,
         category: PiiCategory::IdentityDocument,
         candidate: &RE_TD2_LINE_2,
         validate: validate::td2_line_2,
@@ -79,7 +79,7 @@ pub(crate) static DETECTORS: [Detector; 3] = [
     },
     Detector {
         id: "xx.mrz_td1",
-        country: "XX",
+        country: super::ANY_COUNTRY,
         category: PiiCategory::IdentityDocument,
         candidate: &RE_TD1,
         validate: validate::td1,
