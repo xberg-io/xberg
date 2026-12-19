@@ -477,9 +477,10 @@ pub trait OcrBackend: Plugin {
     ///
     /// Defaults to [`PageOrientationHandling::RequiresUpright`]. This default is deliberately
     /// the least capable option, not [`PageOrientationHandling::SelfCorrecting`]: a new backend
-    /// must not silently inherit Tesseract's ability to reconstruct reading order on a rotated
-    /// raster and then quietly emit garbage the first time it faces one (see the type's doc
-    /// comment for the measured A/B behind this). Override this only after validating the
+    /// must not be assumed to cope with a rotated raster and then quietly emit garbage the first
+    /// time it faces one. Tesseract, PaddleOCR and sceptre all declare `RequiresUpright`, so the
+    /// PDF OCR pipeline hands them an upright raster and maps their boxes back (see the type's
+    /// doc comment for the measured A/B behind this). Override this only after validating the
     /// backend's actual behaviour on a rotated page.
     fn page_orientation_handling(&self) -> PageOrientationHandling {
         PageOrientationHandling::RequiresUpright

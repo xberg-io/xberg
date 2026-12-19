@@ -1398,7 +1398,7 @@ mod table_header_injection {
     }
 
     #[test]
-    fn dropped_header_only_chunks_keep_sizes_lengths_and_indices_in_sync() {
+    fn dropped_header_only_chunks_keep_sizes_changed_flags_and_indices_in_sync() {
         let other = "| C | D |\n| --- | --- |\n";
         let source = format!("{HEADER}| one | two |\n\nbetween\n\n{other}| three | four |\n");
         let bounds = [
@@ -1412,8 +1412,8 @@ mod table_header_injection {
         let ranges: Vec<_> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
         let mut chunks = chunks_at(&source, &ranges);
         let mut sizes = vec![10, 11, 12, 13, 14];
-        let mut lengths = vec![20, 21, 22, 23, 24];
-        inject_table_headers(&source, &mut chunks, Some(&mut sizes), &mut lengths);
+        let mut changed = vec![false; 5];
+        inject_table_headers(&source, &mut chunks, Some(&mut sizes), &mut changed);
 
         assert_eq!(
             chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>(),
@@ -1424,7 +1424,7 @@ mod table_header_injection {
             ]
         );
         assert_eq!(sizes, [11, 12, 14]);
-        assert_eq!(lengths, [21, 22, 24]);
+        assert_eq!(changed, [true, false, true]);
         for (idx, chunk) in chunks.iter().enumerate() {
             assert_eq!(chunk.metadata.chunk_index, idx);
             assert_eq!(chunk.metadata.total_chunks, 3);
@@ -1459,6 +1459,164 @@ mod table_header_injection {
     fn a_separator_without_a_leading_pipe_is_repeated_as_written() {
         let source = "| A | B |\n--- | ---\n| one two | three |\n";
         assert_eq!(inject(source, &["two"])[1], "| A | B |\n--- | ---\ntwo | three |\n");
+    }
+
+    #[test]
+    fn a_header_replacing_content_of_equal_length_is_flagged_as_changed() {
+        // The chunk starts two bytes into the header row and the separator carries two trailing
+        // spaces, so the source tail it replaces is exactly as long as the repeated header.
+        let source = "| A | B |\n| --- | --- |  \n| one | two |\n";
+        let body = source.find("| one").unwrap();
+        let tail = source.find("A |").unwrap();
+        let header_len = HEADER.len();
+        assert_eq!(body - tail, header_len);
+        let mut chunks = chunks_at(source, &[(0, body + 5), (tail, source.len())]);
+        let mut sizes = vec![1, 2];
+        let mut changed = vec![false; 2];
+        inject_table_headers(source, &mut chunks, Some(&mut sizes), &mut changed);
+        assert_eq!(chunks[1].content, format!("{HEADER}| one | two |\n"));
+        assert_eq!(changed, [false, true]);
+    }
+
+    #[test]
+    fn a_dropped_header_only_chunk_hands_its_first_page_to_the_continuation() {
+        let source = format!("{HEADER}| one | two |\n");
+        let mut chunks = chunks_at(&source, &[(0, HEADER.len()), (HEADER.len(), source.len())]);
+        chunks[0].metadata.first_page = Some(1);
+        chunks[1].metadata.first_page = Some(2);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].metadata.first_page, Some(1));
+
+        let mut chunks = chunks_at(&source, &[(0, HEADER.len()), (HEADER.len(), source.len())]);
+        chunks[0].metadata.first_page = Some(3);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks[0].metadata.first_page, Some(3));
+    }
+
+    #[test]
+    fn an_overlap_chunk_starting_on_the_header_row_is_left_alone() {
+        let source = format!("{HEADER}| one | two |\n");
+        let mut chunks = chunks_at(&source, &[(0, HEADER.len()), (0, source.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(
+            chunks.iter().map(|c| c.content.as_str()).collect::<Vec<_>>(),
+            [HEADER, source.as_str()]
+        );
+    }
+
+    #[test]
+    fn a_mid_row_split_inside_multi_byte_text_stays_on_char_boundaries() {
+        let source = format!("{HEADER}| 日本語のテキスト | 中文文本 |\n");
+        let cut = source.find("のテ").unwrap();
+        let mut chunks = chunks_at(&source, &[(0, cut), (cut, source.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks[1].content, format!("{HEADER}のテキスト | 中文文本 |\n"));
+        for chunk in &chunks {
+            assert!(source.is_char_boundary(chunk.metadata.byte_start));
+            assert!(source.is_char_boundary(chunk.metadata.byte_end));
+        }
+
+        let config = ChunkingConfig {
+            max_characters: 30,
+            overlap: 0,
+            trim: true,
+            chunker_type: ChunkerType::Markdown,
+            table_chunking: TableChunkingMode::RepeatHeader,
+            ..Default::default()
+        };
+        let long_row = "日本語のテキスト ".repeat(12);
+        let source = format!("{HEADER}| {long_row}| 中文文本 |\n");
+        let result = chunk_text(&source, &config, None).unwrap();
+        assert!(result.chunks.len() > 2);
+        for chunk in &result.chunks {
+            assert!(source.is_char_boundary(chunk.metadata.byte_start));
+            assert!(source.is_char_boundary(chunk.metadata.byte_end));
+        }
+    }
+
+    #[test]
+    fn a_header_wider_than_the_budget_is_never_repeated_in_part() {
+        let rows: String = (0..6).map(|i| format!("| row{i} | v{i} |\n")).collect();
+        let source = format!("{HEADER}{rows}");
+        let config = ChunkingConfig {
+            max_characters: 8,
+            overlap: 0,
+            trim: true,
+            chunker_type: ChunkerType::Markdown,
+            table_chunking: TableChunkingMode::RepeatHeader,
+            ..Default::default()
+        };
+        let result = chunk_text(&source, &config, None).unwrap();
+        assert!(result.chunks.len() > 2);
+        for chunk in &result.chunks {
+            assert_eq!(
+                chunk.content,
+                source[chunk.metadata.byte_start..chunk.metadata.byte_end],
+                "a chunk gained text that is not in the source"
+            );
+        }
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn a_header_only_chunk_is_dropped_and_token_counts_stay_in_sync() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+
+        struct Words;
+        impl Plugin for Words {
+            fn name(&self) -> &str {
+                "chunking-core-header-only-drop-word-tokenizer"
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+        impl TokenizerBackend for Words {
+            fn count_tokens(&self, text: &str) -> usize {
+                text.split_whitespace().count()
+            }
+        }
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        register_tokenizer_backend(std::sync::Arc::new(Words)).unwrap();
+        let markdown = format!(
+            "{HEADER}| one | two |\n| three | four |\n| five | six |\n\nClosing remarks follow the table and are long enough to stand alone."
+        );
+        let config = ChunkingConfig {
+            max_characters: 12,
+            overlap: 0,
+            trim: true,
+            chunker_type: ChunkerType::Markdown,
+            table_chunking: TableChunkingMode::RepeatHeader,
+            sizing: crate::core::config::ChunkSizing::Tokenizer {
+                model: "chunking-core-header-only-drop-word-tokenizer".to_string(),
+                cache_dir: None,
+            },
+            ..Default::default()
+        };
+        let result = chunk_text(&markdown, &config, None).unwrap();
+        assert!(result.chunks.len() > 1);
+        for chunk in &result.chunks {
+            assert_ne!(
+                chunk.content.trim_end(),
+                HEADER.trim_end(),
+                "header-only chunk survived"
+            );
+            assert_eq!(
+                chunk.metadata.token_count,
+                Some(chunk.content.split_whitespace().count()),
+                "{:?}",
+                chunk.content
+            );
+        }
     }
 
     #[cfg(feature = "chunking-tokenizers")]

@@ -1,10 +1,10 @@
-//! Route-level coverage for #658 / #4511: PaddleOCR reading order on `/Rotate 90` PDF pages
-//! through the public `extract()` API.
+//! Route-level coverage for #658 / #4511: PaddleOCR on `/Rotate 90` PDF pages through the public
+//! `extract()` API.
 //!
-//! Historically, `PaddleOcrBackend` declared `PageOrientationHandling::RecognisesRotatedText`
-//! and reordered its own detected blocks after inference; it now declares
-//! `PageOrientationHandling::RequiresUpright`, so the PDF OCR pipeline pre-rotates `/Rotate`d
-//! pages upright via `upright_raster_for_backend` before calling `PaddleOcrBackend::process_image`.
+//! `PaddleOcrBackend` declares `PageOrientationHandling::RequiresUpright`, so the PDF OCR
+//! pipeline renders a `/Rotate`d page upright via `upright_raster_for_backend` before calling
+//! `PaddleOcrBackend::process_image` and maps the returned boxes back to MediaBox space. The
+//! backend no longer reorders its own blocks.
 //!
 //! Because this test drives real detector inference through `extract()`, it needs ONNX Runtime
 //! (or tract) and downloaded PaddleOCR models, like every other model-driven test in
@@ -12,14 +12,16 @@
 //!
 //! # Why this discriminates on ORDER, not presence
 //!
-//! A synthetic single-page PDF places three words in a single raster-space *column* (same x,
-//! ascending y) with a `/Rotate 90` page entry and `force_ocr: true`. Because rendering flips
-//! the y-axis (PDF y=80, near the bottom of the 450pt-tall MediaBox, lands at the *largest*
-//! raster pixel y; PDF y=320, near the top, lands at the *smallest*), placing "FIRST" at PDF
-//! y=80, "SECOND" at y=200, and "THIRD" at y=320 ensures that upright display order reads
-//! "FIRST SECOND THIRD", whereas an unrotated MediaBox raster reads them in the exact reverse
-//! order, "THIRD SECOND FIRST". A test that only checked all three words were present would pass
-//! either way; this one requires the `/Rotate 90` orientation to be honoured.
+//! A synthetic single-page PDF has a `/Rotate 90` page entry and three words authored so that
+//! they read upright, one under the other, once the page is displayed rotated: each run is
+//! drawn with a text matrix that advances toward +y in MediaBox space (turned a quarter turn
+//! counter-clockwise), and "FIRST", "SECOND" and "THIRD" sit at increasing MediaBox x, which
+//! the 90 degree clockwise display rotation turns into increasing distance from the top. An
+//! upright raster therefore reads "FIRST SECOND THIRD"; the unrotated MediaBox raster shows the
+//! same words sideways, which PaddleOCR cannot recognise. A test that only checked that the
+//! words were present would not prove the page was rotated before recognition; this one needs
+//! all three words, once each, in display order. `OcrConfig::auto_rotate` stays `None`, so
+//! nothing but the `/Rotate` handling can turn the raster upright.
 
 #![allow(clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)] // ~keep: test/bench binaries print by design; org logging policy exempts tests
 #![cfg(all(feature = "pdf", paddle_ocr))]
@@ -27,29 +29,27 @@
 use xberg::core::config::{ExtractInput, OcrConfig};
 use xberg::{ExtractionConfig, extract};
 
-/// Text matrix for an unrotated run: advances toward +x. The words stay upright in the raw
-/// MediaBox raster PaddleOCR sees; only the `/Rotate` page entry (read separately from the
-/// content stream) signals that the page is display-rotated.
-const MATRIX_UPRIGHT: &str = "1 0 0 1";
+/// Text matrix for a run turned a quarter turn counter-clockwise: it advances toward +y in
+/// MediaBox space, so a `/Rotate 90` page displays it left to right.
+const MATRIX_READS_UPRIGHT_AFTER_ROTATE_90: &str = "0 1 -1 0";
 
 /// One `Tm` + `Tj` pair: place `word` at (`x`, `y`) under the given text matrix.
 fn show_text(matrix: &str, x: u32, y: u32, word: &str) -> String {
     format!("{matrix} {x} {y} Tm\n({word}) Tj\n")
 }
 
-/// A single-page PDF with a `/Rotate 90` page entry, holding three upright words stacked in
-/// one raster-space column (same x, same raster pixel x, differing raster pixel y): "FIRST" at
-/// PDF y=80 (nearest the *bottom* of the page in content-stream space, which rendering flips to
-/// the *largest* raster pixel y — see the module doc comment), "SECOND" at y=200, "THIRD" at
-/// PDF y=320 (nearest the top, which rendering flips to the *smallest* raster pixel y).
+/// A single-page PDF with a `/Rotate 90` page entry, holding three words that read upright once
+/// the page is displayed: "FIRST" at MediaBox x=90, "SECOND" at x=150 and "THIRD" at x=210, all
+/// starting at y=100. The 90 degree clockwise display rotation turns increasing MediaBox x into
+/// increasing distance from the top of the displayed page (see the module doc comment).
 ///
 /// Deliberately uncompressed with a classic cross-reference table, mirroring
 /// `tests/rotated_text_repair.rs::single_page_pdf`, so the bytes stay readable in a failure
 /// dump. The layout is fixed: 1 catalog, 2 pages, 3 page, 4 contents, 5 font.
-fn rotated_column_pdf() -> Vec<u8> {
+fn rotate_90_pdf() -> Vec<u8> {
     let mut operators = String::new();
-    for (word, y) in [("FIRST", 80_u32), ("SECOND", 200), ("THIRD", 320)] {
-        operators.push_str(&show_text(MATRIX_UPRIGHT, 100, y, word));
+    for (word, x) in [("FIRST", 90_u32), ("SECOND", 150), ("THIRD", 210)] {
+        operators.push_str(&show_text(MATRIX_READS_UPRIGHT_AFTER_ROTATE_90, x, 100, word));
     }
     let content = format!("BT\n/F1 24 Tf\n{operators}ET\n");
 
@@ -87,7 +87,8 @@ fn normalize_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Force PaddleOCR over the synthetic rotated-column PDF and return the extracted text.
+/// Force PaddleOCR over the synthetic `/Rotate 90` PDF with no auto-rotation and return the
+/// extracted text.
 async fn extract_via_forced_paddle_ocr(bytes: Vec<u8>) -> String {
     let config = ExtractionConfig {
         use_cache: false,
@@ -95,6 +96,7 @@ async fn extract_via_forced_paddle_ocr(bytes: Vec<u8>) -> String {
         ocr: Some(OcrConfig {
             backend: "paddle-ocr".to_string(),
             language: vec!["en".to_string()],
+            auto_rotate: None,
             ..Default::default()
         }),
         ..Default::default()
@@ -127,9 +129,9 @@ fn assert_words_in_order(text: &str, words: &[&str]) {
         if let Some(previous) = previous_index {
             assert!(
                 previous < index,
-                "{word:?} must follow the previous word in true reading order but appeared before it \
-                 (byte {index} vs {previous}) in {text:?} — upright pre-rotation for `/Rotate 90` \
-                 did not recover reading order"
+                "{word:?} must follow the previous word in display order but appeared before it \
+                 (byte {index} vs {previous}) in {text:?} — the `/Rotate 90` page was not \
+                 recognised upright"
             );
         }
         previous_index = Some(index);
@@ -138,8 +140,8 @@ fn assert_words_in_order(text: &str, words: &[&str]) {
 
 #[tokio::test]
 #[ignore = "requires ONNX Runtime and downloaded PaddleOCR models"]
-async fn should_preserve_reading_order_when_paddle_blocks_are_rotated() {
-    let text = normalize_whitespace(&extract_via_forced_paddle_ocr(rotated_column_pdf()).await);
+async fn should_recognise_text_on_a_rotate_90_page_without_auto_rotate() {
+    let text = normalize_whitespace(&extract_via_forced_paddle_ocr(rotate_90_pdf()).await);
 
     assert_words_in_order(&text, &["FIRST", "SECOND", "THIRD"]);
 }
