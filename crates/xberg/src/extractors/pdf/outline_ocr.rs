@@ -957,6 +957,39 @@ mod tests {
     }
 
     #[test]
+    fn stroked_letters_in_an_optional_content_layer_are_not_read() {
+        let layered = format!(
+            "/OC << /Type /OCG /Name (Notes) >> BDC\n{}EMC\n",
+            stroked_letters(3, false)
+        );
+        assert_eq!(stroke_rows(&page_with_content(&header(&layered)), 0, 0), None);
+    }
+
+    #[test]
+    fn stroked_letters_of_zero_line_width_are_not_stroked_letters() {
+        let page = page_with_content(&header(&format!("0 w\n{}", stroked_letters(3, false))));
+        assert_eq!(stroke_rows(&page, 0, 0), None);
+    }
+
+    #[test]
+    fn a_ruled_line_under_each_row_of_stroked_letters_does_not_hide_the_letters() {
+        let mut content = stroked_letters(3, false);
+        for row in 0..3 {
+            let y = 400 - row * 30;
+            content += &format!("60 {y} m 560 {y} l S\n");
+        }
+        assert_eq!(stroke_rows(&page_with_content(&header(&content)), 0, 0), Some(3));
+    }
+
+    #[test]
+    fn a_native_character_inside_a_column_of_a_page_turned_a_quarter_drops_that_row() {
+        let label = "BT /F1 10 Tf 401 300 Td (L) Tj ET\n";
+        let content = header(&(stroked_letters(3, true) + label));
+        let page = page_with_rotation("0 0 612 792", &content, &[], 90);
+        assert_eq!(stroke_rows(&page, 0, 0), Some(2));
+    }
+
+    #[test]
     fn dotted_leaders_are_not_stroked_letters() {
         let mut content = String::from("[1 3] 0 d\n");
         for row in 0..6 {
