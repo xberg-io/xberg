@@ -1148,6 +1148,17 @@ impl Document {
         heading_level_from_style_name(style_id)
     }
 
+    /// The `w:outlineLvl` a paragraph style declares, its own or the nearest along `basedOn`.
+    pub(crate) fn resolve_outline_level(&self, style_id: &str) -> Option<u8> {
+        let catalog = self.style_catalog.as_ref()?;
+        // Bounded like `resolve_heading_level`, for the same cycles.
+        std::iter::successors(catalog.styles.get(style_id), |style| {
+            style.based_on.as_deref().and_then(|id| catalog.styles.get(id))
+        })
+        .take(21)
+        .find_map(|style| style.paragraph_properties.outline_level)
+    }
+
     /// Resolve the human-readable style name for a paragraph style using the StyleCatalog.
     ///
     /// Walks the style inheritance chain (via `w:basedOn`) until it finds a `w:name`,
@@ -1315,6 +1326,14 @@ impl Document {
                         let text = paragraph.to_text();
                         if !text.is_empty() {
                             Self::ensure_blank_line(&mut output);
+                            let is_heading = paragraph
+                                .style
+                                .as_deref()
+                                .is_some_and(|s| self.resolve_heading_level(s).is_some());
+                            if let Some(label) = self.list_labels.get(idx).filter(|_| is_heading) {
+                                output.push_str(label);
+                                output.push(' ');
+                            }
                             output.push_str(&text);
                         }
                     }
@@ -1666,7 +1685,10 @@ impl Paragraph {
 
         if let Some(level) = heading_level {
             let hashes = "#".repeat(level as usize);
-            return format!("{} {}", hashes, inline);
+            return match list_label {
+                Some(label) => format!("{hashes} {label} {inline}"),
+                None => format!("{hashes} {inline}"),
+            };
         }
 
         if let (Some(num_id), Some(level)) = (self.numbering_id, self.numbering_level) {
@@ -5841,6 +5863,20 @@ mod tests {
         assert_eq!(doc.resolve_heading_level("Heading1Base"), Some(1));
         // Word levels 7-9 stay clamped to the markdown maximum of 6.
         assert_eq!(doc.resolve_heading_level("Level9Heading"), Some(6));
+    }
+
+    #[test]
+    fn test_flat_text_writes_a_heading_label() {
+        let mut doc = Document::new();
+        let mut paragraph = Paragraph::new();
+        paragraph.style = Some("Heading2".to_string());
+        paragraph.add_run(Run::new("Prices".to_string()));
+        doc.paragraphs.push(paragraph);
+        doc.elements.push(DocumentElement::Paragraph(0));
+        doc.list_labels.insert(0, "1.1".to_string());
+
+        assert_eq!(doc.to_markdown(false), "## 1.1 Prices");
+        assert_eq!(doc.to_plain_text(), "1.1 Prices");
     }
 
     #[test]

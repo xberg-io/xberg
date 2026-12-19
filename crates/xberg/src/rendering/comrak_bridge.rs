@@ -99,6 +99,37 @@ fn append_text<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, text: 
     }
 }
 
+/// A heading's source label followed by a space. `finish_markdown` strips a backslash before `*`, `[`
+/// and `]`, so those characters of a numbering format are written as character references to stay literal.
+fn append_label<'a>(arena: &'a comrak::Arena<'a>, parent: &'a AstNode<'a>, label: &str) {
+    // After the `#` marks `1.` is not a list marker, but comrak escapes a text node that is one.
+    if is_ordinal_marker(label) {
+        parent.append(mk(arena, NodeValue::Raw(label.to_string())));
+        append_text(arena, parent, " ");
+        return;
+    }
+    let mut start = 0usize;
+    for (index, ch) in label.char_indices() {
+        let reference = match ch {
+            '*' => "&#42;",
+            '[' => "&#91;",
+            ']' => "&#93;",
+            _ => continue,
+        };
+        append_text(arena, parent, &label[start..index]);
+        parent.append(mk(arena, NodeValue::Raw(reference.to_string())));
+        start = index + ch.len_utf8();
+    }
+    append_text(arena, parent, &label[start..]);
+    append_text(arena, parent, " ");
+}
+
+fn is_ordinal_marker(label: &str) -> bool {
+    label
+        .strip_suffix(['.', ')'])
+        .is_some_and(|digits| (1..=9).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Write the first underscore run of a paragraph line as `&#95;` when the line holds only underscores beside what a
 /// list or block quote marker could take: CommonMark reads such a line back as a thematic break and drops its text.
 /// A blank beside other text (`Name: ____`) stays literal. Run after the arXiv stamp is cut, which can leave such a line.
@@ -1734,6 +1765,11 @@ fn build_comrak_ast_with_table_mode<'a>(
                     arena,
                     NodeValue::Heading(NodeHeading::new(level.clamp(MIN_HEADING_LEVEL, MAX_HEADING_LEVEL))),
                 );
+                if let Some(label) =
+                    list_item_source_label_from_attributes(elem_attributes).filter(|label| !label.is_empty())
+                {
+                    append_label(arena, heading, label);
+                }
                 build_inlines(arena, heading, elem_text, elem_annotations);
                 parent.append(heading);
             }

@@ -370,9 +370,13 @@ fn render_elements(doc: &InternalDocument, p: &str, buf: &mut String) {
 
 fn render_heading(doc: &InternalDocument, elem: &InternalElement, p: &str, buf: &mut String, level: u8) {
     let lvl = level.clamp(1, 6);
+    let label = match elem.list_item_source_label() {
+        Some(label) if !label.is_empty() => format!(r#"<span class="{p}list-marker">{}</span> "#, esc(label)),
+        _ => String::new(),
+    };
     write!(
         buf,
-        r#"<h{lvl} class="{p}h {p}h{lvl}">{}</h{lvl}>"#,
+        r#"<h{lvl} class="{p}h {p}h{lvl}">{label}{}</h{lvl}>"#,
         render_inline(doc, elem, p)
     )
     .unwrap();
