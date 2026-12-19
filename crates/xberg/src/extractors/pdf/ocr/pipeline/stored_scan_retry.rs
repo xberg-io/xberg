@@ -1,5 +1,5 @@
 use super::{DetachedOcrPage, OcrPipelineOutput, OcrRunResult, PageOcrHints};
-use crate::core::config::{ExtractionConfig, OcrStrategy};
+use crate::core::config::ExtractionConfig;
 use crate::extractors::security::SecurityLimits;
 use std::sync::Arc;
 use xberg_native_pdf::PdfDocument;
@@ -12,12 +12,9 @@ pub(in crate::extractors::pdf::ocr) struct StoredScan {
 }
 
 pub(super) fn eligible(config: &ExtractionConfig, page: u32) -> bool {
-    config.ocr_strategy == OcrStrategy::Auto
-        && !config.force_ocr
-        && !config
-            .force_ocr_pages
-            .as_ref()
-            .is_some_and(|pages| pages.contains(&page))
+    !config.requests_scanned_pages()
+        && !config.ocr_mode.forces_all()
+        && !config.requested_ocr_pages().is_some_and(|pages| pages.contains(&page))
         && !crate::image::dpi::images_block_is_set(config.images.as_ref())
         && !config.use_layout_for_markdown
         && config.ocr.as_ref().is_some_and(|ocr| {

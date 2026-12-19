@@ -113,7 +113,7 @@ fn rotated_pdf() -> (Vec<u8>, xberg::ExtractionConfig) {
     let bytes = std::fs::read(path).expect("rotated PDF fixture");
     assert!(bytes.starts_with(b"%PDF-"));
     let config = xberg::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         pages: Some(PageConfig {
             extract_pages: true,
@@ -234,7 +234,7 @@ fn implicit_upright_pdf_ocr_preserves_text_confidence_and_geometry() {
 
     let bytes = std::fs::read(helpers::get_test_file_path("pdf/ocr_test.pdf")).expect("upright PDF fixture");
     let config = ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         include_document_structure: true,
         pages: Some(PageConfig {
@@ -294,7 +294,7 @@ fn scan_270_text(ocr: Option<xberg::OcrConfig>) -> String {
     let path = helpers::get_test_file_path("pdf/ocr_test_rotated_270.pdf");
     let bytes = std::fs::read(path).expect("rotated PDF fixture");
     let config = xberg::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ocr,
         ..Default::default()
@@ -411,7 +411,7 @@ fn forced_layout_ocr_recovers_the_complete_rotated_financial_table() {
 
     let bytes = include_bytes!("fixtures/ocr/rotated_financial_table.pdf");
     let config = xberg::ExtractionConfig {
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         output_format: OutputFormat::Plain,
         layout: Some(LayoutDetectionConfig {
@@ -501,21 +501,21 @@ fn implicit_detached_pdf_ocr_scales_recovered_table_to_page() {
     let native = extract(
         &mixed,
         &ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: xberg::OcrMode::Disabled,
             ..config.clone()
         },
     );
     let whole = extract(
         rotated,
         &ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: xberg::OcrMode::Force,
             ..config.clone()
         },
     );
     let detached = extract(
         &mixed,
         &ExtractionConfig {
-            force_ocr_pages: Some(vec![2]),
+            ocr_mode: xberg::OcrMode::ForcePages { pages: vec![2] },
             ..config
         },
     );

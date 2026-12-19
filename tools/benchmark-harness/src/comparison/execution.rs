@@ -131,7 +131,8 @@ async fn extract_live_pipeline(pipeline: Pipeline, doc: &crate::corpus::CorpusDo
     let doc_name = doc.name.clone();
     let pipeline_name = pipeline.name().to_string();
 
-    let extraction_timeout_secs = compute_extraction_timeout_secs(&doc_path, &doc.file_type, config.force_ocr);
+    let extraction_timeout_secs =
+        compute_extraction_timeout_secs(&doc_path, &doc.file_type, config.ocr_mode.forces_all());
     config.extraction_timeout_secs = Some(extraction_timeout_secs);
 
     let outer_timeout_secs = ((extraction_timeout_secs as f64 * 1.5).ceil() as u64).max(180);

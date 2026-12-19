@@ -289,7 +289,7 @@ models, and XBERG_STAGED_LAYOUT_DIR names the staged copy."
         };
         match self {
             Route::Native => ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 ..base
             },
             #[cfg(all(feature = "ocr", feature = "layout-detection", feature = "bundle-tessdata-eng"))]

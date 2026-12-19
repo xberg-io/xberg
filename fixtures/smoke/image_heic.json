@@ -45,7 +45,7 @@
 	],
 	"call": "extract",
 	"config": {
-		"disable_ocr": true,
+		"ocr_mode": { "mode": "disabled" },
 		"images": {
 			"extract_images": true,
 			"include_data_base64": true

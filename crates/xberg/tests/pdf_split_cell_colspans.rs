@@ -15,7 +15,7 @@ fn split_bidder_names_align_with_ids_and_amounts() {
             PDF,
             "application/pdf",
             &ExtractionConfig {
-                disable_ocr: true,
+                ocr_mode: xberg::OcrMode::Disabled,
                 use_cache: false,
                 enable_quality_processing: false,
                 include_document_structure: true,

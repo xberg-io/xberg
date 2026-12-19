@@ -271,6 +271,7 @@ impl RenderedImage {
 /// Page renderer that converts PDF pages to raster images.
 pub struct PageRenderer {
     options: RenderOptions,
+    pub(super) canvas_limits: Option<(u32, u64)>,
     source_image_budget: Option<image_budget::ImageBudget>,
     masked_widened_bytes: u64,
     pub(super) masked_fallback_draws: u32,
@@ -821,6 +822,16 @@ impl PageRenderer {
         *admitted_dpi = dpi;
         let scale = scale_at_dpi(dpi);
         let (width, height) = dimensions_at_dpi(dpi);
+        if let Some((max_edge, max_pixels)) = self.canvas_limits
+            && (width == 0
+                || height == 0
+                || width.max(height) > max_edge
+                || u64::from(width) * u64::from(height) > max_pixels)
+        {
+            return Err(Error::InvalidPdf(
+                "PDF raster exceeds the canvas geometry limits".into(),
+            ));
+        }
 
         let mut pixmap =
             Pixmap::new(width, height).ok_or_else(|| Error::InvalidPdf("Failed to create pixmap".to_string()))?;

@@ -406,6 +406,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  FutureOr<RendererCapabilities> Function()
+  dco_decode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   FutureOr<ExtractedDocument> Function(ExtractInput, ExtractionConfig)
   dco_decode_DartFn_Inputs_extract_input_extraction_config_Output_extracted_document_AnyhowException(
     dynamic raw,
@@ -941,6 +947,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata dco_decode_box_autoadd_ocr_metadata(dynamic raw);
 
   @protected
+  OcrMode dco_decode_box_autoadd_ocr_mode(dynamic raw);
+
+  @protected
   OcrPipelineConfig dco_decode_box_autoadd_ocr_pipeline_config(dynamic raw);
 
   @protected
@@ -950,9 +959,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation dco_decode_box_autoadd_ocr_rotation(dynamic raw);
-
-  @protected
-  OcrStrategy dco_decode_box_autoadd_ocr_strategy(dynamic raw);
 
   @protected
   OcrTableBoundingBox dco_decode_box_autoadd_ocr_table_bounding_box(
@@ -1077,6 +1083,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SummarizationConfig dco_decode_box_autoadd_summarization_config(dynamic raw);
+
+  @protected
+  Table dco_decode_box_autoadd_table(dynamic raw);
 
   @protected
   TableGrid dco_decode_box_autoadd_table_grid(dynamic raw);
@@ -2010,6 +2019,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Table> dco_decode_list_table(dynamic raw);
 
   @protected
+  List<TableCellAnnotation> dco_decode_list_table_cell_annotation(dynamic raw);
+
+  @protected
   List<TableCellStyle> dco_decode_list_table_cell_style(dynamic raw);
 
   @protected
@@ -2134,6 +2146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrMetadata dco_decode_ocr_metadata(dynamic raw);
+
+  @protected
+  OcrMode dco_decode_ocr_mode(dynamic raw);
 
   @protected
   OcrPageFailure dco_decode_ocr_page_failure(dynamic raw);
@@ -2416,6 +2431,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrElementConfig? dco_decode_opt_box_autoadd_ocr_element_config(dynamic raw);
 
   @protected
+  OcrMode? dco_decode_opt_box_autoadd_ocr_mode(dynamic raw);
+
+  @protected
   OcrPipelineConfig? dco_decode_opt_box_autoadd_ocr_pipeline_config(
     dynamic raw,
   );
@@ -2427,9 +2445,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation? dco_decode_opt_box_autoadd_ocr_rotation(dynamic raw);
-
-  @protected
-  OcrStrategy? dco_decode_opt_box_autoadd_ocr_strategy(dynamic raw);
 
   @protected
   OcrTableBoundingBox? dco_decode_opt_box_autoadd_ocr_table_bounding_box(
@@ -2934,6 +2949,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RelationshipKind dco_decode_relationship_kind(dynamic raw);
 
   @protected
+  RendererCapabilities dco_decode_renderer_capabilities(dynamic raw);
+
+  @protected
   RerankedDocument dco_decode_reranked_document(dynamic raw);
 
   @protected
@@ -3027,6 +3045,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TableCell dco_decode_table_cell(dynamic raw);
+
+  @protected
+  TableCellAnnotation dco_decode_table_cell_annotation(dynamic raw);
 
   @protected
   TableCellStyle dco_decode_table_cell_style(dynamic raw);
@@ -4010,6 +4031,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   OcrMetadata sse_decode_box_autoadd_ocr_metadata(SseDeserializer deserializer);
 
   @protected
+  OcrMode sse_decode_box_autoadd_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPipelineConfig sse_decode_box_autoadd_ocr_pipeline_config(
     SseDeserializer deserializer,
   );
@@ -4021,9 +4045,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation sse_decode_box_autoadd_ocr_rotation(SseDeserializer deserializer);
-
-  @protected
-  OcrStrategy sse_decode_box_autoadd_ocr_strategy(SseDeserializer deserializer);
 
   @protected
   OcrTableBoundingBox sse_decode_box_autoadd_ocr_table_bounding_box(
@@ -4194,6 +4215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SummarizationConfig sse_decode_box_autoadd_summarization_config(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Table sse_decode_box_autoadd_table(SseDeserializer deserializer);
 
   @protected
   TableGrid sse_decode_box_autoadd_table_grid(SseDeserializer deserializer);
@@ -5347,6 +5371,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Table> sse_decode_list_table(SseDeserializer deserializer);
 
   @protected
+  List<TableCellAnnotation> sse_decode_list_table_cell_annotation(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TableCellStyle> sse_decode_list_table_cell_style(
     SseDeserializer deserializer,
   );
@@ -5497,6 +5526,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrMetadata sse_decode_ocr_metadata(SseDeserializer deserializer);
+
+  @protected
+  OcrMode sse_decode_ocr_mode(SseDeserializer deserializer);
 
   @protected
   OcrPageFailure sse_decode_ocr_page_failure(SseDeserializer deserializer);
@@ -5875,6 +5907,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  OcrMode? sse_decode_opt_box_autoadd_ocr_mode(SseDeserializer deserializer);
+
+  @protected
   OcrPipelineConfig? sse_decode_opt_box_autoadd_ocr_pipeline_config(
     SseDeserializer deserializer,
   );
@@ -5886,11 +5921,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OcrRotation? sse_decode_opt_box_autoadd_ocr_rotation(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  OcrStrategy? sse_decode_opt_box_autoadd_ocr_strategy(
     SseDeserializer deserializer,
   );
 
@@ -6543,6 +6573,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RelationshipKind sse_decode_relationship_kind(SseDeserializer deserializer);
 
   @protected
+  RendererCapabilities sse_decode_renderer_capabilities(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RerankedDocument sse_decode_reranked_document(SseDeserializer deserializer);
 
   @protected
@@ -6650,6 +6685,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TableCell sse_decode_table_cell(SseDeserializer deserializer);
+
+  @protected
+  TableCellAnnotation sse_decode_table_cell_annotation(
+    SseDeserializer deserializer,
+  );
 
   @protected
   TableCellStyle sse_decode_table_cell_style(SseDeserializer deserializer);
@@ -7184,6 +7224,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_DartFn_Inputs__Output_processing_stage_AnyhowException(
     FutureOr<ProcessingStage> Function() self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartFn_Inputs__Output_renderer_capabilities_AnyhowException(
+    FutureOr<RendererCapabilities> Function() self,
     SseSerializer serializer,
   );
 
@@ -7994,6 +8040,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_ocr_mode(OcrMode self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_ocr_pipeline_config(
     OcrPipelineConfig self,
     SseSerializer serializer,
@@ -8008,12 +8057,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_ocr_rotation(
     OcrRotation self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_ocr_strategy(
-    OcrStrategy self,
     SseSerializer serializer,
   );
 
@@ -8235,6 +8278,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SummarizationConfig self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_table(Table self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_table_grid(
@@ -9749,6 +9795,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_table(List<Table> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_table_cell_annotation(
+    List<TableCellAnnotation> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_table_cell_style(
     List<TableCellStyle> self,
     SseSerializer serializer,
@@ -9942,6 +9994,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_ocr_metadata(OcrMetadata self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_ocr_mode(OcrMode self, SseSerializer serializer);
 
   @protected
   void sse_encode_ocr_page_failure(
@@ -10391,6 +10446,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_ocr_mode(
+    OcrMode? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_ocr_pipeline_config(
     OcrPipelineConfig? self,
     SseSerializer serializer,
@@ -10405,12 +10466,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_ocr_rotation(
     OcrRotation? self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_opt_box_autoadd_ocr_strategy(
-    OcrStrategy? self,
     SseSerializer serializer,
   );
 
@@ -11234,6 +11289,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_renderer_capabilities(
+    RendererCapabilities self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_reranked_document(
     RerankedDocument self,
     SseSerializer serializer,
@@ -11382,6 +11443,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_table_cell(TableCell self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_table_cell_annotation(
+    TableCellAnnotation self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_table_cell_style(

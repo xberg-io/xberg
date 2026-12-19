@@ -998,7 +998,7 @@ fn classify_layout_batch<'a, I: BatchInputRef + 'a>(
                 && pdf_evidence == PdfBatchEvidence::Likely;
             all_markdown_pdf &= markdown_pdf;
 
-            let ocr_layout_may_run = effective.layout.is_some() && !effective.disable_ocr;
+            let ocr_layout_may_run = effective.layout.is_some() && !effective.ocr_mode.is_disabled();
             let markdown_layout_may_run = effective.layout.is_some()
                 && effective.use_layout_for_markdown
                 && pdf_evidence != PdfBatchEvidence::Unlikely;

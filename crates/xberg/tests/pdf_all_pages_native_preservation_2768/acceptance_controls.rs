@@ -13,13 +13,13 @@ async fn read(bytes: &[u8], config: &ExtractionConfig) -> xberg::ExtractedDocume
 
 fn native_config(config: &ExtractionConfig) -> ExtractionConfig {
     let mut native = config.clone();
-    native.disable_ocr = true;
+    native.ocr_mode = xberg::OcrMode::Disabled;
     native
 }
 
 fn forced_config(config: &ExtractionConfig) -> ExtractionConfig {
     let mut forced = config.clone();
-    forced.force_ocr = true;
+    forced.ocr_mode = xberg::OcrMode::Force;
     forced
 }
 

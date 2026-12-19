@@ -2066,7 +2066,6 @@ exclude_functions = [
   "cells_to_markdown",
   "calculate_quality_score",
   "reconstruct_table",
-  "table_to_markdown",
   "build_cell_grid",
   "post_process_table",
   "is_well_formed_table",

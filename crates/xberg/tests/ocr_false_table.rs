@@ -20,7 +20,7 @@ fn config(format: OutputFormat) -> ExtractionConfig {
             ..Default::default()
         }),
         output_format: format,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         use_cache: false,
         ..Default::default()
     }

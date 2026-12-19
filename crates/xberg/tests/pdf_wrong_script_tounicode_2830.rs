@@ -8,7 +8,7 @@ mod helpers;
 
 use helpers::pdf_picture::{PicturePlacement, padded_past, with_full_page_picture};
 
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::types::{ExtractedDocument, ExtractionMethod};
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat, SecurityLimits};
 
@@ -41,7 +41,6 @@ fn config(models: &std::path::Path) -> ExtractionConfig {
             tessdata_path: Some(models.into()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
         ..Default::default()
     }
 }
@@ -130,7 +129,7 @@ fn extract_without_ocr(source: &[u8]) -> ExtractedDocument {
     let config = ExtractionConfig {
         use_cache: false,
         output_format: OutputFormat::Plain,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         ..Default::default()
     };
     helpers::extract_bytes_document_blocking(source, "application/pdf", &config).unwrap()
@@ -327,7 +326,6 @@ fn a_wrong_mapped_layer_over_a_picture_goes_to_ocr_with_only_khmer_configured() 
             tessdata_path: Some(models.path().into()),
             ..Default::default()
         }),
-        ocr_strategy: OcrStrategy::Auto,
         ..Default::default()
     };
     let source = with_full_page_picture(ARABIC, PicturePlacement::Background);

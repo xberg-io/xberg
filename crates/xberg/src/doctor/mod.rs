@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn forced_ocr_without_backend_support_fails() {
         let config = ExtractionConfig {
-            force_ocr: true,
+            ocr_mode: crate::OcrMode::Force,
             ..Default::default()
         };
         let report = doctor(&config);
@@ -244,7 +244,7 @@ mod tests {
             ..Default::default()
         };
         let top_level_disabled = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
 

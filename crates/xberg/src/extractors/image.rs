@@ -3245,7 +3245,7 @@ fn ocr_backend_emits_structured_markdown(config: &ExtractionConfig) -> bool {
     let registry = registry.read();
     registry
         .get(&ocr.backend)
-        .map(|b| b.emits_structured_markdown())
+        .map(|b| b.capabilities().emits_structured_markdown)
         .unwrap_or(false)
 }
 
@@ -3913,7 +3913,7 @@ impl ImageExtractor {
             #[cfg(all(paddle_ocr, not(target_arch = "wasm32")))]
             let backend = paddle_read.as_ref().unwrap_or(&backend);
             crate::extractors::pdf::ocr::page_ocr_confidence(
-                backend.confidence_semantics(),
+                backend.capabilities().confidence_semantics,
                 crate::extractors::pdf::ocr::mean_text_conf_of(&ocr_metadata.additional),
                 crate::extractors::pdf::ocr::word_count_of(&ocr_metadata.additional).unwrap_or(0),
                 backend.name(),
@@ -4658,7 +4658,7 @@ fn metadata_for_ocr_route(
     config: &ExtractionConfig,
 ) -> Result<crate::extraction::image::ExtractedImageMetadata> {
     #[cfg(all(feature = "pdf", any(feature = "ocr", feature = "ocr-pipeline")))]
-    if !config.disable_ocr
+    if !config.ocr_mode.is_disabled()
         && config.ocr.as_ref().is_some_and(|ocr| {
             (ocr.vlm_fallback != crate::core::config::VlmFallbackPolicy::Disabled || ocr.pipeline.is_some())
                 && ocr.effective_pipeline().is_some()
@@ -5354,7 +5354,7 @@ mod tests {
     async fn rejects_declared_image_dimensions_over_configured_security_budget() {
         let content = crate::extraction::image_decode::bmp_with_declared_dimensions(100, 100);
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             security_limits: Some(crate::extractors::security::SecurityLimits {
                 max_content_size: 1024,
                 ..Default::default()
@@ -5635,7 +5635,6 @@ mod tests {
                     priority: 100,
                     language: None,
                     tesseract_config: None,
-                    paddle_ocr_config: None,
                     paddle_ocr_settings: None,
                     vlm_config: None,
                     backend_options: None,
@@ -5764,9 +5763,8 @@ mod tests {
             let config = ExtractionConfig {
                 images: Some(images_config_targeting(300)),
                 ocr: Some(crate::core::config::OcrConfig::default()),
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 use_cache: false,
-                disable_ocr: false,
                 ..Default::default()
             };
 
@@ -7728,7 +7726,7 @@ mod tests {
                 .expect("required scanned Arabic PDF fixture is missing");
             let languages = vec!["ara".to_string(), "eng".to_string()];
             let config = crate::core::config::ExtractionConfig {
-                force_ocr: true,
+                ocr_mode: crate::OcrMode::Force,
                 use_cache: false,
                 ocr: Some(crate::core::config::OcrConfig {
                     language: languages.clone(),
@@ -7850,7 +7848,7 @@ mod tests {
             .write_to(&mut png, image::ImageFormat::Png)
             .expect("failed to encode test PNG");
         let config = ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             ..Default::default()
         };
 
@@ -8671,7 +8669,7 @@ mod tests {
     #[cfg(feature = "ocr")]
     fn tiff_image_extraction_config() -> ExtractionConfig {
         ExtractionConfig {
-            disable_ocr: true,
+            ocr_mode: crate::OcrMode::Disabled,
             output_format: crate::core::config::OutputFormat::Markdown,
             images: Some(crate::core::config::ImageExtractionConfig {
                 extract_images: true,
@@ -8817,7 +8815,7 @@ mod tests {
 
         let tiff = build_multiframe_tiff(3);
         let mut config = tiff_image_extraction_config();
-        config.disable_ocr = false;
+        config.ocr_mode = crate::OcrMode::Auto;
         config.ocr = Some(OcrConfig {
             backend: "empty-ocr-3669".to_string(),
             ..Default::default()

@@ -187,7 +187,7 @@ fn should_infer_selected_corpus_page_with_real_model_and_preserve_public_route_g
         .build()
         .unwrap();
     let config = ExtractionConfig {
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         use_cache: true,
         layout: Some(cpu_layout()),
         ..Default::default()

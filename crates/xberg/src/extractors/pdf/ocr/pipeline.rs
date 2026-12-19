@@ -1146,7 +1146,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_band_pages(
         },
         content,
         config,
-        if config.force_ocr_pages.is_some() {
+        if config.requested_ocr_pages().is_some() {
             AllPagesFailedPolicy::ReturnError
         } else {
             AllPagesFailedPolicy::PreserveNative
@@ -1195,7 +1195,7 @@ pub(crate) async fn extract_mixed_ocr_native_with_probe_reads(
         },
         content,
         config,
-        if config.force_ocr_pages.is_some() {
+        if config.requested_ocr_pages().is_some() {
             AllPagesFailedPolicy::ReturnError
         } else {
             AllPagesFailedPolicy::PreserveNative
@@ -1665,7 +1665,7 @@ impl<'a> MixedOcrContext<'a> {
             all_pages_failed_policy,
             selected.probing_hidden_layer,
             mixed_route_layout_active,
-            &config.ocr_strategy,
+            &config.requested_ocr_strategy(),
             config.ocr.as_ref(),
         ) {
             let markers = super::document::marker_native_ink_layers(
@@ -2259,8 +2259,8 @@ fn resolve_mixed_ocr_routing(
     let automatic_mixed_prose = cfg!(auto_rotate)
         && !probing_hidden_layer
         && !mixed_route_layout_active
-        && config.force_ocr_pages.is_none()
-        && matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto)
+        && config.requested_ocr_pages().is_none()
+        && !config.requests_scanned_pages()
         && !capture_rasters
         && uses_default_ocr_pipeline(&ocr_config_owned)
         && config
@@ -2326,7 +2326,7 @@ fn resolve_mixed_ocr_routing(
         && crate::ocr::processor::script_retry::may_retry_khmer(
             &ocr_config_owned.effective_tesseract_language().join("+"),
         )
-        && matches!(config.ocr_strategy, crate::core::config::OcrStrategy::Auto);
+        && !config.requests_scanned_pages();
 
     Ok(MixedOcrRouting {
         ocr_config_resolved,
@@ -3570,7 +3570,7 @@ impl MixedOcrContext<'_> {
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
         abandoned_pages: &mut ahash::AHashSet<usize>,
     ) -> OcrRunResult<()> {
-        let orientation_handling = backend.page_orientation_handling();
+        let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         let ocr_config_resolved = self.ocr_config_resolved.clone();
         let ocr_output_thresholds = self.ocr_output_thresholds.clone();
@@ -3785,7 +3785,7 @@ impl MixedOcrContext<'_> {
                             && !sparse_glyph_read::rejected_by_page_quality(
                                 read,
                                 &thresholds,
-                                backend_clone.confidence_semantics(),
+                                backend_clone.capabilities().confidence_semantics,
                             )
                     })
                 {
@@ -3913,7 +3913,7 @@ impl MixedOcrContext<'_> {
         backend: &std::sync::Arc<dyn crate::plugins::OcrBackend>,
         failed_pages: &mut ahash::AHashMap<usize, crate::XbergError>,
     ) -> OcrRunResult<()> {
-        let orientation_handling = backend.page_orientation_handling();
+        let orientation_handling = backend.capabilities().page_orientation_handling;
         let config = self.config;
         for (page_idx, data, width, height) in encoded {
             if config.cancel_token.as_ref().is_some_and(|t| t.is_cancelled()) {
@@ -4374,7 +4374,7 @@ impl MixedOcrContext<'_> {
             );
         }
         if correction_degrees == 0
-            && self.config.ocr_strategy == crate::core::config::OcrStrategy::Auto
+            && !self.config.requests_scanned_pages()
             && self
                 .config
                 .pdf_options
@@ -4846,7 +4846,7 @@ impl MixedOcrContext<'_> {
         let Some(producing_backend) = self.backend.as_ref() else {
             return;
         };
-        let confidence_semantics = producing_backend.confidence_semantics();
+        let confidence_semantics = producing_backend.capabilities().confidence_semantics;
         let producing_backend_name = producing_backend.name().to_string();
         for (page_number, text) in &mut self.ocr_results {
             let confidence = self.page_mean_confidence.get(page_number).copied();
@@ -5587,7 +5587,7 @@ impl MixedOcrContext<'_> {
         let mut lost_glyph_ink_pages = ahash::AHashMap::new();
         if self.probing_hidden_layer
             || self.mixed_route_layout_active
-            || self.config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+            || self.config.requests_scanned_pages()
             || !self.config.ocr.as_ref().is_some_and(uses_default_ocr_pipeline)
         {
             return (type0_loss_pages, lost_glyph_ink_pages);
@@ -6510,7 +6510,7 @@ fn budget_retry_backend(
     // Native preservation excludes explicit layout: the refused render produced no detections
     // to validate before a source retry could replace the read. ~keep
     if !render_refused_by_source_image_budget(&failed.error)
-        || config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+        || config.requests_scanned_pages()
         || !super::document::native_preservation_is_automatic(config, 1)
         || config.pages.as_ref().is_some_and(|pages| pages.insert_page_markers)
         || !uses_default_ocr_pipeline(ocr)
@@ -6602,7 +6602,7 @@ fn gray_jpeg_recovery_output(
 ) -> WholeDirectOcrOutput {
     let confidence = mean_text_conf_of(&result.metadata.additional);
     let summary = page_ocr_confidence(
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
         confidence,
         word_count_of(&result.metadata.additional).unwrap_or(0),
         backend.name(),
@@ -6870,7 +6870,7 @@ fn forced_khmer_retry_allowed(config: &ExtractionConfig, ocr: &crate::core::conf
     if config.layout.is_some() {
         return false;
     }
-    config.force_ocr
+    config.ocr_mode.forces_all()
         && config
             .ocr
             .as_ref()
@@ -8324,7 +8324,7 @@ async fn recover_pipeline_page_from_image_xobjects(
         &mut recovery,
         page_idx,
         &route_noise_thresholds(config),
-        backend.confidence_semantics(),
+        backend.capabilities().confidence_semantics,
     ) {
         return Ok(None);
     }
@@ -9010,9 +9010,9 @@ async fn diagnose_djot_budget_refusal(
     ocr: &crate::core::config::OcrConfig,
     budget: &mut crate::extractors::security::SecurityBudget,
 ) -> crate::Result<crate::XbergError> {
-    use crate::core::config::{OcrStrategy, OutputFormat};
+    use crate::core::config::OutputFormat;
     if config.output_format != OutputFormat::Djot
-        || config.ocr_strategy != OcrStrategy::Auto
+        || config.requests_scanned_pages()
         || doc.page_count().ok() != Some(1)
         || !render_refused_by_source_image_budget(&error)
     {
@@ -9317,8 +9317,7 @@ async fn run_ocr_pipeline_stages(
         }
         let mut stage_ocr = ocr_config.clone();
         super::stage_model_inputs::StageModelInputs::new(ocr_config, stage).apply_to(&mut stage_ocr);
-        if stage.paddle_ocr_config.is_some() || stage.paddle_ocr_settings.is_some() {
-            stage_ocr.paddle_ocr_config = stage.paddle_ocr_config.clone();
+        if stage.paddle_ocr_settings.is_some() {
             stage_ocr.paddle_ocr_settings = stage.paddle_ocr_settings.clone();
         }
         stage_ocr.quality_thresholds = Some(pipeline.quality_thresholds.clone());
@@ -9782,7 +9781,7 @@ fn recover_automatic_latin_rows(
     thresholds: &crate::core::config::OcrQualityThresholds,
 ) {
     let (page_index, page_number) = page;
-    if config.ocr_strategy != crate::core::config::OcrStrategy::Auto
+    if config.requests_scanned_pages()
         || !super::document::automatic_tesseract_page(config, page_number)
         || super::document::resolved_ocr_correction_degrees(&read.metadata).is_some_and(|angle| angle != 0)
         || config
@@ -10567,7 +10566,7 @@ fn configured_preprocessing_render_dpi(
     ocr: &crate::core::config::OcrConfig,
     builtin_tesseract: bool,
 ) -> Option<i32> {
-    if !config.force_ocr
+    if !config.ocr_mode.forces_all()
         || crate::image::dpi::render_dpi_settings(config.images.as_ref()).is_some()
         || !builtin_tesseract
         || !uses_default_ocr_pipeline(ocr)

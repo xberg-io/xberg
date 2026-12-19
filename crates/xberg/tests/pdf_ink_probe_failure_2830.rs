@@ -8,7 +8,7 @@ mod helpers;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use xberg::core::config::{OcrStrategy, PageConfig};
+use xberg::core::config::PageConfig;
 use xberg::plugins::{OcrBackend, OcrBackendType, Plugin, register_ocr_backend, unregister_ocr_backend};
 use xberg::types::ExtractedDocument;
 use xberg::{ExtractionConfig, OcrConfig, OutputFormat};
@@ -69,7 +69,6 @@ fn a_run_cancelled_during_the_ink_probe_is_returned_as_cancelled() {
             ..Default::default()
         }),
         ocr: Some(OcrConfig::default()),
-        ocr_strategy: OcrStrategy::Auto,
         cancel_token: Some(token),
         ..Default::default()
     };

@@ -42,10 +42,10 @@ Use vision-language models as an OCR backend by rendering document pages as imag
 <TabItem label="Rust">
 
 ```rust title="Rust"
-use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, LlmConfig};
+use xberg::{extract, ExtractInput, ExtractionConfig, OcrConfig, LlmConfig, OcrMode};
 
 let config = ExtractionConfig {
-    force_ocr: true,
+    ocr_mode: OcrMode::Force,
     ocr: Some(OcrConfig {
         backend: "vlm".to_string(),
         vlm_config: Some(LlmConfig {
@@ -71,7 +71,7 @@ xberg extract scan.pdf --force-ocr true \
 <TabItem label="TOML">
 
 ```toml title="xberg.toml"
-force_ocr = true
+ocr_mode = { mode = "force" }
 
 [ocr]
 backend = "vlm"
@@ -99,7 +99,7 @@ Override the default prompt template for VLM OCR:
 from xberg import ExtractionConfig, OcrConfig, LlmConfig
 
 config = ExtractionConfig(
-    force_ocr=True,
+    ocr_mode="force",
     ocr=OcrConfig(
         backend="vlm",
         vlm_config=LlmConfig(model="openai/gpt-4o-mini"),

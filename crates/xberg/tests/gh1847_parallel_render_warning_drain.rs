@@ -107,8 +107,7 @@ fn force_ocr_config(pages: Option<Vec<u32>>) -> ExtractionConfig {
             language: vec!["eng".to_string()],
             ..Default::default()
         }),
-        force_ocr: pages.is_none(),
-        force_ocr_pages: pages,
+        ocr_mode: pages.map_or(xberg::OcrMode::Force, |pages| xberg::OcrMode::ForcePages { pages }),
         concurrency: Some(ConcurrencyConfig {
             max_threads: Some(PAGE_COUNT),
             ..Default::default()

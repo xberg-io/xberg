@@ -12,7 +12,7 @@ use crate::comparison::extraction_config::{
 fn layout_preset_matches_ci_native_layout_semantics() {
     let config = build_extraction_config(Pipeline::Layout);
 
-    assert!(!config.force_ocr, "native layout must not force OCR");
+    assert!(!config.ocr_mode.forces_all(), "native layout must not force OCR");
     assert!(config.layout.is_some(), "native layout must enable layout detection");
     assert!(
         config.use_layout_for_markdown,
@@ -269,7 +269,7 @@ fn paddle_quality_sweep_presets_pin_every_swept_dimension() {
             .paddle_ocr_settings
             .expect("quality preset must pin Paddle settings");
 
-        assert!(config.force_ocr);
+        assert!(config.ocr_mode.forces_all());
         assert!(config.layout.is_some());
         assert_eq!(ocr.backend, "paddleocr");
         assert_eq!(paddle.model_version, PP_OCR_V6);
@@ -345,7 +345,11 @@ fn sceptre_presets_pin_the_ort_inference_engine_and_backend() {
             .as_ref()
             .expect("Sceptre preset must pin the inference engine");
 
-        assert!(config.force_ocr, "Sceptre preset {} must force OCR", pipeline.name());
+        assert!(
+            config.ocr_mode.forces_all(),
+            "Sceptre preset {} must force OCR",
+            pipeline.name()
+        );
         assert_eq!(ocr.backend, "sceptre", "unexpected backend for {}", pipeline.name());
         assert_eq!(
             backend_options["model"]["backend"],

@@ -90,7 +90,7 @@ fn install_stub_engine(layout: &LayoutDetectionConfig) -> Arc<AtomicUsize> {
 fn region_vlm_config(layout: LayoutDetectionConfig, server: &MockServer) -> ExtractionConfig {
     ExtractionConfig {
         use_layout_for_markdown: true,
-        disable_ocr: true,
+        ocr_mode: crate::OcrMode::Disabled,
         layout: Some(layout),
         ocr: Some(OcrConfig {
             vlm_fallback: VlmFallbackPolicy::OnLowQuality { quality_threshold: 0.5 },

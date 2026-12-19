@@ -4,8 +4,7 @@
 //! route keeps native text when a page fails, so an invalid value there used to surface only as a
 //! warning. Configuration validation now runs the same check before any page, so these cases
 //! extract a plain-text document: it needs no OCR, and only the up-front check can reject it.
-//! Legacy `paddle_ocr_config` JSON is validated before extraction, while invalid typed
-//! `paddle_ocr_settings` are rejected when the config file loads. ~keep
+//! Invalid typed `paddle_ocr_settings` are rejected when the config file loads. ~keep
 //!
 //! The `cfg` below looks narrow but `--features full` satisfies all of it: `full` pulls in
 //! `formats` (so `pdf`), `ocr`, `candle-vlm-ocr` (so both `candle-trocr` and
@@ -71,7 +70,6 @@ fn stage(backend: &str) -> OcrPipelineStage {
         priority: 100,
         language: None,
         tesseract_config: None,
-        paddle_ocr_config: None,
         paddle_ocr_settings: None,
         vlm_config: None,
         backend_options: None,
@@ -210,47 +208,4 @@ async fn should_extract_when_backend_options_and_paddle_ocr_settings_are_valid()
         "the document must still be extracted: {:?}",
         result.results.first().map(|doc| doc.content.clone())
     );
-}
-
-#[tokio::test]
-async fn should_fail_before_any_page_when_legacy_paddle_ocr_config_is_invalid() {
-    let result = extract_plain_text(OcrConfig {
-        backend: "paddle-ocr".to_string(),
-        paddle_ocr_config: Some(serde_json::json!({"det_db_thresh": "not a number"})),
-        ..Default::default()
-    })
-    .await;
-
-    expect_validation_error(result, "paddle_ocr_config");
-}
-
-#[tokio::test]
-async fn should_fail_before_any_page_when_pipeline_legacy_paddle_ocr_config_is_invalid() {
-    let result = extract_plain_text(OcrConfig {
-        pipeline: Some(pipeline_with_stage(OcrPipelineStage {
-            paddle_ocr_config: Some(serde_json::json!({"use_angle_cls": "yes"})),
-            ..stage("paddle-ocr")
-        })),
-        ..Default::default()
-    })
-    .await;
-
-    expect_validation_error(result, "paddle_ocr_config");
-}
-
-#[tokio::test]
-async fn should_extract_when_legacy_paddle_ocr_config_has_unknown_extension_keys() {
-    let result = extract_plain_text(OcrConfig {
-        backend: "paddle-ocr".to_string(),
-        paddle_ocr_config: Some(serde_json::json!({
-            "model_tier": "server",
-            "vendor_extension": {"enabled": true}
-        })),
-        ..Default::default()
-    })
-    .await
-    .expect("unknown legacy PaddleOCR extension keys must remain compatible");
-
-    assert_eq!(result.results.len(), 1);
-    assert_eq!(result.results[0].content, PLAIN_TEXT);
 }

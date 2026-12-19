@@ -85,7 +85,7 @@ fn build_pdf(content: &str) -> Vec<u8> {
 fn extract(output_format: OutputFormat, include_watermarks: bool) -> String {
     let config = ExtractionConfig {
         output_format,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         content_filter: Some(ContentFilterConfig {
             include_watermarks,
@@ -204,7 +204,7 @@ fn extract_rotated(output_format: OutputFormat, include_watermarks: bool) -> Str
 fn extract_with_stamp(stamp: &str, output_format: OutputFormat, include_watermarks: bool) -> String {
     let config = ExtractionConfig {
         output_format,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         content_filter: Some(ContentFilterConfig {
             include_watermarks,
@@ -296,7 +296,7 @@ fn extract_real_page(name: &str, output_format: OutputFormat, include_watermarks
     }
     let config = ExtractionConfig {
         output_format,
-        disable_ocr: true,
+        ocr_mode: xberg::OcrMode::Disabled,
         use_cache: false,
         content_filter: Some(ContentFilterConfig {
             include_watermarks,

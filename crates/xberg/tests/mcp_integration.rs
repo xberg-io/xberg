@@ -33,7 +33,7 @@ fn test_extraction_config_parameter_structure() {
         serde_json::from_value(config_json).expect("Failed to parse config");
 
     assert_eq!(config.use_cache, true);
-    assert_eq!(config.force_ocr, true);
+    assert_eq!(config.ocr_mode.forces_all(), true);
     assert_eq!(config.output_format, xberg::core::config::OutputFormat::Markdown);
 }
 
@@ -53,7 +53,7 @@ fn test_mcp_style_params_with_config() {
     let config: xberg::core::config::ExtractionConfig =
         serde_json::from_value(config_obj.clone()).expect("Failed to parse config");
 
-    assert_eq!(config.force_ocr, true);
+    assert_eq!(config.ocr_mode.forces_all(), true);
     assert_eq!(config.use_cache, false);
 }
 
@@ -85,7 +85,7 @@ fn test_mcp_params_with_all_fields() {
             serde_json::from_value(config_obj.clone()).expect("Failed to parse");
 
         assert_eq!(config.use_cache, true);
-        assert_eq!(config.force_ocr, false);
+        assert_eq!(config.ocr_mode.forces_all(), false);
         assert_eq!(config.output_format, xberg::core::config::OutputFormat::Plain);
     }
 }
@@ -108,7 +108,7 @@ fn test_batch_extraction_params_structure() {
     if let Some(config_obj) = batch_params.get("config") {
         let config: xberg::core::config::ExtractionConfig =
             serde_json::from_value(config_obj.clone()).expect("Failed to parse");
-        assert_eq!(config.force_ocr, true);
+        assert_eq!(config.ocr_mode.forces_all(), true);
         assert_eq!(config.max_concurrent_extractions, Some(4));
     }
 }
@@ -117,7 +117,11 @@ fn test_batch_extraction_params_structure() {
 fn test_config_merge_in_mcp_context() {
     let default_config = xberg::core::config::ExtractionConfig::default();
     assert_eq!(default_config.use_cache, true, "Default cache should be enabled");
-    assert_eq!(default_config.force_ocr, false, "Default force_ocr should be false");
+    assert_eq!(
+        default_config.ocr_mode.forces_all(),
+        false,
+        "Default force_ocr should be false"
+    );
     assert_eq!(
         default_config.output_format,
         xberg::core::config::OutputFormat::Plain,
@@ -130,7 +134,11 @@ fn test_config_merge_in_mcp_context() {
     let request_config: xberg::core::config::ExtractionConfig =
         serde_json::from_value(request_config_json).expect("Failed to parse request config");
 
-    assert_eq!(request_config.force_ocr, true, "Request force_ocr should be true");
+    assert_eq!(
+        request_config.ocr_mode.forces_all(),
+        true,
+        "Request force_ocr should be true"
+    );
 
     assert_eq!(
         request_config.use_cache, true,
@@ -151,7 +159,11 @@ fn test_config_merge_in_mcp_context() {
         serde_json::from_value(multi_override_json).expect("Failed to parse multi-field config");
 
     assert_eq!(multi_config.use_cache, false, "Override use_cache should be false");
-    assert_eq!(multi_config.force_ocr, true, "Override force_ocr should be true");
+    assert_eq!(
+        multi_config.ocr_mode.forces_all(),
+        true,
+        "Override force_ocr should be true"
+    );
     assert_eq!(
         multi_config.output_format,
         xberg::core::config::OutputFormat::Markdown,
@@ -180,7 +192,11 @@ fn test_config_merge_in_mcp_context() {
         full_config.enable_quality_processing, true,
         "Full config quality processing should be true"
     );
-    assert_eq!(full_config.force_ocr, true, "Full config force_ocr should be true");
+    assert_eq!(
+        full_config.ocr_mode.forces_all(),
+        true,
+        "Full config force_ocr should be true"
+    );
     assert_eq!(
         full_config.output_format,
         xberg::core::config::OutputFormat::Html,
@@ -211,14 +227,14 @@ fn test_config_json_flexibility() {
 #[test]
 fn test_extraction_config_serialization_for_mcp() {
     let mut config = xberg::core::config::ExtractionConfig::default();
-    config.force_ocr = true;
+    config.ocr_mode = xberg::OcrMode::Force;
     config.output_format = xberg::core::config::OutputFormat::Markdown;
 
     let json = serde_json::to_value(&config).expect("Failed to serialize");
 
     let restored: xberg::core::config::ExtractionConfig = serde_json::from_value(json).expect("Failed to deserialize");
 
-    assert_eq!(config.force_ocr, restored.force_ocr);
+    assert_eq!(config.ocr_mode.forces_all(), restored.ocr_mode.forces_all());
     assert_eq!(config.output_format, restored.output_format);
 }
 
@@ -238,7 +254,7 @@ fn test_mcp_config_full_extraction() {
 
     assert_eq!(config.use_cache, false);
     assert_eq!(config.enable_quality_processing, true);
-    assert_eq!(config.force_ocr, false);
+    assert_eq!(config.ocr_mode.forces_all(), false);
     assert_eq!(config.output_format, xberg::core::config::OutputFormat::Markdown);
     assert_eq!(config.max_concurrent_extractions, Some(4));
 }
@@ -294,7 +310,7 @@ fn test_mcp_batch_with_config() {
     let config: xberg::core::config::ExtractionConfig =
         serde_json::from_value(config_obj.clone()).expect("Failed to parse batch config");
 
-    assert_eq!(config.force_ocr, true);
+    assert_eq!(config.ocr_mode.forces_all(), true);
     assert_eq!(config.output_format, xberg::core::config::OutputFormat::Plain);
     assert_eq!(config.max_concurrent_extractions, Some(2));
 }
@@ -326,7 +342,7 @@ fn test_mcp_config_overrides() {
         let parsed_config: xberg::core::config::ExtractionConfig =
             serde_json::from_value(config_obj.clone()).expect("Failed to parse");
 
-        assert_eq!(parsed_config.force_ocr, true);
+        assert_eq!(parsed_config.ocr_mode.forces_all(), true);
         assert_eq!(parsed_config.use_cache, false);
         assert_eq!(parsed_config.output_format, xberg::core::config::OutputFormat::Markdown);
     }
@@ -351,7 +367,7 @@ fn test_mcp_no_deprecated_params() {
     if let Some(config_obj) = correct_params.get("config") {
         let config: xberg::core::config::ExtractionConfig =
             serde_json::from_value(config_obj.clone()).expect("Failed to parse");
-        assert_eq!(config.force_ocr, true);
+        assert_eq!(config.ocr_mode.forces_all(), true);
     }
 
     assert!(
@@ -419,7 +435,7 @@ fn test_mcp_batch_mixed_formats() {
         let config: xberg::core::config::ExtractionConfig =
             serde_json::from_value(config_obj.clone()).expect("Failed to parse batch config");
         assert_eq!(config.output_format, xberg::core::config::OutputFormat::Markdown);
-        assert_eq!(config.force_ocr, false);
+        assert_eq!(config.ocr_mode.forces_all(), false);
     }
 }
 
@@ -494,7 +510,7 @@ fn test_mcp_cache_disabled_config() {
         serde_json::from_value(config_json).expect("Failed to parse cache config");
 
     assert_eq!(config.use_cache, false);
-    assert_eq!(config.force_ocr, true);
+    assert_eq!(config.ocr_mode.forces_all(), true);
 }
 
 /// Test MCP config round-trip serialization
@@ -503,7 +519,7 @@ fn test_mcp_config_round_trip_serialization() {
     let original_config = xberg::core::config::ExtractionConfig {
         use_cache: false,
         enable_quality_processing: true,
-        force_ocr: true,
+        ocr_mode: xberg::OcrMode::Force,
         output_format: xberg::core::config::OutputFormat::Markdown,
         max_concurrent_extractions: Some(4),
         ..Default::default()
@@ -519,7 +535,10 @@ fn test_mcp_config_round_trip_serialization() {
         original_config.enable_quality_processing,
         restored_config.enable_quality_processing
     );
-    assert_eq!(original_config.force_ocr, restored_config.force_ocr);
+    assert_eq!(
+        original_config.ocr_mode.forces_all(),
+        restored_config.ocr_mode.forces_all()
+    );
     assert_eq!(original_config.output_format, restored_config.output_format);
     assert_eq!(
         original_config.max_concurrent_extractions,
@@ -666,7 +685,7 @@ fn test_mcp_nested_config_extraction() {
             serde_json::from_value(config_obj.clone()).expect("Failed to parse nested config");
 
         assert_eq!(config.output_format, xberg::core::config::OutputFormat::Markdown);
-        assert_eq!(config.force_ocr, true);
+        assert_eq!(config.ocr_mode.forces_all(), true);
     }
 }
 
@@ -755,7 +774,7 @@ fn test_mcp_request_response_roundtrip() {
 fn test_mcp_config_partial_updates() {
     let mut base_config = xberg::core::config::ExtractionConfig::default();
     base_config.use_cache = true;
-    base_config.force_ocr = false;
+    base_config.ocr_mode = xberg::OcrMode::Auto;
 
     let update_json = json!({
         "force_ocr": true,
@@ -766,7 +785,7 @@ fn test_mcp_config_partial_updates() {
 
     let updated = update_config;
 
-    assert_eq!(updated.force_ocr, true);
+    assert_eq!(updated.ocr_mode.forces_all(), true);
     assert_eq!(updated.use_cache, true);
 }
 
