@@ -268,7 +268,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **llm:** an extraction whose LLM stage the provider rejects the same way on every retry (a bad request, an exceeded context window, a content-policy block or a missing model, HTTP 400, 404, 413 or 422) is cached again, instead of calling the provider on every run. Authentication, rate-limit, quota, server and network errors still keep the result out of the cache (#4467).
+- **llm:** an extraction whose LLM stage the provider rejects the same way on every retry (a bad request, an exceeded context window, a content-policy block or a missing model, HTTP 400, 404, 405, 413 or 422) is cached again, instead of calling the provider on every run. Authentication, rate-limit, quota, server and network errors still keep the result out of the cache (#4467).
 - **pdf:** `extract_paths` honours the `W` and `W*` clipping operators: path bounding boxes are intersected with the clip's bounding box, and paths with nothing visible are dropped (#4519).
 - **pdf:** a CMYK ICC profile whose first `A2B0` table qcms cannot read as a 4-input, 3-output `mft1` or `mft2` table, such as an `mAB` or `mBA` table, gets no transform and falls back to the device conversion, so a debug build no longer aborts on it (#4518, #4526).
 - **pdf:** a Form XObject with an unbalanced `q` or an extra `Q` no longer leaks its clip to the page or pops the caller's clip, `Q` drops a clip queued by a pending `W`, and a mitered stroke whose join reaches into the clip is kept. A non-rectangular clip counts as its bounding box (#4534).
