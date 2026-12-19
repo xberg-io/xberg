@@ -867,7 +867,7 @@ def group_summary(a: argparse.Namespace, mime: str, state: Record) -> str:
     numbers = sum(c[3] for c in counts.values() if c)
     scope = title_scope(mime, list(docs))
     noun = f"{len(docs)} {scope.upper()} {'document' if len(docs) == 1 else 'documents'}"
-    since = state.get("since") or state["night"]
+    since = state["since"]
     quiet = only_noise(docs, counts)
     verb = group_phrase(set(docs.values()), len(docs), noise_only=quiet)
     text = f"**{noun} {verb} since {commit_link(a.repo, state['red'])} ({day_month(since)}).**"
@@ -1283,6 +1283,19 @@ class Reporter:
             self.opened.append(self.file(title, group_body(self.a, mime, listed, state)))
         return sorted(m for m, _ in order[self.a.limit :])
 
+    def group_state(self, body: str) -> Record:
+        """The state of a group issue, with `since` filled in when an older reporter did not write it.
+
+        Every reporter wrote `mime`, `ref`, `red`, `between`, `docs` and `rows`. The first form lacks `night`, `since`,
+        `counts` and `trend`; the second lacks `since`. A group with no day is dated by the compare of its two commits,
+        as a new group is; with no date there, by the day of this run. The counts stay absent, because their absence
+        is how `update_group` knows to write the body again with no comparison. `rows` is read with a default
+        that no reporter needed.
+        """
+        state = decode_state(body)
+        since = state.get("since") or state.get("night") or self.compare_info(state["ref"], state["red"])[1]
+        return {"rows": {}, **state, "since": since or self.day}
+
     def compare_info(self, low: str, high: str) -> tuple[Any, str | None]:
         """The number of commits between two commits, and the day of the newest one when the compare lists them all."""
         try:
@@ -1290,7 +1303,7 @@ class Reporter:
         except GhError:
             return "unknown", None
         total, commits = data["total_commits"], data.get("commits") or []
-        day = commits[-1]["commit"]["committer"]["date"][:10] if len(commits) == total else None
+        day = commits[-1]["commit"]["committer"]["date"][:10] if commits and len(commits) == total else None
         return total, day
 
     def refresh_epic(self, fresh: dict[str, list[Record]], left: list[str], applied: str | None) -> None:
@@ -1362,7 +1375,7 @@ class Reporter:
                 self.close(issue, f"The run at {self.a.commit[:7]} is whole again.", "completed")
         active, held = [], []
         for issue in groups:
-            state = decode_state(issue["body"])
+            state = self.group_state(issue["body"])
             if self.partial or self.newer_than_run(state["red"]):
                 held.append(state)
             elif state.get("ref") == ref:
