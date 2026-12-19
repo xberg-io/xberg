@@ -38,6 +38,7 @@ pub(crate) mod in_;
 pub(crate) mod it;
 pub(crate) mod jp;
 pub(crate) mod kr;
+mod language;
 pub(crate) mod lt;
 pub(crate) mod lu;
 pub(crate) mod lv;
@@ -218,6 +219,7 @@ struct Hit {
     start: usize,
     end: usize,
     keyword: bool,
+    language_rank: u8,
     country_rank: usize,
     index: usize,
     detector: &'static Detector,
@@ -226,7 +228,8 @@ struct Hit {
 /// Visit every candidate and every eligible national identifier of `category`.
 ///
 /// When several detectors validate the same span one wins: a detector whose
-/// keyword matched, then the detector whose country comes first in
+/// keyword matched, then one the surrounding language does not contradict (Czech
+/// against Slovak rodné číslo), then the detector whose country comes first in
 /// `countries`, then registry order.
 ///
 /// The keyword hits and validated spans buffered until then are passed to
@@ -266,6 +269,7 @@ pub(super) fn visit_matches<'s, E>(
                 start: matched.start,
                 end: matched.end,
                 keyword,
+                language_rank: language::mismatch(detector.country, text, matched.start, matched.end),
                 country_rank: countries.iter().position(|code| code == detector.country).unwrap_or(0),
                 index,
                 detector,
@@ -284,12 +288,22 @@ pub(super) fn visit_matches<'s, E>(
     Ok(())
 }
 
-/// One hit per span in source order: a detector whose keyword matched, then
-/// the earliest requested country, then registry order.
+/// One hit per span in source order: a detector whose keyword matched, then one
+/// the surrounding language does not contradict, then the earliest requested
+/// country, then registry order.
 fn winners(mut hits: Vec<Hit>) -> Vec<Hit> {
     // Keys are unique (one detector never yields one span twice), so the unstable in-place
     // sort is deterministic and needs no scratch buffer. ~keep
-    hits.sort_unstable_by_key(|hit| (hit.start, hit.end, !hit.keyword, hit.country_rank, hit.index));
+    hits.sort_unstable_by_key(|hit| {
+        (
+            hit.start,
+            hit.end,
+            !hit.keyword,
+            hit.language_rank,
+            hit.country_rank,
+            hit.index,
+        )
+    });
     hits.dedup_by_key(|hit| (hit.start, hit.end));
     hits
 }
@@ -345,6 +359,7 @@ mod tests {
             start: 4,
             end: 15,
             keyword,
+            language_rank: 0,
             country_rank,
             index,
             detector: &de::DETECTORS[index],
@@ -390,7 +405,11 @@ mod tests {
             },
             &mut |bytes| {
                 charged += bytes;
-                if charged > limit { Err(charged) } else { Ok(()) }
+                if charged > limit {
+                    Err(charged)
+                } else {
+                    Ok(())
+                }
             },
         );
         (result.map(|()| found), charged)

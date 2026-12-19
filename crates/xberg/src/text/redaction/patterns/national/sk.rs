@@ -67,4 +67,18 @@ mod tests {
         assert!(texts("Ref 850512/3451").is_empty(), "Ref 850512/3451");
         assert!(texts("RČ 850512/3452").is_empty(), "RČ 850512/3452");
     }
+
+    #[test]
+    fn a_slovak_context_reports_sk_when_both_countries_are_enabled() {
+        for countries in [vec![], vec!["CZ".to_string(), "SK".to_string()]] {
+            let all = scan_text_in(
+                "Priezvisko Novák, RČ 850512/3451",
+                &[PiiCategory::NationalId],
+                &countries,
+            )
+            .expect("countries are supported");
+            assert_eq!(all.len(), 1, "{countries:?}");
+            assert_eq!(all[0].country.as_deref(), Some("SK"), "{countries:?}");
+        }
+    }
 }

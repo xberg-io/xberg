@@ -68,4 +68,13 @@ mod tests {
         assert!(texts("Ref 850512/3451").is_empty(), "Ref 850512/3451");
         assert!(texts("RČ 850512/3452").is_empty(), "RČ 850512/3452");
     }
+
+    #[test]
+    fn a_czech_or_unmarked_context_reports_cz_when_both_countries_are_enabled() {
+        for text in ["Příjmení Novák, RČ 850512/3451", "RČ 850512/3451"] {
+            let all = scan_text_in(text, &[PiiCategory::NationalId], &[]).expect("no filter");
+            assert_eq!(all.len(), 1, "{text}");
+            assert_eq!(all[0].country.as_deref(), Some("CZ"), "{text}");
+        }
+    }
 }
