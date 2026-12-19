@@ -2,7 +2,7 @@ use super::{Error, Limits, Range, Work, projection};
 use crate::extractors::security::SecurityLimits;
 use crate::text::redaction::ner_terms::NerTerms;
 use crate::text::redaction::patterns::national::{self, Detector};
-use crate::text::redaction::patterns::{BorrowedMatch, visit_category_in};
+use crate::text::redaction::patterns::{BorrowedMatch, phone, postal_code, visit_category_in};
 use crate::text::redaction::strategy::category_label_str;
 use crate::types::redaction::{PiiCategory, RedactionFinding, RedactionStrategy};
 use std::{cell::RefCell, collections::HashSet, mem::size_of};
@@ -79,19 +79,18 @@ pub(in crate::text::redaction) struct LiteralPlan {
     pub replacements: Vec<(usize, usize, String)>,
 }
 
-fn streams(category: &PiiCategory, countries: &[String]) -> usize {
+pub(in crate::text::redaction) fn streams(category: &PiiCategory, countries: &[String]) -> usize {
     if national::is_national(category) {
         return national::streams(category, countries);
     }
     match category {
         PiiCategory::IpAddress => 2,
-        PiiCategory::PostalCode => 3,
-        PiiCategory::Email
-        | PiiCategory::Phone
-        | PiiCategory::Ssn
-        | PiiCategory::CreditCard
-        | PiiCategory::Iban
-        | PiiCategory::SwiftBic => 1,
+        PiiCategory::PostalCode => 3 + postal_code::extra_passes(countries),
+        PiiCategory::Phone => 1 + phone::extra_passes(countries),
+        PiiCategory::DateOfBirth => 4,
+        PiiCategory::Email | PiiCategory::Ssn | PiiCategory::CreditCard | PiiCategory::Iban | PiiCategory::SwiftBic => {
+            1
+        }
         _ => 0,
     }
 }

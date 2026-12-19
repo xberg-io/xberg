@@ -753,12 +753,12 @@ mod tests {
     fn scan_text_in_rejects_unsupported_and_malformed_country_codes() {
         for (countries, message) in [
             (
-                &["IS"][..],
-                "RedactionConfig.countries[0]: `IS` has no national identifier detectors; supported: AR, AT,",
+                &["US"][..],
+                "RedactionConfig.countries[0]: `US` has no country-specific detectors; supported: ",
             ),
             (
-                &["DE", "is"][..],
-                "RedactionConfig.countries[1]: `IS` has no national identifier detectors",
+                &["DE", "zz"][..],
+                "RedactionConfig.countries[1]: `ZZ` has no country-specific detectors",
             ),
             (&["DEU"][..], "`DEU` is not an ISO 3166-1 alpha-2 code"),
         ] {

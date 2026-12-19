@@ -15,6 +15,15 @@ use regex::Regex;
 /// Bytes before a date searched for a keyword.
 const KEYWORD_WINDOW: usize = 48;
 
+/// Every country that has a birth keyword table.
+pub(crate) fn supported_countries() -> impl Iterator<Item = &'static str> {
+    LANGS.iter().flat_map(|lang| lang.countries.iter().copied())
+}
+
+/// Longest run between a keyword and its date: a few filler words (`am`, `le`, `de`).
+const MAX_GAP_CHARS: usize = 16;
+const MAX_GAP_WORDS: usize = 3;
+
 struct Lang {
     countries: &'static [&'static str],
     keywords: &'static [&'static str],
@@ -392,9 +401,11 @@ fn keyword_before(text: &str, start: usize, active: &[&Regex]) -> bool {
                 keyword.chars().next_back().is_some_and(cjk) || !gap.chars().next().is_some_and(char::is_alphanumeric);
             leading_ok
                 && trailing_ok
+                && gap.chars().count() <= MAX_GAP_CHARS
+                && gap.split_whitespace().count() <= MAX_GAP_WORDS
                 && !gap
                     .chars()
-                    .any(|c| c.is_ascii_digit() || matches!(c, '.' | '!' | '?' | ';'))
+                    .any(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '!' | '?' | ';'))
         })
     })
 }
@@ -458,6 +469,11 @@ mod tests {
         assert_eq!(dobs("born in 1950 and moved 12.03.1980", &[]), vec![]);
         assert_eq!(dobs("He was born. The invoice is dated 12.03.1980", &[]), vec![]);
         assert_eq!(dobs("unborn 12.03.1980", &[]), vec![]);
+        assert_eq!(
+            dobs("John was born in Boston, MA and signed on 12.03.1980", &[]),
+            vec![]
+        );
+        assert_eq!(dobs("John was born in Boston and signed on 12.03.1980", &[]), vec![]);
     }
 
     #[test]
