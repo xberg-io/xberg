@@ -293,9 +293,18 @@ pub(super) fn text_starts_lowercase(text: &str) -> bool {
     text.trim_start().chars().next().is_some_and(|c| c.is_lowercase())
 }
 
-/// Whether `text` opens with an uppercase letter, the way a sentence begins.
-pub(super) fn text_starts_uppercase(text: &str) -> bool {
-    text.trim_start().chars().next().is_some_and(|c| c.is_uppercase())
+/// Whether the line `text` holds a mark of running text: a comma, a semicolon or a sentence stop with
+/// more text after it on the line, a CJK mark, or a line that ends a sentence. A colon ends a label and
+/// does not count. A list of words holds none. No letter case takes part.
+pub(super) fn text_holds_running_text_mark(text: &str) -> bool {
+    const STOPS: &str = ",;.!?\u{60C}\u{61B}\u{61F}";
+    const CJK_MARKS: &str = "\u{3001}\u{3002}\u{FF0C}\u{FF1B}\u{FF01}\u{FF1F}";
+    const SENTENCE_ENDS: &str = ".?!\u{3002}\u{FF1F}\u{FF01}";
+    let text = text.trim();
+    let mark_inside = text.char_indices().any(|(index, c)| {
+        CJK_MARKS.contains(c) || (STOPS.contains(c) && text[index + c.len_utf8()..].starts_with(char::is_whitespace))
+    });
+    mark_inside || (text.chars().count() > 1 && text.chars().last().is_some_and(|c| SENTENCE_ENDS.contains(c)))
 }
 
 /// Check if a paragraph's last line ends with sentence-terminating punctuation.
@@ -821,6 +830,40 @@ mod tests {
     mod display_rows_tests;
     mod short_entry_tests;
     use super::*;
+
+    /// #4499: each clause of the mark test decides at least one line below.
+    #[test]
+    fn text_holds_running_text_mark_reads_punctuation_and_no_letter_case() {
+        let marked = [
+            ("a comma then text", "pump housing, then vent"),
+            ("a semicolon then text", "fill the housing; fit the plug"),
+            ("a stop then text", "of the bridge. Work on the"),
+            ("a line that ends a sentence", "the road is shut."),
+            ("a line that ends in a question mark", "is the road shut?"),
+            ("a CJK comma with no space after it", "\u{4e2d}\u{6587}\u{ff0c}\u{5b57}"),
+            ("a CJK full stop that ends the line", "\u{4e2d}\u{6587}\u{3002}"),
+            (
+                "an Arabic comma then text",
+                "\u{645}\u{631}\u{62d}\u{628}\u{627}\u{60c} \u{639}\u{627}\u{644}\u{645}",
+            ),
+        ];
+        for (what, text) in marked {
+            assert!(text_holds_running_text_mark(text), "{what}: {text:?}");
+        }
+        let unmarked = [
+            ("a list of words", "harbor meadow lantern orchard"),
+            ("a capitalised label", "Nouns"),
+            ("a label that ends in a colon", "Nouns:"),
+            ("a colon then text", "Nouns: harbor meadow"),
+            ("a decimal point", "3.5 mm bore"),
+            ("a comma with no space after it", "a,b c"),
+            ("a lone stop", "."),
+            ("an empty line", "  "),
+        ];
+        for (what, text) in unmarked {
+            assert!(!text_holds_running_text_mark(text), "{what}: {text:?}");
+        }
+    }
 
     fn make_body_paragraph(text: &str, font_size: f32) -> PdfParagraph {
         use crate::pdf::hierarchy::SegmentData;

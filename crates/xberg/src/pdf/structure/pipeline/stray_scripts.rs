@@ -99,12 +99,23 @@ pub(super) fn join_stray_scripts(paragraphs: &mut Vec<PdfParagraph>) -> Vec<RowB
     rebuild(paragraphs, &moved, inserted, &touched)
 }
 
-/// Where a paragraph the move emptied stood: the last segment of the paragraph before it and the
-/// first of the one after, by position.
+/// A boundary the continuation merge keeps: the last segment of the paragraph before it and the
+/// first of the one after, by position. A paragraph a script move emptied leaves one, and so does a
+/// column join the line grouper declined.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RowBreak {
     before: [u32; 4],
     after: [u32; 4],
+}
+
+impl RowBreak {
+    /// The boundary between the paragraph that ends at `last` and the one that starts at `first`.
+    pub(super) fn between(last: &SegmentData, first: &SegmentData) -> Self {
+        Self {
+            before: position_key(last),
+            after: position_key(first),
+        }
+    }
 }
 
 fn position_key(segment: &SegmentData) -> [u32; 4] {
@@ -114,10 +125,7 @@ fn position_key(segment: &SegmentData) -> [u32; 4] {
 fn row_break(previous: &PdfParagraph, next: &PdfParagraph) -> Option<RowBreak> {
     let last = previous.lines.last()?.segments.last()?;
     let first = next.lines.first()?.segments.first()?;
-    Some(RowBreak {
-        before: position_key(last),
-        after: position_key(first),
-    })
+    Some(RowBreak::between(last, first))
 }
 
 /// Whether neither paragraph is set at script size against the other: neither's dominant size,
