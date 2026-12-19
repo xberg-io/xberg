@@ -329,6 +329,10 @@ pub(crate) const SHAPEFILE_ZIP_MIME_TYPE: &str = "application/vnd.shp+zip";
 pub(crate) const GML_MIME_TYPE: &str = "application/gml+xml";
 pub(crate) const DXF_MIME_TYPE: &str = "image/vnd.dxf";
 const DXF_SNIFF_BYTES: usize = 4096;
+pub(crate) const IFC_MIME_TYPE: &str = "application/x-ifc";
+pub(crate) const STEP_MIME_TYPE: &str = "model/step";
+const STEP_SNIFF_BYTES: usize = 4096;
+const STEP_MAGIC: &[u8] = b"ISO-10303-21;";
 pub(crate) const SOURCE_CODE_MIME_TYPE: &str = "text/x-source-code";
 
 pub(crate) const EXCEL_MIME_TYPE: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -784,6 +788,16 @@ static FORMATS: &[FormatEntry] = &[
     FormatEntry {
         extensions: &["dxf"],
         mime_type: DXF_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["ifc"],
+        mime_type: IFC_MIME_TYPE,
+        aliases: &[],
+    },
+    FormatEntry {
+        extensions: &["stp", "step"],
+        mime_type: STEP_MIME_TYPE,
         aliases: &[],
     },
     FormatEntry {
@@ -1572,6 +1586,31 @@ pub(crate) fn looks_like_ascii_dxf(content: &[u8]) -> bool {
     }
 }
 
+/// An ISO 10303-21 exchange file (STEP, IFC) starts with `ISO-10303-21;`, optionally after a
+/// UTF-8 BOM, whitespace and `/* */` comments. An IFC file names an `IFC*` schema in `FILE_SCHEMA`.
+/// Returns `None` for anything else, and the STEP type when no schema is named.
+pub(crate) fn sniff_step_family(content: &[u8]) -> Option<&'static str> {
+    let head = &content[..content.len().min(STEP_SNIFF_BYTES)];
+    let mut rest = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(head).trim_ascii_start();
+    while let Some(after) = rest.strip_prefix(b"/*") {
+        let end = after.windows(2).position(|pair| pair == b"*/")?;
+        rest = after[end + 2..].trim_ascii_start();
+    }
+    if !rest.starts_with(STEP_MAGIC) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(rest).to_ascii_uppercase();
+    let Some(schema) = text.find("FILE_SCHEMA").map(|at| &text[at..]) else {
+        return Some(STEP_MIME_TYPE);
+    };
+    let schema = &schema[..schema.find(';').unwrap_or(schema.len())];
+    Some(if schema.contains("'IFC") {
+        IFC_MIME_TYPE
+    } else {
+        STEP_MIME_TYPE
+    })
+}
+
 fn detect_mime_type_from_bytes_with_inspection(
     content: &[u8],
     package_inspection: PackageInspection,
@@ -1643,6 +1682,10 @@ fn detect_mime_type_from_bytes_with_inspection(
 
     if looks_like_ascii_dxf(content) {
         return Ok(DXF_MIME_TYPE.to_string());
+    }
+
+    if let Some(step_family) = sniff_step_family(content) {
+        return Ok(step_family.to_string());
     }
 
     // WordPerfect (Windows/DOS variants): magic bytes `\xffWPC`. The Mac
@@ -2772,6 +2815,73 @@ mod tests {
 
         assert_eq!(result.mime_type, GML_MIME_TYPE);
         assert!(result.content.contains("Elm Street"), "{}", result.content);
+    }
+
+    const IFC_SAMPLE: &str = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition'),'2;1');\nFILE_NAME('a.ifc','2026-01-01T00:00:00',('Ada'),('Org'),'pp','sys','auth');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+    const STEP_SAMPLE: &str = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+
+    #[test]
+    fn should_detect_ifc_and_step_by_their_part_21_header() {
+        assert_eq!(
+            detect_mime_type_from_bytes(IFC_SAMPLE.as_bytes()).unwrap(),
+            IFC_MIME_TYPE
+        );
+        assert_eq!(
+            detect_mime_type_from_bytes(STEP_SAMPLE.as_bytes()).unwrap(),
+            STEP_MIME_TYPE
+        );
+        let ifc2x3 = "/* exported */\n  ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('ifc2x3'));\nENDSEC;\n";
+        assert_eq!(detect_mime_type_from_bytes(ifc2x3.as_bytes()).unwrap(), IFC_MIME_TYPE);
+        let mut with_bom = vec![0xEF, 0xBB, 0xBF];
+        with_bom.extend_from_slice(IFC_SAMPLE.as_bytes());
+        assert_eq!(detect_mime_type_from_bytes(&with_bom).unwrap(), IFC_MIME_TYPE);
+        assert_eq!(
+            detect_mime_type_from_bytes(b"ISO-10303-21;\nHEADER;\n").unwrap(),
+            STEP_MIME_TYPE
+        );
+    }
+
+    #[test]
+    fn should_not_detect_step_without_the_magic_start() {
+        for text in [
+            "HEADER;\nFILE_SCHEMA(('IFC4'));\n",
+            "see ISO-10303-21; in the text",
+            "/* unterminated ISO-10303-21;",
+            "ISO-10303-2;",
+        ] {
+            assert_eq!(sniff_step_family(text.as_bytes()), None, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn should_map_the_ifc_and_step_extensions() {
+        assert_eq!(EXT_TO_MIME.get("ifc"), Some(&IFC_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("stp"), Some(&STEP_MIME_TYPE));
+        assert_eq!(EXT_TO_MIME.get("step"), Some(&STEP_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(IFC_MIME_TYPE));
+        assert!(SUPPORTED_MIME_TYPES.contains(STEP_MIME_TYPE));
+    }
+
+    #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
+    #[tokio::test]
+    async fn should_route_ifc_and_step_through_the_ifc_extractor() {
+        let directory = tempdir().unwrap();
+        let config = crate::core::config::ExtractionConfig {
+            use_cache: false,
+            ..Default::default()
+        };
+        for (name, content, expected) in [
+            ("model.ifc", IFC_SAMPLE, IFC_MIME_TYPE),
+            ("part.stp", STEP_SAMPLE, STEP_MIME_TYPE),
+            ("part.step", STEP_SAMPLE, STEP_MIME_TYPE),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            let result = crate::core::extractor::extract_file(&path, None, &config)
+                .await
+                .unwrap();
+            assert_eq!(result.mime_type, expected, "{name}");
+        }
     }
 
     #[cfg(all(feature = "office", feature = "tokio-runtime", not(target_arch = "wasm32")))]
