@@ -522,6 +522,8 @@ fn convert_ocr_table(index: usize, table: crate::types::OcrTable) -> crate::type
         table_id: Some(format!("table-{}", index + 1)),
         columns,
         cell_styles: Vec::new(),
+        has_header: true,
+        cell_annotations: Vec::new(),
     }
 }
 
@@ -2977,5 +2979,22 @@ mod probe_tests {
         let check = probe_with_dirs(&config_with_tessdata(dir.path(), &["xx9"]), &[dir.path()]);
         assert_eq!(check.status, ProbeStatus::Fail);
         assert!(check.message.contains("xx9"));
+    }
+
+    #[test]
+    fn converted_ocr_table_keeps_its_first_row_as_the_header() {
+        let table = convert_ocr_table(
+            0,
+            crate::types::OcrTable {
+                cells: vec![
+                    vec!["h1".to_string(), "h2".to_string()],
+                    vec!["a".to_string(), "b".to_string()],
+                ],
+                markdown: String::new(),
+                page_number: 1,
+                bounding_box: None,
+            },
+        );
+        assert!(table.has_header);
     }
 }

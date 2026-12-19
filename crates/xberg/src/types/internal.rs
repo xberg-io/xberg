@@ -101,7 +101,6 @@ pub(crate) const NATIVE_TABLE_GRID_ATTRIBUTE: &str = "xberg:internal:native-tabl
 /// label `push_admonition` stores there. A body can equal its label (`.. note:: note`), so
 /// the text cannot tell the two apart.
 pub(crate) const ADMONITION_BODY_ATTRIBUTE: &str = "xberg:internal:admonition-body";
-pub(crate) const NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE: &str = "xberg:internal:native-pdf-headerless-table";
 
 /// One OCR page's authoritative processed-raster coordinate frame (GH#1645).
 ///
@@ -975,7 +974,6 @@ fn is_internal_only_attribute(key: &str) -> bool {
         || key == NATIVE_TABLE_GRID_ATTRIBUTE
         || key == ADMONITION_BODY_ATTRIBUTE
         || key == DOC_NESTED_TABLE_PARENT_ATTRIBUTE
-        || key == NATIVE_PDF_HEADERLESS_TABLE_ATTRIBUTE
         || key == crate::rendering::table_math::TABLE_CELL_MATH_ATTRIBUTE
         || key == crate::rendering::table_scripts::TABLE_CELL_SCRIPTS_ATTRIBUTE
 }

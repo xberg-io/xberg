@@ -229,7 +229,8 @@
 /// Invalidate cached Markdown chunks whose repeated table header was cut, missing or stale across a mid-row split (#4354). ~keep
 /// Invalidate cached results from builds before the r2b extraction batch, whose output the batch changed (#4272). ~keep
 /// Invalidate cached chunks whose heading path was resolved at plain offsets in a Markdown rendering, and LLM results the provider rejected permanently (#4452, #4467). ~keep
-pub(crate) const CACHE_SCHEMA_VERSION: u32 = 126;
+/// Invalidate cached tables with no `has_header` or `cell_annotations`, and PDFs whose ruled band without a header row had its first data row rendered as one (#4265). ~keep
+pub(crate) const CACHE_SCHEMA_VERSION: u32 = 127;
 
 /// Number of hex characters in the cache version tag.
 const VERSION_TAG_HEX_LEN: usize = 8;

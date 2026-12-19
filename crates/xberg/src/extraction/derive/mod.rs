@@ -708,6 +708,37 @@ pub(crate) fn native_grid_matches_table(table: &Table, grid: &TableGrid) -> bool
     validated_table_grid_occupancy(table, grid).is_some()
 }
 
+/// A valid retained grid records the source's per-cell header roles and decides the header row of
+/// the rendered table, so the published `has_header` must say the same, or `table_to_markdown`
+/// promotes a first row the document renderer wrote as data. ~keep
+fn align_header_flag_with_retained_grids(doc: &mut InternalDocument) {
+    for element in &doc.elements {
+        let ElementKind::Table { table_index } = element.kind else {
+            continue;
+        };
+        let Some(table) = doc.tables.get_mut(table_index as usize) else {
+            continue;
+        };
+        let Some(grid) = crate::types::document_structure::decode_retained_grid(element.attributes.as_ref()) else {
+            continue;
+        };
+        if validated_table_grid_occupancy(table, &grid).is_none() || !grid.cells.iter().any(|cell| cell.row == 0) {
+            continue;
+        }
+        let has_header = grid.cells.iter().any(|cell| cell.row == 0 && cell.is_header);
+        if table.has_header == has_header {
+            continue;
+        }
+        // A producer's stored Markdown that is the plain rendering follows the flag; one it
+        // customised stays as written. ~keep
+        let followed = table.markdown == crate::types::tables::table_to_markdown(table);
+        table.has_header = has_header;
+        if followed {
+            table.markdown = crate::types::tables::table_to_markdown(table);
+        }
+    }
+}
+
 pub(crate) fn validated_table_grid_occupancy(table: &Table, grid: &TableGrid) -> Option<Vec<Vec<bool>>> {
     if grid.rows == 0
         || grid.cols == 0
@@ -1063,6 +1094,9 @@ fn derive(
         pages::adopt_canonical_ocr_headings(&mut doc);
     }
     resolve_relationships(&mut doc);
+    // Before the pages copy the tables. ~keep
+    crate::rendering::table_math::publish_cell_annotations(&mut doc);
+    align_header_flag_with_retained_grids(&mut doc);
 
     let (content, mime_type, spans) = derive_content_and_mime_type(&mut doc, &output_format, observer);
     let plain_from_ir = spans.is_some();
