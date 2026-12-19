@@ -1,0 +1,89 @@
+//! Spain: the holder's DNI or NIE as printed on the permiso de conducir.
+//!
+//! The control letter is the number modulo 23 looked up in `TRWAGMYFPDXBNJZSQVHLCKE`; an NIE
+//! replaces its leading `X`, `Y` or `Z` with 0, 1 or 2 first. The older provincial licence
+//! numbers have no published layout and are not detected.
+
+use once_cell::sync::Lazy;
+use regex::Regex;
+
+pub(super) static CANDIDATE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b(?:[0-9]{8}|[XYZ][0-9]{7})-?[A-Z]\b").expect("es driver licence regex compiles"));
+
+pub(super) const KEYWORDS: &[&str] = &[
+    "permiso de conducir",
+    "permiso de conducción",
+    "carnet de conducir",
+    "carné de conducir",
+    "licencia de conducir",
+    "licencia de conducción",
+    "carnet de conductor",
+];
+
+const CONTROL_LETTERS: &[u8; 23] = b"TRWAGMYFPDXBNJZSQVHLCKE";
+
+pub(super) fn validate(raw: &str) -> bool {
+    let compact: Vec<u8> = raw.bytes().filter(|b| *b != b'-').collect();
+    let [body @ .., letter] = compact.as_slice() else {
+        return false;
+    };
+    if body.len() != 8 {
+        return false;
+    }
+    let mut number = match body[0] {
+        b'X' => 0,
+        b'Y' => 10_000_000,
+        b'Z' => 20_000_000,
+        b'0'..=b'9' => u32::from(body[0] - b'0') * 10_000_000,
+        _ => return false,
+    };
+    let mut place = 1_000_000;
+    for b in &body[1..] {
+        if !b.is_ascii_digit() {
+            return false;
+        }
+        number += u32::from(b - b'0') * place;
+        place /= 10;
+    }
+    *letter == CONTROL_LETTERS[(number % 23) as usize]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::{found, one};
+    use super::validate;
+
+    #[test]
+    fn accepts_the_published_dni_and_nie_examples() {
+        assert!(validate("12345678Z"));
+        assert!(validate("12345678-Z"));
+        assert!(validate("X1234567L"));
+        assert!(validate("Y1234567X"));
+        assert!(validate("Z1234567R"));
+    }
+
+    #[test]
+    fn rejects_a_wrong_control_letter_or_prefix() {
+        assert!(!validate("12345678A"));
+        assert!(!validate("X1234567A"));
+        assert!(!validate("W1234567L"));
+    }
+
+    #[test]
+    fn matches_only_after_a_keyword() {
+        assert_eq!(
+            found("Permiso de conducir: 12345678Z", "ES"),
+            one("12345678Z", "es.driver_license")
+        );
+        assert_eq!(
+            found("Licencia de conducir NIE X1234567L", "ES"),
+            one("X1234567L", "es.driver_license")
+        );
+        assert_eq!(found("Referencia 12345678Z", "ES"), vec![]);
+    }
+
+    #[test]
+    fn does_not_match_a_wrong_control_letter_after_a_keyword() {
+        assert_eq!(found("Carnet de conducir 12345678A", "ES"), vec![]);
+    }
+}
