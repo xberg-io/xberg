@@ -243,6 +243,7 @@ pub(crate) async fn process(
         indices: index,
         data: bytes,
         config: mut primary_config,
+        second_read: _,
         backend,
     }) = task
     else {

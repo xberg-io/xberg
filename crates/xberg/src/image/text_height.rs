@@ -34,6 +34,60 @@ const LETTER_BODY_MIN_FRACTION: f64 = 0.5;
 /// The cap height of the text, in practice: a printed line's tall letters dominate the
 /// components that survive the dot-and-comma cut. `rgb_data` is tightly packed RGB8.
 pub(crate) fn median_glyph_height(rgb_data: &[u8], width: usize, height: usize) -> Option<f64> {
+    let heights = sorted_component_heights(rgb_data, width, height)?;
+    Some(base_text_height(&heights))
+}
+
+fn base_text_height(heights: &[u32]) -> f64 {
+    let tall_glyph = percentile(heights, TALL_GLYPH_PERCENTILE);
+    let letter_bodies: Vec<u32> = heights
+        .iter()
+        .copied()
+        .filter(|&component_height| f64::from(component_height) >= LETTER_BODY_MIN_FRACTION * tall_glyph)
+        .collect();
+    percentile(&letter_bodies, 0.5)
+}
+
+/// A smaller text population is at least this fraction of the tall glyph height of the picture:
+/// under it, the components are dots and specks.
+#[cfg(feature = "ocr")]
+const SMALL_TEXT_MIN_FRACTION: f64 = 0.2;
+/// A smaller text population holds at least this share of the letter bodies of the larger one.
+#[cfg(feature = "ocr")]
+const SMALL_TEXT_MIN_SHARE: f64 = 0.25;
+
+/// The letter height of the raster (`median_glyph_height`) and the letter height of its smallest
+/// text population, from one component pass. A raster with one text size gives the same height
+/// twice. A raster that also holds at least `MIN_COMPONENTS` components between
+/// `SMALL_TEXT_MIN_FRACTION` and half of the tall glyph height, in a real share of the larger
+/// text, gives the height of those as the second.
+#[cfg(feature = "ocr")]
+pub(crate) fn text_heights(rgb_data: &[u8], width: usize, height: usize) -> Option<(f64, f64)> {
+    let heights = sorted_component_heights(rgb_data, width, height)?;
+    Some((base_text_height(&heights), smallest_height_of(&heights)))
+}
+
+#[cfg(feature = "ocr")]
+fn smallest_height_of(heights: &[u32]) -> f64 {
+    let tall_glyph = percentile(heights, TALL_GLYPH_PERCENTILE);
+    let (small, bodies): (Vec<u32>, Vec<u32>) = heights
+        .iter()
+        .copied()
+        .filter(|&component_height| f64::from(component_height) >= SMALL_TEXT_MIN_FRACTION * tall_glyph)
+        .partition(|&component_height| f64::from(component_height) < LETTER_BODY_MIN_FRACTION * tall_glyph);
+    if small.len() < MIN_COMPONENTS || (small.len() as f64) < SMALL_TEXT_MIN_SHARE * bodies.len() as f64 {
+        return percentile(&bodies, 0.5);
+    }
+    let small_tall = percentile(&small, TALL_GLYPH_PERCENTILE);
+    let letters: Vec<u32> = small
+        .into_iter()
+        .filter(|&component_height| f64::from(component_height) >= LETTER_BODY_MIN_FRACTION * small_tall)
+        .collect();
+    percentile(&letters, 0.5)
+}
+
+/// The sorted heights of the glyph-sized components, or `None` as `median_glyph_height` says.
+fn sorted_component_heights(rgb_data: &[u8], width: usize, height: usize) -> Option<Vec<u32>> {
     let pixel_count = width.checked_mul(height)?;
     if pixel_count == 0 || pixel_count > MAX_SCANNED_PIXELS || rgb_data.len() != pixel_count.checked_mul(3)? {
         return None;
@@ -67,12 +121,7 @@ pub(crate) fn median_glyph_height(rgb_data: &[u8], width: usize, height: usize) 
         return None;
     }
     heights.sort_unstable();
-    let tall_glyph = percentile(&heights, TALL_GLYPH_PERCENTILE);
-    let letter_bodies: Vec<u32> = heights
-        .into_iter()
-        .filter(|&component_height| f64::from(component_height) >= LETTER_BODY_MIN_FRACTION * tall_glyph)
-        .collect();
-    Some(percentile(&letter_bodies, 0.5))
+    Some(heights)
 }
 
 /// Heap-buffer upper bound for the pinned Rust1.99 glyph estimator.
@@ -281,6 +330,65 @@ mod tests {
             rgb[index..index + 3].fill(0);
         }
         assert_eq!(median_glyph_height(&rgb, 400, 100), Some(20.0));
+    }
+
+    /// A white raster with a row of `large_count` squares of `large` pixels and a row of
+    /// `small_count` squares of `small` pixels, 4 glyph widths apart.
+    #[cfg(feature = "ocr")]
+    fn raster_of_two_sizes(large: usize, large_count: usize, small: usize, small_count: usize) -> Vec<u8> {
+        let (width, height) = (2000usize, 200usize);
+        let mut rgb = vec![255u8; width * height * 3];
+        for (row_top, size, count) in [(10usize, large, large_count), (120, small, small_count)] {
+            for glyph in 0..count {
+                let left = 10 + glyph * size * 4;
+                for y in row_top..row_top + size {
+                    for x in left..left + size {
+                        let index = (y * width + x) * 3;
+                        rgb[index..index + 3].fill(0);
+                    }
+                }
+            }
+        }
+        rgb
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_report_both_heights_of_a_raster_with_two_text_sizes() {
+        let rgb = raster_of_two_sizes(33, 12, 10, 12);
+        assert_eq!(median_glyph_height(&rgb, 2000, 200), Some(33.0));
+        assert_eq!(text_heights(&rgb, 2000, 200), Some((33.0, 10.0)));
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_report_one_height_twice_for_a_raster_with_one_text_size() {
+        let rgb = raster_of_glyphs(400, 200, 26, 14, 20, 15);
+        let single = median_glyph_height(&rgb, 400, 200).expect("the raster holds text");
+        assert_eq!(text_heights(&rgb, 400, 200), Some((single, single)));
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_not_read_specks_beside_large_text_as_a_text_population() {
+        // 6 px specks beside 33 px letters are under a fifth of the tall glyph height.
+        let rgb = raster_of_two_sizes(33, 12, 6, 12);
+        assert_eq!(text_heights(&rgb, 2000, 200), Some((33.0, 33.0)));
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_not_read_a_thin_share_of_small_components_as_a_text_population() {
+        // 5 components of 8 px beside 24 components of 20 px: 5 is under a quarter of 24.
+        let rgb = raster_of_two_sizes(20, 24, 8, 5);
+        assert_eq!(text_heights(&rgb, 2000, 200), Some((20.0, 20.0)));
+    }
+
+    #[cfg(feature = "ocr")]
+    #[test]
+    fn should_not_read_a_few_small_components_as_a_text_population() {
+        let rgb = raster_of_two_sizes(33, 12, 10, 4);
+        assert_eq!(text_heights(&rgb, 2000, 200), Some((33.0, 33.0)));
     }
 
     #[test]
