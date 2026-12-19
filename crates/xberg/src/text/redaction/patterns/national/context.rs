@@ -4,7 +4,7 @@
 //! candidate that needs them, so each candidate costs two binary searches and
 //! detectors sharing a list scan and charge it once.
 
-use super::{push_charged, registry, KEYWORD_WINDOW};
+use super::{KEYWORD_WINDOW, push_charged, registry};
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use once_cell::sync::Lazy;
 

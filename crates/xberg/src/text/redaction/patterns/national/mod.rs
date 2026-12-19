@@ -22,8 +22,8 @@ mod context;
 pub(crate) mod cy;
 pub(crate) mod cz;
 pub(crate) mod de;
-pub(crate) mod driver_license;
 pub(crate) mod dk;
+pub(crate) mod driver_license;
 pub(crate) mod ee;
 pub(crate) mod es;
 pub(crate) mod fi;
@@ -191,7 +191,9 @@ pub fn detectors<'c>(
 ) -> impl Iterator<Item = (usize, &'static Detector)> + 'c {
     registry().filter(move |(_, detector)| {
         &detector.category == category
-            && (countries.is_empty() || detector.country == ANY_COUNTRY || countries.iter().any(|code| code == detector.country))
+            && (countries.is_empty()
+                || detector.country == ANY_COUNTRY
+                || countries.iter().any(|code| code == detector.country))
     })
 }
 
@@ -281,7 +283,10 @@ pub(super) fn visit_matches<'s, E>(
                 end: matched.end,
                 keyword,
                 language_rank: language::mismatch(detector.country, text, matched.start, matched.end),
-                country_rank: countries.iter().position(|code| code == detector.country).unwrap_or(0),
+                country_rank: countries
+                    .iter()
+                    .position(|code| code == detector.country)
+                    .unwrap_or(countries.len()),
                 index,
                 detector,
             };
@@ -416,11 +421,7 @@ mod tests {
             },
             &mut |bytes| {
                 charged += bytes;
-                if charged > limit {
-                    Err(charged)
-                } else {
-                    Ok(())
-                }
+                if charged > limit { Err(charged) } else { Ok(()) }
             },
         );
         (result.map(|()| found), charged)

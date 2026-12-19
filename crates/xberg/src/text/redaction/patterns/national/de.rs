@@ -688,11 +688,13 @@ mod tests {
                 .collect()
         };
         assert_eq!(identifiers(specimen), ["xx.mrz_td3"]);
-        assert_eq!(
-            identifiers(&MRZ_LINE_2.replacen("D<<", "UTO", 1)),
-            ["xx.mrz_td3"]
-        );
+        assert_eq!(identifiers(&MRZ_LINE_2.replacen("D<<", "UTO", 1)), ["xx.mrz_td3"]);
         assert_eq!(identifiers(MRZ_LINE_2), ["de.passport_mrz"]);
+        let listed_after_another_country: Vec<_> = found_in(MRZ_LINE_2, PiiCategory::PassportNumber, &["FR", "DE"])
+            .into_iter()
+            .filter_map(|(_, _, _, _, identifier)| identifier)
+            .collect();
+        assert_eq!(listed_after_another_country, ["de.passport_mrz"]);
     }
 
     #[test]
