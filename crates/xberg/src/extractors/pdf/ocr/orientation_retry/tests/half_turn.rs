@@ -331,6 +331,12 @@ async fn a_quarter_of_thin_boxes_does_not_refuse_a_prose_read_whose_median_box_i
 /// Runs the retry on a page of `side` by `side` pixels whose upright read has every word box `height` high.
 /// Returns the text of the result and of the first read.
 async fn retry_with_boxes(side: u32, height: u32) -> (String, String) {
+    retry_with_box_heights(side, |_| height).await
+}
+
+/// Runs the retry on a page of `side` by `side` pixels whose upright read gives the word at each index the box
+/// height `height_of` returns. Returns the text of the result and of the first read.
+async fn retry_with_box_heights(side: u32, height_of: impl Fn(usize) -> u32) -> (String, String) {
     let set_side = |document: &mut ExtractedDocument| {
         let metadata = &mut document.metadata.additional;
         metadata.insert(
@@ -343,13 +349,13 @@ async fn retry_with_boxes(side: u32, height: u32) -> (String, String) {
         );
     };
     let mut read = prose();
-    for word in words_of(&mut read) {
+    for (index, word) in words_of(&mut read).enumerate() {
         let (left, top, width, _) = word.geometry.to_aabb();
         word.geometry = crate::types::OcrBoundingGeometry::Rectangle {
             left,
             top,
             width,
-            height,
+            height: height_of(index),
         };
     }
     let mut primary = inverted_primary();
@@ -385,6 +391,65 @@ async fn boxes_without_height_are_refused_before_the_size_of_the_text_is_judged(
 async fn one_pixel_boxes_are_text_sized_on_a_page_under_300_pixels() {
     let (content, _) = retry_with_boxes(200, 1).await;
     assert_eq!(content, prose_text());
+}
+
+#[tokio::test]
+async fn a_quarter_of_thin_boxes_on_a_large_page_does_not_refuse_a_median_box_at_the_floor() {
+    // On a page 3000 pixels wide the floor is 10 pixels. Three of the twelve boxes lie under it, so the smallest
+    // box is under the floor and the median box is not.
+    let (content, _) = retry_with_box_heights(3000, |index| if index < 3 { 3 } else { 12 }).await;
+    assert_eq!(content, prose_text());
+}
+
+#[tokio::test]
+async fn a_majority_of_thin_boxes_on_a_large_page_keeps_the_first_read() {
+    // Seven of the twelve boxes lie under the floor, so the median box does too.
+    let (content, first) = retry_with_box_heights(3000, |index| if index < 7 { 3 } else { 12 }).await;
+    assert_eq!(content, first);
+}
+
+/// A read of three lines of four words whose first `lettered` words carry a letter and whose other words are digits.
+fn read_with_lettered_words(lettered: usize) -> ExtractedDocument {
+    let words = [
+        "The", "tenant", "shall", "pay", "rent", "on", "the", "first", "day", "of", "each", "month",
+    ];
+    let digits = [
+        "4410", "9021", "7733", "5128", "8842", "1067", "3359", "7721", "6013", "2284", "9950", "1476",
+    ];
+    let tokens: Vec<&str> = (0..12)
+        .map(|index| if index < lettered { words[index] } else { digits[index] })
+        .collect();
+    let lines: Vec<String> = tokens.chunks(4).map(|line| line.join(" ")).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    prose_read(&lines, 0.95)
+}
+
+#[tokio::test]
+async fn a_read_where_exactly_half_of_the_words_carry_a_letter_is_used_as_text() {
+    let read = read_with_lettered_words(6);
+    let text = read.content.clone();
+    let result = retry(inverted_primary(), vec![turned_read(&text), read]).await;
+    assert_eq!(result.content, text);
+}
+
+#[tokio::test]
+async fn a_read_where_fewer_than_half_of_the_words_carry_a_letter_keeps_the_first_read() {
+    let read = read_with_lettered_words(5);
+    let witness = turned_read(&read.content.clone());
+    let primary = inverted_primary();
+    let result = retry(primary.clone(), vec![witness, read]).await;
+    assert_eq!(result.content, primary.content);
+}
+
+#[tokio::test]
+async fn a_read_that_is_mostly_single_letters_keeps_the_first_read() {
+    // Twenty-four one-letter words: every word is short, which is fragmented noise, and the mean confidence passes.
+    let letters = ["A B C D E F G H", "I J K L M N O P", "Q R S T U V W X"];
+    let read = prose_read(&letters, 0.95);
+    let witness = turned_read(&read.content.clone());
+    let primary = inverted_primary();
+    let result = retry(primary.clone(), vec![witness, read]).await;
+    assert_eq!(result.content, primary.content);
 }
 
 #[tokio::test]

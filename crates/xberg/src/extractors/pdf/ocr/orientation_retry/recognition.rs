@@ -963,6 +963,31 @@ mod tests {
         assert!(!accepted_with(&original, &sideways_candidate(), true));
     }
 
+    #[test]
+    fn a_replacement_read_judged_fragmented_noise_alone_is_refused() {
+        // The same read and the same mean confidence: only the fragmented-word limit differs.
+        let original = primary_with_second_read_word("UOISJOAUOD");
+        let candidate = sideways_candidate();
+        let accepts_with = |thresholds: &OcrQualityThresholds| {
+            accepts(
+                &original,
+                &candidate,
+                thresholds,
+                ConfidenceSemantics::Legibility { scale_max: 100.0 },
+                0.5,
+                false,
+                true,
+            )
+        };
+        assert!(accepts_with(&OcrQualityThresholds::default()), "the read passes every other check");
+        let strict = OcrQualityThresholds {
+            min_words_for_ocr_output_check: 0,
+            max_ocr_output_fragmented_word_ratio: 0.0,
+            ..OcrQualityThresholds::default()
+        };
+        assert!(!accepts_with(&strict), "a fragmented read is refused though its confidence passes");
+    }
+
     fn half_turned(original: ExtractedDocument, candidate: ExtractedDocument) -> ExtractedDocument {
         let witness = witness_tokens(&candidate);
         half_turned_with(original, candidate, &witness)
