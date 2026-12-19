@@ -173,7 +173,7 @@ pub(crate) fn render_dpi_settings(
 /// The OCR fast paths that decline when `images` is set ask this instead of `is_some()`: a block
 /// with every field unset is the same request as no block (#4346). Any other field, such as
 /// `include_page_rasters`, still counts, and so does a block that cannot be compared.
-#[cfg(feature = "pdf")]
+#[cfg(all(feature = "pdf", feature = "ocr"))]
 pub(crate) fn images_block_is_set(images_config: Option<&crate::core::config::ImageExtractionConfig>) -> bool {
     let Some(images) = images_config else {
         return false;
