@@ -35,13 +35,14 @@ pub(super) fn binary_value_kind(code: i32) -> Option<BinaryValue> {
         | 430..=439
         | 470..=481
         | 999
-        | 1000..=1009 => BinaryValue::Text,
+        | 1000..=1003
+        | 1005..=1009 => BinaryValue::Text,
         10..=59 | 110..=149 | 210..=239 | 460..=469 | 1010..=1059 => BinaryValue::Double,
         60..=79 | 170..=179 | 270..=289 | 370..=389 | 400..=409 | 1060..=1070 => BinaryValue::Int16,
         90..=99 | 420..=459 | 1071 => BinaryValue::Int32,
         160..=169 => BinaryValue::Int64,
         290..=299 => BinaryValue::Bool,
-        310..=319 => BinaryValue::Chunk,
+        310..=319 | 1004 => BinaryValue::Chunk,
         _ => return None,
     })
 }

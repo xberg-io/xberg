@@ -744,6 +744,9 @@ fn parse_binary_dxf(content: &[u8], limits: &DxfLimits) -> Result<DxfSummary> {
     if content.len() < BINARY_DXF_PREAMBLE_BYTES {
         return Err(parse_error("Binary DXF data ends inside its sentinel"));
     }
+    if !content.starts_with(b"AutoCAD Binary DXF\r\n\x1a\0") {
+        return Err(parse_error("Not a binary DXF file: the sentinel is incomplete"));
+    }
     let mut parser = Parser::new(*limits);
     let mut reader = BinaryReader::new(content);
     let mut reached_eof = false;

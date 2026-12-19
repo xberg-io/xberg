@@ -528,6 +528,7 @@ fn binary_dxf_skips_chunks_and_wide_values_between_text_entities() {
             (90, "70000"),
             (290, "1"),
             (310, "00ff10"),
+            (1004, "0a0b0c"),
             (1071, "5"),
             (1, "After the chunk"),
             (0, "ENDSEC"),
@@ -617,4 +618,22 @@ fn arbitrary_bytes_after_the_binary_sentinel_never_panic() {
         }
         assert!(parse_dxf(&content, &limits()).is_ok(), "seed {seed}");
     }
+}
+
+#[test]
+fn a_binary_dxf_with_an_incomplete_sentinel_is_rejected() {
+    let mut content = b"AutoCAD Binary DXF".to_vec();
+    content.extend_from_slice(&[b'x'; 40]);
+    assert!(parse_dxf(&content, &limits()).is_err());
+}
+
+#[test]
+fn binary_dxf_reads_extended_data_chunk_1004_by_its_length_byte() {
+    let mut content = binary_pairs(&[(0, "SECTION"), (2, "ENTITIES"), (0, "TEXT")], true);
+    content.extend_from_slice(&1004i16.to_le_bytes());
+    content.extend_from_slice(&[3, 0x00, 0x41, 0x00]);
+    content.extend_from_slice(&1i16.to_le_bytes());
+    content.extend_from_slice(b"Kept\0");
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(summary.texts, vec![text_entity("TEXT", "0", None, None, "Kept")]);
 }
