@@ -208,14 +208,14 @@ fn chunk_with_configured_sizing(
         }
     }
 
-    let mut lengths_before_headers: Vec<usize> = if measured_sizes.is_some() {
-        chunks.iter().map(|chunk| chunk.content.len()).collect()
+    let mut content_changed: Vec<bool> = if measured_sizes.is_some() {
+        vec![false; chunks.len()]
     } else {
         Vec::new()
     };
 
     if config.chunker_type == ChunkerType::Markdown && config.table_chunking == TableChunkingMode::RepeatHeader {
-        inject_table_headers(text, &mut chunks, measured_sizes.as_mut(), &mut lengths_before_headers);
+        inject_table_headers(text, &mut chunks, measured_sizes.as_mut(), &mut content_changed);
     }
 
     // Populate `token_count` from the configured tokenizer sizer, if any (#255).
@@ -228,8 +228,8 @@ fn chunk_with_configured_sizing(
     // whose content changed afterwards (a repeated table header) is measured again.
     if let Some(sizes) = measured_sizes {
         let mut counter = None;
-        for ((chunk, size), length_before) in chunks.iter_mut().zip(sizes).zip(lengths_before_headers) {
-            chunk.metadata.token_count = if chunk.content.len() == length_before {
+        for ((chunk, size), changed) in chunks.iter_mut().zip(sizes).zip(content_changed) {
+            chunk.metadata.token_count = if !changed {
                 Some(size)
             } else {
                 counter
@@ -418,7 +418,7 @@ fn inject_table_headers(
     source_text: &str,
     chunks: &mut Vec<crate::types::Chunk>,
     mut measured_sizes: Option<&mut Vec<usize>>,
-    lengths_before_headers: &mut Vec<usize>,
+    content_changed: &mut Vec<bool>,
 ) {
     struct TableSpan {
         start: usize,
@@ -428,8 +428,8 @@ fn inject_table_headers(
         header: String,
         /// Whether a chunk seen so far holds the whole header and separator.
         header_emitted: bool,
-        /// Index of a chunk that holds nothing but this header and separator.
-        header_only_chunk: Option<usize>,
+        /// Index and first page of a chunk that holds nothing but this header and separator.
+        header_only_chunk: Option<(usize, Option<u32>)>,
     }
 
     fn strip_line_terminator(line: &str) -> &str {
@@ -507,13 +507,24 @@ fn inject_table_headers(
                 chunk.content.as_str()
             };
             chunk.content = format!("{}{}", table.header, rows);
-            drop_indices.extend(table.header_only_chunk.take());
+            if let Some(changed) = content_changed.get_mut(idx) {
+                *changed = true;
+            }
+            if let Some((dropped, dropped_first_page)) = table.header_only_chunk.take() {
+                drop_indices.push(dropped);
+                // The continuation now carries the dropped chunk's header, so it starts on that page.
+                chunk.metadata.first_page = [chunk.metadata.first_page, dropped_first_page]
+                    .into_iter()
+                    .flatten()
+                    .min();
+            }
         }
 
         for table in tables[current..].iter_mut().take_while(|table| table.start < byte_end) {
             if byte_start <= table.start && table.header_end <= byte_end {
                 table.header_emitted = true;
-                table.header_only_chunk = (content_start == table.start && byte_end <= table.body_start).then_some(idx);
+                table.header_only_chunk = (content_start == table.start && byte_end <= table.body_start)
+                    .then_some((idx, chunk.metadata.first_page));
             }
         }
     }
@@ -526,8 +537,8 @@ fn inject_table_headers(
             {
                 sizes.remove(idx);
             }
-            if idx < lengths_before_headers.len() {
-                lengths_before_headers.remove(idx);
+            if idx < content_changed.len() {
+                content_changed.remove(idx);
             }
         }
         let total = chunks.len();
