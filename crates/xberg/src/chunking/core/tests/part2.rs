@@ -750,6 +750,110 @@ fn table_repeat_header_alignment_separators_are_detected_correctly() {
     }
 }
 
+fn assert_every_table_chunk_has_header(separator_line: &str, overlap: usize) {
+    let long_row = vec!["news channel"; 20].join(" ");
+    let short_rows: String = (1..=8).map(|i| format!("| Short {i} | Radio {i} |\n")).collect();
+    let markdown = format!(
+        "| Television | Radio |\n{separator_line}\n| {long_row} | Radio A |\n{short_rows}\nText after the table."
+    );
+    let config = ChunkingConfig {
+        max_characters: 200,
+        overlap,
+        trim: true,
+        chunker_type: ChunkerType::Markdown,
+        table_chunking: TableChunkingMode::RepeatHeader,
+        ..Default::default()
+    };
+    let result = chunk_text(&markdown, &config, None).unwrap();
+    let table_chunks: Vec<_> = result
+        .chunks
+        .iter()
+        .filter(|c| c.content.contains("news channel") || c.content.contains("Short "))
+        .collect();
+    assert!(table_chunks.len() > 2, "table must be split: {:?}", result.chunks);
+    for chunk in table_chunks {
+        assert!(
+            chunk.content.starts_with("| Television | Radio |\n| --- | --- |"),
+            "table chunk lost its column names:\n{:?}",
+            chunk.content,
+        );
+        assert_eq!(
+            chunk.content.matches("| --- | --- |").count(),
+            1,
+            "separator duplicated:\n{:?}",
+            chunk.content,
+        );
+    }
+}
+
+#[test]
+fn table_repeat_header_separator_with_trailing_spaces_still_repeats_header() {
+    assert_every_table_chunk_has_header("| --- | --- |  ", 0);
+}
+
+#[test]
+fn table_repeat_header_overlap_chunk_starting_on_separator_line_gets_column_names() {
+    for overlap in [20, 40, 100] {
+        assert_every_table_chunk_has_header("| --- | --- |", overlap);
+    }
+}
+
+#[test]
+fn table_repeat_header_long_row_keeps_header_on_all_continuation_chunks() {
+    let long_row = vec!["news channel"; 20].join(" ");
+    let short_rows: String = (1..=8).map(|i| format!("| Short {i} | Radio {i} |\n")).collect();
+    let markdown = format!(
+        "Text before the table.\n\n| Television | Radio |\n| --- | --- |\n| {long_row} | Radio A |\n{short_rows}\nText after the table."
+    );
+    let config = ChunkingConfig {
+        max_characters: 200,
+        overlap: 0,
+        trim: true,
+        chunker_type: ChunkerType::Markdown,
+        table_chunking: TableChunkingMode::RepeatHeader,
+        ..Default::default()
+    };
+    let result = chunk_text(&markdown, &config, None).unwrap();
+    let expected_header = "| Television | Radio |\n| --- | --- |\n";
+
+    assert_eq!(result.chunk_count, result.chunks.len());
+    for (idx, chunk) in result.chunks.iter().enumerate() {
+        assert_eq!(chunk.metadata.chunk_index, idx);
+        assert_eq!(chunk.metadata.total_chunks, result.chunks.len());
+
+        let is_prose = chunk.content == "Text before the table." || chunk.content == "Text after the table.";
+        if is_prose {
+            assert!(
+                !chunk.content.contains("| Television | Radio |"),
+                "prose chunk must not receive table header:\n{:?}",
+                chunk.content,
+            );
+            continue;
+        }
+
+        assert!(
+            chunk.content.starts_with(expected_header),
+            "table chunk {idx} must start with repeated header:\n{:?}",
+            chunk.content,
+        );
+        let body = &chunk.content[expected_header.len()..];
+        assert!(
+            !body.trim().is_empty(),
+            "chunk {idx} must not be a header-only orphan:\n{:?}",
+            chunk.content,
+        );
+    }
+
+    assert!(
+        result.chunks.iter().any(|c| c.content.contains("Radio A")),
+        "tail of split long row must be present",
+    );
+    assert!(
+        result.chunks.iter().any(|c| c.content.contains("Short 8")),
+        "trailing short rows must be present",
+    );
+}
+
 /// Regression test for #255: with `ChunkSizing::Tokenizer` pointed at a registered
 /// [`crate::plugins::TokenizerBackend`], `token_count` must be populated from that
 /// backend's count instead of staying `None` forever.
@@ -1141,6 +1245,273 @@ mod token_sizes {
                 splitter_calls,
                 "{chunker_type:?}: chunk_text sized the {} chunks again after the splitter measured them",
                 split.len()
+            );
+        }
+    }
+}
+
+mod table_header_injection {
+    use super::*;
+
+    const HEADER: &str = "| A | B |\n| --- | --- |\n";
+
+    fn chunks_at(source: &str, ranges: &[(usize, usize)]) -> Vec<crate::types::Chunk> {
+        let template = chunk_text("x", &ChunkingConfig::default(), None)
+            .unwrap()
+            .chunks
+            .remove(0);
+        ranges
+            .iter()
+            .map(|&(start, end)| {
+                let mut chunk = template.clone();
+                chunk.content = source[start..end].to_string();
+                chunk.metadata.byte_start = start;
+                chunk.metadata.byte_end = end;
+                chunk
+            })
+            .collect()
+    }
+
+    /// Split `source` before each needle and return the chunk contents after header injection.
+    fn inject(source: &str, cuts: &[&str]) -> Vec<String> {
+        let mut bounds = vec![0];
+        bounds.extend(cuts.iter().map(|cut| source.find(cut).unwrap()));
+        bounds.push(source.len());
+        let ranges: Vec<_> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
+        let mut chunks = chunks_at(source, &ranges);
+        inject_table_headers(source, &mut chunks, None, &mut Vec::new());
+        chunks.into_iter().map(|chunk| chunk.content).collect()
+    }
+
+    #[test]
+    fn mid_row_tail_gets_the_header() {
+        let source = format!("{HEADER}| one two | three |\n");
+        assert_eq!(
+            inject(&source, &["two"]),
+            [format!("{HEADER}| one "), format!("{HEADER}two | three |\n")]
+        );
+    }
+
+    #[test]
+    fn prose_after_a_blank_line_gets_no_header() {
+        let source = format!("{HEADER}| one | two |\n\nplain prose follows");
+        assert_eq!(inject(&source, &["plain", "follows"])[1..], ["plain prose ", "follows"]);
+    }
+
+    #[test]
+    fn prose_directly_below_the_table_gets_no_header() {
+        let source = format!("{HEADER}| one | two |\nplain prose follows");
+        assert_eq!(inject(&source, &["plain", "follows"])[1..], ["plain prose ", "follows"]);
+    }
+
+    #[test]
+    fn pipe_prefixed_text_in_a_code_block_is_not_a_row() {
+        let source = format!("{HEADER}| one | two |\n\n```\n| not a row |\n```\n");
+        assert_eq!(inject(&source, &["| not"])[1], "| not a row |\n```\n");
+    }
+
+    #[test]
+    fn crlf_rows_get_a_crlf_header() {
+        let header = "| A | B |\r\n| --- | --- |\r\n";
+        let source = format!("{header}| one two | three |\r\n| four | five |\r\n");
+        assert_eq!(
+            inject(&source, &["two", "| four"])[1..],
+            [
+                format!("{header}two | three |\r\n"),
+                format!("{header}| four | five |\r\n")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_header_cut_before_its_separator_is_not_repeated() {
+        let source = format!("{HEADER}| one | two |\n");
+        assert_eq!(
+            inject(&source, &["| ---", "| one"]),
+            ["| A | B |\n", "| --- | --- |\n", "| one | two |\n"]
+        );
+    }
+
+    #[test]
+    fn a_header_cut_inside_its_separator_is_not_repeated() {
+        let source = format!("{HEADER}| one | two |\n");
+        assert_eq!(inject(&source, &["--- |\n", "| one"])[2], "| one | two |\n");
+    }
+
+    #[test]
+    fn a_header_inside_a_chunk_that_began_with_prose_is_repeated() {
+        let source = format!("Intro.\n\n{HEADER}| one two | three |\n");
+        assert_eq!(inject(&source, &["two"])[1], format!("{HEADER}two | three |\n"));
+    }
+
+    #[test]
+    fn a_header_only_table_does_not_leak_past_its_end() {
+        let source = format!("{HEADER}\nprose in the same chunk.\n\n| orphan pipe text");
+        assert_eq!(inject(&source, &["| orphan"])[1], "| orphan pipe text");
+    }
+
+    #[test]
+    fn each_table_gets_its_own_header() {
+        let other = "| C | D |\n| --- | --- |\n";
+        let source = format!("{HEADER}| one | two |\n\n{other}| three four | five |\n");
+        assert_eq!(inject(&source, &["| C", "four"])[2], format!("{other}four | five |\n"));
+    }
+
+    #[test]
+    fn a_chunk_starting_on_the_newline_before_a_row_gets_the_header() {
+        let source = format!("{HEADER}| one | two |\n  \n| three | four |\n");
+        let cut = HEADER.len() - 1;
+        let mut chunks = chunks_at(&source, &[(0, cut), (cut, source.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0].content, format!("{HEADER}{}", &source[cut..]));
+    }
+
+    #[test]
+    fn an_indented_table_gets_the_header() {
+        let source = "  | A | B |\n  | --- | --- |\n  | one two | three |\n";
+        let start = source.find("two").unwrap();
+        let mut chunks = chunks_at(source, &[(2, start), (start, source.len())]);
+        inject_table_headers(source, &mut chunks, None, &mut Vec::new());
+        assert!(chunks[1].content.starts_with("| A | B |\n  | --- | --- |\ntwo"));
+    }
+
+    #[test]
+    fn tables_without_leading_pipes_are_left_alone() {
+        let source = "A | B\n--- | ---\none two | three\n";
+        assert_eq!(inject(source, &["two"])[1], "two | three\n");
+    }
+
+    #[test]
+    fn a_header_only_chunk_with_no_continuation_is_kept() {
+        let source = format!("{HEADER}\nplain prose");
+        assert_eq!(inject(&source, &["\nplain"]), [HEADER, "\nplain prose"]);
+    }
+
+    #[test]
+    fn a_header_chunk_that_also_holds_prose_is_kept() {
+        let source = format!("Intro.\n\n{HEADER}| one | two |\n");
+        assert_eq!(
+            inject(&source, &["| one"]),
+            [format!("Intro.\n\n{HEADER}"), format!("{HEADER}| one | two |\n")]
+        );
+    }
+
+    #[test]
+    fn dropped_header_only_chunks_keep_sizes_lengths_and_indices_in_sync() {
+        let other = "| C | D |\n| --- | --- |\n";
+        let source = format!("{HEADER}| one | two |\n\nbetween\n\n{other}| three | four |\n");
+        let bounds = [
+            0,
+            HEADER.len(),
+            source.find("between").unwrap(),
+            source.find(other).unwrap(),
+            source.find("| three").unwrap(),
+            source.len(),
+        ];
+        let ranges: Vec<_> = bounds.windows(2).map(|w| (w[0], w[1])).collect();
+        let mut chunks = chunks_at(&source, &ranges);
+        let mut sizes = vec![10, 11, 12, 13, 14];
+        let mut lengths = vec![20, 21, 22, 23, 24];
+        inject_table_headers(&source, &mut chunks, Some(&mut sizes), &mut lengths);
+
+        assert_eq!(
+            chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>(),
+            [
+                format!("{HEADER}| one | two |\n\n"),
+                "between\n\n".to_string(),
+                format!("{other}| three | four |\n")
+            ]
+        );
+        assert_eq!(sizes, [11, 12, 14]);
+        assert_eq!(lengths, [21, 22, 24]);
+        for (idx, chunk) in chunks.iter().enumerate() {
+            assert_eq!(chunk.metadata.chunk_index, idx);
+            assert_eq!(chunk.metadata.total_chunks, 3);
+        }
+    }
+
+    #[test]
+    fn a_chunk_holding_only_the_separator_line_is_left_alone() {
+        let source = format!("{HEADER}| one | two |\n");
+        let separator = source.find("| ---").unwrap();
+        let mut chunks = chunks_at(&source, &[(0, HEADER.len()), (separator, HEADER.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks[1].content, "| --- | --- |\n");
+    }
+
+    #[test]
+    fn an_overlap_chunk_that_already_holds_the_header_is_left_alone() {
+        let source = format!("Intro.\n\n{HEADER}| one | two |\n");
+        let rows = source.find("| one").unwrap();
+        let mut chunks = chunks_at(&source, &[(0, rows), (2, source.len())]);
+        inject_table_headers(&source, &mut chunks, None, &mut Vec::new());
+        assert_eq!(chunks[1].content, source[2..]);
+    }
+
+    #[test]
+    fn a_table_that_starts_on_a_list_marker_line_is_left_alone() {
+        let source = "- | A | B |\n  | --- | --- |\n  | one two | three |\n";
+        assert_eq!(inject(source, &["two"])[1], "two | three |\n");
+    }
+
+    #[test]
+    fn a_separator_without_a_leading_pipe_is_repeated_as_written() {
+        let source = "| A | B |\n--- | ---\n| one two | three |\n";
+        assert_eq!(inject(source, &["two"])[1], "| A | B |\n--- | ---\ntwo | three |\n");
+    }
+
+    #[cfg(feature = "chunking-tokenizers")]
+    #[test]
+    fn token_counts_match_the_final_content_after_a_header_only_chunk_is_dropped() {
+        use crate::plugins::registry::test_support::TokenizerRegistryGuard;
+        use crate::plugins::{Plugin, TokenizerBackend, register_tokenizer_backend};
+
+        struct Words;
+        impl Plugin for Words {
+            fn name(&self) -> &str {
+                "chunking-core-header-drop-word-tokenizer"
+            }
+            fn version(&self) -> String {
+                "1.0.0".to_string()
+            }
+            fn initialize(&self) -> crate::Result<()> {
+                Ok(())
+            }
+            fn shutdown(&self) -> crate::Result<()> {
+                Ok(())
+            }
+        }
+        impl TokenizerBackend for Words {
+            fn count_tokens(&self, text: &str) -> usize {
+                text.split_whitespace().count()
+            }
+        }
+
+        let _guard = TokenizerRegistryGuard::acquire();
+        register_tokenizer_backend(std::sync::Arc::new(Words)).unwrap();
+        let long_row = vec!["news"; 60].join(" ");
+        let markdown = format!("{HEADER}| {long_row} | last |\n\nText after the table.");
+        let config = ChunkingConfig {
+            max_characters: 20,
+            overlap: 0,
+            trim: true,
+            chunker_type: ChunkerType::Markdown,
+            table_chunking: TableChunkingMode::RepeatHeader,
+            sizing: crate::core::config::ChunkSizing::Tokenizer {
+                model: "chunking-core-header-drop-word-tokenizer".to_string(),
+                cache_dir: None,
+            },
+            ..Default::default()
+        };
+        let result = chunk_text(&markdown, &config, None).unwrap();
+        assert!(result.chunks.len() > 2);
+        for chunk in &result.chunks {
+            assert_eq!(
+                chunk.metadata.token_count,
+                Some(chunk.content.split_whitespace().count()),
+                "{:?}",
+                chunk.content
             );
         }
     }
