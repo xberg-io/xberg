@@ -2174,6 +2174,8 @@ jobs:
 
       - name: Log aggregation gate status
         if: always()
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           echo "profile=$MATRIX_PROFILE"
           echo "=== Upstream job results ==="
@@ -2197,7 +2199,7 @@ jobs:
             echo "| Job | Result |"
             echo "| --- | --- |"
             for job in setup bench-rust bench-pdfium bench-docling bench-markitdown bench-unstructured bench-tika bench-pymupdf4llm bench-mineru bench-liteparse; do
-              result="$(jq -r --arg j "$job" '.[$j].result // "n/a"' <<<'${{ toJSON(needs) }}')"
+              result="$(jq -r --arg j "$job" '.[$j].result // "n/a"' <<<"$NEEDS_JSON")"
               echo "| ${job} | ${result} |"
             done
             echo
