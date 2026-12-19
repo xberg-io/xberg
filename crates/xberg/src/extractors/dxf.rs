@@ -25,7 +25,6 @@ use async_trait::async_trait;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-#[path = "dxf_binary.rs"]
 mod binary;
 use binary::{BINARY_DXF_PREAMBLE_BYTES, BinaryNext, BinaryReader};
 

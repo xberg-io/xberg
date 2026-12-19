@@ -391,7 +391,7 @@ fn a_block_that_inserts_itself_terminates_and_is_not_expanded() {
 }
 
 #[test]
-fn input_that_is_not_ascii_dxf_is_rejected() {
+fn input_that_is_not_dxf_is_rejected() {
     assert!(parse_dxf(b"hello world\n", &limits()).is_err());
     assert!(parse_dxf(b"", &limits()).is_err());
     let binary = parse_dxf(b"AutoCAD Binary DXF\r\n", &limits()).unwrap_err();
@@ -611,6 +611,9 @@ fn binary_dxf_counts_entities_past_the_cap() {
 fn arbitrary_bytes_after_the_binary_sentinel_never_panic() {
     for seed in 0u32..200 {
         let mut content = BINARY_SENTINEL.to_vec();
+        if seed % 2 == 0 {
+            content.extend_from_slice(&[0, 0]);
+        }
         let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
         for _ in 0..64 {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -636,4 +639,153 @@ fn binary_dxf_reads_extended_data_chunk_1004_by_its_length_byte() {
     content.extend_from_slice(b"Kept\0");
     let summary = parse_dxf(&content, &limits()).unwrap();
     assert_eq!(summary.texts, vec![text_entity("TEXT", "0", None, None, "Kept")]);
+}
+
+const SENTINEL_BYTES: [u8; 22] = [
+    0x41, 0x75, 0x74, 0x6F, 0x43, 0x41, 0x44, 0x20, 0x42, 0x69, 0x6E, 0x61, 0x72, 0x79, 0x20, 0x44, 0x58, 0x46, 0x0D,
+    0x0A, 0x1A, 0x00,
+];
+
+/// R13 and later: a little-endian 16-bit code, then the value.
+fn wide(code: u16, value: &[u8]) -> Vec<u8> {
+    let mut out = code.to_le_bytes().to_vec();
+    out.extend_from_slice(value);
+    out
+}
+
+fn wide_text(code: u16, text: &[u8]) -> Vec<u8> {
+    let mut value = text.to_vec();
+    value.push(0);
+    wide(code, &value)
+}
+
+/// R12: a one-byte code, or `0xFF` and a 16-bit code from 255 up.
+fn narrow(code: u16, value: &[u8]) -> Vec<u8> {
+    let mut out = match u8::try_from(code) {
+        Ok(byte) if byte != 0xFF => vec![byte],
+        _ => [&[0xFF][..], &code.to_le_bytes()].concat(),
+    };
+    out.extend_from_slice(value);
+    out
+}
+
+fn narrow_text(code: u16, text: &[u8]) -> Vec<u8> {
+    let mut value = text.to_vec();
+    value.push(0);
+    narrow(code, &value)
+}
+
+fn concat(parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = SENTINEL_BYTES.to_vec();
+    for part in parts {
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+#[test]
+fn hand_encoded_r13_values_are_skipped_by_their_autodesk_widths() {
+    let content = concat(&[
+        wide_text(0, b"SECTION"),
+        wide_text(2, b"ENTITIES"),
+        wide_text(0, b"TEXT"),
+        wide(160, &0x0102_0304_0506_0708_i64.to_le_bytes()),
+        wide(90, &70_000_i32.to_le_bytes()),
+        wide(290, &[1]),
+        wide(70, &[7, 0]),
+        wide(40, &2.5_f64.to_le_bytes()),
+        wide_text(1, b"After widths"),
+        wide_text(0, b"ENDSEC"),
+        wide_text(0, b"EOF"),
+    ]);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(
+        summary.texts,
+        vec![text_entity("TEXT", "0", None, None, "After widths")]
+    );
+    assert_eq!(summary.warnings, Vec::<String>::new());
+}
+
+#[test]
+fn hand_encoded_r12_codes_use_one_byte_and_the_0xff_escape_from_255() {
+    let content = concat(&[
+        narrow_text(0, b"SECTION"),
+        narrow_text(2, b"ENTITIES"),
+        narrow_text(0, b"TEXT"),
+        narrow(290, &[1]),
+        narrow(310, &[2, 0xAA, 0xBB]),
+        narrow_text(1000, b"x"),
+        narrow(1071, &5_i32.to_le_bytes()),
+        narrow_text(1, b"After escapes"),
+        narrow_text(0, b"ENDSEC"),
+        narrow_text(0, b"EOF"),
+    ]);
+    assert_eq!(&content[22..24], &[0x00, b'S']);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(
+        summary.texts,
+        vec![text_entity("TEXT", "0", None, None, "After escapes")]
+    );
+    assert_eq!(summary.warnings, Vec::<String>::new());
+}
+
+#[test]
+fn an_ac1021_binary_string_is_read_as_utf8() {
+    let content = concat(&[
+        wide_text(0, b"SECTION"),
+        wide_text(2, b"HEADER"),
+        wide_text(9, b"$ACADVER"),
+        wide_text(1, b"AC1021"),
+        wide_text(0, b"ENDSEC"),
+        wide_text(0, b"SECTION"),
+        wide_text(2, b"ENTITIES"),
+        wide_text(0, b"TEXT"),
+        wide_text(1, "Caf\u{e9} \u{4e2d}".as_bytes()),
+        wide_text(0, b"ENDSEC"),
+        wide_text(0, b"EOF"),
+    ]);
+    let summary = parse_dxf(&content, &limits()).unwrap();
+    assert_eq!(
+        summary.texts,
+        vec![text_entity("TEXT", "0", None, None, "Caf\u{e9} \u{4e2d}")]
+    );
+}
+
+#[test]
+fn a_binary_sentinel_cut_between_18_and_21_bytes_is_rejected_as_incomplete() {
+    for length in 18..22 {
+        let error = parse_dxf(&SENTINEL_BYTES[..length], &limits()).unwrap_err();
+        assert!(
+            error.to_string().contains("Binary DXF data ends inside its sentinel"),
+            "{length}: {error}"
+        );
+    }
+    let mut wrong_tail = SENTINEL_BYTES[..18].to_vec();
+    wrong_tail.extend_from_slice(b"\r\n\x1a\x01");
+    let error = parse_dxf(&wrong_tail, &limits()).unwrap_err();
+    assert!(error.to_string().contains("the sentinel is incomplete"), "{error}");
+    assert!(parse_dxf(&SENTINEL_BYTES, &limits()).is_ok());
+}
+
+#[test]
+fn a_binary_string_over_the_raw_text_cap_is_cut_and_reported() {
+    let long = vec![b'a'; MAX_RAW_TEXT_BYTES + 4464];
+    let content = concat(&[
+        wide_text(0, b"SECTION"),
+        wide_text(2, b"ENTITIES"),
+        wide_text(0, b"TEXT"),
+        wide_text(1, &long),
+        wide_text(0, b"ENDSEC"),
+        wide_text(0, b"EOF"),
+    ]);
+    let roomy = DxfLimits {
+        max_text_bytes: 1 << 20,
+        ..limits()
+    };
+    let summary = parse_dxf(&content, &roomy).unwrap();
+    assert_eq!(summary.texts[0].text.len(), MAX_RAW_TEXT_BYTES);
+    assert_eq!(
+        summary.warnings,
+        vec!["1 text entities were cut at the text size limit".to_string()]
+    );
 }
