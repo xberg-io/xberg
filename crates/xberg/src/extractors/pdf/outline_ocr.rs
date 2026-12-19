@@ -21,6 +21,9 @@ const MIN_CONTOURS_PER_NATIVE_CHARACTER: usize = 2;
 const MIN_ROW_WIDTH_IN_HEIGHTS: f32 = 12.0;
 const BODY_CONTOUR_WIDTH_PT: std::ops::RangeInclusive<f32> = 1.0..=18.0;
 const BODY_CONTOUR_HEIGHT_PT: std::ops::RangeInclusive<f32> = 4.0..=18.0;
+const MAX_CLUSTER_PAIR_CHECKS: usize = 4_000_000;
+const CLUSTER_GRID_PT: f32 = 20.0;
+const TOUCH_SLACK_PT: f32 = 0.25;
 
 /// Whether this run looks for outlined pages at all, before any page is read.
 pub(super) fn requested(config: &ExtractionConfig, text: &str) -> bool {
@@ -148,27 +151,7 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_
         return None;
     }
 
-    let native_boxes: Vec<_> = doc
-        .extract_chars(index)
-        .ok()?
-        .into_iter()
-        .filter(|glyph| !glyph.char.is_whitespace())
-        .map(|glyph| glyph.bbox)
-        .take(MAX_NATIVE_NONSPACE + 1)
-        .collect();
-    if !(1..=MAX_NATIVE_NONSPACE).contains(&native_boxes.len()) {
-        return None;
-    }
-
-    let rows = aligned_rows(contours)
-        .into_iter()
-        .filter(|(row, count)| {
-            *count >= MIN_CONTOURS_PER_ROW
-                && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
-                && page_bounds.contains_rect(row)
-                && native_boxes.iter().all(|bounds| !row.intersects(bounds))
-        })
-        .count();
+    let rows = clear_rows(doc, index, contours, page_bounds, false)?;
     // The strict read that proves the paths complete runs last, and only on a page whose filled paths
     // show rows of outlined text: such a page goes to OCR, which costs far more than this read. ~keep
     if rows >= MIN_PROSE_ROWS
@@ -181,14 +164,128 @@ fn outline_rows(doc: &PdfDocument, index: usize, native_nonspace: usize, margin_
     Some(rows)
 }
 
-/// The rows of lettering drawn as stroked lines. Not yet read: no page counts rows of stroked lettering. ~keep
-fn stroke_rows(_doc: &PdfDocument, _index: usize, _native_nonspace: usize) -> Option<usize> {
-    stroke_glyphs(Vec::new()).and(None)
+/// Rows of at least `MIN_CONTOURS_PER_ROW` marks that no native character touches. `transpose` swaps the
+/// axes of the native characters, as the marks of a page turned a quarter already are. ~keep
+fn clear_rows(
+    doc: &PdfDocument,
+    index: usize,
+    contours: Vec<Rect>,
+    page_bounds: Rect,
+    transpose: bool,
+) -> Option<usize> {
+    let native_boxes: Vec<_> = doc
+        .extract_chars(index)
+        .ok()?
+        .into_iter()
+        .filter(|glyph| !glyph.char.is_whitespace())
+        .map(|glyph| if transpose { transposed(&glyph.bbox) } else { glyph.bbox })
+        .take(MAX_NATIVE_NONSPACE + 1)
+        .collect();
+    if !(1..=MAX_NATIVE_NONSPACE).contains(&native_boxes.len()) {
+        return None;
+    }
+    Some(
+        aligned_rows(contours)
+            .into_iter()
+            .filter(|(row, count)| {
+                *count >= MIN_CONTOURS_PER_ROW
+                    && row.width >= MIN_ROW_WIDTH_IN_HEIGHTS * row.height
+                    && page_bounds.contains_rect(row)
+                    && native_boxes.iter().all(|bounds| !row.intersects(bounds))
+            })
+            .count(),
+    )
 }
 
-/// Joins marks whose extents touch into one glyph each. Not yet read: no marks join. ~keep
-fn stroke_glyphs(_marks: Vec<Rect>) -> Option<Vec<Rect>> {
-    None
+/// The rows of lettering drawn as stroked lines. A mark is the rendered extent of an unfilled stroked path;
+/// marks that touch join into one glyph, so a letter drawn as several strokes counts once and a dotted
+/// leader or a hatch, whose marks do not join into glyph-sized shapes, counts for nothing. The same row
+/// test as `outline_rows` then applies. A page turned a quarter reads its columns as rows. ~keep
+fn stroke_rows(doc: &PdfDocument, index: usize, native_nonspace: usize) -> Option<usize> {
+    let rotation = doc.get_page_rotation(index).ok()?;
+    let transpose = matches!(rotation, 90 | 270);
+    if doc.get_page_content_data(index).ok()?.len() > MAX_PAGE_BYTES {
+        return None;
+    }
+    let (left, bottom, right, top) = doc.get_page_media_box(index).ok()?;
+    let mut page_bounds = Rect::new(left, bottom, right - left, top - bottom);
+    if transpose {
+        page_bounds = transposed(&page_bounds);
+    }
+    let marks: Vec<Rect> = doc
+        .extract_paths(index)
+        .ok()?
+        .iter()
+        .filter(|path| path.layer.is_none() && path.has_stroke() && !path.has_fill())
+        .map(PathContent::rendered_bbox)
+        .map(|bounds| if transpose { transposed(&bounds) } else { bounds })
+        .filter(|bounds| bounds.width.max(bounds.height) <= *BODY_CONTOUR_WIDTH_PT.end())
+        .collect();
+    let glyphs = stroke_glyphs(marks)?;
+    let min_glyphs = (MIN_CONTOURS_PER_ROW * MIN_PROSE_ROWS).max(native_nonspace * MIN_CONTOURS_PER_NATIVE_CHARACTER);
+    if glyphs.len() < min_glyphs {
+        return None;
+    }
+    clear_rows(doc, index, glyphs, page_bounds, transpose)
+}
+
+/// The rectangle with its axes swapped: the columns of a page turned a quarter are rows here.
+fn transposed(rect: &Rect) -> Rect {
+    Rect::new(rect.y, rect.x, rect.height, rect.width)
+}
+
+/// Joins marks whose extents touch into one glyph each and keeps the glyphs of body size. `None` when the
+/// pair checks pass `MAX_CLUSTER_PAIR_CHECKS`, which a page of dense hatching reaches.
+fn stroke_glyphs(marks: Vec<Rect>) -> Option<Vec<Rect>> {
+    fn root(parent: &mut [usize], mut node: usize) -> usize {
+        while parent[node] != node {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        node
+    }
+    let mut parent: Vec<usize> = (0..marks.len()).collect();
+    let mut grid: std::collections::HashMap<(i32, i32), Vec<usize>> = std::collections::HashMap::new();
+    let mut checks = 0usize;
+    let cell = |value: f32| (value / CLUSTER_GRID_PT).floor() as i32;
+    for (index, mark) in marks.iter().enumerate() {
+        let touch = Rect::new(
+            mark.x - TOUCH_SLACK_PT,
+            mark.y - TOUCH_SLACK_PT,
+            mark.width + 2.0 * TOUCH_SLACK_PT,
+            mark.height + 2.0 * TOUCH_SLACK_PT,
+        );
+        for gx in cell(touch.x)..=cell(touch.x + touch.width) {
+            for gy in cell(touch.y)..=cell(touch.y + touch.height) {
+                let bucket = grid.entry((gx, gy)).or_default();
+                for &other in bucket.iter() {
+                    checks += 1;
+                    if checks > MAX_CLUSTER_PAIR_CHECKS {
+                        return None;
+                    }
+                    if touch.intersects(&marks[other]) {
+                        let (a, b) = (root(&mut parent, index), root(&mut parent, other));
+                        parent[a] = b;
+                    }
+                }
+                bucket.push(index);
+            }
+        }
+    }
+    let mut glyphs: std::collections::HashMap<usize, Rect> = std::collections::HashMap::new();
+    for (index, mark) in marks.iter().enumerate() {
+        let joined = root(&mut parent, index);
+        glyphs
+            .entry(joined)
+            .and_modify(|rect| *rect = rect.union(mark))
+            .or_insert(*mark);
+    }
+    Some(
+        glyphs
+            .into_values()
+            .filter(|rect| BODY_CONTOUR_WIDTH_PT.contains(&rect.width) && BODY_CONTOUR_HEIGHT_PT.contains(&rect.height))
+            .collect(),
+    )
 }
 
 fn filled_contours(paths: &[PathContent]) -> Vec<Rect> {
