@@ -126,6 +126,8 @@ impl PageOcrContext<'_> {
             mut detached_page_scales,
             #[cfg(feature = "pdf")]
             mut paragraph_rasters,
+            #[cfg(feature = "pdf")]
+            mut half_turned_pages,
             mut public_ocr_pages,
             mut ocr_page_heights,
             mut pages_text_claimed_by_tables,
@@ -485,6 +487,17 @@ impl PageOcrContext<'_> {
         }
         fill_unstructured_ocr_pages(&mut all_page_paragraphs, &refill_texts, &pages_text_claimed_by_tables);
 
+        // The structure pass below reads each page where its text is upright. ~keep
+        #[cfg(feature = "pdf")]
+        let heuristically_restructured_ocr_pages =
+            |pages: &[Vec<crate::pdf::structure::types::PdfParagraph>],
+             page_heights: &[f32],
+             tables: &[crate::types::Table],
+             config: &ExtractionConfig| {
+                half_turn::restructured_upright(pages, &half_turned_pages, tables, page_heights, |pages| {
+                    heuristically_restructured_ocr_pages(pages, page_heights, tables, config)
+                })
+            };
         let (ocr_doc, mut raw_page_paragraphs) = {
             let has_structured =
                 all_page_paragraphs
