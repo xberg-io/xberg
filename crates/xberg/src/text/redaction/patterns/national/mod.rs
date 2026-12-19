@@ -325,11 +325,11 @@ mod tests {
     #[test]
     fn detectors_are_filtered_by_country() {
         let german = vec!["DE".to_string()];
-        let british = vec!["GB".to_string()];
+        let icelandic = vec!["IS".to_string()];
         assert!(detectors(&PiiCategory::TaxId, &german).count() > 0);
         assert!(detectors(&PiiCategory::TaxId, &[]).count() > 0);
-        assert_eq!(detectors(&PiiCategory::TaxId, &british).count(), 0);
-        assert_eq!(streams(&PiiCategory::TaxId, &british), 0);
+        assert_eq!(detectors(&PiiCategory::TaxId, &icelandic).count(), 0);
+        assert_eq!(streams(&PiiCategory::TaxId, &icelandic), 0);
         assert!(streams(&PiiCategory::TaxId, &german) > 0);
     }
 
